@@ -1,0 +1,656 @@
+/* Nodes and canvas own their selectors; themes provide only the semantic palette. */
+.image-reference-overview {
+    min-width: 0;
+    padding: 10px;
+    border: 1px solid var(--node-control-border);
+    border-radius: 8px;
+    color: var(--text-secondary);
+    background: var(--node-control-surface);
+}
+
+.node-section-label {
+    margin-bottom: 6px;
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.image-prompt-source {
+    padding: 8px 10px;
+    border-left: 3px solid var(--accent-primary);
+    color: var(--text-secondary);
+    background: var(--node-control-surface);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.image-prompt-source summary { cursor: pointer; }
+.image-prompt-source-preview {
+    max-height: 160px;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: inherit;
+}
+
+.image-prompt-source summary:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+}
+
+.image-reference-sources {
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.image-reference-grid {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr));
+    align-items: start;
+    gap: 6px;
+    max-height: 210px;
+    padding: 3px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+}
+.image-reference-sources[data-expanded="true"] .image-reference-grid { max-height: 320px; }
+.image-reference-group {
+    min-width: 0;
+    padding: 5px;
+    border: 1px solid var(--node-control-border);
+    border-radius: 6px;
+}
+.image-reference-batch { grid-column: 1 / -1; }
+.image-reference-grid:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 1px; }
+.image-reference-heading { display: flex; align-items: center; gap: 2px; }
+.image-reference-heading .image-reference-locate {
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--text-primary);
+    background: transparent;
+    border: 0;
+    padding: 3px 0;
+}
+.image-reference-thumbnails { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.image-reference-thumbnails .image-reference-thumbnail {
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-end;
+    flex: 0 0 36px;
+    width: 36px;
+    height: 40px;
+    min-height: 0;
+    padding: 0 2px;
+    overflow: hidden;
+    border: 1px solid var(--node-control-border);
+    border-radius: 5px;
+    background: var(--node-control-surface);
+    color: var(--text-primary);
+    font-size: 12px;
+    line-height: 14px;
+    isolation: isolate;
+}
+.image-reference-thumbnail img { position: absolute; inset: 0; z-index: -1; width: 100%; height: 25px; object-fit: cover; }
+.image-reference-thumbnail small { position: absolute; inset: 0 0 14px; display: grid; place-items: center; font-size: 11px; line-height: 12px; }
+.image-reference-sources button:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.image-reference-expand { width: 100%; margin-top: 6px; }
+.image-prompt-actions { display: flex; justify-content: flex-end; margin-top: 6px; }
+.image-node-assistant { padding: 6px 10px; font-size: 12px; }
+
+.image-reference-drag { cursor: grab; }
+.image-reference-disconnect { margin-top: 5px; font-size: 12px; }
+
+.image-node-assistant,
+.image-reference-sources button,
+.image-node-run-actions .save-btn-secondary,
+.image-node-result-navigation button {
+    min-height: 28px;
+    padding: 5px 8px;
+    border: 1px solid var(--node-control-border);
+    border-radius: 6px;
+    color: var(--text-primary);
+    background: var(--node-control-surface);
+    font-family: inherit;
+    font-size: 13px;
+    cursor: pointer;
+}
+.image-reference-heading .image-reference-locate { border: 0; background: transparent; padding-left: 0; }
+.image-reference-heading > button:not(.image-reference-locate),
+.image-reference-tools > button:not(.image-reference-disconnect) { flex: 0 0 18px; width: 18px; min-width: 0; padding: 0; }
+.image-reference-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin-top: 4px; }
+.image-reference-single { display: grid; grid-template-columns: 48px minmax(0, 1fr); column-gap: 5px; align-items: center; }
+.image-reference-single .image-reference-heading { grid-column: 2; grid-row: 1; }
+.image-reference-single .image-reference-thumbnails { grid-column: 1; grid-row: 1 / span 2; margin-top: 0; }
+.image-reference-single .image-reference-tools { grid-column: 2; grid-row: 2; }
+.image-reference-single .image-reference-thumbnail { flex-basis: 48px; width: 48px; height: 54px; }
+.image-reference-single .image-reference-thumbnail img { height: 39px; }
+.image-reference-group[data-enabled="false"] .image-reference-thumbnail { opacity: .6; }
+
+.image-reference-heading .image-reference-locate { padding: 0; min-height: 24px; font-size: 13px; }
+.image-reference-group .image-reference-disconnect { margin-top: 0; min-height: 22px; padding: 1px 2px; font-size: 13px; }
+
+.image-reference-sources button:disabled,
+.image-node-assistant:disabled { opacity: .5; cursor: default; }
+.image-node-assistant:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.node-generate .node-select-trigger,
+.image-prompt-source,
+.image-reference-sources { font-size: 13px; }
+
+.node-generate textarea.image-generate-prompt,
+.node-generate textarea.image-generate-prompt::placeholder {
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+.node-advanced-parameters {
+    grid-column: 1 / -1;
+    min-width: 0;
+    border: 1px solid var(--border-input);
+    border-radius: 6px;
+}
+
+.node-advanced-parameters > summary {
+    padding: 8px 10px;
+    color: var(--text-primary);
+    cursor: pointer;
+    font-size: 12px;
+}
+
+.node-advanced-parameters > summary:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+}
+
+.node-advanced-summary {
+    color: var(--text-secondary);
+    margin-left: 6px;
+}
+
+.node-advanced-parameters > .node-parameter-grid {
+    padding: 0 10px 10px;
+}
+
+.node-advanced-parameters > .node-protocol-params,
+.node-advanced-parameters > .thinking-control,
+.node-advanced-parameters > .node-field {
+    margin: 0 10px 10px;
+}
+
+html:root #canvas-container .node-chat-toggle-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+}
+
+html:root #canvas-container .node-chat-option {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    margin: 0;
+    padding: 9px 10px;
+    border: 1px solid var(--node-control-border);
+    border-radius: 8px;
+    background: var(--node-control-surface);
+}
+
+html:root #canvas-container .node-chat-option-copy {
+    min-width: 0;
+}
+
+html:root #canvas-container .node-chat-option-copy > label {
+    display: block;
+    margin: 0;
+    color: var(--text-primary);
+    cursor: pointer;
+    line-height: 1.4;
+}
+
+html:root #canvas-container .node-chat-option-help {
+    margin: 3px 0 0;
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+html:root #canvas-container .node-chat-option .toggle-switch {
+    flex-shrink: 0;
+    margin: 0;
+}
+
+html:root #canvas-container .node-chat-option .toggle-slider {
+    background: var(--node-control-border);
+    border: 1px solid var(--node-control-border);
+    box-sizing: border-box;
+}
+
+html:root #canvas-container .node-chat-option .toggle-slider::before {
+    background: var(--text-secondary);
+    top: 50%;
+    transform: translateY(-50%);
+}
+
+html:root #canvas-container .node-chat-option input:checked + .toggle-slider {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+}
+
+html:root #canvas-container .node-chat-option input:checked + .toggle-slider::before {
+    background: var(--panel-primary-action-text, var(--bg-node));
+    transform: translate(14px, -50%);
+}
+
+html:root #canvas-container .node-chat-option input:focus-visible + .toggle-slider {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 3px;
+}
+
+html:root #canvas-container .node-chat-option input:disabled + .toggle-slider {
+    background: var(--node-control-border);
+    border-color: var(--node-control-border);
+    cursor: not-allowed;
+    opacity: 0.55;
+}
+
+html:root #canvas-container .node-chat :is(textarea, .chat-response-area) {
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--text-primary);
+}
+
+html:root #canvas-container .node-chat .node-field > label,
+html:root #canvas-container .node-chat-option-copy > label {
+    font-size: 13px;
+    color: var(--text-primary);
+}
+
+html:root #canvas-container .node-chat-system-field {
+    display: block;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--node-control-border);
+    border-radius: 8px;
+}
+
+html:root #canvas-container .node-chat-system-field > summary {
+    cursor: pointer;
+    font-size: 13px;
+    color: var(--text-primary);
+    line-height: 1.5;
+}
+
+html:root #canvas-container .node-chat-system-summary {
+    display: block;
+    margin-top: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+html:root #canvas-container .node-chat-system-field textarea {
+    display: block;
+    width: 100%;
+    margin-top: 8px;
+}
+
+html:root #canvas-container .node-chat-option-guide {
+    flex: 0 0 auto;
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+}
+
+html:root #canvas-container .node-chat-option-guide > summary {
+    cursor: pointer;
+}
+
+html:root #canvas-container .node-chat-option-guide p {
+    margin: 6px 0 0;
+}
+
+html:root #canvas-container .node-chat :is(.node-chat-system-field, .node-chat-option-guide) > summary:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 3px;
+    border-radius: 3px;
+}
+
+html:root #canvas-container .node-chat-response-heading,
+html:root #canvas-container .node-chat-response-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+html:root #canvas-container .node-chat-response-heading {
+    justify-content: space-between;
+    flex: 0 0 auto;
+    min-height: 24px;
+    font-size: 13px;
+    color: var(--text-primary);
+}
+
+html:root #canvas-container .node-chat-response-actions > button {
+    position: static;
+    width: auto;
+    height: 26px;
+    min-height: 26px;
+    margin: 0;
+    padding: 3px 7px;
+    border: 1px solid var(--node-control-border);
+    border-radius: 5px;
+    background: var(--node-control-surface);
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: 12px;
+}
+
+html:root #canvas-container .node-chat-response-actions > button:hover {
+    border-color: var(--accent-primary);
+    color: var(--text-primary);
+}
+
+html:root #canvas-container .node-chat-response-actions > button:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+}
+
+html:root #canvas-container .node-chat .chat-response-area {
+    flex: 1 0 auto;
+    padding: 10px;
+    max-height: none;
+}
+
+html:root #canvas-container .node-chat .chat-response-wrapper {
+    height: auto;
+    max-height: none;
+}
+
+/* Placeholder geometry is transient; the inline response height remains the saved reply size. */
+html:root #canvas-container .node-chat-response-field.is-empty,
+html:root #canvas-container .node-chat-response-field.is-empty .chat-response-wrapper {
+    flex: 0 0 auto;
+    height: auto;
+    min-height: 0;
+    max-height: none;
+}
+
+html:root #canvas-container .node-chat-response-field.is-empty .chat-response-area {
+    flex: 0 0 auto;
+    height: auto !important;
+    min-height: 38px;
+    max-height: 120px;
+    padding: 8px 10px;
+}
+
+html:root #canvas-container .node-chat-response-field.is-empty .chat-response-placeholder {
+    padding: 0;
+    text-align: left;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+html:root #canvas-container .node-chat-response-field.is-empty .node-chat-response-actions {
+    display: none;
+}
+
+.node-text-response-preview-panel {
+    width: min(820px, calc(100vw - 32px));
+    max-height: calc(100dvh - 32px);
+    display: flex;
+    flex-direction: column;
+    background: var(--panel-bg);
+    border-color: var(--panel-border);
+}
+
+.node-text-response-preview-panel .reference-image-count-body {
+    min-height: 0;
+    overflow: auto;
+}
+
+.node-text-response-preview-text {
+    min-height: 100px;
+    margin: 0;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 15px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
+html:root #canvas-container {
+    --node-surface: var(--bg-node);
+    --node-header-surface: var(--bg-node-header);
+    --node-body-surface: transparent;
+    --node-border: var(--border-node);
+    --node-border-hover: var(--panel-hover-border, var(--node-border));
+    --node-border-selected: var(--panel-active-border, var(--accent-primary));
+    --node-selected-ring: var(--accent-primary);
+    --node-border-running: var(--accent-cyan);
+    --node-border-success: var(--accent-green);
+    --node-border-error: var(--accent-red);
+    --node-border-locked: var(--node-border);
+    --node-running-glow-subtle: color-mix(in srgb, var(--node-border-running) 28%, transparent);
+    --node-running-glow-soft: color-mix(in srgb, var(--node-border-running) 12%, transparent);
+    --node-running-glow-strong: color-mix(in srgb, var(--node-border-running) 60%, transparent);
+    --node-running-glow-wide: color-mix(in srgb, var(--node-border-running) 22%, transparent);
+    --node-running-glow-filter: color-mix(in srgb, var(--node-border-running) 70%, transparent);
+    --node-section-divider: color-mix(in srgb, var(--node-border) 78%, transparent);
+    --canvas-connection-selected: var(--accent-primary);
+    --canvas-connection-insert-target: color-mix(in srgb, var(--accent-orange) 62%, transparent);
+    --canvas-connection-preview: color-mix(in srgb, var(--accent-green) 92%, transparent);
+    --canvas-connection-preview-glow: color-mix(in srgb, var(--accent-green) 48%, transparent);
+    --canvas-connection-pending: color-mix(in srgb, var(--accent-primary) 64%, transparent);
+    --canvas-connection-flow: var(--connection-flow-color, var(--accent-primary));
+    --canvas-connection-flow-glow: color-mix(in srgb, var(--canvas-connection-flow) 30%, transparent);
+    --canvas-origin-axis: color-mix(in srgb, var(--accent-primary) 42%, transparent);
+    --canvas-origin-dot: var(--accent-primary);
+    --canvas-origin-glow: color-mix(in srgb, var(--accent-primary) 46%, transparent);
+    --node-field-label: var(--text-secondary);
+    --node-control-surface: var(--bg-input);
+    --node-control-border: var(--border-input);
+    --node-control-focus: var(--accent-primary);
+    --node-port-surface: var(--bg-node);
+    --node-shell-shadow: var(--shadow-node);
+    --node-shell-hover-shadow: var(--shadow-node-hover);
+    --node-glass-filter: none;
+    --node-glass-filter-active: var(--node-glass-filter);
+    --node-cancel-bg: color-mix(in srgb, var(--accent-red) 10%, var(--bg-node));
+    --node-cancel-bg-hover: color-mix(in srgb, var(--accent-red) 16%, var(--bg-node));
+    --node-cancel-border: color-mix(in srgb, var(--accent-red) 42%, transparent);
+    --node-cancel-text: color-mix(in srgb, var(--accent-red) 72%, var(--text-primary));
+    --node-clone-bg: color-mix(in srgb, var(--accent-cyan) 10%, var(--bg-node));
+    --node-clone-border: color-mix(in srgb, var(--accent-cyan) 40%, transparent);
+    --node-clone-text: var(--accent-primary);
+    --node-danger-surface: color-mix(in srgb, var(--accent-red) 14%, var(--bg-node));
+    --node-danger-border: color-mix(in srgb, var(--accent-red) 44%, transparent);
+    --node-danger-text: color-mix(in srgb, var(--accent-red) 72%, var(--text-primary));
+    --node-danger-shadow: var(--panel-shadow-strong, 0 14px 32px rgba(0, 0, 0, 0.28));
+    --node-status-running-surface: color-mix(in srgb, var(--accent-cyan) 14%, transparent);
+    --node-status-idle-text: var(--accent-primary);
+    --node-status-idle-surface: color-mix(in srgb, var(--accent-primary) 10%, transparent);
+    --node-status-idle-border: color-mix(in srgb, var(--accent-primary) 18%, transparent);
+    --node-status-running-border: color-mix(in srgb, var(--accent-cyan) 30%, transparent);
+    --node-status-running-shadow: color-mix(in srgb, var(--accent-cyan) 20%, transparent);
+    --node-status-success-surface: color-mix(in srgb, var(--accent-green) 10%, transparent);
+    --node-status-success-border: color-mix(in srgb, var(--accent-green) 24%, transparent);
+    --node-status-success-glow: color-mix(in srgb, var(--accent-green) 20%, transparent);
+    --node-status-error-surface: color-mix(in srgb, var(--accent-red) 10%, transparent);
+    --node-status-error-border: color-mix(in srgb, var(--accent-red) 24%, transparent);
+    --node-batch-source-border: var(--accent-green);
+    --node-batch-source-ring: color-mix(in srgb, var(--node-batch-source-border) 26%, transparent);
+    --node-batch-source-glow: color-mix(in srgb, var(--node-batch-source-border) 62%, transparent);
+    --node-batch-source-shell-ring: color-mix(in srgb, var(--node-batch-source-border) 58%, transparent);
+    --node-batch-source-shell-glow: color-mix(in srgb, var(--node-batch-source-border) 46%, transparent);
+    --node-batch-source-label-border: color-mix(in srgb, var(--node-batch-source-border) 72%, var(--text-primary));
+    --node-batch-source-label-surface: color-mix(in srgb, var(--node-batch-source-border) 24%, var(--bg-node));
+    --node-batch-source-label-text: color-mix(in srgb, var(--node-batch-source-border) 72%, var(--text-primary));
+    --node-batch-source-label-shadow: var(--node-danger-shadow);
+    --node-batch-dimmed-border: color-mix(in srgb, var(--text-dim) 42%, transparent);
+    --node-batch-dimmed-opacity: 0.38;
+    --node-batch-dimmed-filter: grayscale(1) saturate(0.45);
+    --node-connection-insert-border: var(--accent-green);
+    --node-connection-insert-ring: color-mix(in srgb, var(--node-connection-insert-border) 55%, transparent);
+    --node-connection-insert-glow: color-mix(in srgb, var(--node-connection-insert-border) 35%, transparent);
+    --node-connection-shake-border: var(--accent-orange);
+    --node-connection-shake-ring: color-mix(in srgb, var(--node-connection-shake-border) 45%, transparent);
+    --node-connection-shake-glow: color-mix(in srgb, var(--node-connection-shake-border) 36%, transparent);
+    --node-connection-detached-border: var(--accent-green);
+    --node-connection-detached-ring: color-mix(in srgb, var(--node-connection-detached-border) 48%, transparent);
+    --node-connection-detached-glow: color-mix(in srgb, var(--node-connection-detached-border) 45%, transparent);
+}
+
+/* Keep per-frame zoom out of inactive node subtrees. Browsers that ignore
+ * @property retain the original inherited value and the same visual feedback. */
+@property --canvas-zoom {
+    syntax: '<number>';
+    inherits: false;
+    initial-value: 1;
+}
+
+#nodes-layer > .node.selected,
+#nodes-layer > .node.batch-connection-source,
+#nodes-layer > .node.connection-insert-candidate,
+#nodes-layer > .node.connection-shake-armed,
+#nodes-layer > .node.connection-shake-detached {
+    --canvas-zoom: inherit;
+}
+
+#nodes-layer > .node.batch-connection-source::before,
+#nodes-layer > .node.batch-connection-source::after,
+#nodes-layer > .node.batch-connection-source > .node-glass-bg,
+#nodes-layer > .node.connection-insert-candidate > .node-glass-bg,
+#nodes-layer > .node.connection-shake-armed > .node-glass-bg,
+#nodes-layer > .node.connection-shake-detached > .node-glass-bg {
+    --canvas-zoom: inherit;
+}
+
+html:root #canvas-container .node-glass-bg {
+    background: var(--node-surface);
+    border: 1px solid var(--node-border);
+    box-shadow: var(--node-shell-shadow);
+    backdrop-filter: var(--node-glass-filter-active);
+    -webkit-backdrop-filter: var(--node-glass-filter-active);
+    transition: border-color var(--transition), box-shadow var(--transition);
+}
+
+html:root #canvas-container .node:hover .node-glass-bg { border-color: var(--node-border-hover); box-shadow: var(--node-shell-hover-shadow); }
+html:root #canvas-container .node.selected { box-shadow: 0 0 0 calc(2px / var(--canvas-zoom, 1)) var(--node-selected-ring) !important; }
+html:root #canvas-container .node.selected .node-glass-bg { border-color: var(--node-border-selected); box-shadow: none; }
+html:root #canvas-container .node.running .node-glass-bg { border-color: var(--node-border-running) !important; border-width: 2px !important; }
+html:root #canvas-container .node.workflow-running-locked .node-glass-bg { border-color: var(--node-border-locked); border-width: 1px; }
+html:root #canvas-container .node.completed .node-glass-bg { border-color: var(--node-border-success); box-shadow: 0 0 12px var(--node-status-success-glow); }
+html:root #canvas-container .node.error .node-glass-bg { border-color: var(--node-border-error); border-width: 2px; box-shadow: 0 0 16px color-mix(in srgb, var(--node-border-error) 42%, transparent); }
+html:root #canvas-container .node-port.execution-error .port-dot { --port-color: var(--accent-red); box-shadow: 0 0 10px color-mix(in srgb, var(--accent-red) 50%, transparent); }
+html:root #canvas-container .node-header { background: var(--node-header-surface); border-bottom-color: var(--node-border); }
+html:root #canvas-container .node-body { background: var(--node-body-surface); }
+html:root #canvas-container :is(.node-field label, .port-label) { color: var(--node-field-label); }
+html:root #canvas-container :is(.node-field input, .node-field select, .node-field textarea) { background: var(--node-control-surface); border-color: var(--node-control-border); }
+html:root #canvas-container :is(.node-field input, .node-field select, .node-field textarea):focus { border-color: var(--node-control-focus); }
+/* The colored outside half fades into the card at the shell seam. */
+html:root #canvas-container .node-port.input .port-dot {
+    background: linear-gradient(to right, var(--port-color) 12%, color-mix(in srgb, var(--port-color) 80%, var(--node-port-surface)) 52%, color-mix(in srgb, var(--port-color) 34%, var(--node-port-surface)) 100%);
+}
+html:root #canvas-container .node-port.output .port-dot {
+    background: linear-gradient(to left, var(--port-color) 12%, color-mix(in srgb, var(--port-color) 80%, var(--node-port-surface)) 52%, color-mix(in srgb, var(--port-color) 34%, var(--node-port-surface)) 100%);
+}
+html:root #canvas-container .port-dot.connected { box-shadow: 0 0 10px color-mix(in srgb, var(--port-color) 45%, transparent); }
+html:root #canvas-container .node-port.connection-target-available:not(.execution-error) .port-dot { box-shadow: 0 0 12px color-mix(in srgb, var(--port-color) 45%, transparent); }
+html:root #canvas-container .node-port.connection-target-nearest:not(.execution-error) .port-dot { box-shadow: 0 0 18px color-mix(in srgb, var(--port-color) 70%, transparent); }
+html:root #canvas-container .node-run-cancel-btn { --node-run-cancel-bg: var(--node-cancel-bg); --node-run-cancel-bg-hover: var(--node-cancel-bg-hover); --node-run-cancel-border: var(--node-cancel-border); --node-run-cancel-border-hover: var(--node-cancel-border); --node-run-cancel-text: var(--node-cancel-text); --node-run-cancel-progress-fill: var(--accent-red); }
+html:root #canvas-container .node-clone-badge { background: var(--node-clone-bg); border-color: var(--node-clone-border); color: var(--node-clone-text); }
+html:root #canvas-container .node.batch-connection-source,
+html:root #canvas-container .node.selected.batch-connection-source { box-shadow: var(--node-shell-shadow) !important; }
+html:root #canvas-container .node.batch-connection-source::before {
+    content: "";
+    position: absolute;
+    inset: calc(-8px / var(--canvas-zoom, 1));
+    z-index: 70;
+    box-sizing: border-box;
+    border: calc(6px / var(--canvas-zoom, 1)) solid var(--node-batch-source-border);
+    border-radius: calc(var(--radius-node) + 8px);
+    box-shadow: 0 0 0 calc(3px / var(--canvas-zoom, 1)) var(--node-batch-source-ring), 0 0 calc(28px / var(--canvas-zoom, 1)) var(--node-batch-source-glow);
+    pointer-events: none;
+}
+html:root #canvas-container .node.batch-connection-source .node-glass-bg,
+html:root #canvas-container .node.selected.batch-connection-source .node-glass-bg {
+    border-color: var(--node-batch-source-border);
+    border-width: 3px;
+    box-shadow: inset 0 0 0 2px var(--node-batch-source-shell-ring), 0 0 calc(18px / var(--canvas-zoom, 1)) var(--node-batch-source-shell-glow);
+}
+html:root #canvas-container .node.batch-connection-source::after {
+    content: "批量连线源节点";
+    position: absolute;
+    left: 50%;
+    top: calc(-34px / var(--canvas-zoom, 1));
+    z-index: 80;
+    transform: translateX(-50%);
+    box-sizing: border-box;
+    min-width: max-content;
+    height: calc(26px / var(--canvas-zoom, 1));
+    padding: 0 calc(10px / var(--canvas-zoom, 1));
+    border: calc(1px / var(--canvas-zoom, 1)) solid var(--node-batch-source-label-border);
+    border-radius: calc(999px / var(--canvas-zoom, 1));
+    background: var(--node-batch-source-label-surface);
+    color: var(--node-batch-source-label-text);
+    box-shadow: 0 calc(8px / var(--canvas-zoom, 1)) calc(18px / var(--canvas-zoom, 1)) var(--node-batch-source-label-shadow);
+    font-size: calc(12px / var(--canvas-zoom, 1));
+    font-weight: 800;
+    line-height: calc(24px / var(--canvas-zoom, 1));
+    pointer-events: none;
+    white-space: nowrap;
+}
+html:root #canvas-container .node.batch-connection-dimmed .node-glass-bg { border-color: var(--node-batch-dimmed-border); }
+html:root #canvas-container .node.batch-connection-dimmed { opacity: var(--node-batch-dimmed-opacity); filter: var(--node-batch-dimmed-filter); }
+html:root #canvas-container .node.connection-insert-candidate .node-glass-bg {
+    border-color: var(--node-connection-insert-border);
+    box-shadow: 0 0 0 calc(2px / var(--canvas-zoom, 1)) var(--node-connection-insert-ring), 0 0 28px var(--node-connection-insert-glow), var(--node-shell-shadow);
+}
+html:root #canvas-container .node.connection-shake-armed .node-glass-bg {
+    border-color: var(--node-connection-shake-border);
+    box-shadow: 0 0 0 calc(3px / var(--canvas-zoom, 1)) var(--node-connection-shake-ring), 0 0 30px var(--node-connection-shake-glow), var(--node-shell-shadow);
+}
+html:root #canvas-container .node.connection-shake-detached .node-glass-bg {
+    border-color: var(--node-connection-detached-border);
+    box-shadow: 0 0 0 calc(4px / var(--canvas-zoom, 1)) var(--node-connection-detached-ring), 0 0 36px var(--node-connection-detached-glow), var(--node-shell-shadow);
+}
+html:root #canvas-container.canvas-dense-mode .node-glass-bg { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; box-shadow: none !important; }
+
+/*
+ * Glass is a localized material exception: the light-theme multi-stop sheen and
+ * dark-theme translucent material cannot be represented by one shared surface
+ * role without erasing their distinct identities. The exception stays here so
+ * the feature skin remains the only owner of node selectors; interaction states
+ * disable its expensive compositing without knowing the active theme.
+ */
+html[data-app-theme^="glass"] #canvas-container {
+    --node-glass-filter: blur(var(--glass-node-blur-radius, 12px));
+}
+html[data-app-theme="glass-light"] #canvas-container {
+    --node-surface: linear-gradient(145deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.42) 58%, rgba(236, 254, 255, 0.34)), rgba(255, 255, 255, 0.38);
+    --node-header-surface: rgba(255, 255, 255, 0.28);
+    --node-body-surface: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0));
+    --node-control-surface: rgba(255, 255, 255, 0.58);
+    --node-control-border: rgba(119, 147, 171, 0.28);
+    --node-field-label: #384860;
+}
+html[data-app-theme="glass-dark"] #canvas-container {
+    --node-surface: rgba(var(--glass-node-surface-rgb), var(--glass-node-opacity));
+    --node-header-surface: var(--glass-surface-soft);
+    --node-control-surface: var(--glass-surface-dark);
+    --node-control-border: var(--glass-border-soft);
+    --node-field-label: #bac8d8;
+}
+html:root #canvas-container:is(.is-zooming, .is-panning),
+html:root body.is-interacting #canvas-container { --node-glass-filter-active: none; }

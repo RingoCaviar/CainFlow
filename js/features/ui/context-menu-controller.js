@@ -1,0 +1,975 @@
+/**
+ * 管理画布与节点右键菜单的展示、选择同步和菜单项触发行为。
+ */
+import { hasRunningEndpoint } from '../media/utils/ui-state-helpers.js';
+import { createNodePicker } from './node-picker.js';
+import { getSurfaceCoordinator } from './surface-coordinator.js';
+import { createSelectionApi } from '../../canvas/selection.js';
+
+const IMAGE_CONTEXT_TARGET_SELECTOR = '.preview-container, .save-preview-container, .file-drop-zone, .image-compare-container, .color-reset-preview, .image-resize-preview, .camera-control-node-preview';
+
+export function isImageContextTarget(target, { clientX, clientY } = {}) {
+    const surface = target?.closest?.(IMAGE_CONTEXT_TARGET_SELECTOR);
+    const image = target?.matches?.('img') ? target : surface?.querySelector?.('img');
+    if (!image) return false;
+
+    const rect = image.getBoundingClientRect?.();
+    if (!rect || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return true;
+    const naturalWidth = Number(image.naturalWidth) || 0;
+    const naturalHeight = Number(image.naturalHeight) || 0;
+    if (!naturalWidth || !naturalHeight || !rect.width || !rect.height) {
+        return clientX >= rect.left && clientX <= rect.left + rect.width && clientY >= rect.top && clientY <= rect.top + rect.height;
+    }
+
+    const scale = Math.min(rect.width / naturalWidth, rect.height / naturalHeight);
+    const width = naturalWidth * scale;
+    const height = naturalHeight * scale;
+    const left = rect.left + ((rect.width - width) / 2);
+    const top = rect.top + ((rect.height - height) / 2);
+    return clientX >= left && clientX <= left + width && clientY >= top && clientY <= top + height;
+}
+
+export function disconnectReferenceImageConnections({ state, nodeId, pushHistory = () => {} }) {
+    const referenceConnections = state.connections.filter((connection) => (
+        connection.to.nodeId === nodeId && connection.to.port === 'referenceImages'
+    ));
+    if (referenceConnections.length === 0) return { disconnected: 0, blocked: false };
+    const getNodeById = (candidateNodeId) => state.nodes.get(candidateNodeId);
+    if (referenceConnections.some((connection) => hasRunningEndpoint(connection, state, getNodeById))) {
+        return { disconnected: 0, blocked: true };
+    }
+
+    pushHistory();
+    state.connections = state.connections.filter((connection) => !(
+        connection.to.nodeId === nodeId && connection.to.port === 'referenceImages'
+    ));
+    return { disconnected: referenceConnections.length, blocked: false };
+}
+
+export function createContextMenuControllerApi({
+    state,
+    selectionApi = createSelectionApi({ state }),
+    canvasContainer,
+    contextMenu,
+    connectionCreatePopup,
+    viewportApi,
+    addNode,
+    copySelectedNode = null,
+    copyNodeImageToClipboard = null,
+    pasteNode = null,
+    removeNode = null,
+    cloneNode = null,
+    detachCloneNode = null,
+    renameNode = null,
+    enterBatchConnectionMode = null,
+    runWorkflow,
+    getRunConflictInfo = () => ({ blocked: false, count: 0 }),
+    buildNodeRequestPreview = null,
+    createNodeFromConnectionCandidate,
+    fitNodeToContent = null,
+    updateAllConnections,
+    connectionProjection = null,
+    updatePortStyles = () => {},
+    pushHistory = () => {},
+    scheduleSave = () => {},
+    showToast = null,
+    documentRef = document
+}) {
+    const surfaces = getSurfaceCoordinator(documentRef);
+    const nodePicker = createNodePicker({ canvasContainer, viewportApi, addNode, showToast, documentRef });
+    const referenceImageNodeTypes = new Set(['ImageGenerate', 'VideoGenerate', 'TextChat']);
+    const imageCopyNodeTypes = new Set(['ImageImport', 'ImageGenerate', 'ImagePreview', 'ImageSave', 'ImageResize', 'ImageCompare', 'ColorReset', 'CameraControl']);
+    const requestPreviewNodeTypes = new Set(['ImageGenerate', 'VideoGenerate', 'TextChat']);
+    const defaultReferenceImageCount = 5;
+    const maxReferenceImageCount = 64;
+    const defaultCloneNodeCount = 1;
+    const maxCloneNodeCount = 64;
+
+    function setElementVisible(element, visible) {
+        if (!element) return;
+        element.style.display = visible ? 'flex' : 'none';
+    }
+
+    function clearSelection() {
+        return selectionApi.clearSelection();
+    }
+
+    function ensureNodeSelected(nodeEl) {
+        if (state.selectedNodes.has(nodeEl.id)) return;
+        selectionApi.selectNode(nodeEl.id);
+    }
+
+    function updateNodeActionVisibility({ hasNodeTarget, hasSelection }) {
+        const nodeActions = documentRef.getElementById('context-menu-node-actions');
+        const runToHereItem = documentRef.getElementById('context-menu-run-to-here');
+        const runSelectedItem = documentRef.getElementById('context-menu-run-selected');
+        const requestBodyItem = documentRef.getElementById('context-menu-preview-request-body');
+        const renameNodeItem = documentRef.getElementById('context-menu-rename-node');
+        const batchConnectionItem = documentRef.getElementById('context-menu-batch-connection-mode');
+        const disconnectReferenceImagesItem = documentRef.getElementById('context-menu-disconnect-reference-images');
+        const cloneNodeItem = documentRef.getElementById('context-menu-clone-node');
+        const detachCloneNodeItem = documentRef.getElementById('context-menu-detach-clone-node');
+        const copyItem = documentRef.getElementById('context-menu-copy-nodes');
+        const copyImageItem = documentRef.getElementById('context-menu-copy-image');
+        const pasteItem = documentRef.getElementById('context-menu-paste-nodes');
+        const deleteItem = documentRef.getElementById('context-menu-delete-nodes');
+        const divider = documentRef.getElementById('context-menu-node-divider');
+        const targetNode = state.contextMenuNodeId ? state.nodes.get(state.contextMenuNodeId) : null;
+        const isCloneTarget = targetNode?.isClone === true;
+        const hasMultiSelection = state.selectedNodes.size > 1;
+        const showRunToHere = hasNodeTarget && !hasMultiSelection;
+        const showRunSelected = hasMultiSelection;
+        const targetRunConflict = hasNodeTarget
+            ? getRunConflictInfo({ mode: 'target-node', targetNodeId: state.contextMenuNodeId })
+            : { blocked: false, count: 0 };
+        const selectedRunConflict = showRunSelected
+            ? getRunConflictInfo({ mode: 'selected-only', selectedNodeIds: Array.from(state.selectedNodes) })
+            : { blocked: false, count: 0 };
+
+        const applyRunActionState = (element, conflict, defaultTitle) => {
+            if (!element) return;
+            const blocked = conflict?.blocked === true;
+            element.classList.toggle('is-disabled', blocked);
+            element.setAttribute('aria-disabled', blocked ? 'true' : 'false');
+            element.title = blocked
+                ? `当前运行线路上有 ${conflict.count || 1} 个节点仍在运行`
+                : defaultTitle;
+        };
+
+        setElementVisible(runToHereItem, showRunToHere);
+        setElementVisible(runSelectedItem, showRunSelected);
+        applyRunActionState(runToHereItem, showRunToHere ? targetRunConflict : null, '运行到此节点');
+        applyRunActionState(runSelectedItem, showRunSelected ? selectedRunConflict : null, '只运行选中的节点');
+        setElementVisible(requestBodyItem, hasNodeTarget && requestPreviewNodeTypes.has(targetNode?.type));
+        setElementVisible(renameNodeItem, hasNodeTarget && !isCloneTarget);
+        setElementVisible(batchConnectionItem, state.selectedNodes.size === 1);
+        const hasReferenceImageConnections = hasNodeTarget && state.connections.some((connection) => (
+            connection.to.nodeId === targetNode?.id && connection.to.port === 'referenceImages'
+        ));
+        setElementVisible(disconnectReferenceImagesItem, hasReferenceImageConnections && !isCloneTarget);
+        setElementVisible(cloneNodeItem, hasNodeTarget && !isCloneTarget);
+        setElementVisible(detachCloneNodeItem, hasNodeTarget && isCloneTarget);
+        setElementVisible(copyItem, hasSelection);
+        setElementVisible(copyImageItem, hasNodeTarget && state.contextMenuHasImageTarget === true && imageCopyNodeTypes.has(targetNode?.type) && typeof copyNodeImageToClipboard === 'function');
+        setElementVisible(deleteItem, hasSelection);
+        setElementVisible(pasteItem, typeof pasteNode === 'function');
+
+        // Paste is also available on canvas whitespace, at the context-menu pointer.
+        const hasAnyNodeAction = hasNodeTarget || hasSelection || typeof pasteNode === 'function';
+        if (nodeActions) {
+            nodeActions.style.display = hasAnyNodeAction ? 'block' : 'none';
+        }
+        if (divider) {
+            divider.style.display = hasAnyNodeAction ? 'block' : 'none';
+        }
+    }
+
+    let ignoreNextDocumentClickForConnectionPopup = false;
+    let ignoreNextContextMenuClick = false;
+    let closeSubmenuTimer = null;
+
+    function normalizeReferenceImageCount(value, fallback = defaultReferenceImageCount) {
+        const parsed = parseInt(value ?? fallback, 10);
+        if (!Number.isFinite(parsed)) return fallback;
+        return Math.max(0, Math.min(maxReferenceImageCount, parsed));
+    }
+
+    function normalizeCloneNodeCount(value, fallback = defaultCloneNodeCount) {
+        const parsed = parseInt(value ?? fallback, 10);
+        if (!Number.isFinite(parsed)) return fallback;
+        return Math.max(1, Math.min(maxCloneNodeCount, parsed));
+    }
+
+    function escapeHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function renderReferenceImagePort(nodeId, index) {
+        return `<div class="node-port input" data-node-id="${nodeId}" data-port="image_${index + 1}" data-type="image" data-direction="input">
+                <div class="port-dot type-image"></div>
+                <span class="port-label">参考图 ${index + 1}</span>
+            </div>`;
+    }
+
+    function refreshReferenceImagePorts(nodeId, count) {
+        const node = state.nodes.get(nodeId);
+        if (!node || !referenceImageNodeTypes.has(node.type)) return;
+        const inputsSection = node.el?.querySelector('.node-inputs-section');
+        if (!inputsSection) return;
+
+        inputsSection.querySelectorAll('.node-port[data-direction="input"][data-type="image"][data-port^="image_"]').forEach((port) => port.remove());
+        const paramsPort = inputsSection.querySelector('.node-port[data-direction="input"][data-port="params"]');
+        const fragment = documentRef.createDocumentFragment();
+        for (let index = 0; index < count; index += 1) {
+            const wrapper = documentRef.createElement('div');
+            wrapper.innerHTML = renderReferenceImagePort(nodeId, index).trim();
+            fragment.appendChild(wrapper.firstElementChild);
+        }
+        if (paramsPort) {
+            inputsSection.insertBefore(fragment, paramsPort);
+        } else {
+            inputsSection.appendChild(fragment);
+        }
+
+        const validPorts = new Set(Array.from({ length: count }, (_, index) => `image_${index + 1}`));
+        state.connections = state.connections.filter((connection) => (
+            connection.to.nodeId !== nodeId ||
+            !/^image_\d+$/.test(String(connection.to.port || '')) ||
+            validPorts.has(connection.to.port)
+        ));
+        node.referenceImageCount = count;
+        node.data = node.data || {};
+        node.data.referenceImageCount = count;
+        if (typeof fitNodeToContent === 'function') {
+            fitNodeToContent(nodeId, { reason: 'reference-image-port-count-change' });
+        }
+        connectionProjection?.nodeGeometryChanged(nodeId);
+        updatePortStyles();
+        const requestFrame = documentRef.defaultView?.requestAnimationFrame;
+        if (typeof requestFrame === 'function') {
+            requestFrame(() => {
+                connectionProjection?.nodeGeometryChanged(nodeId);
+                updatePortStyles();
+            });
+        }
+        scheduleSave();
+    }
+
+    function getReferenceImageCountDialog() {
+        let dialog = documentRef.getElementById('reference-image-count-dialog');
+        if (dialog) return dialog;
+        dialog = documentRef.createElement('div');
+        dialog.id = 'reference-image-count-dialog';
+        dialog.className = 'reference-image-count-dialog hidden';
+        (documentRef.body || canvasContainer).appendChild(dialog);
+        return dialog;
+    }
+
+    function closeReferenceImageCountDialog() {
+        getReferenceImageCountDialog().classList.add('hidden');
+    }
+
+    function getCloneNodeCountDialog() {
+        let dialog = documentRef.getElementById('clone-node-count-dialog');
+        if (dialog) return dialog;
+        dialog = documentRef.createElement('div');
+        dialog.id = 'clone-node-count-dialog';
+        dialog.className = 'reference-image-count-dialog clone-node-count-dialog hidden';
+        (documentRef.body || canvasContainer).appendChild(dialog);
+        return dialog;
+    }
+
+    function closeCloneNodeCountDialog() {
+        getCloneNodeCountDialog().classList.add('hidden');
+    }
+
+    function getNodeRenameDialog() {
+        let dialog = documentRef.getElementById('node-rename-dialog');
+        if (dialog) return dialog;
+        dialog = documentRef.createElement('div');
+        dialog.id = 'node-rename-dialog';
+        dialog.className = 'reference-image-count-dialog node-rename-dialog hidden';
+        (documentRef.body || canvasContainer).appendChild(dialog);
+        return dialog;
+    }
+
+    function closeNodeRenameDialog() {
+        getNodeRenameDialog().classList.add('hidden');
+    }
+
+    function getRequestBodyPreviewDialog() {
+        let dialog = documentRef.getElementById('node-request-body-preview-dialog');
+        if (dialog) return dialog;
+        dialog = documentRef.createElement('div');
+        dialog.id = 'node-request-body-preview-dialog';
+        dialog.className = 'reference-image-count-dialog node-request-body-preview-dialog hidden';
+        (documentRef.body || canvasContainer).appendChild(dialog);
+        return dialog;
+    }
+
+    function closeRequestBodyPreviewDialog() {
+        getRequestBodyPreviewDialog().classList.add('hidden');
+    }
+
+    function redactLongRequestValue(value, path = '') {
+        if (typeof value === 'string') {
+            const isDataUrl = /^data:[^,]+;base64,/i.test(value);
+            const looksLikeBase64 = value.length > 600 && /^[A-Za-z0-9+/=\r\n]+$/.test(value.slice(0, 600));
+            const isImagePath = /image|images|content\.\d+\.image_url\.url|reference/i.test(path);
+            if (isDataUrl || looksLikeBase64 || (isImagePath && value.length > 240) || value.length > 1200) {
+                return `[已省略 ${value.length} 字符，点击“显示完整请求体”查看]`;
+            }
+            return value;
+        }
+        if (Array.isArray(value)) return value.map((item, index) => redactLongRequestValue(item, `${path}.${index}`));
+        if (value && typeof value === 'object') {
+            return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+                key,
+                redactLongRequestValue(item, path ? `${path}.${key}` : key)
+            ]));
+        }
+        return value;
+    }
+
+    function stringifyRequestBodyPreview(preview, showFull = false) {
+        const payload = showFull ? preview : {
+            ...preview,
+            requestBody: redactLongRequestValue(preview.requestBody, 'requestBody'),
+            multipartFields: redactLongRequestValue(preview.multipartFields, 'multipartFields')
+        };
+        return JSON.stringify(payload, null, 2);
+    }
+
+    function openRequestBodyPreviewDialog(nodeId) {
+        if (typeof buildNodeRequestPreview !== 'function') {
+            showToast?.('当前版本未接入请求体预览能力', 'warning');
+            return;
+        }
+        let preview = null;
+        try {
+            preview = buildNodeRequestPreview(nodeId);
+        } catch (error) {
+            showToast?.(`请求体预览失败：${error.message || error}`, 'error', 5000);
+            return;
+        }
+
+        const dialog = getRequestBodyPreviewDialog();
+        dialog.innerHTML = `
+            <div class="reference-image-count-backdrop" data-close-request-body-preview="true"></div>
+            <div class="reference-image-count-panel node-request-body-preview-panel" role="dialog" aria-modal="true" aria-labelledby="node-request-body-preview-title">
+                <div class="reference-image-count-header">
+                    <h3 id="node-request-body-preview-title">查看请求体</h3>
+                    <button type="button" class="reference-image-count-close" data-close-request-body-preview="true" title="关闭">×</button>
+                </div>
+                <div class="reference-image-count-body node-request-body-preview-body">
+                    <div class="node-request-body-preview-meta">
+                        <span>${escapeHtml(preview.method || 'POST')}</span>
+                        <span>${escapeHtml(preview.protocol || '')}</span>
+                        <span>${escapeHtml(preview.contentType || 'application/json')}</span>
+                    </div>
+                    <div class="node-request-body-preview-url">${escapeHtml(preview.url || '')}</div>
+                    ${preview.note ? `<p>${escapeHtml(preview.note)}</p>` : ''}
+                    <pre class="node-request-body-preview-code"><code></code></pre>
+                </div>
+                <div class="reference-image-count-footer">
+                    <button type="button" class="btn btn-secondary" data-close-request-body-preview="true">关闭</button>
+                    <button type="button" class="btn btn-primary" id="btn-toggle-full-request-body">显示完整请求体</button>
+                </div>
+            </div>
+        `;
+        const code = dialog.querySelector('.node-request-body-preview-code code');
+        const toggle = dialog.querySelector('#btn-toggle-full-request-body');
+        let showFull = false;
+        const render = () => {
+            if (code) code.textContent = stringifyRequestBodyPreview(preview, showFull);
+            if (toggle) toggle.textContent = showFull ? '隐藏过长数据' : '显示完整请求体';
+        };
+        render();
+        dialog.classList.remove('hidden');
+        dialog.querySelectorAll('[data-close-request-body-preview="true"]').forEach((element) => {
+            element.addEventListener('click', closeRequestBodyPreviewDialog);
+        });
+        toggle?.addEventListener('click', () => {
+            showFull = !showFull;
+            render();
+        });
+    }
+
+    function openNodeRenameDialog(nodeId) {
+        const node = state.nodes.get(nodeId);
+        if (!node || typeof renameNode !== 'function') return;
+        const currentTitle = node.customTitle || node.defaultTitle || node.el?.querySelector('.node-title')?.textContent || '';
+        const dialog = getNodeRenameDialog();
+        dialog.innerHTML = `
+            <div class="reference-image-count-backdrop" data-close-node-rename="true"></div>
+            <div class="reference-image-count-panel" role="dialog" aria-modal="true" aria-labelledby="node-rename-title">
+                <div class="reference-image-count-header">
+                    <h3 id="node-rename-title">重命名节点</h3>
+                    <button type="button" class="reference-image-count-close" data-close-node-rename="true" title="关闭">×</button>
+                </div>
+                <div class="reference-image-count-body">
+                    <label for="node-rename-input">节点名称</label>
+                    <input id="node-rename-input" type="text" value="${escapeHtml(currentTitle)}" />
+                    <p>留空后点击确定，将还原节点原本的名字。</p>
+                </div>
+                <div class="reference-image-count-footer">
+                    <button type="button" class="btn btn-secondary" data-close-node-rename="true">取消</button>
+                    <button type="button" class="btn btn-primary" id="btn-confirm-node-rename">确定</button>
+                </div>
+            </div>
+        `;
+        dialog.classList.remove('hidden');
+        const input = dialog.querySelector('#node-rename-input');
+        input?.focus();
+        input?.select();
+        dialog.querySelectorAll('[data-close-node-rename="true"]').forEach((element) => {
+            element.addEventListener('click', closeNodeRenameDialog);
+        });
+        dialog.querySelector('#btn-confirm-node-rename')?.addEventListener('click', () => {
+            renameNode(nodeId, input?.value ?? '');
+            closeNodeRenameDialog();
+        });
+        input?.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') dialog.querySelector('#btn-confirm-node-rename')?.click();
+        });
+    }
+
+    function openCloneNodeCountDialog(nodeId) {
+        const node = state.nodes.get(nodeId);
+        if (!node || node.isClone === true || typeof cloneNode !== 'function') return;
+        const dialog = getCloneNodeCountDialog();
+        dialog.innerHTML = `
+            <div class="reference-image-count-backdrop" data-close-clone-node-count="true"></div>
+            <div class="reference-image-count-panel" role="dialog" aria-modal="true" aria-labelledby="clone-node-count-title">
+                <div class="reference-image-count-header">
+                    <h3 id="clone-node-count-title">克隆节点</h3>
+                    <button type="button" class="reference-image-count-close" data-close-clone-node-count="true" title="关闭">×</button>
+                </div>
+                <div class="reference-image-count-body">
+                    <label for="clone-node-count-input">克隆数量</label>
+                    <div class="reference-image-count-stepper">
+                        <button type="button" class="reference-image-count-step" data-clone-node-count-delta="-1" title="减少" aria-label="减少克隆节点数量">−</button>
+                        <input id="clone-node-count-input" type="number" min="1" max="${maxCloneNodeCount}" step="1" value="${defaultCloneNodeCount}" />
+                        <button type="button" class="reference-image-count-step" data-clone-node-count-delta="1" title="增加" aria-label="增加克隆节点数量">+</button>
+                    </div>
+                    <label class="clone-node-option-row" for="clone-node-include-upstream">
+                        <span class="clone-node-option-text">携带上游连接线</span>
+                        <span class="toggle-switch">
+                            <input id="clone-node-include-upstream" type="checkbox" />
+                            <span class="toggle-slider"></span>
+                        </span>
+                    </label>
+                    <p>一次最多创建 ${maxCloneNodeCount} 个克隆节点；克隆节点会继续同步源节点参数，如需单独编辑可右键独立化。</p>
+                </div>
+                <div class="reference-image-count-footer">
+                    <button type="button" class="btn btn-secondary" data-close-clone-node-count="true">取消</button>
+                    <button type="button" class="btn btn-primary" id="btn-confirm-clone-node-count">确定</button>
+                </div>
+            </div>
+        `;
+        dialog.classList.remove('hidden');
+        const input = dialog.querySelector('#clone-node-count-input');
+        const includeUpstreamInput = dialog.querySelector('#clone-node-include-upstream');
+        input?.focus();
+        input?.select();
+        dialog.querySelectorAll('[data-close-clone-node-count="true"]').forEach((element) => {
+            element.addEventListener('click', closeCloneNodeCountDialog);
+        });
+        dialog.querySelector('#btn-confirm-clone-node-count')?.addEventListener('click', () => {
+            const count = normalizeCloneNodeCount(input?.value);
+            cloneNode(nodeId, count, { includeUpstreamConnections: includeUpstreamInput?.checked === true });
+            closeCloneNodeCountDialog();
+        });
+        dialog.querySelectorAll('[data-clone-node-count-delta]').forEach((button) => {
+            button.addEventListener('click', () => {
+                const delta = parseInt(button.dataset.cloneNodeCountDelta || '0', 10) || 0;
+                const nextCount = normalizeCloneNodeCount((parseInt(input?.value || '1', 10) || 1) + delta);
+                if (input) input.value = String(nextCount);
+            });
+        });
+        input?.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') dialog.querySelector('#btn-confirm-clone-node-count')?.click();
+        });
+    }
+
+    function openReferenceImageCountDialog(nodeId) {
+        const node = state.nodes.get(nodeId);
+        if (!node || !referenceImageNodeTypes.has(node.type)) return;
+        const currentCount = normalizeReferenceImageCount(node.referenceImageCount ?? node.data?.referenceImageCount);
+        const dialog = getReferenceImageCountDialog();
+        dialog.innerHTML = `
+            <div class="reference-image-count-backdrop" data-close-reference-image-count="true"></div>
+            <div class="reference-image-count-panel" role="dialog" aria-modal="true" aria-labelledby="reference-image-count-title">
+                <div class="reference-image-count-header">
+                    <h3 id="reference-image-count-title">修改参考图数量</h3>
+                    <button type="button" class="reference-image-count-close" data-close-reference-image-count="true" title="关闭">×</button>
+                </div>
+                <div class="reference-image-count-body">
+                    <label for="reference-image-count-input">参考图数量</label>
+                    <div class="reference-image-count-stepper">
+                        <button type="button" class="reference-image-count-step" data-reference-image-count-delta="-1" title="减少" aria-label="减少参考图数量">−</button>
+                        <input id="reference-image-count-input" type="number" min="0" max="${maxReferenceImageCount}" step="1" value="${currentCount}" />
+                        <button type="button" class="reference-image-count-step" data-reference-image-count-delta="1" title="增加" aria-label="增加参考图数量">+</button>
+                    </div>
+                    <p>默认数字是 5，不建议设置超过 16 个参考图，参考图太多会导致稳定性下降，具体支持多少参考图需要看 API 供应商，设置过多可能会被忽略</p>
+                </div>
+                <div class="reference-image-count-footer">
+                    <button type="button" class="btn btn-secondary" data-close-reference-image-count="true">取消</button>
+                    <button type="button" class="btn btn-primary" id="btn-confirm-reference-image-count">确定</button>
+                </div>
+            </div>
+        `;
+        dialog.classList.remove('hidden');
+        const input = dialog.querySelector('#reference-image-count-input');
+        input?.focus();
+        input?.select();
+        dialog.querySelectorAll('[data-close-reference-image-count="true"]').forEach((element) => {
+            element.addEventListener('click', closeReferenceImageCountDialog);
+        });
+        dialog.querySelector('#btn-confirm-reference-image-count')?.addEventListener('click', () => {
+            const nextCount = normalizeReferenceImageCount(input?.value, currentCount);
+            refreshReferenceImagePorts(nodeId, nextCount);
+            closeReferenceImageCountDialog();
+            showToast?.(`参考图数量已设置为 ${nextCount}`, 'success');
+        });
+        dialog.querySelectorAll('[data-reference-image-count-delta]').forEach((button) => {
+            button.addEventListener('click', () => {
+                const delta = parseInt(button.dataset.referenceImageCountDelta || '0', 10) || 0;
+                const nextCount = normalizeReferenceImageCount((parseInt(input?.value || '0', 10) || 0) + delta, currentCount);
+                if (input) input.value = String(nextCount);
+            });
+        });
+        input?.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') dialog.querySelector('#btn-confirm-reference-image-count')?.click();
+        });
+    }
+
+    function getContextSubmenus() {
+        return Array.from(documentRef.querySelectorAll('[data-context-submenu]'));
+    }
+
+    function closeConnectionCreatePopup() {
+        surfaces?.forgetPopover('connection-create');
+        state.connectionCreatePopup = null;
+        connectionCreatePopup?.classList.add('hidden');
+        if (connectionCreatePopup) {
+            connectionCreatePopup.innerHTML = '';
+        }
+    }
+
+    function closeContextMenu() {
+        surfaces?.forgetPopover('canvas-context');
+        contextMenu?.classList.add('hidden');
+        closeContextSubmenus();
+    }
+
+    function cancelSubmenuClose() {
+        if (!closeSubmenuTimer) return;
+        clearTimeout(closeSubmenuTimer);
+        closeSubmenuTimer = null;
+    }
+
+    function closeContextSubmenus() {
+        surfaces?.forgetPopover('canvas-context-child');
+        cancelSubmenuClose();
+        getContextSubmenus().forEach((submenu) => submenu.classList.add('hidden'));
+        contextMenu?.querySelectorAll('[data-submenu-target]').forEach((trigger) => trigger.classList.remove('is-open'));
+    }
+
+    function scheduleSubmenuClose() {
+        cancelSubmenuClose();
+        closeSubmenuTimer = setTimeout(() => {
+            closeContextSubmenus();
+        }, 180);
+    }
+
+    function handleContextMenuItemSelection(item) {
+        if (!item) return;
+        if (item.dataset.submenuTarget) {
+            openContextSubmenu(item);
+            return;
+        }
+        if (item.classList.contains('is-disabled') || item.getAttribute('aria-disabled') === 'true') {
+            showToast?.(item.title || '当前运行范围内有节点正在运行，请等待完成后再运行', 'warning');
+            closeContextMenu();
+            return;
+        }
+
+        try {
+            if (item.id === 'context-menu-search-nodes') {
+                nodePicker.open(state.contextMenu);
+                return;
+            }
+            if (item.id === 'context-menu-copy-nodes') {
+                copySelectedNode?.();
+                return;
+            }
+
+            if (item.id === 'context-menu-copy-image') {
+                if (state.contextMenuNodeId) void copyNodeImageToClipboard(state.contextMenuNodeId, state.contextMenuImageSource);
+                return;
+            }
+
+            if (item.id === 'context-menu-paste-nodes') {
+                const position = viewportApi.screenToCanvas(state.contextMenu.x, state.contextMenu.y);
+                pasteNode?.({ position, includeExternalConnections: true });
+                return;
+            }
+
+            if (item.id === 'context-menu-delete-nodes') {
+                const nodeId = state.contextMenuNodeId || Array.from(state.selectedNodes)[0];
+                if (nodeId) removeNode?.(nodeId);
+                return;
+            }
+
+            if (item.id === 'context-menu-run-to-here') {
+                if (state.contextMenuNodeId) {
+                    runWorkflow({
+                        mode: 'target-node',
+                        targetNodeId: state.contextMenuNodeId
+                    });
+                }
+                return;
+            }
+
+            if (item.id === 'context-menu-run-selected') {
+                if (state.selectedNodes.size > 0) {
+                    runWorkflow({
+                        mode: 'selected-only',
+                        selectedNodeIds: Array.from(state.selectedNodes)
+                    });
+                }
+                return;
+            }
+
+            if (item.id === 'context-menu-preview-request-body') {
+                const nodeId = state.contextMenuNodeId;
+                if (nodeId) openRequestBodyPreviewDialog(nodeId);
+                return;
+            }
+
+            if (item.id === 'context-menu-rename-node') {
+                const nodeId = state.contextMenuNodeId;
+                if (nodeId) openNodeRenameDialog(nodeId);
+                return;
+            }
+
+            if (item.id === 'context-menu-batch-connection-mode') {
+                const nodeId = state.selectedNodes.size === 1
+                    ? Array.from(state.selectedNodes)[0]
+                    : state.contextMenuNodeId;
+                if (nodeId && typeof enterBatchConnectionMode === 'function') {
+                    enterBatchConnectionMode(nodeId);
+                }
+                return;
+            }
+
+            if (item.id === 'context-menu-disconnect-reference-images') {
+                const nodeId = state.contextMenuNodeId;
+                const referenceConnections = state.connections.filter((connection) => (
+                    connection.to.nodeId === nodeId && connection.to.port === 'referenceImages'
+                ));
+                if (referenceConnections.length === 0) return;
+                const confirmed = documentRef.defaultView?.confirm?.(`确认断开 ${referenceConnections.length} 条参考图连接？`) === true;
+                if (!confirmed) return;
+                const result = disconnectReferenceImageConnections({ state, nodeId, pushHistory });
+                if (result.blocked) {
+                    showToast?.('节点正在运行，暂不能修改连线', 'warning');
+                    return;
+                }
+                if (result.disconnected === 0) return;
+                updatePortStyles();
+                connectionProjection?.topologyChanged({
+                    nodeIds: [...new Set(referenceConnections.flatMap((connection) => [
+                        connection.from?.nodeId,
+                        connection.to.nodeId
+                    ]).filter(Boolean))],
+                    connectionIds: referenceConnections.map((connection) => connection.id).filter(Boolean)
+                });
+                connectionProjection?.nodeGeometryChanged(nodeId);
+                scheduleSave();
+                showToast?.('已断开全部参考图', 'success');
+                return;
+            }
+
+            if (item.id === 'context-menu-clone-node') {
+                const nodeId = state.contextMenuNodeId;
+                if (nodeId && typeof cloneNode === 'function') {
+                    openCloneNodeCountDialog(nodeId);
+                }
+                return;
+            }
+
+            if (item.id === 'context-menu-detach-clone-node') {
+                const nodeId = state.contextMenuNodeId;
+                if (nodeId && typeof detachCloneNode === 'function') {
+                    detachCloneNode(nodeId);
+                }
+                return;
+            }
+
+            if (item.dataset.type) {
+                const pos = viewportApi.screenToCanvas(state.contextMenu.x, state.contextMenu.y);
+                const nodeId = addNode(item.dataset.type, pos.x, pos.y);
+                if (nodeId) nodePicker.record(item.dataset.type);
+                if (!nodeId && showToast) {
+                    showToast(`创建节点失败：${item.dataset.type}`, 'error');
+                }
+            }
+        } catch (error) {
+            if (showToast) {
+                showToast(`创建节点失败：${error.message || error}`, 'error', 5000);
+            }
+            throw error;
+        } finally {
+            closeContextMenu();
+        }
+    }
+
+    function positionFloatingMenu(menu, clientX, clientY) {
+        if (!menu) return;
+        const padding = 8;
+        menu.style.left = `${clientX}px`;
+        menu.style.top = `${clientY}px`;
+        menu.classList.remove('hidden');
+
+        const rect = menu.getBoundingClientRect();
+        const viewportWidth = documentRef.defaultView?.innerWidth || documentRef.documentElement.clientWidth || 0;
+        const viewportHeight = documentRef.defaultView?.innerHeight || documentRef.documentElement.clientHeight || 0;
+        const nextLeft = Math.max(padding, Math.min(clientX, viewportWidth - rect.width - padding));
+        const nextTop = Math.max(padding, Math.min(clientY, viewportHeight - rect.height - padding));
+        menu.style.left = `${nextLeft}px`;
+        menu.style.top = `${nextTop}px`;
+    }
+
+    function positionSubmenu(submenu, trigger) {
+        if (!submenu || !trigger) return;
+
+        const padding = 8;
+        const gap = 6;
+        const triggerRect = trigger.getBoundingClientRect();
+        const viewportWidth = documentRef.defaultView?.innerWidth || documentRef.documentElement.clientWidth || 0;
+        const viewportHeight = documentRef.defaultView?.innerHeight || documentRef.documentElement.clientHeight || 0;
+
+        submenu.style.left = `${triggerRect.right + gap}px`;
+        submenu.style.top = `${triggerRect.top}px`;
+        submenu.classList.remove('hidden');
+
+        const rect = submenu.getBoundingClientRect();
+        const hasRoomRight = triggerRect.right + gap + rect.width <= viewportWidth - padding;
+        const nextLeft = hasRoomRight
+            ? triggerRect.right + gap
+            : Math.max(padding, triggerRect.left - rect.width - gap);
+        const nextTop = Math.max(padding, Math.min(triggerRect.top, viewportHeight - rect.height - padding));
+
+        submenu.style.left = `${nextLeft}px`;
+        submenu.style.top = `${nextTop}px`;
+    }
+
+    function openContextSubmenu(trigger) {
+        const submenuId = trigger?.dataset.submenuTarget;
+        const submenu = submenuId ? documentRef.getElementById(submenuId) : null;
+        if (!trigger || !submenu || contextMenu?.classList.contains('hidden')) return;
+
+        cancelSubmenuClose();
+        getContextSubmenus().forEach((entry) => {
+            if (entry !== submenu) entry.classList.add('hidden');
+        });
+        contextMenu?.querySelectorAll('[data-submenu-target]').forEach((entry) => {
+            if (entry !== trigger) entry.classList.remove('is-open');
+        });
+        trigger.classList.add('is-open');
+        positionSubmenu(submenu, trigger);
+        surfaces?.openPopover('canvas-context-child', { element: submenu, trigger, parent: 'canvas-context', close: closeContextSubmenus });
+    }
+
+    function openConnectionCreatePopup(popupState) {
+        if (!connectionCreatePopup) return;
+        state.connectionCreatePopup = popupState;
+        ignoreNextDocumentClickForConnectionPopup = true;
+        connectionCreatePopup.style.left = `${popupState.screenX}px`;
+        connectionCreatePopup.style.top = `${popupState.screenY}px`;
+        connectionCreatePopup.innerHTML = [
+            '<div class="context-menu-header">创建并连接节点</div>',
+            ...popupState.candidates.map((candidate) => (`
+                <div class="context-menu-item" data-popup-node-type="${candidate.type}">
+                    ${candidate.title}
+                </div>
+            `))
+        ].join('');
+        connectionCreatePopup.classList.remove('hidden');
+        surfaces?.openPopover('connection-create', { element: connectionCreatePopup, trigger: canvasContainer, close: closeConnectionCreatePopup });
+        positionFloatingMenu(connectionCreatePopup, popupState.screenX, popupState.screenY);
+    }
+
+    function isPointInsideRect(clientX, clientY, rect) {
+        if (!rect) return false;
+        return (
+            clientX >= rect.left &&
+            clientX <= rect.right &&
+            clientY >= rect.top &&
+            clientY <= rect.bottom
+        );
+    }
+
+    function getToolbarOrSidebarHoverZoneTarget(event) {
+        const target = event.target;
+        const chromeTarget = target?.closest?.('#toolbar, #side-bar');
+        if (!chromeTarget) return null;
+
+        const canvasRect = canvasContainer?.getBoundingClientRect?.();
+        if (!isPointInsideRect(event.clientX, event.clientY, canvasRect)) return null;
+
+        const chromeRect = chromeTarget.getBoundingClientRect();
+        if (isPointInsideRect(event.clientX, event.clientY, chromeRect)) return null;
+
+        return chromeTarget;
+    }
+
+    function openCanvasContextMenu(event, target = event.target) {
+        event.preventDefault();
+        if (state.isCutting || state.justCut) return;
+
+        closeConnectionCreatePopup();
+        state.contextMenu = { x: event.clientX, y: event.clientY };
+
+        const nodeEl = target?.closest?.('.node');
+
+        if (nodeEl) {
+            state.contextMenuNodeId = nodeEl.id;
+            state.contextMenuHasImageTarget = isImageContextTarget(target, event);
+            const image = target?.matches?.('img') ? target : target?.closest?.(IMAGE_CONTEXT_TARGET_SELECTOR)?.querySelector?.('img');
+            state.contextMenuImageSource = state.contextMenuHasImageTarget
+                ? (image?.dataset?.originalSrc || image?.currentSrc || image?.src || '')
+                : '';
+            ensureNodeSelected(nodeEl);
+        } else {
+            state.contextMenuNodeId = null;
+            state.contextMenuHasImageTarget = false;
+            state.contextMenuImageSource = '';
+        }
+
+        updateNodeActionVisibility({
+            hasNodeTarget: Boolean(state.contextMenuNodeId),
+            hasSelection: state.selectedNodes.size > 0
+        });
+        closeContextSubmenus();
+
+        positionFloatingMenu(contextMenu, event.clientX, event.clientY);
+        surfaces?.openPopover('canvas-context', { element: contextMenu, trigger: target, close: closeContextMenu });
+    }
+
+    function initConnectionCreatePopup() {
+        connectionCreatePopup?.addEventListener('click', (e) => {
+            const item = e.target.closest('[data-popup-node-type]');
+            if (!item || !state.connectionCreatePopup) return;
+            const candidate = state.connectionCreatePopup.candidates.find((entry) => entry.type === item.dataset.popupNodeType);
+            if (!candidate) return;
+            createNodeFromConnectionCandidate?.(
+                state.connectionCreatePopup.source,
+                candidate,
+                state.connectionCreatePopup.canvasX,
+                state.connectionCreatePopup.canvasY
+            );
+            closeConnectionCreatePopup();
+        });
+    }
+
+    function initContextMenu() {
+        documentRef.querySelectorAll('#toolbar, #side-bar').forEach((chromeElement) => {
+            chromeElement.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                closeContextMenu();
+                closeConnectionCreatePopup();
+            });
+        });
+
+        canvasContainer.addEventListener('contextmenu', (e) => {
+            openCanvasContextMenu(e);
+        });
+
+        documentRef.addEventListener('contextmenu', (e) => {
+            if (!getToolbarOrSidebarHoverZoneTarget(e)) return;
+            e.stopPropagation();
+            openCanvasContextMenu(e, canvasContainer);
+        });
+
+        documentRef.addEventListener('click', (e) => {
+            if (ignoreNextDocumentClickForConnectionPopup) {
+                ignoreNextDocumentClickForConnectionPopup = false;
+            } else if (connectionCreatePopup && !connectionCreatePopup.contains(e.target)) {
+                closeConnectionCreatePopup();
+            }
+            const isInsideSubmenu = getContextSubmenus().some((submenu) => submenu.contains(e.target));
+            if (!contextMenu.contains(e.target) && !isInsideSubmenu) closeContextMenu();
+
+            if (e.target.id === 'canvas-container' && !state.justDragged) {
+                clearSelection();
+            }
+        });
+
+        documentRef.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                closeContextMenu();
+                closeConnectionCreatePopup();
+                closeReferenceImageCountDialog();
+                closeNodeRenameDialog();
+                closeRequestBodyPreviewDialog();
+            }
+        });
+
+        contextMenu.addEventListener('pointerover', (e) => {
+            const submenuTrigger = e.target.closest('[data-submenu-target]');
+            if (submenuTrigger) {
+                openContextSubmenu(submenuTrigger);
+            } else if (e.target.closest('.context-menu-item')) {
+                closeContextSubmenus();
+            }
+        });
+
+        contextMenu.addEventListener('pointerleave', scheduleSubmenuClose);
+        getContextSubmenus().forEach((submenu) => {
+            submenu.addEventListener('pointerenter', cancelSubmenuClose);
+            submenu.addEventListener('pointerleave', scheduleSubmenuClose);
+        });
+
+        contextMenu.addEventListener('pointerdown', (e) => {
+            const item = e.target.closest('.context-menu-item');
+            if (!item || !contextMenu.contains(item)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            ignoreNextContextMenuClick = true;
+            handleContextMenuItemSelection(item);
+        });
+
+        contextMenu.addEventListener('click', (e) => {
+            const item = e.target.closest('.context-menu-item');
+            if (!item || !contextMenu.contains(item)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (ignoreNextContextMenuClick) {
+                ignoreNextContextMenuClick = false;
+                return;
+            }
+            handleContextMenuItemSelection(item);
+        });
+
+        getContextSubmenus().forEach((submenu) => {
+            submenu.addEventListener('pointerdown', (e) => {
+                const item = e.target.closest('.context-menu-item');
+                if (!item) return;
+                e.preventDefault();
+                e.stopPropagation();
+                ignoreNextContextMenuClick = true;
+                handleContextMenuItemSelection(item);
+            });
+
+            submenu.addEventListener('click', (e) => {
+                const item = e.target.closest('.context-menu-item');
+                if (!item) return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (ignoreNextContextMenuClick) {
+                    ignoreNextContextMenuClick = false;
+                    return;
+                }
+                handleContextMenuItemSelection(item);
+            });
+        });
+
+        initConnectionCreatePopup();
+    }
+
+    return {
+        initContextMenu,
+        openConnectionCreatePopup,
+        closeContextMenu,
+        closeConnectionCreatePopup
+    };
+}

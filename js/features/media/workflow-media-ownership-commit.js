@@ -1,0 +1,250 @@
+import { createMediaOwnershipTransition } from './media-ownership-transition.js';
+
+const MEDIA_OWNER_TYPES = Object.freeze({
+    ImageImport: 'workflow-import'
+});
+const MEDIA_OWNER_NODE_TYPES = new Set([
+    'ImageGenerate', 'ImagePreview', 'ImageImport', 'ImageResize', 'ImageSave', 'ImageCompare', 'ImageMerge', 'VideoGenerate'
+]);
+
+function readMediaAssetKeys(node) {
+    const keys = Array.isArray(node?.data?.mediaAssetKeys)
+        ? node.data.mediaAssetKeys
+        : (Array.isArray(node?.mediaAssetKeys) ? node.mediaAssetKeys : []);
+    const importKey = node?.imageImportAssetKey || node?.data?.imageImportAssetKey;
+    const result = [...keys, ...(keys.length === 0 && importKey ? [importKey] : [])]
+        .filter((key) => typeof key === 'string' && key.startsWith('media:'));
+    const videos = node?.data?.videos ?? node?.videos;
+    const single = node?.data?.video ?? node?.video;
+    const videoKeys = (Array.isArray(videos) && videos.length ? videos.map(video => video?.assetKey)
+        : [single?.assetKey || node?.data?.videoAssetKey || node?.videoAssetKey])
+        .filter(key => typeof key === 'string' && key.startsWith('media:'));
+    // Existing video-node manifests may already contain the video list. Merge
+    // missing occurrences while keeping repeated batch positions and order.
+    const available = new Map(), required = new Map();
+    result.forEach(key => available.set(key, (available.get(key) || 0) + 1));
+    for (const key of videoKeys) {
+        const count = (required.get(key) || 0) + 1; required.set(key, count);
+        if (count > (available.get(key) || 0)) result.push(key);
+    }
+    return result;
+}
+
+export function getPromptAgentResultRuns(workflow) {
+    const conversation = workflow?.promptAgent;
+    const seen = new Set();
+    return [...(conversation?.archivedMessages || []), ...(conversation?.messages || [])]
+        .flatMap((message) => Array.isArray(message?.runs) ? message.runs : [])
+        .filter((run) => {
+            if (!run?.runId || seen.has(run.runId)) return false;
+            seen.add(run.runId);
+            return true;
+        });
+}
+
+export function collectWorkflowMediaOwnerLists(workflow) {
+    const nodes = (workflow?.nodes || []).flatMap((node) => {
+        const assetKeys = readMediaAssetKeys(node);
+        if (!node?.id || (!MEDIA_OWNER_NODE_TYPES.has(node.type) && assetKeys.length === 0)) return [];
+        return [{
+            ownerType: getWorkflowMediaOwnerType(node),
+            ownerId: node.id,
+            assetKeys
+        }];
+    });
+    return [...nodes, ...getPromptAgentResultRuns(workflow).map((run) => ({
+        ownerType: 'prompt-agent-result', ownerId: run.runId, assetKeys: readMediaAssetKeys(run)
+    }))];
+}
+
+export function getWorkflowMediaOwnerType(node) {
+    return MEDIA_OWNER_TYPES[node?.type] || 'workflow-node';
+}
+
+export function prepareWorkflowMediaOwnershipCommit(workflow, { newWorkflowIdentity = false } = {}) {
+    if (!workflow?.workflowId) throw new Error('Workflow identity is required for Media asset ownership');
+    const previousRevision = newWorkflowIdentity ? 0 : Number(workflow.mediaOwnershipRevision || 0);
+    return {
+        ...workflow,
+        mediaOwnershipRevision: Math.max(0, previousRevision) + 1
+    };
+}
+
+export function createWorkflowMediaOwnershipCommitter({
+    getStorageSafetyStatus,
+    getMediaOwnerReferenceList,
+    listMediaOwnerReferenceLists = async () => [],
+    recordMediaWorkflowRevision,
+    replaceMediaOwnerReferenceList,
+    removeMediaReference = async () => false,
+    recordMediaOwnershipReconciliation = async () => false
+}) {
+    const transition = createMediaOwnershipTransition({
+        replaceOwnerReferenceList: replaceMediaOwnerReferenceList,
+        releaseTemporaryOwner: async ({ owner, nextAssetKeys }) => {
+            const results = await Promise.all((nextAssetKeys || []).map((assetKey) => (
+                removeMediaReference(owner.ownerType, owner.ownerId, assetKey)
+            )));
+            return { status: results.every(Boolean) ? 'committed' : 'needs-reconciliation' };
+        }
+    });
+    const expectedOwnerGenerations = new Map();
+
+    function expectNextOwnerGeneration({ workflowId, ownerType, ownerId, generation, documentRevision, storageEpoch }) {
+        expectedOwnerGenerations.set(`${workflowId}\0${ownerType}\0${ownerId}`, {
+            generation: Number(generation),
+            documentRevision: Number(documentRevision),
+            storageEpoch: String(storageEpoch || '')
+        });
+    }
+
+    function clearExpectedOwnerGeneration({ workflowId, ownerType, ownerId }) {
+        expectedOwnerGenerations.delete(`${workflowId}\0${ownerType}\0${ownerId}`);
+    }
+
+    async function validateExpectedStorageEpoch(workflowId) {
+        const expectations = Array.from(expectedOwnerGenerations.entries())
+            .filter(([key]) => key.startsWith(`${workflowId}\0`));
+        if (expectations.length === 0) return true;
+        const storageEpoch = String((await getStorageSafetyStatus())?.storageEpoch || '');
+        const valid = storageEpoch && expectations.every(([, value]) => value.storageEpoch === storageEpoch);
+        if (!valid) expectations.forEach(([key]) => expectedOwnerGenerations.delete(key));
+        return valid;
+    }
+
+    function getExpectedStorageEpoch(workflowId) {
+        const expectation = Array.from(expectedOwnerGenerations.entries())
+            .find(([key]) => key.startsWith(`${workflowId}\0`));
+        return expectation?.[1]?.storageEpoch || '';
+    }
+
+    async function commitPersistedWorkflow(workflow) {
+        const workflowId = String(workflow?.workflowId || '').trim();
+        const documentRevision = Number(workflow?.mediaOwnershipRevision || 0);
+        if (!workflowId || !Number.isInteger(documentRevision) || documentRevision < 1) return false;
+
+        const safety = await getStorageSafetyStatus();
+        const storageEpoch = String(safety?.storageEpoch || '');
+        if (!storageEpoch) return false;
+        const staleExpectationKeys = Array.from(expectedOwnerGenerations.entries())
+            .filter(([key, value]) => key.startsWith(`${workflowId}\0`) && value.storageEpoch && value.storageEpoch !== storageEpoch)
+            .map(([key]) => key);
+        if (staleExpectationKeys.length > 0) {
+            staleExpectationKeys.forEach((key) => expectedOwnerGenerations.delete(key));
+            return false;
+        }
+        const ownerReferenceLists = collectWorkflowMediaOwnerLists(workflow);
+        const temporaryOwners = new Map((workflow.nodes || []).map((node) => [
+            `${getWorkflowMediaOwnerType(node)}\0${node.id}`,
+            { holder: node.data, owners: Array.isArray(node?.data?.mediaOwnershipTemporaryOwners)
+                ? node.data.mediaOwnershipTemporaryOwners : [] }
+        ]));
+        getPromptAgentResultRuns(workflow).forEach((run) => temporaryOwners.set(`prompt-agent-result\0${run.runId}`, {
+            holder: run,
+            owners: Array.isArray(run.mediaOwnershipTemporaryOwners) ? run.mediaOwnershipTemporaryOwners : []
+        }));
+        const identities = new Set(ownerReferenceLists.map((owner) => `${owner.ownerType}\0${owner.ownerId}`));
+        const restoredOwnerIntents = new Map((Array.isArray(workflow.mediaOwnershipRestoreOwnerIds)
+            ? workflow.mediaOwnershipRestoreOwnerIds : [])
+            .filter((marker) => Number(marker?.documentRevision) === documentRevision)
+            .map((marker) => [marker.ownerId, marker.intent === 'redo' ? 'redo' : 'undo']));
+        const previousOwners = await listMediaOwnerReferenceLists(workflowId);
+        if (!Array.isArray(previousOwners)) return false;
+        for (const previous of previousOwners) {
+            if (!identities.has(`${previous.ownerType}\0${previous.ownerId}`)) {
+                if (previous.tombstoned) continue;
+                ownerReferenceLists.push({ ownerType: previous.ownerType, ownerId: previous.ownerId, assetKeys: [], deleted: true });
+            } else if (previous.tombstoned && restoredOwnerIntents.has(`${previous.ownerType}:${previous.ownerId}`)) {
+                const current = ownerReferenceLists.find((owner) => (
+                    owner.ownerType === previous.ownerType && owner.ownerId === previous.ownerId
+                ));
+                if (current) current.restored = restoredOwnerIntents.get(`${previous.ownerType}:${previous.ownerId}`);
+            }
+        }
+        if (!await recordMediaWorkflowRevision(
+            workflowId, documentRevision, storageEpoch, ownerReferenceLists
+        )) return false;
+
+        for (const owner of ownerReferenceLists) {
+            const current = await getMediaOwnerReferenceList(workflowId, owner.ownerType, owner.ownerId);
+            if (current?.tombstoned && !owner.restored && !owner.deleted) return false;
+            const operationKind = owner.deleted ? 'workflow-delete' : (owner.restored ? `workflow-${owner.restored}` : 'workflow-save');
+            const operationId = `${operationKind}:${documentRevision}`;
+            const expectationKey = `${workflowId}\0${owner.ownerType}\0${owner.ownerId}`;
+            const requestedExpectation = expectedOwnerGenerations.get(expectationKey);
+            if (requestedExpectation?.storageEpoch && requestedExpectation.storageEpoch !== storageEpoch) {
+                expectedOwnerGenerations.delete(expectationKey);
+                return false;
+            }
+            const expectedGeneration = requestedExpectation
+                && requestedExpectation.documentRevision + 1 === documentRevision
+                ? requestedExpectation.generation
+                : (Number(current?.documentRevision) === documentRevision
+                    ? Math.max(0, Number(current?.generation || 0) - 1)
+                    : Number(current?.generation || 0));
+            const result = await transition.replaceOwnerReferenceList({
+                operationId,
+                owner: { ownerType: owner.ownerType, ownerId: owner.ownerId },
+                workflowId,
+                intent: owner.deleted ? 'delete' : (owner.restored || 'save'),
+                idempotencyKey: `${workflowId}:${operationId}:${owner.ownerType}:${owner.ownerId}`,
+                expectedOwnerRevision: expectedGeneration,
+                documentRevision,
+                storageEpoch,
+                nextAssetKeys: owner.assetKeys,
+                reason: owner.deleted ? 'workflow-delete' : 'workflow-save'
+            });
+            expectedOwnerGenerations.delete(expectationKey);
+            if (!['committed', 'already-committed'].includes(result?.status)) return false;
+            const temporaryOwner = temporaryOwners.get(`${owner.ownerType}\0${owner.ownerId}`);
+            if (temporaryOwner) {
+                const released = await Promise.all(temporaryOwner.owners.map(async (candidate) => {
+                    if (!Array.isArray(candidate?.assetKeys)) return { status: 'committed' };
+                    return transition.releaseTemporaryOwner({
+                        operationId: candidate.ownerId,
+                        workflowId,
+                        owner: { ownerType: 'workflow-operation', ownerId: candidate.ownerId },
+                        storageEpoch,
+                        nextAssetKeys: candidate.assetKeys,
+                        reason: 'temporary-owner-release'
+                    });
+                }));
+                if (!released.every((result) => ['committed', 'already-committed'].includes(result.status))) {
+                    await recordMediaOwnershipReconciliation({
+                        workflowId,
+                        ownerType: owner.ownerType,
+                        ownerId: owner.ownerId,
+                        documentRevision,
+                        reason: 'temporary-owner-release-failed',
+                        status: 'needs_reconciliation'
+                    });
+                    return false;
+                }
+                if (temporaryOwner.holder) {
+                    delete temporaryOwner.holder.mediaOwnershipTemporaryOwners;
+                }
+            }
+        }
+        return true;
+    }
+
+    return {
+        commitPersistedWorkflow,
+        expectNextOwnerGeneration,
+        clearExpectedOwnerGeneration,
+        validateExpectedStorageEpoch,
+        getExpectedStorageEpoch
+    };
+}
+
+export function createMediaOwnershipCoordinator(options) {
+    const committer = createWorkflowMediaOwnershipCommitter(options);
+    return Object.freeze({
+        commitPersistentWorkflow: (workflow) => committer.commitPersistedWorkflow(workflow),
+        expectTemporaryOwnerGeneration: (request) => committer.expectNextOwnerGeneration(request),
+        clearTemporaryOwnerGeneration: (request) => committer.clearExpectedOwnerGeneration(request),
+        validateStorageEpoch: (workflowId) => committer.validateExpectedStorageEpoch(workflowId),
+        getExpectedStorageEpoch: (workflowId) => committer.getExpectedStorageEpoch(workflowId)
+    });
+}
+

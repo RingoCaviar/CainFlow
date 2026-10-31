@@ -1,0 +1,329 @@
+/* Workbench foundation: shared UI tokens and low-cost polish for the main app shell. */
+#canvas-navigation {
+    position: absolute; right: 16px; bottom: 16px; z-index: calc(var(--layer-toolbar) - 1);
+    display: flex; align-items: center; gap: 4px; padding: 6px; max-width: calc(100% - 32px);
+    border: 1px solid var(--panel-border); border-radius: 10px;
+    background: var(--panel-bg-strong); color: var(--text-primary); box-shadow: var(--panel-shadow-soft);
+}
+#canvas-navigation button {
+    background: var(--panel-control-bg); color: var(--text-primary); border: 1px solid var(--panel-control-border);
+    border-radius: 6px; padding: 6px 8px; cursor: pointer; white-space: nowrap;
+}
+#main-layout:has(.prompt-agent-panel.active) #canvas-navigation {
+    right: calc(var(--prompt-agent-width, clamp(320px, 34vw, 720px)) + 24px);
+    max-width: calc(100% - var(--prompt-agent-width, clamp(320px, 34vw, 720px)) - 40px);
+    flex-wrap: wrap;
+    justify-content: center;
+}
+#main-layout:has(.prompt-agent-panel.active) .canvas-node-search {
+    right: auto;
+    left: 0;
+}
+#canvas-navigation button:is(:hover,.is-active) { background: var(--panel-hover-bg); border-color: var(--panel-hover-border); }
+#canvas-navigation :is(button,input):focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+#zoom-level { min-width: 42px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.canvas-zoom-menu { position: relative; }
+.canvas-zoom-menu > summary {
+    display: flex; align-items: center; gap: 3px; padding: 6px 4px; list-style: none; cursor: pointer;
+    border: 1px solid var(--panel-control-border); border-radius: 6px; background: var(--panel-control-bg);
+}
+.canvas-zoom-menu > summary::-webkit-details-marker { display: none; }
+.canvas-zoom-menu > summary:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.canvas-zoom-options {
+    position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%);
+    width: 160px; max-height: min(280px, var(--canvas-zoom-max-height, calc(100dvh - 96px))); overflow-y: auto; padding: 6px;
+    border: 1px solid var(--panel-border); border-radius: 9px; background: var(--panel-bg-strong); box-shadow: var(--panel-shadow-soft);
+}
+#canvas-navigation .canvas-zoom-options button { display: block; width: 100%; margin-block: 2px; text-align: left; }
+@media (max-width: 440px) {
+    #canvas-navigation { flex-wrap: wrap; justify-content: center; }
+}
+.canvas-node-search {
+    display: none; position: absolute; bottom: calc(100% + 8px); right: 0;
+    width: min(340px, calc(100vw - 32px)); padding: 12px; border-radius: 10px;
+    background: var(--panel-bg-strong); border: 1px solid var(--panel-border); box-shadow: var(--panel-shadow-soft);
+}
+.search-open .canvas-node-search { display: block; }
+.canvas-node-search input { width: 100%; padding: 8px; color: var(--text-primary); background: var(--panel-input-bg); border: 1px solid var(--panel-input-border); border-radius: 6px; }
+.canvas-node-results { max-height: min(300px, 45vh); overflow: auto; margin-top: 8px; }
+#canvas-navigation .canvas-node-results button { width: 100%; text-align: left; margin-bottom: 4px; white-space: normal; }
+.canvas-node-results p { color: var(--text-secondary); font-size: 12px; }
+body:has(.fullscreen-overlay.active) #canvas-navigation,
+body:has(.painter-overlay.active) #canvas-navigation { visibility: hidden; }
+:root {
+    --surface-panel: var(--panel-bg, var(--bg-drawer));
+    --surface-panel-strong: var(--panel-bg-strong, var(--bg-drawer));
+    --surface-control: var(--panel-control-bg, rgba(255, 255, 255, 0.06));
+    --surface-control-hover: var(--panel-control-hover-bg, rgba(255, 255, 255, 0.1));
+    --surface-node: var(--bg-node);
+    --surface-node-header: var(--bg-node-header);
+    --border-subtle: var(--panel-border, rgba(255, 255, 255, 0.08));
+    --border-strong: var(--panel-border-strong, rgba(255, 255, 255, 0.14));
+    --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent-primary) 24%, transparent);
+    --elevation-panel: var(--panel-shadow-soft, 0 10px 28px rgba(0, 0, 0, 0.18));
+    --elevation-float: var(--panel-shadow-strong, 0 18px 48px rgba(0, 0, 0, 0.22));
+    --motion-fast: 0.16s ease;
+    --motion-standard: 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    --density-control-height: 32px;
+    --density-toolbar-gap: 8px;
+    --node-action-size: 26px;
+    --node-port-hit-size: 18px;
+    --node-port-dot-size: 12px;
+    --floating-notices-top-offset: 14px;
+    --floating-notices-left-offset: 14px;
+    --floating-notices-width-limit: min(420px, calc(100% - 28px));
+    --floating-notices-left-drawer-offset: 400px;
+    --floating-notices-left-drawer-width: min(420px, calc(100% - 414px));
+    --floating-notices-workflow-offset: calc(var(--workflow-sidebar-width, 320px) + 20px);
+    --floating-notices-workflow-width: min(420px, calc(100% - (var(--workflow-sidebar-width, 320px) + 34px)));
+    --toast-right-offset: 20px;
+    --toast-bottom-offset: 20px;
+    --toast-settings-bottom-offset: clamp(128px, 18vh, 220px);
+    --workbench-frame-border: var(--panel-border, var(--border-subtle));
+    --workbench-canvas-border: color-mix(in srgb, var(--workbench-frame-border) 82%, transparent);
+}
+
+body {
+    --floating-notices-top-offset: 14px;
+    --floating-notices-left-offset: 14px;
+    --floating-notices-width-limit: min(420px, calc(100% - 28px));
+    --toast-right-offset: 20px;
+    --toast-bottom-offset: 20px;
+}
+
+#toolbar,
+.drawer,
+.drawer-left,
+.context-menu,
+.toast,
+.theme-menu-panel,
+.modal-panel,
+.help-panel {
+    border-color: var(--border-subtle);
+}
+
+#toolbar {
+    gap: var(--density-toolbar-gap) 10px;
+    box-shadow: var(--elevation-panel);
+    transition:
+        transform var(--motion-standard),
+        opacity var(--motion-fast),
+        box-shadow var(--motion-standard),
+        border-color var(--motion-fast);
+    will-change: auto;
+}
+
+#toolbar:hover,
+#toolbar:focus-within,
+#toolbar:has(.btn.active:not(#btn-prompt-agent)),
+#toolbar:has([aria-expanded="true"]:not(#btn-prompt-agent)),
+body.toolbar-peek-active #toolbar,
+body.toolbar-pinned #toolbar {
+    will-change: transform;
+}
+
+.toolbar-toggle-group {
+    border-width: 1px;
+    background: var(--surface-control);
+    border-color: transparent;
+    transition:
+        background var(--motion-fast),
+        border-color var(--motion-fast),
+        color var(--motion-fast);
+}
+
+.toolbar-toggle-group:hover,
+.toolbar-toggle-group:focus-within {
+    background: var(--surface-control-hover);
+    border-color: var(--border-subtle);
+}
+
+.btn {
+    min-height: var(--density-control-height);
+    border-color: var(--border-subtle);
+    background: var(--surface-control);
+    transition:
+        background var(--motion-fast),
+        border-color var(--motion-fast),
+        color var(--motion-fast),
+        transform var(--motion-fast);
+}
+
+.btn:hover {
+    background: var(--surface-control-hover);
+    border-color: var(--border-strong);
+}
+
+.btn:focus-visible,
+.context-menu-item:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+
+#canvas-container {
+    background-color: var(--canvas-bg-color, var(--bg-canvas));
+    box-shadow: inset 0 0 0 1px var(--workbench-canvas-border);
+}
+
+#canvas-container > .canvas-grid {
+    opacity: var(--canvas-grid-opacity, 1);
+}
+
+.connection-path {
+    transition:
+        stroke-width var(--motion-fast),
+        stroke-opacity var(--motion-fast),
+        stroke var(--motion-fast);
+}
+
+.context-menu {
+    border-radius: 8px;
+    box-shadow: var(--elevation-float);
+}
+
+.context-menu-item {
+    transition:
+        background var(--motion-fast),
+        color var(--motion-fast);
+}
+
+.toast {
+    box-shadow: var(--elevation-float);
+    contain: layout paint;
+}
+
+/*
+ * Overlay avoidance contract:
+ * - Keep avoidance state on body-level custom properties so floating notices and toasts read one source of truth.
+ * - New left-edge drawers or help panels with top-left close/actions should extend
+ *   --floating-notices-left-offset / --floating-notices-width-limit via body:has(#panel.active).
+ * - New bottom-right modal footer actions should extend --toast-bottom-offset via the modal's visible state
+ *   selector, for example body:has(#modal:not(.hidden)) or body:has(#modal.active).
+ * - Canvas navigation sets --toast-canvas-bottom-offset from its measured top edge, including expanded search.
+ * - If a legacy direct-positioning selector still overrides the variable result, add one bridge rule here on the
+ *   real container instead of scattering new hard-coded offsets back into legacy modules or feature-local CSS.
+ */
+#toolbar + #main-layout #canvas-container #floating-notices-container {
+    top: var(--floating-notices-top-offset);
+    left: var(--floating-notices-left-offset);
+    width: var(--floating-notices-width-limit);
+}
+
+/* Immersive editors own the whole viewport; transient application chrome must not leak through. */
+body:has(.fullscreen-overlay.active) #floating-notices-container,
+body:has(.fullscreen-overlay.active) #toast-container,
+body:has(.history-fullscreen-overlay:not(.hidden)) #floating-notices-container,
+body:has(.history-fullscreen-overlay:not(.hidden)) #toast-container,
+body:has(.painter-overlay.active) #floating-notices-container,
+body:has(.painter-overlay.active) #toast-container {
+    visibility: hidden;
+    pointer-events: none;
+}
+
+body:has(#toolbar:hover),
+body:has(#toolbar:focus-within),
+body:has(#toolbar .btn.active:not(#btn-prompt-agent)),
+body:has(#toolbar [aria-expanded="true"]:not(#btn-prompt-agent)),
+body.toolbar-peek-active,
+body.toolbar-pinned {
+    --floating-notices-top-offset: calc(var(--toolbar-height, 48px) + 12px);
+}
+
+#toast-container {
+    right: var(--toast-right-offset);
+    bottom: max(var(--toast-bottom-offset), var(--toast-canvas-bottom-offset, 0px));
+    transition:
+        top var(--motion-standard),
+        right var(--motion-standard),
+        left var(--motion-standard);
+}
+
+/* Keep transient overlays clear of active feature chrome before they can obscure controls. */
+body:has(#prompt-agent-panel.active) {
+    --toast-right-offset: calc(var(--prompt-agent-width, 720px) + 24px);
+    --floating-notices-width-limit: min(420px, max(0px, calc(100% - var(--prompt-agent-width, 720px) - var(--floating-notices-left-offset) - 24px)));
+}
+
+body:has(#prompt-agent-panel.active) #floating-notices-container {
+    transition: none;
+    overflow: hidden;
+}
+
+body:has(#prompt-agent-panel.active) #toast-container {
+    max-width: max(0px, calc(100% - var(--toast-right-offset) - 16px));
+    /* Track resizing immediately, without sweeping across the Agent surface. */
+    transition: none;
+    overflow: hidden;
+}
+
+body:has(#prompt-agent-panel.active) #toast-container .toast {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+body:has(#prompt-agent-panel.active) #toast-container .toast-message {
+    min-width: 0;
+}
+
+body:has(#statistics-sidebar.active),
+body:has(#cache-sidebar.active),
+body:has(#help-panel.active) {
+    --floating-notices-left-offset: var(--floating-notices-left-drawer-offset);
+    --floating-notices-width-limit: var(--floating-notices-left-drawer-width);
+}
+
+body:has(#workflow-sidebar.active) {
+    --floating-notices-left-offset: var(--floating-notices-workflow-offset);
+    --floating-notices-width-limit: var(--floating-notices-workflow-width);
+}
+
+body:has(#statistics-sidebar.active) #toolbar + #main-layout #canvas-container #floating-notices-container,
+body:has(#cache-sidebar.active) #toolbar + #main-layout #canvas-container #floating-notices-container {
+    left: var(--floating-notices-left-drawer-offset);
+    width: var(--floating-notices-left-drawer-width);
+}
+
+body:has(#workflow-sidebar.active) #toolbar + #main-layout #canvas-container #floating-notices-container {
+    left: var(--floating-notices-workflow-offset);
+    width: var(--floating-notices-workflow-width);
+}
+
+body:has(#settings-modal:not(.hidden)) {
+    --toast-bottom-offset: var(--toast-settings-bottom-offset);
+}
+
+#selection-box {
+    border-color: var(--accent-primary);
+    background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-primary) 14%, transparent);
+}
+
+.drawer-content,
+.workflow-list-container,
+.cache-drawer-content,
+.history-grid,
+.history-fullscreen-list-virtual,
+.prompt-library-list,
+.settings-tab-content {
+    contain: layout paint;
+}
+
+.history-fullscreen-virtual-row,
+.history-card,
+.workflow-item,
+.cache-item,
+.prompt-card {
+    contain: layout paint;
+}
+
+body.is-interacting .connection-path,
+#connections-group.is-interacting .connection-path,
+#connections-group.is-dragging .connection-path {
+    transition: none !important;
+}
+
+html.animations-disabled #toolbar,
+html.animations-disabled .btn {
+    transition: none !important;
+}

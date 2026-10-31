@@ -1,0 +1,217 @@
+/* Menus and dialogs own component selectors; themes provide the shared semantic panel palette. */
+.node-picker-overlay { z-index: var(--layer-modal); background: var(--dialog-backdrop); }
+.node-picker-panel {
+    width: min(460px, calc(100vw - 32px));
+    max-height: calc(100dvh - 48px);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 20px;
+    border-radius: 12px;
+    border: 1px solid var(--dialog-border);
+    background: var(--dialog-surface);
+    color: var(--dialog-text);
+    box-shadow: var(--dialog-shadow);
+}
+.node-picker-panel header { display: flex; align-items: center; justify-content: space-between; }
+.node-picker-panel h2 { margin: 0; font-size: 18px; }
+.node-picker-panel input {
+    padding: 10px; min-width: 0; border-radius: 6px;
+    color: var(--text-primary); background: var(--panel-input-bg); border: 1px solid var(--panel-input-border);
+}
+.node-picker-results { overflow-y: auto; min-height: 0; }
+.node-picker-heading, .node-picker-panel footer { color: var(--dialog-muted-text); font-size: 12px; padding: 6px 0; }
+.node-picker-result, .node-picker-close {
+    background: var(--menu-item-surface); color: var(--menu-text); border: 1px solid var(--menu-item-border);
+    border-radius: 6px; cursor: pointer; padding: 8px 12px;
+}
+.node-picker-result { display: block; width: 100%; text-align: left; margin-bottom: 4px; }
+.node-picker-result:is(:hover, .is-active) { background: var(--menu-hover-bg); border-color: var(--menu-hover-border); }
+.node-picker-panel :is(button,input):focus-visible { outline: 2px solid var(--menu-focus-ring); outline-offset: 2px; }
+:root {
+    --menu-surface: var(--panel-bg-strong);
+    --menu-border: var(--panel-border-strong);
+    --menu-shadow: var(--panel-shadow-soft);
+    --menu-text: var(--text-primary);
+    --menu-muted-text: var(--text-dim);
+    --menu-divider: var(--panel-border);
+    --menu-item-surface: var(--panel-control-bg);
+    --menu-item-border: var(--panel-control-border);
+    --menu-hover-bg: var(--panel-hover-bg);
+    --menu-hover-border: var(--panel-hover-border);
+    --menu-active-bg: var(--panel-active-bg);
+    --menu-active-border: var(--panel-active-border);
+    --menu-danger-text: var(--accent-red);
+    --menu-focus-ring: var(--panel-accent-text);
+    --dialog-backdrop: var(--overlay-backdrop);
+    --dialog-surface: var(--panel-bg-strong);
+    --dialog-border: var(--panel-border-strong);
+    --dialog-divider: var(--panel-border);
+    --dialog-shadow: var(--panel-shadow-strong);
+    --dialog-text: var(--text-primary);
+    --dialog-muted-text: var(--text-secondary);
+}
+
+html:root :is(.context-menu, .theme-menu-panel) {
+    background: var(--menu-surface);
+    border-color: var(--menu-border);
+    box-shadow: var(--menu-shadow);
+    color: var(--menu-text);
+}
+
+html:root :is(.context-menu-header, .theme-menu-item-check) {
+    color: var(--menu-muted-text);
+}
+
+html:root button.context-menu-item {
+    background: transparent;
+    color: var(--menu-text);
+}
+
+html:root .theme-menu-item {
+    background: var(--menu-item-surface);
+    border-color: var(--menu-item-border);
+    color: var(--menu-text);
+}
+
+html:root .context-menu-divider {
+    background: var(--menu-divider);
+}
+
+html:root :is(.context-menu-item, .theme-menu-item):is(:hover, :focus-visible, .is-hovered, .is-focused) {
+    background: var(--menu-hover-bg);
+    border-color: var(--menu-hover-border);
+    color: var(--menu-text);
+}
+
+html:root :is(.context-menu-item.is-open, .theme-menu-item.is-active) {
+    background: var(--menu-active-bg);
+    border-color: var(--menu-active-border);
+    color: var(--menu-text);
+}
+
+html:root :is(.context-menu-item, .theme-menu-item):focus-visible {
+    outline: 2px solid var(--menu-focus-ring);
+    outline-offset: -2px;
+}
+
+html:root .context-menu-item:is(.is-disabled, [aria-disabled="true"]) {
+    background: transparent;
+    color: var(--menu-muted-text);
+    cursor: not-allowed;
+    opacity: 0.55;
+}
+
+html:root .context-menu-item.delete {
+    color: var(--menu-danger-text);
+}
+
+html:root :is(.modal, .modal-overlay, .provider-models-backdrop, .api-settings-help-backdrop) {
+    background: var(--dialog-backdrop);
+}
+
+html:root :is(.modal, .modal-overlay) {
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+}
+
+html:root :is(.modal-panel, .modal-content, .update-modal-panel, .help-panel, .provider-models-panel, .api-settings-help-panel) {
+    background: var(--dialog-surface);
+    border-color: var(--dialog-border);
+    box-shadow: var(--dialog-shadow);
+    color: var(--dialog-text);
+}
+
+html:root .help-panel {
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+}
+
+html:root :is(.modal-header, .modal-footer, .help-panel-header, .provider-models-header, .api-settings-help-header) {
+    border-color: var(--dialog-divider);
+}
+
+html:root :is(.modal-close, .modal-close-btn, .help-close-btn, .provider-models-close, .api-settings-help-close) {
+    background: transparent;
+    color: var(--dialog-muted-text);
+}
+
+html:root :is(.modal-close, .modal-close-btn, .help-close-btn, .provider-models-close, .api-settings-help-close):is(:hover, :focus-visible, .is-hovered, .is-focused) {
+    background: var(--menu-hover-bg);
+    color: var(--dialog-text);
+}
+
+html:root :is(.modal-close, .modal-close-btn, .help-close-btn, .provider-models-close, .api-settings-help-close):is(:focus-visible, .is-focused) {
+    outline: 2px solid var(--menu-focus-ring);
+    outline-offset: 2px;
+}
+
+html:root :is(.provider-models-search-row, .provider-models-header, .api-settings-help-header) {
+    border-color: var(--dialog-divider);
+}
+
+html:root .provider-models-search-row input {
+    background: var(--panel-input-bg);
+    border-color: var(--panel-input-border);
+    color: var(--dialog-text);
+    box-shadow: none;
+}
+
+html:root .provider-models-search-row input:focus-visible {
+    border-color: var(--panel-active-border);
+    box-shadow: 0 0 0 3px var(--menu-focus-ring);
+    outline: none;
+}
+
+html:root :is(.provider-models-subtitle, .provider-models-row-id, .api-settings-help-subtitle, .api-settings-help-section p, .api-settings-help-section li) {
+    color: var(--dialog-muted-text);
+}
+
+html:root :is(.provider-models-row-name, .provider-models-count, .provider-models-empty, .api-settings-help-header h3, .api-settings-help-section h4, .modal-header h2, .modal-header h3, .help-panel-header h3) {
+    color: var(--dialog-text);
+}
+
+html:root :is(.provider-models-row, .api-settings-help-close):is(:hover, .is-hovered) {
+    background: var(--menu-hover-bg);
+}
+
+html:root .provider-models-badge {
+    background: var(--panel-accent-bg);
+    border-color: var(--panel-accent-border);
+    color: var(--panel-accent-text);
+}
+
+html:root .provider-models-add {
+    background: var(--panel-control-bg);
+    border-color: var(--panel-control-border);
+    color: var(--panel-control-text);
+}
+
+html:root .provider-models-add:is(:hover, :focus-visible, .is-hovered, .is-focused) {
+    background: var(--panel-control-hover-bg);
+    border-color: var(--panel-control-hover-border);
+    color: var(--panel-control-hover-text);
+}
+
+html:root .provider-models-add:is(:focus-visible, .is-focused) {
+    outline: 2px solid var(--menu-focus-ring);
+    outline-offset: 2px;
+}
+
+html:root .provider-models-add:disabled {
+    background: var(--surface-muted);
+    border-color: var(--dialog-divider);
+    color: var(--dialog-muted-text);
+    cursor: not-allowed;
+    opacity: 0.55;
+}
+
+html:root .api-settings-help-section {
+    background: var(--panel-bg-soft);
+    border-color: var(--dialog-divider);
+}
+
+html:root .api-settings-help-section code {
+    background: var(--panel-accent-bg);
+    color: var(--panel-accent-text);
+}

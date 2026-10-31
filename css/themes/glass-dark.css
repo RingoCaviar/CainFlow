@@ -1,0 +1,582 @@
+/* Glass Dark theme: quiet blue-black glass surfaces for low-light work. */
+:root[data-app-theme="glass-dark"] {
+    --surface-panel-underlay: transparent;
+    --glass-node-opacity: 0.1;
+    --glass-node-blur-radius: 6px;
+    --glass-node-surface-rgb: 13, 21, 32;
+    --glass-node-surface-hover-rgb: 19, 30, 44;
+    --glass-surface: rgba(16, 24, 37, 0.76);
+    --glass-surface-soft: rgba(21, 31, 46, 0.58);
+    --glass-surface-hover: rgba(30, 43, 61, 0.82);
+    --glass-surface-strong: rgba(38, 52, 72, 0.86);
+    --glass-card-surface: rgba(13, 21, 32, 0.8);
+    --glass-card-surface-hover: rgba(19, 30, 44, 0.88);
+    --glass-surface-dark: rgba(8, 14, 23, 0.76);
+    --glass-surface-dark-hover: rgba(13, 22, 34, 0.86);
+    --glass-border: rgba(148, 163, 184, 0.18);
+    --glass-border-soft: rgba(148, 163, 184, 0.11);
+    --glass-border-strong: rgba(166, 190, 214, 0.28);
+    --glass-focus-ring: rgba(125, 211, 252, 0.18);
+    --glass-accent-soft: rgba(125, 211, 252, 0.12);
+    --glass-divider: rgba(148, 163, 184, 0.13);
+    --glass-blur: blur(18px);
+    --glass-blur-strong: blur(22px);
+    --bg-canvas: #0b111a;
+    --bg-grid-dot: rgba(128, 150, 172, 0.1);
+    --canvas-bg-color: #0b111a;
+    --canvas-dot-color: rgba(125, 211, 252, 0.11);
+    --canvas-dot-size: 1.1px;
+    --canvas-dot-spacing: 24px;
+    --canvas-bg-layers:
+        radial-gradient(circle at 20% 18%, rgba(65, 96, 123, 0.16), transparent 32%),
+        linear-gradient(135deg, rgba(11, 17, 26, 0.96) 0%, rgba(14, 26, 40, 0.9) 52%, rgba(17, 24, 39, 0.94) 100%);
+    --bg-toolbar: var(--glass-surface);
+    --bg-node: var(--glass-card-surface);
+    --bg-node-header: var(--glass-surface-soft);
+    --bg-input: var(--glass-surface-dark);
+    --bg-context-menu: var(--glass-surface);
+    --border-node: var(--glass-border);
+    --border-input: var(--glass-border-soft);
+    --text-primary: #e6eef8;
+    --text-secondary: #a8b6c8;
+    --text-dim: #748397;
+    --accent-purple: #7dd3fc;
+    --accent-blue: #8db7e8;
+    --accent-cyan: #7dd3fc;
+    --accent-green: #8bd8ad;
+    --accent-orange: #f0c36a;
+    --accent-red: #ee8b99;
+    --accent-pink: #d8a7ea;
+    --accent-primary: #7dd3fc;
+    --port-image: #b5a7ee;
+    --port-text: #7dd3fc;
+    --port-params: #f0c36a;
+    --port-any: #6ee7b7;
+    --shadow-node: none;
+    --shadow-node-hover: none;
+    --bg-modal: var(--glass-surface);
+    --bg-drawer: var(--glass-surface);
+    --bg-log-item: rgba(125, 211, 252, 0.055);
+    --bg-log-item-hover: rgba(125, 211, 252, 0.1);
+    --shadow-drawer: none;
+    --conn-color: 125, 211, 252;
+    --connection-flow-color: rgba(125, 211, 252, 0.82);
+    --settings-model-provider-accent: #9bd4ee;
+    --bg-card: var(--glass-card-surface);
+    --border-color: var(--glass-border);
+    --text-main: #e6eef8;
+    --accent-light: #a7e3f8;
+    --node-concurrent-status-panel-bg: var(--glass-surface);
+    --node-concurrent-status-panel-border: var(--glass-border);
+    --node-concurrent-status-panel-shadow: none;
+    --node-concurrent-status-dot-running: var(--accent-orange);
+    --node-concurrent-status-dot-running-glow: rgba(240, 195, 106, 0.3);
+    --node-concurrent-status-dot-success: var(--accent-green);
+    --node-concurrent-status-dot-success-glow: rgba(139, 216, 173, 0.28);
+    --node-concurrent-status-dot-failed: var(--accent-red);
+    --node-concurrent-status-dot-failed-glow: rgba(238, 139, 153, 0.28);
+    --painter-board-bg: #0b111a;
+    --painter-board-check-a: rgba(148, 163, 184, 0.08);
+    --painter-board-check-b: rgba(8, 14, 23, 0.2);
+    --painter-board-glow: rgba(125, 211, 252, 0.08);
+    --painter-board-sheen: rgba(226, 232, 240, 0.035);
+    --node-select-bg: var(--glass-surface-dark);
+    --node-select-border: var(--glass-border-soft);
+    --node-select-text: var(--text-primary);
+    --node-select-caret: #9aacc0;
+    --node-select-focus-border: rgba(125, 211, 252, 0.42);
+    --node-select-focus-shadow: 0 0 0 3px var(--glass-focus-ring);
+    --node-select-panel-bg: var(--glass-surface);
+    --node-select-panel-border: var(--glass-border);
+    --node-select-panel-shadow: none;
+    --node-select-option-hover-bg: var(--glass-surface-hover);
+    --node-select-option-selected-bg: rgba(125, 211, 252, 0.16);
+    --overlay-backdrop: rgba(5, 10, 18, 0.68);
+    --surface-soft: var(--glass-surface-soft);
+    --surface-muted: var(--glass-surface);
+    --surface-hover: var(--glass-surface-hover);
+    --surface-strong: var(--glass-surface-strong);
+    --bg-dark: var(--bg-toolbar);
+    --panel-shadow: none;
+    --panel-bg: var(--glass-surface);
+    --panel-bg-strong: var(--glass-surface-strong);
+    --panel-bg-soft: var(--glass-surface-soft);
+    --panel-bg-muted: rgba(148, 163, 184, 0.08);
+    --panel-border: var(--glass-border);
+    --panel-border-strong: var(--glass-border-strong);
+    --panel-shadow-soft: none;
+    --panel-shadow-strong: none;
+    --panel-hover-bg: var(--glass-surface-hover);
+    --panel-hover-border: var(--glass-border-strong);
+    --panel-active-bg: rgba(125, 211, 252, 0.14);
+    --panel-active-border: rgba(125, 211, 252, 0.28);
+    --panel-control-bg: var(--glass-surface);
+    --panel-control-border: var(--glass-border);
+    --panel-control-text: var(--text-secondary);
+    --panel-control-hover-bg: var(--glass-surface-hover);
+    --panel-control-hover-border: var(--glass-border-strong);
+    --panel-control-hover-text: var(--text-primary);
+    --panel-input-bg: var(--glass-surface-dark);
+    --panel-input-border: var(--glass-border-soft);
+    --panel-accent-bg: var(--glass-accent-soft);
+    --panel-accent-border: rgba(125, 211, 252, 0.24);
+    --panel-accent-text: #b7e3f5;
+    --panel-primary-action-bg: #0369a1;
+    --panel-primary-action-text: #ffffff;
+    --panel-focus-ring: #7dd3fc;
+    --notice-bg: var(--glass-surface);
+    --notice-border: var(--glass-border);
+    --notice-shadow: none;
+    --notice-inline-bg: rgba(251, 191, 36, 0.12);
+    --notice-inline-text: #f4d58a;
+    --notice-inline-border: rgba(240, 195, 106, 0.2);
+    --notice-highlight-bg: rgba(50, 38, 16, 0.46);
+    --notice-highlight-border: rgba(240, 195, 106, 0.22);
+    --notice-update-bg: rgba(13, 27, 42, 0.74);
+    --notice-update-border: rgba(125, 211, 252, 0.22);
+    --notice-update-icon-bg: rgba(125, 211, 252, 0.12);
+    --notice-update-icon-text: #a7e3f8;
+    --notice-action-bg: rgba(125, 211, 252, 0.1);
+    --notice-action-border: rgba(125, 211, 252, 0.22);
+    --notice-action-hover-bg: rgba(125, 211, 252, 0.16);
+    --notice-action-hover-border: rgba(125, 211, 252, 0.32);
+    --notice-close-hover-bg: rgba(148, 163, 184, 0.08);
+    --workflow-card-bg: var(--glass-card-surface);
+    --workflow-card-border: var(--glass-border);
+    --workflow-card-hover-bg: var(--glass-card-surface-hover);
+    --workflow-card-hover-border: var(--glass-border-strong);
+    --workflow-card-shadow: none;
+    --cache-card-bg: var(--glass-card-surface);
+    --cache-card-border: var(--glass-border);
+    --cache-card-shadow: none;
+    --cache-row-border: var(--glass-divider);
+    --cache-card-radius: 12px;
+    --sidebar-bg: var(--glass-surface);
+    --sidebar-border: var(--glass-border);
+    --sidebar-btn-hover-bg: var(--glass-surface-hover);
+    --sidebar-btn-active-bg: rgba(125, 211, 252, 0.14);
+    --sidebar-btn-active-text: #b7e3f5;
+    --prompt-overlay-bg: rgba(5, 10, 18, 0.68);
+    --prompt-panel-bg: var(--glass-surface);
+    --prompt-panel-border: var(--glass-border);
+    --prompt-panel-shadow: none;
+    --prompt-section-border: var(--glass-divider);
+    --prompt-header-bg: var(--glass-surface-soft);
+    --prompt-empty-bg: var(--glass-surface-soft);
+    --prompt-empty-border: var(--glass-border-soft);
+    --prompt-card-bg: var(--glass-card-surface);
+    --prompt-card-border: var(--glass-border);
+    --prompt-card-shadow: none;
+    --prompt-card-hover-bg: var(--glass-card-surface-hover);
+    --prompt-card-hover-border: var(--glass-border-strong);
+    --prompt-card-hover-shadow: none;
+    --prompt-card-selected-border: rgba(125, 211, 252, 0.4);
+    --prompt-card-selected-shadow: 0 0 0 2px rgba(125, 211, 252, 0.1);
+    --prompt-card-actions-bg: var(--glass-surface-dark);
+    --prompt-editor-bg: var(--glass-surface-dark);
+    --prompt-editor-border: var(--glass-divider);
+    --prompt-import-dialog-bg: rgba(5, 10, 18, 0.68);
+    --prompt-import-panel-bg: var(--prompt-panel-bg);
+    --prompt-import-panel-border: var(--prompt-panel-border);
+    --prompt-import-panel-shadow: var(--prompt-panel-shadow);
+    --prompt-import-item-bg: var(--prompt-card-bg);
+    --prompt-import-item-border: var(--prompt-card-border);
+    --prompt-import-item-shadow: var(--prompt-card-shadow);
+    --prompt-import-item-selected-border: rgba(125, 211, 252, 0.4);
+    --prompt-import-item-selected-shadow: var(--prompt-card-selected-shadow);
+    --history-overlay-bg:
+        linear-gradient(135deg, rgba(8, 13, 22, 0.96), rgba(12, 26, 40, 0.88) 52%, rgba(18, 22, 36, 0.9));
+    --history-panel-bg: var(--glass-surface);
+    --history-panel-border: var(--glass-border);
+    --history-panel-shadow: none;
+    --history-section-border: var(--glass-divider);
+    --history-batch-bg: var(--glass-surface-soft);
+    --history-empty-bg: var(--glass-surface-soft);
+    --history-empty-border: var(--glass-border-soft);
+    --history-group-header-bg: var(--glass-surface);
+    --history-rail-bg: var(--glass-surface-soft);
+    --history-rail-border: var(--glass-divider);
+    --history-rail-tooltip-bg: var(--glass-surface);
+    --history-rail-tooltip-border: var(--glass-border);
+    --history-rail-tooltip-shadow: none;
+    --history-rail-tooltip-text: var(--text-primary);
+    --history-card-meta-bg: linear-gradient(180deg, rgba(8, 14, 23, 0) 0%, rgba(8, 14, 23, 0.78) 54%, rgba(10, 17, 28, 0.96) 100%);
+    --history-card-meta-text: var(--text-primary);
+    --history-card-meta-subtext: var(--text-secondary);
+    --history-preview-bg: var(--glass-surface);
+    --history-preview-border: var(--glass-border);
+    --history-preview-shadow: none;
+    --history-preview-meta-border: var(--glass-divider);
+}
+
+html[data-app-theme="glass-dark"] {
+    background:
+        radial-gradient(circle at 18% 14%, rgba(65, 96, 123, 0.24), transparent 30%),
+        radial-gradient(circle at 82% 10%, rgba(85, 94, 126, 0.18), transparent 34%),
+        linear-gradient(135deg, #0b111a 0%, #0e1a28 52%, #111827 100%);
+}
+
+html[data-app-theme="glass-dark"] body {
+    background: transparent;
+}
+
+html[data-app-theme="glass-dark"] ::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.24);
+    border-color: rgba(8, 14, 23, 0.7);
+}
+
+html[data-app-theme="glass-dark"] ::-webkit-scrollbar-thumb:hover {
+    background: rgba(166, 190, 214, 0.34);
+}
+
+html[data-app-theme="glass-dark"] * {
+    scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+}
+
+html[data-app-theme="glass-dark"] #toolbar,
+html[data-app-theme="glass-dark"] .drawer,
+html[data-app-theme="glass-dark"] .drawer-left,
+html[data-app-theme="glass-dark"] .toast {
+    background: var(--panel-bg);
+    border-color: var(--panel-border);
+    box-shadow: none;
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+}
+
+html[data-app-theme="glass-dark"] #toolbar {
+    background: rgba(15, 23, 36, 0.72);
+    border-bottom-color: var(--glass-divider);
+    box-shadow: none;
+}
+
+html[data-app-theme="glass-dark"] #toolbar:hover,
+html[data-app-theme="glass-dark"] #toolbar:focus-within,
+html[data-app-theme="glass-dark"] #toolbar:has(.btn.active:not(#btn-prompt-agent)),
+html[data-app-theme="glass-dark"] #toolbar:has([aria-expanded="true"]:not(#btn-prompt-agent)),
+html[data-app-theme="glass-dark"] body.toolbar-peek-active #toolbar,
+html[data-app-theme="glass-dark"] body.toolbar-pinned #toolbar {
+    background: rgba(18, 28, 42, 0.86);
+    box-shadow: none;
+}
+
+html[data-app-theme="glass-dark"] #toolbar::after {
+    background: linear-gradient(90deg, rgba(125, 211, 252, 0.48), rgba(141, 183, 232, 0.42), rgba(181, 167, 238, 0.34));
+    box-shadow: none;
+}
+
+html[data-app-theme="glass-dark"] .logo svg {
+    color: var(--accent-primary);
+    filter: none;
+}
+
+html[data-app-theme="glass-dark"] .logo-version,
+html[data-app-theme="glass-dark"] .toolbar-toggle-group:hover,
+html[data-app-theme="glass-dark"] .btn-ghost:hover {
+    background: var(--glass-surface-hover);
+}
+
+html[data-app-theme="glass-dark"] .logo-version {
+    background: rgba(8, 14, 23, 0.72);
+    border: 1px solid var(--glass-border);
+    color: #d9edf7;
+}
+
+html[data-app-theme="glass-dark"] .toolbar-toggle-group {
+    background: var(--glass-surface);
+    border: 1px solid var(--glass-border);
+    box-shadow: none;
+}
+
+html[data-app-theme="glass-dark"] .toolbar-toggle-group:hover {
+    background: var(--glass-surface-hover);
+    border-color: var(--glass-border-strong);
+}
+
+html[data-app-theme="glass-dark"] #toolbar .toolbar-toggle-group .toggle-slider {
+    background: var(--glass-surface-dark);
+    border: 1px solid var(--glass-border-soft);
+    box-shadow: none;
+}
+
+html[data-app-theme="glass-dark"] #toolbar .toolbar-toggle-group .toggle-slider::before {
+    background: #d7e3ee;
+    box-shadow: none;
+}
+
+html[data-app-theme="glass-dark"] #toolbar .toolbar-toggle-group input:checked + .toggle-slider {
+    background: linear-gradient(135deg, rgba(125, 211, 252, 0.78), rgba(141, 183, 232, 0.76));
+    border-color: rgba(125, 211, 252, 0.28);
+}
+
+html[data-app-theme="glass-dark"] .toolbar-divider {
+    background: var(--glass-divider);
+}
+
+html[data-app-theme="glass-dark"] .btn,
+html[data-app-theme="glass-dark"] .btn-secondary,
+html[data-app-theme="glass-dark"] .btn-ghost,
+html[data-app-theme="glass-dark"] .btn-icon,
+html[data-app-theme="glass-dark"] .icon-btn,
+html[data-app-theme="glass-dark"] .workflow-action-btn,
+html[data-app-theme="glass-dark"] .prompt-card-btn,
+html[data-app-theme="glass-dark"] .prompt-card-icon-btn,
+html[data-app-theme="glass-dark"] .prompt-import-btn,
+html[data-app-theme="glass-dark"] .camera-control-open-btn,
+html[data-app-theme="glass-dark"] .camera-control-editor-close,
+html[data-app-theme="glass-dark"] .camera-control-editor-reset,
+html[data-app-theme="glass-dark"] .camera-control-view-mode-btn,
+html[data-app-theme="glass-dark"] .fullscreen-close,
+html[data-app-theme="glass-dark"] .fullscreen-crop-btn,
+html[data-app-theme="glass-dark"] .fullscreen-paint-btn,
+html[data-app-theme="glass-dark"] .preview-nav-btn,
+html[data-app-theme="glass-dark"] .btn-close-preview,
+html[data-app-theme="glass-dark"] .history-card .delete-btn,
+html[data-app-theme="glass-dark"] .copy-btn {
+    background: var(--glass-surface);
+    border-color: var(--glass-border);
+    color: var(--text-primary);
+    box-shadow: none;
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+}
+
+html[data-app-theme="glass-dark"] .btn:hover,
+html[data-app-theme="glass-dark"] .btn-icon:hover,
+html[data-app-theme="glass-dark"] .icon-btn:hover,
+html[data-app-theme="glass-dark"] .workflow-action-btn:hover,
+html[data-app-theme="glass-dark"] .prompt-card-btn:hover,
+html[data-app-theme="glass-dark"] .prompt-card-icon-btn:hover,
+html[data-app-theme="glass-dark"] .prompt-import-btn:hover,
+html[data-app-theme="glass-dark"] .camera-control-open-btn:hover,
+html[data-app-theme="glass-dark"] .camera-control-editor-close:hover,
+html[data-app-theme="glass-dark"] .camera-control-editor-reset:hover,
+html[data-app-theme="glass-dark"] .camera-control-view-mode-btn:hover,
+html[data-app-theme="glass-dark"] .camera-control-view-mode-btn.active,
+html[data-app-theme="glass-dark"] .fullscreen-close:hover,
+html[data-app-theme="glass-dark"] .fullscreen-crop-btn:hover,
+html[data-app-theme="glass-dark"] .fullscreen-overlay.is-cropping .fullscreen-crop-btn,
+html[data-app-theme="glass-dark"] .fullscreen-paint-btn:hover,
+html[data-app-theme="glass-dark"] .preview-nav-btn:hover,
+html[data-app-theme="glass-dark"] .copy-btn:hover {
+    background: var(--glass-surface-hover);
+    border-color: var(--glass-border-strong);
+    color: #f0f7fb;
+    box-shadow: none;
+}
+
+html[data-app-theme="glass-dark"] .btn-run,
+html[data-app-theme="glass-dark"] .btn-primary {
+    border-color: rgba(125, 211, 252, 0.3);
+    box-shadow: none;
+}
+
+
+html[data-app-theme="glass-dark"] .btn-stop {
+    background: rgba(238, 139, 153, 0.14);
+    border-color: rgba(238, 139, 153, 0.26);
+    color: #f3c1c8;
+}
+
+html[data-app-theme="glass-dark"] .btn-stop:not(:disabled):hover,
+html[data-app-theme="glass-dark"] #btn-clear:hover {
+    background: linear-gradient(135deg, rgba(238, 139, 153, 0.72), rgba(190, 82, 96, 0.72));
+    border-color: rgba(238, 139, 153, 0.34);
+    color: #ffffff;
+}
+
+html[data-app-theme="glass-dark"] #btn-theme-toggle {
+    background: var(--glass-surface);
+    border-color: rgba(125, 211, 252, 0.24);
+    color: #b7e3f5;
+}
+html[data-app-theme="glass-dark"] .drawer-header,
+html[data-app-theme="glass-dark"] .drawer-subheader {
+    background: var(--glass-surface-soft);
+    border-color: var(--glass-border-soft);
+}
+html[data-app-theme="glass-dark"] .save-workflow-box input,
+html[data-app-theme="glass-dark"] .camera-control-value,
+html[data-app-theme="glass-dark"] .camera-control-prompt {
+    background: var(--glass-surface-dark) !important;
+    border-color: var(--glass-border-soft) !important;
+    color: var(--text-primary) !important;
+    box-shadow: none;
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+}
+html[data-app-theme="glass-dark"] .save-workflow-box input:focus,
+html[data-app-theme="glass-dark"] .camera-control-value:focus {
+    border-color: rgba(125, 211, 252, 0.38) !important;
+    box-shadow: 0 0 0 2px var(--glass-focus-ring);
+}
+
+html[data-app-theme="glass-dark"] .camera-control-editor-overlay {
+    background: rgba(5, 10, 18, 0.68);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+}
+
+html[data-app-theme="glass-dark"] .workflow-item,
+html[data-app-theme="glass-dark"] .cache-info-card,
+html[data-app-theme="glass-dark"] .cache-item,
+html[data-app-theme="glass-dark"] .cache-breakdown,
+html[data-app-theme="glass-dark"] .save-workflow-box,
+html[data-app-theme="glass-dark"] .camera-control-node-preview,
+html[data-app-theme="glass-dark"] .camera-control-node-preview.has-image,
+html[data-app-theme="glass-dark"] .camera-control-editor-panel,
+html[data-app-theme="glass-dark"] .camera-control-stage {
+    background: var(--workflow-card-bg) !important;
+    border-color: var(--workflow-card-border) !important;
+    box-shadow: none;
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+}
+
+html[data-app-theme="glass-dark"] .workflow-item:hover {
+    background: var(--glass-surface-hover) !important;
+    border-color: var(--glass-border-strong) !important;
+}
+
+html[data-app-theme="glass-dark"] #cache-sidebar .cache-drawer-content {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+html[data-app-theme="glass-dark"] #cache-sidebar .cache-info-card,
+html[data-app-theme="glass-dark"] #cache-sidebar .cache-item,
+html[data-app-theme="glass-dark"] #cache-sidebar .cache-action-note {
+    border: 1px solid var(--cache-card-border);
+    border-radius: var(--cache-card-radius);
+    background: var(--cache-card-bg);
+    box-shadow: none;
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+}
+
+html[data-app-theme="glass-dark"] #cache-sidebar .cache-info-card {
+    padding: 24px;
+}
+
+html[data-app-theme="glass-dark"] #cache-sidebar .cache-breakdown {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 0;
+    background: transparent !important;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+html[data-app-theme="glass-dark"] #cache-sidebar .cache-item {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--cache-card-border);
+}
+
+html[data-app-theme="glass-dark"] #cache-sidebar .cache-item:last-child {
+    border-bottom: 1px solid var(--cache-card-border);
+}
+
+html[data-app-theme="glass-dark"] #cache-sidebar .cache-section-actions {
+    margin-top: 0;
+    padding-top: 14px;
+    border-top-color: var(--cache-row-border);
+}
+
+html[data-app-theme="glass-dark"] #cache-sidebar .cache-action-note {
+    padding: 12px 14px;
+    margin-top: 14px;
+}
+
+html[data-app-theme="glass-dark"] #cache-sidebar .cache-action-btn {
+    border-radius: var(--cache-card-radius);
+}
+
+html[data-app-theme="glass-dark"] .prompt-library-panel,
+html[data-app-theme="glass-dark"] .prompt-import-panel,
+html[data-app-theme="glass-dark"] .history-fullscreen-panel {
+    backdrop-filter: var(--glass-blur-strong);
+    -webkit-backdrop-filter: var(--glass-blur-strong);
+}
+
+html[data-app-theme="glass-dark"] .prompt-card,
+html[data-app-theme="glass-dark"] .prompt-import-item,
+html[data-app-theme="glass-dark"] .history-card,
+html[data-app-theme="glass-dark"] .search-chips {
+    box-shadow: none;
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+}
+
+html[data-app-theme="glass-dark"] .history-card:hover {
+    background: var(--glass-card-surface-hover);
+    box-shadow: none;
+}
+
+html[data-app-theme="glass-dark"] .history-card.selected .selection-checkbox {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+}
+
+html[data-app-theme="glass-dark"] .history-card.selected {
+    box-shadow: none;
+}
+
+html[data-app-theme="glass-dark"] .history-card.selected .selection-checkbox::after {
+    color: #04111f;
+}
+
+html[data-app-theme="glass-dark"] .help-key {
+    background: var(--glass-surface) !important;
+    border-color: var(--glass-border) !important;
+    color: var(--text-secondary);
+}
+
+html[data-app-theme="glass-dark"] .update-download-status {
+    background: var(--glass-surface);
+    border-color: var(--glass-border);
+    color: var(--text-secondary);
+}
+
+html[data-app-theme="glass-dark"] .update-download-status.info {
+    background: rgba(125, 211, 252, 0.11);
+    border-color: rgba(125, 211, 252, 0.22);
+    color: #b7e3f5;
+}
+
+html[data-app-theme="glass-dark"] .update-download-status.success {
+    background: rgba(139, 216, 173, 0.11);
+    border-color: rgba(139, 216, 173, 0.2);
+    color: #c5ecd4;
+}
+
+html[data-app-theme="glass-dark"] .update-download-status.error {
+    background: rgba(238, 139, 153, 0.11);
+    border-color: rgba(238, 139, 153, 0.2);
+    color: #f3c1c8;
+}
+
+html[data-app-theme="glass-dark"] .update-download-progress__bar {
+    background: linear-gradient(90deg, #7dd3fc 0%, #8db7e8 100%);
+}
+
+html[data-app-theme="glass-dark"] .camera-control-sliders input[type="range"]::-webkit-slider-runnable-track {
+    background: rgba(148, 203, 233, 0.18);
+}
+
+html[data-app-theme="glass-dark"] .camera-control-sliders input[type="range"]::-webkit-slider-thumb {
+    background: var(--accent-primary);
+    box-shadow: 0 0 0 2px rgba(5, 12, 22, 0.96);
+}
+
+
+html[data-app-theme="glass-dark"] .camera-control-sliders input[type="range"]::-moz-range-track {
+    background: rgba(148, 203, 233, 0.18);
+}
+
+html[data-app-theme="glass-dark"] .camera-control-sliders input[type="range"]::-moz-range-thumb {
+    background: var(--accent-primary);
+    box-shadow: 0 0 0 2px rgba(5, 12, 22, 0.96);
+}

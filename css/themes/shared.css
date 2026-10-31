@@ -1,0 +1,150 @@
+/* Readable semantic foregrounds for colored text, distinct from filled accents. */
+:root {
+    --text-link: color-mix(in srgb, var(--text-primary) 65%, var(--accent-primary));
+    --text-success: color-mix(in srgb, var(--text-primary) 65%, var(--accent-green));
+    --text-warning: color-mix(in srgb, var(--text-primary) 65%, var(--accent-orange));
+    --text-danger: color-mix(in srgb, var(--text-primary) 65%, var(--accent-red));
+}
+
+/* Shared theme plumbing and theme-switcher UI styles. */
+:root:not([data-app-theme]),
+:root[data-app-theme="dark"],
+:root[data-app-theme="pro"],
+:root[data-app-theme="glass-dark"] {
+    color-scheme: dark;
+}
+
+:root[data-app-theme="paper"],
+:root[data-app-theme="light"],
+:root[data-app-theme="glass-light"],
+:root[data-app-theme="pink"] {
+    color-scheme: light;
+}
+
+#btn-theme-toggle {
+    width: 160px;
+    min-width: 160px;
+    max-width: 160px;
+}
+
+.theme-menu-shell {
+    position: relative;
+    flex: 0 0 auto;
+}
+
+#btn-theme-toggle .icon-sm {
+    transition: color var(--transition), transform var(--transition);
+}
+
+#btn-theme-toggle .theme-menu-caret {
+    flex-shrink: 0;
+    margin-left: 2px;
+    opacity: 0.72;
+    transition: transform var(--transition), opacity var(--transition);
+}
+
+#btn-theme-toggle [data-role="theme-toggle-label"] {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+#btn-theme-toggle[aria-expanded="true"] .theme-menu-caret {
+    transform: rotate(180deg);
+    opacity: 1;
+}
+
+#btn-theme-toggle[data-theme-id="dark"] .icon-sm {
+    color: var(--accent-cyan);
+}
+
+#btn-theme-toggle[data-theme-id="paper"] .icon-sm {
+    color: #4e7669;
+}
+
+#btn-theme-toggle[data-theme-id="light"] .icon-sm {
+    color: var(--accent-orange);
+    transform: rotate(12deg);
+}
+
+#btn-theme-toggle[data-theme-id="glass-light"] .icon-sm {
+    color: var(--accent-cyan);
+    transform: rotate(8deg) scale(1.04);
+}
+
+#btn-theme-toggle[data-theme-id="glass-dark"] .icon-sm {
+    color: var(--accent-cyan);
+    transform: rotate(-8deg) scale(1.04);
+}
+
+#btn-theme-toggle[data-theme-id="pink"] .icon-sm {
+    color: var(--accent-pink);
+    transform: rotate(-8deg) scale(1.05);
+}
+
+.theme-menu-panel {
+    position: fixed;
+    top: 0;
+    left: 0;
+    min-width: 180px;
+    padding: 8px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    z-index: var(--layer-menu);
+}
+
+.theme-menu-panel.hidden {
+    display: none;
+}
+
+.theme-menu-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: background var(--transition), border-color var(--transition), color var(--transition);
+}
+
+.theme-menu-item + .theme-menu-item {
+    margin-top: 4px;
+}
+
+.theme-menu-item-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.theme-menu-item-check {
+    width: 16px;
+    height: 16px;
+    opacity: 0;
+    transition: opacity var(--transition);
+}
+
+.theme-menu-item.is-active .theme-menu-item-check {
+    opacity: 1;
+}
+
+@media (max-width: 768px) {
+    #btn-theme-toggle {
+        width: 144px;
+        min-width: 144px;
+        max-width: 144px;
+        padding-inline: 10px;
+    }
+
+    #btn-theme-toggle [data-role="theme-toggle-label"] {
+        font-size: 12px;
+    }
+
+    .theme-menu-panel {
+        min-width: 164px;
+    }
+}

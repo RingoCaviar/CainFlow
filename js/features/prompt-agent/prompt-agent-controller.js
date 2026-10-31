@@ -1,0 +1,2209 @@
+import { bindTaskToReply, confirmTaskParameters } from './prompt-agent-task.js';
+import { sizeCapabilities, resolveAgentSize, parseSizeAnswer } from './prompt-agent-size.js';
+import { getEffectiveProtocol } from '../execution/provider-request-utils.js';
+import { createAgentSizeSettings } from './prompt-agent-size-ui.js';
+import { createThinkingControl } from '../execution/thinking-control.js';
+import { resolveAgentProvider } from './prompt-agent-provider.js';
+import { createPromptAgentConversationStore, getPromptAgentReferenceKey } from './prompt-agent-conversation-store.js';
+import { measurePromptAgentContext, countPromptText } from './prompt-agent-token-budget.js';
+import { stampResultCompletion } from './prompt-agent-result-order.js';
+import { createPromptAgentResultPersistence } from './prompt-agent-result-persistence.js';
+import { createPromptAgentPanelWidth } from './prompt-agent-panel-width.js';
+import { createPromptAgentModelMenus, getAgentModelLabel } from './prompt-agent-model-menu.js';
+import { bindPromptAgentCanvasDismiss } from './prompt-agent-canvas-dismiss.js';
+import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
+import { createAgentSearchMenu, renderAgentSearch } from './prompt-agent-search-ui.js';
+import { AGENT_RESULT_DRAG_TYPE, beginAgentResultDrag, takeAgentResultDrag, endAgentResultDrag } from './prompt-agent-result-drag.js';
+import { renderCanvasPlan, attachCanvasMentions } from './prompt-agent-canvas-ui.js';
+import { promptPlanToCanvas } from './prompt-agent-canvas-plan.js';
+import { createPromptAgentInput } from './prompt-agent-input.js';
+import { renderAgentBody } from './prompt-agent-body.js';
+import { createImageResultReferenceIdentity } from './prompt-agent-result-reference.js';
+
+const COMMANDS = [
+    { name: '/clear', title: '清空上下文', description: '清除本场景的聊天、摘要、参考图和生成记录，重新开始。' },
+    { name: '/compact', title: '压缩上下文', description: '用常规设置指定的模型整理摘要；未指定时跟随对话模型。' }
+];
+
+function uniqueReferenceImages(images = []) {
+    const unique = new Map();
+    for (const image of images) {
+        const key = getPromptAgentReferenceKey(image);
+        if (!key) continue;
+        if (!unique.has(key)) unique.set(key, { ...image });
+        else if (Object.hasOwn(image, 'description')) unique.get(key).description = image.description;
+    }
+    return [...unique.values()];
+}
+
+function buildDefaultReply({ message, context, workflowMemory = '', referenceImages = [], workflowReferenceImages = [] }) {
+    const instruction = String(message || '').trim();
+    const currentPrompt = String(context?.prompt || '').trim();
+    const allReferenceImages = uniqueReferenceImages([
+        ...(context?.referenceImages || []),
+        ...workflowReferenceImages,
+        ...referenceImages
+    ]);
+    const referenceInstruction = allReferenceImages.length
+        ? `围绕参考图生成一张保持主体与构图一致的图像（${allReferenceImages.length} 张参考图）`
+        : '';
+    const prompt = currentPrompt
+        ? `${workflowMemory ? `${workflowMemory}\n\n` : ''}${currentPrompt}${instruction ? `\n\n调整要求：${instruction}` : ''}`
+        : (workflowMemory
+            ? `${workflowMemory}${instruction ? `\n\n新要求：${instruction}` : ''}`
+            : (instruction || referenceInstruction));
+    return {
+        message: context ? '已根据当前生图节点整理 Prompt Plan。' : '已整理 Prompt Plan；点击生成时会自动创建生图节点。',
+        workSummary: context ? ['读取当前生图节点', '整理提示词与生成参数'] : ['理解创作需求', '整理提示词方向'],
+        promptPlan: {
+            targetNodeId: context?.nodeId || null,
+            prompt,
+            negativePrompt: context?.negativePrompt || '',
+            parameters: { ...(context?.parameters || {}) },
+            referenceImages: allReferenceImages
+        }
+    };
+}
+
+function readImageFile(file) {
+    return new Promise((resolve, reject) => {
+        if (!file || !String(file.type || '').startsWith('image/')) {
+            reject(new TypeError('仅支持图片参考文件'));
+            return;
+        }
+        const reader = new FileReader();
+        reader.addEventListener('load', () => resolve({
+            name: String(file.name || '参考图'),
+            type: String(file.type || 'image/*'),
+            dataUrl: String(reader.result || '')
+        }));
+        reader.addEventListener('error', () => reject(reader.error || new Error('参考图读取失败')));
+        reader.readAsDataURL(file);
+    });
+}
+
+export function createPromptAgentController({
+    canvasAdapter = null,
+    documentRef = document,
+    createReply = async (request) => buildDefaultReply(request),
+    createCompaction = async () => { throw new Error('上下文压缩服务尚未配置。'); },
+    compactionTimeoutMs = 120000,
+    captureRequestConfig = () => null,
+    readWebImage = async () => { throw new Error('网络图片服务未配置。'); },
+    nodeAdapter = null,
+    executionAdapter = null,
+    getChatModels = () => [],
+    getSearchModels = getChatModels,
+    getProviders = () => [],
+    panelManager = null,
+    getImageModels = () => [],
+    openModelSettings = () => {},
+    getSelectedModelId = () => '',
+    setSelectedModelId = () => {},
+    getSelectedCompactionModelId = () => '',
+    getSelectedCompactionProviderId = () => '',
+    getPanelWidth = () => null,
+    setPanelWidth = () => {},
+    getAutoCompactTokenLimit = () => 12000,
+    conversationStore = createPromptAgentConversationStore(),
+    onStateChange = () => {},
+    getWorkflowId = () => '',
+    mutateWorkflowConversation = null,
+    resultPersistence = null,
+    loadResultImages = async () => [],
+    openResultPreview = () => {},
+    createImageResultActions = null,
+    createRunId = () => globalThis.crypto?.randomUUID?.() || `agent-run-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    readReferenceFile = readImageFile,
+    referenceSource = null,
+    resizeObserverFactory = (callback) => typeof ResizeObserver === 'function' ? new ResizeObserver(callback) : null
+} = {}) {
+    const surfaces = getSurfaceCoordinator(documentRef);
+    let canvasMentions = null;
+    const canvasViews = new Set();
+    let initialized = false;
+    let modelMenus = null;
+    let searchMenu = null;
+    let chatSettingsControl = null;
+    let searchViewRevision = 0;
+    let searchViewCleanups = [];
+    let panelWidthController = null;
+    let resizeObserver = null;
+    let scrollToLatestOnOpen = false;
+    let followLatestContent = false, lastScrollTop = 0, contentObserver = null;
+    let workflowRevision = 0;
+    let conversationRevision = 0;
+    let tokenObservation = null;
+    let activeOperation = null;
+    let requestPending = false;
+    let commandMenuOpen = false;
+    let commandMatches = [];
+    let commandIndex = 0;
+    let pendingReferenceImages = [];
+    let preparedNodeContext = null;
+    let preparedImageRequest = null;
+    let referencePickerOpen = false;
+    let referencePickerError = '';
+    let referenceTab = 'scene';
+    let referenceQuery = '';
+    let referenceLimit = 60;
+    let historyReferences = [];
+    let historyLoading = false;
+    let historyError = '';
+    let historyLoadToken = 0;
+    let importQueue = Promise.resolve();
+    let importSlot = 0;
+    let thumbnailObservers = [];
+    const promptPlanActionStates = new Set();
+    const runViews = new Map();
+    const activeRuns = new Map();
+    const runKey = (workflowId, runId) => `${workflowId}\0${runId}`;
+    const results = resultPersistence || createPromptAgentResultPersistence({
+        mutateConversation: (workflowId, reducer) => {
+            if (mutateWorkflowConversation) return mutateWorkflowConversation(workflowId, reducer);
+            if (getWorkflowId() !== workflowId) return false;
+            const next = reducer(conversationStore.snapshot());
+            if (!next) return false;
+            conversationStore.restore(next);
+            conversationRevision += 1;
+            onStateChange();
+            return true;
+        },
+        onChange: workflowId => { if (getWorkflowId() === workflowId) refreshRunViews(); }
+    });
+
+    function getElements() {
+        return {
+            button: documentRef.getElementById('btn-prompt-agent'),
+            panel: documentRef.getElementById('prompt-agent-panel'),
+            closeButton: documentRef.getElementById('btn-close-prompt-agent'),
+            form: documentRef.getElementById('prompt-agent-form'),
+            input: documentRef.getElementById('prompt-agent-input'),
+            sendButton: documentRef.getElementById('prompt-agent-send'),
+            cancelButton: documentRef.getElementById('prompt-agent-cancel'),
+            commandMenu: documentRef.getElementById('prompt-agent-command-menu'),
+            commandStatus: documentRef.getElementById('prompt-agent-command-status'),
+            modelSelect: documentRef.getElementById('prompt-agent-model'),
+            modelHint: documentRef.getElementById('prompt-agent-model-hint'),
+            addModelButton: documentRef.getElementById('prompt-agent-add-model'),
+            imageModelSelect: documentRef.getElementById('prompt-agent-image-model'),
+            imageModelHint: documentRef.getElementById('prompt-agent-image-model-hint'),
+            imageModelStatus: documentRef.getElementById('prompt-agent-image-model-status'),
+            addImageModelButton: documentRef.getElementById('prompt-agent-add-image-model'),
+            messages: documentRef.getElementById('prompt-agent-messages'),
+            scrollBottomButton: documentRef.getElementById('prompt-agent-scroll-bottom'),
+            references: documentRef.getElementById('prompt-agent-references'),
+            addReferenceButton: documentRef.getElementById('prompt-agent-add-reference'),
+            referencePicker: documentRef.getElementById('prompt-agent-reference-picker'),
+            referencePickerClose: documentRef.getElementById('prompt-agent-reference-picker-close'),
+            referencePickerList: documentRef.getElementById('prompt-agent-reference-picker-list'),
+            referencePickerStatus: documentRef.getElementById('prompt-agent-reference-picker-status'),
+            referenceError: documentRef.getElementById('prompt-agent-reference-error')
+        };
+    }
+
+    const providerRoute = (purpose, getModels) => ({ getModels, getProviders,
+        getProviderId: modelId => conversationStore.getProvider(purpose, modelId),
+        setProviderId: (modelId, providerId) => conversationStore.setProvider(purpose, modelId, providerId) });
+    function providerError(purpose, model) {
+        if (!model) return null;
+        try { resolveAgentProvider(model, getProviders(), conversationStore.getProvider(purpose, model.id)); return null; }
+        catch (error) { return error; }
+    }
+    function configureProvider(purpose, model) {
+        openModelSettings(providerError(purpose, model)?.configurationTarget || { modelId: model?.id, field: 'providerIds' });
+    }
+    function selectedProvider(model, purpose) {
+        try { return resolveAgentProvider(model, getProviders(), conversationStore.getProvider(purpose, model.id)); }
+        catch { return {}; }
+    }
+    const thinkingControls = [];
+    function captureThinkingConfig(modelId) {
+        const config = captureRequestConfig(modelId);
+        const thinking = conversationStore.getThinking('chat', modelId);
+        if (!config) return config;
+        const snapshot = JSON.parse(JSON.stringify(config));
+        snapshot.providerId = conversationStore.getProvider('chat', modelId);
+        snapshot.searchProviders = conversationStore.snapshot().providerSettings?.search || {};
+        for (const model of [snapshot.model, ...(snapshot.models || [])]) if (thinking && model?.id === modelId) model.thinking = { ...model.thinking, default: thinking };
+        return snapshot;
+    }
+    function compactionSelection(fallbackModelId) {
+        const preferredId = getSelectedCompactionModelId();
+        const modelId = preferredId || fallbackModelId;
+        if (!getChatModels().some(model => model.id === modelId && model.modelId)) {
+            throw new Error('所选压缩模型不可用，请在常规设置重新选择');
+        }
+        const config = captureThinkingConfig(modelId);
+        return { modelId, config: config && preferredId
+            ? { ...config, providerId: getSelectedCompactionProviderId(modelId) || config.providerId } : config };
+    }
+    function getUsableChatModels() {
+        return getChatModels().filter((model) => model?.id && model?.modelId);
+    }
+    function updateSendButtonState(models = getUsableChatModels()) {
+        const { input, sendButton } = getElements();
+        if (!sendButton) return;
+        sendButton.disabled = !input?.value?.trim().startsWith('/')
+            && (requestPending || models.length === 0 || pendingReferenceImages.some((image) => image.loading || image.error));
+    }
+    function renderModelOptions() {
+        searchMenu?.render();
+        renderImageModelOptions();
+        const { modelSelect, modelHint } = getElements();
+        const models = getUsableChatModels();
+        if (modelHint) modelHint.hidden = models.length > 0;
+        // Local commands remain available without a model and during requests.
+        updateSendButtonState(models);
+        if (!modelSelect) return models;
+        const selected = getSelectedModelId() || models[0]?.id || '';
+        modelSelect.replaceChildren?.();
+        models.forEach((model) => {
+            const option = documentRef.createElement('option');
+            option.value = model.id;
+            option.textContent = getAgentModelLabel(model, getProviders());
+            modelSelect.appendChild(option);
+        });
+        if (selected && !models.some(model => model.id === selected)) {
+            const missing = documentRef.createElement('option'); missing.value = selected;
+            missing.textContent = '已选对话模型不可用，请检查配置'; missing.disabled = true; modelSelect.appendChild(missing);
+        }
+        modelSelect.value = selected;
+        const error = providerError('chat', models.find(model => model.id === selected));
+        const status = documentRef.getElementById('prompt-agent-model-status');
+        if (status) status.textContent = error?.message || '已选对话模型不可用，请检查配置。';
+        if (modelHint) modelHint.hidden = !error && models.some(model => model.id === selected);
+        const configure = documentRef.getElementById('prompt-agent-add-model');
+        if (configure) configure.textContent = '配置模型与供应商';
+        modelSelect.disabled = models.length === 0;
+        thinkingControls.forEach(control => control.refresh());
+        return models;
+    }
+
+    function getSelectedImageModel() {
+        const id = conversationStore.getImageModelId();
+        return getImageModels().find((model) => model?.id === id && model?.modelId) || null;
+    }
+
+    function renderImageModelOptions() {
+        const { imageModelSelect, imageModelHint, imageModelStatus, addImageModelButton } = getElements();
+        const models = getImageModels().filter((model) => model?.id && model?.modelId);
+        const selectedId = conversationStore.getImageModelId();
+        const valid = models.some((model) => model.id === selectedId);
+        if (imageModelSelect) {
+            imageModelSelect.replaceChildren?.();
+            const placeholder = documentRef.createElement('option');
+            placeholder.value = '';
+            placeholder.textContent = '请选择生图模型';
+            imageModelSelect.appendChild(placeholder);
+            if (selectedId && !valid) {
+                const missing = documentRef.createElement('option');
+                missing.value = selectedId;
+                missing.textContent = '已选模型不可用，请重新选择';
+                missing.disabled = true;
+                imageModelSelect.appendChild(missing);
+            }
+            models.forEach((model) => {
+                const option = documentRef.createElement('option');
+                option.value = model.id;
+                option.textContent = getAgentModelLabel(model, getProviders());
+                imageModelSelect.appendChild(option);
+            });
+            // Never infer a selection from the first option or canvas node.
+            imageModelSelect.value = selectedId;
+            imageModelSelect.disabled = models.length === 0;
+        }
+        const error = providerError('image', models.find(model => model.id === selectedId));
+        if (imageModelHint) imageModelHint.hidden = valid && !error;
+        if (imageModelStatus) imageModelStatus.textContent = selectedId && !valid
+            ? '已选生图模型不可用，请重新选择。'
+            : (models.length ? '请选择生图模型后再应用或生成。' : '暂无可用生图模型，');
+        if (imageModelStatus && error) imageModelStatus.textContent = error.message;
+        if (addImageModelButton) { addImageModelButton.hidden = valid && !error; addImageModelButton.textContent = '配置模型与供应商'; }
+        promptPlanActionStates.forEach((actionState) => actionState.sync());
+        canvasViews.forEach(view => view.sync());
+        thinkingControls.forEach(control => control.refresh());
+    }
+
+    function setCommandStatus(text = '') {
+        const { commandStatus } = getElements();
+        if (!commandStatus) return;
+        commandStatus.textContent = text;
+        commandStatus.hidden = !text;
+    }
+
+    function closeCommandMenu() {
+        surfaces?.forgetPopover('agent-command');
+        commandMenuOpen = false;
+        const { commandMenu, input } = getElements();
+        if (commandMenu) commandMenu.hidden = true;
+        input?.setAttribute('aria-expanded', 'false');
+        input?.removeAttribute('aria-activedescendant');
+    }
+
+    function imageSizeCapabilities() {
+        const model = getSelectedImageModel();
+        return model ? sizeCapabilities(getEffectiveProtocol(model, selectedProvider(model, 'image'))) : null;
+    }
+    function compressionProgress(message = '', fixedModel = null) {
+        const models = getChatModels();
+        const model = fixedModel || models.find(item => item.id === (getElements().modelSelect?.value || getSelectedModelId())) || models[0];
+        const conversation = conversationStore.getCompactionContext();
+        const previous = conversation.messages.findLast(item => item.promptPlan)?.promptPlan || conversation.previousPromptPlan;
+        const measurement = measurePromptAgentContext({ model, message, conversation, autoCompactTokenLimit: getAutoCompactTokenLimit(), sizeSettings: conversationStore.getSize(conversationStore.getImageModelId()), imageSizeCapabilities: imageSizeCapabilities(),
+            canvasContext: canvasAdapter?.context(canvasMentions?.read().map(item => item.id) || []) || null,
+            searchAllowed: conversationStore.getSearchSettings().mode !== 'off',
+            context: nodeAdapter?.getSelectedContext?.() || (previous?.targetNodeId ? nodeAdapter?.getContext?.(previous.targetNodeId) : null),
+            referenceImages: pendingReferenceImages.filter(image => !image.loading && !image.error),
+            workflowReferenceImages: uniqueReferenceImages([
+                ...conversationStore.getReferenceImages(),
+                ...(referenceSource?.getContextReferences?.(conversation) || [])
+            ])
+        }, tokenObservation);
+        // An empty conversation has no accumulated context. Keep the full
+        // request estimate for execution, but do not present system instructions
+        // and ambient canvas candidates as uncleared conversation history.
+        const emptyConversation = !conversation.messages.length && !conversation.archivedMessages?.length
+            && !conversation.memory && !conversation.contextSummary && !conversation.previousPromptPlan
+            && !conversationStore.getReferenceImages().length && !pendingReferenceImages.length && !message.trim();
+        return { ...measurement, emptyConversation };
+    }
+
+    async function compactWithProgress(operation, conversation, { modelId, config }) {
+        const child = new AbortController();
+        let timeout, timer, rejectWait, progress = '';
+        const waiting = new Promise((_, reject) => { rejectWait = reject; });
+        const cancel = () => { child.abort(); rejectWait(new DOMException('上下文压缩已取消', 'AbortError')); };
+        const started = Date.now();
+        const show = () => {
+            if (isCurrentOperation(operation)) setCommandStatus(`正在压缩上下文${progress}，已等待 ${Math.floor((Date.now() - started) / 1000)} 秒；可点击停止取消。`);
+        };
+        const resetTimeout = () => {
+            clearTimeout(timeout);
+            timeout = setTimeout(() => {
+                rejectWait(new Error(`压缩请求超时（${Math.round(compactionTimeoutMs / 1000)} 秒未完成当前批次），请检查供应商连接后重试`));
+                child.abort();
+            }, compactionTimeoutMs);
+        };
+        operation.controller.signal.addEventListener('abort', cancel, { once: true });
+        resetTimeout(); timer = setInterval(show, 1000);
+        try {
+            if (operation.controller.signal.aborted) cancel();
+            return await Promise.race([waiting, createCompaction({ conversation, modelId, config,
+                signal: child.signal, onProgress: ({ batch, total }) => {
+                    if (child.signal.aborted || !isCurrentOperation(operation)) return;
+                    progress = `（第 ${batch}/${total} 批）`; resetTimeout(); show();
+                } })]);
+        } finally {
+            clearTimeout(timeout); clearInterval(timer);
+            operation.controller.signal.removeEventListener('abort', cancel);
+        }
+    }
+
+    async function autoCompact(operation, modelId, message = '') {
+        if (operation.compactionStatus) { setCommandStatus(operation.compactionStatus); return true; }
+        if (!compressionProgress(message, operation.model).reached) return true;
+        const conversation = conversationStore.getCompactionContext();
+        if (!conversation.messages.length && !conversation.memory) return true;
+        // A large retained plan/image batch cannot be shrunk by re-summarizing a few new words.
+        const newText = createPromptAgentInput({ conversation: { messages: conversation.messages }, model: operation.model })
+            .messages.slice(0, -1).map(turn => turn.content).join('\n') + (conversation.memory || '');
+        if (conversation.contextSummary && countPromptText(newText) < Math.min(2000, compressionProgress(message, operation.model).threshold * 0.2)) {
+            setCommandStatus('保留的方案、图片或系统指令仍占用较多上下文；新增对话较少，暂不重复压缩。可在常规设置调整自动压缩阈值。');
+            return true;
+        }
+        const revision = conversationRevision;
+        operation.kind = 'compact';
+        setCommandStatus('已达到 Token 阈值，正在自动压缩上下文…');
+        try {
+            const result = await compactWithProgress(operation, conversation, compactionSelection(modelId));
+            if (!isCurrentOperation(operation)) return false;
+            if (revision !== conversationRevision) throw new Error('压缩期间对话已更新，请重试');
+            conversationStore.compact(result?.summary);
+            tokenObservation = null;
+            conversationRevision += 1;
+            onStateChange();
+            if (commandMenuOpen) renderCommandMenu();
+            operation.compactionStatus = compressionProgress(message, operation.model).reached
+                ? '已自动压缩；保留的方案或素材仍超过阈值，不会继续循环压缩或截断。'
+                : '已自动压缩上下文，历史记录、参考图和最新方案已保留。';
+            setCommandStatus(operation.compactionStatus);
+            return true;
+        } catch (error) {
+            if (isCurrentOperation(operation)) setCommandStatus(`自动压缩失败：${error?.message || '请重试'}。原上下文已保留，请重试发送或使用 /compact。`);
+            return false;
+        } finally {
+            operation.kind = 'reply';
+        }
+    }
+
+    function renderCommandMenu({ resetSelection = false } = {}) {
+        const { commandMenu, input } = getElements();
+        const query = input?.value?.trim().toLowerCase() || '';
+        commandMatches = query.startsWith('/') && !/\s/.test(query)
+            ? COMMANDS.filter((command) => command.name.startsWith(query) || command.title.includes(query.slice(1)))
+            : [];
+        if (!commandMenu || !commandMatches.length) {
+            closeCommandMenu();
+            return;
+        }
+        if (resetSelection) commandIndex = 0;
+        commandIndex = Math.min(commandIndex, commandMatches.length - 1);
+        setReferencePickerOpen(false);
+        clearElement(commandMenu);
+        commandMatches.forEach((command, index) => {
+            const option = documentRef.createElement('button');
+            option.type = 'button';
+            option.className = 'prompt-agent-command-option';
+            option.id = `prompt-agent-command-${command.name.slice(1)}`;
+            option.setAttribute('role', 'option');
+            option.setAttribute('aria-selected', String(index === commandIndex));
+            option.classList.toggle('is-active', index === commandIndex);
+            for (const field of ['name', 'title', 'description']) {
+                const label = documentRef.createElement('span');
+                label.className = `prompt-agent-command-${field}`;
+                label.textContent = command[field];
+                option.appendChild(label);
+            }
+            if (command.name === '/compact') {
+                const usage = compressionProgress();
+                const displayedPercent = usage.emptyConversation ? 0 : usage.percent;
+                const meter = documentRef.createElement('span');
+                meter.className = 'prompt-agent-context-usage';
+                meter.style.setProperty('--context-usage', `${displayedPercent}%`);
+                meter.setAttribute('role', 'meter');
+                meter.setAttribute('aria-label', '自动压缩阈值进度');
+                meter.setAttribute('aria-valuemin', '0');
+                meter.setAttribute('aria-valuemax', '100');
+                meter.setAttribute('aria-valuenow', String(displayedPercent));
+                const detail = usage.emptyConversation
+                    ? `暂无对话上下文。下次请求的系统指令和画布候选预计占用约 ${usage.used} / ${usage.threshold} Token，并非残留聊天；发送时按完整请求检查自动压缩阈值。`
+                    : `自动压缩阈值进度：约 ${usage.used} / ${usage.threshold} Token（文本约 ${usage.textTokens}，图片约 ${usage.imageTokens}，含系统指令及画布候选）；此阈值是自动压缩设置，并非模型最大容量；${usage.source}。发送前及回复后达到阈值时调用模型压缩，与圆环共用计数。`;
+                meter.setAttribute('aria-valuetext', `${displayedPercent}%，${detail}`);
+                meter.title = detail;
+                const value = documentRef.createElement('span');
+                value.textContent = usage.emptyConversation ? '0%' : `≈${displayedPercent}%`;
+                meter.appendChild(value);
+                option.appendChild(meter);
+                option.classList.add('has-context-usage');
+            }
+            option.addEventListener('click', () => executeCommand(command.name));
+            commandMenu.appendChild(option);
+        });
+        commandMenuOpen = true;
+        commandMenu.hidden = false;
+        surfaces?.openPopover('agent-command', { element: commandMenu, trigger: input, close: closeCommandMenu });
+        input.setAttribute('aria-expanded', 'true');
+        input.setAttribute('aria-activedescendant', `prompt-agent-command-${commandMatches[commandIndex].name.slice(1)}`);
+    }
+
+    function beginOperation(kind) {
+        const operation = { kind, controller: new AbortController(), revision: workflowRevision, creativeTask: conversationStore.getCreativeTask() };
+        activeOperation = operation;
+        requestPending = true;
+        const { cancelButton } = getElements();
+        if (cancelButton) cancelButton.hidden = false;
+        renderModelOptions();
+        if (kind === 'reply') showProcessing(operation);
+        return operation;
+    }
+
+    function isCurrentOperation(operation) {
+        return activeOperation === operation && operation.revision === workflowRevision && !operation.controller.signal.aborted;
+    }
+
+    function finishOperation(operation) {
+        // A late finally must never reset another workflow's newer request.
+        if (activeOperation !== operation) return;
+        operation.processingElement?.remove();
+        activeOperation = null;
+        requestPending = false;
+        const { cancelButton } = getElements();
+        if (cancelButton) cancelButton.hidden = true;
+        renderModelOptions();
+    }
+
+    function cancelRequest({ silent = false } = {}) {
+        const operation = activeOperation;
+        if (!operation) return;
+        operation.controller.abort();
+        finishOperation(operation);
+        if (silent) return;
+        if (operation.kind === 'compact') setCommandStatus('已取消压缩，原上下文已保留。');
+        else { setCommandStatus(); appendMessage('agent', '已取消本次 Agent 请求。'); }
+    }
+
+    function showProcessing(operation) {
+        const { messages } = getElements();
+        if (!messages) return;
+        const indicator = documentRef.createElement('div');
+        indicator.className = 'prompt-agent-processing';
+        indicator.setAttribute('role', 'status');
+        indicator.setAttribute('aria-live', 'polite');
+        const dot = documentRef.createElement('span');
+        dot.className = 'prompt-agent-processing-dot';
+        dot.setAttribute('aria-hidden', 'true');
+        const label = documentRef.createElement('span');
+        label.textContent = '正在处理…';
+        indicator.appendChild(dot);
+        indicator.appendChild(label);
+        messages.appendChild(indicator);
+        operation.processingElement = indicator;
+        operation.processingLabel = label;
+        scrollToLatest();
+    }
+
+    async function executeCommand(name) {
+        const { input } = getElements();
+        closeCommandMenu();
+        if (name === '/clear') {
+            const clearedWorkflowId = getWorkflowId();
+            cancelRequest({ silent: true });
+            workflowRevision += 1;
+            importQueue = Promise.resolve();
+            const clearedRevision = workflowRevision;
+            canvasMentions?.clear(); canvasViews.forEach(view => view.destroy()); canvasViews.clear();
+            preparedNodeContext = null;
+            preparedImageRequest = null;
+            const clearing = results.clear(clearedWorkflowId);
+            tokenObservation = null;
+            pendingReferenceImages = [];
+            referencePickerError = '';
+            if (input) input.value = '';
+            setReferencePickerOpen(false);
+            renderConversation();
+            renderPendingReferences();
+            setCommandStatus('已清空上下文，可以开始新的对话。');
+            input?.focus?.();
+            try {
+                await clearing;
+            } catch {
+                if (workflowRevision === clearedRevision && getWorkflowId() === clearedWorkflowId) {
+                    setCommandStatus('上下文已清空，但保存或媒体清理失败，请稍后重试保存工作流。');
+                }
+            }
+            return;
+        }
+        if (name !== '/compact') {
+            setCommandStatus('未知命令。输入 / 选择 /clear 或 /compact。');
+            return;
+        }
+        if (requestPending) {
+            setCommandStatus('请等待当前请求完成，或先停止请求后再压缩。');
+            return;
+        }
+        const conversation = conversationStore.getCompactionContext();
+        const hasNewContext = conversation.messages.length > 0 || conversation.memory
+            || (!conversation.contextSummary && conversation.previousPromptPlan);
+        if (!hasNewContext) {
+            setCommandStatus(conversation.contextSummary ? '上下文已压缩，还没有新增对话。' : '还没有需要压缩的上下文。');
+            if (input) input.value = '';
+            renderModelOptions();
+            return;
+        }
+        const models = renderModelOptions();
+        if (!models.length) {
+            setCommandStatus('请先配置一个可用的对话模型，再压缩上下文。');
+            return;
+        }
+        const replyModelId = getElements().modelSelect?.value || getSelectedModelId() || models[0].id;
+        let selection;
+        try { selection = compactionSelection(replyModelId); }
+        catch (error) { setCommandStatus(error.message); return; }
+        if (input) input.value = '';
+        const operation = beginOperation('compact');
+        const revision = conversationRevision;
+        setCommandStatus('正在压缩上下文，整理目标、约束与最新方案…');
+        try {
+            const result = await compactWithProgress(operation, conversation, selection);
+            if (!isCurrentOperation(operation)) return;
+            if (revision !== conversationRevision) throw new Error('压缩期间对话已更新，请重新压缩');
+            conversationStore.compact(result?.summary);
+            tokenObservation = null;
+            // Keep the transcript and any running generation cards in place.
+            onStateChange();
+            if (commandMenuOpen) renderCommandMenu();
+            setCommandStatus('上下文已压缩。后续对话将使用摘要，历史记录仍可查看。');
+        } catch (error) {
+            if (!isCurrentOperation(operation)) return;
+            setCommandStatus(`压缩失败：${error?.message || '请重试'}。原上下文已保留。`);
+        } finally {
+            finishOperation(operation);
+        }
+    }
+
+    function appendReferencePreviews(container, referenceImages = [], { removable = false, snapshot = false, numberOffset = 0 } = {}) {
+        referenceImages.forEach((reference, index) => {
+            const item = documentRef.createElement('span');
+            item.className = 'prompt-agent-reference';
+            if (reference.sourceNodeId) item.dataset.sourceNodeId = reference.sourceNodeId;
+            const image = documentRef.createElement('img');
+            image.src = reference.dataUrl || reference.previewUrl || '';
+            image.alt = `${snapshot ? '引用图片' : '参考图'} ${numberOffset + index + 1}：${reference.name || '图片'}`;
+            image.title = image.alt;
+            image.draggable = false;
+            if (!reference.loading && (reference.dataUrl || reference.previewUrl)) {
+                image.style.cursor = 'pointer';
+                image.addEventListener('click', () => openResultPreview([reference.dataUrl || reference.previewUrl], 0, {
+                    description: reference.description || '',
+                    onDescriptionChange: snapshot ? undefined : value => {
+                        reference.description = value;
+                        if (reference.sourceNodeId) nodeAdapter?.setSceneReferenceDescription?.(reference, value);
+                        const messageIndex = container.parentElement?.promptAgentMessageIndex;
+                        if (Number.isInteger(messageIndex) && conversationStore.updateReferenceDescription(messageIndex, index, value)) {
+                            conversationRevision += 1;
+                            onStateChange();
+                        }
+                        if (removable) renderPendingReferences();
+                    }
+                }));
+            }
+            item.appendChild(image);
+            const number = documentRef.createElement('span');
+            number.className = 'prompt-agent-reference-number';
+            number.textContent = String(numberOffset + index + 1);
+            number.setAttribute('aria-hidden', 'true');
+            item.appendChild(number);
+            if (reference.loading) {
+                item.classList.add('is-loading');
+                item.setAttribute('aria-busy', 'true');
+                item.title = '正在读取原图…';
+            }
+            if (reference.error && reference.retry) {
+                const retry = documentRef.createElement('button');
+                retry.type = 'button'; retry.textContent = '重试'; retry.title = reference.error;
+                retry.addEventListener('click', reference.retry);
+                item.appendChild(retry);
+            }
+            if (removable) {
+                const removeButton = documentRef.createElement('button');
+                removeButton.type = 'button';
+                removeButton.className = 'prompt-agent-reference-remove';
+                removeButton.textContent = '×';
+                removeButton.setAttribute('aria-label', `移除 ${image.alt}`);
+                removeButton.addEventListener('click', () => {
+                    const currentIndex = pendingReferenceImages.indexOf(reference);
+                    if (currentIndex >= 0) pendingReferenceImages.splice(currentIndex, 1);
+                    referencePickerError = '';
+                    renderPendingReferences();
+                });
+                item.appendChild(removeButton);
+            }
+            container.appendChild(item);
+        });
+    }
+
+    function renderPendingReferences() {
+        const { references, form, referenceError } = getElements();
+        if (!references) return;
+        clearElement(references);
+        appendReferencePreviews(references, pendingReferenceImages, { removable: true });
+        references.hidden = pendingReferenceImages.length === 0;
+        const heading = documentRef.getElementById('prompt-agent-reference-heading');
+        if (heading) {
+            heading.hidden = pendingReferenceImages.length === 0;
+            heading.textContent = `本轮待发送附件 · ${pendingReferenceImages.length}`;
+        }
+        renderPreparedNodeContext();
+        renderPreparedImageRequest();
+        form?.classList.toggle('has-reference-images', pendingReferenceImages.length > 0);
+        if (referenceError) {
+            referenceError.hidden = !referencePickerError;
+            referenceError.textContent = referencePickerError;
+        }
+        renderReferencePicker();
+        renderModelOptions();
+    }
+
+    function renderReferencePicker() {
+        const { referencePickerList, referencePickerStatus } = getElements();
+        if (!referencePickerOpen || !referencePickerList) return;
+        thumbnailObservers.forEach(observer => observer.disconnect()); thumbnailObservers = [];
+        const focusedId = documentRef.activeElement?.getAttribute?.('data-reference-id');
+        clearElement(referencePickerList);
+        const allCandidates = referenceTab === 'history' ? historyReferences : (nodeAdapter?.getSceneReferenceImages?.() || []);
+        const filtered = allCandidates.filter(item => `${item.name} ${item.prompt || ''}`.toLowerCase().includes(referenceQuery.toLowerCase()));
+        const candidates = filtered.slice(0, referenceLimit);
+        const selected = documentRef.getElementById('prompt-agent-picker-selected');
+        if (selected) { clearElement(selected); appendReferencePreviews(selected, pendingReferenceImages, { removable: true }); }
+        const more = documentRef.getElementById('prompt-agent-reference-more');
+        if (more) more.hidden = filtered.length <= referenceLimit;
+        for (const tab of ['scene', 'history']) documentRef.getElementById(`prompt-agent-tab-${tab}`)?.setAttribute('aria-selected', String(referenceTab === tab));
+        if (referencePickerStatus) referencePickerStatus.textContent = referenceTab === 'history' && (historyLoading || historyError)
+            ? (historyLoading ? '正在加载历史图片…' : historyError)
+            : candidates.length
+            ? `${filtered.length} 张图片${filtered.length > candidates.length ? ` · 显示前 ${candidates.length} 张` : ''} · 已选 ${pendingReferenceImages.length} 张，按勾选顺序编号`
+            : (referenceTab === 'history' ? (historyLoading ? '正在加载历史图片…' : historyError || '没有匹配的历史图片。') : '当前场景还没有匹配的图片导入节点。');
+        candidates.forEach((candidate) => {
+            const candidateKey = candidate.historyId ? referenceSource?.getReferenceId?.(candidate) || candidate.referenceId : getPromptAgentReferenceKey(candidate);
+            const index = pendingReferenceImages.findIndex((item) => item.selectionKey === candidate.referenceId || getPromptAgentReferenceKey(item) === candidateKey);
+            const button = documentRef.createElement('button');
+            button.type = 'button';
+            button.className = 'prompt-agent-reference-option';
+            button.classList.toggle('is-selected', index >= 0);
+            button.setAttribute('role', 'checkbox');
+            button.setAttribute('aria-checked', String(index >= 0));
+            button.setAttribute('aria-label', `${candidate.name}${index >= 0 ? `，参考图 ${index + 1}` : ''}`);
+            button.setAttribute('data-reference-id', candidate.referenceId);
+            const thumbnail = documentRef.createElement('span');
+            thumbnail.className = 'prompt-agent-reference-option-preview';
+            if (candidate.previewUrl || candidate.thumbAssetKey) {
+                const image = documentRef.createElement('img');
+                if (candidate.previewUrl) image.src = candidate.previewUrl;
+                else {
+                    const load = async () => {
+                        try { const src = await referenceSource.loadThumbnail(candidate); if (image.isConnected && src) image.src = src; }
+                        catch { image.alt = '缩略图不可用'; }
+                    };
+                    const Observer = documentRef.defaultView?.IntersectionObserver;
+                    if (Observer) {
+                        const observer = new Observer(entries => { if (entries.some(entry => entry.isIntersecting)) { observer.disconnect(); void load(); } });
+                        observer.observe(image);
+                        thumbnailObservers.push(observer);
+                    } else void load();
+                }
+                image.alt = '';
+                image.loading = 'lazy';
+                image.draggable = false;
+                thumbnail.appendChild(image);
+            } else {
+                thumbnail.textContent = '读取原图';
+            }
+            const check = documentRef.createElement('span');
+            check.className = 'prompt-agent-reference-check';
+            check.textContent = index >= 0 ? '✓' : '';
+            check.setAttribute('aria-hidden', 'true');
+            thumbnail.appendChild(check);
+            if (index >= 0) {
+                const number = documentRef.createElement('span');
+                number.className = 'prompt-agent-reference-number';
+                number.textContent = String(index + 1);
+                number.setAttribute('aria-hidden', 'true');
+                thumbnail.appendChild(number);
+            }
+            button.appendChild(thumbnail);
+            const label = documentRef.createElement('span');
+            label.className = 'prompt-agent-reference-option-label';
+            label.textContent = candidate.name;
+            label.title = candidate.name;
+            button.appendChild(label);
+            button.addEventListener('click', () => candidate.historyId ? toggleImportedReference(candidate) : toggleSceneReference(candidate));
+            const preview = documentRef.createElement('button');
+            preview.type = 'button'; preview.className = 'prompt-agent-reference-preview'; preview.textContent = '预览';
+            preview.setAttribute('aria-label', `预览 ${candidate.name}`);
+            preview.addEventListener('click', async () => {
+                const revision = workflowRevision;
+                try {
+                    const image = candidate.historyId ? await referenceSource.readHistory(candidate) : await nodeAdapter.readSceneReferenceImage(candidate);
+                    if (revision === workflowRevision && image?.dataUrl) openResultPreview([image.dataUrl], 0, {
+                        description: candidate.description || image.description || '',
+                        onDescriptionChange: value => {
+                            candidate.description = value;
+                            referenceSource?.saveDescription?.(candidate, value);
+                            if (candidate.sourceNodeId) nodeAdapter?.setSceneReferenceDescription?.(candidate, value);
+                            if (candidate.nodeId) nodeAdapter?.setSceneReferenceDescription?.({ sourceNodeId: candidate.nodeId, sourceImageIndex: 0 }, value);
+                            pendingReferenceImages.filter(item => item.selectionKey === candidate.referenceId
+                                || item.referenceId === candidate.referenceId
+                                || (candidate.sourceNodeId && item.sourceNodeId === candidate.sourceNodeId)
+                                || (candidate.nodeId && item.sourceNodeId === candidate.nodeId))
+                                .forEach(item => { item.description = value; });
+                            renderPendingReferences();
+                        }
+                    });
+                } catch (error) { if (revision === workflowRevision) { referencePickerError = error.message; renderPendingReferences(); } }
+            });
+            const cell = documentRef.createElement('div'); cell.className = 'prompt-agent-reference-cell';
+            referencePickerList.appendChild(cell); cell.appendChild(button); cell.appendChild(preview);
+            if (candidate.referenceId === focusedId) button.focus?.();
+        });
+        const { panel, form, referencePicker } = getElements();
+        if (referencePicker?.style && panel?.getBoundingClientRect && form?.getBoundingClientRect) {
+            referencePicker.style.maxHeight = `${Math.max(80, form.getBoundingClientRect().top - panel.getBoundingClientRect().top - 12)}px`;
+        }
+    }
+
+    function setReferencePickerOpen(open, focusTrigger = false) {
+        if (open) closeCommandMenu();
+        referencePickerOpen = open;
+        if (!open) { thumbnailObservers.forEach(observer => observer.disconnect()); thumbnailObservers = []; }
+        const { referencePicker, addReferenceButton, referencePickerList } = getElements();
+        if (referencePicker) referencePicker.hidden = !open;
+        if (open && referencePicker) surfaces?.openPopover('agent-reference', { element: referencePicker, trigger: addReferenceButton, close: () => setReferencePickerOpen(false) });
+        else surfaces?.forgetPopover('agent-reference');
+        addReferenceButton?.setAttribute('aria-expanded', String(open));
+        if (open) {
+            modelMenus?.close();
+            renderReferencePicker();
+            if (referenceTab === 'history') void loadHistoryReferences();
+            referencePickerList?.querySelector?.('button')?.focus?.();
+        } else if (focusTrigger) addReferenceButton?.focus?.();
+    }
+
+    async function toggleSceneReference(candidate) {
+        referencePickerError = '';
+        const key = getPromptAgentReferenceKey(candidate);
+        const index = pendingReferenceImages.findIndex((item) => getPromptAgentReferenceKey(item) === key);
+        if (index >= 0) {
+            pendingReferenceImages.splice(index, 1);
+            renderPendingReferences();
+            return;
+        }
+        // Reserve the position immediately so slow image reads cannot reorder
+        // the user's selections. Removing it cancels this pending selection.
+        const pending = { ...candidate, loading: true };
+        const revision = workflowRevision;
+        pendingReferenceImages.push(pending);
+        renderPendingReferences();
+        try {
+            const resolved = await nodeAdapter?.readSceneReferenceImage?.(candidate);
+            if (revision !== workflowRevision || !pendingReferenceImages.includes(pending)) return;
+            if (!resolved?.dataUrl?.startsWith('data:image/')) throw new Error('参考图读取失败，请重新选择。');
+            Object.assign(pending, resolved);
+            delete pending.loading;
+        } catch (error) {
+            if (revision !== workflowRevision || !pendingReferenceImages.includes(pending)) return;
+            pendingReferenceImages.splice(pendingReferenceImages.indexOf(pending), 1);
+            referencePickerError = `${candidate.name}：${error?.message || '参考图读取失败，请重试。'}`;
+        }
+        renderPendingReferences();
+    }
+
+    async function loadHistoryReferences() {
+        const revision = workflowRevision;
+        const token = ++historyLoadToken;
+        historyLoading = true; historyError = ''; renderReferencePicker();
+        try {
+            const items = await referenceSource?.listHistory();
+            if (revision === workflowRevision && token === historyLoadToken) historyReferences = items || [];
+        } catch (error) {
+            if (revision === workflowRevision && token === historyLoadToken) historyError = `历史加载失败：${error.message}，请点击刷新重试。`;
+        } finally {
+            if (revision === workflowRevision && token === historyLoadToken) { historyLoading = false; renderReferencePicker(); }
+        }
+    }
+
+    function toggleImportedReference(candidate, { toggle = true } = {}) {
+        const key = referenceSource?.getReferenceId?.(candidate) || candidate.referenceId;
+        const existing = pendingReferenceImages.findIndex(item => item.selectionKey === candidate.referenceId || item.referenceId === key);
+        if (existing >= 0) { if (toggle) { pendingReferenceImages.splice(existing, 1); renderPendingReferences(); } return Promise.resolve(); }
+        const pending = { name: candidate.name, description: candidate.description || '', referenceId: candidate.referenceId, selectionKey: candidate.referenceId, previewUrl: candidate.previewUrl, loading: true };
+        const revision = workflowRevision;
+        const slot = importSlot++;
+        const isCurrent = () => revision === workflowRevision && pendingReferenceImages.includes(pending);
+        const run = () => {
+            if (!isCurrent()) return Promise.resolve();
+            referencePickerError = '';
+            pending.loading = true; delete pending.error; renderPendingReferences();
+            const operation = importQueue.catch(() => {}).then(async () => {
+                if (!isCurrent()) return;
+                try {
+                    const image = await referenceSource.importReference(candidate, { isCurrent, slot, read: () => readReferenceFile(candidate.file),
+                        onSourceNode: (id) => { pending.sourceNodeId = id; }
+                    });
+                    if (!isCurrent()) return;
+                    if (!image?.dataUrl) throw new Error('图片导入失败，请重试。');
+                    Object.assign(pending, image);
+                    delete pending.loading; delete pending.error;
+                } catch (error) {
+                    if (!isCurrent()) return;
+                    delete pending.loading; pending.error = error.message;
+                    referencePickerError = `${pending.name}：${error.message}`;
+                }
+                if (isCurrent()) renderPendingReferences();
+            });
+            importQueue = operation;
+            return operation;
+        };
+        pending.retry = run;
+        pendingReferenceImages.push(pending);
+        return run();
+    }
+
+    async function addReferenceFiles(files = []) {
+        const imageFiles = Array.from(files).filter((file) => String(file?.type || '').startsWith('image/'));
+        if (imageFiles.length === 0) return false;
+        if (referenceSource) {
+            const operations = imageFiles.map(file => toggleImportedReference({ referenceId: `file:${globalThis.crypto?.randomUUID?.() || Math.random()}`, name: file.name || '粘贴图片', file }));
+            await Promise.all(operations);
+            return true;
+        }
+        const requestWorkflowRevision = workflowRevision;
+        const results = await Promise.allSettled(imageFiles.map((file) => readReferenceFile(file)));
+        if (requestWorkflowRevision !== workflowRevision) return false;
+        const references = results
+            .filter((result) => result.status === 'fulfilled')
+            .map((result) => result.value)
+            .filter((reference) => typeof reference?.dataUrl === 'string' && reference.dataUrl.startsWith('data:image/'));
+        if (references.length === 0) return false;
+        pendingReferenceImages = uniqueReferenceImages([...pendingReferenceImages, ...references]);
+        renderPendingReferences();
+        return true;
+    }
+
+    function insertPastedText(text) {
+        if (!text) return;
+        const { input } = getElements();
+        if (!input) return;
+        const start = Number.isFinite(input.selectionStart) ? input.selectionStart : input.value.length;
+        const end = Number.isFinite(input.selectionEnd) ? input.selectionEnd : start;
+        if (typeof input.setRangeText === 'function') input.setRangeText(text, start, end, 'end');
+        else input.value = `${input.value.slice(0, start)}${text}${input.value.slice(end)}`;
+        input.dispatchEvent?.(new Event('input', { bubbles: true }));
+    }
+
+    function setOpen(open) {
+        if (!open) thinkingControls.forEach(control => control.close());
+        const { button, panel } = getElements();
+        panel?.classList.toggle('active', open);
+        panel?.setAttribute('aria-hidden', open ? 'false' : 'true');
+        if (open) panel?.removeAttribute('inert');
+        else panel?.setAttribute('inert', '');
+        button?.classList.toggle('active', open);
+        button?.setAttribute('aria-expanded', open ? 'true' : 'false');
+        if (!open) {
+            searchMenu?.close();
+            modelMenus?.close();
+            setReferencePickerOpen(false);
+            closeCommandMenu();
+        }
+    }
+
+    function updateScrollBottomButton() {
+        const { messages, scrollBottomButton } = getElements();
+        if (scrollBottomButton && messages) {
+            scrollBottomButton.hidden = messages.scrollHeight - messages.clientHeight - messages.scrollTop <= 32;
+        }
+    }
+
+    function scrollToLatest() {
+        followLatestContent = true;
+        const { messages } = getElements();
+        scrollToLatestOnOpen = messages?.clientHeight === 0;
+        if (messages) { messages.scrollTop = messages.scrollHeight; lastScrollTop = messages.scrollTop; }
+        updateScrollBottomButton();
+    }
+
+    function open() {
+        panelManager?.beforeOpen?.('agent');
+        // Model settings can finish loading after the controller is initialized.
+        // Refresh here so the first request always sees the current chat models.
+        renderModelOptions();
+        setOpen(true);
+        renderPreparedNodeContext();
+        surfaces?.bringToFront(getElements().panel);
+        if (documentRef.activeElement === getElements().button) getElements().input?.focus?.();
+        panelWidthController?.apply();
+        if (scrollToLatestOnOpen) scrollToLatest();
+        updateScrollBottomButton();
+    }
+
+    function preparedTarget() {
+        if (!preparedNodeContext || preparedNodeContext.workflowId !== getWorkflowId()) return null;
+        return canvasAdapter?.context([preparedNodeContext.nodeId]).nodes.find(node => node.id === preparedNodeContext.nodeId) || null;
+    }
+
+    function preparedPromptSource(node) {
+        const source = nodeAdapter?.getContext?.(node.id)?.promptSource;
+        if (!source) return null;
+        const sourceNode = source.active && source.editable
+            ? canvasAdapter?.context([source.nodeId]).nodes.find(item => item.id === source.nodeId) : null;
+        return { ...source, editable: Boolean(sourceNode), node: sourceNode };
+    }
+
+    function promptSourceGuidance(source) {
+        if (!source) return '修改对象为当前节点的本地提示词。';
+        const name = source.name || source.nodeId;
+        const reason = { missing: '来源已不存在', disabled: '来源已停用', unavailable: '输出当前不可用', empty: '尚无文本输出',
+            running: '来源正在运行', readonly: '来源参数只读', derived: '内容由视角参数派生', unsupported: '暂不支持在助手中修改该类型' }[source.reason];
+        if (!source.active) return `上游「${name}」${reason || '当前无有效文本'}，当前使用本地提示词。`;
+        if (source.editable) return `提示词来自「${name}」，应用优化时修改对象为该文本来源。`;
+        const editor = source.type === 'CameraControl' ? '视角编辑器' : '原编辑器';
+        return `提示词来自「${name}」，该来源只读${reason ? `（${reason}）` : ''}；请到该来源的${editor}调整，助手仅提供建议。`;
+    }
+
+    function renderPreparedNodeContext() {
+        const host = documentRef.getElementById('prompt-agent-node-context');
+        if (!host) return;
+        if (!getElements().panel?.classList.contains('active')) { host.hidden = true; return; }
+        const mentions = canvasMentions?.read() || [];
+        const canvas = canvasAdapter?.context(mentions.map(item => item.id));
+        const selected = canvas?.nodes.filter(node => canvas.summary.selectedIds.includes(node.id)) || [];
+        const prepared = preparedTarget();
+        const node = prepared && mentions.some(item => item.id === prepared.id) ? prepared
+            : selected.length === 1 ? selected[0] : null;
+        host.hidden = !selected.length && !node;
+        if (host.hidden) return;
+        const copy = host.querySelector('.prompt-agent-node-context-copy');
+        const selection = selected.length ? `当前选中：${selected.map(item => item.name).join('、')}。` : '当前未选中节点。';
+        if (!node || node.type !== 'ImageGenerate') {
+            if (copy) copy.textContent = selection;
+            return;
+        }
+        const source = preparedPromptSource(node);
+        const label = `${selection}${mentions.some(item => item.id === node.id) ? `本轮引用：${node.name}。` : ''}${promptSourceGuidance(source)}`;
+        if (copy && copy.textContent !== label) copy.textContent = label;
+    }
+
+    function insertPreparedNodeContext() {
+        const node = preparedTarget();
+        if (!node || !canvasMentions) { preparedNodeContext = null; renderPreparedNodeContext(); return false; }
+        let changed = canvasMentions.append(node);
+        const source = preparedPromptSource(node);
+        if (source?.editable) changed = canvasMentions.append(source.node) || changed;
+        renderPreparedNodeContext();
+        return changed;
+    }
+
+    function prepareNodeContext(reference) {
+        const input = getElements().input;
+        if (!input || !canvasMentions || reference?.workflowId !== getWorkflowId()
+            || !canvasAdapter?.context([reference.nodeId]).nodes.some(node => node.id === reference.nodeId)) return false;
+        preparedNodeContext = { workflowId: reference.workflowId, nodeId: reference.nodeId };
+        open();
+        const empty = composerIsEmpty();
+        insertPreparedNodeContext();
+        if (empty) {
+            const node = preparedTarget(), source = preparedPromptSource(node);
+            input.value += source?.active && source.editable
+                ? `请优化「${source.name || source.nodeId}」为「${node.name}」提供的提示词，修改对象为该文本来源，保留主体和现有参考关系。先提供方案，由我确认后再应用。`
+                : source?.active
+                    ? `请根据「${source.name || source.nodeId}」提供的提示词提出优化建议。${promptSourceGuidance(source)}保留主体和现有参考关系，先提供方案，由我确认后再调整。`
+                    : '请优化这个生图节点的提示词，保留主体和现有参考关系。先提供方案，由我确认后再应用。';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        renderPreparedNodeContext(); input.focus();
+        return true;
+    }
+
+    function composerIsEmpty() {
+        return !getElements().input?.value.trim() && pendingReferenceImages.length === 0;
+    }
+
+    function renderPreparedImageRequest() {
+        const host = documentRef.getElementById('prompt-agent-image-context');
+        if (!host) return;
+        const request = preparedImageRequest;
+        const current = request && request.workflowId === getWorkflowId() && request.revision === workflowRevision
+            && pendingReferenceImages.some(image => image.selectionKey === request.referenceId);
+        host.hidden = !current;
+        if (!current) { preparedImageRequest = null; return; }
+        host.querySelector('span').textContent = `原图已加入附件：${request.name}。现有草稿保持，可主动插入修改请求。`;
+        const action = documentRef.getElementById('prompt-agent-insert-image-request');
+        action.disabled = getElements().input.value.includes(request.text);
+    }
+
+    async function prepareImageContext(reference, { edit = false } = {}) {
+        if (reference?.workflowId !== getWorkflowId() || !referenceSource || !/^data:image\//i.test(reference.image || '')) return false;
+        const revision = workflowRevision, input = getElements().input;
+        const textBefore = input?.value || '', emptyBefore = composerIsEmpty();
+        open();
+        const stableAsset = reference.assetKey?.startsWith('media:') ? reference.assetKey : '';
+        let identity = stableAsset || (reference.historyId ? `history:${reference.historyId}` : '');
+        if (!identity) {
+            const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(reference.image));
+            identity = `image-data:${[...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('')}`;
+        }
+        if (revision !== workflowRevision || reference.workflowId !== getWorkflowId()) return false;
+        const candidate = { ...createImageResultReferenceIdentity(reference, { fallbackIdentity: identity }),
+            name: reference.name || '结果原图', resolvedImage: { name: reference.name || '结果原图', dataUrl: reference.image } };
+        await toggleImportedReference(candidate, { toggle: false });
+        if (revision !== workflowRevision || reference.workflowId !== getWorkflowId()) return false;
+        const pending = pendingReferenceImages.find(image => image.selectionKey === candidate.referenceId);
+        if (!pending || pending.loading || pending.error) return false;
+        if (edit && input) {
+            const text = `请以「${reference.name || '选中结果'}」这张原图为基础修改。先提供修改方案，由我确认后再应用或生成。`;
+            if (emptyBefore && input.value === textBefore && pendingReferenceImages.length === 1) {
+                input.value = text; input.dispatchEvent(new Event('input', { bubbles: true }));
+            } else {
+                preparedImageRequest = { workflowId: reference.workflowId, revision, text, referenceId: candidate.referenceId, name: candidate.name };
+            }
+        }
+        renderPreparedImageRequest(); input?.focus();
+        return true;
+    }
+    function close() {
+        const panel = getElements().panel;
+        if (panel) surfaces?.closePopovers(panel);
+        canvasMentions?.close(); canvasViews.forEach(view => view.close()); setOpen(false);
+    }
+    function toggle() {
+        const { panel } = getElements();
+        if (panel?.classList.contains('active') && (!surfaces || surfaces.topModeless() === panel)) {
+            if (surfaces) surfaces.closeModeless(panel);
+            else close();
+        }
+        else open();
+    }
+
+    function appendMessage(role, text, workSummary = [], { record = true, promptPlan = null, canvasPlan = null, nodeMentions = [], referenceImages = [], contextImages = [], intent, search } = {}) {
+        const { messages } = getElements();
+        if (!messages) return null;
+        const followLatest = messages.scrollHeight - messages.clientHeight - messages.scrollTop <= 32;
+        const emptyState = messages.querySelector?.('.prompt-agent-empty');
+        emptyState?.remove?.();
+        const message = documentRef.createElement('article');
+        message.className = `prompt-agent-message prompt-agent-message-${role}`;
+        message.setAttribute('data-role', role);
+
+        if (role === 'agent' && workSummary.length) {
+            const details = documentRef.createElement('details');
+            details.className = 'prompt-agent-work-summary';
+            details.open = false;
+            const summary = documentRef.createElement('summary');
+            summary.textContent = '工作过程';
+            details.appendChild(summary);
+            const list = documentRef.createElement('ol');
+            workSummary.forEach((step) => {
+                const item = documentRef.createElement('li');
+                item.textContent = step;
+                list.appendChild(item);
+            });
+            details.appendChild(list);
+            message.appendChild(details);
+        }
+
+        const body = documentRef.createElement('div');
+        body.className = 'prompt-agent-message-body';
+        if (role === 'agent') renderAgentBody({ documentRef, body, text, sources: search?.sources || [] });
+        else body.textContent = text;
+        message.appendChild(body);
+        if (search) {
+            const revision = workflowRevision, viewRevision = searchViewRevision;
+            const isCurrent = () => revision === workflowRevision && viewRevision === searchViewRevision;
+            isCurrent.onCleanup = cleanup => searchViewCleanups.push(cleanup);
+            renderAgentSearch({ documentRef, container: message, body, text, search, isCurrent, readImage: readWebImage,
+                preview: openResultPreview, importImage: image => toggleImportedReference({
+                    referenceId: `web:${image.imageUrl}`, historyId: `web:${image.imageUrl}`, name: image.title,
+                    webImage: image
+                }, { toggle: false }) });
+        }
+        if (referenceImages.length) {
+            const references = documentRef.createElement('div');
+            references.className = 'prompt-agent-message-references';
+            appendReferencePreviews(references, referenceImages);
+            message.appendChild(references);
+        }
+        if (contextImages.length) appendContextImagePreviews(message, contextImages);
+        messages.appendChild(message);
+        contentObserver?.observe?.(message);
+        if (followLatest || followLatestContent) scrollToLatest();
+        updateScrollBottomButton();
+        if (record) {
+            message.promptAgentMessageIndex = conversationStore.append({ role, text, workSummary, promptPlan, canvasPlan, nodeMentions, referenceImages, ...(contextImages.length ? { contextImages } : {}), intent, search });
+            conversationRevision += 1;
+            onStateChange();
+            if (commandMenuOpen) renderCommandMenu();
+        }
+        return message;
+    }
+
+    function appendContextImagePreviews(message, images) {
+        const strip = documentRef.createElement('div');
+        strip.className = 'prompt-agent-message-references prompt-agent-message-context-images';
+        strip.setAttribute('aria-label', '本轮引用图片');
+        const numberOffset = message.querySelectorAll('.prompt-agent-message-references:not(.prompt-agent-message-context-images) img').length;
+        appendReferencePreviews(strip, images, { snapshot: true, numberOffset });
+        message.appendChild(strip);
+    }
+
+    function formatPlan(plan) {
+        const parts = [`Prompt\n${plan.prompt || '—'}`];
+        if (typeof plan.negativePrompt === 'string') parts.push(`Negative Prompt\n${plan.negativePrompt || '清空'}`);
+        const parameters = Object.entries(plan.parameters || {})
+            .filter(([, value]) => value !== '' && value !== undefined && value !== null)
+            .map(([key, value]) => `${key}: ${typeof value === 'object' ? JSON.stringify(value) : value}`);
+        if (parameters.length) parts.push(`参数\n${parameters.join(' · ')}`);
+        if (plan.parameterSources) parts.push(Object.entries(plan.parameterSources).map(([key, source]) => `${key}：${source}`).join(' · '));
+        if (plan.referenceImages?.length) {
+            const roleNames = { 'edit-target': '编辑目标', reference: '参考', supporting: '合成素材' };
+            const roles = plan.referenceImages.filter((image) => roleNames[image.role])
+                .map((image, index) => `图 ${index + 1} · ${image.name || `图片 ${index + 1}`}：${roleNames[image.role]}${image.purpose ? `（${image.purpose}）` : ''}`);
+            parts.push([`参考图\n${plan.referenceImages.length} 张`, ...roles].join('\n'));
+        }
+        return parts.join('\n\n');
+    }
+
+    function appendPromptPlan(message, plan, runs = []) {
+        if (!message || !plan) return;
+        if (canvasAdapter && !runs.some(run => run.status === 'running')) {
+            try {
+                const graph = promptPlanToCanvas(plan, canvasAdapter.context());
+                canvasAdapter.prepare(graph);
+                if (conversationStore.upgradePromptPlan(message.promptAgentMessageIndex, graph)) {
+                    onStateChange(); appendCanvasPlan(message, graph);
+                    return { isCurrent: () => false, running: false, retryButtons: new Set(), sync() {} };
+                }
+            } catch { /* Missing legacy inputs remain visible and are validated by the existing action. */ }
+        }
+        const revision = workflowRevision;
+        // Target creation is an explicit action, never a side effect of rendering
+        // or canvas selection. Persist the binding before a potentially failed run.
+        const preparePlan = () => {
+            if (revision !== workflowRevision) throw new Error('工作流或上下文已变化，请使用当前方案。');
+            const model = getSelectedImageModel();
+            if (!model) throw new Error('请先选择一个可用的生图模型。');
+            const size = resolveAgentSize({ protocol: getEffectiveProtocol(model, selectedProvider(model, 'image')), current: nodeAdapter?.getContext?.(plan.targetNodeId)?.parameters, defaults: conversationStore.getSize(model.id), parameters: plan.parameters });
+            const sizedPlan = { ...plan, parameters: { ...plan.parameters, ...size.patch } };
+            const creatingTarget = !plan.targetNodeId;
+            const prepared = nodeAdapter?.ensureTarget ? nodeAdapter.ensureTarget(sizedPlan, { modelId: model.id, providerId: conversationStore.getProvider('image', model.id) }) : sizedPlan;
+            if (!prepared?.targetNodeId) throw new Error('无法创建生图节点，请检查生图模型配置。');
+            if (!conversationStore.bindPromptPlanTarget(message.promptAgentMessageIndex, prepared.targetNodeId)) {
+                throw new Error('方案已变化，请重新整理方案。');
+            }
+            Object.assign(plan, prepared);
+            conversationRevision += 1;
+            onStateChange();
+            if (creatingTarget) {
+                try { executionAdapter?.focus?.(prepared.targetNodeId); } catch (error) { console.warn('无法定位新建节点', error); }
+            }
+            return plan;
+        };
+        const planElement = documentRef.createElement('section');
+        planElement.className = 'prompt-agent-plan';
+        planElement.textContent = formatPlan(plan);
+        message.appendChild(planElement);
+
+        const sizeStatus = documentRef.createElement('div'); sizeStatus.className = 'prompt-agent-size-clarification';
+        const actions = documentRef.createElement('div');
+        actions.className = 'prompt-agent-actions';
+        const selectionKey = () => { const model = getSelectedImageModel();
+            return model ? JSON.stringify([model.id, conversationStore.getProvider('image', model.id), selectedProvider(model, 'image').id, conversationStore.getSize(model.id)]) : ''; };
+        const actionState = {
+            appliedSelection: '',
+            sizeIssue: null,
+            answerSize(answer) {
+                if (!this.isCurrent() || this.running || !this.sizeIssue) return false;
+                const patch = typeof answer === 'string' ? parseSizeAnswer(answer) : answer; if (!patch) return false;
+                if (patch.resolution && patch.resolution !== 'custom') { delete plan.parameters?.customWidth; delete plan.parameters?.customHeight; }
+                plan.parameters = { ...plan.parameters, ...patch };
+                conversationStore.setCreativeTask(confirmTaskParameters(conversationStore.getCreativeTask(), plan, patch));
+                conversationStore.updatePromptPlan(message.promptAgentMessageIndex, plan);
+                this.appliedSelection = ''; planElement.textContent = formatPlan(plan); planElement.appendChild(sizeStatus); this.sync(); onStateChange(); return true;
+            },
+            running: runs.some((run) => run.status === 'running'),
+            retryButtons: new Set(),
+            isCurrent: () => revision === workflowRevision,
+            preparePlan,
+            removeNodeReferences(removed) {
+                if (!Array.isArray(plan.referenceImages)) return;
+                const next = plan.referenceImages.filter((image) => !removed.has(image.sourceNodeId));
+                if (next.length === plan.referenceImages.length) return;
+                plan.referenceImages = next;
+                planElement.textContent = formatPlan(plan); planElement.appendChild(sizeStatus);
+                this.appliedSelection = '';
+                this.sync();
+            },
+            sync() {
+                const model = getSelectedImageModel();
+                const available = this.isCurrent() && Boolean(nodeAdapter) && Boolean(model);
+                let sizeError = null;
+                this.sizeIssue = null; clearElement(sizeStatus);
+                if (model) try {
+                    const size = resolveAgentSize({ protocol: getEffectiveProtocol(model, selectedProvider(model, 'image')), current: nodeAdapter?.getContext?.(plan.targetNodeId)?.parameters, defaults: conversationStore.getSize(model.id), parameters: plan.parameters });
+                    sizeStatus.textContent = size.summary;
+                } catch (error) {
+                    sizeError = error; this.sizeIssue = error.sizeClarification ? error : null;
+                    const text = documentRef.createElement('p'); text.textContent = error.message; sizeStatus.appendChild(text);
+                    for (const choice of error.sizeClarification?.choices || []) {
+                        const button = documentRef.createElement('button'); button.type = 'button'; button.className = 'btn btn-secondary'; button.textContent = choice.label; button.disabled = this.running;
+                        button.addEventListener('click', () => this.answerSize({ resolution: choice.value })); sizeStatus.appendChild(button);
+                    }
+                }
+                const applied = Boolean(model && this.appliedSelection === selectionKey());
+                applyButton.disabled = applied || this.running || !available || Boolean(sizeError);
+                generateButton.disabled = this.running || !available || !executionAdapter || Boolean(sizeError);
+                applyButton.textContent = applied ? '已应用' : (plan.targetNodeId ? '应用到节点' : '创建并应用');
+                generateButton.textContent = plan.targetNodeId ? '应用并生成' : '创建并生成';
+                this.retryButtons.forEach((button) => { button.disabled = this.running || !available; });
+            }
+        };
+        promptPlanActionStates.add(actionState);
+        const applyButton = documentRef.createElement('button');
+        applyButton.type = 'button';
+        applyButton.className = 'btn btn-primary';
+        applyButton.textContent = '应用到节点';
+        applyButton.addEventListener('click', () => {
+            if (!actionState.isCurrent() || actionState.running
+                || (actionState.appliedSelection && actionState.appliedSelection === selectionKey())) return;
+            try {
+                if (!nodeAdapter?.applyPromptPlan?.(preparePlan())) {
+                    throw new Error('目标节点或可用参数已变化，请基于当前节点重新整理方案。');
+                }
+                actionState.appliedSelection = selectionKey();
+                applyButton.textContent = '已应用';
+            } catch (error) {
+                appendMessage('agent', `方案未应用：${error.message}`);
+            }
+            actionState.sync();
+        });
+        actions.appendChild(applyButton);
+
+        const generateButton = documentRef.createElement('button');
+        generateButton.type = 'button';
+        generateButton.className = 'btn btn-secondary';
+        generateButton.textContent = '应用并生成';
+        generateButton.addEventListener('click', async () => {
+            await runPromptPlan(message, plan, actions, null, actionState);
+        });
+        actions.appendChild(generateButton);
+        message.appendChild(actions);
+        planElement.appendChild(sizeStatus);
+        actionState.applyButton = applyButton;
+        actionState.generateButton = generateButton;
+        actionState.sync();
+        return actionState;
+    }
+
+    function refreshActionStates() {
+        renderImageModelOptions();
+        renderReferencePicker();
+    }
+
+    function removeNodeReferences(nodeIds) {
+        const removed = new Set(nodeIds);
+        if (removed.has(preparedNodeContext?.nodeId)) { preparedNodeContext = null; renderPreparedNodeContext(); }
+        if (activeOperation) {
+            activeOperation.removedReferenceNodeIds ||= new Set();
+            nodeIds.forEach((id) => activeOperation.removedReferenceNodeIds.add(id));
+        }
+        pendingReferenceImages = pendingReferenceImages.filter((image) => !removed.has(image.sourceNodeId));
+        referencePickerError = '';
+        const changed = conversationStore.removeNodeReferences(nodeIds);
+        for (const actionState of promptPlanActionStates) actionState.removeNodeReferences(removed);
+        // Update only reference strips, retaining running result views and scroll position.
+        const { messages } = getElements();
+        messages?.querySelectorAll('.prompt-agent-message-references').forEach((strip) => {
+            strip.querySelectorAll('.prompt-agent-reference').forEach((item) => {
+                if (removed.has(item.dataset.sourceNodeId)) item.remove();
+            });
+            if (!strip.children.length) strip.remove();
+        });
+        messages?.querySelectorAll('.prompt-agent-message').forEach(message => message.querySelectorAll('.prompt-agent-message-references .prompt-agent-reference-number').forEach((number, index) => { number.textContent = String(index + 1); }));
+        renderPendingReferences();
+        if (changed) {
+            conversationRevision += 1;
+            onStateChange();
+        }
+    }
+
+    function clearElement(element) {
+        if (typeof element.replaceChildren === 'function') element.replaceChildren();
+        else if (Array.isArray(element.children)) element.children.length = 0;
+    }
+
+    function mutateRun(workflowId, runId, update, revision = workflowRevision) {
+        if (mutateWorkflowConversation) {
+            return mutateWorkflowConversation(workflowId, (snapshot) => {
+                const run = [...(snapshot?.archivedMessages || []), ...(snapshot?.messages || [])]
+                    .flatMap((message) => message.runs || []).find((candidate) => candidate.runId === runId);
+                if (!run) return false;
+                if (update(run) === false) return false;
+                stampResultCompletion(snapshot, run);
+                return snapshot;
+            });
+        }
+        if (revision !== workflowRevision || getWorkflowId() !== workflowId) return false;
+        const run = conversationStore.getRun(runId);
+        if (!run || update(run) === false) return false;
+        conversationStore.finishRun(runId, run);
+        conversationRevision += 1;
+        onStateChange();
+        refreshRunViews();
+        return true;
+    }
+
+    function readRun(workflowId, runId, revision) {
+        let found = null;
+        mutateRun(workflowId, runId, (run) => { found = { ...run }; return false; }, revision);
+        return found;
+    }
+
+    function renderCompletedRun(runState, result, images = result?.images || []) {
+        clearElement(runState);
+        runState.textContent = result.persistenceStatus === 'failed'
+            ? `生成完成，但保存失败：${result.persistenceError || '请重试保存'}` : '生成完成';
+        images.forEach((source, index) => {
+            if (!source) {
+                const missing = documentRef.createElement('span');
+                missing.className = 'prompt-agent-result-missing';
+                missing.textContent = `第 ${index + 1} 张图片文件缺失`;
+                runState.appendChild(missing);
+                return;
+            }
+            const image = documentRef.createElement('img');
+            image.className = 'prompt-agent-result-image';
+            image.src = source;
+            image.alt = `查看第 ${index + 1} 张生成结果`;
+            image.tabIndex = 0;
+            image.loading = 'lazy';
+            image.setAttribute('role', 'button');
+            image.draggable = /^data:image\/[^;]+;base64,/i.test(source);
+            image.title = '点击预览，或拖到 Agent / 画布作为参考图';
+            let dragged = false;
+            let dragToken;
+            const revision = workflowRevision;
+            image.addEventListener('pointerdown', () => { dragged = false; });
+            image.addEventListener('dragstart', (event) => {
+                dragToken = beginAgentResultDrag(event.dataTransfer, {
+                    dataUrl: source, name: `生成结果 ${index + 1}`,
+                    isCurrent: () => revision === workflowRevision && image.isConnected
+                });
+                if (!dragToken) { event.preventDefault(); return; }
+                dragged = true;
+                event.stopPropagation?.();
+            });
+            image.addEventListener('dragend', () => endAgentResultDrag(dragToken));
+            const preview = () => openResultPreview(images.filter(Boolean), images.slice(0, index).filter(Boolean).length);
+            image.addEventListener('click', () => { if (!dragged) preview(); });
+            image.addEventListener('keydown', (event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                preview();
+            });
+            if (createImageResultActions) {
+                const wrapper = documentRef.createElement('div');
+                wrapper.className = 'prompt-agent-image-result';
+                const actions = createImageResultActions({
+                    name: `生成结果 ${index + 1}`, assetKey: result.mediaAssetKeys?.[index],
+                    runId: result.runId, sourceImageIndex: index,
+                    readOriginal: async () => source,
+                    isCurrent: () => revision === workflowRevision && wrapper.isConnected,
+                    restoreFocus: () => wrapper.querySelector('[data-result-action=preview]')?.focus({ preventScroll: true })
+                });
+                wrapper.append(image, actions.element);
+                runState.appendChild(wrapper);
+            } else runState.appendChild(image);
+        });
+    }
+
+    function renderRunView(view, run) {
+        const { element, workflowId } = view;
+        const transient = results.read(workflowId, run.runId);
+        const token = {};
+        view.token = token;
+        const renderImages = (images) => {
+            if (view.token !== token || runViews.get(run.runId) !== view) return;
+            renderCompletedRun(element, run, images);
+            if (run.persistenceStatus === 'failed' || run.persistenceStatus === 'retained') {
+                const retry = documentRef.createElement('button');
+                retry.type = 'button';
+                retry.className = 'btn btn-secondary';
+                retry.textContent = '重试保存';
+                retry.disabled = transient.saving;
+                retry.addEventListener('click', () => results.retry(workflowId, run.runId));
+                element.appendChild(retry);
+            }
+        };
+        if (run.status === 'completed') {
+            const images = transient.images;
+            if (images) renderImages(images);
+            else if (run.mediaAssetKeys?.length) {
+                clearElement(element);
+                element.textContent = '正在读取生成结果…';
+                void loadResultImages(run.mediaAssetKeys).then((resolved) => {
+                    const slots = run.mediaAssetKeys.map((_, index) => resolved[index] || null);
+                    renderImages(slots);
+                }).catch(() => renderImages(run.mediaAssetKeys.map(() => null)));
+            } else renderImages([]);
+        } else if (run.status === 'failed' && view.canvasPlan) {
+            clearElement(element);
+            const details = documentRef.createElement('details'); details.className = 'prompt-agent-run-error';
+            const summary = documentRef.createElement('summary');
+            const step = view.canvasPlan.steps.find(item => (view.canvasPlan.bindings?.[item.id] || item.nodeId) === run.targetNodeId);
+            summary.textContent = `${step?.title || '生成步骤'} · 失败记录`;
+            const reason = documentRef.createElement('p'); reason.textContent = run.error || '请使用方案中的重试按钮';
+            details.append(summary, reason); element.append(details);
+        } else if (run.status === 'failed') {
+            renderFailedRun(element, view.plan, run.error || '未知错误', view.actionState);
+        } else {
+            clearElement(element);
+            element.textContent = run.status === 'running' ? '正在生成…' : run.status === 'stopped' ? '已停止' : '上次生成已中断';
+            if (run.status === 'running') {
+                const stop = documentRef.createElement('button');
+                stop.type = 'button';
+                stop.className = 'btn btn-ghost';
+                stop.textContent = '停止';
+                stop.addEventListener('click', () => {
+                    if (getWorkflowId() === workflowId) executionAdapter?.stop?.(run.targetNodeId);
+                });
+                element.appendChild(stop);
+            }
+        }
+    }
+
+    function refreshRunViews() {
+        for (const [runId, view] of runViews) {
+            const run = conversationStore.getRun(runId);
+            if (run) renderRunView(view, run);
+        }
+    }
+
+    function renderFailedRun(runState, plan, message, actionState = null) {
+        clearElement(runState);
+        runState.textContent = `生成失败：${message}`;
+        const retryButton = documentRef.createElement('button');
+        retryButton.type = 'button';
+        retryButton.className = 'btn btn-secondary';
+        retryButton.textContent = '重试';
+        actionState?.retryButtons.add(retryButton);
+        retryButton.addEventListener('click', async () => runPromptPlan(runState.parentElement || null, plan, null, null, actionState));
+        const focusButton = documentRef.createElement('button');
+        focusButton.type = 'button';
+        focusButton.className = 'btn btn-ghost';
+        focusButton.textContent = '返回节点';
+        focusButton.disabled = !plan.targetNodeId;
+        focusButton.addEventListener('click', () => {
+            if (actionState?.isCurrent() && plan.targetNodeId) executionAdapter?.focus?.(plan.targetNodeId);
+        });
+        runState.appendChild(retryButton);
+        runState.appendChild(focusButton);
+    }
+
+    async function runPromptPlan(message, plan, actions = null, existingRunState = null, actionState = null) {
+        if (!executionAdapter || !plan || actionState?.running || !actionState?.isCurrent()) return;
+        const revision = workflowRevision;
+        const workflowId = getWorkflowId();
+        const runId = createRunId();
+        const key = runKey(workflowId, runId);
+        let runState = existingRunState;
+        if (!runState) {
+            runState = documentRef.createElement('section');
+            runState.className = 'prompt-agent-run-state';
+            message?.appendChild(runState);
+        }
+        clearElement(runState);
+        runState.textContent = '正在生成…';
+        const stopButton = documentRef.createElement('button');
+        stopButton.type = 'button';
+        stopButton.className = 'btn btn-ghost';
+        stopButton.textContent = '停止';
+        stopButton.addEventListener('click', () => {
+            if (actionState.isCurrent() && plan.targetNodeId) executionAdapter.stop?.(plan.targetNodeId);
+        });
+        runState.appendChild(stopButton);
+        if (actionState) {
+            // A generation may switch this target to another model even if
+            // execution later fails. An earlier apply badge is no longer valid.
+            actionState.appliedSelection = '';
+            actionState.running = true;
+            actionState.sync();
+        }
+        Array.from(actions?.children || []).forEach((button) => { button.disabled = true; });
+        try {
+            const prepared = actionState.preparePlan();
+            if (!conversationStore.beginRun(message.promptAgentMessageIndex, {
+                runId, targetNodeId: prepared.targetNodeId, status: 'running', mediaAssetKeys: [], persistenceStatus: 'pending'
+            })) throw new Error('方案已变化，请重新整理方案。');
+            activeRuns.set(key, true);
+            runViews.set(runId, { element: runState, workflowId, revision, plan, actionState });
+            onStateChange();
+            let retainedByRuntime = false;
+            const result = await executionAdapter.applyAndGenerate(prepared, {
+                retainResults: async (completion) => {
+                    const entry = completion.nodeResults?.find((node) => node.nodeId === prepared.targetNodeId);
+                    if (entry && !entry.error && completion.outcome === 'completed'
+                        && completion.started !== false && completion.executed !== false) {
+                        retainedByRuntime = true;
+                        await results.save(workflowId, runId, entry);
+                    }
+                    return completion;
+                }
+            });
+            if (result?.status === 'stopped') {
+                mutateRun(workflowId, runId, (run) => { run.status = 'stopped'; }, revision);
+            } else if (!retainedByRuntime) await results.save(workflowId, runId, result);
+        } catch (error) {
+            const recorded = mutateRun(workflowId, runId, (run) => Object.assign(run, {
+                status: 'failed', error: error?.message || '未知错误'
+            }), revision);
+            if (!recorded && actionState.isCurrent()) renderFailedRun(runState, plan, error?.message || '未知错误', actionState);
+        } finally {
+            activeRuns.delete(key);
+            Array.from(actions?.children || []).forEach((button) => { button.disabled = false; });
+            if (actionState) {
+                actionState.running = false;
+                actionState.sync();
+            }
+            if (getWorkflowId() === workflowId) {
+                for (const view of runViews.values()) {
+                    if (view.plan === plan || view.plan.targetNodeId === plan.targetNodeId) {
+                        view.actionState.running = false;
+                        view.actionState.sync();
+                    }
+                }
+                refreshRunViews();
+            }
+        }
+    }
+
+    function appendCanvasPlan(message, plan, runs = []) {
+        if (!canvasAdapter || !message) return;
+        const revision = workflowRevision, workflowId = getWorkflowId();
+        const isCurrent = () => revision === workflowRevision && getWorkflowId() === workflowId && message.isConnected !== false
+            && [...(conversationStore.snapshot().archivedMessages || []), ...conversationStore.snapshot().messages].some(item => item.canvasPlan?.id === plan.id);
+        const changed = () => {
+            if (isCurrent()) { if (conversationStore.updateCanvasPlan(plan.id, plan)) onStateChange(); }
+            else mutateWorkflowConversation?.(workflowId, snapshot => {
+                const message = [...(snapshot.archivedMessages || []), ...(snapshot.messages || [])].find(item => item.canvasPlan?.id === plan.id);
+                if (!message) return false;
+                message.canvasPlan = JSON.parse(JSON.stringify(plan)); return snapshot;
+            });
+        };
+        const addRunView = run => {
+            const element = documentRef.createElement('section'); element.className = 'prompt-agent-run-state'; message.appendChild(element);
+            const view = { element, workflowId, revision, canvasPlan: plan, plan: { targetNodeId: run.targetNodeId } };
+            runViews.set(run.runId, view); renderRunView(view, run);
+        };
+        const view = renderCanvasPlan({ confirmedParameters: (plan,values,id) => { conversationStore.setCreativeTask(confirmTaskParameters(conversationStore.getCreativeTask(),plan,values,id)); onStateChange(); }, documentRef, parent: message, plan, adapter: canvasAdapter, getModels: getImageModels, getProviders, getProviderId: modelId => conversationStore.getProvider('image', modelId), getSize: modelId => conversationStore.getSize(modelId), preview: openResultPreview,
+            getModelId: () => conversationStore.getImageModelId(), changed, isCurrent, configure: openModelSettings,
+            run: async (plan, retry) => {
+                if (!retry) plan.completedSteps = [];
+                const attempt = { id: createRunId(), status: 'running', steps: [] };
+                const resultRuns = new Map();
+                for (const step of plan.steps.filter(step => step.execute !== false && (!retry || !plan.completedSteps?.includes(step.id)))) {
+                    attempt.steps.push({ id: step.id, status: 'pending', ...canvasAdapter.executionRecord(plan, step.id) });
+                    if (!['ImageGenerate', 'ImageResize', 'ImageMerge', 'ImageCompare'].includes(step.type)) continue;
+                    const record = { runId: createRunId(), targetNodeId: plan.bindings[step.id], status: 'running', mediaAssetKeys: [] };
+                    if (!conversationStore.beginRun(message.promptAgentMessageIndex, record)) throw new Error('会话已变化');
+                    resultRuns.set(record.targetNodeId, record); activeRuns.set(runKey(workflowId, record.runId), true); addRunView(record);
+                }
+                plan.runs.push(attempt); changed();
+                try {
+                    const completion = await canvasAdapter.execute(plan, { retry, retainResults: async result => {
+                        for (const entry of result.nodeResults || []) {
+                            const record = resultRuns.get(entry.nodeId);
+                            if (record && !entry.error && (entry.images?.length || entry.mediaAssetKeys?.length)) await results.save(workflowId, record.runId, entry);
+                        }
+                        return result;
+                    } });
+                    plan.completedSteps ||= [];
+                    for (const step of attempt.steps) {
+                        const entry = completion?.nodeResults?.find(item => item.nodeId === plan.bindings[step.id]);
+                        step.status = entry?.succeeded ? 'completed' : entry?.error ? 'failed' : 'interrupted';
+                        if (step.status === 'completed' && !plan.completedSteps.includes(step.id)) plan.completedSteps.push(step.id);
+                        const record = resultRuns.get(plan.bindings[step.id]);
+                        if (record && !readRun(workflowId, record.runId, revision)?.mediaAssetKeys?.length) mutateRun(workflowId, record.runId, run => Object.assign(run, { status: entry?.error ? 'failed' : 'stopped', error: entry?.error || '' }), revision);
+                    }
+                    attempt.status = completion?.outcome === 'completed' ? 'completed' : 'failed';
+                    if (attempt.status === 'failed') throw new Error(completion?.error || '部分步骤未完成，已保留成功结果，可重试未完成步骤');
+                } catch (error) {
+                    attempt.status = 'failed';
+                    for (const record of resultRuns.values()) mutateRun(workflowId, record.runId, run => {
+                        if (run.status !== 'running') return false; Object.assign(run, { status: 'failed', error: error.message });
+                    }, revision);
+                    throw error;
+                } finally {
+                    for (const record of resultRuns.values()) activeRuns.delete(runKey(workflowId, record.runId));
+                    changed(); if (isCurrent()) refreshRunViews();
+                }
+            }
+        });
+        canvasViews.add(view); runs.forEach(addRunView);
+    }
+
+    async function submit() {
+        const { input } = getElements();
+        const text = input?.value?.trim();
+        if (text?.startsWith('/')) {
+            await executeCommand(text.toLowerCase());
+            return;
+        }
+        // Do this immediately before reading the select value. This covers late
+        // settings hydration and prevents an otherwise valid request from being
+        // sent without a modelId.
+        if (!requestPending && !pendingReferenceImages.length && text) {
+            const latest = [...canvasViews].at(-1) || [...promptPlanActionStates].at(-1);
+            if (latest?.answerSize?.(text)) {
+                scrollToLatest();
+                appendMessage('user', text);
+                appendMessage('agent', '已更新待确认方案的尺寸，请检查方案后点击应用或生成。');
+                input.value = ''; return;
+            }
+        }
+        const models = renderModelOptions();
+        if (requestPending || models.length === 0 || pendingReferenceImages.some((image) => image.loading || image.error)) return;
+        if (!text && pendingReferenceImages.length === 0) return;
+        scrollToLatest();
+        const stagedReferences = pendingReferenceImages.slice();
+        // Capture selection and explicit mentions at Send, before compression
+        // or media reads can yield to a later canvas selection.
+        const nodeMentions = canvasMentions?.read() || [];
+        const canvasContext = canvasAdapter?.context(nodeMentions.map(item => item.id)) || null;
+        const selectedIds = canvasContext?.summary.selectedIds || [];
+        const selectedContext = canvasContext ? (selectedIds.length === 1 ? nodeAdapter?.getContext?.(selectedIds[0]) : null)
+            : nodeAdapter?.getSelectedContext?.();
+        const operation = beginOperation('reply');
+        const replyModelId = getElements().modelSelect?.value || getSelectedModelId() || models[0].id;
+        operation.model = { ...models.find(model => model.id === replyModelId) };
+        operation.config = captureThinkingConfig(replyModelId);
+        operation.searchSettings = conversationStore.getSearchSettings();
+        operation.sizeSettings = conversationStore.getSize(conversationStore.getImageModelId());
+        operation.imageSizeCapabilities = imageSizeCapabilities();
+        let completedSearch = null;
+        try {
+            if (compressionProgress(text, operation.model).reached && !await autoCompact(operation, replyModelId, text)) return;
+            if (!isCurrentOperation(operation)) return;
+            const sceneDescriptions = new Map((nodeAdapter?.getSceneReferenceImages?.() || [])
+                .map(image => [image.sourceNodeId, image.description || '']));
+            const referenceImages = stagedReferences.filter(image => pendingReferenceImages.includes(image))
+                .map(image => image.sourceNodeId && sceneDescriptions.has(image.sourceNodeId)
+                    ? { ...image, description: sceneDescriptions.get(image.sourceNodeId) } : image);
+            if (!text && !referenceImages.length) return;
+            const sizeDefaults = operation.sizeSettings;
+            const workflowMemory = conversationStore.getContext();
+            // Snapshot before appending the current turn: preserve assistant drafts
+            // and role boundaries without duplicating the new user request.
+            const conversation = conversationStore.getCompactionContext();
+            let workflowReferenceImages = uniqueReferenceImages([
+                ...conversationStore.getReferenceImages(),
+                ...referenceImages,
+                ...(referenceSource?.getContextReferences?.(conversation) || [])
+            ]);
+            if (referenceSource?.hydrateLatestResults) {
+                const readRevision = conversationRevision;
+                workflowReferenceImages = await referenceSource.hydrateLatestResults(workflowReferenceImages, {
+                    isCurrent: () => isCurrentOperation(operation) && conversationRevision === readRevision
+                });
+                if (!isCurrentOperation(operation)) return;
+                if (!workflowReferenceImages) throw new Error('读取图片期间对话已更新，请重试。');
+            }
+            const userMessage = appendMessage('user', text || `添加了 ${referenceImages.length} 张参考图`, [], { referenceImages, nodeMentions });
+            scrollToLatest();
+            if (operation.processingElement) getElements().messages?.appendChild(operation.processingElement);
+            scrollToLatest();
+            if (input.value.trim() === text) input.value = '';
+            renderPreparedNodeContext();
+            pendingReferenceImages = pendingReferenceImages.filter(image => !stagedReferences.includes(image));
+            referencePickerError = '';
+            setReferencePickerOpen(false);
+            closeCommandMenu();
+            setCommandStatus();
+            renderPendingReferences();
+            const previousPlan = conversation.messages.findLast((message) => message.promptPlan)?.promptPlan
+                || conversation.previousPromptPlan;
+            const previousCanvas = [...(conversation.archivedMessages || []), ...conversation.messages].findLast(message => message.canvasPlan)?.canvasPlan;
+            const previousTargets = [...new Set((previousCanvas?.steps || []).filter(step => step.type === 'ImageGenerate')
+                .map(step => step.nodeId || previousCanvas.bindings?.[step.id]).filter(Boolean))];
+            const previousCanvasContext = previousTargets.length === 1 ? nodeAdapter?.getContext?.(previousTargets[0]) : null;
+            const context = (nodeMentions.length ? nodeMentions.map(item => nodeAdapter?.getContext?.(item.id)).find(Boolean)
+                : selectedContext || (!selectedIds.length ? previousCanvasContext : null))
+                || (!nodeMentions.length && !selectedIds.length && previousPlan?.targetNodeId ? nodeAdapter?.getContext?.(previousPlan.targetNodeId) : null)
+                || null;
+            const reply = await createReply({
+                canvasContext,
+                message: text,
+                context,
+                onContextImages: images => {
+                    if (!isCurrentOperation(operation) || !userMessage?.isConnected) return;
+                    const slotKey = image => image.sourceNodeId ? `${image.sourceNodeId}:${image.sourceImageIndex || 0}` : image.dataUrl;
+                    const shown = new Set(referenceImages.map(slotKey));
+                    const snapshots = images.filter(image => {
+                        if (operation.removedReferenceNodeIds?.has(image.sourceNodeId) || shown.has(slotKey(image))) return false;
+                        shown.add(slotKey(image)); return true;
+                    });
+                    if (!conversationStore.updateContextImages(userMessage.promptAgentMessageIndex, snapshots)) return;
+                    userMessage.querySelector('.prompt-agent-message-context-images')?.remove();
+                    if (snapshots.length) appendContextImagePreviews(userMessage, snapshots);
+                    conversationRevision += 1; onStateChange();
+                    if (followLatestContent) scrollToLatest();
+                },
+                workflowMemory,
+                sizeSettings: sizeDefaults,
+                imageSizeCapabilities: operation.imageSizeCapabilities,
+                conversation,
+                referenceImages,
+                workflowReferenceImages,
+                modelId: replyModelId,
+                config: operation.config,
+                searchSettings: operation.searchSettings,
+                onSearchStatus: status => { if (isCurrentOperation(operation)) { setCommandStatus(status); if (operation.processingLabel) operation.processingLabel.textContent = status || '正在处理…'; } },
+                signal: operation.controller.signal
+            });
+            if (!isCurrentOperation(operation)) return;
+            completedSearch = reply?.search || null;
+            if (reply?.promptPlan?.referenceImages?.some(image => operation.removedReferenceNodeIds?.has(image.sourceNodeId))
+                || reply?.canvasPlan?.dependencies?.some(id => operation.removedReferenceNodeIds?.has(id))) {
+                throw new Error('所选参考图已删除，请重新提出方案。');
+            }
+            if (canvasAdapter && reply?.promptPlan && !reply.canvasPlan) {
+                const target = canvasContext.nodes.find(node => node.id === reply.promptPlan.targetNodeId);
+                const explicitlyNamed = target && (nodeMentions.some(item => item.id === target.id)
+                    || (reply.intent !== 'generate' && selectedIds.includes(target.id))
+                    || (text.includes(target.name) && canvasContext.nodes.filter(node => node.name === target.name).length === 1));
+                reply.canvasPlan = promptPlanToCanvas({ ...reply.promptPlan, targetNodeId: explicitlyNamed ? reply.promptPlan.targetNodeId : null }, canvasContext, { message: text });
+                reply.promptPlan = null;
+            }
+            const nextTask = bindTaskToReply(reply, operation.creativeTask, text);
+            operation.processingElement?.remove();
+            conversationStore.setCreativeTask(nextTask);
+            tokenObservation = reply?.tokenObservation || null;
+            if (reply?.canvasPlan) canvasAdapter.prepare(reply.canvasPlan);
+            const agentMessage = appendMessage('agent', reply?.message || '已整理本轮回复。', reply?.workSummary || [], {
+                promptPlan: reply?.promptPlan || null, canvasPlan: reply?.canvasPlan, intent: reply?.intent, search: reply?.search
+            });
+            if (reply?.canvasPlan) appendCanvasPlan(agentMessage, reply.canvasPlan);
+            appendPromptPlan(agentMessage, reply?.promptPlan);
+            setCommandStatus();
+            await autoCompact(operation, replyModelId);
+
+        } catch (error) {
+            if (!isCurrentOperation(operation)) return;
+            operation.processingElement?.remove();
+            setCommandStatus();
+            appendMessage('agent', error?.message || 'Agent 暂时无法回复，请稍后重试。', [], { search: completedSearch });
+        } finally {
+            finishOperation(operation);
+        }
+    }
+
+    function ensurePanelWidth() {
+        if (!panelWidthController) {
+            panelWidthController = createPromptAgentPanelWidth({ panel: getElements().panel, handle: documentRef.getElementById('prompt-agent-resize'), windowRef: documentRef.defaultView, read: getPanelWidth, write: setPanelWidth });
+        }
+        return panelWidthController;
+    }
+
+    function init() {
+        if (initialized) return;
+        panelManager?.register?.('agent', { close });
+        const surfacePanel = getElements().panel;
+        if (surfacePanel) surfaces?.registerModeless(surfacePanel, { close,
+            isOpen: () => surfacePanel.classList.contains('active'), opener: () => getElements().button });
+        const { messages, scrollBottomButton } = getElements();
+        messages?.addEventListener('scroll', () => {
+            if (messages.scrollTop < lastScrollTop - 1) followLatestContent = false;
+            else if (messages.scrollHeight - messages.clientHeight - messages.scrollTop <= 32) followLatestContent = true;
+            lastScrollTop = messages.scrollTop; updateScrollBottomButton();
+        }, { passive: true });
+        messages?.addEventListener('wheel', event => { if(event.deltaY < 0) followLatestContent = false; }, {passive:true});
+        messages?.addEventListener('keydown', event => { if(['ArrowUp','PageUp','Home'].includes(event.key)) followLatestContent = false; });
+        contentObserver = resizeObserverFactory?.(() => {
+            if (followLatestContent && messages?.clientHeight > 0) scrollToLatest();
+            else updateScrollBottomButton();
+        });
+        messages?.addEventListener('load', updateScrollBottomButton, true);
+        scrollBottomButton?.addEventListener('click', scrollToLatest);
+        const MutationObserverClass = documentRef.defaultView?.MutationObserver;
+        if (messages && MutationObserverClass) {
+            new MutationObserverClass(updateScrollBottomButton).observe(messages, { childList: true, subtree: true, characterData: true });
+        }
+        const { button, closeButton, form, input, modelSelect, addModelButton, cancelButton, addReferenceButton, referencePickerClose } = getElements();
+        const resizeHandle = documentRef.getElementById('prompt-agent-input-resize');
+        if (input && resizeHandle) {
+            const setHeight = height => { input.style.height = `${Math.max(42, Math.min(150, height))}px`; };
+            let resizeStart = null;
+            resizeHandle.addEventListener('pointerdown', event => {
+                if (event.button !== 0) return;
+                event.preventDefault();
+                resizeStart = { y: event.clientY, height: input.getBoundingClientRect().height };
+                resizeHandle.setPointerCapture?.(event.pointerId);
+            });
+            resizeHandle.addEventListener('pointermove', event => {
+                if (resizeStart) setHeight(resizeStart.height + resizeStart.y - event.clientY);
+            });
+            resizeHandle.addEventListener('pointerup', () => { resizeStart = null; });
+            resizeHandle.addEventListener('lostpointercapture', () => { resizeStart = null; });
+            resizeHandle.addEventListener('keydown', event => {
+                if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                event.preventDefault();
+                setHeight(input.getBoundingClientRect().height + (event.key === 'ArrowUp' ? 12 : -12));
+            });
+        }
+        if (input && canvasAdapter) canvasMentions = attachCanvasMentions({ documentRef, input, adapter: canvasAdapter });
+        input?.addEventListener('input', renderPreparedNodeContext);
+        input?.addEventListener('input', renderPreparedImageRequest);
+        documentRef.getElementById('prompt-agent-insert-image-request')?.addEventListener('click', () => {
+            renderPreparedImageRequest();
+            if (!preparedImageRequest || !input || input.value.includes(preparedImageRequest.text)) return;
+            input.value += `${input.value && !/\s$/.test(input.value) ? '\n' : ''}${preparedImageRequest.text}`;
+            input.dispatchEvent(new Event('input', { bubbles: true })); input.focus();
+        });
+        button?.addEventListener('click', toggle);
+        closeButton?.addEventListener('click', () => surfaces ? surfaces.closeModeless(getElements().panel) : close());
+        form?.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            await submit();
+        });
+        modelSelect?.addEventListener('change', () => {
+            setSelectedModelId(modelSelect.value);
+            onStateChange();
+            renderModelOptions();
+            thinkingControls.forEach(control => control.refresh());
+            if (commandMenuOpen) renderCommandMenu();
+        });
+        modelSelect?.addEventListener('focus', renderModelOptions);
+        addModelButton?.addEventListener('click', () => configureProvider('chat', getSearchModels().find(model => model.id === modelSelect?.value)));
+        const { imageModelSelect, addImageModelButton } = getElements();
+        imageModelSelect?.addEventListener('change', () => {
+            const modelId = imageModelSelect.value;
+            if (modelId && !getImageModels().some((model) => model.id === modelId)) return;
+            conversationStore.setImageModelId(modelId);
+            onStateChange();
+            renderImageModelOptions();
+        });
+        imageModelSelect?.addEventListener('focus', renderImageModelOptions);
+        addImageModelButton?.addEventListener('click', () => configureProvider('image', getSelectedImageModel()));
+        input?.addEventListener('focus', renderModelOptions);
+        input?.addEventListener('input', () => {
+            renderCommandMenu({ resetSelection: true });
+            updateSendButtonState();
+        });
+        input?.addEventListener('keydown', async (event) => {
+            if (event.isComposing || event.keyCode === 229 || (event.key === 'Enter' && event.shiftKey)) return;
+            if (event.key === 'Enter' && event.repeat) { event.preventDefault(); return; }
+            if (commandMenuOpen && ['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(event.key)) {
+                event.preventDefault();
+                event.stopPropagation?.();
+                if (event.key === 'Escape') closeCommandMenu();
+                else if (event.key === 'Enter') await executeCommand(commandMatches[commandIndex].name);
+                else {
+                    commandIndex = (commandIndex + (event.key === 'ArrowDown' ? 1 : -1) + commandMatches.length) % commandMatches.length;
+                    renderCommandMenu();
+                }
+            } else if (event.key === 'Enter') {
+                event.preventDefault();
+                event.stopPropagation?.();
+                await submit();
+            }
+        });
+        cancelButton?.addEventListener('click', () => cancelRequest());
+        addReferenceButton?.addEventListener('click', () => setReferencePickerOpen(!referencePickerOpen));
+        for (const tab of ['scene', 'history']) documentRef.getElementById(`prompt-agent-tab-${tab}`)?.addEventListener('click', () => {
+            referenceTab = tab; referenceLimit = 60; renderReferencePicker();
+            if (tab === 'history') void loadHistoryReferences();
+        });
+        for (const tab of ['scene', 'history']) documentRef.getElementById(`prompt-agent-tab-${tab}`)?.addEventListener('keydown', event => {
+            if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+            event.preventDefault();
+            const target = documentRef.getElementById(`prompt-agent-tab-${tab === 'scene' ? 'history' : 'scene'}`);
+            target?.click(); target?.focus();
+        });
+        documentRef.getElementById('prompt-agent-reference-search')?.addEventListener('input', event => { referenceQuery = event.target.value; referenceLimit = 60; renderReferencePicker(); });
+        documentRef.getElementById('prompt-agent-reference-more')?.addEventListener('click', () => { referenceLimit += 60; renderReferencePicker(); });
+        documentRef.getElementById('prompt-agent-reference-refresh')?.addEventListener('click', () => referenceTab === 'history' ? loadHistoryReferences() : renderReferencePicker());
+        documentRef.getElementById('prompt-agent-reference-clear')?.addEventListener('click', () => { pendingReferenceImages = []; referencePickerError = ''; renderPendingReferences(); });
+        const upload = documentRef.getElementById('prompt-agent-reference-upload');
+        documentRef.getElementById('prompt-agent-reference-upload-button')?.addEventListener('click', () => upload?.click());
+        upload?.addEventListener('change', async () => { const files = [...upload.files]; upload.value = ''; await addReferenceFiles(files); });
+        referencePickerClose?.addEventListener('click', () => setReferencePickerOpen(false, true));
+        form?.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && commandMenuOpen) {
+                event.preventDefault();
+                event.stopPropagation?.();
+                closeCommandMenu();
+                input?.focus?.();
+                return;
+            }
+            if (event.key !== 'Escape' || !referencePickerOpen) return;
+            event.preventDefault();
+            event.stopPropagation?.();
+            setReferencePickerOpen(false, true);
+        });
+        documentRef.addEventListener?.('pointerdown', (event) => {
+            if (event.target?.closest?.('.fullscreen-overlay')) return;
+            const { referencePicker, addReferenceButton, commandMenu, input } = getElements();
+            if (referencePickerOpen && !referencePicker?.contains?.(event.target) && !addReferenceButton?.contains?.(event.target)) {
+                setReferencePickerOpen(false);
+            }
+            if (commandMenuOpen && !commandMenu?.contains?.(event.target) && event.target !== input) closeCommandMenu();
+        });
+        renderModelOptions();
+        const referenceDropZone = documentRef.defaultView ? getElements().panel : form;
+        referenceDropZone?.addEventListener('paste', async (event) => {
+            const itemFiles = Array.from(event.clipboardData?.items || [])
+                .map((item) => item.kind === 'file' ? item.getAsFile?.() : null)
+                .filter(Boolean);
+            const files = itemFiles.length ? itemFiles : Array.from(event.clipboardData?.files || []);
+            if (files.some((file) => String(file.type || '').startsWith('image/'))) {
+                event.preventDefault();
+                event.stopPropagation?.();
+                insertPastedText(event.clipboardData?.getData?.('text/plain') || '');
+                await addReferenceFiles(files);
+            }
+        });
+        referenceDropZone?.addEventListener('dragover', (event) => {
+            if (Array.from(event.dataTransfer?.types || []).some(type => ['Files', 'application/x-cainflow-history-image', AGENT_RESULT_DRAG_TYPE].includes(type)) || Array.from(event.dataTransfer?.files || []).some((file) => String(file.type || '').startsWith('image/'))) {
+                event.preventDefault();
+                event.stopPropagation?.();
+                form.classList.add('is-dragging-reference');
+            }
+        });
+        referenceDropZone?.addEventListener('dragleave', () => form.classList.remove('is-dragging-reference'));
+        referenceDropZone?.addEventListener('drop', async (event) => {
+            form.classList.remove('is-dragging-reference');
+            const files = Array.from(event.dataTransfer?.files || []);
+            if (Array.from(event.dataTransfer?.types || []).includes(AGENT_RESULT_DRAG_TYPE)) {
+                event.preventDefault(); event.stopPropagation?.();
+                const image = takeAgentResultDrag(event.dataTransfer);
+                if (!image || !referenceSource) {
+                    referencePickerError = '生成图片拖拽已失效，请重新拖拽。';
+                    renderPendingReferences();
+                    return;
+                }
+                await toggleImportedReference({ referenceId: `result:${globalThis.crypto.randomUUID()}`, name: image.name, resolvedImage: image }, { toggle: false });
+                return;
+            }
+            const historyId = event.dataTransfer?.getData?.('application/x-cainflow-history-image');
+            if (historyId && referenceSource) {
+                event.preventDefault(); event.stopPropagation?.();
+                await toggleImportedReference({ referenceId: `history:${historyId}`, historyId, name: `历史图片 ${historyId}` }, { toggle: false });
+                return;
+            }
+            if (files.some((file) => String(file.type || '').startsWith('image/'))) {
+                event.preventDefault();
+                event.stopPropagation?.();
+                await addReferenceFiles(files);
+            }
+        });
+        const searchSection = documentRef.getElementById('prompt-agent-search-menu');
+        for (const [purpose, select, models] of [['chat', modelSelect, getChatModels], ['image', imageModelSelect, getImageModels]]) {
+            if (!select?.parentElement?.appendChild) continue;
+            const isImage = purpose === 'image';
+            let sizeSettings = null;
+            const control = createThinkingControl({ documentRef, parent: select.parentElement, compact: true, showThinking: !isImage,
+                title: isImage ? '生图模型生成尺寸设置' : '对话模型高级设置',
+                summaryLabel: purpose === 'chat' ? '对话模型高级设置' : '生图模型生成尺寸设置',
+                getOptions: () => { const model = models().find(item => item.id === select.value) || {}; return { model, provider: selectedProvider(model, purpose), task: purpose, protocol: model.protocol }; },
+                getValue: () => isImage ? undefined : conversationStore.getThinking(purpose, select.value),
+                onChange: value => { if (!isImage) conversationStore.setThinking(purpose, select.value, value); canvasViews.forEach(view => view.sync()); onStateChange(); },
+                ...(!isImage ? {
+                    onClose: () => searchMenu?.close(),
+                    getExtraSummary: () => conversationStore.getSearchSettings().mode === 'off' ? '联网已关闭' : '联网已开启',
+                    renderExtra: (content, popoverId) => {
+                        if (searchSection) content.appendChild(searchSection);
+                    }
+                } : {}),
+                ...(isImage ? {
+                    getExtraSummary: () => sizeSettings?.getSummary?.() || '尺寸：跟随方案',
+                    renderExtra: (content, popoverId) => {
+                        sizeSettings?.destroy();
+                        sizeSettings = createAgentSizeSettings({ documentRef, parent: content, popoverId,
+                            getModel: () => getImageModels().find(model => model.id === conversationStore.getImageModelId()),
+                            getProvider: model => model ? selectedProvider(model, 'image') : null,
+                            getValue: id => conversationStore.getSize(id),
+                            onChange: (id, value) => { conversationStore.setSize(id, value); thinkingControls.forEach(control => control.refresh()); canvasViews.forEach(view => view.sync()); onStateChange(); }
+                        });
+                    }
+                } : {}) });
+            thinkingControls.push(control);
+            if (!isImage) chatSettingsControl = control;
+        }
+        setOpen(false);
+        searchMenu = createAgentSearchMenu({ documentRef,
+            getCurrentModel: () => getChatModels().find(model => model.id === getElements().modelSelect?.value),
+            getSettings: conversationStore.getSearchSettings, setSettings: conversationStore.setSearchSettings,
+            onChange: () => { tokenObservation = null; chatSettingsControl?.refresh(); onStateChange(); }
+        });
+        modelMenus = createPromptAgentModelMenus({ documentRef, selects: [{ select: modelSelect, route: providerRoute('chat', getChatModels) },
+            { select: getElements().imageModelSelect, route: providerRoute('image', getImageModels) }
+        ] });
+        bindPromptAgentCanvasDismiss({ documentRef, close });
+        const { panel } = getElements();
+        ensurePanelWidth();
+        resizeObserver = resizeObserverFactory?.(() => {
+            updateScrollBottomButton();
+        }) || null;
+        if (panel) resizeObserver?.observe?.(panel);
+        if (messages) contentObserver?.observe?.(messages);
+        initialized = true;
+    }
+
+    function renderConversation() {
+        canvasViews.forEach(view => view.destroy()); canvasViews.clear();
+        searchViewRevision += 1;
+        searchViewCleanups.forEach(cleanup => cleanup()); searchViewCleanups = [];
+        const { messages } = getElements();
+        if (!messages) return;
+        promptPlanActionStates.clear();
+        runViews.clear();
+        clearElement(messages);
+        const snapshot = conversationStore.snapshot();
+        const transcript = [...(snapshot.archivedMessages || []), ...snapshot.messages];
+        if (transcript.length === 0) {
+            const empty = documentRef.createElement('p');
+            empty.className = 'prompt-agent-empty';
+            empty.textContent = '描述你想生成的画面。确认方案后点击生成，自动创建生图节点。';
+            messages.appendChild(empty);
+            updateScrollBottomButton();
+            return;
+        }
+        transcript.forEach((item, index) => {
+            const message = appendMessage(item.role, item.text, item.workSummary || [], {
+                record: false,
+                search: item.search,
+                referenceImages: item.referenceImages || [],
+                contextImages: item.contextImages || []
+            });
+            if (message) message.promptAgentMessageIndex = index;
+            if (item.canvasPlan) appendCanvasPlan(message, item.canvasPlan, item.runs || []);
+            if (item.role === 'agent' && item.promptPlan) {
+                const actionState = appendPromptPlan(message, item.promptPlan, item.runs || []);
+                for (const run of item.runs || []) {
+                    const element = documentRef.createElement('section');
+                    element.className = 'prompt-agent-run-state';
+                    message.appendChild(element);
+                    const view = { element, workflowId: getWorkflowId(), revision: workflowRevision, plan: item.promptPlan, actionState };
+                    runViews.set(run.runId, view);
+                    renderRunView(view, run);
+                }
+            }
+        });
+        scrollToLatest();
+    }
+
+    function restoreWorkflow(value) {
+        thinkingControls.forEach(control => control.close());
+        canvasMentions?.clear(); canvasViews.forEach(view => view.destroy()); canvasViews.clear();
+        preparedNodeContext = null; renderPreparedNodeContext();
+        preparedImageRequest = null; renderPreparedImageRequest();
+        cancelRequest({ silent: true });
+        workflowRevision += 1;
+        importQueue = Promise.resolve();
+        historyReferences = []; historyLoading = false; historyError = '';
+        referenceTab = 'scene'; referenceQuery = ''; referenceLimit = 60;
+        const search = documentRef.getElementById('prompt-agent-reference-search');
+        if (search) search.value = '';
+        pendingReferenceImages = [];
+        referencePickerError = '';
+        setCommandStatus();
+        conversationStore.restore(value);
+        tokenObservation = null;
+        for (const message of [...(value?.archivedMessages || []), ...(value?.messages || [])]) {
+            if (message.canvasPlan && !canvasAdapter?.isRunning(message.canvasPlan.id)) {
+                const plan = JSON.parse(JSON.stringify(message.canvasPlan)); delete plan.historyId;
+                for (const attempt of plan.runs || []) if (attempt.status === 'running') {
+                    attempt.status = 'interrupted';
+                    for (const step of attempt.steps || []) if (['pending', 'running'].includes(step.status)) step.status = 'interrupted';
+                }
+                conversationStore.updateCanvasPlan(plan.id, plan);
+            }
+            for (const run of message.runs || []) {
+                if (['running', 'pending'].includes(run.status) && !activeRuns.has(runKey(getWorkflowId(), run.runId))) {
+                    conversationStore.finishRun(run.runId, { status: 'interrupted' });
+                }
+            }
+        }
+        renderImageModelOptions();
+        ensurePanelWidth().migrate(value?.panelWidth);
+        renderConversation();
+        renderPendingReferences();
+        close();
+    }
+
+    function snapshotWorkflow() {
+        return conversationStore.snapshot();
+    }
+
+    function syncWorkflowState(value) {
+        conversationStore.restore(value);
+        tokenObservation = null;
+        conversationRevision += 1;
+        refreshRunViews();
+        refreshActionStates();
+    }
+
+    return {
+        init, open, close, toggle, submit, cancelRequest, removeNodeReferences, prepareNodeContext, prepareImageContext, refreshPreparedNodeContext: renderPreparedNodeContext,
+        restoreWorkflow, snapshotWorkflow, syncWorkflowState, refreshActionStates, refreshResults: refreshRunViews, refreshModels: renderModelOptions
+    };
+}

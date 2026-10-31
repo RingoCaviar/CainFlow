@@ -1,0 +1,23 @@
+@import './themes/shared.css';
+@import './themes/dark.css';
+@import './themes/pro.css';
+@import './themes/paper.css';
+@import './themes/light.css';
+@import './themes/glass-light.css';
+@import './themes/glass-dark.css';
+@import './themes/pink.css';
+
+/* Theme entry for CainFlow.
+ * New themes should prefer assigning shared panel tokens in the theme file first,
+ * and only add component-specific overrides for truly unique visuals.
+ */
+
+.workflow-item.is-open {
+    background: linear-gradient(135deg, rgba(59, 130, 246, 0.12), var(--workflow-card-bg)) !important;
+    border-color: rgba(59, 130, 246, 0.26) !important;
+}
+
+.workflow-item.is-active {
+    background: linear-gradient(135deg, rgba(34, 197, 94, 0.14), var(--workflow-card-bg)) !important;
+    border-color: rgba(34, 197, 94, 0.42) !important;
+}

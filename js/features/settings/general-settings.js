@@ -1,0 +1,1203 @@
+/**
+ * Handles general settings rendering, notification sound, image save warnings, and cache usage.
+ */
+import { AUTO_UPDATE_CHECK_DISABLED } from '../../core/constants.js';
+import { createSystemNotificationService } from '../../services/system-notification-service.js';
+import { videoTimeoutMinutesToSeconds } from '../execution/async-media-execution.js';
+import { getPromptAgentCacheUsage } from '../prompt-agent/prompt-agent-cache-usage.js';
+import { getAvailablePromptAgentModels } from '../prompt-agent/prompt-agent-model.js';
+import { getModelProviders } from '../execution/provider-request-utils.js';
+import { createPromptAgentModelMenus } from '../prompt-agent/prompt-agent-model-menu.js';
+import { readAutoCompactTokens, readCompactionModelId, readCompactionProviderId, writeAutoCompactTokens, writeCompactionModelId, writeCompactionProviderId } from '../prompt-agent/auto-compact-preference.js';
+import {
+    clearLegacyBrowserStorage,
+    migrateLegacyBrowserStorage,
+    scanLegacyBrowserStorage
+} from '../../services/browser-storage-migration.js';
+
+function compactionModelLabel(model, providers) {
+    const modelName = model.name && model.name !== model.modelId ? `${model.name} · ${model.modelId}` : model.modelId;
+    const providerNames = getModelProviders(model, providers).map(provider => provider.name || provider.id);
+    return `${modelName} · ${providerNames.join(' / ')}`;
+}
+
+export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = createSystemNotificationService() }) {
+    const {
+        appVersion,
+        githubRepo,
+        state,
+        storeHistoryName,
+        storeAssetsName,
+        openDB,
+        saveHandle,
+        getHandle,
+        deleteHandle,
+        showToast,
+        saveState,
+        addLog,
+        checkUpdate,
+        downloadLatestUpdate,
+        cancelUpdateDownload,
+        updateAllConnections,
+        applyGlobalAnimationSetting,
+        applyCanvasUiSetting,
+        fitNodeToContent,
+        getActiveWorkflowId = () => '',
+        getPromptAgentCacheState = () => null,
+        documentRef,
+        windowRef,
+        localStorageRef,
+        diagnosticClient
+    } = ctx;
+    let compactionModelMenu = null;
+    let activeCategory = 'canvas';
+
+    function organizeGeneralSettings(list) {
+        const cards = new Map([...list.querySelectorAll('[data-settings-card]')]
+            .map(card => [card.dataset.settingsCard, card]));
+        const createCard = (id, title) => {
+            const card = documentRef.createElement('div');
+            card.className = 'api-config-card general-settings-card';
+            card.dataset.settingsCard = id;
+            const header = documentRef.createElement('div');
+            header.className = 'card-header';
+            const heading = documentRef.createElement('span');
+            heading.textContent = title;
+            header.appendChild(heading);
+            const row = documentRef.createElement('div');
+            row.className = 'card-row';
+            card.append(header, row);
+            cards.set(id, card);
+            return row;
+        };
+        const moveField = (controlId, target) => {
+            const field = list.querySelector(`#${controlId}`)?.closest('.card-field');
+            if (!field || !target) return;
+            const divider = field.previousElementSibling;
+            if (divider?.classList.contains('general-settings-field-divider')) divider.remove();
+            if (target.children.length) {
+                const separator = documentRef.createElement('div');
+                separator.className = 'general-settings-field-divider';
+                separator.setAttribute('aria-hidden', 'true');
+                target.appendChild(separator);
+            }
+            target.appendChild(field);
+        };
+        moveField('setting-canvas-dense-mode', cards.get('canvas')?.querySelector('.card-row'));
+        const agentRow = createCard('agent', 'Agent 上下文');
+        moveField('setting-agent-auto-compact-tokens', agentRow);
+        moveField('setting-agent-compaction-model', agentRow);
+        const migrationRow = list.querySelector('#btn-migrate-browser-storage')?.closest('.card-row');
+        if (migrationRow) {
+            const row = createCard('migration', '旧浏览器数据迁移');
+            const divider = migrationRow.previousElementSibling;
+            if (divider?.classList.contains('general-settings-field-divider')) divider.remove();
+            row.replaceWith(migrationRow);
+            migrationRow.querySelector('.general-settings-label-row')?.remove();
+        }
+        const connectionSelect = list.querySelector('#setting-connection-line-type');
+        const connectionRow = connectionSelect?.previousElementSibling;
+        if (connectionRow) {
+            connectionRow.classList.replace('general-settings-label-row', 'general-settings-control-row');
+            connectionSelect.style.removeProperty('width');
+            connectionRow.appendChild(connectionSelect);
+        }
+
+        const categories = [
+            { id: 'canvas', label: '外观与画布', columns: [['canvas']] },
+            { id: 'generation', label: '生成与运行', columns: [['storage', 'image'], ['automation']] },
+            { id: 'notifications', label: '通知', columns: [['notifications']] },
+            { id: 'advanced', label: '高级', columns: [['agent'], ['migration', 'diagnostics', 'update']] }
+        ];
+        const note = documentRef.createElement('p');
+        note.className = 'general-settings-save-note';
+        note.textContent = '修改后自动保存；保存目录需点击“保存路径”确认。';
+        const navigation = documentRef.createElement('div');
+        navigation.className = 'general-settings-navigation';
+        navigation.setAttribute('role', 'tablist');
+        navigation.setAttribute('aria-label', '常规设置分类');
+        const panels = [];
+        for (const category of categories) {
+            const button = documentRef.createElement('button');
+            button.type = 'button';
+            button.className = 'btn btn-ghost general-settings-category-btn';
+            button.id = `general-settings-category-${category.id}`;
+            button.dataset.settingsCategory = category.id;
+            button.textContent = category.label;
+            button.setAttribute('role', 'tab');
+            button.setAttribute('aria-controls', `general-settings-pane-${category.id}`);
+            navigation.appendChild(button);
+            const panel = documentRef.createElement('section');
+            panel.id = `general-settings-pane-${category.id}`;
+            panel.className = 'general-settings-category';
+            panel.dataset.settingsPane = category.id;
+            panel.setAttribute('role', 'tabpanel');
+            panel.setAttribute('aria-labelledby', button.id);
+            const columns = documentRef.createElement('div');
+            columns.className = 'general-settings-category-columns';
+            for (const ids of category.columns) {
+                const column = documentRef.createElement('div');
+                column.className = 'general-settings-column';
+                ids.forEach(id => { if (cards.has(id)) column.appendChild(cards.get(id)); });
+                if (column.children.length) columns.appendChild(column);
+            }
+            panel.appendChild(columns);
+            panels.push(panel);
+        }
+        list.replaceChildren(note, navigation, ...panels);
+        const buttons = [...navigation.querySelectorAll('button')];
+        const activate = (id, focus = false) => {
+            activeCategory = id;
+            dialogs.closeGeneralSettingsHelpPopovers(list);
+            buttons.forEach(button => {
+                const selected = button.dataset.settingsCategory === id;
+                button.setAttribute('aria-selected', String(selected));
+                button.tabIndex = selected ? 0 : -1;
+                if (selected && focus) button.focus();
+            });
+            panels.forEach(panel => { panel.hidden = panel.dataset.settingsPane !== id; });
+        };
+        navigation.addEventListener('click', event => {
+            const button = event.target.closest('[data-settings-category]');
+            if (button) activate(button.dataset.settingsCategory);
+        });
+        navigation.addEventListener('keydown', event => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+            const current = buttons.indexOf(documentRef.activeElement);
+            if (current < 0) return;
+            event.preventDefault();
+            const index = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+                : (current + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
+            activate(buttons[index].dataset.settingsCategory, true);
+        });
+        activate(activeCategory);
+    }
+
+    function playNotificationSound(isTest = false) {
+        if (!isTest && !state.notificationsEnabled) return;
+
+        const soundPath = 'sounds/Sweet_Resolution_notice.mp3';
+        const volume = state.notificationVolume !== undefined ? state.notificationVolume : 1.0;
+
+        if (!state.notificationAudio) {
+            state.notificationAudio = new Audio();
+        }
+
+        const audio = state.notificationAudio;
+        try {
+            audio.pause();
+            audio.muted = false;
+            audio.loop = false;
+            audio.volume = volume;
+
+            if (audio.src.includes(soundPath)) {
+                audio.currentTime = 0;
+            } else {
+                audio.src = soundPath;
+            }
+
+            const promise = audio.play();
+            if (promise !== undefined) {
+                promise.catch((error) => {
+                    console.warn('Audio play failed (interaction required):', error);
+                });
+            }
+        } catch (error) {
+            console.error('Audio object reuse failed:', error);
+        }
+    }
+
+    function renderGeneralSettings() {
+        compactionModelMenu?.destroy();
+        compactionModelMenu = null;
+        const list = documentRef.getElementById('general-settings');
+        const currentSide = Math.round(Math.sqrt(state.imageMaxPixels || 4194304));
+        const autoResizeEnabled = state.imageAutoResizeEnabled !== false;
+        const connectionLineType = state.connectionLineType || 'bezier';
+        const toolbarPinned = state.toolbarPinned === true;
+        const globalAnimationEnabled = state.globalAnimationEnabled !== false;
+        const denseModeOverride = state.canvasRender?.denseModeOverride || 'auto';
+        const autoCheckUpdatesOnLoad = state.autoCheckUpdatesOnLoad !== false;
+        const concurrentRequestMode = state.concurrentRequestMode === true;
+        const imageSaveUsePromptFilename = state.imageSaveUsePromptFilename === true;
+        const compactionModels = getAvailablePromptAgentModels(state.models || [], state.providers || []);
+        const compactionModelId = readCompactionModelId(localStorageRef);
+        const updateStatus = localStorageRef.getItem('cainflow_update_status') || 'unknown';
+        const lastCheck = localStorageRef.getItem('cainflow_last_update_check');
+        const latestVer = localStorageRef.getItem('cainflow_update_version') || '';
+        const updateError = localStorageRef.getItem('cainflow_update_error') || '检查失败，请检查网络连接或代理设置';
+        const updateDownloadText = localStorageRef.getItem('cainflow_update_download_text') || '';
+        let updateDownloadSnapshot = null;
+        try {
+            const rawDownloadSnapshot = localStorageRef.getItem('cainflow_update_download_snapshot');
+            updateDownloadSnapshot = rawDownloadSnapshot ? JSON.parse(rawDownloadSnapshot) : null;
+        } catch {
+            updateDownloadSnapshot = null;
+        }
+        const serverVersionText = latestVer || (updateStatus === 'checking' ? '检查中...' : '尚未获取');
+        const generalHelpText = {
+            updateStatus: '显示本地版本、服务端版本和当前更新状态，也可以在这里执行检查、下载或取消下载。',
+            autoCheckUpdatesOnLoad: '默认开启。关闭后，页面加载时不会再自动倒计时检查更新，但仍可手动检查。',
+            autoResize: '开启后，超出阈值的大图会在导入时自动缩小；关闭后将保留原图。',
+            maxSide: '阈值按边长换算为总像素上限，仅在自动缩放开启时生效。',
+            globalSaveDir: [
+                '设置全局目录可统一管理生成的图片。',
+                '注意：受浏览器安全限制，无法读取完整路径，请自行记住所使用的文件夹位置。',
+                '局域网其他设备访问时无法使用自动保存功能。'
+            ].join('\n'),
+            promptFilename: '开启后，保存节点会用生成该图片时的提示词加时间作为文件名。注意：如果提示词过长，可能导致部分环境下出现文件名相关问题。',
+            autoRetry: '默认关闭。开启后，工作流中失败的请求会按下方最大重试次数自动补试；已成功的结果会保留。',
+            maxRetries: '开启自动重试后，初始失败最多允许再尝试执行多少轮。',
+            autoCompactTokens: '所有工作流的 Agent 共用此阈值。达到估算 Token 数时尝试压缩上下文；它不是模型的最大上下文容量。',
+            compactionModel: '手动 /compact 与自动压缩共用此模型。默认跟随 Agent 对话模型；选用独立模型可控制压缩成本。所选模型不可用时会提示重新选择。',
+            concurrentRequestMode: '默认开启。开启后，节点一旦需要执行多次，会并发发起这些请求；默认不会重试失败项，只把成功结果继续传递到下游。只有手动开启自动重试时，失败项才会按最大重试次数补试。',
+            timeout: '图片与普通工作流的请求超时。视频生成使用独立的超时设置，避免长时间排队的视频任务被图片阈值中断。',
+            connectionLineType: '切换后会立即更新当前画布中的全部连线，直角连线会在拐点保留小圆角。',
+            toolbarPinned: '默认关闭。开启后统一顶部工具栏会一直显示；关闭后靠近顶部时展开。',
+            globalAnimation: '默认开启。关闭后会禁用连线流动、弹窗渐入渐出、按钮过渡和提示等装饰动画；计时、进度、运行状态与危险操作确认等功能性动画仍会保留。',
+            notifications: '开启后，工作流运行结束时发送系统通知并播放完成音效。首次开启会检查通知权限并发送测试通知。',
+            notificationVolume: '调整工作流完成时通知音效的播放音量，可用“测试音效”立即预览当前设置。'
+        };
+
+        const formatBytes = (bytes) => {
+            const value = Number(bytes) || 0;
+            if (value >= 1024 * 1024 * 1024) return `${(value / 1024 / 1024 / 1024).toFixed(2)} GB`;
+            if (value >= 1024 * 1024) return `${(value / 1024 / 1024).toFixed(2)} MB`;
+            if (value >= 1024) return `${(value / 1024).toFixed(1)} KB`;
+            return `${value} B`;
+        };
+
+        const getDownloadPercent = (snapshot) => {
+            const explicitPercent = Number(snapshot?.percent);
+            if (Number.isFinite(explicitPercent)) return Math.max(0, Math.min(100, explicitPercent));
+
+            const downloaded = Number(snapshot?.downloadedBytes) || 0;
+            const total = Number(snapshot?.totalBytes) || 0;
+            if (downloaded >= 0 && total > 0) return Math.max(0, Math.min(100, (downloaded / total) * 100));
+            return null;
+        };
+
+        const renderUpdateDownloadProgressHtml = (snapshot, fallbackText) => {
+            const status = snapshot?.status || updateStatus;
+            const percent = getDownloadPercent(snapshot);
+            const percentLabel = percent === null ? '计算中' : `${percent.toFixed(percent >= 10 || percent === 0 ? 0 : 1)}%`;
+            const trackClass = percent === null ? 'update-download-progress__track is-indeterminate' : 'update-download-progress__track';
+            const barStyle = percent === null ? '' : ` style="width:${percent}%"`;
+            const title = status === 'downloading' ? '正在下载更新' : (fallbackText || '正在处理更新');
+            const detailText = status === 'downloading'
+                ? `${formatBytes(snapshot?.downloadedBytes || 0)} / ${snapshot?.totalBytes ? formatBytes(snapshot.totalBytes) : '未知大小'}`
+                : (fallbackText || '');
+            const speed = Number(snapshot?.speedBytesPerSecond) || 0;
+            const speedHtml = status === 'downloading'
+                ? `<span>速度：${speed > 0 ? dialogs.escapeHtml(`${formatBytes(speed)}/s`) : '等待数据'}</span>`
+                : '';
+
+            return `
+                <div class="update-download-progress update-download-progress--settings">
+                    <div class="update-download-progress__row">
+                        <span class="update-download-progress__title">${dialogs.escapeHtml(title)}</span>
+                        <span class="update-download-progress__percent">${dialogs.escapeHtml(percentLabel)}</span>
+                    </div>
+                    <div class="${trackClass}">
+                        <div class="update-download-progress__bar"${barStyle}></div>
+                    </div>
+                    <div class="update-download-progress__detail">
+                        <span>${dialogs.escapeHtml(detailText)}</span>
+                        ${speedHtml}
+                    </div>
+                </div>
+            `;
+        };
+
+        let statusHtml = '';
+        let updateDownloadProgressHtml = '';
+        const timeStr = lastCheck ? new Date(parseInt(lastCheck, 10)).toLocaleString() : '从未检查';
+
+        if (updateStatus === 'checking') {
+            statusHtml = '<span class="update-status-loading">正在检查中...</span>';
+        } else if (updateStatus === 'downloading') {
+            statusHtml = '<span class="update-status-loading">正在下载更新...</span>';
+            updateDownloadProgressHtml = renderUpdateDownloadProgressHtml(
+                updateDownloadSnapshot || { status: 'downloading', message: updateDownloadText },
+                updateDownloadText || '正在下载更新...'
+            );
+        } else if (updateStatus === 'canceling') {
+            statusHtml = '<span class="update-status-loading">正在取消下载...</span>';
+            updateDownloadProgressHtml = renderUpdateDownloadProgressHtml(
+                updateDownloadSnapshot || { status: 'canceling', message: updateDownloadText },
+                updateDownloadText || '正在取消下载...'
+            );
+        } else if (updateStatus === 'downloaded') {
+            statusHtml = '<span class="update-status-latest">✓ 更新已完成，请重启 CainFlow 主程序</span>';
+        } else if (updateStatus === 'latest') {
+            statusHtml = '<span class="update-status-latest">✓ 当前已是最新版本</span>';
+        } else if (updateStatus === 'new_version') {
+            statusHtml = `
+                <div class="general-settings-status-row">
+                    <span class="update-status-new">发现新版本 ${latestVer}</span>
+                    <button class="btn btn-secondary btn-sm" data-action="download-update" style="animation: glow-pulse 2.5s infinite">下载并更新</button>
+                </div>
+            `;
+        } else if (updateStatus === 'error') {
+            statusHtml = `<span class="update-status-error" title="${dialogs.escapeHtml(updateError)}">✗ ${dialogs.escapeHtml(updateError)}</span>`;
+        }
+
+        let updateActionButtonHtml = '<button class="btn btn-secondary" data-action="goto-download" style="width:100%;">前往下载</button>';
+        if (updateStatus === 'new_version') {
+            updateActionButtonHtml = '<button class="btn btn-primary" data-action="download-update" style="width:100%; animation: glow-pulse 2.5s infinite;">下载并更新</button>';
+        } else if (updateStatus === 'downloading') {
+            updateActionButtonHtml = '<button class="btn btn-secondary" data-action="cancel-update" style="width:100%;">取消下载</button>';
+        } else if (updateStatus === 'canceling') {
+            updateActionButtonHtml = '<button class="btn btn-secondary" style="width:100%;" disabled>正在取消...</button>';
+        }
+
+        const updateSettingsCardHtml = AUTO_UPDATE_CHECK_DISABLED ? '' : `
+            <div class="api-config-card general-settings-card general-settings-card--update" data-settings-card="update" style="flex: 1; margin-top: 0; display: flex; flex-direction: column;">
+                <div class="card-header">
+                    <span style="font-size:14px; font-weight:500; color:var(--text-secondary)">系统版本与更新</span>
+                </div>
+                <div class="card-row" style="flex: 1; display: flex; flex-direction: column; justify-content: flex-start;">
+                    <div class="card-field">
+                        <div class="general-settings-label-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('当前版本与检查结果', generalHelpText.updateStatus)}
+                        </div>
+                        <div style="display:flex; flex-direction:column; gap:12px; width:100%;">
+                            <div class="general-settings-update-header" style="display:flex; align-items:center; justify-content:space-between; width:100%;">
+                                <span class="version-badge">${appVersion}</span>
+                                <div class="update-status-indicator">${statusHtml}</div>
+                            </div>
+                            <div class="update-version-summary">
+                                <span>本地版本</span>
+                                <strong>${appVersion}</strong>
+                                <span>服务端版本</span>
+                                <strong>${serverVersionText}</strong>
+                            </div>
+                            ${updateDownloadProgressHtml}
+                            <div class="general-settings-update-actions" style="display:flex; flex-direction:column; gap:8px; width:100%;">
+                                ${updateActionButtonHtml}
+                                <button id="btn-check-update" class="btn btn-secondary" style="width:100%;">检查更新</button>
+                            </div>
+                            <div class="general-settings-field-divider" aria-hidden="true"></div>
+                            <div class="card-field">
+                                <div class="general-settings-control-row">
+                                    ${dialogs.renderGeneralSettingsHelpLabel('加载页面时自动检查更新', generalHelpText.autoCheckUpdatesOnLoad, { emphasis: true })}
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="setting-auto-check-updates-on-load" ${autoCheckUpdatesOnLoad ? 'checked' : ''}>
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="general-settings-meta-text">最后检查: ${timeStr}</div>
+                    </div>
+                </div>
+            </div>
+        `;
+
+        list.innerHTML = `
+        <div class="general-settings-grid">
+            <div class="api-config-card general-settings-card" data-settings-card="image" style="flex: 1; margin-top: 0; display: flex; flex-direction: column;">
+                <div class="card-header">
+                    <span style="font-size:14px; font-weight:500; color:var(--text-secondary)">图片处理设置</span>
+                </div>
+                <div class="card-row" style="flex: 1; display: flex; flex-direction: column; justify-content: flex-start;">
+                    <div class="card-field">
+                        <div class="general-settings-control-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('导入时自动缩放', generalHelpText.autoResize, { emphasis: true })}
+                            <label class="toggle-switch">
+                                <input type="checkbox" id="setting-auto-resize-enabled" ${autoResizeEnabled ? 'checked' : ''}>
+                                <span class="toggle-slider"></span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="general-settings-field-divider" aria-hidden="true"></div>
+                    <div class="card-field">
+                        <div class="general-settings-control-row">
+                            <label for="setting-canvas-dense-mode">画布密集模式</label>
+                            <select id="setting-canvas-dense-mode">
+                                <option value="auto" ${denseModeOverride === 'auto' ? 'selected' : ''}>自动</option>
+                                <option value="on" ${denseModeOverride === 'on' ? 'selected' : ''}>始终开启</option>
+                                <option value="off" ${denseModeOverride === 'off' ? 'selected' : ''}>始终关闭</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="general-settings-field-divider" aria-hidden="true"></div>
+                    <div class="card-field">
+                        <div class="general-settings-label-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('图片导入自适应缩放阈值 (边长)', generalHelpText.maxSide)}
+                        </div>
+                        <div class="general-settings-inline-input" style="display:flex; align-items:center; gap:8px; opacity:${autoResizeEnabled ? '1' : '0.55'};">
+                            <input type="number" id="setting-max-side" value="${currentSide}" placeholder="如: 2048" style="flex:1" ${autoResizeEnabled ? '' : 'disabled'} />
+                            <span id="pixels-hint" style="font-size:11px; color:var(--text-dim); min-width:60px;">${(state.imageMaxPixels / 1000000).toFixed(1)} MP</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="api-config-card general-settings-card" data-settings-card="storage">
+                <div class="card-header">
+                    <span>存储设置</span>
+                </div>
+                <div class="card-row">
+                    <div class="card-field">
+                        <div class="general-settings-label-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('全局图片保存目录', generalHelpText.globalSaveDir)}
+                        </div>
+                        <div class="general-settings-dir-row">
+                            <span id="global-dir-badge" class="${state.globalSaveDirHandle ? 'is-set' : 'is-missing'}">
+                                ${state.globalSaveDirHandle ? `当前目录: ${dialogs.escapeHtml(state.globalSaveDirHandle.name)}` : '<span class="general-settings-warning-text">⚠️ 未设置</span>'}
+                            </span>
+                            <input id="setting-global-export-dir" type="text" aria-label="全局图片保存目录" value="${dialogs.escapeHtml(state.globalSaveDirHandle?.name || '')}" placeholder="输入绝对路径，留空使用程序旁 exports" style="min-width:0; flex:1 1 100%" />
+                            ${windowRef.__cainflowDesktop ? '<button id="btn-choose-global-dir" class="btn btn-secondary btn-xs general-settings-dir-action">选择目录</button>' : ''}
+                            <button id="btn-set-global-dir" class="btn btn-secondary btn-xs general-settings-dir-action">保存路径</button>
+                            ${state.globalSaveDirHandle ? '<button id="btn-clear-global-dir" class="btn btn-ghost btn-xs general-settings-dir-action">恢复默认</button>' : ''}
+                        </div>
+                    </div>
+                    <div class="general-settings-field-divider" aria-hidden="true"></div>
+                    <div class="card-field">
+                        <div class="general-settings-control-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('保存图片时使用提示词命名', generalHelpText.promptFilename, { emphasis: true })}
+                            <label class="toggle-switch">
+                                <input type="checkbox" id="setting-image-save-use-prompt-filename" ${imageSaveUsePromptFilename ? 'checked' : ''}>
+                                <span class="toggle-slider"></span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+                <div class="general-settings-field-divider" aria-hidden="true"></div>
+                <div class="card-row">
+                    <div class="card-field">
+                        <div class="general-settings-label-row"><strong>旧浏览器数据迁移</strong></div>
+                        <div class="general-settings-dir-row">
+                            <button id="btn-migrate-browser-storage" class="btn btn-secondary btn-xs">扫描并导入旧数据</button>
+                            <button id="btn-clear-browser-storage" class="btn btn-ghost btn-xs general-settings-dir-action--danger">清除浏览器旧数据</button>
+                        </div>
+                        <div style="font-size:11px;color:var(--text-dim);margin-top:6px;">只读取当前端口 Origin；导入成功后旧数据仍会保留，需手动清除。</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="api-config-card general-settings-card" data-settings-card="automation">
+                <div class="card-header">
+                    <span>自动化与重试</span>
+                </div>
+                <div class="card-row">
+                    <div class="card-field">
+                        <div class="general-settings-control-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('失败时自动重试', generalHelpText.autoRetry, { emphasis: true })}
+                            <label class="toggle-switch">
+                                <input type="checkbox" id="toggle-retry" role="switch" aria-label="失败时自动重试" ${state.autoRetry === true ? 'checked' : ''}>
+                                <span class="toggle-slider"></span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="general-settings-field-divider" aria-hidden="true"></div>
+                    <div class="card-field">
+                        <div class="general-settings-label-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('最大自动重试次数', generalHelpText.maxRetries)}
+                        </div>
+                        <div class="general-settings-inline-input">
+                            <div class="retry-input-group">
+                                <button class="btn-retry-step" type="button" aria-label="减少自动重试次数" data-step="-1" ${state.autoRetry === true ? '' : 'disabled'}>-</button>
+                                <input type="number" id="setting-max-retries" aria-label="最大自动重试次数" aria-describedby="setting-max-retries-hint" value="${state.maxRetries || 15}" min="1" max="100" ${state.autoRetry === true ? '' : 'disabled'} />
+                                <button class="btn-retry-step" type="button" aria-label="增加自动重试次数" data-step="1" ${state.autoRetry === true ? '' : 'disabled'}>+</button>
+                            </div>
+                            <span class="general-settings-unit">轮</span>
+                        </div>
+                        <small id="setting-max-retries-hint" class="general-settings-field-hint">${state.autoRetry === true ? '初次失败后，最多再尝试这些轮数。' : '开启“失败时自动重试”后生效。'}</small>
+                    </div>
+                    <div class="general-settings-field-divider" aria-hidden="true"></div>
+                    <div class="card-field">
+                        <div class="general-settings-label-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('Agent 自动压缩阈值（Token）', generalHelpText.autoCompactTokens)}
+                        </div>
+                        <input type="number" id="setting-agent-auto-compact-tokens" min="1" step="1" value="${readAutoCompactTokens(localStorageRef)}" aria-label="Agent 自动压缩阈值 Token" />
+                    </div>
+                    <div class="general-settings-field-divider" aria-hidden="true"></div>
+                    <div class="card-field">
+                        <div class="general-settings-label-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('Agent 上下文压缩模型', generalHelpText.compactionModel)}
+                        </div>
+                        <div class="general-settings-compaction-control">
+                            <select id="setting-agent-compaction-model" aria-label="Agent 上下文压缩模型与供应商">
+                                <option value="" ${compactionModelId ? '' : 'selected'}>跟随 Agent 对话模型（默认）</option>
+                                ${compactionModels.map(model => `<option value="${dialogs.escapeHtml(model.id)}" ${model.id === compactionModelId ? 'selected' : ''}>${dialogs.escapeHtml(compactionModelLabel(model, state.providers || []))}</option>`).join('')}
+                                ${compactionModelId && !compactionModels.some(model => model.id === compactionModelId)
+                                    ? `<option value="${dialogs.escapeHtml(compactionModelId)}" selected disabled>已选压缩模型不可用，请重新选择</option>` : ''}
+                            </select>
+                        </div>
+                        <small class="general-settings-compaction-hint">${compactionModelId ? '仅压缩上下文使用此模型与供应商，对话配置保持不变。' : '压缩时使用 Agent 当前对话模型及其供应商。'}</small>
+                    </div>
+                    <div class="general-settings-field-divider" aria-hidden="true"></div>
+                    <div class="card-field">
+                        <div class="general-settings-control-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('并发请求模式', generalHelpText.concurrentRequestMode, { emphasis: true })}
+                            <label class="toggle-switch">
+                                <input type="checkbox" id="setting-concurrent-request-mode" ${concurrentRequestMode ? 'checked' : ''}>
+                                <span class="toggle-slider"></span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="general-settings-field-divider" aria-hidden="true"></div>
+                    <div class="card-field">
+                        <div class="general-settings-control-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('图片与普通请求超时', generalHelpText.timeout, { emphasis: true })}
+                            <label class="toggle-switch">
+                                <input type="checkbox" id="setting-timeout-enabled" ${state.requestTimeoutEnabled ? 'checked' : ''}>
+                                <span class="toggle-slider"></span>
+                            </label>
+                        </div>
+                        <div class="general-settings-inline-input" style="display:flex; align-items:center; gap:8px; opacity:${state.requestTimeoutEnabled ? '1' : '0.55'};">
+                            <input type="number" id="setting-timeout-seconds" value="${state.requestTimeoutSeconds || 60}" min="1" step="1" ${state.requestTimeoutEnabled ? '' : 'disabled'} style="flex:1" />
+                            <span style="font-size:11px; color:var(--text-dim); min-width:20px;">秒</span>
+                        </div>
+                    </div>
+                    <div class="general-settings-field-divider" aria-hidden="true"></div>
+                    <div class="card-field">
+                        <div class="general-settings-control-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('视频生成超时', '视频创建与轮询使用此独立阈值。视频工作流不会使用图片请求超时。', { emphasis: true })}
+                            <label class="toggle-switch">
+                                <input type="checkbox" id="setting-video-timeout-enabled" ${state.videoRequestTimeoutEnabled ? 'checked' : ''}>
+                                <span class="toggle-slider"></span>
+                            </label>
+                        </div>
+                        <div class="general-settings-inline-input" style="display:flex; align-items:center; gap:8px; opacity:${state.videoRequestTimeoutEnabled ? '1' : '0.55'};">
+                            <input type="number" id="setting-video-timeout-minutes" value="${Math.max(1, Math.ceil((state.videoRequestTimeoutSeconds || 1800) / 60))}" min="1" step="1" ${state.videoRequestTimeoutEnabled ? '' : 'disabled'} style="flex:1" />
+                            <span style="font-size:11px; color:var(--text-dim); min-width:20px;">分钟</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="api-config-card general-settings-card" data-settings-card="canvas" style="flex: 1; margin-top: 0; display: flex; flex-direction: column;">
+                <div class="card-header">
+                    <span style="font-size:14px; font-weight:500; color:var(--text-secondary)">画布显示与交互</span>
+                </div>
+                <div class="card-row" style="flex: 1; display: flex; flex-direction: column; justify-content: flex-start;">
+                    <div class="card-field">
+                        <div class="general-settings-label-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('连线类型', generalHelpText.connectionLineType)}
+                        </div>
+                        <select id="setting-connection-line-type" style="width:100%;">
+                            <option value="bezier" ${connectionLineType === 'bezier' ? 'selected' : ''}>贝塞尔曲线</option>
+                            <option value="orthogonal" ${connectionLineType === 'orthogonal' ? 'selected' : ''}>直角连线（圆角）</option>
+                        </select>
+                    </div>
+                    <div class="general-settings-field-divider" aria-hidden="true"></div>
+                    <div class="card-field">
+                        <div class="general-settings-control-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('统一顶部工具栏固定显示', generalHelpText.toolbarPinned, { emphasis: true })}
+                            <label class="toggle-switch">
+                                <input type="checkbox" id="setting-toolbar-pinned" ${toolbarPinned ? 'checked' : ''}>
+                                <span class="toggle-slider"></span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="general-settings-field-divider" aria-hidden="true"></div>
+                    <div class="card-field">
+                        <div class="general-settings-control-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('装饰动画', generalHelpText.globalAnimation, { emphasis: true })}
+                            <label class="toggle-switch">
+                                <input type="checkbox" id="setting-global-animation-enabled" ${globalAnimationEnabled ? 'checked' : ''}>
+                                <span class="toggle-slider"></span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="api-config-card general-settings-card" data-settings-card="notifications" style="flex: 1; margin-top: 0; display: flex; flex-direction: column;">
+                <div class="card-header">
+                    <span style="font-size:14px; font-weight:500; color:var(--text-secondary)">通知设置</span>
+                </div>
+                <div class="card-row" style="flex: 1; display: flex; flex-direction: column; justify-content: flex-start;">
+                    <div class="card-field">
+                        <div class="general-settings-control-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('运行完成通知', generalHelpText.notifications, { emphasis: true })}
+                            <label class="toggle-switch">
+                                <input type="checkbox" id="toggle-notifications" role="switch" aria-label="运行完成通知" ${state.notificationsEnabled === true ? 'checked' : ''}>
+                                <span class="toggle-slider"></span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="general-settings-field-divider" aria-hidden="true"></div>
+                    <div class="card-field">
+                        <div class="general-settings-label-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('完成音效音量', generalHelpText.notificationVolume)}
+                        </div>
+                        <div class="general-settings-volume-row" style="display:flex; align-items:center; gap:12px;">
+                            <input type="range" id="setting-notify-volume" class="notification-volume-slider" min="0" max="1" step="0.05" value="${state.notificationVolume}" style="flex:1" />
+                            <span id="volume-hint" style="font-size:12px; color:var(--text-dim); min-width:40px;">${Math.round(state.notificationVolume * 100)}%</span>
+                            <button id="btn-test-sound" class="btn btn-ghost" style="padding:4px 8px; font-size:11px;">测试音效</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="api-config-card general-settings-card" data-settings-card="diagnostics" style="flex: 1; margin-top: 0; display: flex; flex-direction: column;">
+                <div class="card-header"><span style="font-size:14px; font-weight:500; color:var(--text-secondary)">诊断记录</span></div>
+                <div class="card-row" style="display:flex; flex-direction:column; gap:10px;">
+                    <div class="card-field">
+                        <label for="setting-diagnostic-level">诊断级别</label>
+                        <select id="setting-diagnostic-level">
+                            <option value="compact">精简</option>
+                            <option value="standard">标准</option>
+                            <option value="detailed">详细</option>
+                        </select>
+                    </div>
+                    <div id="diagnostic-budget-status" style="font-size:12px;color:var(--text-dim);">正在读取占用…</div>
+                    <div id="diagnostic-policy-summary" style="font-size:11px;color:var(--text-dim);">错误始终记录；政策由后端统一管理。</div>
+                    <button id="btn-clear-diagnostics" class="btn btn-danger btn-sm" type="button">清空全部诊断记录</button>
+                </div>
+            </div>
+
+            ${updateSettingsCardHtml}
+        </div>
+    `;
+        organizeGeneralSettings(list);
+        dialogs.initGeneralSettingsHelpInteractions(list);
+        dialogs.closeGeneralSettingsHelpPopovers(list);
+
+        const input = documentRef.getElementById('setting-max-side');
+        const hint = documentRef.getElementById('pixels-hint');
+        const autoResizeInput = documentRef.getElementById('setting-auto-resize-enabled');
+        const volInput = documentRef.getElementById('setting-notify-volume');
+        const volHint = documentRef.getElementById('volume-hint');
+        const testBtn = documentRef.getElementById('btn-test-sound');
+        const btnCheckUpdate = documentRef.getElementById('btn-check-update');
+        const btnGotoDownloadList = Array.from(documentRef.querySelectorAll('[data-action="goto-download"]'));
+        const btnDownloadUpdateList = Array.from(documentRef.querySelectorAll('[data-action="download-update"]'));
+        const btnCancelUpdateList = Array.from(documentRef.querySelectorAll('[data-action="cancel-update"]'));
+        const timeoutEnabledInput = documentRef.getElementById('setting-timeout-enabled');
+        const timeoutSecondsInput = documentRef.getElementById('setting-timeout-seconds');
+        const videoTimeoutEnabledInput = documentRef.getElementById('setting-video-timeout-enabled');
+        const videoTimeoutMinutesInput = documentRef.getElementById('setting-video-timeout-minutes');
+        const concurrentRequestModeInput = documentRef.getElementById('setting-concurrent-request-mode');
+        const connectionLineTypeInput = documentRef.getElementById('setting-connection-line-type');
+        const toolbarPinnedInput = documentRef.getElementById('setting-toolbar-pinned');
+        const globalAnimationInput = documentRef.getElementById('setting-global-animation-enabled');
+        const denseModeInput = documentRef.getElementById('setting-canvas-dense-mode');
+        const autoCheckUpdatesOnLoadInput = documentRef.getElementById('setting-auto-check-updates-on-load');
+        const imageSaveUsePromptFilenameInput = documentRef.getElementById('setting-image-save-use-prompt-filename');
+        const btnSetGlobal = documentRef.getElementById('btn-set-global-dir');
+        const btnChooseGlobal = documentRef.getElementById('btn-choose-global-dir');
+        const btnClearGlobal = documentRef.getElementById('btn-clear-global-dir');
+        const diagnosticLevelInput = documentRef.getElementById('setting-diagnostic-level');
+        const diagnosticBudgetStatus = documentRef.getElementById('diagnostic-budget-status');
+        const diagnosticPolicySummary = documentRef.getElementById('diagnostic-policy-summary');
+        const refreshDiagnosticStatus = async () => {
+            try {
+                const status = await diagnosticClient.status();
+                state.diagnosticStatus = status;
+                if (diagnosticLevelInput) diagnosticLevelInput.value = status.level || 'standard';
+                if (diagnosticBudgetStatus) {
+                    const cleanup = status.lastCleanup;
+                    const backend = status.adapters?.backend || {};
+                    const canvas = status.adapters?.canvas || {};
+                    diagnosticBudgetStatus.textContent = `后端 ${formatBytes(backend.usedBytes)} / ${formatBytes(backend.budgetBytes)}；Canvas ${formatBytes(canvas.usedBytes)} / ${formatBytes(canvas.budgetBytes)}${cleanup ? `；最近清理 ${cleanup.deletedFiles || 0} 个文件` : ''}`;
+                }
+                if (diagnosticPolicySummary) {
+                    const canvas = status.adapters?.canvas || {};
+                    diagnosticPolicySummary.textContent = `成功请求采样 ${Math.round((status.sampleRate || 0) * 100)}%；总预算 ${formatBytes(status.totalBudgetBytes)}，Canvas ${formatBytes(canvas.budgetBytes)}，单条 ${formatBytes(canvas.recordBytes)}，最长 ${canvas.retentionDays} 天。`;
+                }
+            } catch (error) {
+                if (diagnosticBudgetStatus) diagnosticBudgetStatus.textContent = `诊断状态读取失败：${error.message}`;
+            }
+        };
+        void refreshDiagnosticStatus();
+        const updateVolumeSliderProgress = () => {
+            if (!volInput) return;
+            const min = parseFloat(volInput.min || '0');
+            const max = parseFloat(volInput.max || '1');
+            const value = parseFloat(volInput.value || '0');
+            const percent = max > min ? ((value - min) / (max - min)) * 100 : 0;
+            volInput.style.setProperty('--notify-volume-progress', `${Math.max(0, Math.min(100, percent))}%`);
+        };
+        updateVolumeSliderProgress();
+
+        diagnosticLevelInput?.addEventListener('change', async (event) => {
+            const previous = state.diagnosticStatus?.level || 'standard';
+            const level = event.target.value;
+            if (level === 'detailed' && localStorageRef.getItem('cainflow_detailed_diagnostics_consent') !== '1') {
+                const confirmed = windowRef.confirm('详细诊断会保存所有成功请求的截断正文，可能包含提示词和远端响应。是否启用？');
+                if (!confirmed) { event.target.value = previous; return; }
+                localStorageRef.setItem('cainflow_detailed_diagnostics_consent', '1');
+            }
+            try {
+                await diagnosticClient.setLevel(level);
+                showToast('诊断级别已更新', 'success');
+                await refreshDiagnosticStatus();
+            } catch (error) {
+                event.target.value = previous;
+                showToast(`诊断级别更新失败：${error.message}`, 'error');
+            }
+        });
+
+        documentRef.getElementById('btn-clear-diagnostics')?.addEventListener('click', async () => {
+            if (!windowRef.confirm('确定清空全部诊断记录吗？前端运行历史不会被删除。')) return;
+            try {
+                const result = await diagnosticClient.clear('all');
+                const results = Object.fromEntries(Object.entries(result.adapters || {}).map(([name, adapter]) => [name, adapter?.success === true]));
+                const completed = Object.entries(results).filter(([, success]) => success).map(([name]) => name);
+                const failed = Object.entries(results).filter(([, success]) => !success).map(([name]) => name);
+            showToast(failed.length ? `已清空：${completed.join(', ') || '无'}；失败：${failed.join(', ')}` : '全部诊断记录已清空', failed.length ? 'warning' : 'success');
+            } catch (error) {
+                showToast(`诊断记录清空失败：${error.message}`, 'error');
+            }
+            await refreshDiagnosticStatus();
+        });
+
+        btnGotoDownloadList.forEach((button) => {
+            button.addEventListener('click', () => {
+                windowRef.open(`https://github.com/${githubRepo}/releases/latest`, '_blank');
+            });
+        });
+        btnDownloadUpdateList.forEach((button) => {
+            button.addEventListener('click', () => {
+                downloadLatestUpdate();
+            });
+        });
+        btnCancelUpdateList.forEach((button) => {
+            button.addEventListener('click', () => {
+                cancelUpdateDownload();
+            });
+        });
+
+        btnSetGlobal?.addEventListener('click', async () => {
+            try {
+                const directory = documentRef.getElementById('setting-global-export-dir')?.value?.trim() || '';
+                const saved = await saveHandle('GLOBAL_SAVE_DIR', directory);
+                if (!saved) throw new Error('目录无效、不可写或不是绝对路径');
+                state.globalSaveDirHandle = await getHandle('GLOBAL_SAVE_DIR') || { name: directory };
+                renderGeneralSettings();
+                updateImageSaveWarnings();
+                showToast('全局保存目录设置成功', 'success');
+                addLog('success', '存储设置已变更', `全局目录已设置为: ${state.globalSaveDirHandle.name}`);
+            } catch (error) {
+                showToast('设置失败: ' + error.message, 'error');
+            }
+        });
+
+        btnClearGlobal?.addEventListener('click', async () => {
+            await deleteHandle('GLOBAL_SAVE_DIR');
+            state.globalSaveDirHandle = await getHandle('GLOBAL_SAVE_DIR');
+            renderGeneralSettings();
+            updateImageSaveWarnings();
+            showToast('已恢复使用程序旁 exports 目录', 'info');
+        });
+
+        btnChooseGlobal?.addEventListener('click', async () => {
+            try {
+                const directory = await windowRef.__cainflowDesktop.chooseDirectory();
+                if (!directory) return;
+                const input = documentRef.getElementById('setting-global-export-dir');
+                if (input) input.value = directory;
+            } catch (error) {
+                showToast('选择目录失败: ' + error.message, 'error');
+            }
+        });
+
+        documentRef.getElementById('btn-migrate-browser-storage')?.addEventListener('click', async () => {
+            const button = documentRef.getElementById('btn-migrate-browser-storage');
+            try {
+                button.disabled = true;
+                button.textContent = '正在扫描...';
+                const scan = await scanLegacyBrowserStorage();
+                if (!scan.documentCount && !scan.assetCount && !scan.historyCount) {
+                    showToast('当前端口没有发现可迁移的浏览器旧数据', 'info');
+                    return;
+                }
+                const statusResponse = await fetch('/api/storage/migration', { cache: 'no-store' });
+                const status = statusResponse.ok ? await statusResponse.json() : {};
+                const sizeMB = (scan.assetBytes / 1024 / 1024).toFixed(2);
+                const replacementWarning = status.hasUserData ? '\n\n硬盘已有数据，将先备份 SQLite，再用旧会话覆盖对应文档。' : '';
+                if (!windowRef.confirm(
+                    `发现 ${scan.documentCount} 组设置、${scan.assetCount} 个资产（${sizeMB} MB）、${scan.historyCount} 条历史。${replacementWarning}\n\n确认导入吗？`
+                )) return;
+                button.textContent = '正在迁移...';
+                await migrateLegacyBrowserStorage(scan, { replace: status.hasUserData === true });
+                showToast('浏览器旧数据已迁移到硬盘，页面即将刷新', 'success', 5000);
+                windowRef.setTimeout(() => windowRef.location.reload(), 1000);
+            } catch (error) {
+                showToast(`迁移失败：${error.message}`, 'error', 8000);
+            } finally {
+                button.disabled = false;
+                button.textContent = '扫描并导入旧数据';
+            }
+        });
+
+        documentRef.getElementById('btn-clear-browser-storage')?.addEventListener('click', async () => {
+            if (!windowRef.confirm('只清除当前端口的 localStorage 和 IndexedDB 旧副本，硬盘数据不会删除。确认继续吗？')) return;
+            await clearLegacyBrowserStorage();
+            showToast('当前端口的浏览器旧数据已清除', 'success');
+        });
+
+        volInput?.addEventListener('input', (event) => {
+            const vol = parseFloat(event.target.value);
+            state.notificationVolume = vol;
+            volHint.textContent = Math.round(vol * 100) + '%';
+            updateVolumeSliderProgress();
+            saveState();
+        });
+
+        documentRef.getElementById('toggle-retry')?.addEventListener('change', (event) => {
+            state.autoRetry = event.target.checked;
+            const retriesInput = documentRef.getElementById('setting-max-retries');
+            if (retriesInput) retriesInput.disabled = !state.autoRetry;
+            list.querySelectorAll('.btn-retry-step').forEach(button => { button.disabled = !state.autoRetry; });
+            const retriesHint = documentRef.getElementById('setting-max-retries-hint');
+            if (retriesHint) retriesHint.textContent = state.autoRetry
+                ? '初次失败后，最多再尝试这些轮数。' : '开启“失败时自动重试”后生效。';
+            saveState();
+        });
+
+        documentRef.getElementById('toggle-notifications')?.addEventListener('change', async (event) => {
+            const enabled = event.target.checked;
+            const disableNotifications = (message, duration = 5000) => {
+                event.target.checked = false;
+                const currentInput = documentRef.getElementById('toggle-notifications');
+                if (currentInput) currentInput.checked = false;
+                state.notificationsEnabled = false;
+                showToast(message, 'warning', duration);
+                saveState();
+            };
+            if (enabled && !systemNotificationApi.isSupported()) {
+                disableNotifications('当前浏览器环境不支持系统通知，无法开启运行通知');
+                return;
+            }
+            if (enabled && systemNotificationApi.getPermission() !== 'granted') {
+                let permission;
+                try {
+                    permission = await systemNotificationApi.requestPermission();
+                } catch (error) {
+                    console.warn('Notification permission request failed:', error);
+                    permission = 'denied';
+                }
+                if (permission !== 'granted') {
+                    disableNotifications('未开启通知权限，请在浏览器设置中手动允许此网站发送通知');
+                    return;
+                }
+            }
+            state.notificationsEnabled = enabled;
+            if (enabled) {
+                await systemNotificationApi.ensureReady?.();
+                const testSent = await systemNotificationApi.showNotification?.('CainFlow 运行通知已开启', {
+                    body: '之后工作流运行结束时，你会收到系统通知。',
+                    tag: 'cainflow-notification-test'
+                });
+                if (!testSent) {
+                    disableNotifications('系统通知测试失败，请检查 Windows“通知”和“勿扰/专注模式”设置', 7000);
+                    return;
+                }
+            }
+            if (!enabled && state.notificationAudio) {
+                state.notificationAudio.pause();
+                state.notificationAudio.src = '';
+                state.notificationAudio = null;
+            }
+            saveState();
+            showToast(enabled ? '运行完成通知已开启' : '运行完成通知已关闭', enabled ? 'success' : 'info');
+        });
+
+        documentRef.getElementById('setting-max-retries')?.addEventListener('change', (event) => {
+            const val = parseInt(event.target.value, 10);
+            if (val >= 1 && val <= 100) {
+                state.maxRetries = val;
+                saveState();
+            } else {
+                event.target.value = state.maxRetries;
+            }
+        });
+
+        documentRef.getElementById('setting-agent-auto-compact-tokens')?.addEventListener('change', (event) => {
+            try {
+                event.target.value = String(writeAutoCompactTokens(localStorageRef, event.target.value));
+            } catch (error) {
+                showToast(error.message, 'warning');
+                event.target.value = String(readAutoCompactTokens(localStorageRef));
+            }
+        });
+
+        documentRef.getElementById('setting-agent-compaction-model')?.addEventListener('change', (event) => {
+            const modelId = event.target.value;
+            if (modelId && !getAvailablePromptAgentModels(state.models || [], state.providers || []).some(model => model.id === modelId)) {
+                showToast('压缩模型已不可用，请重新选择', 'warning');
+                event.target.value = readCompactionModelId(localStorageRef);
+                return;
+            }
+            writeCompactionModelId(localStorageRef, modelId);
+            const hint = list.querySelector('.general-settings-compaction-hint');
+            if (hint) hint.textContent = modelId ? '仅压缩上下文使用此模型与供应商，对话配置保持不变。' : '压缩时使用 Agent 当前对话模型及其供应商。';
+        });
+        const compactionSelect = documentRef.getElementById('setting-agent-compaction-model');
+        if (compactionSelect) {
+            let legacyProviderIds = getPromptAgentCacheState()?.activeConversation?.providerSettings?.chat || {};
+            // The model menu sends focus immediately before it reads native options.
+            // Rebuild here so edits in the API tab are visible without reopening settings.
+            compactionSelect.addEventListener('focus', () => {
+                legacyProviderIds = getPromptAgentCacheState()?.activeConversation?.providerSettings?.chat || {};
+                const selectedId = readCompactionModelId(localStorageRef);
+                const available = getAvailablePromptAgentModels(state.models || [], state.providers || []);
+                compactionSelect.innerHTML = [
+                    '<option value="">跟随 Agent 对话模型（默认）</option>',
+                    ...available.map(model => `<option value="${dialogs.escapeHtml(model.id)}">${dialogs.escapeHtml(compactionModelLabel(model, state.providers || []))}</option>`),
+                    ...(selectedId && !available.some(model => model.id === selectedId)
+                        ? [`<option value="${dialogs.escapeHtml(selectedId)}" disabled>已选压缩模型不可用，请重新选择</option>`] : [])
+                ].join('');
+                compactionSelect.value = selectedId;
+            });
+            compactionModelMenu = createPromptAgentModelMenus({ documentRef,
+                selects: [{ select: compactionSelect, searchLabel: '压缩模型或供应商', route: {
+                    getModels: () => getAvailablePromptAgentModels(state.models || [], state.providers || []),
+                    getProviders: () => state.providers || [],
+                    getExplicitProviderId: modelId => readCompactionProviderId(localStorageRef, modelId),
+                    getProviderId: modelId => readCompactionProviderId(localStorageRef, modelId)
+                        || legacyProviderIds[modelId] || '',
+                    setProviderId: (modelId, providerId) => writeCompactionProviderId(localStorageRef, modelId, providerId)
+                } }] });
+        }
+
+        documentRef.querySelectorAll('.btn-retry-step').forEach((btn) => {
+            btn.onclick = () => {
+                const step = parseInt(btn.dataset.step, 10);
+                const retriesInput = documentRef.getElementById('setting-max-retries');
+                if (!retriesInput) return;
+                let val = (parseInt(retriesInput.value, 10) || 0) + step;
+                val = Math.max(1, Math.min(100, val));
+                retriesInput.value = val;
+                state.maxRetries = val;
+                saveState();
+            };
+        });
+
+        concurrentRequestModeInput?.addEventListener('change', (event) => {
+            state.concurrentRequestMode = event.target.checked;
+            saveState();
+        });
+
+        timeoutEnabledInput?.addEventListener('change', (event) => {
+            state.requestTimeoutEnabled = event.target.checked;
+            if (timeoutSecondsInput) timeoutSecondsInput.disabled = !state.requestTimeoutEnabled;
+            const wrapper = timeoutSecondsInput?.parentElement;
+            if (wrapper) wrapper.style.opacity = state.requestTimeoutEnabled ? '1' : '0.55';
+            saveState();
+        });
+
+        timeoutSecondsInput?.addEventListener('change', (event) => {
+            const val = parseInt(event.target.value, 10);
+            if (!Number.isNaN(val) && val >= 1) {
+                state.requestTimeoutSeconds = val;
+                saveState();
+            } else {
+                event.target.value = state.requestTimeoutSeconds;
+            }
+        });
+
+        videoTimeoutEnabledInput?.addEventListener('change', (event) => {
+            state.videoRequestTimeoutEnabled = event.target.checked;
+            if (videoTimeoutMinutesInput) videoTimeoutMinutesInput.disabled = !state.videoRequestTimeoutEnabled;
+            const wrapper = videoTimeoutMinutesInput?.parentElement;
+            if (wrapper) wrapper.style.opacity = state.videoRequestTimeoutEnabled ? '1' : '0.55';
+            saveState();
+        });
+
+        videoTimeoutMinutesInput?.addEventListener('change', (event) => {
+            const seconds = videoTimeoutMinutesToSeconds(event.target.value);
+            if (seconds >= 60) {
+                state.videoRequestTimeoutSeconds = seconds;
+                saveState();
+            } else {
+                event.target.value = Math.max(1, Math.ceil((state.videoRequestTimeoutSeconds || 1800) / 60));
+            }
+        });
+
+        connectionLineTypeInput?.addEventListener('change', (event) => {
+            state.connectionLineType = event.target.value === 'orthogonal' ? 'orthogonal' : 'bezier';
+            updateAllConnections();
+            saveState();
+        });
+
+        toolbarPinnedInput?.addEventListener('change', (event) => {
+            state.toolbarPinned = event.target.checked;
+            applyCanvasUiSetting();
+            saveState();
+        });
+
+        globalAnimationInput?.addEventListener('change', (event) => {
+            state.globalAnimationEnabled = event.target.checked;
+            state.connectionFlowAnimationEnabled = state.globalAnimationEnabled;
+            applyGlobalAnimationSetting();
+            updateAllConnections();
+            saveState();
+        });
+
+        denseModeInput?.addEventListener('change', (event) => {
+            state.canvasRender = {
+                denseModeOverride: ['auto', 'on', 'off'].includes(event.target.value) ? event.target.value : 'auto'
+            };
+            documentRef.dispatchEvent(new CustomEvent('cainflow:canvas-transform'));
+            saveState();
+        });
+
+        autoCheckUpdatesOnLoadInput?.addEventListener('change', (event) => {
+            state.autoCheckUpdatesOnLoad = event.target.checked;
+            saveState();
+        });
+
+        imageSaveUsePromptFilenameInput?.addEventListener('change', (event) => {
+            state.imageSaveUsePromptFilename = event.target.checked;
+            saveState();
+        });
+
+        testBtn?.addEventListener('click', () => {
+            playNotificationSound(true);
+        });
+        btnCheckUpdate?.addEventListener('click', () => {
+            checkUpdate(true);
+        });
+        autoResizeInput?.addEventListener('change', (event) => {
+            state.imageAutoResizeEnabled = event.target.checked;
+            if (input) input.disabled = !state.imageAutoResizeEnabled;
+            const wrapper = input?.parentElement;
+            if (wrapper) wrapper.style.opacity = state.imageAutoResizeEnabled ? '1' : '0.55';
+            saveState();
+        });
+        input?.addEventListener('input', (event) => {
+            const side = parseInt(event.target.value, 10) || 0;
+            const total = side * side;
+            state.imageMaxPixels = total;
+            hint.textContent = (total / 1000000).toFixed(1) + ' MP';
+            saveState();
+        });
+    }
+
+    function updateImageSaveWarnings() {
+        const hasDir = !!state.globalSaveDirHandle;
+        for (const [id, node] of state.nodes) {
+            if (node.type === 'ImageSave') {
+                const warning = documentRef.getElementById(`${id}-path-warning`);
+                if (warning) {
+                    warning.style.display = hasDir ? 'none' : 'block';
+                    windowRef.requestAnimationFrame(() => {
+                        fitNodeToContent(id);
+                    });
+                }
+            }
+        }
+    }
+
+    function formatMB(bytes) {
+        return `${(Math.max(0, bytes) / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function updateAgentCacheUsage(force = false) {
+        const sidebar = documentRef.getElementById('cache-sidebar');
+        if (!force && sidebar && !sidebar.classList?.contains('active')) return;
+        const display = documentRef.getElementById('usage-agent');
+        if (!display) return;
+        const current = documentRef.getElementById('usage-agent-current');
+        const detail = documentRef.getElementById('usage-agent-detail');
+        const context = documentRef.getElementById('usage-agent-context');
+        const formatBytes = (bytes) => bytes < 1024 ? `${bytes} B`
+            : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : formatMB(bytes);
+        try {
+            const { total, current: active } = getPromptAgentCacheUsage(getPromptAgentCacheState() || {});
+            display.textContent = formatBytes(total.bytes);
+            if (current) current.textContent = formatBytes(active.bytes);
+            if (detail) detail.textContent = `${total.workflowCount} 个场景 · ${total.messageCount} 条消息 · ${total.referenceCount} 张参考图 · ${total.resultCount} 张生成图`;
+            if (context) context.textContent = `上下文 ${active.activeMessageCount} 条 · 归档 ${active.archivedMessageCount} 条 · 摘要 ${active.summaryCount} 份`;
+        } catch {
+            display.textContent = '暂时无法统计';
+            if (current) current.textContent = '—';
+            if (detail) detail.textContent = '重新打开缓存面板可重试。';
+            if (context) context.textContent = '';
+        }
+    }
+
+    let pendingCacheUsage = null;
+    let pendingCacheUsageWorkflowId = '';
+    let cacheUsageRevision = 0;
+    async function updateCacheUsage(force = false) {
+        const cacheSidebar = documentRef.getElementById('cache-sidebar');
+        if (!force && cacheSidebar && !cacheSidebar.classList?.contains('active')) return;
+        // Local Agent state is current even while the separate disk audit is
+        // pending or unavailable. Updating it never triggers a storage write.
+        updateAgentCacheUsage(force);
+        const workflowId = getActiveWorkflowId();
+        if (pendingCacheUsage && !force && pendingCacheUsageWorkflowId === workflowId) return pendingCacheUsage;
+        const display = documentRef.getElementById('cache-size-display');
+        const historyEl = documentRef.getElementById('usage-history');
+        const workflowMediaEl = documentRef.getElementById('usage-workflow-media');
+        const importMediaEl = documentRef.getElementById('usage-import-media');
+        const allWorkflowsEl = documentRef.getElementById('usage-all-workflows');
+        const undoMediaEl = documentRef.getElementById('usage-undo-media');
+        const undoMediaRow = documentRef.getElementById('usage-undo-row');
+        const unreferencedMediaEl = documentRef.getElementById('usage-unreferenced-media');
+        const otherMediaEl = documentRef.getElementById('usage-other-media');
+        const thumbnailMediaEl = documentRef.getElementById('usage-thumbnail-media');
+        const operationMediaEl = documentRef.getElementById('usage-operation-media');
+        const localEl = documentRef.getElementById('usage-local');
+        if (!display) return;
+
+        const revision = ++cacheUsageRevision;
+        const request = (async () => {
+            try {
+                if (force) {
+                    state.cacheSizes[storeHistoryName] = null;
+                    state.cacheSizes[storeAssetsName] = null;
+                }
+
+                const query = workflowId ? `?workflowId=${encodeURIComponent(workflowId)}` : '';
+                const response = await fetch(`/api/storage/maintenance${query}`, { cache: 'no-store' });
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                const stats = await response.json();
+                if (revision !== cacheUsageRevision || workflowId !== getActiveWorkflowId()) return;
+                const localBytes = Number(stats.documentBytes || 0);
+                const totalBytes = Number(stats.actualMediaBytes || 0);
+                const distribution = stats.mediaReferenceDistribution || {};
+                const physical = stats.mediaPhysicalBreakdown || {};
+                const formatReference = (ownerType) => {
+                    const item = distribution[ownerType] || {};
+                    return `${Number(item.assets || 0)} 项 · ${formatMB(Number(item.bytes || 0))}`;
+                };
+                const formatPhysical = (reason) => {
+                    const item = physical[reason] || {};
+                    return `${Number(item.assets || 0)} 项 · ${formatMB(Number(item.bytes || 0))}`;
+                };
+
+                display.textContent = formatMB(totalBytes);
+                if (workflowMediaEl) workflowMediaEl.textContent = formatReference('workflow-node');
+                if (importMediaEl) importMediaEl.textContent = formatReference('workflow-import');
+                if (allWorkflowsEl) allWorkflowsEl.textContent = formatPhysical('workflows');
+                if (undoMediaEl) undoMediaEl.textContent = formatPhysical('undo');
+                const undoPending = documentRef.getElementById('usage-undo-pending');
+                if (undoPending) {
+                    undoPending.textContent = stats.undoSession?.pendingCount ? `已释放引用 · ${stats.undoSession.pendingCount} 项待清理` : '无待清理';
+                    undoPending.title = stats.undoSession?.pendingReasons?.includes('cleanup-failed-retry') ? '文件删除失败，将在后续维护或启动时重试' : '仍须通过完整性及安全回收检查，释放引用不等于文件已删除';
+                }
+                if (undoMediaRow) undoMediaRow.style.display = Number(physical.undo?.assets || 0) > 0 ? '' : 'none';
+                if (unreferencedMediaEl) unreferencedMediaEl.textContent = formatPhysical('unreferenced');
+                if (otherMediaEl) otherMediaEl.textContent = formatPhysical('other');
+                if (historyEl) historyEl.textContent = formatReference('history');
+                if (thumbnailMediaEl) thumbnailMediaEl.textContent = formatReference('history-thumbnail');
+                if (operationMediaEl) operationMediaEl.textContent = physical.operations
+                    ? formatPhysical('operations') : formatReference('workflow-operation');
+                if (localEl) localEl.textContent = formatMB(localBytes);
+            } catch (error) {
+                if (revision !== cacheUsageRevision || workflowId !== getActiveWorkflowId()) return;
+                display.textContent = '获取失败';
+                console.error('Cache audit failed:', error);
+            }
+        })();
+        pendingCacheUsage = request;
+        pendingCacheUsageWorkflowId = workflowId;
+        try { return await request; }
+        finally { if (pendingCacheUsage === request) pendingCacheUsage = null; }
+    }
+
+    return {
+        playNotificationSound,
+        renderGeneralSettings,
+        updateImageSaveWarnings,
+        updateAgentCacheUsage,
+        updateCacheUsage
+    };
+}

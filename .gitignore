@@ -1,0 +1,26 @@
+# Python cache
+__pycache__/
+*.py[cod]
+/.pytest_cache/
+
+
+# Runtime logs
+log/
+
+# Generated release validation report
+/artifacts/media-asset-safety-report.json
+
+# Local workflow data
+/workflows/
+/data/
+/exports/
+/.scratch/
+
+# Local release builds
+build/
+dist/
+release_staging/
+CainFlow_Launcher.spec
+Cainflow_*.zip
+/Cainflow_local-bootstrap-*/
+workflows/Default.json

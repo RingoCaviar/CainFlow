@@ -1,0 +1,1650 @@
+﻿<!DOCTYPE html>
+<!-- CainFlow 的主页面骨架，定义整体界面结构和静态挂载点。 -->
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Node-based AI image generation tool with infinite canvas, inspired by ComfyUI">
+    <title>CainFlow — 节点式 AI 工具</title>
+    <link rel="icon" type="image/x-icon" href="cainflow.ico">
+    <link rel="shortcut icon" type="image/x-icon" href="cainflow.ico">
+    <script>
+        (() => {
+            const themeAttribute = 'data-app-theme';
+            const animationsDisabledClass = 'animations-disabled';
+            const fallbackTheme = 'light';
+            const lightThemes = ['light', 'paper', 'pink', 'glass-light'];
+
+            const applyBootstrapSettings = (settings) => {
+                const themeId = typeof settings?.themeId === 'string' && settings.themeId
+                    ? settings.themeId
+                    : fallbackTheme;
+                const globalAnimationEnabled = settings?.globalAnimationEnabled !== false;
+
+                document.documentElement.setAttribute(themeAttribute, themeId);
+                document.documentElement.style.colorScheme = lightThemes.includes(themeId) ? 'light' : 'dark';
+                document.documentElement.classList.toggle(animationsDisabledClass, !globalAnimationEnabled);
+            };
+
+            applyBootstrapSettings({ themeId: fallbackTheme, globalAnimationEnabled: true });
+            window.__cainflowThemeBootstrapPromise = fetch('/api/storage/documents/ui_bootstrap', { cache: 'no-store' })
+                .then((response) => response.ok ? response.json() : null)
+                .then((payload) => applyBootstrapSettings(payload?.value || {}))
+                .catch(() => {});
+        })();
+    </script>
+    <!-- CSS files loaded in parallel for faster initial render -->
+    <link rel="stylesheet" href="css/modules/00-foundation.css">
+    <link rel="stylesheet" href="css/modules/01-toolbar.css">
+    <link rel="stylesheet" href="css/prompt-agent.css">
+    <link rel="stylesheet" href="css/modules/02-buttons.css">
+    <link rel="stylesheet" href="css/modules/03-canvas.css">
+    <link rel="stylesheet" href="css/modules/04-node-core.css">
+    <link rel="stylesheet" href="css/modules/05-node-media.css">
+    <link rel="stylesheet" href="css/modules/06-node-text.css">
+    <link rel="stylesheet" href="css/modules/07-node-controls.css">
+    <link rel="stylesheet" href="css/modules/08-context-menu.css">
+    <link rel="stylesheet" href="css/modules/09-toasts.css">
+    <link rel="stylesheet" href="css/modules/10-fullscreen-preview.css">
+    <link rel="stylesheet" href="css/modules/11-image-painter.css">
+    <link rel="stylesheet" href="css/modules/12-settings-config.css">
+    <link rel="stylesheet" href="css/modules/13-drawers-history-log.css">
+    <link rel="stylesheet" href="css/modules/14-sidebar-notices-errors.css">
+    <link rel="stylesheet" href="css/layout/workbench.css">
+    <link rel="stylesheet" href="css/components/nodes.css">
+    <link rel="stylesheet" href="css/components/dialog-style-1.css">
+    <link rel="stylesheet" href="css/features/panels.css">
+    <link rel="stylesheet" href="css/features/settings.css">
+    <link rel="stylesheet" href="css/features/image-cropper.css">
+    <link rel="stylesheet" href="css/features/conversation-workspace.css">
+    <link rel="stylesheet" href="css/protocol-developer-panel.css">
+    <link rel="stylesheet" href="css/themes.css">
+    <link rel="stylesheet" href="css/features/settings-theme-skin.css">
+    <link rel="stylesheet" href="css/features/menu-dialog-theme-skin.css">
+    <link rel="stylesheet" href="css/features/node-canvas-theme-skin.css">
+    <link rel="stylesheet" href="css/features/image-first-canvas.css">
+    <link rel="stylesheet" href="css/features/image-result-actions.css">
+    <link rel="stylesheet" href="css/features/button-edges.css">
+    <link rel="stylesheet" href="css/features/preview-controls.css">
+    <script type="module">
+        import { APP_VERSION, APP_VERSION_NUMBER } from './js/core/constants.js';
+
+        document.documentElement.style.setProperty('--app-version', `"${APP_VERSION_NUMBER}"`);
+
+        const applyAppVersionText = () => {
+            document.querySelectorAll('[data-app-version-text]').forEach((element) => {
+                element.textContent = APP_VERSION;
+            });
+        };
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', applyAppVersionText, { once: true });
+        } else {
+            applyAppVersionText();
+        }
+    </script>
+</head>
+
+<body>
+    <!-- SVG Sprite for efficient icons -->
+    <svg style="display: none;">
+        <symbol id="icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+        </symbol>
+        <symbol id="icon-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+        </symbol>
+        <symbol id="icon-history" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 8v4l3 3m6-3a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" />
+        </symbol>
+        <symbol id="icon-check-square" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="9 11 12 14 22 4"></polyline>
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+        </symbol>
+        <symbol id="icon-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <polyline points="9 21 3 21 3 15"></polyline>
+            <line x1="21" y1="3" x2="14" y2="10"></line>
+            <line x1="3" y1="21" x2="10" y2="14"></line>
+        </symbol>
+        <symbol id="icon-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+        </symbol>
+        <symbol id="icon-zoom-in" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            <line x1="11" y1="8" x2="11" y2="14" />
+            <line x1="8" y1="11" x2="14" y2="11" />
+        </symbol>
+        <symbol id="icon-zoom-out" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            <line x1="8" y1="11" x2="14" y2="11" />
+        </symbol>
+        <symbol id="icon-zoom-reset" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+        </symbol>
+        <symbol id="icon-save" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+            <polyline points="17 21 17 13 7 13 7 21" />
+            <polyline points="7 3 7 8 15 8" />
+        </symbol>
+        <symbol id="icon-logs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <line x1="16" y1="13" x2="8" y2="13" />
+            <line x1="16" y1="17" x2="8" y2="17" />
+            <polyline points="10 9 9 9 8 9" />
+        </symbol>
+        <symbol id="icon-statistics" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 3v18h18" />
+            <rect x="7" y="12" width="3" height="5" rx="1" />
+            <rect x="12" y="8" width="3" height="9" rx="1" />
+            <rect x="17" y="5" width="3" height="12" rx="1" />
+        </symbol>
+        <symbol id="icon-prompt-library" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 4h16v16H4z" />
+            <path d="M8 8h8" />
+            <path d="M8 12h8" />
+            <path d="M8 16h5" />
+        </symbol>
+        <symbol id="icon-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3" />
+            <path
+                d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1-2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </symbol>
+        <symbol id="icon-theme-toggle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 3v2" />
+            <path d="M12 19v2" />
+            <path d="M4.93 4.93l1.41 1.41" />
+            <path d="M17.66 17.66l1.41 1.41" />
+            <path d="M3 12h2" />
+            <path d="M19 12h2" />
+            <path d="M4.93 19.07l1.41-1.41" />
+            <path d="M17.66 6.34l1.41-1.41" />
+            <circle cx="12" cy="12" r="4" />
+        </symbol>
+        <symbol id="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+            <circle cx="12" cy="12" r="3" />
+        </symbol>
+        <symbol id="icon-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path
+                d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+            <line x1="1" y1="1" x2="23" y2="23" />
+        </symbol>
+        <symbol id="icon-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 7v6h6"></path>
+            <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"></path>
+        </symbol>
+        <symbol id="icon-redo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 7v6h-6"></path>
+            <path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"></path>
+        </symbol>
+        <symbol id="icon-help" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
+            <line x1="12" y1="17" x2="12.01" y2="17"></line>
+        </symbol>
+        <symbol id="icon-github" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path
+                d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22">
+            </path>
+        </symbol>
+    </svg>
+
+    <div id="app-container">
+        <!-- Unified Toolbar -->
+        <div id="toolbar" role="toolbar" aria-label="画布工具栏">
+            <div class="toolbar-left toolbar-brand" aria-label="CainFlow">
+                <div class="logo">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="3" />
+                        <path
+                            d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83" />
+                    </svg>
+                    <span>CainFlow <small class="logo-version" data-app-version-text></small></span>
+                </div>
+            </div>
+            <div class="toolbar-canvas-only toolbar-action-group toolbar-navigation-group" role="group" aria-label="工作流管理">
+                <button id="btn-toggle-workflow" class="btn btn-ghost" type="button" title="工作流管理">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2" /></svg>
+                    工作流
+                </button>
+                <div class="toolbar-workflow-current" aria-label="当前工作流">
+                    <span id="toolbar-workflow-name" class="toolbar-workflow-name">未打开工作流</span>
+                    <span id="toolbar-workflow-status" class="toolbar-workflow-status" data-state="empty" aria-live="polite">新建或打开工作流</span>
+                </div>
+            </div>
+            <div class="toolbar-canvas-only toolbar-action-group toolbar-run-group" role="group" aria-label="运行控制">
+                <button id="btn-run" class="btn btn-run" title="运行工作流 (Ctrl+Enter)">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+                    运行
+                </button>
+                <button id="btn-stop" class="btn btn-stop" title="强制停止运行" disabled>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="6" y="6" width="12" height="12" /></svg>
+                    停止
+                </button>
+                <input type="file" id="import-file" accept=".json" hidden />
+            </div>
+            <div class="toolbar-canvas-only toolbar-action-group toolbar-workflow-group" role="group" aria-label="创作与保存">
+                <button id="btn-save" class="btn btn-primary" title="保存当前工作流 (Ctrl+S)"><svg class="icon-sm"><use href="#icon-save" /></svg>保存</button>
+                <button id="btn-history" class="btn btn-ghost" title="查看生成历史"><svg class="icon-sm"><use href="#icon-history" /></svg>历史</button>
+                <button id="btn-prompt-agent" class="btn btn-ghost" type="button" aria-controls="prompt-agent-panel" aria-expanded="false" title="打开提示词 Agent">Agent</button>
+            </div>
+            <div class="toolbar-canvas-only toolbar-action-group toolbar-global-group" role="group" aria-label="工具与设置">
+                <details id="toolbar-workflow-more" class="toolbar-more-shell">
+                    <summary class="btn btn-ghost" aria-label="更多工具">更多 <span aria-hidden="true">▾</span></summary>
+                    <div class="toolbar-more-menu">
+                        <span class="toolbar-menu-heading">画布工具</span>
+                        <button id="btn-auto-arrange" class="btn btn-ghost" type="button" title="自动整理节点">整理节点</button>
+                        <button id="btn-prompt-library" class="btn btn-ghost" type="button" title="打开提示词库"><svg class="icon-sm"><use href="#icon-prompt-library" /></svg>提示词库</button>
+                        <span class="toolbar-menu-heading">资源与记录</span>
+                        <button id="btn-toggle-cache" class="btn btn-ghost" type="button" title="缓存管理">缓存管理</button>
+                        <button id="btn-toggle-statistics" class="btn btn-ghost" type="button" title="今日请求统计"><svg class="icon-sm"><use href="#icon-statistics" /></svg>请求统计</button>
+                        <button id="btn-logs" class="btn btn-ghost" type="button" title="执行日志"><svg class="icon-sm"><use href="#icon-logs" /></svg>执行日志</button>
+                        <span class="toolbar-menu-heading">帮助与维护</span>
+                        <button id="btn-help" class="btn btn-ghost" type="button" title="操作帮助与快捷键"><svg class="icon-sm"><use href="#icon-help" /></svg>帮助与快捷键</button>
+                <button id="btn-hard-reload" class="btn btn-ghost" type="button" title="强制刷新 (Ctrl+F5)" aria-label="强制刷新">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                        <path d="M21 3v6h-6" />
+                    </svg>
+                    强制刷新
+                </button>
+                        <button id="btn-clear" class="btn btn-ghost toolbar-menu-danger" type="button" title="清除画布"><svg class="icon-sm"><use href="#icon-trash" /></svg>清除画布</button>
+                    </div>
+                </details>
+                <button id="btn-settings" class="btn btn-ghost" type="button" title="设置：模型、外观与运行偏好"><svg class="icon-sm"><use href="#icon-settings" /></svg>设置</button>
+            </div>
+            <div class="toolbar-conversation-only conversation-toolbar-actions" role="group" aria-label="对话操作">
+                <span id="conversation-toolbar-title" class="conversation-toolbar-title" aria-live="polite">新对话</span>
+                <button id="conversation-toolbar-new" class="btn btn-primary" type="button" title="新建对话">新对话</button>
+                <button id="conversation-toolbar-list" class="btn btn-ghost" type="button" title="显示或隐藏对话列表">会话</button>
+                <span id="conversation-toolbar-status" class="conversation-toolbar-status" aria-live="polite">就绪</span>
+                <button id="conversation-toolbar-stop" class="btn btn-stop" type="button" title="停止当前对话请求" hidden>停止</button>
+                <span class="toolbar-divider" aria-hidden="true"></span>
+                <button id="conversation-toolbar-return-canvas" class="btn btn-ghost conversation-return-canvas" type="button">返回画布</button>
+            </div>
+            <div class="toolbar-right toolbar-conversation-only conversation-toolbar-global" role="group" aria-label="全局操作">
+                <button id="conversation-toolbar-settings" class="btn btn-ghost" type="button" title="设置">设置</button>
+            </div>
+        </div>
+
+        <main id="main-layout">
+            <aside id="prompt-agent-panel" class="prompt-agent-panel" aria-hidden="true" inert>
+                <div id="prompt-agent-resize" class="prompt-agent-resize" role="separator" aria-label="调整 Agent 面板宽度" aria-orientation="vertical" tabindex="0"></div>
+                <div class="prompt-agent-transcript">
+                <section id="prompt-agent-messages" class="prompt-agent-messages" aria-live="polite">
+                    <p class="prompt-agent-empty">描述你想生成的画面。确认方案后点击生成，自动创建生图节点。</p>
+                </section>
+                <button id="prompt-agent-scroll-bottom" class="prompt-agent-scroll-bottom" type="button" aria-controls="prompt-agent-messages" hidden>↓ 回到底部</button>
+                </div>
+                <div class="prompt-agent-settings">
+                    <label class="prompt-agent-model-label"><span>对话</span>
+                        <select id="prompt-agent-model" aria-label="Prompt Agent 对话模型"></select>
+                    </label>
+
+                    <label class="prompt-agent-model-label"><span>生图</span>
+                        <select id="prompt-agent-image-model" aria-label="Prompt Agent 生图模型"><option value="">请选择生图模型</option></select>
+                    </label>
+                    <button id="btn-close-prompt-agent" class="btn btn-icon" type="button" aria-label="关闭 Prompt Agent">&times;</button>
+                </div>
+                <p id="prompt-agent-image-model-hint" class="prompt-agent-model-hint" aria-live="polite"><span id="prompt-agent-image-model-status">请选择生图模型后再应用或生成。</span><button id="prompt-agent-add-image-model" type="button" hidden>点击添加生图模型</button></p>
+                <p id="prompt-agent-model-hint" class="prompt-agent-model-hint" aria-live="polite" hidden><span id="prompt-agent-model-status">暂无可用模型，</span><button id="prompt-agent-add-model" type="button">点击添加模型</button></p>
+                <form id="prompt-agent-form" class="prompt-agent-composer">
+                    <div id="prompt-agent-node-context" class="prompt-agent-node-context" role="status" hidden>
+                        <span class="prompt-agent-node-context-copy"></span>
+                    </div>
+                    <div id="prompt-agent-image-context" class="prompt-agent-node-context" role="status" hidden>
+                        <span class="prompt-agent-node-context-copy"></span><button id="prompt-agent-insert-image-request" type="button">插入修改请求</button>
+                    </div>
+                    <section id="prompt-agent-search-menu" class="prompt-agent-search-menu">
+                        <label class="prompt-agent-search-toggle"><span>联网搜索</span><span class="toggle-switch prompt-agent-search-switch"><input id="prompt-agent-search-enabled" type="checkbox" role="switch" aria-label="联网搜索"><span class="toggle-slider functional-animation"></span></span></label>
+                    </section>
+                    <p id="prompt-agent-reference-heading" class="prompt-agent-context-heading" hidden>本轮待发送附件</p>
+                    <div id="prompt-agent-references" class="prompt-agent-references" aria-label="待发送参考图" hidden></div>
+                    <p id="prompt-agent-reference-error" class="prompt-agent-reference-error" role="status" hidden></p>
+                    <p id="prompt-agent-command-status" class="prompt-agent-command-status" role="status" aria-live="polite" hidden></p>
+                    <div id="prompt-agent-command-menu" class="prompt-agent-command-menu" role="listbox" aria-label="Agent 命令" hidden></div>
+                    <section id="prompt-agent-reference-picker" class="prompt-agent-reference-picker" aria-label="选择场景参考图" hidden>
+                        <div class="prompt-agent-reference-picker-header">
+                            <span>添加参考图</span>
+                            <button id="prompt-agent-reference-picker-close" class="btn btn-ghost" type="button" aria-label="关闭参考图选择">完成</button>
+                        </div>
+                        <div class="prompt-agent-reference-tools" role="tablist" aria-label="参考图来源">
+                            <button id="prompt-agent-tab-scene" type="button" role="tab" aria-selected="true">场景</button>
+                            <button id="prompt-agent-tab-history" type="button" role="tab" aria-selected="false">历史</button>
+                            <button id="prompt-agent-reference-upload-button" type="button">上传图片</button>
+                            <input id="prompt-agent-reference-upload" type="file" accept="image/*" multiple hidden>
+                        </div>
+                        <div class="prompt-agent-reference-tools">
+                            <input id="prompt-agent-reference-search" type="search" placeholder="搜索名称或历史提示词" aria-label="搜索参考图">
+                            <button id="prompt-agent-reference-refresh" type="button">刷新</button>
+                            <button id="prompt-agent-reference-clear" type="button">清空选择</button>
+                        </div>
+                        <div id="prompt-agent-picker-selected" class="prompt-agent-references" aria-label="已选参考图"></div>
+                        <p id="prompt-agent-reference-picker-status" class="prompt-agent-reference-picker-status" aria-live="polite"></p>
+                        <div id="prompt-agent-reference-picker-list" class="prompt-agent-reference-picker-list" role="group" aria-label="可选参考图"></div>
+                        <button id="prompt-agent-reference-more" type="button" hidden>加载更多</button>
+                    </section>
+                    <div class="prompt-agent-input-row">
+                        <button id="prompt-agent-add-reference" class="btn btn-ghost prompt-agent-add-reference" type="button" aria-label="添加参考图" title="从场景、历史或本地添加参考图" aria-expanded="false" aria-controls="prompt-agent-reference-picker"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+                        <div class="prompt-agent-input-wrap">
+                            <textarea id="prompt-agent-input" rows="2" placeholder="描述画面，输入 / 使用命令" title="Enter 发送，Shift+Enter 换行" aria-label="Prompt Agent 输入，Enter 发送，Shift+Enter 换行" aria-controls="prompt-agent-command-menu" aria-autocomplete="list"></textarea>
+                            <button id="prompt-agent-input-resize" class="prompt-agent-input-resize" type="button" aria-label="调整 Agent 输入框高度" title="向上拖动以增高输入框；方向键也可调整"></button>
+                        </div>
+                        <button id="prompt-agent-send" class="btn btn-primary" type="submit">发送</button>
+                        <button id="prompt-agent-cancel" class="btn btn-secondary" type="button" hidden>停止请求</button>
+                    </div>
+                </form>
+            </aside>
+            <!-- Help Panel (Floating) -->
+            <div id="help-panel" class="help-panel" aria-hidden="true" inert>
+                <div class="help-panel-header">
+                    <h3>操作帮助</h3>
+                    <button id="btn-close-help" class="help-close-btn">&times;</button>
+                </div>
+                <div id="help-panel-content" class="help-panel-body"></div>
+            </div>
+
+            <!-- Prompt Library Modal -->
+            <div id="prompt-library-modal" class="modal-overlay prompt-library-overlay hidden">
+                <section class="prompt-library-panel" role="dialog" aria-modal="true" aria-labelledby="prompt-library-title">
+                    <header class="prompt-library-header">
+                        <div class="prompt-library-title-group">
+                            <svg class="icon-sm">
+                                <use href="#icon-prompt-library" />
+                            </svg>
+                            <h2 id="prompt-library-title">提示词库</h2>
+                            <span id="prompt-library-count" class="prompt-library-count">0</span>
+                        </div>
+                        <div class="prompt-library-actions">
+                            <button id="btn-new-prompt" class="btn btn-primary" type="button">新建</button>
+                            <button id="btn-toggle-prompt-select" class="btn btn-secondary" type="button">多选</button>
+                            <button id="btn-select-all-prompts" class="btn btn-secondary prompt-selection-action hidden" type="button">全选</button>
+                            <button id="btn-delete-selected-prompts" class="btn btn-danger prompt-selection-action hidden" type="button" disabled>删除选中</button>
+                            <button id="btn-cancel-prompt-select" class="btn btn-secondary prompt-selection-action hidden" type="button">取消</button>
+                            <button id="btn-close-prompt-library" class="modal-close-btn" type="button">&times;</button>
+                        </div>
+                    </header>
+                    <div class="prompt-library-body">
+                        <div class="prompt-library-searchbar">
+                            <input id="prompt-library-search" type="search" aria-label="搜索提示词名称或内容" placeholder="搜索提示词名称或内容…" autocomplete="off">
+                            <button id="btn-clear-prompt-search" class="btn btn-ghost" type="button">清空搜索</button>
+                            <span id="prompt-library-search-summary" role="status"></span>
+                        </div>
+                        <section id="prompt-library-grid" class="prompt-library-grid"></section>
+                        <section id="prompt-editor" class="prompt-editor hidden" aria-labelledby="prompt-editor-title">
+                            <div class="prompt-editor-header">
+                                <h3 id="prompt-editor-title">新建提示词</h3>
+                                <button id="btn-cancel-prompt-edit" class="icon-btn" type="button" title="关闭编辑器">
+                                    <svg class="icon-sm">
+                                        <use href="#icon-close" />
+                                    </svg>
+                                </button>
+                            </div>
+                            <label class="prompt-editor-field">
+                                <span>名称</span>
+                                <input id="prompt-name-input" type="text" maxlength="80" autocomplete="off" />
+                            </label>
+                            <label class="prompt-editor-field prompt-editor-field-grow">
+                                <span>内容</span>
+                                <textarea id="prompt-content-input" spellcheck="false"></textarea>
+                            </label>
+                            <div class="prompt-editor-actions">
+                                <button id="btn-save-prompt" class="btn btn-primary" type="button">保存</button>
+                                <button id="btn-cancel-prompt" class="btn btn-secondary" type="button">取消</button>
+                            </div>
+                        </section>
+                    </div>
+                    <div id="prompt-import-dialog" class="prompt-import-dialog hidden" role="dialog" aria-modal="true" aria-labelledby="prompt-import-title">
+                        <section class="prompt-import-panel">
+                            <header class="prompt-import-header">
+                                <div>
+                                    <h3 id="prompt-import-title">导入提示词预设</h3>
+                                    <p id="prompt-import-summary">已选择 0 / 0 条</p>
+                                </div>
+                                <button id="btn-close-prompt-import" class="modal-close-btn" type="button">&times;</button>
+                            </header>
+                            <div id="prompt-import-list" class="prompt-import-list"></div>
+                            <footer class="prompt-import-footer">
+                                <button id="btn-import-select-all" class="btn btn-secondary" type="button">取消全选</button>
+                                <button id="btn-confirm-import-prompts" class="btn btn-primary" type="button">导入选中</button>
+                                <button id="btn-cancel-import-prompts" class="btn btn-secondary" type="button">取消</button>
+                            </footer>
+                        </section>
+                    </div>
+                </section>
+            </div>
+
+
+            <section id="conversation-workspace" class="conversation-workspace" aria-label="对话工作台" hidden inert>
+                <aside id="conversation-list-pane" class="conversation-pane conversation-list-pane" aria-label="对话列表">
+                    <header class="conversation-pane-header">
+                        <strong>对话</strong>
+                        <div class="conversation-pane-actions">
+                            <button id="conversation-list-collapse" class="btn btn-ghost" type="button" aria-label="收起对话列表" aria-expanded="true">‹</button>
+                            <button id="conversation-new" class="btn btn-primary" type="button">新建</button>
+                        </div>
+                    </header>
+                    <label class="conversation-search-field">
+                        <span class="sr-only">搜索对话</span>
+                        <input id="conversation-search" type="search" placeholder="搜索对话">
+                    </label>
+                    <div class="conversation-filter-row"><button id="conversation-archive-entry" class="btn btn-ghost" type="button">归档</button></div>
+                    <div id="conversation-list" class="conversation-list" role="listbox" aria-label="对话"></div>
+                </aside>
+
+                <main id="conversation-main-pane" class="conversation-pane conversation-main-pane" aria-label="消息与输入">
+                    <header class="conversation-main-header">
+                        <div>
+                            <h2 id="conversation-title">新对话</h2>
+                            <span id="conversation-status" class="conversation-status">就绪</span>
+                        </div>
+                        <div class="conversation-main-actions">
+                            <button id="conversation-list-toggle" class="btn btn-ghost" type="button" aria-controls="conversation-list-pane" aria-expanded="true">对话列表</button>
+                            <select id="conversation-model" aria-label="对话模型"><option value="">选择模型</option></select>
+                            <button id="conversation-rename" class="btn btn-ghost" type="button">重命名</button>
+                            <button id="conversation-lifecycle-action" class="btn btn-ghost" type="button">归档</button>
+                            <button id="conversation-trash" class="btn btn-ghost" type="button">移到回收站</button>
+                        </div>
+                    </header>
+                    <div id="conversation-messages" class="conversation-messages" aria-live="polite">
+                        <div class="conversation-empty-state">
+                            <strong>从一个明确的问题开始</strong>
+                            <span>可以附加工作流节点、历史资源或本地媒体。</span>
+                        </div>
+                    </div>
+                    <section class="conversation-composer-shell" aria-label="消息输入">
+                        <section id="conversation-guidance" class="conversation-guidance" aria-live="polite" hidden></section>
+                        <div id="conversation-staged-context" class="conversation-staged-context" aria-label="暂存上下文"></div>
+                        <label for="conversation-composer" class="sr-only">输入消息</label>
+                        <textarea id="conversation-composer" rows="3" placeholder="输入消息，Enter 发送，Shift+Enter 换行"></textarea>
+                        <footer class="conversation-composer-footer">
+                            <span id="conversation-send-summary">仅发送当前对话与附件</span>
+                            <input id="conversation-file-input" type="file" accept="image/*" multiple hidden>
+                            <button id="conversation-attach-file" class="btn btn-ghost" type="button">添加图片</button>
+                            <select id="conversation-history-media" class="conversation-history-media" aria-label="选择共享 Media 图片">
+                                <option value="">选择共享图片</option>
+                            </select>
+                            <button id="conversation-send" class="btn btn-run" type="button">发送</button>
+                        </footer>
+                    </section>
+                </main>
+
+                <button id="conversation-drawer-backdrop" class="conversation-drawer-backdrop" type="button" aria-label="关闭对话侧栏" hidden></button>
+            </section>
+
+            <!-- Canvas Container -->
+            <div id="canvas-container" tabindex="0">
+                <div class="canvas-grid" aria-hidden="true"></div>
+                <div id="floating-notices-container" aria-live="polite"></div>
+                <!-- SVG layer for connections -->
+                <svg id="connections-svg">
+                    <defs>
+                        <linearGradient id="conn-gradient-image" x1="0%" y1="0%" x2="100%" y2="0%">
+                            <stop offset="0%" style="stop-color:#a855f7" />
+                            <stop offset="100%" style="stop-color:#6366f1" />
+                        </linearGradient>
+                        <linearGradient id="conn-gradient-text" x1="0%" y1="0%" x2="100%" y2="0%">
+                            <stop offset="0%" style="stop-color:#22d3ee" />
+                            <stop offset="100%" style="stop-color:#3b82f6" />
+                        </linearGradient>
+                        <filter id="glow">
+                            <feGaussianBlur stdDeviation="3" result="coloredBlur" />
+                            <feMerge>
+                                <feMergeNode in="coloredBlur" />
+                                <feMergeNode in="SourceGraphic" />
+                            </feMerge>
+                        </filter>
+                    </defs>
+                    <g id="origin-axes" pointer-events="none">
+                        <line x1="-1000000" y1="0" x2="1000000" y2="0" class="origin-axis" />
+                        <line x1="0" y1="-1000000" x2="0" y2="1000000" class="origin-axis" />
+                        <circle cx="0" cy="0" r="4" class="origin-dot" />
+                    </g>
+                    <g id="connections-group"></g>
+                    <path id="temp-connection" class="temp-connection" d="" fill="none" />
+                </svg>
+                <!-- Nodes layer -->
+                <div id="nodes-layer"></div>
+                <div id="canvas-navigation" role="group" aria-label="画布导航">
+                    <div class="canvas-node-search"><input type="search" aria-label="搜索当前工作流节点" placeholder="搜索节点名称或类型…"><div class="canvas-node-results"></div></div>
+                    <button type="button" data-nav="search" aria-expanded="false" title="查找当前工作流节点">查找节点</button>
+                    <button type="button" data-nav="minus" aria-label="缩小">−</button>
+                    <details class="canvas-zoom-menu">
+                        <summary title="选择缩放比例"><output id="zoom-level" aria-label="当前缩放比例">100%</output><span aria-hidden="true">▾</span></summary>
+                        <div class="canvas-zoom-options" role="group" aria-label="缩放比例">
+                            <button type="button" data-zoom="0.25">25%</button>
+                            <button type="button" data-zoom="0.5">50%</button>
+                            <button type="button" data-zoom="0.75">75%</button>
+                            <button type="button" data-zoom="1">100% · 原始比例</button>
+                            <button type="button" data-zoom="1.5">150%</button>
+                            <button type="button" data-zoom="2">200%</button>
+                        </div>
+                    </details>
+                    <button type="button" data-nav="plus" aria-label="放大">＋</button>
+                    <button type="button" data-nav="fit" title="显示当前工作流全部节点 (F)">适应画布</button>
+                </div>
+            </div>
+
+            <!-- History Sidebar -->
+            <div id="history-sidebar" class="drawer">
+                <div class="drawer-header">
+                    <div class="header-left">
+                        <svg class="icon-sm">
+                            <use href="#icon-history" />
+                        </svg>
+                        <h3>生成历史</h3>
+                        <span id="history-total-count" class="history-count-badge" title="历史记录图片总数"></span>
+                    </div>
+                    <div class="header-right">
+                        <button id="btn-clear-history" class="icon-btn" title="清空所有记录">
+                            <svg class="icon-sm">
+                                <use href="#icon-trash" />
+                            </svg>
+                        </button>
+                        <button id="btn-history-batch" class="icon-btn" title="批量操作">
+                            <svg class="icon-sm">
+                                <use href="#icon-check-square" />
+                            </svg>
+                        </button>
+                        <button id="btn-close-history" class="icon-btn" title="关闭">
+                            <svg class="icon-sm">
+                                <use href="#icon-close" />
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+                <div id="history-settings-toolbar" class="drawer-subheader">
+                    <div class="grid-col-tool"
+                        style="display:flex; align-items:center; justify-content:flex-end; gap:10px; width:100%;">
+                        <span
+                            style="font-size:11px; color:var(--text-secondary); font-weight:500; white-space:nowrap;">展示列数:</span>
+                        <div
+                            style="display:flex; align-items:center; background:rgba(255,255,255,0.05); border-radius:4px; padding:2px;">
+                            <button id="btn-col-decrease" class="icon-btn"
+                                style="width:24px; height:24px; min-width:24px;" title="减少列数">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <line x1="5" y1="12" x2="19" y2="12"></line>
+                                </svg>
+                            </button>
+                            <span id="history-grid-cols-label"
+                                style="font-size:12px; color:var(--text-primary); width:24px; text-align:center; font-weight:bold;">2</span>
+                            <button id="btn-col-increase" class="icon-btn"
+                                style="width:24px; height:24px; min-width:24px;" title="增加列数">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <line x1="12" y1="5" x2="12" y2="19"></line>
+                                    <line x1="5" y1="12" x2="19" y2="12"></line>
+                                </svg>
+                            </button>
+                        </div>
+                        <button id="btn-expand-history" class="btn btn-xs btn-ghost" type="button">全屏查看</button>
+                    </div>
+                </div>
+                <div id="history-batch-toolbar" class="drawer-subheader hidden">
+                    <span>已选择 <span id="selected-count">0</span> 项</span>
+                    <div class="spacer"></div>
+                    <button id="btn-batch-select-all" class="btn btn-xs btn-ghost"
+                        style="margin-right: 4px;">全选</button>
+                    <button id="btn-batch-download" class="btn btn-xs btn-primary"
+                        style="margin-right: 4px;">下载选中</button>
+                    <button id="btn-batch-delete" class="btn btn-xs btn-danger">删除选中</button>
+                    <div class="spacer" style="width: 8px;"></div>
+                    <button id="btn-batch-cancel" class="btn btn-xs btn-ghost">取消</button>
+                </div>
+                <div id="history-list" class="drawer-content history-grid">
+                    <!-- History items injected here -->
+                </div>
+            </div>
+
+            <div id="history-fullscreen-modal" class="modal-overlay history-fullscreen-overlay hidden">
+                <section class="history-fullscreen-panel" role="dialog" aria-modal="true"
+                    aria-labelledby="history-fullscreen-title">
+                    <header class="history-fullscreen-header">
+                        <div class="history-fullscreen-title-group">
+                            <div class="history-fullscreen-title-row">
+                                <svg class="icon-sm">
+                                    <use href="#icon-history" />
+                                </svg>
+                                <h2 id="history-fullscreen-title">全屏历史</h2>
+                                <span id="history-fullscreen-count" class="history-fullscreen-count">0</span>
+                            </div>
+                            <p id="history-fullscreen-summary" class="history-fullscreen-summary">专为超大量历史记录设计的纵向浏览面板</p>
+                        </div>
+                        <div class="history-fullscreen-actions">
+                            <button id="btn-history-fullscreen-batch" class="btn btn-ghost btn-sm" type="button">批量选择</button>
+                            <button id="btn-history-fullscreen-clear" class="btn btn-danger btn-sm" type="button">清空历史</button>
+                            <button id="btn-close-history-fullscreen" class="modal-close-btn" type="button">&times;</button>
+                        </div>
+                    </header>
+                    <div id="history-fullscreen-batch-toolbar" class="history-fullscreen-batch-toolbar hidden">
+                        <span>已选择 <span id="history-fullscreen-selected-count">0</span> 项</span>
+                        <div class="spacer"></div>
+                        <button id="btn-history-fullscreen-select-all" class="btn btn-xs btn-ghost" type="button">全选</button>
+                        <button id="btn-history-fullscreen-download" class="btn btn-xs btn-primary" type="button">下载选中</button>
+                        <button id="btn-history-fullscreen-delete" class="btn btn-xs btn-danger" type="button">删除选中</button>
+                        <button id="btn-history-fullscreen-cancel" class="btn btn-xs btn-ghost" type="button">取消</button>
+                    </div>
+                    <div class="history-fullscreen-body">
+                        <div id="history-fullscreen-scroll" class="history-fullscreen-scroll">
+                            <div id="history-fullscreen-list" class="history-fullscreen-list"></div>
+                        </div>
+                        <aside class="history-fullscreen-rail">
+                            <div class="history-fullscreen-rail-title">时间定位</div>
+                            <div id="history-fullscreen-timeline" class="history-fullscreen-timeline"></div>
+                            <div id="history-fullscreen-rail-tooltip" class="history-fullscreen-rail-tooltip hidden"></div>
+                        </aside>
+                    </div>
+                </section>
+            </div>
+
+    <!-- Log Drawer -->
+    <div id="log-drawer" class="drawer">
+        <div class="drawer-header">
+            <div class="header-left">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                    <polyline points="14 2 14 8 20 8"></polyline>
+                    <line x1="16" y1="13" x2="8" y2="13"></line>
+                    <line x1="16" y1="17" x2="8" y2="17"></line>
+                    <polyline points="10 9 9 9 8 9"></polyline>
+                </svg>
+                <h3>执行日志</h3>
+            </div>
+            <div class="header-right">
+                <span class="log-retention-control log-retention-control--inline">最多 200 条 / 7 天</span>
+                <button id="btn-clear-logs" class="icon-btn" title="清空日志">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="3 6 5 6 21 6"></polyline>
+                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                        <line x1="10" y1="11" x2="10" y2="17"></line>
+                        <line x1="14" y1="11" x2="14" y2="17"></line>
+                    </svg>
+                </button>
+                <button id="btn-close-logs" class="icon-btn" title="关闭">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+        </div>
+        <div id="log-list" class="log-list">
+            <div class="log-empty">暂无执行记录</div>
+        </div>
+    </div>
+
+    <!-- Statistics Sidebar -->
+    <div id="statistics-sidebar" class="drawer drawer-left">
+        <div class="drawer-header">
+            <div class="header-left">
+                <svg class="icon-sm">
+                    <use href="#icon-statistics" />
+                </svg>
+                <h3 id="statistics-panel-title">今日请求统计</h3>
+            </div>
+            <div class="header-right">
+                <label class="log-retention-control log-retention-control--inline" for="statistics-retention-days">
+                    <span>保留</span>
+                    <select id="statistics-retention-days">
+                        <option value="1">1 天</option>
+                        <option value="3">3 天</option>
+                        <option value="7" selected>7 天</option>
+                        <option value="30">30 天</option>
+                        <option value="90">90 天</option>
+                    </select>
+                </label>
+                <button id="btn-close-statistics" class="icon-btn" title="关闭">
+                    <svg class="icon-sm">
+                        <use href="#icon-close" />
+                    </svg>
+                </button>
+            </div>
+        </div>
+        <div class="drawer-content statistics-drawer-content">
+            <section class="statistics-summary-grid">
+                <div class="statistics-metric">
+                    <span class="statistics-metric-label">请求总数</span>
+                    <strong id="statistics-total-requests" class="statistics-metric-value">0</strong>
+                    <span id="statistics-source-counts" class="statistics-metric-label">画布 0 · Agent 0</span>
+                </div>
+                <div class="statistics-metric">
+                    <span class="statistics-metric-label">成功率</span>
+                    <strong id="statistics-success-rate" class="statistics-metric-value" title="成功 0 次，失败 0 次">0%</strong>
+                </div>
+            </section>
+            <section class="statistics-ranking-section">
+                <div class="statistics-section-header">
+                    <h4>供应商排行榜</h4>
+                    <select id="statistics-ranking-sort" class="statistics-sort-select" title="切换排序依据">
+                        <option value="requestCount">按请求次数</option>
+                        <option value="successRate">按成功率</option>
+                    </select>
+                </div>
+                <div id="statistics-provider-ranking" class="statistics-provider-ranking"></div>
+                <div id="statistics-empty" class="statistics-empty">今天还没有请求记录</div>
+            </section>
+            <div class="statistics-updated-note">更新时间 <span id="statistics-updated-time">--:--:--</span></div>
+            <div class="statistics-day-nav">
+                <button id="statistics-prev-day" class="statistics-day-btn" type="button">上一天</button>
+                <span id="statistics-current-day" class="statistics-current-day">今天</span>
+                <button id="statistics-next-day" class="statistics-day-btn" type="button">下一天</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Workflow Sidebar -->
+    <div id="workflow-sidebar" class="drawer drawer-left">
+        <div class="drawer-header">
+            <div class="header-left">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+                </svg>
+                <h3>工作流管理</h3>
+            </div>
+            <div class="header-right">
+                <button id="btn-new-workflow" class="icon-btn" title="新建工作流">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="12" y1="5" x2="12" y2="19"></line>
+                        <line x1="5" y1="12" x2="19" y2="12"></line>
+                    </svg>
+                </button>
+                <button id="btn-new-workflow-folder" class="icon-btn" title="新建文件夹">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v2"></path>
+                        <path d="M3 11h18l-2 8H5L3 11z"></path>
+                        <line x1="12" y1="13" x2="12" y2="17"></line>
+                        <line x1="10" y1="15" x2="14" y2="15"></line>
+                    </svg>
+                </button>
+                <button id="btn-close-other-workflows" class="icon-btn" title="关闭其他工作流">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="5" width="14" height="14" rx="2"></rect>
+                        <path d="M7 5V3h14v14h-4"></path>
+                        <line x1="13" y1="9" x2="7" y2="15"></line>
+                        <line x1="7" y1="9" x2="13" y2="15"></line>
+                    </svg>
+                </button>
+                <button id="btn-close-workflow" class="icon-btn" title="关闭">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+        </div>
+        <div class="drawer-content workflow-list-container">
+            <div id="workflow-list" class="workflow-list">
+                <!-- Workflow items injected here -->
+            </div>
+        </div>
+        <div class="drawer-footer">
+            <div class="save-workflow-box">
+                <button id="btn-save-workflow" class="btn btn-primary">保存所有</button>
+                <button id="btn-delete-active-workflow" class="btn btn-danger">删除</button>
+            </div>
+        </div>
+        <div id="workflow-sidebar-resize-handle" class="workflow-sidebar-resize-handle" aria-hidden="true"></div>
+    </div>
+
+    <!-- Cache Sidebar -->
+    <div id="cache-sidebar" class="drawer drawer-left">
+        <div class="drawer-header">
+            <div class="header-left">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21 8v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8" />
+                    <path d="M21 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v2" />
+                    <path d="M3 12h18" />
+                </svg>
+                <h3>缓存管理</h3>
+            </div>
+            <div class="header-right">
+                <button id="btn-close-cache" class="icon-btn" title="关闭">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+        </div>
+        <div class="drawer-content cache-drawer-content">
+            <div id="media-integrity-panel" class="media-integrity-panel" aria-live="polite"></div>
+            <div class="cache-info-card">
+                <div class="cache-metric-label">
+                    已登记媒体占用（去重估算）</div>
+                <div id="cache-size-display" class="cache-metric-value">
+                    0.00 MB</div>
+                <div class="cache-metric-hint">总量包含工作流、历史记录和待回收媒体。撤销／重做记录及当前剪贴板会临时保护原图和视频；记录移除、剪贴板替换或退出后释放。其他工作流及 Agent 历史仍使用的媒体保留，清理仅回收无引用文件。</div>
+            </div>
+
+            <div class="cache-breakdown">
+                <div class="cache-item">
+                    <div class="cache-item-label">引用分布（可重叠，不相加）</div>
+                </div>
+                <div class="cache-item">
+                    <div class="cache-item-label">🖼 当前工作流</div>
+                    <div id="usage-workflow-media" class="cache-item-value">0 项 · 0.00 MB</div>
+                </div>
+                <div class="cache-item">
+                    <div class="cache-item-label">图片导入</div>
+                    <div id="usage-import-media" class="cache-item-value">0 项 · 0.00 MB</div>
+                </div>
+                <div class="cache-item">
+                    <div class="cache-item-label">所有工作流（含当前）</div>
+                    <div id="usage-all-workflows" class="cache-item-value">0 项 · 0.00 MB</div>
+                </div>
+                <div class="cache-item" id="usage-undo-row" style="display: none">
+                    <div class="cache-item-label">撤销／重做与剪贴板保护</div>
+                    <div id="usage-undo-media" class="cache-item-value">0 项 · 0.00 MB</div>
+                </div>
+                <div class="cache-item">
+                    <div class="cache-item-label">撤销缓存释放状态</div>
+                    <div id="usage-undo-pending" class="cache-item-value">无待清理</div>
+                </div>
+                <div class="cache-item">
+                    <div class="cache-item-label">🕰 历史记录</div>
+                    <div id="usage-history" class="cache-item-value">0.00 MB
+                    </div>
+                </div>
+                <div class="cache-item">
+                    <div class="cache-item-label">缩略图</div>
+                    <div id="usage-thumbnail-media" class="cache-item-value">0 项 · 0.00 MB
+                    </div>
+                </div>
+                <div class="cache-item">
+                    <div class="cache-item-label">临时写入 / 待恢复</div>
+                    <div id="usage-operation-media" class="cache-item-value">0 项 · 0.00 MB</div>
+                </div>
+                <div class="cache-item">
+                    <div class="cache-item-label">其他登记引用</div>
+                    <div id="usage-other-media" class="cache-item-value">0 项 · 0.00 MB</div>
+                </div>
+                <div class="cache-item">
+                    <div class="cache-item-label">无引用待回收</div>
+                    <div id="usage-unreferenced-media" class="cache-item-value">0 项 · 0.00 MB</div>
+                </div>
+                <div class="cache-item">
+                    <div class="cache-item-label">💾 基础数据 (存档与配置)</div>
+                    <div id="usage-local" class="cache-item-value">0.00 MB
+                    </div>
+                </div>
+            </div>
+
+            <section class="cache-info-card cache-agent-card" aria-label="Agent 缓存">
+                <div class="cache-agent-heading">
+                    <span class="cache-item-label">Agent 缓存</span>
+                    <span class="cache-agent-scope">已打开场景</span>
+                </div>
+                <div id="usage-agent" class="cache-metric-value">0 B</div>
+                <div id="usage-agent-detail" class="cache-metric-hint">0 个场景 · 0 条消息 · 0 张参考图</div>
+                <div class="cache-agent-current">
+                    <span class="cache-item-label">当前场景</span>
+                    <span id="usage-agent-current" class="cache-item-value">0 B</span>
+                </div>
+                <div id="usage-agent-context" class="cache-metric-hint">上下文 0 条 · 归档 0 条 · 摘要 0 份</div>
+                <p class="cache-metric-hint">含聊天、摘要和参考图，按场景数据大小估算，包含未保存修改。保存后属于基础数据，不计入上方媒体占用。</p>
+                <p class="cache-metric-hint">使用 /clear 清空当前场景；/compact 压缩上下文并保留历史记录。</p>
+            </section>
+
+            <div class="cache-section-actions">
+                <button id="btn-clear-temporary-cache" class="btn btn-secondary cache-action-btn">
+                    清理临时缓存与孤儿文件
+                </button>
+                <button id="btn-clear-assets" class="btn btn-secondary cache-action-btn cache-action-btn-warning">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        style="margin-right: 8px;">
+                        <path d="M21 8v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8M21 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v2" />
+                        <path d="M3 12h18" />
+                    </svg>
+                    清理节点资产缓存（当前工作）
+                </button>
+                <button id="btn-clear-cache" class="btn btn-secondary cache-action-btn cache-action-btn-danger">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        style="margin-right: 8px;">
+                        <polyline points="3 6 5 6 21 6" />
+                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                    </svg>
+                    清理历史记录 (清除历史库)
+                </button>
+                <button id="btn-clear-image-import-assets" class="btn btn-secondary cache-action-btn cache-action-btn-danger">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        style="margin-right: 8px;">
+                        <polyline points="3 6 5 6 21 6" />
+                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                    </svg>
+                    清理图片导入遗留缓存
+                </button>
+                <p class="cache-action-note">
+                    当前节点中的源图片和生成结果会保留并计入媒体文件占用；删除对应节点或结果后才能释放这些文件。
+                </p>
+            </div>
+        </div>
+            </div>
+    </main>
+    </div>
+
+    <!-- Modals & Context Menus (Fixed Overlays) -->
+    <div id="connection-create-popup" class="context-menu hidden"></div>
+
+    <div id="context-menu" class="context-menu hidden">
+        <div id="context-menu-node-actions" style="display:none;">
+            <div class="context-menu-header">节点操作</div>
+            <div class="context-menu-item" id="context-menu-copy-nodes">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                </svg>
+                复制节点
+            </div>
+            <div class="context-menu-item" id="context-menu-copy-image">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                </svg>
+                复制图片
+            </div>
+            <div class="context-menu-item" id="context-menu-paste-nodes">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2Z"></path><path d="M14 3v5h5"></path><path d="M8 13h8M8 17h6"></path>
+                </svg>
+                粘贴节点
+            </div>
+            <div class="context-menu-item delete" id="context-menu-delete-nodes">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"></path>
+                </svg>
+                删除节点
+            </div>
+            <div class="context-menu-item" id="context-menu-run-to-here">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                </svg>
+                运行到此节点
+            </div>
+            <div class="context-menu-item" id="context-menu-run-selected">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 7h16"></path>
+                    <path d="M4 12h16"></path>
+                    <path d="M4 17h10"></path>
+                    <polygon points="15 15 21 12 15 9 15 15"></polygon>
+                </svg>
+                只运行选中的节点
+            </div>
+            <div class="context-menu-item" id="context-menu-preview-request-body">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"></path>
+                    <path d="M14 2v6h6"></path>
+                    <path d="M8 13h8"></path>
+                    <path d="M8 17h5"></path>
+                </svg>
+                查看请求体
+            </div>
+            <div class="context-menu-item" id="context-menu-rename-node">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 20h9"></path>
+                    <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
+                </svg>
+                  重命名节点
+              </div>
+            <div class="context-menu-item" id="context-menu-batch-connection-mode">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M6 8h4"></path>
+                    <path d="M14 8h4"></path>
+                    <path d="M6 16h4"></path>
+                    <path d="M14 16h4"></path>
+                    <path d="M10 8c2 0 2 8 4 8"></path>
+                    <path d="M10 16c2 0 2-8 4-8"></path>
+                </svg>
+                批量连线模式
+            </div>
+            <div class="context-menu-item" id="context-menu-disconnect-reference-images">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="5" width="18" height="14" rx="2"></rect>
+                    <circle cx="8.5" cy="10.5" r="1.5"></circle>
+                    <path d="m21 15-5-5L5 21"></path>
+                </svg>
+                断开全部参考图
+            </div>
+            <div class="context-menu-item" id="context-menu-clone-node">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="8" y="8" width="12" height="12" rx="2"></rect>
+                    <path d="M4 16V6a2 2 0 0 1 2-2h10"></path>
+                </svg>
+                克隆节点
+            </div>
+            <div class="context-menu-item" id="context-menu-detach-clone-node">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M18 8a3 3 0 0 0-4.24 0l-1.41 1.41"></path>
+                    <path d="M6 16a3 3 0 0 0 4.24 0l1.41-1.41"></path>
+                    <path d="M8 12h8"></path>
+                </svg>
+                独立化克隆节点
+            </div>
+            <div class="context-menu-divider" id="context-menu-node-divider"></div>
+        </div>
+        <div class="context-menu-header">添加节点</div>
+        <button type="button" class="context-menu-item" id="context-menu-search-nodes">
+            <svg class="icon-sm" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="10.5" cy="10.5" r="6.5"></circle>
+                <path d="m16 16 4.5 4.5"></path>
+            </svg>
+            <span>搜索节点…</span>
+        </button>
+        <div class="context-menu-item context-menu-item-submenu" data-submenu-target="context-menu-image-nodes">
+            <span class="context-menu-item-main">
+                <svg class="icon-sm">
+                    <use href="#icon-history" />
+                </svg>
+                图片节点
+            </span>
+            <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m9 18 6-6-6-6"></path>
+            </svg>
+        </div>
+        <div class="context-menu-item context-menu-item-submenu" data-submenu-target="context-menu-video-nodes">
+            <span class="context-menu-item-main">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polygon points="23 7 16 12 23 17 23 7"></polygon>
+                    <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
+                </svg>
+                视频节点
+            </span>
+            <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m9 18 6-6-6-6"></path>
+            </svg>
+        </div>
+        <div class="context-menu-item context-menu-item-submenu" data-submenu-target="context-menu-color-nodes">
+            <span class="context-menu-item-main">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="9"></circle><path d="M12 3v18"></path><path d="M12 12 19 7"></path><path d="M12 12 5 17"></path>
+                </svg>
+                调色
+            </span>
+            <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m9 18 6-6-6-6"></path>
+            </svg>
+        </div>
+        <div class="context-menu-item context-menu-item-submenu" data-submenu-target="context-menu-text-nodes">
+            <span class="context-menu-item-main">
+                <svg class="icon-sm">
+                    <use href="#icon-logs" />
+                </svg>
+                文本节点
+            </span>
+            <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m9 18 6-6-6-6"></path>
+            </svg>
+        </div>
+        <div class="context-menu-item context-menu-item-submenu" data-submenu-target="context-menu-control-nodes">
+            <span class="context-menu-item-main">
+                <svg class="icon-sm">
+                    <use href="#icon-eye" />
+                </svg>
+                控制节点
+            </span>
+            <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m9 18 6-6-6-6"></path>
+            </svg>
+        </div>
+    </div>
+
+    <div id="context-menu-image-nodes" class="context-menu hidden context-menu-submenu" data-context-submenu>
+        <div class="context-menu-header">图片节点</div>
+        <div class="context-menu-item" data-type="ImageImport">
+            <svg class="icon-sm">
+                <use href="#icon-history" />
+            </svg>
+            图片导入
+        </div>
+        <div class="context-menu-item" data-type="ImageGenerate">
+            <svg class="icon-sm">
+                <use href="#icon-save" />
+            </svg>
+            图片生成
+        </div>
+        <div class="context-menu-item" data-type="ImagePreview">
+            <svg class="icon-sm">
+                <use href="#icon-history" />
+            </svg>
+            图片预览
+        </div>
+        <div class="context-menu-item" data-type="ImageMerge">
+            <svg class="icon-sm">
+                <use href="#icon-history" />
+            </svg>
+            多图合一
+        </div>
+        <div class="context-menu-item" data-type="ImageCompare">
+            <svg class="icon-sm">
+                <use href="#icon-zoom-in" />
+            </svg>
+            图片对比
+        </div>
+        <div class="context-menu-item" data-type="ImageResize">
+            <svg class="icon-sm">
+                <use href="#icon-zoom-in" />
+            </svg>
+            缩放图片
+        </div>
+        <div class="context-menu-item" data-type="ImageSave">
+            <svg class="icon-sm">
+                <use href="#icon-download" />
+            </svg>
+            保存节点
+        </div>
+    </div>
+
+    <div id="context-menu-video-nodes" class="context-menu hidden context-menu-submenu" data-context-submenu>
+        <div class="context-menu-header">视频节点</div>
+        <div class="context-menu-item" data-type="VideoGenerate">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polygon points="23 7 16 12 23 17 23 7"></polygon>
+                <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
+            </svg>
+            视频生成
+        </div>
+    </div>
+
+    <div id="context-menu-color-nodes" class="context-menu hidden context-menu-submenu" data-context-submenu>
+        <div class="context-menu-header">调色</div>
+        <div class="context-menu-item" data-type="ColorReset">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="9"></circle><path d="M12 3v18"></path><path d="M12 12 19 7"></path><path d="M12 12 5 17"></path>
+            </svg>
+            复位颜色
+        </div>
+    </div>
+
+    <div id="context-menu-text-nodes" class="context-menu hidden context-menu-submenu" data-context-submenu>
+        <div class="context-menu-header">文本节点</div>
+        <div class="context-menu-item" data-type="Text">
+            <svg class="icon-sm">
+                <use href="#icon-logs" />
+            </svg>
+            文本
+        </div>
+        <div class="context-menu-item" data-type="TextChat">
+            <svg class="icon-sm">
+                <use href="#icon-logs" />
+            </svg>
+            智能对话
+        </div>
+        <div class="context-menu-item" data-type="TextMerge">
+            <svg class="icon-sm">
+                <use href="#icon-logs" />
+            </svg>
+            多文本合一
+        </div>
+        <div class="context-menu-item" data-type="TextSplit">
+            <svg class="icon-sm">
+                <use href="#icon-logs" />
+            </svg>
+            多行文本分割
+        </div>
+    </div>
+
+    <div id="context-menu-control-nodes" class="context-menu hidden context-menu-submenu" data-context-submenu>
+        <div class="context-menu-header">控制节点</div>
+        <div class="context-menu-item" data-type="CameraControl">
+            <svg class="icon-sm">
+                <use href="#icon-eye" />
+            </svg>
+            视角控制
+        </div>
+        <div class="context-menu-item" data-type="CustomParams">
+            <svg class="icon-sm">
+                <use href="#icon-settings" />
+            </svg>
+            自定义参数
+        </div>
+    </div>
+
+    <!-- History Preview Modal -->
+    <div id="history-preview-modal" class="modal-overlay hidden" style="background: rgba(0,0,0,0.95); z-index: 9600;">
+        <div id="preview-viewport" class="preview-viewport">
+            <img id="history-preview-img" src="" draggable="false" />
+        </div>
+        <div class="preview-controls preview-action-dock">
+            <div class="preview-action-list" role="toolbar" aria-label="预览操作">
+            <button id="btn-delete-preview" class="btn-close-preview" title="从此历史记录中删除 (Delete)" aria-label="删除此历史记录">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="icon-sm">
+                    <polyline points="3 6 5 6 21 6" />
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                </svg>
+            </button>
+            <button id="btn-download-preview" class="btn-close-preview" title="下载此媒体" aria-label="下载此媒体">
+                <svg class="icon-sm">
+                    <use href="#icon-download" />
+                </svg>
+            </button>
+            <button id="btn-close-preview" class="btn-close-preview" title="关闭 (Esc)" aria-label="关闭预览"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+            </div>
+            <button class="preview-action-reveal" type="button" aria-label="展开预览操作" aria-expanded="false" title="预览操作"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></button>
+        </div>
+        <div class="preview-zoom-controls" role="toolbar" aria-label="预览缩放">
+            <button id="btn-preview-zoom-out" type="button" title="缩小" aria-label="缩小"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+            <button id="btn-preview-zoom-in" type="button" title="放大" aria-label="放大"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+            <button id="btn-preview-fit" type="button" title="适应屏幕" aria-label="适应屏幕">适应</button>
+        </div>
+        <!-- Navigation Buttons -->
+        <button id="btn-prev-preview" class="preview-nav-btn prev" title="上一张 (←)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+        </button>
+        <button id="btn-next-preview" class="preview-nav-btn next" title="下一张 (→)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+        </button>
+        <div class="preview-info">
+            <div class="preview-prompt-container">
+                <div id="preview-prompt" class="preview-prompt-text"></div>
+                <button id="btn-copy-prompt" class="copy-btn" title="复制提示词">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                    </svg>
+                </button>
+            </div>
+            <div id="preview-meta" class="preview-meta"></div>
+            <div id="history-image-result-actions"></div>
+        </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="settings-modal" class="modal-overlay hidden">
+        <div class="modal-panel">
+            <div class="modal-header">
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <h2>设置</h2>
+                    <a href="https://github.com/RingoCaviar/CainFlow" target="_blank" class="github-link" title="前往 GitHub 项目主页">
+                        <svg class="icon-sm">
+                            <use href="#icon-github" />
+                        </svg>
+                    </a>
+                </div>
+                <button id="settings-close" class="modal-close-btn">&times;</button>
+            </div>
+            <div class="modal-tabs">
+                <button class="modal-tab-btn active" data-tab="api">API 相关</button>
+                <button class="modal-tab-btn" data-tab="general">常规设置</button>
+                <button class="modal-tab-btn" data-tab="proxy">代理设置</button>
+            </div>
+            <div class="modal-body" id="settings-body">
+                <div id="settings-tab-api" class="settings-tab-pane active">
+                    <div class="settings-section">
+                        <div class="settings-toolbar">
+                            <div class="settings-toolbar-title">
+                                <h3>API 供应商 (Providers)</h3>
+                                <button type="button" id="btn-api-settings-help" class="settings-inline-help" title="查看 API 设置帮助">不知道如何设置点我</button>
+                            </div>
+                            <button id="btn-add-provider" class="btn btn-accent btn-sm">+ 添加供应商</button>
+                        </div>
+                        <div id="providers-list" class="api-configs-list"></div>
+                    </div>
+                    <div class="settings-divider"></div>
+                    <div class="settings-section">
+                        <div class="settings-toolbar">
+                            <h3>模型管理 (Models)</h3>
+                            <button id="btn-add-model" class="btn btn-accent btn-sm">+ 添加模型</button>
+                        </div>
+                        <div id="models-list" class="api-configs-list"></div>
+                    </div>
+                </div>
+                <div id="settings-tab-general" class="settings-tab-pane">
+                    <div class="settings-section settings-appearance">
+                        <div class="settings-toolbar"><h3>外观主题</h3></div>
+                <div class="theme-menu-shell">
+                    <button id="btn-theme-toggle" class="btn btn-ghost" type="button" aria-pressed="false"
+                        aria-haspopup="menu" aria-expanded="false" title="选择主题">
+                        <svg class="icon-sm">
+                            <use href="#icon-theme-toggle" />
+                        </svg>
+                        <span data-role="theme-toggle-label">深色</span>
+                        <svg class="icon-xs theme-menu-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2" aria-hidden="true">
+                            <path d="M6 9l6 6 6-6" />
+                        </svg>
+                    </button>
+                    <div id="theme-menu" class="theme-menu-panel hidden" role="menu" aria-labelledby="btn-theme-toggle"></div>
+                </div>
+                    </div>
+                    <div class="settings-section">
+                        <div id="general-settings" class="api-configs-list">
+                            <!-- Filled by JS -->
+                        </div>
+                    </div>
+                </div>
+                <div id="settings-tab-proxy" class="settings-tab-pane">
+                    <div class="settings-section">
+                        <div class="settings-toolbar">
+                            <h3>全局请求代理 (Proxy)</h3>
+                        </div>
+                        <div class="api-configs-list">
+                            <div class="api-config-card" style="padding-bottom: 12px;">
+                                <div class="card-row" style="align-items: center; justify-content: space-between;">
+                                    <div style="display:flex;align-items:center;gap:12px;">
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" id="proxy-enabled" />
+                                            <span class="toggle-slider"></span>
+                                        </label>
+                                        <span style="font-size:13px;color:var(--text-main);font-weight:500;">启用代理</span>
+                                    </div>
+                                    <div style="font-size:11px;color:var(--text-dim);">通过本地或远程代理服务器发送所有 API 请求</div>
+                                </div>
+                                <div class="card-row" style="margin-top: 12px; opacity: 0.5; transition: opacity 0.2s;"
+                                    id="proxy-settings-fields">
+                                    <div class="card-field" style="flex: 2;">
+                                        <label>代理 IP</label>
+                                        <input type="text" id="proxy-ip" placeholder="例如: 127.0.0.1" disabled />
+                                    </div>
+                                    <div class="card-field" style="flex: 1;">
+                                        <label>代理端口</label>
+                                        <input type="text" id="proxy-port" placeholder="例如: 7890" disabled />
+                                    </div>
+                                </div>
+                                <div class="card-row" style="margin-top:8px; gap:8px;" id="proxy-test-row">
+                                    <button id="btn-detect-proxy" class="btn btn-secondary btn-sm" style="flex: 1;">
+                                        自动检测代理端口</button>
+                                    <button id="btn-test-proxy" class="btn btn-secondary btn-sm" style="flex: 1;"
+                                        disabled>测试代理连通性 (访问 Google)</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer"
+                style="padding: 16px 24px; border-top: 1px solid rgba(255,255,255,0.06); display: flex; align-items: center; justify-content: space-between;">
+                <div class="footer-left">
+                    <span style="font-size: 11px;">⚠
+                        注意：恢复出厂设置将清空所有画布、API配置及历史记录。</span>
+                </div>
+                <div class="footer-right" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <input id="input-config-import" type="file" accept=".zip,.json,application/zip,application/json" style="display:none;" />
+                    <button id="btn-import-config" class="btn btn-secondary btn-sm">导入配置</button>
+                    <button id="btn-export-config" class="btn btn-secondary btn-sm">导出配置</button>
+                    <button id="btn-factory-reset" class="btn btn-danger btn-sm">恢复出厂设置</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="config-modal" class="modal-overlay hidden">
+        <div class="modal-panel config-modal-panel">
+            <div class="modal-header">
+                <h2 id="config-modal-title">导出配置</h2>
+                <button id="btn-close-config-modal" class="modal-close-btn">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="config-modal-intro" id="config-modal-hint">可选择导出全部配置，或只导出供应商 / 模型 / 通用设置中的任意组合。</div>
+                <div class="config-section">
+                    <div class="config-section-title">导出 / 导入范围</div>
+                    <label class="config-check">
+                        <input id="config-export-providers" type="checkbox" checked />
+                        <span>供应商数据</span>
+                    </label>
+                    <label class="config-check">
+                        <input id="config-export-models" type="checkbox" checked />
+                        <span>模型数据</span>
+                    </label>
+                    <label class="config-check">
+                        <input id="config-export-settings" type="checkbox" checked />
+                        <span>通用设置</span>
+                    </label>
+                    <label class="config-check">
+                        <input id="config-export-prompts" type="checkbox" checked />
+                        <span>提示词库</span>
+                    </label>
+                    <label class="config-check">
+                        <input id="config-export-workflows" type="checkbox" checked />
+                        <span>工作流数据</span>
+                    </label>
+                </div>
+                <div id="config-import-mode-group" class="config-section">
+                    <div class="config-section-title">导入模式</div>
+                    <label class="config-radio">
+                        <input id="config-import-mode-replace" type="radio" name="config-import-mode" value="replace" checked />
+                        <span>替换当前数据</span>
+                    </label>
+                    <label class="config-radio">
+                        <input id="config-import-mode-append" type="radio" name="config-import-mode" value="append" />
+                        <span>追加到当前数据</span>
+                    </label>
+                </div>
+                <div class="config-file-hint" id="config-modal-file-hint">导出的 ZIP 会按数据类型分目录保存。</div>
+                <input id="input-config-file" type="file" accept=".zip,.json,application/zip,application/json" style="display:none;" />
+            </div>
+            <div class="modal-footer" style="padding: 16px 24px; display: flex; justify-content: flex-end; gap: 8px;">
+                <button id="config-modal-action" class="btn btn-primary">立即导出</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Notification Toast -->
+    <div id="toast-container"></div>
+
+    <!-- Error Detail Modal -->
+    <div id="modal-error" class="modal">
+        <div class="modal-content modal-error-content">
+            <div class="modal-header">
+                <h3 id="error-modal-title">执行错误</h3>
+                <button class="modal-close" onclick="closeModal('modal-error')">×</button>
+            </div>
+            <div class="modal-body">
+                <div id="error-modal-msg" class="error-msg-box"></div>
+                <div id="error-modal-suggestion-box" class="error-suggestion-box hidden">
+                    <div class="error-suggestion-label">建议操作：</div>
+                    <ul id="error-modal-suggestions" class="error-suggestion-list"></ul>
+                </div>
+                <div id="error-detail-label" class="error-detail-label">技术详情：</div>
+                <pre id="error-modal-detail" class="error-detail-pre"></pre>
+                <div id="error-modal-images" class="error-modal-images"></div>
+            </div>
+            <div class="modal-footer" style="display:flex; gap:10px; justify-content:flex-end; align-items: center;">
+                <button id="btn-show-full-log" class="btn btn-ghost hidden" style="margin-right:auto; color: var(--accent-cyan); border-color: rgba(34, 211, 238, 0.2);">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:4px;">
+                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                        <circle cx="12" cy="12" r="3"></circle>
+                    </svg>
+                    显示完整日志
+                </button>
+                <button id="btn-locate-error-node" class="btn btn-ghost hidden">定位到出错节点</button>
+                <button id="btn-copy-error" class="btn btn-secondary">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        style="margin-right:4px;">
+                        <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+                        <rect x="8" y="2" width="8" height="4" rx="1" ry="1" />
+                    </svg>
+                    复制错误
+                </button>
+                <button class="btn btn-primary" onclick="closeModal('modal-error')">确定</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-node-failures" class="modal">
+        <div class="modal-content modal-error-content">
+            <div class="modal-header">
+                <h3 id="node-failures-title">节点执行失败</h3>
+                <button class="modal-close" onclick="closeModal('modal-node-failures')">×</button>
+            </div>
+            <div class="modal-body">
+                <div id="node-failures-list" class="node-failures-list"></div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-primary" onclick="closeModal('modal-node-failures')">确定</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Update Notification Modal -->
+    <div id="modal-update" class="modal-overlay hidden">
+        <div class="modal-panel update-modal-panel">
+            <div class="modal-header">
+                <h2>🚀 更新通知</h2>
+                <button id="update-modal-close" class="modal-close-btn"
+                    onclick="closeModal('modal-update')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="update-info-header">
+                    <span id="update-tag" class="update-tag-badge" data-app-version-text></span>
+                    <span class="update-date-text">发布日期: <span id="update-date">2026-04-28</span></span>
+                </div>
+                <div class="update-changelog-container">
+                    <div id="update-changelog-content" class="update-changelog-body">
+                        <!-- Changelog Markdown/HTML content here -->
+                    </div>
+                </div>
+                <div class="update-migration-notice">
+                    <div class="notice-icon">⚠️</div>
+                    <div class="notice-text">
+                        <strong>更新前请务必手动备份：</strong> 更新前一定要手动备份项目 <code>workflows</code> 文件夹里的工作流 JSON。下方导出按钮只能辅助备份当前画布，不能替代复制整个 <code>workflows</code> 目录。
+                    </div>
+                </div>
+                <div id="update-download-status" class="update-download-status hidden"></div>
+            </div>
+            <div class="modal-footer" style="padding: 16px 24px; display: flex; gap: 12px; justify-content: flex-end;">
+                <button id="btn-update-backup" class="btn btn-secondary">导出当前工作流备份</button>
+                <button id="btn-update-cancel" class="btn btn-secondary hidden">取消下载</button>
+                <button id="btn-update-download" class="btn btn-primary">前往下载最新版</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Workflow Context Menu -->
+    <div id="workflow-context-menu" class="context-menu hidden">
+        <div class="context-menu-item" id="menu-toggle-workflow-selection">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="4" y="4" width="16" height="16" rx="4" />
+                <path d="M8 12l3 3 5-5" />
+            </svg>
+            <span class="context-menu-label">开启多选模式</span>
+        </div>
+        <div class="context-menu-divider"></div>
+        <div class="context-menu-item" id="menu-save-workflow">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                <polyline points="17 21 17 13 7 13 7 21" />
+                <polyline points="7 3 7 8 15 8" />
+            </svg>
+            保存工作流
+        </div>
+        <div class="context-menu-item" id="menu-save-close-workflow">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                <polyline points="17 21 17 13 7 13 7 21" />
+                <line x1="10" y1="6" x2="14" y2="10" />
+                <line x1="14" y1="6" x2="10" y2="10" />
+            </svg>
+            关闭并保存
+        </div>
+        <div class="context-menu-item" id="menu-close-discard-workflow">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="5" width="18" height="14" rx="2" />
+                <line x1="15" y1="9" x2="9" y2="15" />
+                <line x1="9" y1="9" x2="15" y2="15" />
+            </svg>
+            关闭不保存
+        </div>
+        <div class="context-menu-item" id="menu-reopen-workflow">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="1 4 1 10 7 10" />
+                <path d="M3.5 15a9 9 0 1 0 2.4-9.1L1 10" />
+            </svg>
+            重新打开
+        </div>
+        <div class="context-menu-item" id="menu-save-as-workflow">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            另存为
+        </div>
+        <div class="context-menu-divider"></div>
+        <div class="context-menu-item" id="menu-rename-workflow">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+            </svg>
+            重命名
+        </div>
+        <div class="context-menu-item delete" id="menu-delete-workflow">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+            </svg>
+            删除
+        </div>
+    </div>
+
+    <div id="workflow-folder-context-menu" class="context-menu hidden">
+        <div class="context-menu-item" id="menu-rename-workflow-folder">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+            </svg>
+            重命名
+        </div>
+        <div class="context-menu-item delete" id="menu-delete-workflow-folder">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+            </svg>
+            删除
+        </div>
+    </div>
+
+    <div id="selection-box" class="hidden"></div>
+    <section id="startup-recovery" hidden role="alert" aria-labelledby="startup-recovery-title"
+        style="position:fixed;inset:0;z-index:2147483647;padding:24px;background:var(--bg-canvas,#f6f7fb);color:var(--text-primary,#202434);align-content:center;text-align:center;font:16px/1.6 system-ui,sans-serif">
+        <h1 id="startup-recovery-title">画布暂时未能启动</h1>
+        <p>启动失败，工作流数据未被此恢复功能清除。请重新加载或关闭后重开。</p>
+        <button type="button" onclick="if(confirm('重新加载可能丢失未保存的修改，确定继续吗？')) location.reload()"
+            style="padding:10px 20px;font:inherit;cursor:pointer">重新加载</button>
+    </section>
+    <script type="module" src="index.js" onerror="document.getElementById('startup-recovery').hidden=false"></script>
+</body>
+
+</html>
