@@ -46,6 +46,35 @@ async function clickParameterRun(app, options) {
     await nativeClick(app, '#image-parameter-panel [data-parameter-action=generate]', options);
 }
 
+test('the ordinary parameter popover keeps the adjacent preview input available for reverse wiring', { timeout: 30000 }, async () => {
+    await withAppBrowser({ ...session, canvas: { x: 0, y: 0, zoom: 1 }, nodes: [
+        { ...session.nodes[0], x: 415, y: 190, width: 412 },
+        { id: 'nearby-preview', type: 'ImagePreview', x: 800, y: 450 }
+    ] }, async app => {
+        await app.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 700, deviceScaleFactor: 1, mobile: false });
+        const input = '#nearby-preview .node-port[data-direction=input] .port-dot';
+        const output = '#editor-first .node-port[data-direction=output] .port-dot';
+        const portPoint = (selector, ratio) => app.evaluate(`(() => {
+            const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+            return { x: rect.left + rect.width * ${ratio}, y: rect.top + rect.height / 2 };
+        })()`);
+        const from = await portPoint(input, 0.25);
+        const to = await portPoint(output, 0.75);
+        await nativeClick(app, '#editor-first');
+        await app.waitFor("document.querySelector('#image-parameter-panel[data-node-id=editor-first]')?.checkVisibility()");
+        assert.deepEqual(await portPoint(input, 0.25), from, 'opening the editor does not move the canvas');
+        assert.equal(await app.evaluate(`document.querySelector('${input}').contains(document.elementFromPoint(${from.x}, ${from.y}))`),
+            true, 'the preview input remains the pointer target with the editor open');
+        assert.equal(await app.evaluate("document.querySelector('#image-parameter-panel textarea').value"), 'first local draft');
+
+        await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...from, button: 'left', buttons: 1, clickCount: 1 });
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...to, button: 'left', buttons: 1 });
+        await app.waitFor("document.querySelector('.canvas-connection-hint')?.textContent === '接入图片输入'");
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...to, button: 'left', clickCount: 1 });
+        await app.waitFor("document.querySelector('#connections-svg path[data-conn-id]')");
+    });
+});
+
 const cachedReferenceImages = await Promise.all(['red', 'blue'].map(async color =>
     (await readFile(new URL(`./fixtures/reference-${color}.png`, import.meta.url))).toString('base64')));
 const cachedReferenceConnection = { id: 'cached-reference', from: { nodeId: 'editor-first', port: 'image' }, to: { nodeId: 'editor-second', port: 'referenceImages' }, type: 'image', order: 0 };

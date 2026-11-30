@@ -296,6 +296,7 @@ test('waiting has no fabricated progress and the original reachable two-second c
         assert.equal(await app.evaluate("document.querySelector('[data-parameter-action=generate]').disabled"), true);
         assert.equal(await app.evaluate("(()=>{const controls=[...document.querySelectorAll('.image-reference-overview .image-reference-drag')];return controls.length>0&&controls.every(control=>control.dataset.reorderDisabled==='true')})()"), true);
         assert.equal(await app.evaluate("document.querySelector('#upstream .node-run-cancel-btn').closest('fieldset[disabled]')===null"), true);
+        assert.equal(await app.evaluate("(() => { const button = document.querySelector('#upstream .node-run-cancel-btn'); button.focus(); return document.activeElement === button; })()"), true);
         await press(app, '#upstream .node-run-cancel-btn', 150);
         await delay(350);
         assert.equal(await app.evaluate('feedbackAborted'), false, 'a normal click never cancels the request');

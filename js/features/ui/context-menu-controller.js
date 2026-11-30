@@ -185,8 +185,10 @@ export function createContextMenuControllerApi({
         }
     }
 
-    let ignoreNextContextMenuClick = false;
     let closeSubmenuTimer = null;
+    let switchSubmenuTimer = null;
+    let previousMenuPoint = null;
+    let contextMenuInvoker = null;
 
     function normalizeReferenceImageCount(value, fallback = defaultReferenceImageCount) {
         const parsed = parseInt(value ?? fallback, 10);
@@ -560,9 +562,16 @@ export function createContextMenuControllerApi({
     }
 
     function closeContextMenu() {
+        const focused = documentRef.activeElement;
+        const restoreFocus = contextMenu?.contains(focused) || getContextSubmenus().some((submenu) => submenu.contains(focused));
         surfaces?.forgetPopover('canvas-context');
         contextMenu?.classList.add('hidden');
         closeContextSubmenus();
+        if (restoreFocus) {
+            const invoker = contextMenuInvoker?.isConnected ? contextMenuInvoker : canvasContainer;
+            invoker?.focus({ preventScroll: true });
+        }
+        contextMenuInvoker = null;
     }
 
     function cancelSubmenuClose() {
@@ -571,17 +580,31 @@ export function createContextMenuControllerApi({
         closeSubmenuTimer = null;
     }
 
+    function cancelSubmenuSwitch() {
+        clearTimeout(switchSubmenuTimer);
+        switchSubmenuTimer = null;
+    }
+
     function closeContextSubmenus() {
+        const submenus = getContextSubmenus();
+        const parentTrigger = submenus.some((submenu) => submenu.contains(documentRef.activeElement))
+            ? contextMenu?.querySelector('.is-open[data-submenu-target]') : null;
         surfaces?.forgetPopover('canvas-context-child');
         cancelSubmenuClose();
-        getContextSubmenus().forEach((submenu) => submenu.classList.add('hidden'));
-        contextMenu?.querySelectorAll('[data-submenu-target]').forEach((trigger) => trigger.classList.remove('is-open'));
+        cancelSubmenuSwitch();
+        submenus.forEach((submenu) => submenu.classList.add('hidden'));
+        contextMenu?.querySelectorAll('[data-submenu-target]').forEach((trigger) => {
+            trigger.classList.remove('is-open');
+            trigger.setAttribute('aria-expanded', 'false');
+        });
+        parentTrigger?.focus({ preventScroll: true });
     }
 
     function scheduleSubmenuClose() {
         cancelSubmenuClose();
         closeSubmenuTimer = setTimeout(() => {
-            closeContextSubmenus();
+            closeSubmenuTimer = null;
+            if (!getContextSubmenus().some((submenu) => submenu.contains(documentRef.activeElement))) closeContextSubmenus();
         }, 180);
     }
 
@@ -784,12 +807,87 @@ export function createContextMenuControllerApi({
         if (!trigger || !submenu || contextMenu?.classList.contains('hidden')) return;
 
         cancelSubmenuClose();
+        cancelSubmenuSwitch();
         // Unregister the previous submenu before hiding it so the coordinator
         // does not run its close callback after the next submenu is visible.
         if (!trigger.classList.contains('is-open')) closeContextSubmenus();
         trigger.classList.add('is-open');
+        trigger.setAttribute('aria-expanded', 'true');
         positionSubmenu(submenu, trigger);
         surfaces?.openPopover('canvas-context-child', { element: submenu, trigger, parent: 'canvas-context', close: closeContextSubmenus });
+        return submenu;
+    }
+
+    function isPointerHeadedToSubmenu(event, openTrigger) {
+        if (!previousMenuPoint || !openTrigger) return false;
+        const submenu = documentRef.getElementById(openTrigger.dataset.submenuTarget);
+        if (!submenu || submenu.classList.contains('hidden')) return false;
+        const { clientX: x, clientY: y } = event;
+        const { x: previousX, y: previousY } = previousMenuPoint;
+        const rect = submenu.getBoundingClientRect();
+        const nearEdge = rect.left > previousX ? rect.left : rect.right;
+        const dx = x - previousX;
+        if (Math.abs(dx) < 1 || dx * (nearEdge - x) <= 0) return false;
+
+        // Project the latest movement onto the edge facing the parent menu.
+        const entryY = y + (y - previousY) * (nearEdge - x) / dx;
+        return entryY >= rect.top && entryY <= rect.bottom;
+    }
+
+    function getVisibleContextItems(menu) {
+        return Array.from(menu.querySelectorAll('.context-menu-item')).filter((item) => item.getClientRects().length > 0);
+    }
+
+    function focusContextItem(item) {
+        item?.focus({ preventScroll: true });
+        item?.scrollIntoView({ block: 'nearest' });
+    }
+
+    function handleContextMenuKey(e, menu) {
+        if (e.isComposing) return;
+        const item = e.target.closest('.context-menu-item');
+        const parentTrigger = menu === contextMenu ? null : contextMenu.querySelector('.is-open[data-submenu-target]');
+        if (e.key === 'Tab') {
+            closeContextMenu();
+            return;
+        }
+        switch (e.key) {
+            case 'ArrowDown':
+            case 'ArrowUp':
+            case 'Home':
+            case 'End': {
+                const items = getVisibleContextItems(menu);
+                const index = items.indexOf(item);
+                const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1
+                    : e.key === 'ArrowUp' ? (index <= 0 ? items.length - 1 : index - 1)
+                    : (index + 1) % items.length;
+                focusContextItem(items[next]);
+                break;
+            }
+            case 'ArrowRight':
+            case 'Enter':
+            case ' ':
+                if (item?.dataset.submenuTarget) {
+                    const submenu = openContextSubmenu(item);
+                    if (submenu) focusContextItem(getVisibleContextItems(submenu)[0]);
+                } else if (e.key !== 'ArrowRight') {
+                    item?.click();
+                }
+                break;
+            case 'ArrowLeft':
+            case 'Escape':
+                if (parentTrigger) {
+                    closeContextSubmenus();
+                    focusContextItem(parentTrigger);
+                } else if (e.key === 'Escape') {
+                    closeContextMenu();
+                }
+                break;
+            default:
+                return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
     }
 
     function openConnectionCreatePopup(popupState) {
@@ -826,19 +924,19 @@ export function createContextMenuControllerApi({
         return chromeTarget;
     }
 
-    function openCanvasContextMenu(event, target = event.target) {
+    function openCanvasContextMenu(event, target = event.target, { clientX, clientY } = event) {
         event.preventDefault();
         if (state.isCutting || state.justCut) return;
 
-        ignoreNextContextMenuClick = false;
         closeConnectionCreatePopup();
-        state.contextMenu = { x: event.clientX, y: event.clientY };
+        state.contextMenu = { x: clientX, y: clientY };
 
         const nodeEl = target?.closest?.('.node');
+        contextMenuInvoker = target?.closest?.('button, [tabindex]') || canvasContainer;
 
         if (nodeEl) {
             state.contextMenuNodeId = nodeEl.id;
-            state.contextMenuHasImageTarget = isImageContextTarget(target, event);
+            state.contextMenuHasImageTarget = isImageContextTarget(target, { clientX, clientY });
             const image = target?.matches?.('img') ? target : target?.closest?.(IMAGE_CONTEXT_TARGET_SELECTOR)?.querySelector?.('img');
             state.contextMenuImageSource = state.contextMenuHasImageTarget
                 ? (image?.dataset?.originalSrc || image?.currentSrc || image?.src || '')
@@ -856,8 +954,9 @@ export function createContextMenuControllerApi({
         });
         closeContextSubmenus();
 
-        positionFloatingMenu(contextMenu, event.clientX, event.clientY);
-        surfaces?.openPopover('canvas-context', { element: contextMenu, trigger: target, close: closeContextMenu });
+        positionFloatingMenu(contextMenu, clientX, clientY);
+        surfaces?.openPopover('canvas-context', { element: contextMenu, trigger: contextMenuInvoker, close: closeContextMenu });
+        if (!contextMenu.classList.contains('hidden')) focusContextItem(getVisibleContextItems(contextMenu)[0]);
     }
 
     function initContextMenu() {
@@ -912,6 +1011,17 @@ export function createContextMenuControllerApi({
         });
 
         documentRef.addEventListener('keydown', (e) => {
+            if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))
+                && !e.repeat && canvasIsReady() && canUseCanvasShortcuts({ event: e, state, canvasContainer, documentRef,
+                    windowRef: documentRef.defaultView, requireCanvasFocus: true })) {
+                const node = e.target.closest('.node');
+                const rect = (node || canvasContainer).getBoundingClientRect();
+                openCanvasContextMenu(e, e.target, {
+                    clientX: node ? rect.left + 16 : rect.left + rect.width / 2,
+                    clientY: node ? rect.top + 16 : rect.top + rect.height / 2
+                });
+                return;
+            }
             if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.repeat && e.key.toLowerCase() === 'n'
                 && canvasIsReady() && canUseCanvasShortcuts({ event: e, state, canvasContainer, documentRef,
                     windowRef: documentRef.defaultView, requireCanvasFocus: true })) {
@@ -934,63 +1044,52 @@ export function createContextMenuControllerApi({
         });
 
         contextMenu.addEventListener('pointerover', (e) => {
-            const submenuTrigger = e.target.closest('[data-submenu-target]');
-            if (submenuTrigger) {
-                openContextSubmenu(submenuTrigger);
-            } else if (e.target.closest('.context-menu-item')) {
-                closeContextSubmenus();
-            }
+            const item = e.target.closest('.context-menu-item');
+            if (!item || e.relatedTarget?.closest?.('.context-menu-item') === item) return;
+            const openTrigger = contextMenu.querySelector('.is-open[data-submenu-target]');
+            const update = () => item.dataset.submenuTarget ? openContextSubmenu(item) : closeContextSubmenus();
+            cancelSubmenuSwitch();
+            if (item !== openTrigger && isPointerHeadedToSubmenu(e, openTrigger)) {
+                switchSubmenuTimer = setTimeout(update, 300);
+            } else update();
+        });
+        contextMenu.addEventListener('pointermove', (e) => {
+            previousMenuPoint = { x: e.clientX, y: e.clientY };
         });
 
-        contextMenu.addEventListener('pointerleave', scheduleSubmenuClose);
+        contextMenu.addEventListener('pointerleave', () => {
+            previousMenuPoint = null;
+            cancelSubmenuSwitch();
+            scheduleSubmenuClose();
+        });
         getContextSubmenus().forEach((submenu) => {
             submenu.addEventListener('pointerenter', cancelSubmenuClose);
             submenu.addEventListener('pointerleave', scheduleSubmenuClose);
         });
 
-        contextMenu.addEventListener('pointerdown', (e) => {
-            const item = e.target.closest('.context-menu-item');
-            if (!item || !contextMenu.contains(item)) return;
-            e.preventDefault();
-            e.stopPropagation();
-            ignoreNextContextMenuClick = true;
-            handleContextMenuItemSelection(item);
-        });
-
-        contextMenu.addEventListener('click', (e) => {
-            const item = e.target.closest('.context-menu-item');
-            if (!item || !contextMenu.contains(item)) return;
-            e.preventDefault();
-            e.stopPropagation();
-            if (ignoreNextContextMenuClick) {
-                ignoreNextContextMenuClick = false;
-                return;
-            }
-            handleContextMenuItemSelection(item);
-        });
-
-        getContextSubmenus().forEach((submenu) => {
-            submenu.addEventListener('pointerdown', (e) => {
+        contextMenu.setAttribute('aria-label', '画布右键菜单');
+        for (const menu of [contextMenu, ...getContextSubmenus()]) {
+            menu.setAttribute('role', 'menu');
+            menu.querySelectorAll('.context-menu-item').forEach((item) => {
+                item.setAttribute('role', 'menuitem');
+                item.tabIndex = -1;
+                if (!item.dataset.submenuTarget) return;
+                item.id ||= `${item.dataset.submenuTarget}-trigger`;
+                item.setAttribute('aria-controls', item.dataset.submenuTarget);
+                item.setAttribute('aria-haspopup', 'menu');
+                item.setAttribute('aria-expanded', 'false');
+                documentRef.getElementById(item.dataset.submenuTarget)?.setAttribute('aria-labelledby', item.id);
+            });
+            menu.addEventListener('keydown', (e) => handleContextMenuKey(e, menu));
+            menu.addEventListener('contextmenu', (e) => e.preventDefault());
+            menu.addEventListener('click', (e) => {
                 const item = e.target.closest('.context-menu-item');
-                if (!item) return;
+                if (e.button !== 0 || !item || !menu.contains(item)) return;
                 e.preventDefault();
                 e.stopPropagation();
-                ignoreNextContextMenuClick = true;
                 handleContextMenuItemSelection(item);
             });
-
-            submenu.addEventListener('click', (e) => {
-                const item = e.target.closest('.context-menu-item');
-                if (!item) return;
-                e.preventDefault();
-                e.stopPropagation();
-                if (ignoreNextContextMenuClick) {
-                    ignoreNextContextMenuClick = false;
-                    return;
-                }
-                handleContextMenuItemSelection(item);
-            });
-        });
+        }
     }
 
     return {

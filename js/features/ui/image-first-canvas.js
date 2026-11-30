@@ -317,9 +317,43 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
     function ordinaryPanelLeft(rect, bounds, width) {
         return clamp(rect.left + rect.width / 2 - width / 2, bounds.left, Math.max(bounds.left, bounds.right - width));
     }
-    function placeOrdinaryPanel(left, preferredTop, bounds, height, geometry, hasCancel) {
+    function readNeighborPortRects() {
+        const rectangles = [];
+        for (const dot of canvasContainer.querySelectorAll('.node-port .port-dot')) {
+            if (current.el.contains(dot)) continue;
+            const rect = dot.getBoundingClientRect();
+            if (rect.width && rect.height) rectangles.push(rect);
+        }
+        return rectangles;
+    }
+    function avoidNeighborPorts(left, top, width, height, bounds, ports, offsetX, offsetY) {
+        const gap = 4;
+        const blocked = [];
+        for (const rect of ports) {
+            if (rect.bottom + offsetY + gap <= top || rect.top + offsetY - gap >= top + height) continue;
+            // The panel's left edge cannot start in this range without covering the port.
+            blocked.push([rect.left + offsetX - width - gap, rect.right + offsetX + gap]);
+        }
+        if (!blocked.some(([start, end]) => left > start && left < end)) return left;
+
+        blocked.sort(([a], [b]) => a - b);
+        let rightward = left;
+        for (const [start, end] of blocked) {
+            if (rightward > start && rightward < end) rightward = end;
+        }
+        let leftward = left;
+        for (const [start, end] of blocked.reverse()) {
+            if (leftward > start && leftward < end) leftward = start;
+        }
+        const canMoveLeft = leftward >= bounds.left;
+        const canMoveRight = rightward <= bounds.right - width;
+        if (canMoveLeft && (!canMoveRight || left - leftward <= rightward - left)) return leftward;
+        return canMoveRight ? rightward : left;
+    }
+    function placeOrdinaryPanel({ left, preferredTop, bounds, width, height, geometry, hasCancel, ports, offsetX = 0, offsetY = 0 }) {
         // Follow below the card and stay at the bottom boundary instead of flipping above it.
         const top = clamp(preferredTop, bounds.top, Math.max(bounds.top, bounds.bottom - height));
+        left = avoidNeighborPorts(left, top, width, height, bounds, ports, offsetX, offsetY);
         if (panel.style.left !== `${left}px`) panel.style.left = `${left}px`;
         if (panel.style.top !== `${top}px`) panel.style.top = `${top}px`;
         ordinaryAnchor = { node: current, geometry, hasCancel, left, top, maxHeight: bounds.height };
@@ -400,12 +434,13 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         widthHandle.setAttribute('aria-valuenow', String(Math.round(width)));
         sizePrompt();
         const height = panel.getBoundingClientRect().height;
-        placeOrdinaryPanel(left, preferredTop, bounds, height, geometry, hasCancel);
+        const ports = readNeighborPortRects();
+        placeOrdinaryPanel({ left, preferredTop, bounds, width, height, geometry, hasCancel, ports });
         // Some locate actions scroll the viewport natively. That offset can also
         // clamp as the transform changes, so keep measuring while it is nonzero.
         if (rememberPanLayout && state.canvas && !canvasContainer?.scrollLeft && !canvasContainer?.scrollTop) {
             const { x, y, zoom } = state.canvas;
-            panLayout = { node: current, rect, bounds, preferredTop, hasCancel, width, height, x, y, zoom };
+            panLayout = { node: current, rect, bounds, preferredTop, hasCancel, width, height, ports, x, y, zoom };
         }
         // Measuring at the viewport limit can temporarily remove overflow and
         // clamp the browser's scroll offset. Restore it after final layout.
@@ -429,13 +464,13 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             position({ rememberPanLayout: canReuseLayout });
             return;
         }
-        const { rect, bounds, width, height, hasCancel } = panLayout;
+        const { rect, bounds, width, height, hasCancel, ports } = panLayout;
         const offsetX = x - panLayout.x, offsetY = y - panLayout.y;
         const translated = { left: rect.left + offsetX, top: rect.top + offsetY, width: rect.width, height: rect.height };
         const preferredTop = panLayout.preferredTop + offsetY;
         if (x !== panLayout.x || y !== panLayout.y) preserveOrdinaryAnchor = false;
-        placeOrdinaryPanel(ordinaryPanelLeft(translated, bounds, width), preferredTop, bounds, height,
-            anchorGeometry(translated, bounds, preferredTop), hasCancel);
+        placeOrdinaryPanel({ left: ordinaryPanelLeft(translated, bounds, width), preferredTop, bounds, width, height,
+            geometry: anchorGeometry(translated, bounds, preferredTop), hasCancel, ports, offsetX, offsetY });
     }
     function park() {
         ordinaryAnchor = null;

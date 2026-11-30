@@ -64,7 +64,8 @@ test('node image context menu shows and copies the original image from the point
         getAttribute: () => null
     };
     const contextMenu = {
-        classList, style: {}, contains: () => true, querySelectorAll: () => [],
+        classList, style: {}, contains: (element) => element === menuItem, querySelectorAll: () => [],
+        setAttribute() {},
         getBoundingClientRect: () => ({ width: 200, height: 200 }),
         addEventListener: (type, handler) => listeners.set(`menu:${type}`, handler)
     };
@@ -86,8 +87,8 @@ test('node image context menu shows and copies the original image from the point
 
     listeners.get('canvas:contextmenu')({ target, clientX: 50, clientY: 50, preventDefault() {} });
     assert.equal(menuItem.style.display, 'flex');
-    listeners.get('menu:pointerdown')({
-        target: menuItem, preventDefault() {}, stopPropagation() {}
+    listeners.get('menu:click')({
+        target: menuItem, button: 0, preventDefault() {}, stopPropagation() {}
     });
     assert.deepEqual(copyCalls, [['image-1', image.dataset.originalSrc]]);
 });

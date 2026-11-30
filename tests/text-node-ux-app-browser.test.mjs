@@ -77,6 +77,17 @@ test('open readers follow Text execution results without disturbing unchanged re
     });
 });
 
+test('Tab skips the unavailable cancel control on an idle text node', { timeout: 30000 }, async () => {
+    await withAppBrowser(session, async app => {
+        await app.evaluate("document.getElementById('batch-text').focus()");
+        await key(app, 'Enter');
+        assert.equal(await app.evaluate('document.activeElement.id'), 'batch-text-text');
+        await key(app, 'Tab');
+        assert.equal(await app.evaluate("document.activeElement.matches('.node-run-cancel-btn')"), false);
+        assert.equal(await app.evaluate("(() => { const button = document.querySelector('#batch-text .node-run-cancel-btn'); button.focus(); return document.activeElement === button; })()"), false);
+    });
+});
+
 test('clone text cards explain why editing is unavailable', { timeout: 30000 }, async () => {
     await withAppBrowser({ ...session, nodes: [...session.nodes, { id: 'clone-text', type: 'Text', x: 80, y: 400, width: 260, height: 190, isClone: true, cloneSourceId: 'batch-text' }] }, async app => {
         const mode = await app.evaluate("document.querySelector('#clone-text .text-node-mode').textContent");

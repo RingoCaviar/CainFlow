@@ -210,7 +210,7 @@ test('fullscreen preview and node context menu expose image copy actions', async
     assert.match(media, /copyImageToClipboard\(getCurrentFullscreenImage\(images, currentIndex, src\)\)/);
     assert.match(contextMenu, /copyNodeImageToClipboard/);
     assert.match(contextMenu, /state\.contextMenuHasImageTarget === true/);
-    assert.match(contextMenu, /state\.contextMenuHasImageTarget = isImageContextTarget\(target, event\)/);
+    assert.match(contextMenu, /state\.contextMenuHasImageTarget = isImageContextTarget\(target, \{ clientX, clientY \}\)/);
     assert.match(bootstrap, /copyNodeImageToClipboard:\s*\(nodeId, source\)\s*=>\s*mediaControllerApi\.copyNodeImageToClipboard\(nodeId, source\)/);
 });
 

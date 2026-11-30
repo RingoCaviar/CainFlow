@@ -390,7 +390,8 @@ test('disconnect-all reports removed topology without requesting a full connecti
     const contextMenu = {
         addEventListener: (type, handler) => { menuHandlers[type] = handler; },
         classList: { add: () => {} },
-        contains: () => true,
+        contains: (element) => Boolean(element),
+        setAttribute() {},
         querySelectorAll: () => []
     };
     const state = {
@@ -439,6 +440,7 @@ test('disconnect-all reports removed topology without requesting a full connecti
 
     menuHandlers.click({
         target: { closest: () => item },
+        button: 0,
         preventDefault: () => {},
         stopPropagation: () => {}
     });

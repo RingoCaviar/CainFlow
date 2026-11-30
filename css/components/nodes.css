@@ -134,6 +134,7 @@
     text-align: center;
     cursor: pointer;
     opacity: 0;
+    visibility: hidden;
     pointer-events: none;
     user-select: none;
     -webkit-user-select: none;
@@ -146,6 +147,7 @@
 
 .node.running .node-run-cancel-btn {
     opacity: 1;
+    visibility: visible;
     pointer-events: auto;
     transform: translateX(-50%) translateY(0) scale(1);
 }
