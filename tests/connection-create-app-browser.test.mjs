@@ -269,7 +269,7 @@ const inputCandidates = {
 const outputCandidates = {
     image: ['ImageImport', 'ImageCompare', 'ImageMerge', 'ImageResize', 'ColorReset', 'ImageGenerate', 'ECommerceImageSet', 'ProductRetouch', 'ImagePreview'],
     text: ['CameraControl', 'TextChat', 'Text', 'TextMerge', 'TextSplit'],
-    params: ['CustomParams'], video: ['VideoGenerate'], style: ['VisualStyle'], any: allTypes
+    params: ['CustomParams'], video: ['VideoGenerate'], style: ['VisualStyle'], file: [], any: allTypes
 };
 const retained = [
     { id: 'retained-b', from: { nodeId: 'old-b', port: 'image' }, to: { nodeId: 'old-target', port: 'referenceImages' }, type: 'image', order: 0 },
@@ -310,8 +310,10 @@ for (const type of allTypes) for (const direction of ['input', 'output']) {
                     : (direction === 'output' ? inputCandidates : outputCandidates)[port.type];
                 assert.ok(Array.isArray(expected), `known compatibility contract for ${type}.${port.name}`);
                 if (!expected.length) {
-                    await dragFromPort(app, selector, { x: 620, y: 240 }, false);
-                    assert.equal(await app.evaluate("document.querySelectorAll('#connection-create-popup [data-popup-node-type]').length"), 0, 'retired Save nodes are not offered for video outputs');
+                    await dragFromPort(app, selector, { x: direction === 'output' ? 620 : 200, y: 240 }, false);
+                    assert.equal(await app.evaluate("document.getElementById('connection-create-popup').classList.contains('hidden')"), true,
+                        `${type}.${port.name} has no compatible node to create from an empty canvas drop`);
+                    assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer > .node').length"), 4);
                     continue;
                 }
                 for (const [index, candidate] of expected.entries()) {
