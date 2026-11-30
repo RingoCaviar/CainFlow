@@ -784,12 +784,9 @@ export function createContextMenuControllerApi({
         if (!trigger || !submenu || contextMenu?.classList.contains('hidden')) return;
 
         cancelSubmenuClose();
-        getContextSubmenus().forEach((entry) => {
-            if (entry !== submenu) entry.classList.add('hidden');
-        });
-        contextMenu?.querySelectorAll('[data-submenu-target]').forEach((entry) => {
-            if (entry !== trigger) entry.classList.remove('is-open');
-        });
+        // Unregister the previous submenu before hiding it so the coordinator
+        // does not run its close callback after the next submenu is visible.
+        if (!trigger.classList.contains('is-open')) closeContextSubmenus();
         trigger.classList.add('is-open');
         positionSubmenu(submenu, trigger);
         surfaces?.openPopover('canvas-context-child', { element: submenu, trigger, parent: 'canvas-context', close: closeContextSubmenus });

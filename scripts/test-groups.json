@@ -346,6 +346,7 @@
     "tests/connection-projection.test.mjs": {"tier": "fast", "groups": ["canvas"]},
     "tests/connection-target-snap.test.mjs": {"tier": "fast", "groups": ["canvas"]},
     "tests/connections-restore.test.mjs": {"tier": "fast", "groups": ["canvas"]},
+    "tests/canvas-context-submenu-app-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "ui"], "sources": ["index.html", "css/modules/08-context-menu.css", "js/features/ui/context-menu-controller.js", "js/features/ui/surface-coordinator.js"]},
     "tests/context-menu-contract.test.mjs": {"tier": "fast", "groups": ["ui"]},
     "tests/text-context-menu-browser.test.mjs": {"tier": "browser", "groups": ["ui"], "sources": ["css/modules/08-context-menu.css", "js/features/ui/text-context-menu.js"]},
     "tests/commerce-candidate-comparison-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "ui", "theme"], "sources": ["js/features/ecommerce-image-set/commerce-shot-candidates-dialog.js", "css/features/image-first-canvas.css", "css/components/form-controls.css"]},
