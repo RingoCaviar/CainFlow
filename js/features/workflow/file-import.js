@@ -192,16 +192,19 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
     const preview = node.el.querySelector('[data-file-import-preview]');
     const image = node.el.querySelector('[data-file-import-image]');
     const video = node.el.querySelector('[data-file-import-video]');
-    const details = node.el.querySelector('[data-file-import-details]');
+    const name = node.el.querySelector('[data-file-import-name]');
+    const actions = node.parameterRoot?.querySelector('.original-file-actions') || node.el.querySelector('.original-file-actions');
+    const details = actions.querySelector('[data-file-import-details]');
     const status = node.el.querySelector('[data-file-import-status]');
-    const open = node.el.querySelector('[data-file-import-open]');
-    const replace = node.el.querySelector('[data-file-import-replace]');
+    const open = actions.querySelector('[data-file-import-open]');
+    const replace = actions.querySelector('[data-file-import-replace]');
     const report = (state, message) => {
         if (!isCurrent() || !isOriginalFileImport(node)) return;
         node.fileImportStatus = state;
         const text = [message, onStatus?.(state)].filter(Boolean).join(' ');
         if (status.textContent !== text) status.textContent = text;
         status.hidden = !text;
+        name.hidden = fileImportOutput(node.fileImport).name !== 'file' && (state === 'ready' || !node.fileImport?.name);
         const label = state === 'ready' ? '更换文件' : '重新定位';
         if (replace.textContent !== label) replace.textContent = label;
     };
@@ -224,9 +227,14 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
         mediaError = '';
         failed = undefined;
         openError = '';
-        open.textContent = fileImport?.name || '原文件';
+        const filename = fileImport?.name || '原文件';
+        name.textContent = filename;
+        name.title = filename;
+        open.textContent = filename;
+        open.title = fileImport?.name ? `打开原文件：${filename}` : '打开原文件';
         open.disabled = !fileImport?.id;
         details.textContent = '';
+        details.hidden = true;
         preview.hidden = fileImportOutput(fileImport).name !== 'text';
         preview.value = '';
         for (const media of [image, video]) {
@@ -279,7 +287,8 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
                 const url = fileImportUrl('content', workflowId, node.id, fileImport, info.version);
                 if (image && info.kind === 'image') { image.src = url; image.hidden = false; }
                 if (video && info.kind === 'video') { video.src = url; video.hidden = false; }
-                if (details) details.textContent = [info.mime, Number.isSafeInteger(info.size) ? `${new Intl.NumberFormat().format(info.size)} B` : ''].filter(Boolean).join(' · ');
+                details.textContent = [info.mime, Number.isSafeInteger(info.size) ? `${new Intl.NumberFormat().format(info.size)} B` : ''].filter(Boolean).join(' · ');
+                details.hidden = !details.textContent;
                 version = info.version;
             }
             failed = false;

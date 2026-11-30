@@ -413,9 +413,10 @@ function renderImageImportBody(id, restoreData) {
                     <textarea class="text-node-editor" data-file-import-preview aria-label="原文件内容" readonly hidden></textarea>
                     <img data-file-import-image alt="原图预览" draggable="false" hidden>
                     <video data-file-import-video controls preload="metadata" hidden></video>
-                    <small data-file-import-details></small>
+                    <span data-file-import-name hidden></span>
                 </div>
                 <div class="original-file-actions">
+                    <small data-file-import-details></small>
                     <button type="button" class="select-file-btn" data-file-import-open title="打开原文件" disabled></button>
                     <button type="button" class="select-file-btn" data-file-import-replace>选择原文件</button>
                 </div>

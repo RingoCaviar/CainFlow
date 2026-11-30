@@ -4,24 +4,38 @@
 .node-file-import .image-import-upload-section > .select-file-btn,
 .node.image-first-card .original-file-preview > [hidden],
 .select-file-btn[data-image-import-copy][hidden],
-.image-parameter-panel[data-import-mode="original"] .select-file-btn:not([data-image-import-copy]) {
+.original-file-actions[hidden],
+.image-parameter-panel[data-import-mode="original"] .image-import-source-settings > .select-file-btn:not([data-image-import-copy]) {
     display: none;
 }
 
-.node-import .original-file-preview {
+.original-file-import,
+.original-file-actions:not([hidden]) {
     display: flex;
     flex-direction: column;
-    justify-content: center;
-    gap: 4px;
+    min-width: 0;
+    gap: 5px;
 }
 
-.original-file-preview {
+.original-file-import {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.node-import .original-file-preview {
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
     cursor: default;
 }
 
-.original-file-preview :is(img, video, textarea) {
+.original-file-preview :is(video, textarea) {
+    box-sizing: border-box;
     width: 100%;
-    max-height: 260px;
+    max-height: 100%;
+}
+
+.original-file-preview video {
     object-fit: contain;
 }
 
@@ -29,22 +43,32 @@
     min-height: 100px;
 }
 
-.original-file-actions {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-}
-
-.original-file-actions button:first-child {
-    min-width: 0;
+.original-file-preview [data-file-import-name],
+.original-file-actions [data-file-import-open] {
+    display: block;
+    max-width: 100%;
+    box-sizing: border-box;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.original-file-preview [data-file-import-name] {
+    padding-inline: 12px;
+}
+
+.original-file-actions [data-file-import-open] {
     text-align: left;
 }
 
-.original-file-actions button:last-child {
-    flex-shrink: 0;
+.original-file-actions [data-file-import-details],
+.original-file-import [data-file-import-status] {
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+}
+
+.original-file-import [data-file-import-status] {
+    margin: 0 10px 8px;
 }
 
 .node-import .node-header-color {

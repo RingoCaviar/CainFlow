@@ -30,7 +30,7 @@ test('one Import card switches between file drops, URL and managed images', { ti
                 dataTransfer: transfer, bubbles: true, cancelable: true
             }));
         })()`);
-        await app.waitFor("document.querySelector('.node-import [data-file-import-open]').textContent === 'brief.pdf'");
+        await app.waitFor("document.querySelector('.node-import [data-file-import-name]')?.textContent === 'brief.pdf'");
         assert.equal(await app.evaluate("document.querySelectorAll('.node-import').length"), 1);
         assert.equal(await app.evaluate("document.querySelector('.node-import [data-direction=output]').dataset.port"), 'file');
         await app.evaluate(`document.getElementById('${nodeId}').click();
@@ -48,7 +48,7 @@ test('one Import card switches between file drops, URL and managed images', { ti
                 dataTransfer: transfer, bubbles: true, cancelable: true
             }));
         })()`);
-        await app.waitFor("document.querySelector('.node-import [data-file-import-open]').textContent === 'from-url.pdf'");
+        await app.waitFor("document.querySelector('.node-import [data-file-import-name]')?.textContent === 'from-url.pdf'");
         assert.equal(await app.evaluate("document.querySelector('.node-import .image-import-url-section').classList.contains('hidden')"), true);
         await app.evaluate(`(async () => {
             document.getElementById('${nodeId}').click();
@@ -126,7 +126,9 @@ test('a desktop Markdown drop creates a read-only source and saves only its refe
         const drop = await app.evaluate('window.fileDrop');
         assert.ok(drop.workflowId);
         assert.equal(await app.evaluate('document.querySelector("[data-file-import-preview]").readOnly'), true);
-        assert.equal(await app.evaluate('document.querySelector("[data-file-import-open]").textContent'), '需求.md');
+        await app.evaluate("document.querySelector('[data-file-import-preview]').click()");
+        await app.waitFor("document.querySelector('#image-parameter-panel [data-file-import-open]')?.checkVisibility()");
+        assert.equal(await app.evaluate("document.querySelector('#image-parameter-panel [data-file-import-open]').textContent"), '需求.md');
         assert.equal(await app.evaluate(`document.querySelector('#${drop.nodeId} [data-port=text]')?.dataset.direction`), 'output');
         await app.waitFor(`fetch('/api/storage/documents/session').then(response => response.json())
             .then(document => document.value?.nodes.some(node => node.type === 'ImageImport' && node.fileImport?.id === '${'a'.repeat(32)}'))`);
@@ -234,7 +236,7 @@ test('mixed desktop drops keep successful originals in order and undo them toget
         })()`);
         await app.waitFor("document.querySelectorAll('.node-file-import').length === 4");
         await app.waitFor("document.querySelector('.toast-message')?.textContent.includes('broken：无法读取文件')");
-        assert.deepEqual(await app.evaluate("[...document.querySelectorAll('.node-file-import [data-file-import-open]')].map(node => node.textContent)"),
+        assert.deepEqual(await app.evaluate("[...document.querySelectorAll('.node-file-import [data-file-import-name]')].map(node => node.textContent)"),
             ['notes.txt', 'cover.png', 'clip.mp4', 'brief.pdf']);
         assert.deepEqual(await app.evaluate("[...document.querySelectorAll('.node-file-import [data-direction=output]')].map(node => node.dataset.port)"),
             ['text', 'image', 'video', 'file']);
@@ -288,7 +290,9 @@ test('a replacement warns before cutting incompatible connections and shares onl
         { id: 'params', type: 'CustomParams', x: 450, y: 400, params: [{ key: 'value', value: '' }] }
     ], connections: [connection, genericLink] }, async app => {
         await app.waitFor("document.querySelector('[data-file-import-preview]')?.value === 'source content'");
-        await app.evaluate("document.querySelector('[data-file-import-open]').click()");
+        await app.evaluate("document.getElementById('file').click()");
+        await app.waitFor("document.querySelector('#image-parameter-panel [data-file-import-open]')?.checkVisibility()");
+        await app.evaluate("document.querySelector('#image-parameter-panel [data-file-import-open]').click()");
         assert.deepEqual((await app.evaluate('window.openedOriginal')).slice(1), ['file', firstId]);
         await app.evaluate("document.querySelector('[data-file-import-replace]').click()");
         await app.waitFor("document.querySelector('#app-action-dialog')?.textContent.includes('类型冲突')");
@@ -296,7 +300,8 @@ test('a replacement warns before cutting incompatible connections and shares onl
         await app.evaluate("document.querySelector('#app-action-dialog button[data-dialog-style-1-action=cancel]').click()");
         await app.waitFor("document.querySelector('#app-action-dialog').classList.contains('hidden')");
         assert.equal(await app.evaluate("document.querySelector('#file [data-direction=output]').dataset.port"), 'text');
-        await app.evaluate("document.querySelector('[data-file-import-replace]').click()");
+        await app.evaluate("document.getElementById('file').click()");
+        await app.evaluate("document.querySelector('#image-parameter-panel [data-file-import-replace]').click()");
         await app.waitFor("document.querySelector('#app-action-dialog button[data-dialog-style-1-action=confirm]')");
         await app.evaluate("document.querySelector('#app-action-dialog button[data-dialog-style-1-action=confirm]').click()");
         await app.waitFor(`(${sessionQuery}).then(doc => doc?.connections.length === 1 && doc.connections[0].id === 'generic'
@@ -394,8 +399,10 @@ test('a shared file hint can bind to a local replacement and retain its compatib
         { id: 'target', type: 'Text', x: 450, y: 100 }
     ], connections: [{ id: 'wire', from: { nodeId: 'file', port: 'text' }, to: { nodeId: 'target', port: 'text' }, type: 'text' }] }, async app => {
         await app.waitFor("document.querySelector('[data-file-import-status]')?.textContent.includes('重新定位')");
-        assert.ok(await app.evaluate("document.querySelector('[data-file-import-open]').disabled"));
-        await app.evaluate("document.querySelector('[data-file-import-replace]').click()");
+        await app.evaluate("document.getElementById('file').click()");
+        await app.waitFor("document.querySelector('#image-parameter-panel [data-file-import-replace]')?.checkVisibility()");
+        assert.ok(await app.evaluate("document.querySelector('#image-parameter-panel [data-file-import-open]').disabled"));
+        await app.evaluate("document.querySelector('#image-parameter-panel [data-file-import-replace]').click()");
         await app.waitFor("document.querySelector('[data-file-import-preview]')?.value === '# local file'");
         assert.ok(await app.evaluate("document.querySelector('[data-conn-id=wire]')"));
         assert.equal(await app.evaluate("window.selectedNodeId"), 'file');
@@ -411,6 +418,69 @@ test('a shared file hint can bind to a local replacement and retain its compatib
             if (String(url).startsWith('/api/storage/file-imports/text?')) return Promise.resolve(Response.json({ text: '# local file' }));
             return nativeFetch(url, ...options);
         };
+    })()` });
+});
+
+test('a portrait original keeps its preview inside the Import card and opens file actions in the parameters', { timeout: 45000 }, async () => {
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes: [
+        { id: 'portrait', type: 'ImageImport', importMode: 'original', x: 120, y: 100, width: 264,
+            fileImport: { id: 'a'.repeat(32), name: '很长的本地原件名称用于确认文件操作布局.png', kind: 'image' } }
+    ], connections: [] }, async app => {
+        const png = await app.evaluate(`(() => {
+            const image = document.createElement('canvas');
+            image.width = 120;
+            image.height = 480;
+            const paint = image.getContext('2d');
+            paint.fillStyle = '#eee';
+            paint.fillRect(0, 0, 120, 480);
+            paint.fillStyle = '#e1688f';
+            paint.fillRect(52, 16, 16, 448);
+            return image.toDataURL().split(',')[1];
+        })()`);
+        const unregister = app.onProtocolEvent(message => {
+            if (message.method !== 'Fetch.requestPaused') return;
+            void app.send('Fetch.fulfillRequest', { requestId: message.params.requestId, responseCode: 200,
+                responseHeaders: [{ name: 'Content-Type', value: 'image/png' }], body: png });
+        });
+        await app.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/storage/file-imports/content?*' }] });
+        await app.evaluate('window.portraitReady = true');
+        await app.waitFor("document.querySelector('#portrait [data-file-import-image]').naturalHeight === 480");
+        await app.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+        const bounds = await app.evaluate(`(() => {
+            const card = document.getElementById('portrait');
+            const box = card.getBoundingClientRect();
+            return [...card.querySelectorAll('[data-file-import-image], [data-file-import-details], [data-file-import-name], [data-file-import-status], .original-file-actions button')]
+                .filter(element => element.checkVisibility()).map(element => {
+                    const rect = element.getBoundingClientRect();
+                    return { control: element.tagName, rightOverflow: Math.round(rect.right - box.right),
+                        bottomOverflow: Math.round(rect.bottom - box.bottom) };
+                });
+        })()`);
+        assert.ok(bounds.every(row => row.rightOverflow <= 1 && row.bottomOverflow <= 1), JSON.stringify(bounds));
+        assert.deepEqual(bounds.map(row => row.control), ['IMG']);
+        await app.evaluate("document.querySelector('#portrait [data-file-import-image]').click()");
+        const panel = '#image-parameter-panel';
+        await app.waitFor(`document.querySelector('${panel}[data-node-id=portrait] [data-file-import-replace]')?.checkVisibility()`);
+        assert.equal(await app.evaluate(`document.querySelector('${panel} [data-file-import-open]').textContent`),
+            '很长的本地原件名称用于确认文件操作布局.png');
+        const info = await app.evaluate("document.querySelector('#image-parameter-panel [data-file-import-details]').innerText");
+        assert.match(info, /^image\/png · .+ B$/);
+        assert.ok(await app.evaluate(`(() => {
+            const panel = document.querySelector('#image-parameter-panel').getBoundingClientRect();
+            return [...document.querySelectorAll('#image-parameter-panel .original-file-actions button')].every(button => {
+                const box = button.getBoundingClientRect();
+                return button.checkVisibility() && box.left >= panel.left && box.right <= panel.right;
+            });
+        })()`));
+        await app.send('Fetch.disable', {});
+        unregister();
+    }, { initScript: `(() => {
+        const nativeFetch = window.fetch.bind(window);
+        window.fetch = (url, ...options) => String(url).startsWith('/api/storage/file-imports/info?')
+            ? Promise.resolve(window.portraitReady
+                ? Response.json({ kind: 'image', mime: 'image/png', size: 3200, version: 'v1' })
+                : Response.json({ error: 'pending', code: 'missing' }, { status: 404 }))
+            : nativeFetch(url, ...options);
     })()` });
 });
 

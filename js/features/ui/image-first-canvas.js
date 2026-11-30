@@ -761,6 +761,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             const mode = documentRef.getElementById(`${node.id}-import-mode`)?.value || node.importMode || 'upload';
             if (view.urlFields.hidden !== (mode !== 'url')) view.urlFields.hidden = mode !== 'url';
             view.urlFields.classList.toggle('hidden', mode !== 'url');
+            if (view.originalFileActions) view.originalFileActions.hidden = node.importMode !== 'original';
             if (view.uploadCopy) view.uploadCopy.hidden = mode === 'url' || !(node.importMode === 'original' || documentRef.defaultView?.__cainflowDesktop?.chooseFileImport);
             setText(view.model, mode === 'url' ? 'URL 来源' : '本地素材');
         } else if (node.type === 'ImagePreview') {
@@ -1163,7 +1164,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const form = documentRef.createElement('div');
         form.className = 'node-body image-first-parameter-content'; form.dataset.nodeId = node.id;
         const sections = [], observed = [];
-        let summary = null, model = null, inputs = null, references = null, urlFields = null, cameraOpen = null, cameraPrompt = null, selectFile = null, uploadCopy = null;
+        let summary = null, model = null, inputs = null, references = null, urlFields = null, cameraOpen = null, cameraPrompt = null, selectFile = null, uploadCopy = null, originalFileActions = null;
         let promptDisclosure = null;
         if (node.type !== 'ImageMerge') {
             summary = documentRef.createElement('div'); summary.className = 'image-first-summary';
@@ -1180,6 +1181,9 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             const source = documentRef.createElement('div');
             source.className = 'image-import-source-settings';
             if (selectFile) source.append(selectFile);
+            originalFileActions = body.querySelector('.original-file-actions');
+            if (originalFileActions) source.append(originalFileActions);
+            body.querySelector('[data-file-import-preview]')?.addEventListener('click', () => select(node));
             uploadCopy = body.querySelector('[data-image-import-copy]');
             if (uploadCopy) source.append(uploadCopy);
             const urlSection = body.querySelector(`[id="${node.id}-url-section"]`);
@@ -1235,7 +1239,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             const actions = body.querySelector('.save-btn-group');
             if (actions) form.append(actions);
         }
-        registerView(node, { form, fragment: documentRef.createDocumentFragment(), sections, model, references, inputs, urlFields, cameraOpen, cameraPrompt, selectFile, uploadCopy,
+        registerView(node, { form, fragment: documentRef.createDocumentFragment(), sections, model, references, inputs, urlFields, cameraOpen, cameraPrompt, selectFile, uploadCopy, originalFileActions,
             group: node.type !== 'ImageImport' ? 'input' : null }, observed);
     }
     function installProcessing(node) {
