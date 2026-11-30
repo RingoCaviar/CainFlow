@@ -33,6 +33,8 @@ import { captureNodePersistenceExtensions } from './node-persistence-extensions.
 import { readGenerationRevision } from './image-generation-revision.js';
 import { isPendingImagePreview, syncNodeMediaAspect } from './node-media-aspect.js';
 
+const ORIGINAL_FILE_PREVIEW_HEIGHTS = { summary: 112, text: 184 };
+
 export function createNodeLifecycleApi({
     state,
     selectionApi = createSelectionApi({ state }),
@@ -991,7 +993,8 @@ export function createNodeLifecycleApi({
                 }
             } finally { node.el.style.width = originalWidth; }
             const manuallySized = options.manualResize === true || node.userResized === true;
-            const placeholderHeight = manuallySized ? (generation ? 248 : 200) : (generation ? 348 : 300);
+            const placeholderHeight = ORIGINAL_FILE_PREVIEW_HEIGHTS[node.el.dataset.originalFilePreview]
+                ?? (manuallySized ? (generation ? 248 : 200) : (generation ? 348 : 300));
             return { minWidth: Math.min(Number(config?.minWidth) || getDefaultNodeWidth(config), restored?.width || Infinity),
                 minHeight: mediaHeight || Math.min(placeholderHeight, restored?.height || Infinity) };
         }
@@ -1291,8 +1294,9 @@ export function createNodeLifecycleApi({
         const canChange = workflowId => isCurrent() && getActiveWorkflowId() === workflowId
             && !state.runningNodeIds?.has(id) && nodeData.enabled !== false && !nodeData.isClone;
         let changing = false;
-        async function changeSource(candidate, mode, workflowId = getActiveWorkflowId()) {
-            if (!canChange(workflowId) || changing) return false;
+        async function changeSource(candidate, mode, workflowId = getActiveWorkflowId(), { imageUrl, isCurrentDraft } = {}) {
+            const canApply = () => canChange(workflowId) && (!isCurrentDraft || isCurrentDraft());
+            if (!canApply() || changing) return false;
             changing = true;
             try {
                 const nextPort = candidate ? fileImportOutput(candidate) : nodeConfigs[IMPORT_NODE_TYPE].outputs[0];
@@ -1331,7 +1335,7 @@ export function createNodeLifecycleApi({
                         pendingConflictIds.clear();
                         paths.forEach(path => path.classList.remove('file-import-connection-warning'));
                     }
-                    if (!confirmed || !canChange(workflowId)) return false;
+                    if (!confirmed || !canApply()) return false;
                     const currentConflicts = findConflicts();
                     if (currentConflicts.some(edge => !conflicts.includes(edge))) return false;
                     conflicts = currentConflicts;
@@ -1340,6 +1344,7 @@ export function createNodeLifecycleApi({
                 if (candidate) nodeData.prepareOriginalFileImport?.();
                 nodeData.fileImport = candidate;
                 nodeData.importMode = mode;
+                if (mode === 'url' && imageUrl) nodeData.imageUrl = imageUrl;
                 nodeData.syncImportMode?.();
                 el.classList.toggle('node-file-import', mode === 'original');
                 const port = el.querySelector('.node-port.output');
@@ -1366,8 +1371,14 @@ export function createNodeLifecycleApi({
             }
         }
         nodeData.replaceOriginalFile = (candidate, workflowId) => changeSource(candidate, 'original', workflowId);
-        nodeData.changeFromOriginalFile = mode => changeSource(null, mode);
+        nodeData.changeFromOriginalFile = (mode, options) => changeSource(null, mode, undefined, options);
         bindFileImportNode({ node: nodeData, getWorkflowId: getActiveWorkflowId, windowRef, isCurrent,
+            onPreviewChanged() {
+                windowRef.requestAnimationFrame(() => {
+                    if (!isCurrent()) return;
+                    fitNodeToContent(id, { allowShrink: true, preserveCurrentWidth: true, reason: 'element-resize', save: false });
+                });
+            },
             onStatus(status) {
                 const edges = state.connections.filter(edge => edge.from.nodeId === id);
                 const warnings = [];

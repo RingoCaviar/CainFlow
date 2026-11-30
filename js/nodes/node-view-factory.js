@@ -383,12 +383,13 @@ function renderImageImportBody(id, restoreData) {
     const imageUrl = rd.imageUrl || '';
     const hasLocalImage = !!rd.imageData;
     const hasUrlImage = importMode === 'url' && !!imageUrl;
+    const originalFileHint = '随本地原件更新';
 
     return `
         <div class="image-resize-mode-shell image-import-mode-shell">
-            <div class="image-resize-mode-group image-import-mode-group">
-                <button type="button" class="image-resize-mode-btn image-import-mode-btn ${importMode === 'upload' ? 'active' : ''}" data-target="${id}" data-mode="upload">本地</button>
-                <button type="button" class="image-resize-mode-btn image-import-mode-btn ${importMode === 'url' ? 'active' : ''}" data-target="${id}" data-mode="url">URL</button>
+            <div class="image-resize-mode-group image-import-mode-group" role="group" aria-label="导入来源">
+                <button type="button" class="image-resize-mode-btn image-import-mode-btn ${importMode === 'upload' ? 'active' : ''}" data-target="${id}" data-mode="upload" aria-pressed="${importMode === 'upload'}">本地</button>
+                <button type="button" class="image-resize-mode-btn image-import-mode-btn ${importMode === 'url' ? 'active' : ''}" data-target="${id}" data-mode="url" aria-pressed="${importMode === 'url'}">URL</button>
             </div>
         </div>
         <input type="hidden" id="${id}-import-mode" value="${importMode}" />
@@ -402,39 +403,59 @@ function renderImageImportBody(id, restoreData) {
                         拖拽图片到此处
                     </div>`}
             </div>
-            <button class="select-file-btn" id="${id}-select-btn">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-                选择文件
+            <button type="button" class="select-file-btn" id="${id}-select-btn" aria-labelledby="${id}-select-label">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                <span class="image-import-action-label" id="${id}-select-label">选择图片</span>
+                <span class="image-import-action-hint" id="${id}-select-hint" hidden>${originalFileHint}</span>
             </button>
-            <button type="button" class="select-file-btn" data-image-import-copy hidden>上传图片副本</button>
+            <button type="button" class="select-file-btn image-import-action" data-image-import-copy hidden
+                    aria-labelledby="${id}-copy-label" aria-describedby="${id}-copy-hint">
+                <span class="image-import-action-label" id="${id}-copy-label">导入图片副本</span>
+                <span class="image-import-action-hint" id="${id}-copy-hint">原件移走后仍可用</span>
+            </button>
             <input type="file" accept="image/*" id="${id}-file" style="display:none" />
             <div class="original-file-import">
-                <div class="file-drop-zone original-file-preview">
-                    <textarea class="text-node-editor" data-file-import-preview aria-label="原文件内容" readonly hidden></textarea>
+                <div class="file-drop-zone original-file-preview" hidden>
+                    <textarea class="text-node-editor" data-file-import-preview aria-label="原文件内容" placeholder="原文件为空" readonly hidden></textarea>
                     <img data-file-import-image alt="原图预览" draggable="false" hidden>
                     <video data-file-import-video controls preload="metadata" hidden></video>
+                </div>
+                <div class="original-file-summary" hidden>
                     <span data-file-import-name hidden></span>
+                    <small data-file-import-status role="status" hidden></small>
+                    <button type="button" data-file-import-recover hidden>重新定位原件</button>
                 </div>
                 <div class="original-file-actions">
-                    <small data-file-import-details></small>
-                    <button type="button" class="select-file-btn" data-file-import-open title="打开原文件" disabled></button>
-                    <button type="button" class="select-file-btn" data-file-import-replace>选择原文件</button>
+                    <div class="original-file-identity">
+                        <button type="button" class="select-file-btn hidden" data-file-import-open title="打开原文件" disabled></button>
+                        <small data-file-import-details hidden></small>
+                    </div>
+                    <button type="button" class="select-file-btn image-import-action" data-file-import-replace
+                            aria-labelledby="${id}-replace-label" aria-describedby="${id}-replace-hint">
+                        <span class="image-import-action-label" id="${id}-replace-label">选择本地原件</span>
+                        <span class="image-import-action-hint" id="${id}-replace-hint">${originalFileHint}</span>
+                    </button>
                 </div>
-                <small data-file-import-status role="status" hidden></small>
             </div>
         </div>
 
         <div class="image-import-url-section ${importMode === 'url' ? '' : 'hidden'}" id="${id}-url-section">
             <div class="node-field">
-                <label>图片链接</label>
-                <input type="url" id="${id}-url-input" value="${escapeHtml(imageUrl)}" placeholder="https://example.com/image.png" />
+                <label for="${id}-url-input">图片链接</label>
+                <input type="url" id="${id}-url-input" value="${escapeHtml(imageUrl)}" placeholder="https://example.com/image.png"
+                    aria-describedby="${id}-url-feedback" aria-invalid="false" />
+                <div id="${id}-url-feedback" class="image-import-url-feedback" aria-live="polite"></div>
             </div>
             <div class="file-drop-zone image-import-url-preview${hasUrlImage ? ' has-image' : ''}" id="${id}-url-preview">
                 ${hasUrlImage ? renderImageImportUrlPreviewContent(imageUrl) : renderImageImportUrlPreviewContent('')}
             </div>
+            <div id="${id}-url-draft" hidden>
+                <button type="button" class="select-file-btn" id="${id}-url-apply">用链接替换原件</button>
+            </div>
             <div class="image-import-url-note">URL 模式仅支持 OpenAI 兼容参考图，不支持缩放和保存节点。</div>
         </div>
 
+        <button type="button" class="image-import-view-full" data-node-read-action>查看全图</button>
         <div class="image-resolution-badge" id="${id}-res" style="display:none"></div>
     `;
 }

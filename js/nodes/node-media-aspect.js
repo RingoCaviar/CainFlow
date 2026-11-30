@@ -26,7 +26,11 @@ export function syncNodeMediaAspect(node) {
         const width = media.videoWidth || media.naturalWidth;
         const height = media.videoHeight || media.naturalHeight;
         if (!(width > 0 && height > 0)) continue;
-        selected = { surface: media.closest(surfaces) || media, ratio: `${width} / ${height}` };
+        selected = {
+            surface: media.closest(surfaces) || media,
+            ratio: `${width} / ${height}`,
+            tallImportImage: node.type === 'ImageImport' && media.tagName === 'IMG' && width * 2 <= height
+        };
         break;
     }
     const previous = activeSurfaces.get(node);
@@ -37,7 +41,7 @@ export function syncNodeMediaAspect(node) {
         if (surface && ratio) selected = { surface, ratio };
     }
     if (previous && previous !== selected?.surface) {
-        previous.classList.remove('node-media-aspect-surface');
+        previous.classList.remove('node-media-aspect-surface', 'is-tall-import-preview');
         previous.style.removeProperty('--node-media-aspect');
     }
     if (!selected) {
@@ -47,6 +51,9 @@ export function syncNodeMediaAspect(node) {
     }
     if (!node.el.classList.contains('node-media-aspect')) node.el.classList.add('node-media-aspect');
     if (!selected.surface.classList.contains('node-media-aspect-surface')) selected.surface.classList.add('node-media-aspect-surface');
+    if (selected.surface.classList.contains('is-tall-import-preview') !== Boolean(selected.tallImportImage)) {
+        selected.surface.classList.toggle('is-tall-import-preview', Boolean(selected.tallImportImage));
+    }
     if (selected.surface.style.getPropertyValue('--node-media-aspect') !== selected.ratio) selected.surface.style.setProperty('--node-media-aspect', selected.ratio);
     activeSurfaces.set(node, selected.surface);
     return selected.surface;

@@ -1634,9 +1634,15 @@ html:root #canvas-container .node.image-first-media > .node-body {
 .image-parameter-panel .image-import-mode-group { display: flex; gap: 5px; }
 .image-parameter-panel .image-import-mode-btn { flex: 1; min-height: 30px; padding: 4px 8px; border: 1px solid var(--node-control-border); border-radius: 6px; background: var(--node-control-surface); color: var(--text-secondary); font: inherit; cursor: pointer; }
 .image-parameter-panel .image-import-mode-btn.active { border-color: var(--accent-primary); color: var(--text-primary); }
+.image-parameter-panel .image-import-mode-btn:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
 .image-parameter-panel .image-import-url-fields { display: flex; flex-direction: column; gap: 8px; }
 .image-parameter-panel .image-import-url-fields[hidden] { display: none; }
 .image-parameter-panel .image-import-url-fields input { width: 100%; }
+.image-parameter-panel .image-import-url-fields button[aria-disabled="true"] { opacity: 0.65; cursor: wait; }
+.image-parameter-panel .image-import-url-feedback { color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+.image-parameter-panel .image-import-url-feedback:empty { margin-block-start: -4px; }
+.image-parameter-panel .image-import-url-fields input[aria-invalid="true"] { border-color: var(--text-danger); }
+.image-parameter-panel .image-import-url-fields input[aria-invalid="true"] + .image-import-url-feedback { color: var(--text-danger); }
 .image-parameter-panel .image-import-url-note { color: var(--text-secondary); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .image-parameter-footer [data-parameter-action][hidden] { display: none; }
 
@@ -1776,7 +1782,18 @@ html:root #canvas-container .node.node-generate.image-first-card > .node-body { 
 .image-parameter-panel .image-camera-prompt-details > summary { min-height: 28px; color: var(--text-secondary); cursor: pointer; }
 .image-parameter-panel .image-camera-prompt-details .image-camera-prompt-summary { margin-top: 4px; }
 .image-parameter-panel[data-node-type="ImageSave"] .node-field:has(input[id$="-filename"]) { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 7px; }
-.image-parameter-panel .image-import-source-settings { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.image-parameter-panel .image-import-source-settings {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px 6px;
+    min-width: 0;
+}
+.image-import-source-settings > :is(.select-file-btn:not(.image-import-action), .image-import-url-fields, .image-resolution-badge),
+.image-import-source-settings .original-file-identity { grid-column: 1 / -1; }
+.image-parameter-panel .image-import-source-settings > .original-file-actions:not([hidden]) { display: contents; }
+@container (max-width: 228px) {
+    .image-parameter-panel .image-import-source-settings { grid-template-columns: minmax(0, 1fr); }
+}
 .image-parameter-panel .image-import-url-fields { gap: 5px; }
 .image-parameter-panel[data-node-type="ImageImport"] .image-import-mode-shell { width: max-content; margin: 0; padding: 2px; border-radius: 7px; }
 .image-parameter-panel[data-node-type="ImageImport"] .image-import-mode-btn { flex: 0 0 auto; min-height: 28px; padding: 3px 12px; }
@@ -1816,6 +1833,27 @@ html:root #canvas-container .node.node-media-aspect .node-media-aspect-surface {
     box-sizing: border-box;
     aspect-ratio: var(--node-media-aspect);
 }
+html:root #canvas-container .node.node-import .node-media-aspect-surface.is-tall-import-preview {
+    max-height: 360px !important;
+}
+html:root #canvas-container .node.node-import .is-tall-import-preview img { object-fit: contain; }
+.image-import-view-full { display: none; }
+.node-import:has(.is-tall-import-preview) .image-import-view-full {
+    display: block;
+    position: absolute;
+    inset: auto 8px 8px auto;
+    z-index: 2;
+    min-height: 30px;
+    padding: 4px 8px;
+    border: 1px solid var(--node-control-border);
+    border-radius: 6px;
+    background: var(--node-control-surface);
+    color: var(--text-primary);
+    font-size: 12px;
+    cursor: pointer;
+}
+.node-import .image-import-view-full:is(:hover, :focus-visible) { border-color: var(--accent-primary); }
+.node-import .image-import-view-full:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
 .node.node-media-aspect .node-video-result-field .chat-response-area { height: auto; min-height: 0; }
 
 .image-parameter-panel[data-node-type="ImageImport"][data-import-mode="upload"] { min-width: 0; }
@@ -2022,7 +2060,49 @@ html:root #canvas-container .node.image-first-card :is(.image-node-result-previe
     color: var(--text-primary);
     font: inherit;
 }
-.image-parameter-panel[data-node-type="ImageImport"][data-import-mode="url"] .select-file-btn { display: none; }
+.image-parameter-panel[data-node-type="ImageImport"] .image-import-action:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    min-width: 0;
+    padding: 5px 8px;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.image-parameter-panel .image-import-action .image-import-action-label { font-weight: 600; }
+.image-parameter-panel .image-import-action-hint { color: var(--text-secondary); font-size: 12px; line-height: 1.4; }
+.image-parameter-panel .image-import-action > svg { display: none; }
+.image-parameter-panel[data-node-type="ImageImport"] [data-image-import-copy]:not(:hover, :focus-visible) { background: transparent; }
+.image-parameter-panel .original-file-identity {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+.image-parameter-panel .original-file-identity:not(:has(> :not([hidden], .hidden))) { display: none; }
+.image-parameter-panel[data-node-type="ImageImport"] [data-file-import-open] {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    min-height: 26px;
+    padding: 3px 5px;
+    border-color: transparent;
+    background: transparent;
+}
+.image-parameter-panel [data-file-import-open]:not(:disabled) {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+.image-parameter-panel [data-file-import-details] {
+    flex: 0 0 auto;
+    max-width: 45%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+}
+.image-parameter-panel[data-node-type="ImageImport"][data-import-mode="url"] .image-import-source-settings > .select-file-btn { display: none; }
 .image-parameter-panel[data-node-type="ImageImport"] .image-resolution-badge {
     margin: 0;
     padding: 0;

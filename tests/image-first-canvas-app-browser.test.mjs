@@ -599,7 +599,7 @@ test('empty cards suggest their next action and the prompt action opens the exis
     await withAppBrowser({ ...session, nodes, connections }, async app => {
         const promptAction = '#editor-first .image-first-empty-action';
         await app.waitFor(`document.querySelector('${promptAction}')?.textContent === '填写提示词'`);
-        assert.equal(await app.evaluate("document.querySelector('#empty-import .image-first-empty-action').textContent"), '选择文件');
+        assert.equal(await app.evaluate("document.querySelector('#empty-import .image-first-empty-action').textContent"), '选择图片');
         assert.equal(await app.evaluate("document.querySelector('#empty-import .image-first-empty-detail').textContent"), '将图片拖到这里');
         assert.equal(await app.evaluate("document.querySelector('#empty-unlinked .image-first-empty-detail').textContent"), '从上游图片节点拖线连接');
         assert.equal(await app.evaluate("document.querySelector('#empty-linked .image-first-empty-detail').textContent"), '等待上游图片');

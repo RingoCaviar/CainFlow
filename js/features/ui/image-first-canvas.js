@@ -232,7 +232,8 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         if (header.parentNode !== panel) panel.prepend(header);
     }
     function setReturnFocus(node, candidate = documentRef.activeElement) {
-        if (candidate?.isConnected && !panel.contains(candidate) && !candidate.closest?.('.image-parameter-store')
+        if (node.type === 'ImageImport') returnFocusElement = node.el;
+        else if (candidate?.isConnected && !panel.contains(candidate) && !candidate.closest?.('.image-parameter-store')
             && (node.el.contains(candidate))
             && candidate.matches?.('button,input,textarea,select,a[href],[tabindex]')) returnFocusElement = candidate;
         else { node.el.setAttribute('tabindex', '-1'); returnFocusElement = node.el; }
@@ -417,7 +418,9 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         // changes release this anchor so the new content can use the viewport.
         const geometry = anchorGeometry(rect, bounds, preferredTop);
         // A measured rectangle may round a translated edge to a slightly different subpixel.
-        if (preserveOrdinaryAnchor && ordinaryAnchor?.node === current && ordinaryAnchor.hasCancel === hasCancel &&
+        const importUrlFits = current.type !== 'ImageImport' || panel.dataset.importMode !== 'url'
+            || (ordinaryAnchor && ordinaryAnchor.top + panel.offsetHeight <= bounds.bottom + 1);
+        if (preserveOrdinaryAnchor && importUrlFits && ordinaryAnchor?.node === current && ordinaryAnchor.hasCancel === hasCancel &&
             geometry.every((value, index) => Math.abs(value - ordinaryAnchor.geometry[index]) < 0.02)) {
             panel.style.left = `${clamp(ordinaryAnchor.left, bounds.left, Math.max(bounds.left, bounds.right - width))}px`;
             panel.style.top = `${ordinaryAnchor.top}px`;
@@ -674,10 +677,10 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                     message = node.data?.mediaIntegrity?.state === 'missing'
                         ? '已保存的图片暂不可用，请从媒体管理恢复' : '等待已保存图片的预览';
                 } else {
-                    message = byUrl ? '输入链接后预览图片' : documentRef.defaultView?.__cainflowDesktop?.chooseFileImport
-                        ? '将文件拖到这里' : '将图片拖到这里';
+                    const canChooseOriginal = Boolean(documentRef.defaultView?.__cainflowDesktop?.chooseFileImport);
+                    message = byUrl ? '输入链接后预览图片' : canChooseOriginal ? '将文件拖到这里' : '将图片拖到这里';
                     action = byUrl ? 'url' : 'file';
-                    label = byUrl ? '输入图片链接' : '选择文件';
+                    label = byUrl ? '输入图片链接' : canChooseOriginal ? '选择本地原件' : '选择图片';
                 }
             } else if (previewMessage) message = previewMessage;
             updateEmptyContent(element, node, view, name, message, action, label);
@@ -758,11 +761,26 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             }
             renderImageNodeRunState(node);
         } else if (node.type === 'ImageImport') {
-            const mode = documentRef.getElementById(`${node.id}-import-mode`)?.value || node.importMode || 'upload';
+            const label = `${node.el.dataset.nodeTitle || node.customTitle || nodeLabels[node.type]} · 节点参数`;
+            if (node.el.getAttribute('aria-label') !== label) node.el.setAttribute('aria-label', label);
+            const mode = node.editingImportUrl ? 'url'
+                : documentRef.getElementById(`${node.id}-import-mode`)?.value || node.importMode || 'upload';
             if (view.urlFields.hidden !== (mode !== 'url')) view.urlFields.hidden = mode !== 'url';
             view.urlFields.classList.toggle('hidden', mode !== 'url');
-            if (view.originalFileActions) view.originalFileActions.hidden = node.importMode !== 'original';
-            if (view.uploadCopy) view.uploadCopy.hidden = mode === 'url' || !(node.importMode === 'original' || documentRef.defaultView?.__cainflowDesktop?.chooseFileImport);
+            const original = node.importMode === 'original';
+            const canChooseOriginal = Boolean(node.chooseOriginalFile && documentRef.defaultView?.__cainflowDesktop?.chooseFileImport);
+            if (view.originalFileActions) view.originalFileActions.hidden = !original || mode === 'url';
+            if (view.uploadCopy) view.uploadCopy.hidden = mode === 'url' || !(original || canChooseOriginal);
+            if (view.selectFile) {
+                view.selectFile.classList.toggle('image-import-action', canChooseOriginal);
+                setText(view.selectFile.querySelector('.image-import-action-label'), canChooseOriginal ? '选择本地原件' : '选择图片');
+                const hint = view.selectFile.querySelector('.image-import-action-hint');
+                if (hint.hidden === canChooseOriginal) {
+                    hint.hidden = !canChooseOriginal;
+                    if (canChooseOriginal) view.selectFile.setAttribute('aria-describedby', hint.id);
+                    else view.selectFile.removeAttribute('aria-describedby');
+                }
+            }
             setText(view.model, mode === 'url' ? 'URL 来源' : '本地素材');
         } else if (node.type === 'ImagePreview') {
             const { count } = projectImageOutput(node, getCanonicalImageList(node));
@@ -818,7 +836,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         view.inputs?.refresh();
         if (current === node) {
             panel.dataset.importMode = node.type === 'ImageImport'
-                ? (node.importMode === 'original' ? 'original' : view.urlFields.hidden ? 'upload' : 'url') : '';
+                ? (!view.urlFields.hidden ? 'url' : node.importMode === 'original' ? 'original' : 'upload') : '';
             widthHandle.hidden = node.type === 'ImageImport' && panel.dataset.importMode !== 'url';
             const running = state.runningNodeIds?.has(node.id) || ['waiting', 'running'].includes(node.runStatus) || node.el.classList.contains('running');
             const isChat = node.type === 'TextChat';
@@ -877,7 +895,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                 || (node.type === 'VisualStyle' && (state.isRunning || state.runningNodeIds?.size > 0 || node.isClone))
                 || (node.type === 'ImageMerge' && !mergeHasEnabledSource)
                 || (node.type === 'CameraControl' && (node.isClone || view.cameraOpen?.disabled));
-            setText(feedback, chatHint || (node.type === 'ImageImport' ? '在卡片选择文件，或切换 URL 输入链接。'
+            setText(feedback, chatHint || (node.type === 'ImageImport' ? '可从卡片导入，也可切换到 URL 输入图片链接。'
                 : node.type === 'ImagePreview' ? (node.previewInputState === 'stale' ? '未更新 · 当前无输入' : node.previewInputState === 'empty' ? '当前无输入' : '预览当前连接的图片')
                     : node.type === 'ImageCompare' ? node.el.querySelector('.image-compare-container')?.dataset.compareMessage || 'B 为必需输入；A 可选，移动指针调整分界。'
                     : node.type === 'ImageMerge' ? mergeFeedback
@@ -897,8 +915,14 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             schedulePosition();
         }
     }
+    function focusImportParameters(node) {
+        const firstControl = node.parameterRoot.querySelector('.image-import-mode-btn:enabled');
+        (firstControl?.checkVisibility() ? firstControl : panel).focus({ preventScroll: true });
+    }
+
     function open(node, group) {
         if (!views.has(node) || state.nodes.get(node.id) !== node) return;
+        const opening = current !== node || panel.hidden;
         cancelDeferredRetouchDock();
         sweep();
         if (current !== node) { finishGesture(true); setReturnFocus(node); park(); }
@@ -928,6 +952,10 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         refreshNode(node.id);
         position();
         surfaces?.bringToFront?.(panel);
+        if (opening && node.type === 'ImageImport'
+            && documentRef.activeElement !== node.el.querySelector('[data-file-import-preview]')) {
+            focusImportParameters(node);
+        }
     }
     function selectOnly(node) {
         if (!state.selectedNodes.has(node.id) || state.selectedNodes.size !== 1) selectionApi.setSelection([node.id]);
@@ -1084,6 +1112,21 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         node.parameterRoot = form;
         node.el.classList.add('image-first-card');
         node.el.dataset.imageFirst = 'true';
+        if (node.type === 'ImageImport') {
+            node.el.tabIndex = 0;
+            node.el.setAttribute('role', 'group');
+            node.el.setAttribute('aria-controls', panel.id);
+            node.el.setAttribute('aria-keyshortcuts', 'Enter Space');
+            node.el.addEventListener('keydown', event => {
+                if (event.target !== node.el || event.isComposing || !['Enter', ' '].includes(event.key)
+                    || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const alreadyOpen = current === node && !panel.hidden;
+                select(node);
+                if (alreadyOpen) focusImportParameters(node);
+            });
+        }
         const observer = new MutationObserver(records => {
             if (state.nodes.get(node.id) !== node) return;
             let presentationChanged = false, geometryChanged = false;

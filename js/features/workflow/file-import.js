@@ -188,7 +188,9 @@ export function isOriginalFileUrl(value) {
     return typeof value === 'string' && value.startsWith('/api/storage/file-imports/content?');
 }
 
-export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, onReplace, onStatus }) {
+export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, onReplace, onStatus, onPreviewChanged }) {
+    const surface = node.el.querySelector('.original-file-preview');
+    const summary = node.el.querySelector('.original-file-summary');
     const preview = node.el.querySelector('[data-file-import-preview]');
     const image = node.el.querySelector('[data-file-import-image]');
     const video = node.el.querySelector('[data-file-import-video]');
@@ -196,17 +198,33 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
     const actions = node.parameterRoot?.querySelector('.original-file-actions') || node.el.querySelector('.original-file-actions');
     const details = actions.querySelector('[data-file-import-details]');
     const status = node.el.querySelector('[data-file-import-status]');
+    const recover = node.el.querySelector('[data-file-import-recover]');
     const open = actions.querySelector('[data-file-import-open]');
     const replace = actions.querySelector('[data-file-import-replace]');
+    const replaceLabel = replace.querySelector('.image-import-action-label');
+    let previewKind;
     const report = (state, message) => {
         if (!isCurrent() || !isOriginalFileImport(node)) return;
         node.fileImportStatus = state;
         const text = [message, onStatus?.(state)].filter(Boolean).join(' ');
         if (status.textContent !== text) status.textContent = text;
+        const appearance = state === 'ready' && ['image', 'video', 'text'].includes(previewKind) ? previewKind : 'summary';
         status.hidden = !text;
-        name.hidden = fileImportOutput(node.fileImport).name !== 'file' && (state === 'ready' || !node.fileImport?.name);
-        const label = state === 'ready' ? '更换文件' : '重新定位';
-        if (replace.textContent !== label) replace.textContent = label;
+        const canLocate = windowRef.__cainflowDesktop?.chooseFileImport && ['unbound', 'missing'].includes(state);
+        if (!canLocate && recover === recover.ownerDocument.activeElement) node.el.focus({ preventScroll: true });
+        recover.hidden = !canLocate;
+        name.hidden = appearance !== 'summary' || !node.fileImport?.name;
+        summary.hidden = name.hidden && status.hidden;
+        if (node.el.dataset.originalFilePreview !== appearance) {
+            surface.hidden = appearance === 'summary';
+            preview.hidden = appearance !== 'text';
+            image.hidden = appearance !== 'image';
+            video.hidden = appearance !== 'video';
+            node.el.dataset.originalFilePreview = appearance;
+            onPreviewChanged?.();
+        }
+        const label = state === 'ready' || state === 'loading' ? '更换本地原件' : '重新定位原件';
+        if (replaceLabel.textContent !== label) replaceLabel.textContent = label;
     };
     let mediaError;
     for (const media of [image, video].filter(Boolean)) {
@@ -224,6 +242,7 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
     let currentReference;
     const resetPreview = fileImport => {
         version = undefined;
+        previewKind = undefined;
         mediaError = '';
         failed = undefined;
         openError = '';
@@ -231,11 +250,12 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
         name.textContent = filename;
         name.title = filename;
         open.textContent = filename;
+        open.classList.toggle('hidden', !fileImport?.name);
         open.title = fileImport?.name ? `打开原文件：${filename}` : '打开原文件';
         open.disabled = !fileImport?.id;
         details.textContent = '';
+        details.removeAttribute('title');
         details.hidden = true;
-        preview.hidden = fileImportOutput(fileImport).name !== 'text';
         preview.value = '';
         for (const media of [image, video]) {
             media.hidden = true;
@@ -246,11 +266,13 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
     const refresh = async () => {
         if (!isCurrent()) return;
         if (!isOriginalFileImport(node)) {
-            if (currentReference !== undefined) {
+            if (currentReference !== undefined || node.el.dataset.originalFilePreview) {
                 resetPreview(null);
                 currentReference = undefined;
                 delete node.fileImportStatus;
+                delete node.el.dataset.originalFilePreview;
                 watchedFiles.delete(watch);
+                onPreviewChanged?.();
             }
             return;
         }
@@ -272,7 +294,8 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
             if (fileImport?.id) report('loading', '正在读取原文件…');
         }
         if (!fileImport?.id) {
-            report('unbound', '请重新定位原文件。');
+            report('unbound', windowRef.__cainflowDesktop?.chooseFileImport
+                ? '尚未关联本地原件。' : '请在 CainFlow 桌面定位原文件。');
             return;
         }
         inFlight = true;
@@ -283,11 +306,14 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
                 mediaError = '';
                 const text = info.kind === 'text' ? await readFileImportText(workflowId, node.id, fileImport, info.version) : '';
                 if (!isCurrent() || node.fileImport !== fileImport || getWorkflowId() !== workflowId) return;
+                previewKind = info.kind;
                 preview.value = text;
                 const url = fileImportUrl('content', workflowId, node.id, fileImport, info.version);
-                if (image && info.kind === 'image') { image.src = url; image.hidden = false; }
-                if (video && info.kind === 'video') { video.src = url; video.hidden = false; }
-                details.textContent = [info.mime, Number.isSafeInteger(info.size) ? `${new Intl.NumberFormat().format(info.size)} B` : ''].filter(Boolean).join(' · ');
+                if (info.kind === 'image') image.src = url;
+                if (info.kind === 'video') video.src = url;
+                const size = Number.isSafeInteger(info.size) ? `${new Intl.NumberFormat().format(info.size)} B` : '';
+                details.textContent = size || info.mime || '';
+                details.title = [info.mime, size].filter(Boolean).join(' · ');
                 details.hidden = !details.textContent;
                 version = info.version;
             }
@@ -312,6 +338,11 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
     node.refreshFileImport = refresh;
     node.chooseOriginalFile = () => onReplace?.();
     replace.addEventListener('click', node.chooseOriginalFile);
+    recover.addEventListener('mousedown', event => event.stopPropagation());
+    recover.addEventListener('click', event => {
+        event.stopPropagation();
+        if (!recover.hidden && isCurrent() && isOriginalFileImport(node)) void node.chooseOriginalFile();
+    });
     open.addEventListener('click', async () => {
         try {
             openError = '';

@@ -56,6 +56,15 @@ test('image import keeps its original upload and URL previews on a compact card 
         await open(app, 'preview-card');
         await open(app, 'import-card');
         assert.equal(await app.evaluate("document.getElementById('import-card-url-input').value"), url);
+        await app.waitFor("document.querySelector('#import-card-url-preview img')?.naturalWidth > 0");
+        assert.ok(await app.evaluate(`(() => {
+            const surface = document.getElementById('import-card-url-preview');
+            const frame = surface.getBoundingClientRect();
+            const image = surface.querySelector('img');
+            const content = image.getBoundingClientRect();
+            return getComputedStyle(image).objectFit === 'contain'
+                && ['left', 'top', 'right', 'bottom'].every(edge => Math.abs(frame[edge] - content[edge]) < 1);
+        })()`));
         await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]').click()");
         assert.equal(await app.evaluate("document.querySelectorAll('[id=import-card-url-input]').length"), 1);
         await open(app, 'import-card');
