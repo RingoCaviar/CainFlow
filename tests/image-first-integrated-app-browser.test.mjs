@@ -11,6 +11,7 @@ const themes = ['dark', 'pro', 'paper', 'light', 'glass-light', 'glass-dark', 'p
 const screenshotDirectory = process.env.CAINFLOW_QA_SCREENSHOT_DIR || 'D:/mygithub/CainFlow/.scratch/image-first-canvas/verification/themes';
 const panel = '#image-parameter-panel';
 const failureReason = `${panel}[data-node-id=failure] .image-generation-batch [data-image-batch-error]:not([hidden])`;
+const imageInputsByType = { ImageImport: [], ImageGenerate: ['auto', 'fileAttachments'] };
 const geometry = app => app.evaluate("({canvas:document.getElementById('nodes-layer').style.transform,nodes:[...document.querySelectorAll('#nodes-layer>.image-first-card')].map(node=>({id:node.id,x:node.style.left,y:node.style.top,width:node.offsetWidth,height:node.offsetHeight})),ports:[...document.querySelectorAll('#nodes-layer .image-first-card .node-port')].filter(port=>port.checkVisibility()).map(port=>({nodeId:port.closest('.node').id,port:port.dataset.port,direction:port.dataset.direction,rect:port.querySelector('.port-dot').getBoundingClientRect().toJSON()}))})");
 const getKeys = (graph, id) => graph.nodes.find(node => node.id === id)?.mediaAssetKeys || [];
 
@@ -100,7 +101,7 @@ test('nine image node types coexist with live Text, Params and Video through a c
         for (const node of workflow.nodes.filter(node => imageTypes.includes(node.type))) {
             await openParameters(app, node.id);
             const ports = await app.evaluate(`(()=>{const node=document.getElementById(${JSON.stringify(node.id)});return {inputs:[...node.querySelectorAll('.node-port[data-direction=input]')].filter(port=>port.checkVisibility()).map(port=>port.dataset.port),outputs:[...node.querySelectorAll('.node-port[data-direction=output]')].filter(port=>port.checkVisibility()).map(port=>port.dataset.port),panels:document.querySelectorAll('#image-parameter-panel').length}})()`);
-            assert.deepEqual(ports.inputs, node.type === 'ImageImport' ? [] : ['auto'], `${node.type} exposes exactly its universal display input`);
+            assert.deepEqual(ports.inputs.sort(), imageInputsByType[node.type] ?? ['auto'], `${node.type} exposes its expected inputs`);
             assert.deepEqual(ports.outputs, node.type === 'ImageSave' ? ['image', 'video'] : node.type === 'CameraControl' ? ['text'] : ['image']);
             assert.equal(ports.panels, 1);
             await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]').click()");
