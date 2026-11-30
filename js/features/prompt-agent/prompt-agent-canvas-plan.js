@@ -5,6 +5,7 @@ import { CANVAS_CREATABLE_TYPES, CANVAS_FIELDS, CANVAS_NODE_PATCH_FIELDS, CANVAS
 import { excludesReferenceImages, mayUseCandidate, referenceInputChangePermission } from './prompt-agent-reference-policy.js';
 import { orderImageReferenceConnections } from '../../nodes/image-reference-projection.js';
 import { getDynamicNodePorts } from '../../nodes/node-view-factory.js';
+import { normalizeImportNodeType } from '../workflow/file-import.js';
 import { COMMERCE_IMAGE_SET_COPY_LANGUAGES, COMMERCE_PRODUCT_INFO_LIMITS } from '../ecommerce-image-set/commerce-image-set-plan.js';
 
 const fail = message => { throw new Error(message); };
@@ -301,6 +302,10 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
     const ids = new Set(), existingIds = new Set();
     const steps = raw.steps.map(step => {
         if (!object(step) || !/^[a-zA-Z][\w-]{0,63}$/.test(step.id) || ['constructor', 'prototype'].includes(step.id) || ids.has(step.id)) fail('步骤身份无效或重复');
+        if (step.type === 'FileImport') {
+            if (!step.nodeId) fail('请在桌面画布上选择或拖入原文件。');
+            step = { ...step, type: normalizeImportNodeType(step.type) };
+        }
         ids.add(step.id);
         if (context.nodes.some(node => node.id === step.id)) fail('步骤 ID 不能与画布节点 ID 相同');
         if (step.modelId || step.providerId || step.modelOverrides) fail('模型必须由用户手动选择');
@@ -334,7 +339,6 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
             const { aspectRatio, ...rest } = parameters; parameters = { ...rest, aspect: aspectRatio };
         }
         if (!object(parameters)) fail('节点参数必须是对象');
-        if (step.type === 'FileImport' && !existing) fail('请在桌面画布上拖入原文件。');
         const fields = Object.hasOwn(CANVAS_FIELDS, step.type) ? CANVAS_FIELDS[step.type] : [];
         const registered = existing ? existing.patchable : CANVAS_CREATABLE_TYPES.includes(step.type);
         if (!CANVAS_TYPES.includes(step.type) && (!registered || execute || Object.keys(parameters).length)) {

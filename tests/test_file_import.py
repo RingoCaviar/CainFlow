@@ -171,7 +171,8 @@ class FileImportTests(unittest.TestCase):
         self.addCleanup(restore)
         edge = EdgeChrome()
         edge.webview = SimpleNamespace(CoreWebView2=SimpleNamespace(PostWebMessageAsJson=lambda reply: replies.append(json.loads(reply))))
-        message = {'type': 'cainflow-file-import', 'workflowId': 'workflow', 'nodeId': 'node', 'path': 'D:/unapproved.txt'}
+        message = {'type': 'cainflow-file-import', 'workflowId': 'workflow', 'nodeId': 'node',
+                   'requestId': '4518c396-81cb-40c7-a7eb-40c069849861', 'path': 'D:/unapproved.txt'}
         args = SimpleNamespace(Source='https://other.example', get_WebMessageAsJson=lambda: json.dumps(message),
                                get_AdditionalObjects=lambda: [CoreWebView2File()])
         edge.on_script_notify(None, args)
@@ -186,6 +187,7 @@ class FileImportTests(unittest.TestCase):
         args.get_AdditionalObjects = lambda: [CoreWebView2File()]
         edge.on_script_notify(None, args)
         self.assertEqual(registrations, [('workflow', 'node', 'D:/source/note.md')])
+        self.assertEqual(replies[-1]['requestId'], message['requestId'])
         self.assertEqual(replies[-1]['fileImport'], {'id': 'abc', 'name': 'note.md'})
 
 

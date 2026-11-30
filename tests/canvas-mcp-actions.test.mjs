@@ -15,6 +15,9 @@ test('Agent and saved Canvas MCP expose file metadata but can only bind files th
     const { dispatch } = createSavedCanvasDocument({ document, revision: 'file-revision' });
     const scope = { workflowId: document.workflowId, revision: 'file-revision' };
     const { result } = await dispatch('read_canvas', scope);
+    assert.equal(result.nodes[0].type, 'ImageImport');
+    assert.equal(result.nodes[0].name, '导入');
+    assert.deepEqual(result.nodes[0].outputs, [{ name: 'text', type: 'text', label: '文本输出' }]);
     assert.deepEqual(result.nodes[0].fileImport, { name: 'notes.md', type: 'text', status: 'registered' });
     assert.doesNotMatch(JSON.stringify(result), /D:\/private|aaaaaaaa/);
     const plan = { version: 1,
@@ -25,7 +28,7 @@ test('Agent and saved Canvas MCP expose file metadata but can only bind files th
     assert.throws(() => normalizeCanvasPlan(plan, agentContext), /桌面画布/);
     await assert.rejects(dispatch('edit_canvas', { ...scope, plan }), { code: 'invalid_arguments' });
     await assert.rejects(dispatch('edit_canvas', { ...scope, plan: { version: 1,
-        steps: [{ id: 'edit-file', type: 'FileImport', nodeId: 'source', parameters: { path: 'D:/private/notes.md' }, execute: false }]
+        steps: [{ id: 'edit-file', type: 'ImageImport', nodeId: 'source', parameters: { path: 'D:/private/notes.md' }, execute: false }]
     } }), { code: 'invalid_arguments' });
 });
 

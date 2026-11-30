@@ -30,7 +30,7 @@ test('the Agent-side import parameters identify the node without duplicating its
         await uploadImageOriginal(app, 'original', reference);
         await app.evaluate("document.getElementById('original').click();document.getElementById('btn-prompt-agent').click()");
         const context = "document.querySelector('#image-parameter-panel .image-parameter-context')";
-        await app.waitFor(`${context}?.checkVisibility() && ${context}.textContent.includes('图片导入')`);
+        await app.waitFor(`${context}?.checkVisibility() && ${context}.textContent.includes('导入')`);
         assert.equal(await app.evaluate(`${context}.querySelector('button, img') === null`), true,
             'the target label has no duplicate thumbnail or locate control');
         assert.ok(await app.evaluate("[...document.querySelectorAll('#original .node-body img')].some(img=>img.naturalWidth>0&&img.checkVisibility())"));

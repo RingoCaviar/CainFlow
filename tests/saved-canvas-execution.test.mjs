@@ -216,7 +216,7 @@ test('saved conversation exposes plain reply text and encodes the restored edito
 
 test('a saved workflow reads an original Markdown file into the conversation prompt', async () => {
     const saved = document([
-        { id: 'file', type: 'FileImport', fileImport: { id: 'd'.repeat(32), name: 'notes.md' } },
+        { id: 'file', type: 'ImageImport', importMode: 'original', fileImport: { id: 'd'.repeat(32), name: 'notes.md' } },
         { id: 'relay', type: 'Text', text: 'Keep this authored text' },
         { id: 'chat', type: 'TextChat', apiConfigId: 'chat-model', providerId: 'provider', prompt: 'fallback' }
     ], [wire('file', 'text', 'relay', 'text'), wire('relay', 'text', 'chat', 'prompt')]);

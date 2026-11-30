@@ -36,6 +36,20 @@ test('one prompt connects to every selected original with a separate generation 
         referencePolicy: { intent: 'generate' } }), /明确指定/);
 });
 
+test('selected import nodes batch only image ports and use a registered original directly', () => {
+    const original = { id: 'original', type: 'ImageImport', importMode: 'original',
+        fileImport: { id: 'a'.repeat(32), name: 'cover.png', kind: 'image' } };
+    const text = { id: 'notes', type: 'ImageImport', importMode: 'original', fileImport: { name: 'notes.txt', kind: 'text' } };
+    const context = contextFor([text, original, source('preview', 'ImagePreview')]);
+    const sourceNodeIds = selectedCanvasImageBatchSources(context);
+    assert.deepEqual(sourceNodeIds, ['original']);
+    const raw = buildCanvasImageBatch(context, { prompt: '换成浅灰背景' });
+    const plan = normalizeCanvasPlan(raw, context, { batchSourceNodeIds: sourceNodeIds, referencePolicy: { intent: 'generate' } });
+    assert.equal(plan.steps.filter(step => step.type === 'ImageImport').length, 0);
+    assert.ok(plan.connections.some(link => link.from.ref === 'original' && link.from.port === 'image' && link.to.port === 'referenceImages'));
+    assert.deepEqual(selectedCanvasImageBatchSources(contextFor([text, source('preview', 'ImagePreview')])), ['preview']);
+});
+
 test('a selected multi-image output supplies one fixed asset per branch in saved order', () => {
     const context = contextFor([source('duplicate', 'ImageImport', ['media:second']),
         source('outputs', 'ImageGenerate', ['media:first', 'media:second'])]);

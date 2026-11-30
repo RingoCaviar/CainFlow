@@ -1,5 +1,5 @@
 import { normalizeVisualStyleDetailLevel } from '../features/visual-style/visual-style.js';
-import { projectFileImportForShare, stripOriginalFileCopies } from '../features/workflow/file-import.js';
+import { isOriginalFileImport, projectFileImportForShare, stripOriginalFileCopies } from '../features/workflow/file-import.js';
 /**
  * 负责节点与连接的序列化和反序列化，为保存、导入、撤销和工作流复制提供数据结构转换。
  */
@@ -165,7 +165,10 @@ export function createNodeSerializer({ state, documentRef }) {
                 serialized.imageMemoryReleased = true;
                 if (imageAssetKey) serialized.imageAssetKey = imageAssetKey;
             }
-            if (node.type === 'ImageImport') {
+            if (isOriginalFileImport(node)) {
+                serialized.importMode = 'original';
+                serialized.fileImport = node.fileImport ? { ...node.fileImport } : null;
+            } else if (node.type === 'ImageImport') {
                 if (node.agentReferenceSource) serialized.agentReferenceSource = { ...node.agentReferenceSource };
                 serialized.importMode = documentRef.getElementById(`${id}-import-mode`)?.value || node.importMode || 'upload';
                 serialized.imageUrl = documentRef.getElementById(`${id}-url-input`)?.value || node.imageUrl || '';
@@ -175,7 +178,6 @@ export function createNodeSerializer({ state, documentRef }) {
             }
 
             if (node.type === 'ImagePreview') serialized.previewZoom = Number(node.previewZoom) || 1;
-            if (node.type === 'FileImport' && node.fileImport) serialized.fileImport = { ...node.fileImport };
 
             if (node.type === 'ImageCompare') {
                 serialized.comparePosition = Math.max(0, Math.min(100, Number(node.comparePosition ?? node.data?.comparePosition ?? 50) || 0));

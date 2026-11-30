@@ -2,7 +2,7 @@ import { VISUAL_STYLE_FIELDS, VISUAL_STYLE_PRESETS, VISUAL_STYLE_DETAIL_LEVELS, 
 import { agentNodeDefinition as getNodeDefinition } from './prompt-agent-reference-inputs.js';
 import { publicImageProtocolFields } from './prompt-agent-parameters.js';
 import { listNodeDefinitions } from '../../nodes/registry.js';
-import { fileImportOutput, normalizeFileImport } from '../workflow/file-import.js';
+import { fileImportOutput, isOriginalFileImport, normalizeFileImport, normalizeImportNodeType } from '../workflow/file-import.js';
 import { getDynamicNodePorts } from '../../nodes/node-view-factory.js';
 import { getImageEditGuideLabel } from '../../nodes/universal-input-policy.js';
 import { DOUBAO_VIDEO_RATIO_OPTIONS } from '../execution/provider-request-utils.js';
@@ -26,7 +26,7 @@ export const CANVAS_SCALAR_RULES = Object.freeze({
 });
 
 export const CANVAS_FIELDS = Object.freeze({
-    FileImport: [], ImageImport: [], ImageGenerate: ['prompt', 'aspect', 'resolution', 'customWidth', 'customHeight', 'quality', 'moderation', 'background', 'generationCount', 'search', 'protocolParams'],
+    ImageImport: [], ImageGenerate: ['prompt', 'aspect', 'resolution', 'customWidth', 'customHeight', 'quality', 'moderation', 'background', 'generationCount', 'search', 'protocolParams'],
     ImageResize: ['resizeMode', 'scalePercent', 'targetWidth', 'targetHeight', 'keepAspect', 'quality'],
     ImageMerge: ['inputCount'], ImagePreview: [], ImageCompare: [], Text: ['text'],
     ...Object.fromEntries(Object.entries(CANVAS_SCALAR_RULES).map(([type, fields]) => [type, Object.keys(fields)])),
@@ -41,9 +41,11 @@ const generationAliases = { aspect: 'aspectRatio', generationCount: 'count' };
 
 // Explicit field projection: never serialize providers, arbitrary node data or URLs.
 export function projectCanvasNode(node, running = false) {
-    const definition = getNodeDefinition(node.type);
-    const fileImport = node.type === 'FileImport' ? normalizeFileImport(node.fileImport) : null;
-    const fields = Object.hasOwn(CANVAS_FIELDS, node.type) ? CANVAS_FIELDS[node.type] : ['prompt', 'text'];
+    const type = normalizeImportNodeType(node.type);
+    const definition = getNodeDefinition(type);
+    const original = isOriginalFileImport(node);
+    const fileImport = original ? normalizeFileImport(node.fileImport ?? node.data?.fileImport) : null;
+    const fields = Object.hasOwn(CANVAS_FIELDS, type) ? CANVAS_FIELDS[type] : ['prompt', 'text'];
     const readableFields = node.type === 'TextSplit' ? [...fields, 'text'] : fields;
     const parameters = Object.fromEntries(readableFields.filter(key =>
         isParameterValue(node[key])).map(key => [key, node[key]]));
@@ -72,18 +74,18 @@ export function projectCanvasNode(node, running = false) {
         }
     }
     // URL mode may retain old upload keys for switching back, but those are not its current output.
-    const assetKeys = node.type === 'ImageImport' && node.importMode === 'url' ? []
+    const assetKeys = original || (type === 'ImageImport' && node.importMode === 'url') ? []
         : node.mediaAssetKeys?.length ? node.mediaAssetKeys : [node.imageImportAssetKey, node.imageAssetKey];
     return {
-        id: node.id, type: node.type, name: node.customTitle || definition?.title || node.type,
+        id: node.id, type, name: node.customTitle || definition?.title || type,
         position: { x: Number(node.x) || 0, y: Number(node.y) || 0, width: Number(node.width) || definition?.defaultWidth || 0, height: Number(node.height) || definition?.defaultHeight || 0 },
-        enabled: node.enabled !== false, running, editable: CANVAS_TYPES.includes(node.type) && node.isClone !== true,
-        patchable: definition?.type === node.type && node.isClone !== true, parameters,
+        enabled: node.enabled !== false, running, editable: CANVAS_TYPES.includes(type) && node.isClone !== true,
+        patchable: definition?.type === type && node.isClone !== true, parameters,
         ...(commerceDetailPage ? { commerceDetailPage } : {}),
         ...(fileImport ? { fileImport: {
             name: fileImport.name, type: fileImportOutput(fileImport).name, status: node.fileImportStatus || (fileImport.id ? 'registered' : 'unbound')
         } } : {}),
-        ...(node.type === 'ImageImport' && node.data?.imageDescription ? { imageDescription: String(node.data.imageDescription).slice(0, 2000) } : {}),
+        ...(type === 'ImageImport' && !original && node.data?.imageDescription ? { imageDescription: String(node.data.imageDescription).slice(0, 2000) } : {}),
         ...(node.type === 'TextChat' && node.isClone !== true ? { supportsSystemPrompt: true } : {}),
         inputs: getDynamicNodePorts(node.type, 'inputs', node) || definition?.inputs || [],
         outputs: getDynamicNodePorts(node.type, 'outputs', node) || definition?.outputs || [],

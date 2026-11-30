@@ -174,6 +174,8 @@ class CanvasMcpServiceTests(unittest.TestCase):
             workflow_id = created['workflowId']
             self.assertEqual(self.call(port, 'list_workflows')['items'][0]['workflowId'], workflow_id)
             target = self.call(port, 'read_canvas', {'workflowId': workflow_id})
+            self.assertIn('ImageImport', target['runnableTypes'])
+            self.assertNotIn('FileImport', target['runnableTypes'])
             scope = {'workflowId': workflow_id, 'revision': target['revision']}
             edit = self.call(port, 'edit_canvas', {**scope, 'plan': {'version': 1, 'steps': [
                 {'id': 'source', 'type': 'Text', 'parameters': {'text': '保存的原文'}},

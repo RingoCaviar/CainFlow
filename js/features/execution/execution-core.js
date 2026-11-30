@@ -1,4 +1,4 @@
-import { hasOriginalFileInput, isOriginalFileUrl, originalFileRequestHeaders, readFileImportInfo } from '../workflow/file-import.js';
+import { hasOriginalFileInput, isOriginalFileUrl, originalFileRequestHeaders } from '../workflow/file-import.js';
 import { buildVisualStylePrompt, normalizeVisualStyle, resolveVisualStyle, visualStyleKey, VISUAL_STYLE_FIELDS } from '../visual-style/visual-style.js';
 import { resolveCommerceImageSetStyle } from '../ecommerce-image-set/commerce-art-direction.js';
 import { analyzeVisualStyle } from '../visual-style/visual-style-analysis.js';
@@ -3305,14 +3305,6 @@ export function createExecutionCoreApi({
             }
             if (imageList.length > 0) {
                 await refreshDependentImageResizePreviews(id);
-            }
-        },
-        FileImport: async (node) => {
-            try {
-                await readFileImportInfo(getActiveWorkflowId(), node.id, node.fileImport ?? node.data?.fileImport);
-            } catch (error) {
-                error.fileImportFailure = true;
-                throw error;
             }
         },
         Text: async (node, inputs = {}) => {

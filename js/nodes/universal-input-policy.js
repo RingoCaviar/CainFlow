@@ -8,7 +8,7 @@ import { getProtocol } from '../features/execution/protocols/index.js';
 import { resolveDeclarativeProtocolVariant } from '../features/execution/protocols/declarative-protocol-schema.js';
 import { splitTextForTextSplitNode } from '../core/common-utils.js';
 import { DEFAULT_REFERENCE_IMAGE_COUNT, isMultiConnectionInput } from './reference-image-ports.js';
-import { fileImportOutput } from '../features/workflow/file-import.js';
+import { fileImportOutput, isOriginalFileImport } from '../features/workflow/file-import.js';
 
 // Each node type opts in when its card and input details use this contract.
 const UNIVERSAL_INPUT_NODE_TYPES = new Set(['ImageGenerate', 'ECommerceImageSet', 'ProductRetouch', 'ImagePreview', 'ImageResize', 'ColorReset', 'ImageCompare', 'ImageMerge', 'ImageSave', 'CameraControl']);
@@ -65,7 +65,7 @@ function hasRemoteImageOutput(node) {
 }
 
 function sourceOutputDescriptor(node, name) {
-    if (node?.type === 'FileImport') {
+    if (isOriginalFileImport(node)) {
         const output = fileImportOutput(node.fileImport ?? node.data?.fileImport);
         return output.name === name ? output : null;
     }

@@ -9,6 +9,7 @@ import { migrateLegacyNodeData, migrateLegacyWorkflowData } from '../persistence
 import { createNodeSerializer } from '../../nodes/node-serializer.js';
 import { getCanonicalImageList } from '../execution/execution-data-utils.js';
 import { hasNodeCapability, NODE_CAPABILITIES } from '../../nodes/registry.js';
+import { projectFileImportForShare } from '../workflow/file-import.js';
 import { createSelectionApi } from '../../canvas/selection.js';
 
 export function createClipboardControllerApi({
@@ -86,7 +87,7 @@ export function createClipboardControllerApi({
                 copy.imageCount = images.length;
             }
         }
-        return copy;
+        return projectFileImportForShare(copy);
     }
 
     function copySelectedNode() {

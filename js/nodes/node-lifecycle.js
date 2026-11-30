@@ -1,6 +1,6 @@
-import { bindFileImportNode, fileImportOutput, normalizeFileImport } from '../features/workflow/file-import.js';
+import { bindFileImportNode, fileImportOutput, IMPORT_NODE_TYPE, isOriginalFileImport, normalizeFileImport, normalizeImportNodeType } from '../features/workflow/file-import.js';
 import { confirmAction } from '../features/ui/app-dialogs.js';
-import { resolveImageGenerationInputContract } from './universal-input-policy.js';
+import { isUniversalInputNode, resolveImageGenerationInputContract, resolveUniversalInput } from './universal-input-policy.js';
 import { normalizeVisualStyle, normalizeVisualStyleDetailLevel } from '../features/visual-style/visual-style.js';
 /**
  * 管理节点的创建、删除、选择、启停与尺寸自适应等生命周期行为。
@@ -1199,7 +1199,7 @@ export function createNodeLifecycleApi({
 
     function normalizeNodeType(type) {
         if (type === 'TextInput' || type === 'TextDisplay') return 'Text';
-        return type;
+        return normalizeImportNodeType(type);
     }
 
     function getNodeDefaultRestoreData(type) {
@@ -1268,7 +1268,7 @@ export function createNodeLifecycleApi({
     }
 
     function bindVisibleFileImportNode(nodeData) {
-        if (nodeData?.type !== 'FileImport') return;
+        if (nodeData?.type !== IMPORT_NODE_TYPE) return;
         const { id, el } = nodeData;
         if (nodeData.refreshFileImport) { void nodeData.refreshFileImport(); return; }
         const windowRef = documentRef.defaultView || globalThis;
@@ -1288,6 +1288,85 @@ export function createNodeLifecycleApi({
             }
             return '';
         }
+        const canChange = workflowId => isCurrent() && getActiveWorkflowId() === workflowId
+            && !state.runningNodeIds?.has(id) && nodeData.enabled !== false && !nodeData.isClone;
+        let changing = false;
+        async function changeSource(candidate, mode, workflowId = getActiveWorkflowId()) {
+            if (!canChange(workflowId) || changing) return false;
+            changing = true;
+            try {
+                const nextPort = candidate ? fileImportOutput(candidate) : nodeConfigs[IMPORT_NODE_TYPE].outputs[0];
+                const sourceNode = { ...nodeData, fileImport: candidate, importMode: mode };
+                const findConflicts = () => state.connections.filter(edge => {
+                    if (edge.from.nodeId !== id) return false;
+                    const targetNode = state.nodes.get(edge.to.nodeId);
+                    if (mode === 'url' && isUniversalInputNode(targetNode)) {
+                        return Boolean(resolveUniversalInput({ state, sourceNode, sourcePort: nextPort.name, sourceType: nextPort.type,
+                            targetNode, role: edge.to.port, ignoreConnectionId: edge.id }).error);
+                    }
+                    if (edge.from.port === nextPort.name && edge.type === nextPort.type) return false;
+                    const input = targetNode?.el?.querySelector(`.node-port.input[data-port="${CSS.escape(edge.to.port)}"]`);
+                    return input?.dataset.type !== 'any' && input?.dataset.type !== nextPort.type;
+                });
+                let conflicts = findConflicts();
+                if (conflicts.length) {
+                    pendingConflictIds = new Set(conflicts.map(edge => edge.id));
+                    const paths = conflicts.flatMap(edge => {
+                        const path = edge.id && documentRef.querySelector(`[data-conn-id="${CSS.escape(edge.id)}"]`);
+                        path?.classList.add('file-import-connection-warning');
+                        return path ? [path] : [];
+                    });
+                    const targets = conflicts.map(({ to }) => {
+                        const target = state.nodes.get(to.nodeId);
+                        return `${target?.customTitle || nodeConfigs[target?.type]?.title || to.nodeId} · ${to.port}`;
+                    });
+                    let confirmed;
+                    try {
+                        confirmed = await confirmAction({
+                            documentRef, title: '更换导入来源', confirmLabel: '更换并断开连线',
+                            message: `新的${nextPort.label}与以下输入类型冲突，确认后将断开这些连线：\n${targets.join('\n')}`,
+                            danger: true
+                        });
+                    } finally {
+                        pendingConflictIds.clear();
+                        paths.forEach(path => path.classList.remove('file-import-connection-warning'));
+                    }
+                    if (!confirmed || !canChange(workflowId)) return false;
+                    const currentConflicts = findConflicts();
+                    if (currentConflicts.some(edge => !conflicts.includes(edge))) return false;
+                    conflicts = currentConflicts;
+                }
+                pushHistory();
+                if (candidate) nodeData.prepareOriginalFileImport?.();
+                nodeData.fileImport = candidate;
+                nodeData.importMode = mode;
+                nodeData.syncImportMode?.();
+                el.classList.toggle('node-file-import', mode === 'original');
+                const port = el.querySelector('.node-port.output');
+                port.dataset.port = nextPort.name;
+                port.dataset.type = nextPort.type;
+                port.querySelector('.port-dot').className = `port-dot type-${nextPort.type}`;
+                port.querySelector('.port-label').textContent = nextPort.label;
+                const conflictsSet = new Set(conflicts);
+                state.connections = state.connections.filter(edge => !conflictsSet.has(edge)).map(edge => {
+                    if (edge.from.nodeId !== id || (edge.from.port === nextPort.name && edge.type === nextPort.type)) return edge;
+                    return { ...edge, from: { ...edge.from, port: nextPort.name }, type: nextPort.type };
+                });
+                if (conflicts.length) {
+                    showToast(`已断开 ${conflicts.length} 条类型冲突连线，可撤销。`, 'warning');
+                }
+                invalidateNodePortCache?.(id);
+                onConnectionsChanged();
+                connectionProjection?.nodeGeometryChanged(id);
+                scheduleSave();
+                void nodeData.refreshFileImport();
+                return true;
+            } finally {
+                changing = false;
+            }
+        }
+        nodeData.replaceOriginalFile = (candidate, workflowId) => changeSource(candidate, 'original', workflowId);
+        nodeData.changeFromOriginalFile = mode => changeSource(null, mode);
         bindFileImportNode({ node: nodeData, getWorkflowId: getActiveWorkflowId, windowRef, isCurrent,
             onStatus(status) {
                 const edges = state.connections.filter(edge => edge.from.nodeId === id);
@@ -1302,63 +1381,17 @@ export function createNodeLifecycleApi({
                 }
                 return warnings.join('；');
             },
-            async onReplace(report, refresh) {
+            async onReplace() {
                 const choose = windowRef.__cainflowDesktop?.chooseFileImport;
-                if (!choose) { report(nodeData.fileImportStatus, '请在 CainFlow 桌面选择原文件。'); return; }
-                if (replacing || state.runningNodeIds?.has(id)) return;
+                if (!choose) { showToast('请在 CainFlow 桌面选择原文件。', 'warning'); return; }
                 const workflowId = getActiveWorkflowId();
-                if (!workflowId) return;
+                if (!workflowId || !canChange(workflowId) || replacing) return;
                 replacing = true;
                 try {
                     const candidate = normalizeFileImport(await choose(workflowId, id));
-                    if (!candidate?.id || !isCurrent() || getActiveWorkflowId() !== workflowId || state.runningNodeIds?.has(id)) return;
-                    const nextPort = fileImportOutput(candidate);
-                    const conflicts = state.connections.filter(edge => edge.from.nodeId === id
-                        && (edge.from.port !== nextPort.name || edge.type && edge.type !== nextPort.type));
-                    if (conflicts.length) {
-                        pendingConflictIds = new Set(conflicts.map(edge => edge.id));
-                        const paths = conflicts.flatMap(edge => {
-                            const path = edge.id && documentRef.querySelector(`[data-conn-id="${CSS.escape(edge.id)}"]`);
-                            if (!path) return [];
-                            path.classList.add('file-import-connection-warning');
-                            return [path];
-                        });
-                        const targets = conflicts.map(({ to }) => {
-                            const target = state.nodes.get(to.nodeId);
-                            return `${target?.customTitle || nodeConfigs[target?.type]?.title || to.nodeId} · ${to.port}`;
-                        });
-                        let confirmed;
-                        try {
-                            confirmed = await confirmAction({
-                                documentRef, title: '更换原文件', confirmLabel: '更换并断开连线',
-                                message: `新文件的${nextPort.label}与以下输入类型冲突，确认后将断开这些连线：\n${targets.join('\n')}`,
-                                danger: true
-                            });
-                        }
-                        finally {
-                            pendingConflictIds.clear();
-                            paths.forEach(path => path.classList.remove('file-import-connection-warning'));
-                        }
-                        if (!confirmed || !isCurrent() || getActiveWorkflowId() !== workflowId || state.runningNodeIds?.has(id)) return;
-                    }
-                    pushHistory();
-                    nodeData.fileImport = candidate;
-                    const port = el.querySelector('.node-port.output');
-                    port.dataset.port = nextPort.name;
-                    port.dataset.type = nextPort.type;
-                    port.querySelector('.port-dot').className = `port-dot type-${nextPort.type}`;
-                    port.querySelector('.port-label').textContent = nextPort.label;
-                    if (conflicts.length) {
-                        state.connections = state.connections.filter(edge => !conflicts.includes(edge));
-                        showToast(`已更换文件并断开 ${conflicts.length} 条类型冲突连线，可撤销。`, 'warning');
-                    }
-                    invalidateNodePortCache?.(id);
-                    onConnectionsChanged();
-                    connectionProjection?.nodeGeometryChanged(id);
-                    scheduleSave();
-                    await refresh();
+                    if (candidate?.id) await nodeData.replaceOriginalFile(candidate, workflowId);
                 } catch {
-                    if (isCurrent()) report(nodeData.fileImportStatus, '无法关联选中的原文件。');
+                    if (canChange(workflowId)) showToast('无法关联选中的原文件。', 'warning');
                 } finally {
                     replacing = false;
                 }
@@ -1379,6 +1412,7 @@ export function createNodeLifecycleApi({
             return null;
         }
         let effectiveRestoreData = restoreData || getNodeDefaultRestoreData(normalizedType);
+        const originalFile = isOriginalFileImport({ ...effectiveRestoreData, type });
         if (effectiveRestoreData) {
             const { collapsed, collapsedExpandedHeight, collapsedCollapsedExpandedHeight, ...expandedData } = effectiveRestoreData;
             const legacyExpandedHeight = Number(collapsedExpandedHeight || collapsedCollapsedExpandedHeight);
@@ -1388,6 +1422,11 @@ export function createNodeLifecycleApi({
             }
             effectiveRestoreData = expandedData;
         }
+        if (originalFile) effectiveRestoreData = {
+            ...effectiveRestoreData,
+            importMode: 'original',
+            fileImport: normalizeFileImport(effectiveRestoreData?.fileImport ?? effectiveRestoreData?.data?.fileImport)
+        };
         const restoreLayoutOptions = silent ? { save: false } : {};
         const id = effectiveRestoreData?.id ? effectiveRestoreData.id : generateId();
         const isChat = normalizedType === 'TextChat';
@@ -1406,6 +1445,7 @@ export function createNodeLifecycleApi({
         }
         const el = documentRef.createElement('div');
         el.className = `node ${config.cssClass}`;
+        el.classList.toggle('node-file-import', originalFile);
         // TextChat shares the card chrome while keeping text-based sizing.
         if (usesImageCard || isChat) el.classList.add('image-first-card');
         el.id = id;
@@ -1872,8 +1912,9 @@ export function createNodeLifecycleApi({
         if (nodeData.isSucceeded) el.classList.add('completed');
         if (!nodeData.enabled) el.classList.add('disabled');
         state.nodes.set(id, nodeData);
-        if (normalizedType === 'FileImport') {
-            nodeData.fileImport = normalizeFileImport(effectiveRestoreData?.fileImport);
+        if (originalFile) {
+            nodeData.importMode = 'original';
+            nodeData.fileImport = effectiveRestoreData.fileImport;
         }
         if (observeFileImports) bindVisibleFileImportNode(nodeData);
         el.addEventListener('load', (event) => {
@@ -1884,7 +1925,7 @@ export function createNodeLifecycleApi({
         }, true);
         bindNodeSizeObserver(nodeData);
 
-        const restoreImages = restoreData && definitionHasCapability(config, NODE_CAPABILITIES.IMAGE_RESTORE)
+        const restoreImages = restoreData && !originalFile && definitionHasCapability(config, NODE_CAPABILITIES.IMAGE_RESTORE)
             && !isPreviousTransientImageGenerate;
         if (restoreImages || hasLegacyImageGenerateAsset) {
             enqueueImageRestoreTask(async () => {

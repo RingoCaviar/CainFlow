@@ -62,7 +62,7 @@ class CanvasPlanStep(BaseModel):
         ),
     )
     assetKey: str | None = Field(
-        default=None, description='Saved media key from read_canvas nodes[].assets for a new ImageImport node.'
+        default=None, description='Saved image media key from read_canvas nodes[].assets for a new Import node (ImageImport).'
     )
     modelId: str | None = Field(default=None, description='Configured ImageGenerate model ID from list_models.')
     providerId: str | None = Field(default=None, description='Provider ID bound to the chosen model in list_models.')
@@ -245,7 +245,7 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
 
         Use step IDs for connection targets and connectionId for a single wire. Returns the revision and step-to-node bindings.
         Connect existing image outputs directly. Use assetKey from read_canvas nodes[].assets for a new ImageImport.
-        To replace the image in an existing ImageImport, use the editor.
+        For existing original files, use the output ports reported by read_canvas. Bind or replace original files in the desktop editor.
 
         For history images, use import_history. Canvas MCP has no file upload for other local images. When the user
         requests import and your client has authorized access to the files and editor UI, use the editor's image import

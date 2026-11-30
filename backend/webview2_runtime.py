@@ -162,6 +162,9 @@ def install_webview2_initialization_hook(result, edge_module=None, *, file_drop_
         if not isinstance(node_id, str) or not 0 < len(node_id) <= 200:
             return
         reply = {'type': 'cainflow-file-import-result', 'nodeId': node_id}
+        request_id = message.get('requestId')
+        if isinstance(request_id, str) and len(request_id) == 36:
+            reply['requestId'] = request_id
         try:
             files = list(args.get_AdditionalObjects() or ())
             if len(files) != 1 or 'CoreWebView2File' not in str(type(files[0])) or not files[0].Path:

@@ -1,4 +1,4 @@
-import { createFileImportRunReader, fileImportOutput, findImageFileSource, getFileDerivedInputConnection, hasOriginalFileInput } from '../workflow/file-import.js';
+import { createFileImportRunReader, fileImportOutput, findImageFileSource, getFileDerivedInputConnection, hasOriginalFileInput, isOriginalFileImport } from '../workflow/file-import.js';
 import { splitTextForTextSplitNode } from '../../core/common-utils.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
 import { getNodeModelConfigurationIssue } from './model-configuration-readiness.js';
@@ -1156,7 +1156,7 @@ export function createWorkflowRunnerApi({
                 getEnabledNodeOutputValue(state.nodes.get(edge.from.nodeId), toNode, edge.from.port, plan)));
             return values.flat().filter(value => value !== undefined && value !== null);
         }
-        const original = fromNode.type === 'FileImport' ? fromNode :
+        const original = isOriginalFileImport(fromNode) ? fromNode :
             portName === 'image' ? findImageFileSource(fromNode, state) : null;
         if (original) {
             if (!originalReaders.has(plan)) originalReaders.set(plan, createFileImportRunReader(getActiveWorkflowId()));
@@ -1371,7 +1371,7 @@ export function createWorkflowRunnerApi({
         for (const connection of plan.inputConnectionsByNode[nodeId] || []) {
             if (!promptPortIds.has(connection.to.port)) continue;
             const fromNode = state.nodes.get(connection.from.nodeId);
-            if (fromNode?.type === 'FileImport' && fromNode.enabled !== false && connection.from.port === 'text'
+            if (isOriginalFileImport(fromNode) && fromNode.enabled !== false && connection.from.port === 'text'
                 && fileImportOutput(fromNode.fileImport ?? fromNode.data?.fileImport).type === 'text') return true;
             if (fromNode?.type === 'Text' && connection.from.port === 'text' && getFileDerivedInputConnection(fromNode, state, 'text')) return true;
             if (['TextSplit', 'TextMerge'].includes(fromNode?.type) && hasOriginalFileInput(fromNode, state)) return true;
@@ -2176,7 +2176,7 @@ export function createWorkflowRunnerApi({
     }
 
     async function executeNodeAttempt(node, inputs, signal, connections, plan) {
-        if (node.type === 'FileImport') {
+        if (isOriginalFileImport(node)) {
             const port = fileImportOutput(node.fileImport ?? node.data?.fileImport).name;
             await getEnabledNodeOutputValue(node, { type: 'ImagePreview' }, port, plan);
             signal?.throwIfAborted();
@@ -2727,19 +2727,19 @@ export function createWorkflowRunnerApi({
         const emptyImageNodes = [];
         for (const nid of order) {
             const node = state.nodes.get(nid);
-            if (node && node.enabled !== false && node.type === 'ImageImport' && !(await restoreImageImportOutput(node))) {
+            if (node?.enabled !== false && node?.type === 'ImageImport' && !isOriginalFileImport(node) && !(await restoreImageImportOutput(node))) {
                 emptyImageNodes.push(nid);
             }
         }
 
         if (emptyImageNodes.length > 0) {
-            showToast(`执行中止：当前路径中有 ${emptyImageNodes.length} 个图片导入节点未加载图片`, 'error', 5000);
+            showToast(`执行中止：当前路径中有 ${emptyImageNodes.length} 个导入节点未加载图片`, 'error', 5000);
             emptyImageNodes.forEach((nid) => {
                 const node = state.nodes.get(nid);
                 if (node) {
                     const error = new Error('未载入素材图片');
                     showNodeExecutionFailure(node, error);
-                    addLog('error', '前置检查未通过', `节点「图片导入」(${nid}) 未载入素材图片`, null, { nodeId: nid, nodeTitle: getNodeDisplayTitle(node) });
+                    addLog('error', '前置检查未通过', `节点「导入」(${nid}) 未载入素材图片`, null, { nodeId: nid, nodeTitle: getNodeDisplayTitle(node) });
                 }
             });
             connectionProjection?.nodeAppearanceChanged(emptyImageNodes);

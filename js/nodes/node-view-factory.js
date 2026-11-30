@@ -18,7 +18,7 @@ import {
 import { getImageAspectSelectState, normalizeImageSizeControls, resolveImageRequestSize } from '../features/execution/image-generation-size.js';
 import { getImageParameterValues, renderImageParameterOptions, supportsImageWebSearch } from './image-parameter-controls.js';
 import { splitTextForTextSplitNode } from '../core/common-utils.js';
-import { fileImportOutput } from '../features/workflow/file-import.js';
+import { fileImportOutput, isOriginalFileImport } from '../features/workflow/file-import.js';
 import { applyReferenceImagePorts } from './reference-image-ports.js';
 import { renderCommerceImageSetBody } from './commerce-image-set-view.js';
 import { renderProductRetouchBody } from './product-retouch-view.js';
@@ -155,7 +155,9 @@ function getTextMergeInputPorts(restoreData = {}) {
 }
 
 export function getDynamicNodePorts(type, direction, restoreData) {
-    if (type === 'FileImport' && direction === 'outputs') return [fileImportOutput(restoreData?.fileImport ?? restoreData?.data?.fileImport)];
+    if (direction === 'outputs' && isOriginalFileImport({ ...restoreData, type })) {
+        return [fileImportOutput(restoreData?.fileImport ?? restoreData?.data?.fileImport)];
+    }
     if (type === 'TextSplit' && direction === 'outputs') return getTextSplitOutputPorts(restoreData);
     if (type === 'TextMerge' && direction === 'inputs') return getTextMergeInputPorts(restoreData);
     if (type === 'ImageMerge' && direction === 'inputs') return getImageMergeInputPorts(restoreData);
@@ -385,7 +387,7 @@ function renderImageImportBody(id, restoreData) {
     return `
         <div class="image-resize-mode-shell image-import-mode-shell">
             <div class="image-resize-mode-group image-import-mode-group">
-                <button type="button" class="image-resize-mode-btn image-import-mode-btn ${importMode === 'upload' ? 'active' : ''}" data-target="${id}" data-mode="upload">上传</button>
+                <button type="button" class="image-resize-mode-btn image-import-mode-btn ${importMode === 'upload' ? 'active' : ''}" data-target="${id}" data-mode="upload">本地</button>
                 <button type="button" class="image-resize-mode-btn image-import-mode-btn ${importMode === 'url' ? 'active' : ''}" data-target="${id}" data-mode="url">URL</button>
             </div>
         </div>
@@ -404,7 +406,21 @@ function renderImageImportBody(id, restoreData) {
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
                 选择文件
             </button>
+            <button type="button" class="select-file-btn" data-image-import-copy hidden>上传图片副本</button>
             <input type="file" accept="image/*" id="${id}-file" style="display:none" />
+            <div class="original-file-import">
+                <div class="file-drop-zone original-file-preview">
+                    <textarea class="text-node-editor" data-file-import-preview aria-label="原文件内容" readonly hidden></textarea>
+                    <img data-file-import-image alt="原图预览" draggable="false" hidden>
+                    <video data-file-import-video controls preload="metadata" hidden></video>
+                    <small data-file-import-details></small>
+                </div>
+                <div class="original-file-actions">
+                    <button type="button" class="select-file-btn" data-file-import-open title="打开原文件" disabled></button>
+                    <button type="button" class="select-file-btn" data-file-import-replace>选择原文件</button>
+                </div>
+                <small data-file-import-status role="status" hidden></small>
+            </div>
         </div>
 
         <div class="image-import-url-section ${importMode === 'url' ? '' : 'hidden'}" id="${id}-url-section">
@@ -1326,14 +1342,6 @@ function renderNodeBody(type, id, restoreData, state) {
     if (type === 'ImageMerge') return renderImageMergeBody(id);
     if (type === 'ImageCompare') return renderImageCompareBody(id);
     if (type === 'Text') return renderTextBody(id, restoreData);
-    if (type === 'FileImport') return `
-        <button type="button" data-file-import-open title="打开原文件">${escapeHtml(restoreData?.fileImport?.name || '选择原文件')}</button>
-        <textarea class="text-node-editor" data-file-import-preview aria-label="原文件内容" readonly></textarea>
-        <img data-file-import-image alt="原图预览" style="max-width:100%;max-height:260px;object-fit:contain" hidden>
-        <video data-file-import-video controls preload="metadata" style="max-width:100%;max-height:260px" hidden></video>
-        <small data-file-import-details></small>
-        <button type="button" data-file-import-replace>选择原文件</button>
-        <small data-file-import-status role="status"></small>`;
     if (type === 'TextMerge') return renderTextMergeBody(id);
     if (type === 'TextSplit') return renderTextSplitBody(id, restoreData);
     if (type === 'CustomParams') return renderCustomParamsBody(id, restoreData);

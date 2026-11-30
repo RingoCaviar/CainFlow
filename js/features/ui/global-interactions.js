@@ -1,6 +1,6 @@
 import { canUseCanvasShortcuts, isModalOrFullscreenOpen, isTextEditingTarget } from './shortcut-guard.js';
 import { AGENT_RESULT_DRAG_TYPE, takeAgentResultDrag } from '../prompt-agent/prompt-agent-result-drag.js';
-import { normalizeFileImport } from '../workflow/file-import.js';
+import { IMPORT_NODE_TYPE, isOriginalFileImport, normalizeFileImport } from '../workflow/file-import.js';
 
 /**
  * Handles global interactions such as image drag/drop, paste, and Escape.
@@ -24,12 +24,12 @@ export function createGlobalInteractionsApi({
     documentRef = document,
     windowRef = window
 }) {
-    function getImageDropTargetNodeId(event) {
+    function getImportDropTargetNodeId(event) {
         const targetNodeEl = event.target.closest('.node');
         if (!targetNodeEl) return null;
 
         const node = state.nodes.get(targetNodeEl.id);
-        return node?.type === 'ImageImport' ? targetNodeEl.id : null;
+        return node?.type === IMPORT_NODE_TYPE ? targetNodeEl.id : null;
     }
 
     function isNodeRunning(nodeId) {
@@ -50,7 +50,7 @@ export function createGlobalInteractionsApi({
     }
 
     function importImageDataAtDrop(event, imageData, message, { forceCreate = false } = {}) {
-        const targetNodeId = forceCreate ? null : getImageDropTargetNodeId(event);
+        const targetNodeId = forceCreate ? null : getImportDropTargetNodeId(event);
         if (targetNodeId) {
             if (isNodeRunning(targetNodeId)) {
                 showToast('节点正在运行，暂不能修改图片', 'warning');
@@ -75,7 +75,7 @@ export function createGlobalInteractionsApi({
         native?.addEventListener?.('message', ({ data }) => {
             if (data?.type !== 'cainflow-file-import-result') return;
             const drop = pendingFileDrops.get(data.nodeId);
-            if (!drop) return;
+            if (!drop || drop.requestId !== data.requestId) return;
             clearTimeout(drop.timer);
             pendingFileDrops.delete(data.nodeId);
             const fileImport = normalizeFileImport(data.fileImport);
@@ -125,17 +125,22 @@ export function createGlobalInteractionsApi({
                 const workflowId = getActiveWorkflowId();
                 if (!workflowId) return;
                 const position = viewportApi.screenToCanvas(e.clientX, e.clientY);
+                const targetId = droppedFiles.length === 1 ? getImportDropTargetNodeId(e) : null;
+                const target = state.nodes.get(targetId);
+                if (target && (isNodeRunning(target.id) || target.enabled === false || target.isClone || !target.replaceOriginalFile)) return;
                 const results = await Promise.all(droppedFiles.map(file => new Promise(resolve => {
-                    const nodeId = 'file-' + windowRef.crypto.randomUUID();
+                    const nodeId = target?.id || 'file-' + windowRef.crypto.randomUUID();
+                    if (pendingFileDrops.has(nodeId)) return resolve({ error: '正在读取此节点的原文件。' });
                     const unavailable = () => {
                         clearTimeout(timer);
                         pendingFileDrops.delete(nodeId);
                         resolve({ error: '无法读取拖入文件的原始位置。' });
                     };
+                    const requestId = windowRef.crypto.randomUUID();
                     const timer = setTimeout(unavailable, 10000);
-                    pendingFileDrops.set(nodeId, { timer, resolve });
+                    pendingFileDrops.set(nodeId, { requestId, timer, resolve });
                     try {
-                        native.postMessageWithAdditionalObjects({ type: 'cainflow-file-import', workflowId, nodeId }, [file]);
+                        native.postMessageWithAdditionalObjects({ type: 'cainflow-file-import', workflowId, nodeId, requestId }, [file]);
                     } catch {
                         unavailable();
                     }
@@ -143,12 +148,17 @@ export function createGlobalInteractionsApi({
                 await waitForStableCanvas();
                 const nodes = results.filter(result => result.fileImport).map((result, index) => ({
                     ...result,
-                    type: 'FileImport',
+                    type: IMPORT_NODE_TYPE,
+                    importMode: 'original',
                     x: position.x + (index % 4) * 300,
                     y: position.y + Math.floor(index / 4) * 230
                 }));
                 if (nodes.length) {
-                    if (getActiveWorkflowId() === workflowId) {
+                    if (target) {
+                        if (state.nodes.get(target.id) === target && getActiveWorkflowId() === workflowId) {
+                            await target.replaceOriginalFile(nodes[0].fileImport, workflowId);
+                        } else showToast('画布已切换，无法更换原文件。', 'warning');
+                    } else if (getActiveWorkflowId() === workflowId) {
                         pushHistory?.();
                         nodes.forEach(node => addNode(node.type, node.x, node.y, node, Boolean(pushHistory)));
                         scheduleSave();
@@ -163,8 +173,8 @@ export function createGlobalInteractionsApi({
             }
             const files = droppedFiles.filter((file) => file.type.startsWith('image/'));
             if (files.length > 0) {
-                const targetNodeId = getImageDropTargetNodeId(e);
-                if (targetNodeId && files.length === 1) {
+                const targetNodeId = getImportDropTargetNodeId(e);
+                if (targetNodeId && files.length === 1 && !isOriginalFileImport(state.nodes.get(targetNodeId))) {
                     if (isNodeRunning(targetNodeId)) {
                         showToast('节点正在运行，暂不能修改图片', 'warning');
                         return;
@@ -250,7 +260,7 @@ export function createGlobalInteractionsApi({
                 const selectedId = getSingleSelectedNodeId();
                 if (selectedId) {
                     const node = state.nodes.get(selectedId);
-                    if (node && node.type === 'ImageImport') {
+                    if (node?.type === IMPORT_NODE_TYPE && !isOriginalFileImport(node)) {
                         targetNodeId = selectedId;
                     }
                 }

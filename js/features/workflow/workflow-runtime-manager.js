@@ -1,5 +1,5 @@
 import { normalizeVisualStyle, normalizeVisualStyleDetailLevel } from '../visual-style/visual-style.js';
-import { hasOriginalFileInput, isOriginalFileUrl, stripOriginalFileCopies } from './file-import.js';
+import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl, stripOriginalFileCopies } from './file-import.js';
 import { cleanupElementResources } from '../../core/common-utils.js';
 import { renderWorkflowRunControls } from '../ui/workflow-toolbar-status.js';
 import { createInitialState } from '../../core/state.js';
@@ -306,15 +306,16 @@ export function serializeRuntimeNode(node, doc) {
         if (node.data?.imageAssetReady === true) serialized.imageAssetReady = true;
         if (node.data?.imageHydratedAt) serialized.imageHydratedAt = node.data.imageHydratedAt;
     }
-    if (node.type === 'ImageImport') {
+    if (isOriginalFileImport(node)) {
+        const reference = node.fileImport ?? node.data?.fileImport;
+        serialized.importMode = 'original';
+        serialized.fileImport = reference ? { ...reference } : null;
+    } else if (node.type === 'ImageImport') {
         serialized.importMode = readElementControlValue(doc, `${node.id}-import-mode`, node.importMode || 'upload');
         serialized.imageUrl = readElementControlValue(doc, `${node.id}-url-input`, node.imageUrl || '');
         serialized.imageImportAssetKey = imageImportAssetKey;
         if (node.data?.imageAssetReady === true) serialized.imageAssetReady = true;
         if (node.data?.imageHydratedAt) serialized.imageHydratedAt = node.data.imageHydratedAt;
-    }
-    if (node.type === 'FileImport' && (node.fileImport ?? node.data?.fileImport)) {
-        serialized.fileImport = { ...(node.fileImport ?? node.data.fileImport) };
     }
     if (node.type === 'ImageResize') {
         Object.assign(serialized, readImageResizeSettings(node));

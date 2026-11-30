@@ -3,6 +3,17 @@ const IMAGE_DISPLAY_TYPES = new Set(['ImagePreview', 'ImageSave', 'ImageCompare'
 const watchedFiles = new Set();
 let watchTimer;
 
+export const IMPORT_NODE_TYPE = 'ImageImport';
+
+export function normalizeImportNodeType(type) {
+    return type === 'FileImport' ? IMPORT_NODE_TYPE : type;
+}
+
+export function isOriginalFileImport(node) {
+    return node?.type === 'FileImport' || (node?.type === IMPORT_NODE_TYPE
+        && (node.importMode === 'original' || Boolean(node.fileImport ?? node.data?.fileImport)));
+}
+
 export function fileImportOutput(fileImport) {
     const kind = Object.hasOwn(FILE_OUTPUT_LABELS, fileImport?.kind) ? fileImport.kind : 'text';
     return { name: kind, type: kind, label: FILE_OUTPUT_LABELS[kind] };
@@ -20,10 +31,15 @@ export function normalizeFileImport(value) {
 }
 
 export function projectFileImportForShare(node) {
-    if (node?.type !== 'FileImport') return node;
-    const fileImport = normalizeFileImport(node.fileImport);
+    if (!isOriginalFileImport(node)) return node;
+    const fileImport = normalizeFileImport(node.fileImport ?? node.data?.fileImport);
     if (fileImport) delete fileImport.id;
-    return { ...node, fileImport };
+    const shared = { ...node, fileImport };
+    if (node.data?.fileImport) {
+        const { fileImport: localReference, ...data } = node.data;
+        shared.data = data;
+    }
+    return shared;
 }
 
 function fileImportUrl(action, workflowId, nodeId, fileImport, version) {
@@ -117,7 +133,7 @@ export function findImageFileSource(node, state) {
         if (edge?.from.port !== 'image') return null;
         node = state.nodes.get(edge.from.nodeId);
     }
-    return node?.type === 'FileImport' && node.enabled !== false && fileImportOutput(node.fileImport ?? node.data?.fileImport).name === 'image' ? node : null;
+    return isOriginalFileImport(node) && node.enabled !== false && fileImportOutput(node.fileImport ?? node.data?.fileImport).name === 'image' ? node : null;
 }
 
 const FORWARDING_NODES = new Set(['Text', 'TextSplit', 'TextMerge', 'ImagePreview', 'ImageSave', 'ImageCompare', 'ImageMerge', 'CustomParams']);
@@ -131,7 +147,7 @@ export function hasOriginalFileInput(node, state) {
             if (edge.to.nodeId !== id) return false;
             const source = state.nodes.get(edge.from.nodeId);
             if (!source || source.enabled === false) return false;
-            return source.type === 'FileImport' || (FORWARDING_NODES.has(source.type) && check(source.id));
+            return isOriginalFileImport(source) || (FORWARDING_NODES.has(source.type) && check(source.id));
         });
     }
     return check(node.id);
@@ -141,7 +157,7 @@ export function getFileDerivedInputConnection(node, state, port) {
     const edge = state.connections.findLast(connection => connection.to.nodeId === node.id && connection.to.port === port
         && state.nodes.has(connection.from.nodeId) && state.nodes.get(connection.from.nodeId).enabled !== false);
     const source = edge && state.nodes.get(edge.from.nodeId);
-    return source?.type === 'FileImport' || hasOriginalFileInput(source, state) ? edge : null;
+    return isOriginalFileImport(source) || hasOriginalFileInput(source, state) ? edge : null;
 }
 
 export function originalFileRequestHeaders(node, state) {
@@ -181,10 +197,13 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
     const open = node.el.querySelector('[data-file-import-open]');
     const replace = node.el.querySelector('[data-file-import-replace]');
     const report = (state, message) => {
-        if (!isCurrent()) return;
+        if (!isCurrent() || !isOriginalFileImport(node)) return;
         node.fileImportStatus = state;
-        status.textContent = [message, onStatus?.(state)].filter(Boolean).join(' ');
-        if (replace) replace.textContent = state === 'ready' ? '更换文件' : '重新定位';
+        const text = [message, onStatus?.(state)].filter(Boolean).join(' ');
+        if (status.textContent !== text) status.textContent = text;
+        status.hidden = !text;
+        const label = state === 'ready' ? '更换文件' : '重新定位';
+        if (replace.textContent !== label) replace.textContent = label;
     };
     let mediaError;
     for (const media of [image, video].filter(Boolean)) {
@@ -200,8 +219,34 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
     let failed;
     let openError = '';
     let currentReference;
+    const resetPreview = fileImport => {
+        version = undefined;
+        mediaError = '';
+        failed = undefined;
+        openError = '';
+        open.textContent = fileImport?.name || '原文件';
+        open.disabled = !fileImport?.id;
+        details.textContent = '';
+        preview.hidden = fileImportOutput(fileImport).name !== 'text';
+        preview.value = '';
+        for (const media of [image, video]) {
+            media.hidden = true;
+            media.removeAttribute('src');
+        }
+        video.load();
+    };
     const refresh = async () => {
-        if (inFlight || !isCurrent()) return;
+        if (!isCurrent()) return;
+        if (!isOriginalFileImport(node)) {
+            if (currentReference !== undefined) {
+                resetPreview(null);
+                currentReference = undefined;
+                delete node.fileImportStatus;
+                watchedFiles.delete(watch);
+            }
+            return;
+        }
+        if (inFlight) return;
         watchedFiles.add(watch);
         watchTimer ??= setInterval(() => {
             for (const listener of watchedFiles) {
@@ -213,19 +258,10 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
         const workflowId = getWorkflowId();
         if (!workflowId) return;
         const fileImport = node.fileImport;
-        const changedReference = fileImport !== currentReference;
-        currentReference = fileImport;
-        if (changedReference) {
-            version = undefined;
-            mediaError = '';
-            failed = undefined;
-            openError = '';
-            open.textContent = fileImport?.name || '选择原文件';
-            open.disabled = !fileImport?.id;
-            preview.hidden = fileImportOutput(fileImport).name !== 'text';
-            if (image) { image.hidden = true; image.removeAttribute('src'); }
-            if (video) { video.hidden = true; video.removeAttribute('src'); }
-            preview.value = '';
+        if (fileImport !== currentReference) {
+            currentReference = fileImport;
+            resetPreview(fileImport);
+            if (fileImport?.id) report('loading', '正在读取原文件…');
         }
         if (!fileImport?.id) {
             report('unbound', '请重新定位原文件。');
@@ -243,7 +279,7 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
                 const url = fileImportUrl('content', workflowId, node.id, fileImport, info.version);
                 if (image && info.kind === 'image') { image.src = url; image.hidden = false; }
                 if (video && info.kind === 'video') { video.src = url; video.hidden = false; }
-                if (details) details.textContent = `${info.mime} · ${new Intl.NumberFormat().format(info.size)} B`;
+                if (details) details.textContent = [info.mime, Number.isSafeInteger(info.size) ? `${new Intl.NumberFormat().format(info.size)} B` : ''].filter(Boolean).join(' · ');
                 version = info.version;
             }
             failed = false;
@@ -261,11 +297,12 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
             if (isCurrent() && node.fileImport !== fileImport) void refresh();
         }
     };
-    const watch = { refresh, isCurrent, windowRef };
+    const watch = { refresh, isCurrent: () => isCurrent() && isOriginalFileImport(node), windowRef };
     if (node.fileImport?.id) report('loading', '正在读取原文件…');
     void refresh();
     node.refreshFileImport = refresh;
-    replace?.addEventListener('click', () => onReplace?.(report, refresh));
+    node.chooseOriginalFile = () => onReplace?.();
+    replace.addEventListener('click', node.chooseOriginalFile);
     open.addEventListener('click', async () => {
         try {
             openError = '';

@@ -416,16 +416,15 @@ export function createMediaControllerApi({
 
         const write = (async () => {
             const mediaAsset = await saveWorkflowImportMediaAsset(imageData, getActiveWorkflowId(), nodeId);
-            if (state.nodes.get(nodeId) !== node || node.imageImportWriteToken !== writeToken) {
-                if (mediaAsset?.mediaTemporaryOwnerId && mediaAsset?.asset_key) {
-                    await removeMediaReference('workflow-operation', mediaAsset.mediaTemporaryOwnerId, mediaAsset.asset_key);
-                }
+            const assetKey = mediaAsset?.asset_key || '';
+            if (!assetKey) return false;
+            const isCurrentWrite = () => state.nodes.get(nodeId) === node && node.imageImportWriteToken === writeToken;
+            const publishResult = !isCurrentWrite() ? false : beforePublish && await beforePublish();
+            if (publishResult === false || !isCurrentWrite()) {
+                if (mediaAsset.mediaTemporaryOwnerId) await removeMediaReference('workflow-operation', mediaAsset.mediaTemporaryOwnerId, assetKey);
                 return false;
             }
             rememberWorkflowMediaOperation(node, [mediaAsset]);
-            const assetKey = mediaAsset?.asset_key || '';
-            if (!assetKey) return false;
-            beforePublish?.();
             markImageImportAssetReady(node, assetKey, 1);
             await syncImageImportSourceState(nodeId, { refreshDependents: true });
             scheduleDisplayImageMemorySweep({ delayMs: displayImageMemoryManager.releaseGraceMs });
@@ -1283,7 +1282,7 @@ export function createMediaControllerApi({
     async function syncImageImportSourceState(nodeId, options = {}) {
         const { refreshDependents = false } = options;
         const node = getNodeById(nodeId);
-        if (!node || node.type !== 'ImageImport') return null;
+        if (!node || node.type !== 'ImageImport' || node.importMode === 'original') return null;
 
         node.data = node.data || {};
         node.importMode = node.importMode === 'url' ? 'url' : 'upload';
@@ -2456,21 +2455,49 @@ export function createMediaControllerApi({
         const urlInput = queryNodeControl(el, `#${id}-url-input`);
         const urlPreview = queryNodeControl(el, `#${id}-url-preview`);
         const modeInput = queryNodeControl(el, `#${id}-import-mode`);
-        const openImagePicker = () => {
+        const openUploadPicker = () => {
             if (!fileInput) return;
             fileInput.value = '';
             fileInput.click();
         };
+        const openImagePicker = () => {
+            const node = getNodeById(id);
+            if (documentRef.defaultView?.__cainflowDesktop?.chooseFileImport && node?.chooseOriginalFile) {
+                void node.chooseOriginalFile();
+                return;
+            }
+            openUploadPicker();
+        };
 
-        void syncImageImportSourceState(id);
+        const importNode = getNodeById(id);
+        if (importNode) {
+            importNode.syncImportMode = () => {
+                modeInput.value = importNode.importMode === 'original' ? 'upload' : importNode.importMode;
+                updateImageImportModeState(id);
+            };
+            importNode.prepareOriginalFileImport = () => {
+                importNode.imageImportWriteToken = Number(importNode.imageImportWriteToken || 0) + 1;
+                importNode.originalSourceVersion = (importNode.originalSourceVersion || 0) + 1;
+                clearStaleImageImportAssetState(importNode);
+                importNode.imageData = null;
+                importNode.imageDataList = [];
+                delete importNode.agentReferenceSource;
+                for (const key of ['image', 'images', 'imageDescription', 'mediaIntegrity', 'imageHydratedAt']) delete importNode.data[key];
+                renderImageImportUploadState(id);
+            };
+        }
+        if (importNode?.importMode !== 'original') void syncImageImportSourceState(id);
 
         queryNodeControls(el, `.image-import-mode-btn[data-target="${id}"]`).forEach((btn) => {
             btn.addEventListener('click', async (e) => {
                 e.stopPropagation();
                 if (!modeInput) return;
                 const previous = getNodeById(id);
-                if (previous?.imageImportAssetKey || previous?.data?.mediaAssetKeys?.length) pushHistory();
-                modeInput.value = btn.dataset.mode || 'upload';
+                const nextMode = btn.dataset.mode || 'upload';
+                if (previous?.importMode === 'original') {
+                    if (nextMode === 'upload' || !await previous.changeFromOriginalFile?.(nextMode)) return;
+                } else if (previous?.imageImportAssetKey || previous?.data?.mediaAssetKeys?.length) pushHistory();
+                modeInput.value = nextMode;
                 urlPreviewScheduler.cancel();
                 const node = getNodeById(id);
                 if (node) node.importMode = modeInput.value;
@@ -2479,6 +2506,11 @@ export function createMediaControllerApi({
             });
         });
 
+        const uploadCopy = queryNodeControl(el, '[data-image-import-copy]');
+        uploadCopy?.addEventListener('click', event => {
+            event.stopPropagation();
+            openUploadPicker();
+        });
         selectBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             openImagePicker();
@@ -2493,11 +2525,8 @@ export function createMediaControllerApi({
         dropZone.addEventListener('dragleave', () => {
             dropZone.style.borderColor = '';
         });
-        dropZone.addEventListener('drop', (e) => {
-            e.preventDefault();
+        dropZone.addEventListener('drop', () => {
             dropZone.style.borderColor = '';
-            const file = e.dataTransfer.files[0];
-            if (file && file.type.startsWith('image/')) loadImageFile(id, file);
         });
 
         dropZone.addEventListener('click', event => {
@@ -2577,10 +2606,11 @@ export function createMediaControllerApi({
             showToast('节点正在运行，暂不能修改图片', 'warning');
             return;
         }
+        const node = getNodeById(nodeId);
+        if (!node) return;
+        const originalSourceVersion = node.originalSourceVersion;
         const reader = new FileReader();
         reader.onload = async (e) => {
-            const node = getNodeById(nodeId);
-            if (!node) return;
 
             const rawData = e.target.result;
             const autoResizeEnabled = state.imageAutoResizeEnabled !== false;
@@ -2594,14 +2624,24 @@ export function createMediaControllerApi({
                 addLog('info', '图片自动缩小', `原始分辨率 ${result.originalRes} -> 目标分辨率 ${result.newRes}`);
             }
 
-            if (getNodeById(nodeId) !== node || isNodeRunning(nodeId)) return;
+            if (getNodeById(nodeId) !== node || isNodeRunning(nodeId) || node.originalSourceVersion !== originalSourceVersion) return;
+            const publish = () => {
+                node.importMode = 'upload';
+                node.imageUrl = '';
+                node.imageImportFileName = typeof file.name === 'string' ? file.name : '';
+                node.imageData = data;
+                node.data ||= {};
+                node.data.image = data;
+            };
+            if (node.importMode === 'original') {
+                await persistImageImportData(nodeId, node, data, async () => {
+                    if (node.originalSourceVersion !== originalSourceVersion || !await node.changeFromOriginalFile?.('upload')) return false;
+                    publish();
+                });
+                return;
+            }
             if (node.imageImportAssetKey || node.data?.imageImportAssetKey || node.mediaAssetKeys?.length || node.data?.mediaAssetKeys?.length) pushHistory();
-            node.importMode = 'upload';
-            node.imageUrl = '';
-            node.imageImportFileName = typeof file.name === 'string' ? file.name : '';
-            node.imageData = data;
-            node.data = node.data || {};
-            node.data.image = data;
+            publish();
             await persistImageImportData(nodeId, node, data);
         };
         reader.readAsDataURL(file);
@@ -2613,7 +2653,7 @@ export function createMediaControllerApi({
             showToast('节点正在运行，暂不能修改图片', 'warning');
             return false;
         }
-        if (!node || node.type !== 'ImageImport' || !isInlineImageData(imageData)) return false;
+        if (!node || node.type !== 'ImageImport' || node.importMode === 'original' || !isInlineImageData(imageData)) return false;
         const hasStoredImage = node.imageImportAssetKey || node.data?.imageImportAssetKey || node.mediaAssetKeys?.length || node.data?.mediaAssetKeys?.length;
         if (publishAfterSave && hasStoredImage) return false;
         if (hasStoredImage) pushHistory();
@@ -2637,7 +2677,7 @@ export function createMediaControllerApi({
             showToast('节点正在运行，暂不能修改图片', 'warning');
             return;
         }
-        if (!node) return;
+        if (!node || node.importMode === 'original') return;
 
         const imageUrl = String(rawUrl || '').trim();
         if (node.imageImportAssetKey || node.data?.imageImportAssetKey || node.mediaAssetKeys?.length || node.data?.mediaAssetKeys?.length) pushHistory();

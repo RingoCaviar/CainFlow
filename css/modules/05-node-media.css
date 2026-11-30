@@ -1,4 +1,52 @@
 /* Node-specific: Image Import */
+.node-import:not(.node-file-import) .original-file-import,
+.node-file-import .image-import-upload-section > .file-drop-zone,
+.node-file-import .image-import-upload-section > .select-file-btn,
+.node.image-first-card .original-file-preview > [hidden],
+.select-file-btn[data-image-import-copy][hidden],
+.image-parameter-panel[data-import-mode="original"] .select-file-btn:not([data-image-import-copy]) {
+    display: none;
+}
+
+.node-import .original-file-preview {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+}
+
+.original-file-preview {
+    cursor: default;
+}
+
+.original-file-preview :is(img, video, textarea) {
+    width: 100%;
+    max-height: 260px;
+    object-fit: contain;
+}
+
+.original-file-preview textarea {
+    min-height: 100px;
+}
+
+.original-file-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.original-file-actions button:first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+}
+
+.original-file-actions button:last-child {
+    flex-shrink: 0;
+}
+
 .node-import .node-header-color {
     background: linear-gradient(90deg, var(--accent-purple), var(--accent-pink));
 }

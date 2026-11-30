@@ -17,7 +17,7 @@ import { createCommerceImageSetView } from '../../nodes/commerce-image-set-view.
 import { createProductRetouchView } from '../../nodes/product-retouch-view.js';
 import { createImageGenerationBatchView } from './image-generation-batch.js';
 
-const nodeLabels = { VisualStyle: '画面风格', ImageGenerate: '图片生成', TextChat: '智能对话', ECommerceImageSet: '电商套图', ProductRetouch: '产品精修', ImageImport: '图片导入', ImagePreview: '图片预览', ImageResize: '缩放图片', ColorReset: '复位颜色', ImageCompare: '图片对比', ImageMerge: '多图合一', ImageSave: '保存节点', CameraControl: '视角控制' };
+const nodeLabels = { VisualStyle: '画面风格', ImageGenerate: '图片生成', TextChat: '智能对话', ECommerceImageSet: '电商套图', ProductRetouch: '产品精修', ImageImport: '导入', ImagePreview: '图片预览', ImageResize: '缩放图片', ColorReset: '复位颜色', ImageCompare: '图片对比', ImageMerge: '多图合一', ImageSave: '保存节点', CameraControl: '视角控制' };
 const dockWidthKeys = new Map([
     ['ECommerceImageSet', 'cainflow_ecommerce_image_set_dock_width'],
     ['ProductRetouch', 'cainflow_product_retouch_dock_width']
@@ -401,7 +401,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             scroll.scrollTop = scrollTop;
             return;
         }
-        const compactImport = current.type === 'ImageImport' && panel.dataset.importMode === 'upload';
+        const compactImport = current.type === 'ImageImport' && panel.dataset.importMode !== 'url';
         const modeWidth = current.parameterRoot.querySelector('.image-import-mode-shell')?.offsetWidth || 112;
         const desiredWidth = current.type === 'CameraControl' ? 300 : compactImport ? modeWidth + 72 : currentWidthPreference();
         // Position with the same minimum width that CSS actually renders.
@@ -674,7 +674,8 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                     message = node.data?.mediaIntegrity?.state === 'missing'
                         ? '已保存的图片暂不可用，请从媒体管理恢复' : '等待已保存图片的预览';
                 } else {
-                    message = byUrl ? '输入链接后预览图片' : '将图片拖到这里';
+                    message = byUrl ? '输入链接后预览图片' : documentRef.defaultView?.__cainflowDesktop?.chooseFileImport
+                        ? '将文件拖到这里' : '将图片拖到这里';
                     action = byUrl ? 'url' : 'file';
                     label = byUrl ? '输入图片链接' : '选择文件';
                 }
@@ -760,6 +761,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             const mode = documentRef.getElementById(`${node.id}-import-mode`)?.value || node.importMode || 'upload';
             if (view.urlFields.hidden !== (mode !== 'url')) view.urlFields.hidden = mode !== 'url';
             view.urlFields.classList.toggle('hidden', mode !== 'url');
+            if (view.uploadCopy) view.uploadCopy.hidden = mode === 'url' || !(node.importMode === 'original' || documentRef.defaultView?.__cainflowDesktop?.chooseFileImport);
             setText(view.model, mode === 'url' ? 'URL 来源' : '本地素材');
         } else if (node.type === 'ImagePreview') {
             const { count } = projectImageOutput(node, getCanonicalImageList(node));
@@ -815,8 +817,8 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         view.inputs?.refresh();
         if (current === node) {
             panel.dataset.importMode = node.type === 'ImageImport'
-                ? (view.urlFields.hidden ? 'upload' : 'url') : '';
-            widthHandle.hidden = node.type === 'ImageImport' && panel.dataset.importMode === 'upload';
+                ? (node.importMode === 'original' ? 'original' : view.urlFields.hidden ? 'upload' : 'url') : '';
+            widthHandle.hidden = node.type === 'ImageImport' && panel.dataset.importMode !== 'url';
             const running = state.runningNodeIds?.has(node.id) || ['waiting', 'running'].includes(node.runStatus) || node.el.classList.contains('running');
             const isChat = node.type === 'TextChat';
             const generationCount = node.type === 'ImageGenerate' ? readImageGenerationSettings(node, documentRef).generationCount : 1;
@@ -1161,7 +1163,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const form = documentRef.createElement('div');
         form.className = 'node-body image-first-parameter-content'; form.dataset.nodeId = node.id;
         const sections = [], observed = [];
-        let summary = null, model = null, inputs = null, references = null, urlFields = null, cameraOpen = null, cameraPrompt = null, selectFile = null;
+        let summary = null, model = null, inputs = null, references = null, urlFields = null, cameraOpen = null, cameraPrompt = null, selectFile = null, uploadCopy = null;
         let promptDisclosure = null;
         if (node.type !== 'ImageMerge') {
             summary = documentRef.createElement('div'); summary.className = 'image-first-summary';
@@ -1178,6 +1180,8 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             const source = documentRef.createElement('div');
             source.className = 'image-import-source-settings';
             if (selectFile) source.append(selectFile);
+            uploadCopy = body.querySelector('[data-image-import-copy]');
+            if (uploadCopy) source.append(uploadCopy);
             const urlSection = body.querySelector(`[id="${node.id}-url-section"]`);
             urlFields = documentRef.createElement('div'); urlFields.className = 'image-import-url-fields';
             urlFields.dataset.imageImportMode = 'url';
@@ -1231,7 +1235,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             const actions = body.querySelector('.save-btn-group');
             if (actions) form.append(actions);
         }
-        registerView(node, { form, fragment: documentRef.createDocumentFragment(), sections, model, references, inputs, urlFields, cameraOpen, cameraPrompt, selectFile,
+        registerView(node, { form, fragment: documentRef.createDocumentFragment(), sections, model, references, inputs, urlFields, cameraOpen, cameraPrompt, selectFile, uploadCopy,
             group: node.type !== 'ImageImport' ? 'input' : null }, observed);
     }
     function installProcessing(node) {

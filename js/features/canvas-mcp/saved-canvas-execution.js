@@ -12,13 +12,13 @@ import {
 import { resolveWorkflowExecutionPlan } from '../execution/workflow-execution-plan.js';
 import { buildInputBatches, shouldRunNodeForEachInput } from '../execution/workflow-runner.js';
 import { createReferenceImageCatalog } from '../media/reference-image-catalog.js';
-import { fileImportOutput, findImageFileSource, getFileDerivedInputConnection, hasOriginalFileInput, originalFileValue } from '../workflow/file-import.js';
+import { fileImportOutput, findImageFileSource, getFileDerivedInputConnection, hasOriginalFileInput, isOriginalFileImport, originalFileValue } from '../workflow/file-import.js';
 import { migrateLegacyWorkflowData } from '../persistence/legacy-node-migration.js';
 import { normalizeVisualStyle } from '../visual-style/visual-style.js';
 import { generateSavedImages, generateSavedVideos, runSavedConversation, savedExecutionError } from './saved-canvas-provider-execution.js';
 
 export const SAVED_EXECUTABLE_TYPES = Object.freeze([
-    'Text', 'TextMerge', 'TextSplit', 'CustomParams', 'TextChat', 'FileImport', 'ImageImport', 'ImagePreview', 'ImageMerge',
+    'Text', 'TextMerge', 'TextSplit', 'CustomParams', 'TextChat', 'ImageImport', 'ImagePreview', 'ImageMerge',
     'ImageCompare', 'VisualStyle', 'CameraControl', 'ImageGenerate', 'VideoGenerate'
 ]);
 
@@ -166,7 +166,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
     async function outputFor(node, port, resolvingParams) {
         const output = outputs.get(node.id);
         if (output) return output[port];
-        const original = node.type === 'FileImport' ? node :
+        const original = isOriginalFileImport(node) ? node :
             port === 'image' ? findImageFileSource(node, state) : null;
         if (original) return readOriginal(original, port);
         if (node.type === 'Text' && port === 'text') {
@@ -249,12 +249,12 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
     }
 
     async function executeNode(node, inputs, nodeSignal) {
+        if (isOriginalFileImport(node)) {
+            const port = fileImportOutput(node.data.fileImport).name;
+            return { [port]: await readOriginal(node, port) };
+        }
         const providerContext = { state, signal: nodeSignal, requestProvider, resolveMentions };
         switch (node.type) {
-            case 'FileImport': {
-                const port = fileImportOutput(node.data.fileImport).name;
-                return { [port]: await readOriginal(node, port) };
-            }
             case 'Text': {
                 const texts = getTextInputList(inputs.text);
                 const text = Object.hasOwn(inputs, 'text') ? texts[0] || '' : node.data.text || '';
@@ -364,9 +364,10 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             const output = await executeNode(node, await collectInputs(node), nodeSignal);
             nodeSignal?.throwIfAborted();
             outputs.set(id, output);
-            const texts = node.type === 'FileImport' || (['Text', 'TextSplit', 'TextMerge'].includes(node.type) && hasOriginalFileInput(node, state)) ? [] :
+            const original = isOriginalFileImport(node);
+            const texts = original || (['Text', 'TextSplit', 'TextMerge'].includes(node.type) && hasOriginalFileInput(node, state)) ? [] :
                 getTextInputList(output.text ?? entriesForNumberedPorts(output, 'part_').map(([, value]) => value));
-            const images = node.type === 'FileImport' || (['ImagePreview', 'ImageMerge', 'ImageCompare'].includes(node.type) && hasOriginalFileInput(node, state))
+            const images = original || (['ImagePreview', 'ImageMerge', 'ImageCompare'].includes(node.type) && hasOriginalFileInput(node, state))
                 ? [] : normalizeImageList(output.image);
             const mediaAssetKeys = node.type === 'ImageImport' ? getImageImportMediaAssetReferences(node) : node.data.mediaAssetKeys || [];
             outcomes.set(id, { nodeId: id, succeeded: true, texts, images, mediaAssetKeys });

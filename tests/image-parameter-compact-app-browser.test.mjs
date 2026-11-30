@@ -307,7 +307,7 @@ test('text node height remains stable across repeated zero-distance resize gestu
 
 test('compact editors retain nine node forms, original controls, prompt drafts and ordered connections', { timeout: 60000 }, async () => {
     await withAppBrowser(session, async app => {
-        const emptyNames = ['图片生成', '图片导入', '图片预览', '缩放图片', '复位颜色', '图片对比', '多图合一', '保存成品'];
+        const emptyNames = ['图片生成', '导入', '图片预览', '缩放图片', '复位颜色', '图片对比', '多图合一', '保存成品'];
         for (const [index, name] of emptyNames.entries()) {
             assert.equal(await app.evaluate(`document.querySelector('#image-${index} .image-first-empty-title')?.textContent`), name);
         }

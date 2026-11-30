@@ -5,7 +5,7 @@ function imageOutput(node) {
 export function selectedCanvasImageBatchSources(context) {
     const nodesById = new Map(context.nodes.map(node => [node.id, node]));
     const selected = (context.summary?.selectedIds || []).map(id => nodesById.get(id)).filter(Boolean);
-    const imports = selected.filter(node => node.type === 'ImageImport');
+    const imports = selected.filter(node => node.type === 'ImageImport' && imageOutput(node));
     return (imports.length ? imports : selected.filter(imageOutput)).map(node => node.id);
 }
 
@@ -24,12 +24,14 @@ export function buildCanvasImageBatch(context, { sourceNodeIds = selectedCanvasI
         const node = nodesById.get(id);
         const port = node && imageOutput(node);
         if (!port) throw new Error('批处理图片来源不存在或没有图片输出。');
-        if (!node.enabled || node.running || node.missing || !node.assets.length) {
+        const original = node.fileImport?.type === 'image' && ['ready', 'registered'].includes(node.fileImport.status);
+        const items = original ? [null] : node.assets;
+        if (!node.enabled || node.running || node.missing || !items.length) {
             throw new Error(`「${node.name}」没有可用原图，请检查素材、禁用或运行状态。`);
         }
-        return { node, port: port.name };
+        return { node, port: port.name, items };
     });
-    const stepCount = 1 + sources.reduce((count, { node }) => count + (node.assets.length === 1 ? 2 : node.assets.length * 3), 0);
+    const stepCount = 1 + sources.reduce((count, { items }) => count + (items.length === 1 ? 2 : items.length * 3), 0);
     if (stepCount > 100) throw new Error('批处理超过 100 个画布操作，请分批选择图片。');
     const usedIds = new Set(nodesById.keys());
     const steps = [], connections = [];
@@ -45,11 +47,11 @@ export function buildCanvasImageBatch(context, { sourceNodeIds = selectedCanvasI
     });
     const text = add('batch-prompt', { type: 'Text', title: '批处理提示词', parameters: { text: prompt }, execute: false });
     let branch = 0;
-    for (const { node, port } of sources) {
-        for (const [index, assetKey] of node.assets.entries()) {
+    for (const { node, port, items } of sources) {
+        for (const [index, assetKey] of items.entries()) {
             branch++;
-            const label = node.assets.length > 1 ? `${node.name} · ${index + 1}` : node.name;
-            const image = node.assets.length === 1 ? node.id : add(`batch-source-${branch}`, {
+            const label = items.length > 1 ? `${node.name} · ${index + 1}` : node.name;
+            const image = items.length === 1 ? node.id : add(`batch-source-${branch}`, {
                 type: 'ImageImport', title: label, assetKey, assetSourceNodeId: node.id, execute: false
             });
             const generator = add(`batch-generate-${branch}`, {
