@@ -17,6 +17,48 @@ function modelPlan(modelId, customParams, options = {}) {
     });
 }
 
+test('Chat Completions sends a PDF as the original attachment alongside the question', () => {
+    const plan = modelPlan('gpt-4.1-mini', {}, {
+        attachments: [{ name: 'brief.pdf', mimeType: 'application/pdf', data: 'JVBERgD/' }]
+    });
+    assert.deepEqual(plan.requestBody.messages[0].content, [
+        { type: 'text', text: 'Hello' },
+        { type: 'file', file: { filename: 'brief.pdf', file_data: 'data:application/pdf;base64,JVBERgD/' } }
+    ]);
+    assert.doesNotMatch(JSON.stringify(plan.preview), /JVBERgD\//);
+});
+
+test('official OpenAI sends TXT bytes to Responses and reads the returned text', async () => {
+    const plan = modelPlan('gpt-4.1-mini', { max_completion_tokens: 200 }, {
+        systemPrompt: 'Read source documents',
+        attachments: [{ name: 'notes.txt', mimeType: 'text/plain', data: 'SGVsbG8K' }]
+    });
+    assert.equal(plan.url, 'https://api.openai.com/v1/responses');
+    assert.deepEqual(plan.requestBody, {
+        model: 'gpt-4.1-mini', store: false, instructions: 'Read source documents', max_output_tokens: 200,
+        input: [{ role: 'user', content: [
+            { type: 'input_text', text: 'Hello' },
+            { type: 'input_file', filename: 'notes.txt', file_data: 'data:text/plain;base64,SGVsbG8K' }
+        ] }]
+    });
+    assert.doesNotMatch(JSON.stringify(plan.preview), /SGVsbG8K/);
+    const result = await requestChatCompletion(plan, { fetchRef: async (_path, request) => {
+        assert.deepEqual(JSON.parse(request.body), plan.requestBody);
+        return Response.json({ output: [
+            { type: 'reasoning', summary: [] },
+            { type: 'message', content: [{ type: 'output_text', text: 'Read the TXT' }] }
+        ] });
+    } });
+    assert.equal(result.text, 'Read the TXT');
+});
+
+test('official OpenAI routes CSV to Responses while a compatible relay keeps its configured API', () => {
+    const attachments = [{ name: 'sheet.csv', mimeType: 'text/csv', data: 'YSxiCg==' }];
+    assert.equal(modelPlan('gpt-4.1-mini', {}, { attachments }).protocol, 'responses');
+    const plan = modelPlan('relay', {}, { provider: { ...provider, endpoint: 'https://relay.example.test/v1' }, attachments });
+    assert.equal(plan.requestBody.messages[0].content[1].file.file_data, 'data:text/csv;base64,YSxiCg==');
+});
+
 test('normalizes old token limits and filters sampling against the official model default or selected effort', () => {
     const custom = { max_tokens: 1024, temperature: 0, top_p: 0.8, logprobs: true, top_logprobs: 2, verbosity: 'low' };
     const old = modelPlan('gpt-5-mini-2025-08-07', custom, { systemPrompt: 'Keep it brief' });

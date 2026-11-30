@@ -106,6 +106,22 @@ test('Agent can wire several scene images to the commerce style input independen
     assert.throws(() => assertCanvasPlanCurrent(legacyPlan, connected), /相关画布内容已变化/);
 });
 
+test('Agent plans can connect registered originals to the public file attachment input', () => {
+    const fileNodes = [
+        { id: 'brief', type: 'ImageImport', importMode: 'original', fileImport: { id: 'a'.repeat(32), name: 'brief.pdf', kind: 'file' } },
+        { id: 'notes', type: 'ImageImport', importMode: 'original', fileImport: { id: 'b'.repeat(32), name: 'notes.txt', kind: 'text' } }
+    ];
+    const context = graph({ nodes: [...fileNodes, { id: 'chat', type: 'TextChat' }], selectedIds: ['chat'] });
+    const attach = (ref, port = 'file') => ({ from: { ref, port }, to: { ref: 'target', port: 'fileAttachments' } });
+    const proposal = connections => ({ version: 1, steps: [{ id: 'target', nodeId: 'chat', type: 'TextChat', execute: false }], connections });
+    const plan = normalizeCanvasPlan(proposal([attach('brief'), attach('notes')]), context);
+    assert.equal(plan.connections.length, 2);
+    assert.deepEqual(projectPlanConnections(plan, [], id => id).map(edge => [edge.from.nodeId, edge.order]), [['brief', 0], ['notes', 1]]);
+    assert.throws(() => normalizeCanvasPlan(proposal([attach('notes', 'text')]), context), /类型不匹配/);
+    assert.throws(() => normalizeCanvasPlan(proposal([attach('brief'), attach('brief')]), context), /文件附件来源不能重复/);
+    assert.doesNotMatch(JSON.stringify(context.read()), /a{32}|b{32}/);
+});
+
 test('Agent reads a detail page summary with provider outputs, without expanding editable fields', () => {
     const node = { id: 'commerce', type: 'ECommerceImageSet', mediaAssetKeys: ['media:provider-image'],
         commerceImageSet: { selectedShotIds: ['detail-overview', 'detail-feature'],

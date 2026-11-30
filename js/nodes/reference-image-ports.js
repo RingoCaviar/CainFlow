@@ -1,3 +1,5 @@
+import { FILE_ATTACHMENTS_PORT, FILE_ATTACHMENT_NODE_TYPES } from '../features/execution/model-file-attachments.js';
+
 export const DEFAULT_REFERENCE_IMAGE_COUNT = 5;
 export const MIN_REFERENCE_IMAGE_COUNT = 0;
 export const MAX_REFERENCE_IMAGE_COUNT = 64;
@@ -32,7 +34,8 @@ export function getReferenceImageInputPorts(restoreData = {}, nodeType = '') {
 
 export function isMultiConnectionInput(nodeType = '', portName = '') {
     return REFERENCE_IMAGE_NODE_TYPES.has(String(nodeType || '')) && portName === REFERENCE_IMAGES_PORT
-        || nodeType === 'ECommerceImageSet' && portName === 'styleReferenceImages';
+        || nodeType === 'ECommerceImageSet' && portName === 'styleReferenceImages'
+        || FILE_ATTACHMENT_NODE_TYPES.has(nodeType) && portName === FILE_ATTACHMENTS_PORT;
 }
 
 export function orderInputConnections(nodeType = '', connections = []) {

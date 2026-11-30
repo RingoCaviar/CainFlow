@@ -25,3 +25,9 @@
 首条端到端运行将 Markdown 原文作为文本连入智能对话节点的提问输入。TXT、图片和视频也必须通过兼容的端口到达下游。定向测试校验下游实际收到的类型、内容和文件版本，并验证原样预览或转发时沿用原文件引用。
 
 PDF、Office 等复杂格式通过兼容下游的契约测试校验原件引用的传递和读取。具体模型的原件输入适配另行交付。编辑器、内置 Agent 和 Canvas MCP 在各自支持的运行范围内共用文件解析与输入校验，缺失或类型冲突时指出受影响的节点和端口。
+
+## 模型的文件附件
+
+文件导入节点的「原件输出」可接到智能对话或图片生成的「文件附件」，每个附件端口可以连接多个原件。运行时从已登记的原文件引用读取该次运行锁定的版本，通过模型接口的附件字段发送原始字节。工作流、请求预览和请求日志只保留引用或必要的附件信息。
+
+OpenAI 官方 Chat Completions 的文档附件支持 PDF。连接 TXT、Word、表格等文档时，对话节点自动使用同一官方供应商的 Responses API，将原文件作为 `input_file` 发送。OpenAI 兼容对话服务使用其配置的接口。原生 Gemini 对话和图片生成使用 `inlineData`，文件格式和大小以所选模型及服务商响应为准。接口缺少文档附件字段、原文件不可读或供应商拒绝请求时，节点显示原因并保留连线。 [OpenAI 文件输入](https://developers.openai.com/api/docs/guides/file-inputs) · [Gemini 文档处理](https://aistudio.google.com/docs/document-processing?generate-content=true) · [Gemini 生图规格](https://aistudio.google.com/docs/models/gemini-nano-banana-2.1)

@@ -2539,6 +2539,21 @@ export function createNodeDomBindingsApi({
         el.addEventListener('dblclick', stopBatchConnectionFollowupClick, true);
 
         const textEditor = type === 'Text' ? el.querySelector('.text-node-editor') : null;
+        const originalTextPreview = type === 'ImageImport' ? el.querySelector('[data-file-import-preview]') : null;
+        if (originalTextPreview) {
+            originalTextPreview.title = '拖动移动节点，双击选取文字';
+            originalTextPreview.addEventListener('dblclick', event => {
+                if (event.altKey || event.ctrlKey || event.metaKey || documentRef.activeElement === originalTextPreview) return;
+                event.preventDefault();
+                originalTextPreview.focus({ preventScroll: true });
+            });
+            originalTextPreview.addEventListener('keydown', event => {
+                if (event.key !== 'Escape') return;
+                event.preventDefault();
+                event.stopPropagation();
+                el.focus({ preventScroll: true });
+            });
+        }
         const isTextEditingSurface = target => textEditor && (
             target === textEditor || (!target.closest('.node-header, button, input, textarea, select, .port, .node-resize-handle, .text-multi-nav')
                 && (target === el || target.closest('.node-body, .node-glass-bg')))
@@ -2660,10 +2675,15 @@ export function createNodeDomBindingsApi({
             }
 
             const target = e.target;
+            const onOriginalText = target === originalTextPreview;
 
             // Editing owns the body and its padding; retain native caret/selection gestures.
             if (documentRef.activeElement === textEditor && isTextEditingSurface(target) && !e.altKey) {
                 if (target !== textEditor) e.preventDefault();
+                e.stopPropagation();
+                return;
+            }
+            if (onOriginalText && documentRef.activeElement === target && !e.altKey) {
                 e.stopPropagation();
                 return;
             }
@@ -2678,7 +2698,7 @@ export function createNodeDomBindingsApi({
             const dragAreaSelector = '.node-header, .node-glass-bg';
             const isForceDrag = target.matches(dragAreaSelector) || (target.parentElement && target.parentElement.matches(dragAreaSelector));
 
-            if (isInteractive && !isForceDrag && !imageResultSurface && target !== textEditor) return;
+            if (isInteractive && !isForceDrag && !imageResultSurface && target !== textEditor && !onOriginalText) return;
 
             const node = state.nodes.get(id);
             if (!(node?.parameterRoot && node.type === 'ImagePreview' && mediaSurface)) canvasContainer.focus();

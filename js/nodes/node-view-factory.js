@@ -18,7 +18,7 @@ import {
 import { getImageAspectSelectState, normalizeImageSizeControls, resolveImageRequestSize } from '../features/execution/image-generation-size.js';
 import { getImageParameterValues, renderImageParameterOptions, supportsImageWebSearch } from './image-parameter-controls.js';
 import { splitTextForTextSplitNode } from '../core/common-utils.js';
-import { fileImportOutput, isOriginalFileImport } from '../features/workflow/file-import.js';
+import { fileImportOutputs, isOriginalFileImport } from '../features/workflow/file-import.js';
 import { applyReferenceImagePorts } from './reference-image-ports.js';
 import { renderCommerceImageSetBody } from './commerce-image-set-view.js';
 import { renderProductRetouchBody } from './product-retouch-view.js';
@@ -36,7 +36,7 @@ function escapeHtml(value) {
         .replace(/'/g, '&#39;');
 }
 
-function renderPorts(id, ports, direction) {
+export function renderPorts(id, ports, direction) {
     if (!ports.length) return '';
 
     const items = ports.map((port) => {
@@ -156,7 +156,7 @@ function getTextMergeInputPorts(restoreData = {}) {
 
 export function getDynamicNodePorts(type, direction, restoreData) {
     if (direction === 'outputs' && isOriginalFileImport({ ...restoreData, type })) {
-        return [fileImportOutput(restoreData?.fileImport ?? restoreData?.data?.fileImport)];
+        return fileImportOutputs(restoreData?.fileImport ?? restoreData?.data?.fileImport);
     }
     if (type === 'TextSplit' && direction === 'outputs') return getTextSplitOutputPorts(restoreData);
     if (type === 'TextMerge' && direction === 'inputs') return getTextMergeInputPorts(restoreData);

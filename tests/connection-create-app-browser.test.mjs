@@ -1,6 +1,7 @@
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 
 const session = {
     autoCheckUpdatesOnLoad: false,
@@ -59,6 +60,61 @@ async function savedConnectionRecords(app, count = 1, newNodeId = '') {
 async function savedConnections(app, count = 1, newNodeId = '') {
     return (await savedConnectionRecords(app, count, newNodeId)).map(({ from, to }) => ({ from, to }));
 }
+
+test('an original PDF connects to chat and Gemini image generation and sends its versioned bytes on run', { timeout: 45000 }, async () => {
+    const reference = 'd'.repeat(32);
+    const models = [...session.models, { id: 'gemini', modelId: 'gemini-nano-banana-2.1', name: '受控 Gemini', protocol: 'google', taskType: 'image', providerIds: ['google'] }];
+    const providers = [...session.providers, { id: 'google', name: '受控 Google', endpoint: 'https://generativelanguage.googleapis.com', apikey: 'test' }];
+    await withAppBrowser({ ...session, models, providers, nodes: [
+        { id: 'original', type: 'ImageImport', x: 70, y: 220, importMode: 'original', fileImport: { id: reference, name: 'brief.pdf', kind: 'file', mime: 'application/pdf', size: 6 } },
+        { id: 'target', type: 'TextChat', x: 530, y: 140, apiConfigId: 'chat', providerId: 'p', prompt: 'Read the brief' },
+        { id: 'image-target', type: 'ImageGenerate', x: 530, y: 390, apiConfigId: 'gemini', providerId: 'google', prompt: 'Illustrate the brief' }
+    ] }, async app => {
+        const source = '#original [data-port="file"] .port-dot';
+        for (const id of ['target', 'image-target']) {
+            await dragFromPort(app, source, await point(app, `#${id} [data-port="fileAttachments"] .port-dot`), false);
+        }
+        assert.deepEqual(await savedConnections(app, 2), [
+            { from: { nodeId: 'original', port: 'file' }, to: { nodeId: 'target', port: 'fileAttachments' } },
+            { from: { nodeId: 'original', port: 'file' }, to: { nodeId: 'image-target', port: 'fileAttachments' } }
+        ]);
+        assert.equal(await app.evaluate('window.readAttachmentUrl'), undefined);
+        await app.evaluate(runWorkflowShortcut);
+        await app.waitFor('Boolean(window.fileAttachmentRequest && window.nativeImageAttachmentRequest)');
+        assert.match(await app.evaluate('window.readAttachmentUrl'), /[?&]v=v1(?:&|$)/);
+        assert.equal(await app.evaluate('window.fileAttachmentPrivate'), '1');
+        assert.deepEqual(await app.evaluate('window.fileAttachmentRequest.messages[0].content'), [
+            { type: 'text', text: 'Read the brief' },
+            { type: 'file', file: { filename: 'brief.pdf', file_data: 'data:application/pdf;base64,JVBERgD/' } }
+        ]);
+        assert.deepEqual(await app.evaluate('window.nativeImageAttachmentRequest.contents[0].parts'), [
+            { text: 'Illustrate the brief' }, { inlineData: { mimeType: 'application/pdf', data: 'JVBERgD/' } }
+        ]);
+    }, { initScript: `(() => {
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+            if (String(url).startsWith('/api/storage/file-imports/info?')) {
+                return Promise.resolve(Response.json({ name: 'brief.pdf', kind: 'file', mime: 'application/pdf', size: 6, version: 'v1' }));
+            }
+            if (String(url).startsWith('/api/storage/file-imports/content?')) {
+                window.readAttachmentUrl = url;
+                return Promise.resolve(new Response(new Uint8Array([37, 80, 68, 70, 0, 255])));
+            }
+            if (url === '/proxy') {
+                const request = JSON.parse(options.body);
+                if (request.contents) {
+                    window.nativeImageAttachmentRequest = request;
+                    const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRuoAAAAASUVORK5CYII=';
+                    return Promise.resolve(Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data } }] } }] }));
+                }
+                window.fileAttachmentRequest = request;
+                window.fileAttachmentPrivate = new Headers(options.headers).get('X-Cainflow-Private-Input');
+                return Promise.resolve(Response.json({ choices: [{ message: { content: 'Received the PDF' } }] }));
+            }
+            return originalFetch(url, options);
+        };
+    })()` });
+});
 
 test('port feedback names the intended role and explains a rejected target before release', { timeout: 30000 }, async () => {
     const nodes = [...session.nodes, { id: 'image-target', type: 'ImageGenerate', x: 420, y: 200 },

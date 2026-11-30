@@ -19,6 +19,11 @@ export function fileImportOutput(fileImport) {
     return { name: kind, type: kind, label: FILE_OUTPUT_LABELS[kind] };
 }
 
+export function fileImportOutputs(fileImport) {
+    const output = fileImportOutput(fileImport);
+    return output.type === 'file' ? [output] : [output, { name: 'file', type: 'file', label: FILE_OUTPUT_LABELS.file }];
+}
+
 export function normalizeFileImport(value) {
     if (typeof value?.name !== 'string' || !value.name || /[\\/]/.test(value.name)) return null;
     return {
@@ -82,10 +87,10 @@ export async function readFileImportInfo(workflowId, nodeId, fileImport) {
 
 export async function readFileImportOutput(workflowId, node, port, toNode, snapshot) {
     const fileImport = node.fileImport ?? node.data?.fileImport;
-    if (fileImportOutput(fileImport).name !== port) throw Object.assign(new Error('原文件输出与当前连线不兼容。'), { fileImportFailure: true });
-    if (port === 'text') return readFileImportText(workflowId, node.id, fileImport);
+    if (!fileImportOutputs(fileImport).some(output => output.name === port)) throw Object.assign(new Error('原文件输出与当前连线不兼容。'), { fileImportFailure: true });
     const info = snapshot ?? await readFileImportInfo(workflowId, node.id, fileImport);
-    if (info.kind !== port) throw Object.assign(new Error('原文件类型已变化，请检查连线。'), { fileImportFailure: true });
+    if (port !== 'file' && info.kind !== port) throw Object.assign(new Error('原文件类型已变化，请检查连线。'), { fileImportFailure: true });
+    if (port === 'text') return readFileImportText(workflowId, node.id, fileImport, info.version);
     const url = fileImportUrl('content', workflowId, node.id, fileImport, info.version);
     if (port === 'video' || (port === 'image' && IMAGE_DISPLAY_TYPES.has(toNode?.type))) {
         const access = await fileImportResponse(url, { headers: { Range: 'bytes=0-0' } });
@@ -115,7 +120,6 @@ export function createFileImportRunReader(workflowId) {
         const output = JSON.stringify([node.id, port, port === 'image' && display]);
         if (!values.has(output)) values.set(output, Promise.resolve().then(async () => {
             const source = { id: node.id, fileImport: reference };
-            if (port === 'text') return readFileImportOutput(workflowId, source, port, toNode);
             if (!snapshots.has(node.id)) snapshots.set(node.id, readFileImportInfo(workflowId, node.id, reference));
             return readFileImportOutput(workflowId, source, port, toNode, await snapshots.get(node.id));
         }).catch(error => { error.fileImportFailure = true; throw error; }));
@@ -239,6 +243,7 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
     let inFlight = false;
     let failed;
     let openError = '';
+    let textPreviewError = '';
     let currentReference;
     const resetPreview = fileImport => {
         version = undefined;
@@ -246,6 +251,7 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
         mediaError = '';
         failed = undefined;
         openError = '';
+        textPreviewError = '';
         const filename = fileImport?.name || '原文件';
         name.textContent = filename;
         name.title = filename;
@@ -304,9 +310,18 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
             if (!isCurrent() || node.fileImport !== fileImport || getWorkflowId() !== workflowId) return;
             if (info.version !== version || failed) {
                 mediaError = '';
-                const text = info.kind === 'text' ? await readFileImportText(workflowId, node.id, fileImport, info.version) : '';
+                textPreviewError = '';
+                let text = '';
+                if (info.kind === 'text') {
+                    try {
+                        text = await readFileImportText(workflowId, node.id, fileImport, info.version);
+                    } catch (error) {
+                        if (error.code !== 'text_encoding') throw error;
+                        textPreviewError = '无法预览此文本编码。原件仍可连接「文件附件」。';
+                    }
+                }
                 if (!isCurrent() || node.fileImport !== fileImport || getWorkflowId() !== workflowId) return;
-                previewKind = info.kind;
+                previewKind = textPreviewError ? 'file' : info.kind;
                 preview.value = text;
                 const url = fileImportUrl('content', workflowId, node.id, fileImport, info.version);
                 if (info.kind === 'image') image.src = url;
@@ -318,7 +333,7 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
                 version = info.version;
             }
             failed = false;
-            report(mediaError ? 'unavailable' : 'ready', mediaError || openError);
+            report(mediaError ? 'unavailable' : 'ready', mediaError || openError || textPreviewError);
         } catch (error) {
             if (isCurrent() && node.fileImport === fileImport) {
                 failed = true;

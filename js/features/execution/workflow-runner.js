@@ -1,4 +1,5 @@
 import { createFileImportRunReader, fileImportOutput, findImageFileSource, getFileDerivedInputConnection, hasOriginalFileInput, isOriginalFileImport } from '../workflow/file-import.js';
+import { FILE_ATTACHMENTS_PORT } from './model-file-attachments.js';
 import { splitTextForTextSplitNode } from '../../core/common-utils.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
 import { getNodeModelConfigurationIssue } from './model-configuration-readiness.js';
@@ -1448,7 +1449,9 @@ export function createWorkflowRunnerApi({
                     ? captured[key] : generationRevisionApi.captureInputIdentity(connection, outputValue));
             }
             if (outputValue !== undefined) {
-                if (isMultiConnectionInput(node?.type, connection.to.port)) {
+                if (connection.to.port === FILE_ATTACHMENTS_PORT) {
+                    (inputs[FILE_ATTACHMENTS_PORT] ||= []).push(outputValue);
+                } else if (isMultiConnectionInput(node?.type, connection.to.port)) {
                     inputs[connection.to.port] = appendReferenceImages(
                         inputs[connection.to.port],
                         outputValue,
@@ -2177,7 +2180,9 @@ export function createWorkflowRunnerApi({
 
     async function executeNodeAttempt(node, inputs, signal, connections, plan) {
         if (isOriginalFileImport(node)) {
-            const port = fileImportOutput(node.fileImport ?? node.data?.fileImport).name;
+            const usedAsAttachment = state.connections.some(edge => edge.from.nodeId === node.id
+                && edge.from.port === 'file' && edge.to.port === FILE_ATTACHMENTS_PORT);
+            const port = usedAsAttachment ? 'file' : fileImportOutput(node.fileImport ?? node.data?.fileImport).name;
             await getEnabledNodeOutputValue(node, { type: 'ImagePreview' }, port, plan);
             signal?.throwIfAborted();
             return {};

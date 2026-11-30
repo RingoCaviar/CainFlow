@@ -4,7 +4,9 @@
 
 ## 对话
 
-CainFlow 的普通对话使用 [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)。内置模型能力只对 OpenAI 官方端点自动启用。`max_tokens` 和 `max_output_tokens` 会归一为 `max_completion_tokens`；已填写 `max_completion_tokens` 时以它为准。对话使用 `reasoning_effort`，Prompt Agent 的原生搜索使用 Responses API 的 `reasoning.effort`。
+CainFlow 的普通对话使用 [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)。内置模型能力只对 OpenAI 官方端点自动启用。Chat Completions 将 `max_tokens` 和 `max_output_tokens` 归一为 `max_completion_tokens`，并通过 `reasoning_effort` 设置推理档位。
+
+OpenAI 官方对话节点连接 TXT、Word、表格等文档附件时，CainFlow 将该次请求发往 Responses API，保留模型和原始文件。Responses 使用 `input_file`、`max_output_tokens` 和 `reasoning.effort`。仅连接 PDF 或图片时，支持 Chat Completions 的模型继续使用原接口。 [OpenAI 文件输入](https://developers.openai.com/api/docs/guides/file-inputs) · [Responses 迁移指南](https://developers.openai.com/api/docs/guides/migrate-to-responses)
 
 | 模型 | 推理档位 | 省略时 |
 | --- | --- | --- |

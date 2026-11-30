@@ -4,6 +4,7 @@ import test from 'node:test';
 import { executeSavedWorkflow, planSavedWorkflowExecution } from '../js/features/canvas-mcp/saved-canvas-execution.js';
 import { createCanvasImageSourceId } from '../js/features/media/reference-image-identity.js';
 import '../js/features/execution/protocols/openai.js';
+import '../js/features/execution/protocols/google.js';
 import '../js/features/execution/protocols/newapi-image-async.js';
 import '../js/features/execution/protocols/api6789-seedance.js';
 
@@ -240,6 +241,79 @@ test('a saved workflow reads an original Markdown file into the conversation pro
     assert.equal(run.document.nodes[0].text, undefined);
     assert.equal(run.document.nodes[1].text, 'Keep this authored text');
     assert.deepEqual(run.nodeResults.find(node => node.nodeId === 'file').texts, []);
+});
+
+test('saved canvas uploads the same pinned original directly to chat and Gemini image generation', async () => {
+    const reference = 'f'.repeat(32);
+    const saved = document([
+        { id: 'original', type: 'ImageImport', importMode: 'original', fileImport: { id: reference, name: 'brief.pdf', kind: 'file' } },
+        { id: 'chat', type: 'TextChat', apiConfigId: 'chat-model', providerId: 'openai', prompt: 'Read the brief' },
+        { id: 'image', type: 'ImageGenerate', apiConfigId: 'image-model', providerId: 'gemini', prompt: 'Illustrate the brief' }
+    ], [wire('original', 'file', 'chat', 'fileAttachments', 'file'), wire('original', 'file', 'image', 'fileAttachments', 'file')]);
+    const reads = [];
+    const requests = [];
+    const run = await executeSavedWorkflow({ document: saved,
+        models: [
+            { id: 'chat-model', modelId: 'gpt-4o', taskType: 'chat', protocol: 'openai', providerIds: ['openai'] },
+            { id: 'image-model', modelId: 'gemini-nano-banana-2.1', taskType: 'image', protocol: 'google', providerIds: ['gemini'] }
+        ],
+        providers: [
+            { id: 'openai', endpoint: 'https://api.openai.com/v1', apikey: 'test' },
+            { id: 'gemini', endpoint: 'https://generativelanguage.googleapis.com', apikey: 'test' }
+        ],
+        async loadFileValue(nodeId, referenceId, kind, version) {
+            assert.deepEqual([nodeId, referenceId], ['original', reference]);
+            reads.push([kind, version]);
+            if (kind === 'original') return { name: 'brief.pdf', kind: 'file', mime: 'application/pdf', size: 6, version: 'v1' };
+            return 'JVBERgD/';
+        },
+        async saveMedia() { return 'media:image'; },
+        async requestProvider({ body }) {
+            const payload = JSON.parse(body);
+            requests.push(payload);
+            return payload.messages ? Response.json({ choices: [{ message: { content: 'Read it' } }] }) :
+                Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'YQ==' } }] } }] });
+        }
+    });
+    assert.equal(run.outcome, 'completed', JSON.stringify(run.nodeResults));
+    assert.deepEqual(reads, [['original', undefined], ['attachment', 'v1'], ['attachment', 'v1']]);
+    assert.deepEqual(requests.find(request => request.messages).messages[0].content, [
+        { type: 'text', text: 'Read the brief' },
+        { type: 'file', file: { filename: 'brief.pdf', file_data: 'data:application/pdf;base64,JVBERgD/' } }
+    ]);
+    assert.deepEqual(requests.find(request => request.contents).contents[0].parts, [
+        { text: 'Illustrate the brief' }, { inlineData: { mimeType: 'application/pdf', data: 'JVBERgD/' } }
+    ]);
+    assert.doesNotMatch(JSON.stringify(run.document), /JVBERgD\//);
+});
+
+test('saved OpenAI conversation uploads a versioned TXT using Responses and publishes the reply', async () => {
+    const reference = 'e'.repeat(32);
+    const saved = document([
+        { id: 'original', type: 'ImageImport', importMode: 'original', fileImport: { id: reference, name: 'notes.txt', kind: 'text' } },
+        { id: 'chat', type: 'TextChat', apiConfigId: 'chat-model', providerId: 'p', prompt: 'Read the notes' }
+    ], [wire('original', 'file', 'chat', 'fileAttachments', 'file')]);
+    const requests = [];
+    const result = await executeSavedWorkflow({ document: saved,
+        models: [{ id: 'chat-model', modelId: 'gpt-4.1-mini', taskType: 'chat', protocol: 'openai', providerIds: ['p'] }],
+        providers: [{ id: 'p', endpoint: 'https://api.openai.com/v1', apikey: 'test' }],
+        async loadFileValue(nodeId, referenceId, mode, version) {
+            assert.deepEqual([nodeId, referenceId], ['original', reference]);
+            if (mode === 'original') return { name: 'notes.txt', kind: 'text', mime: 'text/plain', size: 6, version: 'v1' };
+            assert.deepEqual([mode, version], ['attachment', 'v1']);
+            return 'aGVsbG8K';
+        },
+        async requestProvider({ url, body }) {
+            requests.push({ url, body: JSON.parse(body) });
+            return Response.json({ output: [{ type: 'message', content: [{ type: 'output_text', text: 'Read it' }] }] });
+        }
+    });
+    assert.equal(result.outcome, 'completed', JSON.stringify(result.nodeResults));
+    assert.equal(requests[0].url, 'https://api.openai.com/v1/responses');
+    assert.deepEqual(requests[0].body.input[0].content.at(-1), {
+        type: 'input_file', filename: 'notes.txt', file_data: 'data:text/plain;base64,aGVsbG8K'
+    });
+    assert.deepEqual(result.nodeResults.find(node => node.nodeId === 'chat').texts, ['Read it']);
 });
 
 test('saved conversations use connected custom parameter values when running the graph or just the conversation', async () => {

@@ -1,4 +1,5 @@
 import { hasOriginalFileInput, isOriginalFileUrl, originalFileRequestHeaders } from '../workflow/file-import.js';
+import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileMime, modelFileRejection, prepareModelFileAttachments, previewFileAttachments } from './model-file-attachments.js';
 import { buildVisualStylePrompt, normalizeVisualStyle, resolveVisualStyle, visualStyleKey, VISUAL_STYLE_FIELDS } from '../visual-style/visual-style.js';
 import { resolveCommerceImageSetStyle } from '../ecommerce-image-set/commerce-art-direction.js';
 import { analyzeVisualStyle } from '../visual-style/visual-style-analysis.js';
@@ -33,7 +34,7 @@ import {
 import { resolveImageRequestSize } from './image-generation-size.js';
 import { resolveCommerceImageGenerationSettings } from './commerce-run-preflight.js';
 import { getOpenAiImageCapabilities } from './openai-image-capabilities.js';
-import { createChatRequestPlan, executeChatRequestPlan, requestChatCompletion } from './chat-request-plan.js';
+import { createChatRequestPlan, executeChatRequestPlan, readChatResponseText, requestChatCompletion, resolveChatRequestTarget } from './chat-request-plan.js';
 import {
     appendReferenceImages,
     clearCanonicalImageOutput,
@@ -1302,6 +1303,13 @@ export function createExecutionCoreApi({
         )
             .forEach((connection) => {
                 const fromNode = state.nodes.get(connection.from.nodeId);
+                if (connection.to.port === FILE_ATTACHMENTS_PORT) {
+                    const file = fromNode?.fileImport ?? fromNode?.data?.fileImport;
+                    if (file && fromNode.enabled !== false) {
+                        (inputs[FILE_ATTACHMENTS_PORT] ||= []).push({ name: file.name, mimeType: modelFileMime(file), size: file.size });
+                    }
+                    return;
+                }
                 const value = getCachedOutputValue(fromNode, connection.from.port);
                 if (requireCompleteReferences && fromNode?.enabled !== false
                     && /^(?:referenceImages|image(?:_\d+)?)$/.test(connection.to.port)) {
@@ -1653,6 +1661,18 @@ export function createExecutionCoreApi({
         const node = state.nodes.get(nodeId);
         if (!node) throw new Error('节点不存在');
         const inputs = collectCachedInputsForNode(nodeId, { requireCompleteReferences: node.type === 'ImageGenerate' });
+        const attachments = inputs[FILE_ATTACHMENTS_PORT];
+        if (attachments?.length) {
+            const task = node.type === 'ImageGenerate' ? 'image' : 'chat';
+            const { modelCfg, apiCfg, protocol } = resolveRequestNodeConfig(node, task);
+            const target = task === 'chat' ? resolveChatRequestTarget({ provider: apiCfg, model: modelCfg, protocol, attachments })
+                : { protocol, url: resolveProviderUrl(apiCfg, modelCfg, task, { inputs }) };
+            return {
+                nodeId, nodeType: node.type, model: modelCfg.name || modelCfg.modelId,
+                provider: apiCfg.name || apiCfg.id || '', ...target, method: 'POST',
+                contentType: 'application/json', requestBody: { attachments: previewFileAttachments(attachments) }
+            };
+        }
         if (node.type === 'ImageGenerate') return buildImageGenerateRequestPreview(node, inputs);
         if (node.type === 'VideoGenerate') return buildVideoGenerateRequestPreview(node, inputs);
         if (node.type === 'TextChat') return buildTextChatRequestPreview(node, inputs);
@@ -2615,6 +2635,9 @@ export function createExecutionCoreApi({
                 const isNewApiAsyncImage = protocol === 'newapi-image-async';
                 const generationCount = singleRetry ? 1 : settings.generationCount;
                 targetGenerationCount = generationCount;
+                const attachments = await prepareModelFileAttachments(inputs[FILE_ATTACHMENTS_PORT], {
+                    task: 'image', protocol
+                }, { signal });
 
                 if (isNewApiAsyncImage) {
                     if (prepared) throw new Error('当前节点需要同步生图协议，请切换模型。');
@@ -2642,7 +2665,7 @@ export function createExecutionCoreApi({
                     if (isTtapiOpenAi) return buildTtapiOpenAiImageRequest({ modelCfg, prompt, resolution, quality, moderation, background, inputs, protocolParams });
                     if (isGoogle) return buildGoogleImageRequest({
                         modelId: modelCfg.modelId, prompt, inputs, aspect, resolution, searchEnabled,
-                        referenceFirst: prepared?.referenceFirst
+                        referenceFirst: prepared?.referenceFirst, attachments
                     });
                     return buildOpenAiImageRequest({
                         modelCfg, prompt, resolution, quality, moderation, background, mask, inputs, protocolParams,
@@ -2697,7 +2720,7 @@ export function createExecutionCoreApi({
                             const requestPayload = isOpenAiImageEdit
                                 ? await buildOpenAiImageEditFormData(requestBody, inputs, modelCfg.modelId, value => getReferenceImageBlob(value, signal))
                                 : JSON.stringify(requestBody);
-                            const loggedRequestBody = isOpenAiImageEdit
+                            const loggedRequestBody = attachments.length ? { attachments: previewFileAttachments(attachments) } : isOpenAiImageEdit
                                 ? getOpenAiImageRequestLogBody(requestBody, inputs, modelCfg.modelId)
                                 : requestBody;
                             if (prepared) {
@@ -2728,23 +2751,25 @@ export function createExecutionCoreApi({
 
                             let result;
                             if (!response.ok) {
-                                const t = await response.text();
+                                const rejection = modelFileRejection(attachments, response.status);
+                                if (rejection) throw fileAttachmentError(rejection);
+                                const t = attachments.length ? '' : await response.text();
                                 result = await recoverImageResultFromFailedResponse(t, response.headers.get('content-type') || '', {
                                     apiCfg,
                                     modelCfg,
                                     url,
-                                    requestBody,
+                                    requestBody: loggedRequestBody,
                                     status: response.status
                                 });
                                 if (!result) {
                                     const errorContext = buildProviderErrorContext(apiCfg, modelCfg, url);
                                     const err = new Error(formatProxyErrorMessage(response.status, t, 'API 错误', errorContext));
-                                    err.serverResponse = { url, requestBody, status: response.status, body: t };
+                                    err.serverResponse = { url, requestBody: loggedRequestBody, status: response.status, body: t };
                                     applyUserFacingError(err, classifyProviderError(response.status, t, errorContext));
                                     throw err;
                                 }
                             } else {
-                                result = await parseJsonResponseOrThrow(response, { apiCfg, modelCfg, url, requestBody });
+                                result = await parseJsonResponseOrThrow(response, { apiCfg, modelCfg, url, requestBody: loggedRequestBody });
                             }
                             if (!result) throw new Error('API 返回了空的 JSON 响应');
 
@@ -2878,7 +2903,7 @@ export function createExecutionCoreApi({
                     const requestPayload = isOpenAiImageEdit
                         ? await buildOpenAiImageEditFormData(requestBody, inputs, modelCfg.modelId, value => getReferenceImageBlob(value, signal))
                         : JSON.stringify(requestBody);
-                    const loggedRequestBody = isOpenAiImageEdit
+                    const loggedRequestBody = attachments.length ? { attachments: previewFileAttachments(attachments) } : isOpenAiImageEdit
                         ? getOpenAiImageRequestLogBody(requestBody, inputs, modelCfg.modelId)
                         : requestBody;
                     logRequestToPanel(
@@ -2903,12 +2928,14 @@ export function createExecutionCoreApi({
                         });
 
                         if (!response.ok) {
-                            const t = await response.text();
+                            const rejection = modelFileRejection(attachments, response.status);
+                            if (rejection) throw fileAttachmentError(rejection);
+                            const t = attachments.length ? '' : await response.text();
                             const recoveredResult = await recoverImageResultFromFailedResponse(t, response.headers.get('content-type') || '', {
                                 apiCfg,
                                 modelCfg,
                                 url,
-                                requestBody,
+                                requestBody: loggedRequestBody,
                                 status: response.status
                             });
                             if (recoveredResult) {
@@ -2924,7 +2951,7 @@ export function createExecutionCoreApi({
                             const err = new Error(formatProxyErrorMessage(response.status, t, 'API 错误', errorContext));
                             err.serverResponse = {
                                 url,
-                                requestBody,
+                                requestBody: loggedRequestBody,
                                 status: response.status,
                                 body: t
                             };
@@ -2936,7 +2963,7 @@ export function createExecutionCoreApi({
                             apiCfg,
                             modelCfg,
                             url,
-                            requestBody
+                            requestBody: loggedRequestBody
                         });
                         if (!result) throw new Error('API 返回了空的 JSON 响应');
 
@@ -3092,16 +3119,21 @@ export function createExecutionCoreApi({
             try {
                 let jsonResponse = null;
                 let responseText = '';
+                const requestProtocol = getEffectiveProtocol(modelCfg, apiCfg);
+                const attachments = await prepareModelFileAttachments(inputs[FILE_ATTACHMENTS_PORT], {
+                    task: 'chat'
+                }, { signal });
                 const chatPlan = createChatRequestPlan({
                     provider: apiCfg,
                     model: modelCfg,
-                    protocol: getEffectiveProtocol(modelCfg, apiCfg),
+                    protocol: requestProtocol,
                     systemPrompt: sysprompt,
                     messages: [{ role: 'user', content: getPrimaryTextInput(prompt) }],
                     media: getOpenAiImageContents(inputs).map((item) => ({ type: 'image', url: item.image_url.url })),
                     searchEnabled: documentRef.getElementById(`${id}-search`)?.checked || false,
                     thinking: node.data?.thinking,
-                    customParams: inputs.params
+                    customParams: inputs.params,
+                    attachments
                 });
                 const { protocol, url, requestBody } = chatPlan;
                 const diagnosticBody = linkedFile ? { source: '文件导入' } : requestBody;
@@ -3117,6 +3149,8 @@ export function createExecutionCoreApi({
                     responseText = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                         const res = await executeChatRequestPlan(chatPlan, { fetchRef, headers, signal });
                         if (!res.ok) {
+                            const rejection = modelFileRejection(attachments, res.status);
+                            if (rejection) throw fileAttachmentError(rejection);
                             const t = linkedFile ? '' : await res.text();
                             const errorContext = buildProviderErrorContext(apiCfg, modelCfg, url);
                             const err = new Error(formatProxyErrorMessage(res.status, t, '请求失败', errorContext));
@@ -3161,6 +3195,8 @@ export function createExecutionCoreApi({
                     responseText = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                         const res = await executeChatRequestPlan(chatPlan, { fetchRef, headers, signal });
                         if (!res.ok) {
+                            const rejection = modelFileRejection(attachments, res.status);
+                            if (rejection) throw fileAttachmentError(rejection);
                             const t = linkedFile ? '' : await res.text();
                             const errorContext = buildProviderErrorContext(apiCfg, modelCfg, url);
                             const err = new Error(formatProxyErrorMessage(res.status, t, '请求失败', errorContext));
@@ -3179,7 +3215,7 @@ export function createExecutionCoreApi({
                             url,
                             requestBody: diagnosticBody
                         });
-                        const resultText = jsonResponse.choices?.[0]?.message?.content || '';
+                        const resultText = readChatResponseText(jsonResponse, protocol);
                         if (!String(resultText || '').trim()) {
                             const err = new Error('API 返回了空回复。');
                             err.serverResponse = JSON.stringify(jsonResponse, null, 2);
@@ -3218,7 +3254,7 @@ export function createExecutionCoreApi({
                 };
             } catch (err) {
                 renderNodeApiGenerationProgress(node, { current: 0, total: 1 });
-                responseArea.innerHTML = `<div class="chat-response-placeholder" style="color:var(--accent-red)">失败: ${err.message}</div>`;
+                responseArea.innerHTML = `<div class="chat-response-placeholder" style="color:var(--accent-red)">失败: ${escapeHtml(err.message)}</div>`;
                 throw err;
             }
         },

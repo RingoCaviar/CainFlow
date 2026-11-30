@@ -1,4 +1,4 @@
-import { bindFileImportNode, fileImportOutput, IMPORT_NODE_TYPE, isOriginalFileImport, normalizeFileImport, normalizeImportNodeType } from '../features/workflow/file-import.js';
+import { bindFileImportNode, fileImportOutputs, IMPORT_NODE_TYPE, isOriginalFileImport, normalizeFileImport, normalizeImportNodeType } from '../features/workflow/file-import.js';
 import { confirmAction } from '../features/ui/app-dialogs.js';
 import { isUniversalInputNode, resolveImageGenerationInputContract, resolveUniversalInput } from './universal-input-policy.js';
 import { normalizeVisualStyle, normalizeVisualStyleDetailLevel } from '../features/visual-style/visual-style.js';
@@ -32,6 +32,7 @@ import { isImageFirstCardNode, rememberImageFirstRestoredSize, getImageFirstRest
 import { captureNodePersistenceExtensions } from './node-persistence-extensions.js';
 import { readGenerationRevision } from './image-generation-revision.js';
 import { isPendingImagePreview, syncNodeMediaAspect } from './node-media-aspect.js';
+import { renderPorts } from './node-view-factory.js';
 
 const ORIGINAL_FILE_PREVIEW_HEIGHTS = { summary: 112, text: 184 };
 
@@ -40,6 +41,7 @@ export function createNodeLifecycleApi({
     selectionApi = createSelectionApi({ state }),
     nodeConfigs,
     createNodeMarkup,
+    bindPorts = () => {},
     nodesLayer,
     generateId,
     getActiveWorkflowId = () => state.activeWorkflowId || '',
@@ -1299,7 +1301,9 @@ export function createNodeLifecycleApi({
             if (!canApply() || changing) return false;
             changing = true;
             try {
-                const nextPort = candidate ? fileImportOutput(candidate) : nodeConfigs[IMPORT_NODE_TYPE].outputs[0];
+                const nextPorts = candidate ? fileImportOutputs(candidate) : nodeConfigs[IMPORT_NODE_TYPE].outputs;
+                const [nextPort] = nextPorts;
+                const keepsOutput = edge => nextPorts.some(port => port.name === edge.from.port && port.type === edge.type);
                 const sourceNode = { ...nodeData, fileImport: candidate, importMode: mode };
                 const findConflicts = () => state.connections.filter(edge => {
                     if (edge.from.nodeId !== id) return false;
@@ -1308,8 +1312,9 @@ export function createNodeLifecycleApi({
                         return Boolean(resolveUniversalInput({ state, sourceNode, sourcePort: nextPort.name, sourceType: nextPort.type,
                             targetNode, role: edge.to.port, ignoreConnectionId: edge.id }).error);
                     }
-                    if (edge.from.port === nextPort.name && edge.type === nextPort.type) return false;
+                    if (keepsOutput(edge)) return false;
                     const input = targetNode?.el?.querySelector(`.node-port.input[data-port="${CSS.escape(edge.to.port)}"]`);
+                    if (edge.from.port === 'file' && input?.dataset.type === 'file') return true;
                     return input?.dataset.type !== 'any' && input?.dataset.type !== nextPort.type;
                 });
                 let conflicts = findConflicts();
@@ -1347,14 +1352,11 @@ export function createNodeLifecycleApi({
                 if (mode === 'url' && imageUrl) nodeData.imageUrl = imageUrl;
                 nodeData.syncImportMode?.();
                 el.classList.toggle('node-file-import', mode === 'original');
-                const port = el.querySelector('.node-port.output');
-                port.dataset.port = nextPort.name;
-                port.dataset.type = nextPort.type;
-                port.querySelector('.port-dot').className = `port-dot type-${nextPort.type}`;
-                port.querySelector('.port-label').textContent = nextPort.label;
+                el.querySelector('.node-outputs-section').outerHTML = renderPorts(id, nextPorts, 'output');
+                bindPorts(el.querySelector('.node-outputs-section'));
                 const conflictsSet = new Set(conflicts);
                 state.connections = state.connections.filter(edge => !conflictsSet.has(edge)).map(edge => {
-                    if (edge.from.nodeId !== id || (edge.from.port === nextPort.name && edge.type === nextPort.type)) return edge;
+                    if (edge.from.nodeId !== id || keepsOutput(edge)) return edge;
                     return { ...edge, from: { ...edge.from, port: nextPort.name }, type: nextPort.type };
                 });
                 if (conflicts.length) {

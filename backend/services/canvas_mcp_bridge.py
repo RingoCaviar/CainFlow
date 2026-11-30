@@ -264,7 +264,8 @@ class CanvasMcpService:
             if not saved or method != 'execute':
                 raise ValueError('No file input context')
             try:
-                return file_imports().read_value(workflow_id, parameters['nodeId'], parameters['referenceId'], parameters.get('kind', 'text'))
+                return file_imports().read_value(workflow_id, parameters['nodeId'], parameters['referenceId'],
+                                                 parameters.get('kind', 'text'), parameters.get('version'))
             except FileImportError as error:
                 raise CanvasWorkerError(str(error), 'input') from error
 

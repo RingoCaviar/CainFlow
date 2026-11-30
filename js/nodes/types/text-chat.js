@@ -1,6 +1,8 @@
 /**
  * 定义智能对话节点的元数据、端口配置与默认尺寸。
  */
+import { FILE_ATTACHMENT_INPUT } from '../../features/execution/model-file-attachments.js';
+
 export const textChatNode = {
     type: 'TextChat',
     title: '智能对话',
@@ -13,6 +15,7 @@ export const textChatNode = {
         { name: 'image_3', type: 'image', label: '参考图 3' },
         { name: 'image_4', type: 'image', label: '参考图 4' },
         { name: 'image_5', type: 'image', label: '参考图 5' },
+        FILE_ATTACHMENT_INPUT,
         { name: 'params', type: 'params', label: '自定义参数' }
     ],
     outputs: [{ name: 'text', type: 'text', label: '回复文本' }],

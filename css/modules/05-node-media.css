@@ -53,6 +53,11 @@
     font: inherit;
     font-size: 14px;
     line-height: 1.55;
+    cursor: grab;
+}
+
+.original-file-preview [data-file-import-preview]:focus {
+    cursor: text;
 }
 
 .original-file-preview [data-file-import-preview]:focus-visible {

@@ -12,7 +12,8 @@ import {
 import { resolveWorkflowExecutionPlan } from '../execution/workflow-execution-plan.js';
 import { buildInputBatches, shouldRunNodeForEachInput } from '../execution/workflow-runner.js';
 import { createReferenceImageCatalog } from '../media/reference-image-catalog.js';
-import { fileImportOutput, findImageFileSource, getFileDerivedInputConnection, hasOriginalFileInput, isOriginalFileImport, originalFileValue } from '../workflow/file-import.js';
+import { fileImportOutput, fileImportOutputs, findImageFileSource, getFileDerivedInputConnection, hasOriginalFileInput, isOriginalFileImport, originalFileValue } from '../workflow/file-import.js';
+import { FILE_ATTACHMENTS_PORT } from '../execution/model-file-attachments.js';
 import { migrateLegacyWorkflowData } from '../persistence/legacy-node-migration.js';
 import { normalizeVisualStyle } from '../visual-style/visual-style.js';
 import { generateSavedImages, generateSavedVideos, runSavedConversation, savedExecutionError } from './saved-canvas-provider-execution.js';
@@ -104,11 +105,21 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
     const cachedOutputs = new Map();
     const media = new Map();
     const originals = new Map();
+    const attachmentSources = new Set(saved.connections.filter(edge => edge.to.port === FILE_ATTACHMENTS_PORT).map(edge => edge.from.nodeId));
+    const originalSnapshots = new Map();
     const readOriginal = (node, port) => {
         const referenceId = node.data.fileImport?.id;
-        if (port !== fileImportOutput(node.data.fileImport).name) return undefined;
-        if (!originals.has(node.id)) originals.set(node.id, Promise.resolve().then(async () => {
+        if (!fileImportOutputs(node.data.fileImport).some(output => output.name === port)) return undefined;
+        const key = JSON.stringify([node.id, port]);
+        if (!originals.has(key)) originals.set(key, Promise.resolve().then(async () => {
             if (!referenceId) throw savedExecutionError('input');
+            if (attachmentSources.has(node.id) && loadFileValue) {
+                if (!originalSnapshots.has(node.id)) originalSnapshots.set(node.id, loadFileValue(node.id, referenceId, 'original'));
+                const snapshot = await originalSnapshots.get(node.id);
+                if (port === 'file') return originalFileValue(saved.workflowId, node.id, { id: referenceId }, snapshot);
+                const value = await loadFileValue(node.id, referenceId, port, snapshot.version);
+                return port === 'video' ? originalFileValue(saved.workflowId, node.id, { id: referenceId }, value) : value;
+            }
             if (port === 'text' && loadFileText) return loadFileText(node.id, referenceId);
             if (!loadFileValue) throw savedExecutionError('input');
             const value = await loadFileValue(node.id, referenceId, port);
@@ -116,8 +127,9 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 ? originalFileValue(saved.workflowId, node.id, { id: referenceId }, value)
                 : value;
         }).catch(error => { error.fileImportFailure = true; throw error; }));
-        return originals.get(node.id);
+        return originals.get(key);
     };
+    const readAttachment = file => loadFileValue(file.fileImport.nodeId, file.fileImport.id, 'attachment', file.version);
     const generationRevision = createImageGenerationRevisionApi({ state,
         getCachedOutputValue: (node, port) => outputs.get(node.id)?.[port] ?? cachedOutputs.get(node.id)?.[port] });
     const referenceCatalog = createReferenceImageCatalog({ state, getImageAsset: readAsset, getHistoryEntry });
@@ -164,10 +176,10 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
     }
 
     async function outputFor(node, port, resolvingParams) {
+        if (isOriginalFileImport(node)) return readOriginal(node, port);
         const output = outputs.get(node.id);
         if (output) return output[port];
-        const original = isOriginalFileImport(node) ? node :
-            port === 'image' ? findImageFileSource(node, state) : null;
+        const original = port === 'image' ? findImageFileSource(node, state) : null;
         if (original) return readOriginal(original, port);
         if (node.type === 'Text' && port === 'text') {
             const edge = getFileDerivedInputConnection(node, state, 'text');
@@ -208,7 +220,9 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             if (!cachedOutputs.has(source.id)) cachedOutputs.set(source.id, Object.create(null));
             cachedOutputs.get(source.id)[edge.from.port] = value;
             const { port } = edge.to;
-            if (isMultiConnectionInput(node.type, port)) {
+            if (port === FILE_ATTACHMENTS_PORT && value !== undefined) {
+                (inputs[port] ||= []).push(value);
+            } else if (isMultiConnectionInput(node.type, port)) {
                 if (!normalizeImageList(value).length) throw savedExecutionError('input');
                 inputs[port] = appendReferenceImages(inputs[port], value, MAX_REFERENCE_IMAGE_COUNT);
             } else if (value !== undefined) inputs[port] = value;
@@ -250,10 +264,10 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
 
     async function executeNode(node, inputs, nodeSignal) {
         if (isOriginalFileImport(node)) {
-            const port = fileImportOutput(node.data.fileImport).name;
+            const port = attachmentSources.has(node.id) ? 'file' : fileImportOutput(node.data.fileImport).name;
             return { [port]: await readOriginal(node, port) };
         }
-        const providerContext = { state, signal: nodeSignal, requestProvider, resolveMentions };
+        const providerContext = { state, signal: nodeSignal, requestProvider, resolveMentions, readAttachment };
         switch (node.type) {
             case 'Text': {
                 const texts = getTextInputList(inputs.text);

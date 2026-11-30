@@ -1958,6 +1958,7 @@ function getNodeLifecycleApi() {
             selectionApi,
             nodeConfigs: NODE_CONFIGS,
             createNodeMarkup,
+            bindPorts: container => nodeDomBindingsApi.bindNodePorts(container),
             nodesLayer,
             generateId,
             getImageAsset,

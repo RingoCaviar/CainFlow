@@ -119,6 +119,35 @@ class FileImportTests(unittest.TestCase):
                         pass
             self.assertEqual([path.name for path in registry.directory.iterdir()], ['file-imports.db'])
 
+    def test_windows_gbk_text_is_readable_without_modifying_the_original(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            text = '电脑配置\r\n处理器：示例'
+            encoded = text.encode('gbk')
+            original = root / '配置.txt'
+            original.write_bytes(encoded)
+            registry = FileImports(root / 'app-data')
+            reference = registry.register('workflow', 'node', original)
+            self.assertEqual(registry.read_text('workflow', 'node', reference['id']), text)
+            self.assertEqual(original.read_bytes(), encoded)
+
+    def test_native_attachment_keeps_original_bytes_and_pins_the_version(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            original = root / 'notes.txt'
+            original.write_bytes(b'\xff\x00\xfe')
+            registry = FileImports(root / 'app-data')
+            reference = registry.register('workflow', 'node', original)
+            scope = ('workflow', 'node', reference['id'])
+            self.assertEqual(registry.read_value(*scope, 'original')['kind'], 'text')
+            with self.assertRaises(FileImportError) as error:
+                registry.read_value(*scope, 'text', reference['version'])
+            self.assertEqual(error.exception.code, 'text_encoding')
+            self.assertEqual(registry.read_value(*scope, 'attachment', reference['version']), '/wD+')
+            original.write_bytes(b'different bytes')
+            with self.assertRaisesRegex(FileImportError, '变更'):
+                registry.read_value(*scope, 'attachment', reference['version'])
+
     def test_complex_original_range_is_scoped_and_returns_exact_bytes(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

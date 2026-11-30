@@ -1,6 +1,7 @@
 import { getOpenAIChatCapabilities } from './openai-chat-capabilities.js';
 import { applyThinking, THINKING_PROFILES } from './thinking-config.js';
 import { resolveProviderUrl } from './provider-request-utils.js';
+import { checkModelFileAttachments, fileAttachmentError, googleFileAttachmentParts, modelFileMime, previewFileAttachments } from './model-file-attachments.js';
 
 export class ChatRequestPlanError extends Error {
     constructor(code, message, details = {}) {
@@ -39,22 +40,63 @@ function validateMedia(media, protocol, capabilities) {
     }
 }
 
-function buildOpenAiBody({ model, messages, systemPrompt, media, systemRole = 'system' }) {
+export function resolveChatRequestTarget({ provider, model, protocol, attachments = [] }) {
+    const url = resolveProviderUrl(provider, model, 'chat');
+    const target = URL.canParse(url) ? new URL(url) : null;
+    if (protocol === 'openai' && target?.origin === 'https://api.openai.com') {
+        const explicitResponses = /^\/v1\/responses\/?$/.test(target.pathname);
+        const profile = getOpenAIChatCapabilities({ model, provider, protocol });
+        const requiresResponses = attachments.some(file => {
+            const mimeType = modelFileMime(file);
+            return mimeType !== 'application/pdf' && !mimeType.startsWith('image/');
+        });
+        if (explicitResponses || requiresResponses || (attachments.length && profile?.chatCompletions === false)) {
+            return { protocol: 'responses', url: explicitResponses ? url : new URL('/v1/responses', target).href };
+        }
+    }
+    return { protocol: protocol === 'google' ? 'google' : 'openai', url };
+}
+
+function buildOpenAiBody({ model, messages, systemPrompt, media, attachments, systemRole = 'system' }) {
     const requestMessages = [];
+    const lastUserIndex = messages.map((item) => item.role).lastIndexOf('user');
     if (systemPrompt) requestMessages.push({ role: systemRole, content: systemPrompt });
     messages.forEach((message, index) => {
-        const attachHere = message.role === 'user' && index === messages.map((item) => item.role).lastIndexOf('user') && media.length > 0;
+        const attachHere = index === lastUserIndex && (media.length > 0 || attachments.length > 0);
         requestMessages.push({
             role: message.role,
             content: attachHere
                 ? [
                     { type: 'text', text: message.content },
-                    ...media.map((item) => ({ type: 'image_url', image_url: { url: item.url } }))
+                    ...media.map((item) => ({ type: 'image_url', image_url: { url: item.url } })),
+                    ...attachments.map(({ name, mimeType, data }) => {
+                        const url = `data:${mimeType};base64,${data}`;
+                        return mimeType.startsWith('image/') ? { type: 'image_url', image_url: { url } }
+                            : { type: 'file', file: { filename: name, file_data: url } };
+                    })
                 ]
                 : message.content
         });
     });
     return { model: model.modelId, messages: requestMessages };
+}
+
+function buildOpenAiResponsesBody({ model, messages, systemPrompt, media, attachments }) {
+    const lastUserIndex = messages.map(item => item.role).lastIndexOf('user');
+    const imagePart = image_url => ({ type: 'input_image', image_url, detail: 'auto' });
+    const input = messages.map((message, index) => index === lastUserIndex ? {
+        role: 'user',
+        content: [
+            { type: 'input_text', text: message.content },
+            ...media.map(item => imagePart(item.url)),
+            ...attachments.map(({ name, mimeType, data }) => {
+                const fileData = `data:${mimeType};base64,${data}`;
+                return mimeType.startsWith('image/') ? imagePart(fileData)
+                    : { type: 'input_file', filename: name, file_data: fileData };
+            })
+        ]
+    } : message);
+    return { model: model.modelId, store: false, input, ...(systemPrompt ? { instructions: systemPrompt } : {}) };
 }
 
 function migrateOpenAIChatParams(body) {
@@ -66,21 +108,53 @@ function migrateOpenAIChatParams(body) {
     delete body.reasoning;
 }
 
-function applyOpenAIChatLimits(body, capabilities) {
+function migrateOpenAIResponsesParams(body) {
+    const tokenLimit = body.max_output_tokens ?? body.max_completion_tokens ?? body.max_tokens;
+    if (tokenLimit != null) body.max_output_tokens = tokenLimit;
+    if (body.reasoning_effort != null && body.reasoning?.effort == null) {
+        body.reasoning = { ...body.reasoning, effort: body.reasoning_effort };
+    }
+    if (body.verbosity != null && body.text?.verbosity == null) body.text = { ...body.text, verbosity: body.verbosity };
+    if (body.response_format && body.text?.format == null) {
+        const { type, json_schema } = body.response_format;
+        body.text = { ...body.text, format: { type, ...json_schema } };
+    }
+    // These Chat Completions fields have no direct equivalent in this non-streaming request.
+    for (const key of ['max_completion_tokens', 'max_tokens', 'reasoning_effort', 'verbosity', 'response_format',
+        'stop', 'n', 'logprobs', 'stream_options', 'stream', 'frequency_penalty', 'presence_penalty', 'logit_bias']) delete body[key];
+    if (Array.isArray(body.tools)) {
+        body.tools = body.tools.map(tool => tool?.type === 'function' && tool.function
+            ? { type: 'function', ...tool.function } : tool);
+    }
+    if (body.tool_choice?.type === 'function' && body.tool_choice.function) {
+        body.tool_choice = { type: 'function', name: body.tool_choice.function.name };
+    }
+}
+
+function applyOpenAIChatLimits(body, capabilities, protocol) {
     const profile = THINKING_PROFILES[capabilities.thinkingProfile];
-    if (profile && body.reasoning_effort != null && !profile.levels.includes(body.reasoning_effort)) {
-        throw new ChatRequestPlanError('unsupported_parameter', `${body.model} 不支持 reasoning_effort=${body.reasoning_effort}。可用档位：${profile.levels.join('、')}。`, {
+    const responses = protocol === 'responses';
+    const configuredEffort = responses ? body.reasoning?.effort : body.reasoning_effort;
+    if (profile && configuredEffort != null && !profile.levels.includes(configuredEffort)) {
+        throw new ChatRequestPlanError('unsupported_parameter', `${body.model} 不支持 reasoning_effort=${configuredEffort}。可用档位：${profile.levels.join('、')}。`, {
             parameter: 'reasoning_effort'
         });
     }
-    if (!profile) delete body.reasoning_effort;
-    if (!capabilities.verbosity) delete body.verbosity;
+    if (!profile) delete body[responses ? 'reasoning' : 'reasoning_effort'];
+    if (!capabilities.verbosity) {
+        delete body.verbosity;
+        if (responses && body.text?.verbosity != null) {
+            const { verbosity, ...textConfig } = body.text;
+            if (Object.keys(textConfig).length) body.text = textConfig;
+            else delete body.text;
+        }
+    }
     if (capabilities.stop === false) delete body.stop;
-    const effort = body.reasoning_effort ?? capabilities.defaultEffort;
+    const effort = (profile ? configuredEffort : undefined) ?? capabilities.defaultEffort;
     if (effort && effort !== 'none') {
         for (const field of ['temperature', 'top_p', 'logprobs', 'top_logprobs']) delete body[field];
     }
-    if (!body.tools?.length && !body.functions?.length) return;
+    if (responses || (!body.tools?.length && !body.functions?.length)) return;
     if (capabilities.functionCalling === 'responses-only') {
         throw new ChatRequestPlanError('unsupported_parameter', `${body.model} 的工具调用需要 Responses API，请移除工具参数或选择支持 Chat Completions 工具调用的模型。`, {
             parameter: 'tools'
@@ -93,7 +167,7 @@ function applyOpenAIChatLimits(body, capabilities) {
     }
 }
 
-function buildGoogleBody({ messages, systemPrompt, media, searchEnabled }) {
+function buildGoogleBody({ messages, systemPrompt, media, attachments, searchEnabled }) {
     const lastUserIndex = messages.map((item) => item.role).lastIndexOf('user');
     const contents = messages.map((message, index) => ({
         role: message.role === 'assistant' ? 'model' : 'user',
@@ -102,7 +176,8 @@ function buildGoogleBody({ messages, systemPrompt, media, searchEnabled }) {
             ...(index === lastUserIndex ? media.map((item) => {
                 const match = item.url.match(/^data:(.+?);base64,(.+)$/i);
                 return { inlineData: { mimeType: match[1], data: match[2] } };
-            }) : [])
+            }) : []),
+            ...(index === lastUserIndex ? googleFileAttachmentParts(attachments) : [])
         ]
     }));
     const body = { contents };
@@ -118,15 +193,16 @@ export function createChatRequestPlan({
     messages,
     systemPrompt = '',
     media = [],
+    attachments = [],
     capabilities = {},
     searchEnabled = false,
     customParams = {},
     thinking
 }) {
     if (!provider || !model) throw new ChatRequestPlanError('invalid_configuration', '缺少对话模型或 Provider 配置');
-    const effectiveProtocol = protocol === 'google' ? 'google' : 'openai';
+    const { protocol: effectiveProtocol, url } = resolveChatRequestTarget({ provider, model, protocol, attachments });
     const official = protocol === 'openai' ? getOpenAIChatCapabilities({ model, provider, protocol }) : null;
-    if (official?.chatCompletions === false) {
+    if (official?.chatCompletions === false && effectiveProtocol !== 'responses') {
         throw new ChatRequestPlanError('unsupported_model', `${model.modelId} 仅支持 Responses API，请选择支持 Chat Completions 的对话模型。`);
     }
     const normalizedMessages = normalizeMessages(messages);
@@ -135,17 +211,26 @@ export function createChatRequestPlan({
     validateMedia(normalizedMedia, effectiveProtocol, {
         imageInput: capabilities.imageInput !== false && official?.imageInput !== false
     });
-    const baseBody = effectiveProtocol === 'google'
-        ? buildGoogleBody({ messages: normalizedMessages, systemPrompt, media: normalizedMedia, searchEnabled })
-        : buildOpenAiBody({ model, messages: normalizedMessages, systemPrompt, media: normalizedMedia, systemRole: official?.systemRole });
+    checkModelFileAttachments(attachments, { task: 'chat', protocol: effectiveProtocol, imageInput: capabilities.imageInput !== false && official?.imageInput !== false });
+    const messageFields = effectiveProtocol === 'responses' ? ['input', 'messages'] : [effectiveProtocol === 'google' ? 'contents' : 'messages'];
+    const messageField = messageFields.find(field => Object.hasOwn(customParams ?? {}, field));
+    if (attachments.length && messageField) {
+        throw fileAttachmentError(`自定义 ${messageField} 会覆盖已连接的文件附件，请移除该参数。`);
+    }
+    const bodyOptions = { model, messages: normalizedMessages, systemPrompt, media: normalizedMedia, attachments, searchEnabled, systemRole: official?.systemRole };
+    const baseBody = effectiveProtocol === 'google' ? buildGoogleBody(bodyOptions)
+        : effectiveProtocol === 'responses' ? buildOpenAiResponsesBody(bodyOptions) : buildOpenAiBody(bodyOptions);
     const requestBody = { ...baseBody, ...(customParams && typeof customParams === 'object' ? customParams : {}) };
-    if (official) {
+    if (effectiveProtocol === 'responses') {
+        requestBody.model = baseBody.model;
+        migrateOpenAIResponsesParams(requestBody);
+    } else if (official) {
         requestBody.model = baseBody.model;
         migrateOpenAIChatParams(requestBody);
     }
-    applyThinking(requestBody, { model, provider, task: 'chat', protocol }, thinking);
-    if (official) applyOpenAIChatLimits(requestBody, official);
-    const url = resolveProviderUrl(provider, model, 'chat');
+    const thinkingProvider = effectiveProtocol === 'responses' ? { ...provider, responsesEndpoint: url } : provider;
+    applyThinking(requestBody, { model, provider: thinkingProvider, task: 'chat', protocol: effectiveProtocol === 'responses' ? effectiveProtocol : protocol }, thinking);
+    if (official) applyOpenAIChatLimits(requestBody, official, effectiveProtocol);
     const plan = {
         protocol: effectiveProtocol,
         method: 'POST',
@@ -161,7 +246,7 @@ export function createChatRequestPlan({
         contentType: 'application/json',
         provider: provider.name || provider.id || '',
         model: model.name || model.modelId || '',
-        requestBody
+        requestBody: attachments.length ? { attachments: previewFileAttachments(attachments) } : requestBody
     };
     return plan;
 }
@@ -178,6 +263,19 @@ export function executeChatRequestPlan(plan, { fetchRef = fetch, headers = {}, s
     });
 }
 
+export function readChatResponseText(payload, protocol) {
+    if (protocol === 'responses') {
+        return (payload.output || []).filter(item => item.type === 'message')
+            .flatMap(item => item.content || []).filter(part => part.type === 'output_text').map(part => part.text || '').join('')
+            || payload.output_text || '';
+    }
+    const content = protocol === 'google'
+        ? payload.candidates?.[0]?.content?.parts?.filter(part => !part.thought).map(part => part.text || '').join('')
+        : payload.choices?.[0]?.message?.content;
+    return Array.isArray(content) ? content.map(part => typeof part === 'string' ? part : String(part?.text || '')).join('')
+        : String(content || '');
+}
+
 export async function requestChatCompletion(plan, { fetchRef = fetch, headers = {}, signal } = {}) {
     const response = await executeChatRequestPlan(plan, { fetchRef, headers, signal });
     if (!response.ok) {
@@ -190,12 +288,7 @@ export async function requestChatCompletion(plan, { fetchRef = fetch, headers = 
         throw error;
     }
     const payload = await response.json();
-    const rawText = plan.protocol === 'google'
-        ? payload.candidates?.[0]?.content?.parts?.filter(part => !part.thought).map((part) => part.text || '').join('')
-        : payload.choices?.[0]?.message?.content;
-    const text = Array.isArray(rawText)
-        ? rawText.map((part) => typeof part === 'string' ? part : String(part?.text || '')).join('')
-        : rawText;
-    if (!String(text || '').trim()) throw new ChatRequestPlanError('empty_response', 'API 返回了空回复');
-    return { text: String(text), payload };
+    const text = readChatResponseText(payload, plan.protocol);
+    if (!text.trim()) throw new ChatRequestPlanError('empty_response', 'API 返回了空回复');
+    return { text, payload };
 }

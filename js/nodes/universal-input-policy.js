@@ -8,7 +8,8 @@ import { getProtocol } from '../features/execution/protocols/index.js';
 import { resolveDeclarativeProtocolVariant } from '../features/execution/protocols/declarative-protocol-schema.js';
 import { splitTextForTextSplitNode } from '../core/common-utils.js';
 import { DEFAULT_REFERENCE_IMAGE_COUNT, isMultiConnectionInput } from './reference-image-ports.js';
-import { fileImportOutput, isOriginalFileImport } from '../features/workflow/file-import.js';
+import { fileImportOutputs, isOriginalFileImport } from '../features/workflow/file-import.js';
+import { FILE_ATTACHMENTS_PORT } from '../features/execution/model-file-attachments.js';
 
 // Each node type opts in when its card and input details use this contract.
 const UNIVERSAL_INPUT_NODE_TYPES = new Set(['ImageGenerate', 'ECommerceImageSet', 'ProductRetouch', 'ImagePreview', 'ImageResize', 'ColorReset', 'ImageCompare', 'ImageMerge', 'ImageSave', 'CameraControl']);
@@ -40,7 +41,7 @@ export function getUniversalInputRoles(node, state = null, incoming = null) {
     if (isUniversalInputNode(node) && node.type !== 'ImageGenerate') return [['image', '图片输入', 'image']];
     return node?.type === 'ImageGenerate' ? [
         ['prompt', '主提示词', 'text'], ['camera_prompt', '视角提示词', 'text'], ['style', '画面风格', 'style'],
-        ['referenceImages', '参考图', 'image'], ['mask', getImageEditGuideLabel(node), 'image'], ['params', '自定义参数', 'params']
+        ['referenceImages', '参考图', 'image'], ['mask', getImageEditGuideLabel(node), 'image'], [FILE_ATTACHMENTS_PORT, '文件附件', 'file'], ['params', '自定义参数', 'params']
     ] : [];
 }
 
@@ -49,7 +50,8 @@ export function isUniversalInputNode(node) {
 }
 
 export function hasDedicatedInputPort(node, portName) {
-    return node?.type === 'ECommerceImageSet' && portName === 'styleReferenceImages';
+    return node?.type === 'ECommerceImageSet' && portName === 'styleReferenceImages'
+        || node?.type === 'ImageGenerate' && portName === FILE_ATTACHMENTS_PORT;
 }
 
 const referencePort = port => port === 'referenceImages' || port === 'image' || /^image_\d+$/.test(port || '');
@@ -66,8 +68,7 @@ function hasRemoteImageOutput(node) {
 
 function sourceOutputDescriptor(node, name) {
     if (isOriginalFileImport(node)) {
-        const output = fileImportOutput(node.fileImport ?? node.data?.fileImport);
-        return output.name === name ? output : null;
+        return fileImportOutputs(node.fileImport ?? node.data?.fileImport).find(output => output.name === name);
     }
     const declared = getNodeDefinitionPorts(node?.type, 'output');
     if (node?.type !== 'TextSplit') return declared.find(port => port.name === name);
@@ -165,7 +166,7 @@ export function resolveUniversalInput({ state, sourceNode, sourcePort, sourceTyp
             port = type === 'image' ? `image_${Math.max(0, ...indices) + 1}` : null;
         } else if (targetNode.type === 'ECommerceImageSet') port = { image: 'referenceImages', style: 'style' }[type];
         else port = (targetNode.type !== 'ImageGenerate' ? { image: 'image' }
-            : { image: 'referenceImages', text: sourceNode.type === 'CameraControl' ? 'camera_prompt' : 'prompt', params: 'params', style: 'style' })[type];
+            : { image: 'referenceImages', text: sourceNode.type === 'CameraControl' ? 'camera_prompt' : 'prompt', params: 'params', style: 'style', file: FILE_ATTACHMENTS_PORT })[type];
     }
     if (!getUniversalInputRoles(targetNode, state, allIncoming).some(([name, , acceptedType]) => name === port && acceptedType === type)) return failure('来源类型不兼容所选输入用途。');
     if (sourceNode.id === targetNode.id) return failure('节点不能连接到自身。');
@@ -185,6 +186,7 @@ export function resolveUniversalInput({ state, sourceNode, sourcePort, sourceTyp
         ? connectionLookup.createsCycle(sourceNode.id, targetNode.id)
         : createsCycle(ignoreConnectionId ? connections.filter(edge => edge.id !== ignoreConnectionId) : connections, sourceNode.id, targetNode.id);
     if (wouldCycle) return failure('此连接会形成循环，请选择其他来源。');
+    if (port === FILE_ATTACHMENTS_PORT) return { port, type, multiple, error: '' };
     if (targetNode.type !== 'ImageGenerate') {
         if (targetNode.type === 'ImageResize' && hasRemoteImageOutput(sourceNode)) return failure('URL 图片不支持连接到图片缩放节点。');
         return { port, type, multiple, error: '' };

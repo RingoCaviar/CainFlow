@@ -9,6 +9,7 @@ import {
 } from './model-protocol-registry.js';
 import { getProtocol } from './protocols/index.js';
 import { getPrimaryImageInput, normalizeImageList } from './execution-data-utils.js';
+import { fileAttachmentError, googleFileAttachmentParts } from './model-file-attachments.js';
 import { getOpenAiImageCapabilities, OPENAI_GIF_FRAME_PARAMETERS } from './openai-image-capabilities.js';
 import { getGoogleImageCapabilities } from './google-image-capabilities.js';
 import { requireModelCompatibilityFormat } from './model-compatibility-format.js';
@@ -531,10 +532,13 @@ export function countGoogleImageParts(contents) {
     }, 0);
 }
 
-export function buildGoogleImageRequest({ modelId, prompt, inputs = {}, aspect, resolution, searchEnabled, referenceFirst = false }) {
+export function buildGoogleImageRequest({ modelId, prompt, inputs = {}, aspect, resolution, searchEnabled, referenceFirst = false, attachments = [] }) {
     const capability = getGoogleImageCapabilities(modelId);
     const inlineImages = getInputInlineParts(inputs);
     const customParams = getCustomRequestParams(inputs);
+    if (attachments.length && Object.hasOwn(customParams, 'contents')) {
+        throw fileAttachmentError('自定义 contents 会覆盖已连接的文件附件，请移除该参数。');
+    }
     if (capability) {
         const referenceCount = getImageInputKeys(inputs).reduce((count, key) => count + normalizeImageList(inputs[key]).length, 0);
         if (inlineImages.length !== referenceCount) {
@@ -551,6 +555,7 @@ export function buildGoogleImageRequest({ modelId, prompt, inputs = {}, aspect, 
     const textPart = { text: prompt };
     const parts = referenceFirst && inlineImages.length === 1
         ? [...inlineImages, textPart] : [textPart, ...inlineImages];
+    parts.push(...googleFileAttachmentParts(attachments));
     if (capability?.imageSizes) {
         const { generationConfig, generation_config: configAlias, tools, ...rest } = customParams;
         for (const tool of Array.isArray(tools) ? tools : []) {

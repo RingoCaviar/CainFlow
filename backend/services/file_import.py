@@ -173,6 +173,14 @@ class FileImports:
 
     def read_value(self, workflow, node, reference, kind, version=None):
         with self.open_content(workflow, node, reference, version) as (source, info):
+            if kind == 'original':
+                return info
+            if kind == 'attachment':
+                value = source.read(info['size'] + 1)
+                if (len(value) != info['size'] or file_import_version(os.fstat(source.fileno())) != info['version']
+                        or self.info(workflow, node, reference)['version'] != info['version']):
+                    raise FileImportError('原文件在读取期间发生变化，请重跑。', 'changed')
+                return base64.b64encode(value).decode('ascii')
             if kind != info['kind']:
                 raise FileImportError('原文件类型与输出端口不兼容。', 'type_conflict')
             if kind in ('file', 'video'):
@@ -186,11 +194,18 @@ class FileImports:
                 raise FileImportError('原文件在读取期间发生变化，请重跑。', 'changed')
         if kind == 'image':
             return f"data:{info['mime']};base64,{base64.b64encode(value).decode('ascii')}"
-        encoding = 'utf-16' if value.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else 'utf-8-sig'
-        try:
-            return value.decode(encoding)
-        except UnicodeError as error:
-            raise FileImportError('无法读取文本编码，请使用 UTF-8 或带 BOM 的 UTF-16。') from error
+        if value.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+            encodings = ('utf-16',)
+        elif value.startswith(codecs.BOM_UTF8):
+            encodings = ('utf-8-sig',)
+        else:
+            encodings = ('utf-8', 'gb18030')
+        for encoding in encodings:
+            try:
+                return value.decode(encoding)
+            except UnicodeError:
+                continue
+        raise FileImportError('无法读取文本编码。支持 UTF-8、带 BOM 的 UTF-16 和 GB18030（含 GBK）。', 'text_encoding')
 
     def read_text(self, workflow, node, reference):
         return self.read_value(workflow, node, reference, 'text')

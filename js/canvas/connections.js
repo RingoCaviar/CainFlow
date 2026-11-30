@@ -2202,7 +2202,7 @@ export function createConnectionsApi({
 
         const maximumConnections = projectedPolicy?.maxCount ?? MAX_REFERENCE_IMAGE_COUNT;
         if (!resolved.policy && isMultiConnection && inputConnections.length >= maximumConnections) {
-            return { error: `此输入端口最多连接 ${maximumConnections} 张图片` };
+            return { error: `此输入端口最多连接 ${maximumConnections} ${resolved.type === 'file' ? '个文件' : '张图片'}` };
         }
 
         const replacedConnection = isMultiConnection ? null : inputConnections[0];

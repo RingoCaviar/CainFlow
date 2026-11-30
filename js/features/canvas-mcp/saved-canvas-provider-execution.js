@@ -9,6 +9,7 @@ import {
     extractVideoResult, extractVideoStatus, extractVideoTaskId, getOpenAiImageContents, getResolvedProviderForModel, resolveProviderUrl
 } from '../execution/provider-request-utils.js';
 import { createChatRequestPlan, requestChatCompletion } from '../execution/chat-request-plan.js';
+import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileRejection, prepareModelFileAttachments } from '../execution/model-file-attachments.js';
 import { appendReferenceDescriptions } from '../execution/reference-image-description.js';
 import { applyThinking } from '../execution/thinking-config.js';
 import { getProtocolSnapshot } from '../execution/protocols/index.js';
@@ -49,7 +50,7 @@ function headersFor(provider, protocol, json = true) {
     return headers;
 }
 
-async function providerResponse(requestProvider, request) {
+async function providerResponse(requestProvider, request, attachments) {
     if (typeof requestProvider !== 'function') throw savedExecutionError('provider_request_failed');
     let response;
     try {
@@ -58,7 +59,11 @@ async function providerResponse(requestProvider, request) {
         if (request.signal?.aborted) throw error;
         throw savedExecutionError('connection_interrupted');
     }
-    if (!response?.ok) throw providerFailure(response?.status);
+    if (!response?.ok) {
+        const rejection = modelFileRejection(attachments, response?.status);
+        if (rejection) throw fileAttachmentError(rejection);
+        throw providerFailure(response?.status);
+    }
     return response;
 }
 
@@ -90,7 +95,7 @@ async function waitForAsyncImage(createResult, { model, provider, protocol, requ
     throw savedExecutionError('timeout');
 }
 
-export async function generateSavedImages(node, inputs, { state, signal, requestProvider, resolveMentions, publishImage }) {
+export async function generateSavedImages(node, inputs, { state, signal, requestProvider, resolveMentions, publishImage, readAttachment }) {
     const { model, provider, protocol } = modelConfiguration(state, node, 'image');
     const settings = readImageGenerationSettings(node);
     const style = buildVisualStylePrompt(resolveVisualStyle(state, node.id, inputs), { lettering: true });
@@ -106,6 +111,9 @@ export async function generateSavedImages(node, inputs, { state, signal, request
     const { aspect, resolution } = resolveImageRequestSize({ ...settings, modelId: model.modelId, protocol });
     const asyncImage = protocol === 'newapi-image-async';
     const url = resolveProviderUrl(provider, model, 'image', { inputs, action: asyncImage ? 'create' : undefined });
+    const attachments = await prepareModelFileAttachments(inputs[FILE_ATTACHMENTS_PORT], {
+        task: 'image', protocol
+    }, { signal, read: readAttachment });
     const edit = protocol === 'openai' && /\/images\/edits\/?(?:$|[?#])/i.test(url);
     const maskValue = getPrimaryImageInput(inputs.mask);
     const mask = edit && maskValue ? { data: maskValue, name: 'mask.png' } : null;
@@ -113,7 +121,7 @@ export async function generateSavedImages(node, inputs, { state, signal, request
         moderation: settings.moderation, background: settings.background, searchEnabled: settings.search,
         protocolParams: settings.protocolParams, protocol, url, edit, mask };
     const body = asyncImage ? buildNewApiAsyncImageRequest(params)
-        : protocol === 'google' ? buildGoogleImageRequest({ ...params, modelId: model.modelId })
+        : protocol === 'google' ? buildGoogleImageRequest({ ...params, modelId: model.modelId, attachments })
         : protocol === 'ttapi' ? buildTtapiImageRequest(params)
             : protocol === 'ttapi-openai' ? buildTtapiOpenAiImageRequest(params) : buildOpenAiImageRequest(params);
     if (!asyncImage) applyThinking(body, { model, provider, task: 'image', protocol }, node.data.thinking);
@@ -123,7 +131,7 @@ export async function generateSavedImages(node, inputs, { state, signal, request
         const payload = edit
             ? await buildOpenAiImageEditFormData(body, inputs, model.modelId, value => inlineImage(value))
             : JSON.stringify(body);
-        const response = await providerResponse(requestProvider, { url, method: 'POST', headers: headersFor(provider, protocol, !edit), body: payload, signal });
+        const response = await providerResponse(requestProvider, { url, method: 'POST', headers: headersFor(provider, protocol, !edit), body: payload, signal }, attachments);
         const responseBody = await response.json();
         const result = asyncImage ? await waitForAsyncImage(responseBody, { model, provider, protocol, requestProvider, signal })
             : extractImageResult(provider, responseBody, model, body.output_format);
@@ -137,19 +145,22 @@ export async function generateSavedImages(node, inputs, { state, signal, request
     }
 }
 
-export async function runSavedConversation(node, inputs, { state, signal, requestProvider, resolveMentions }) {
+export async function runSavedConversation(node, inputs, { state, signal, requestProvider, resolveMentions, readAttachment }) {
     const { model, provider, protocol } = modelConfiguration(state, node, 'chat');
     const promptText = appendReferenceDescriptions(getPrimaryTextInput(inputs.prompt) || node.data.prompt || '', state, node.id);
     const resolved = await resolveMentions(node, inputs, [promptText, node.data.sysprompt || ''], { signal });
     const [prompt, systemPrompt] = resolved.prompts;
     inputs = resolved.inputs;
     if (!String(prompt).trim()) throw savedExecutionError('input');
+    const attachments = await prepareModelFileAttachments(inputs[FILE_ATTACHMENTS_PORT], {
+        task: 'chat'
+    }, { signal, read: readAttachment });
     const plan = createChatRequestPlan({ model, provider, protocol, systemPrompt,
         messages: [{ role: 'user', content: prompt }], thinking: node.data.thinking,
-        searchEnabled: node.data.search === true, customParams: inputs.params,
+        searchEnabled: node.data.search === true, customParams: inputs.params, attachments,
         media: getOpenAiImageContents(inputs).map(item => ({ type: 'image', url: item.image_url.url })) });
     const { text } = await requestChatCompletion(plan, {
-        fetchRef: (_path, request) => providerResponse(requestProvider, { ...request, url: plan.url }),
+        fetchRef: (_path, request) => providerResponse(requestProvider, { ...request, url: plan.url }, attachments),
         headers: headersFor(provider, protocol), signal
     });
     return text;

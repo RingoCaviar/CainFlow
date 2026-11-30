@@ -195,6 +195,62 @@ test('a desktop Markdown drop creates a read-only source and saves only its refe
     });
 });
 
+test('dragging a TXT preview moves its node until text selection is activated', { timeout: 30000 }, async () => {
+    const text = '原文件正文可以选择并复制。\n第二行提供足够的拖动距离。';
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes: [
+        { id: 'file', type: 'FileImport', x: 100, y: 150, fileImport: { id: 'c'.repeat(32), name: 'notes.txt', kind: 'text' } }
+    ], connections: [] }, async app => {
+        const preview = "document.querySelector('#file [data-file-import-preview]')";
+        await app.waitFor(`${preview}?.value === ${JSON.stringify(text)}`);
+        const position = () => app.evaluate("(() => { const el = document.getElementById('file'); return [parseFloat(el.style.left), parseFloat(el.style.top)]; })()");
+        const point = () => app.evaluate(`(() => {
+            const area = ${preview}; const rect = area.getBoundingClientRect(); const style = getComputedStyle(area);
+            const x = rect.left + parseFloat(style.paddingLeft) + 4, y = rect.top + parseFloat(style.paddingTop) + 8;
+            if (document.elementFromPoint(x, y) !== area) throw new Error('Text preview is not the pointer target');
+            return { x, y };
+        })()`);
+        const mouse = (type, location, clickCount = 1) => app.send('Input.dispatchMouseEvent', {
+            type, ...location, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount
+        });
+        const drag = async (from, dx, dy) => {
+            const to = { x: from.x + dx, y: from.y + dy };
+            await mouse('mousePressed', from);
+            await mouse('mouseMoved', to);
+            await mouse('mouseReleased', to);
+        };
+        const [x, y] = await position();
+        await drag(await point(), 72, 34);
+        const moved = await position();
+        assert.ok(moved[0] > x + 20 && moved[1] > y + 10, 'dragging the visible text moves the import node');
+        assert.equal(await app.evaluate(`${preview}.selectionStart === ${preview}.selectionEnd`), true);
+
+        const clickPoint = await point();
+        for (const clickCount of [1, 2]) {
+            await mouse('mousePressed', clickPoint, clickCount);
+            await mouse('mouseReleased', clickPoint, clickCount);
+        }
+        await app.waitFor(`document.activeElement === ${preview}`);
+        await drag(await point(), 85, 0);
+        assert.deepEqual(await position(), moved, 'an active text selection keeps the node in place');
+        assert.equal(await app.evaluate(`${preview}.selectionEnd > ${preview}.selectionStart`), true, 'dragging focused text preserves native selection');
+
+        await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+        await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
+        await app.waitFor(`document.activeElement !== ${preview}`);
+        await drag(await point(), 45, 25);
+        assert.ok((await position())[0] > moved[0] + 20, 'Escape restores dragging from the preview');
+    }, { initScript: `(() => {
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+            if (String(url).startsWith('/api/storage/file-imports/info?')) {
+                return Promise.resolve(Response.json({ kind: 'text', mime: 'text/plain', version: 'v1' }));
+            }
+            if (String(url).startsWith('/api/storage/file-imports/text?')) return Promise.resolve(Response.json({ text: ${JSON.stringify(text)} }));
+            return originalFetch(url, options);
+        };
+    })()` });
+});
+
 test('a restored text file sends original content to a live conversation', { timeout: 45000 }, async () => {
     await withAppBrowser({
         autoCheckUpdatesOnLoad: false,
@@ -273,6 +329,56 @@ test('a restored text file sends original content to a live conversation', { tim
     });
 });
 
+test('official OpenAI receives a TXT through Responses even when local preview is unavailable', { timeout: 45000 }, async () => {
+    await withAppBrowser({
+        autoCheckUpdatesOnLoad: false,
+        models: [{ id: 'model', modelId: 'gpt-4.1-mini', protocol: 'openai', taskType: 'chat', providerIds: ['p'] }],
+        providers: [{ id: 'p', endpoint: 'https://api.openai.com/v1', apikey: 'test' }],
+        nodes: [
+            { id: 'file', type: 'FileImport', x: 100, y: 200, fileImport: { id: 'b'.repeat(32), name: 'notes.txt', kind: 'text' } },
+            { id: 'chat', type: 'TextChat', x: 480, y: 200, apiConfigId: 'model', providerId: 'p', prompt: 'Read the attachment' }
+        ],
+        connections: [{ id: 'file-wire', from: { nodeId: 'file', port: 'file' }, to: { nodeId: 'chat', port: 'fileAttachments' }, type: 'file' }]
+    }, async app => {
+        await app.waitFor("document.querySelector('#file [data-file-import-status]')?.textContent.includes('原件仍可连接')");
+        assert.equal(await app.evaluate("document.querySelector('#file [data-port=file]').checkVisibility()"), true);
+        await app.evaluate(runWorkflowShortcut);
+        await app.waitFor('Boolean(window.sentAttachment)');
+        assert.equal(await app.evaluate('window.attachmentTarget'), 'https://api.openai.com/v1/responses');
+        assert.deepEqual(await app.evaluate('window.sentAttachment'), {
+            type: 'input_file', filename: 'notes.txt', file_data: 'data:text/plain;base64,/wD+'
+        });
+        await app.waitFor("document.querySelector('#chat').textContent.includes('Responses 已收到原件')");
+        await app.evaluate("window.sourceVersion = 'v2'; void 0");
+        await app.waitFor("document.querySelector('#file [data-file-import-preview]')?.value === '恢复预览'");
+        assert.equal(await app.evaluate("document.querySelector('#file [data-file-import-status]').hidden"), true);
+    }, { initScript: `(() => {
+        window.sourceVersion = 'v1';
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+            if (String(url).startsWith('/api/storage/file-imports/info?')) {
+                return Promise.resolve(Response.json({ name: 'notes.txt', kind: 'text', mime: 'text/plain', size: 3, version: window.sourceVersion }));
+            }
+            if (String(url).startsWith('/api/storage/file-imports/text?')) {
+                return Promise.resolve(window.sourceVersion === 'v1'
+                    ? Response.json({ code: 'text_encoding', error: '无法读取文本编码。' }, { status: 404 })
+                    : Response.json({ text: '恢复预览' }));
+            }
+            if (String(url).startsWith('/api/storage/file-imports/content?')) {
+                return Promise.resolve(new Response(new Uint8Array([255, 0, 254])));
+            }
+            if (url === '/proxy') {
+                window.attachmentTarget = atob(new Headers(options.headers).get('x-target-url-b64'));
+                window.sentAttachment = JSON.parse(options.body).input[0].content.at(-1);
+                return Promise.resolve(Response.json({ output: [
+                    { type: 'message', content: [{ type: 'output_text', text: 'Responses 已收到原件' }] }
+                ] }));
+            }
+            return originalFetch(url, options);
+        };
+    })()` });
+});
+
 test('mixed desktop drops keep successful originals in order and undo them together', { timeout: 45000 }, async () => {
     await withAppBrowser({ nodes: [], connections: [], autoCheckUpdatesOnLoad: false }, async app => {
         await app.evaluate(`(() => {
@@ -288,7 +394,7 @@ test('mixed desktop drops keep successful originals in order and undo them toget
         assert.deepEqual(await app.evaluate("[...document.querySelectorAll('.node-file-import [data-file-import-name]')].map(node => node.textContent)"),
             ['notes.txt', 'cover.png', 'clip.mp4', 'brief.pdf']);
         assert.deepEqual(await app.evaluate("[...document.querySelectorAll('.node-file-import [data-direction=output]')].map(node => node.dataset.port)"),
-            ['text', 'image', 'video', 'file']);
+            ['text', 'file', 'image', 'file', 'video', 'file', 'file']);
         const positions = await app.evaluate(`(async () => {
             const { bootstrapCainFlowApp } = await import('/js/app/bootstrap.js');
             const { canvas, nodes } = (await bootstrapCainFlowApp()).workflowManagerApi.getActiveWorkflowSnapshot();

@@ -1,6 +1,7 @@
 import { applyReferenceImagePorts } from '../../nodes/reference-image-ports.js';
 import { orderImageReferenceConnections } from '../../nodes/image-reference-projection.js';
 import { getNodeDefinition } from '../../nodes/registry.js';
+import { FILE_ATTACHMENTS_PORT } from '../execution/model-file-attachments.js';
 export const isReferencePort = port => port === 'referenceImages' || /^image(?:_\d+)?$/.test(port);
 export const agentNodeDefinition = type => applyReferenceImagePorts(getNodeDefinition(type), {type});
 export function matchesDisconnectPort(type, expected, actual) {
@@ -50,8 +51,11 @@ export function projectPlanConnections(plan, connections, identity) {
         const previous = connections.filter(link => key(link.to.nodeId, link.to.port) === group);
         const targetPort = proposed[0]?.to.port;
         const reference = targetPort === 'referenceImages' || targetPort === 'styleReferenceImages';
+        const fileAttachments = targetPort === FILE_ATTACHMENTS_PORT;
+        const ordered = reference || fileAttachments;
         const filterPort = targetPort === 'styleReferenceImages' ? targetPort : undefined;
         const orderedPrevious = reference ? orderImageReferenceConnections(previous, undefined, filterPort) : previous;
+        if (fileAttachments) orderedPrevious.sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
         const orderedNext = reference ? orderImageReferenceConnections(proposed, undefined, filterPort) : proposed;
         const samePrefix = orderedPrevious.every((link, index) => sameSource(link, orderedNext[index]));
         let appendedOrder = Math.max(-1, ...previous.filter(link => link.to.port === targetPort).map(link => Number(link.order) || 0));
@@ -60,10 +64,10 @@ export function projectPlanConnections(plan, connections, identity) {
             const existing = previous.find(candidate => unused.has(candidate) && sameSource(candidate, link));
             if (existing) {
                 unused.delete(existing);
-                if (!reference || samePrefix) return existing;
+                if (!ordered || samePrefix) return existing;
                 return { ...existing, to: { ...existing.to, port: link.to.port }, order: index };
             }
-            return reference ? { ...link, order: samePrefix ? ++appendedOrder : index } : link;
+            return ordered ? { ...link, order: samePrefix ? ++appendedOrder : index } : link;
         }));
     }
     const retained = connections.filter(link => {
