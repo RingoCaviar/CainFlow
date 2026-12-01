@@ -505,7 +505,7 @@
     "tests/node-port-visibility-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "canvas"]},
     "tests/node-resize-height-feedback.test.mjs": {"tier": "fast", "groups": ["nodes", "canvas"]},
     "tests/node-run-cancel-hold.test.mjs": {"tier": "fast", "groups": ["nodes", "canvas"]},
-    "tests/node-theme-surface-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "canvas", "ui", "theme"]},
+    "tests/node-theme-surface-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "canvas", "ui", "theme"], "sources": ["css/themes/dark.css"]},
     "tests/notification-policy-browser.test.mjs": {"tier": "browser", "groups": ["ui"]},
     "tests/openai-reference-image-request.test.mjs": {"tier": "fast", "groups": ["protocol", "media", "nodes"], "sources": ["js/features/execution/openai-image-capabilities.js"]},
     "tests/paper-theme.test.mjs": {"tier": "fast", "groups": ["theme"]},

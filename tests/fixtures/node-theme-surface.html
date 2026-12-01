@@ -58,10 +58,10 @@
             const popoverStyle = getComputedStyle(errorPopover);
             const batchDimmedStyle = getComputedStyle(document.getElementById('batch-dimmed'));
             const connectionGestures = Object.fromEntries(gestureIds.map((id) => [id, { border: shell(id).borderTopColor, nodeShadow: getComputedStyle(document.getElementById(id)).boxShadow }]));
-            return Object.fromEntries(
+            return { normalOutline: getComputedStyle(document.getElementById('normal')).outline, ...Object.fromEntries(
                 ['normal', 'selected', 'running', 'error', 'disabled'].map((id) => [id, { border: shell(id).borderTopColor, width: shell(id).borderTopWidth, nodeShadow: getComputedStyle(document.getElementById(id)).boxShadow, opacity: getComputedStyle(document.getElementById(id)).opacity, backdropFilter: shell(id).backdropFilter, backgroundImage: shell(id).backgroundImage }])
                     .concat([['focusedControl', { border: getComputedStyle(focusedControl).borderTopColor }], ['errorPopover', { topmostAtOverlap, textColor: popoverStyle.color, surfaceColor: popoverStyle.backgroundColor, canvasColor: getComputedStyle(document.getElementById('canvas-container')).backgroundColor, probeZIndex: getComputedStyle(popupLayerProbe).zIndex, zIndex: popoverStyle.zIndex }], ['connectionGestures', connectionGestures], ['batchDimmed', { opacity: batchDimmedStyle.opacity, filter: batchDimmedStyle.filter }]]),
-            );
+            ) };
         };
         document.getElementById('surface-result').textContent = JSON.stringify(Object.fromEntries(themeIds.map((themeId) => [themeId, measureTheme(themeId)])));
     });

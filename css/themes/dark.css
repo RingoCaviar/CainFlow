@@ -1,4 +1,12 @@
 /* Default dark theme tokens. */
+:where(:root[data-app-theme="dark"], :root:not([data-app-theme])) #canvas-container .node {
+    outline: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+:where(:root[data-app-theme="dark"], :root:not([data-app-theme])) #canvas-container .node:hover {
+    outline-color: rgba(255, 255, 255, 0.24);
+}
+
 :root[data-app-theme="dark"],
 :root:not([data-app-theme]) {
     --bg-card: var(--bg-drawer);

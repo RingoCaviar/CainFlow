@@ -6,6 +6,7 @@ test('all themes render a continuous node-state border surface', () => {
     const fixture = new URL('./fixtures/node-theme-surface.html', import.meta.url);
     const stateSignature = (state) => [state.border, state.width, state.nodeShadow].join('|');
     const results = renderComputedFixture(fixture, 'cainflow-node-theme-');
+    assert.equal(results.dark.normalOutline, 'rgba(255, 255, 255, 0.14) solid 1px');
     for (const [themeId, result] of Object.entries(results)) {
         for (const state of ['normal', 'selected', 'running', 'error', 'disabled'].map((stateId) => result[stateId])) {
             assert.notEqual(state.border, 'rgba(0, 0, 0, 0)', `${themeId} must render a visible node border`);

@@ -269,6 +269,15 @@
         ],
         "createdAt": "2026-11-26T09:25:58.096Z",
         "reason": "Codex: the match is the existing .workflow-item.is-running::after execution indicator in panels.css. No workflow-list item is mounted by the TextChat fixture."
+      },
+      {
+        "rule": "marquee",
+        "value": "*",
+        "files": [
+          "tests/fixtures/node-theme-surface.html"
+        ],
+        "createdAt": "2026-12-01T08:08:37.857Z",
+        "reason": "Static node-state fixture measures theme styles on load and prevents focus scrolling; it contains no scrolling content."
       }
     ]
   }
