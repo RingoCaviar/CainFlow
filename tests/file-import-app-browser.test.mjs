@@ -197,9 +197,10 @@ test('a desktop Markdown drop creates a read-only source and saves only its refe
 });
 
 test('dragging a TXT preview moves its node until text selection is activated', { timeout: 30000 }, async () => {
-    const text = '原文件正文可以选择并复制。\n第二行提供足够的拖动距离。';
+    const text = '原文件正文可以选择并复制。\n第二行提供足够的拖动距离。\n'.repeat(40);
     await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes: [
-        { id: 'file', type: 'FileImport', x: 100, y: 150, fileImport: { id: 'c'.repeat(32), name: 'notes.txt', kind: 'text' } }
+        { id: 'file', type: 'FileImport', x: 100, y: 150, fileImport: { id: 'c'.repeat(32), name: 'notes.txt', kind: 'text' } },
+        { id: 'other', type: 'Text', x: 500, y: 150 }
     ], connections: [] }, async app => {
         const preview = "document.querySelector('#file [data-file-import-preview]')";
         await app.waitFor(`${preview}?.value === ${JSON.stringify(text)}`);
@@ -220,6 +221,12 @@ test('dragging a TXT preview moves its node until text selection is activated', 
             await mouse('mouseReleased', to);
         };
         const [x, y] = await position();
+        const scrollTop = await app.evaluate(`${preview}.scrollTop = 360; ${preview}.scrollTop`);
+        assert.ok(scrollTop > 0);
+        const firstClick = await point();
+        await mouse('mousePressed', firstClick);
+        await mouse('mouseReleased', firstClick);
+        assert.equal(await app.evaluate(`${preview}.scrollTop`), scrollTop);
         await drag(await point(), 72, 34);
         const moved = await position();
         assert.ok(moved[0] > x + 20 && moved[1] > y + 10, 'dragging the visible text moves the import node');

@@ -278,6 +278,15 @@
         ],
         "createdAt": "2026-12-01T08:08:37.857Z",
         "reason": "Static node-state fixture measures theme styles on load and prevents focus scrolling; it contains no scrolling content."
+      },
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "tests/fixtures/node-theme-surface.html"
+        ],
+        "createdAt": "2026-12-01T08:16:04.532Z",
+        "reason": "Codex verified the fixture defines no shadows and samples production node-state shadows across seven themes for regression assertions."
       }
     ]
   }

@@ -249,7 +249,8 @@ test('chat keeps its saved card size when an oversized reply viewport is restore
         ...session,
         nodes: [{ id: 'compact-resized-chat', type: 'TextChat', x: 60, y: 60,
             width: 360, height: 338, userResized: true, chatLayoutVersion: 3,
-            textareaHeights: { response: 720 }, lastText: reply }]
+            textareaHeights: { response: 720 }, lastText: reply },
+            { id: 'other-text', type: 'Text', x: 560, y: 80 }]
     }, async app => {
         const assertCard = async () => {
             const layout = await app.evaluate(`(() => {
@@ -280,8 +281,11 @@ test('chat keeps its saved card size when an oversized reply viewport is restore
         await wheel();
         await app.waitFor(async () => (await app.evaluate(zoom)) < initialZoom);
         assert.equal(await app.evaluate(`${response}.scrollTop`), 0);
+        const savedScroll = await app.evaluate(`${response}.scrollTop = 100; ${response}.scrollTop`);
+        assert.ok(savedScroll > 0);
         await nativeClick(app, '#compact-resized-chat-response');
         assert.ok(await app.evaluate(`document.activeElement === ${response}`));
+        assert.equal(await app.evaluate(`${response}.scrollTop`), savedScroll);
         const readingZoom = await app.evaluate(zoom);
         await wheel();
         await app.waitFor(`${response}.scrollTop > 0`);

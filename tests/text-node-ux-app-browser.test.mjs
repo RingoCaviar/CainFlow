@@ -39,12 +39,18 @@ test('text cards expose their identity and keyboard editing instructions without
         assert.ok(info.titleVisible, 'the node can be identified without hover');
         assert.match(info.hint, /Enter|F2/);
         assert.match(info.placeholder, /点击/);
+        const scrollTop = await app.evaluate("document.getElementById('batch-text-text').scrollTop = 360; document.getElementById('batch-text-text').scrollTop");
+        assert.ok(scrollTop > 0);
         const point = await app.evaluate(`(() => { const r = document.getElementById('batch-text-text').getBoundingClientRect(); return { x: r.left + 40, y: r.top + 40 }; })()`);
         for (const type of ['mousePressed', 'mouseReleased']) await app.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
         assert.equal(await app.evaluate('document.activeElement.id'), 'batch-text-text');
+        assert.equal(await app.evaluate("document.getElementById('batch-text-text').scrollTop"), scrollTop);
         assert.match(await app.evaluate("document.querySelector('#batch-text .text-node-mode').textContent"), /编辑|Esc/);
+        await app.evaluate("document.getElementById('batch-text-text').scrollTop = 360");
         await key(app, 'Escape');
         assert.equal(await app.evaluate('document.activeElement.id'), 'batch-text');
+        await app.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+        assert.equal(await app.evaluate("document.getElementById('batch-text-text').scrollTop"), scrollTop);
         assert.match(await app.evaluate("document.querySelector('#batch-text .text-node-mode').textContent"), /预览/);
     });
 });
