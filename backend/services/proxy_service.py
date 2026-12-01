@@ -88,6 +88,30 @@ def _get_header_value(headers, name, default=None):
     return default
 
 
+def _client_closed(connection, timeout):
+    try:
+        readable, _, _ = select.select([connection], [], [], timeout)
+        return bool(readable) and not connection.recv(1, socket.MSG_PEEK)
+    except (ConnectionResetError, ConnectionAbortedError):
+        return True
+
+
+def _watch_event_stream_client(connection, response, finished, disconnected):
+    # A read1 can block between events for the entire provider timeout. Shut
+    # down the socket to wake it; the handler owns and closes the response.
+    upstream_socket = getattr(getattr(getattr(response, 'fp', None), 'raw', None), '_sock', None)
+    if upstream_socket is None:
+        return
+    while not finished.wait(0.1):
+        if _client_closed(connection, 0):
+            disconnected.set()
+            try:
+                upstream_socket.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            return
+
+
 def handle_proxy_request(handler):
     target_url_b64 = handler.headers.get('x-target-url-b64')
     target_url = None
@@ -208,33 +232,22 @@ def handle_proxy_request(handler):
                 upstream['headers'] = list(error.headers.items())
             except Exception as error:
                 upstream['error'] = error
+            finally:
+                if client_disconnected.is_set() and upstream['response']:
+                    upstream['response'].close()
 
         thread = threading.Thread(target=open_upstream, daemon=True)
         thread.start()
 
         while thread.is_alive():
-            ready, _, _ = select.select([handler.request], [], [], 0.5)
-            if ready:
-                try:
-                    peek = handler.request.recv(1, socket.MSG_PEEK)
-                    if not peek:
-                        client_disconnected.set()
-                        if upstream['response']:
-                            upstream['response'].close()
-                        set_error_data(handler, 'Client disconnected before upstream response completed', category='client_disconnect')
-                        set_response_data(handler, status=499)
-                        finalize_request_log(handler)
-                        return
-                except ConnectionResetError:
-                    client_disconnected.set()
-                    if upstream['response']:
-                        upstream['response'].close()
-                    set_error_data(handler, 'Client disconnected before upstream response completed', category='client_disconnect')
-                    set_response_data(handler, status=499)
-                    finalize_request_log(handler)
-                    return
-                except Exception:
-                    pass
+            if _client_closed(handler.request, 0.5):
+                client_disconnected.set()
+                if upstream['response']:
+                    upstream['response'].close()
+                set_error_data(handler, 'Client disconnected before upstream response completed', category='client_disconnect')
+                set_response_data(handler, status=499)
+                finalize_request_log(handler)
+                return
             thread.join(0.1)
 
         if client_disconnected.is_set():
@@ -271,9 +284,21 @@ def handle_proxy_request(handler):
         preview = bytearray()
         total_bytes = 0
 
+        # HTTPResponse.read(n) may wait for n bytes across multiple SSE frames.
+        read_chunk = response_handle.read
+        stream_finished = threading.Event()
+        watcher = None
+        if 'text/event-stream' in (content_type or '').lower():
+            read_chunk = getattr(response_handle, 'read1', read_chunk)
+            watcher = threading.Thread(target=_watch_event_stream_client,
+                                       args=(handler.request, response_handle, stream_finished, client_disconnected),
+                                       daemon=True)
+            watcher.start()
         try:
             while True:
-                chunk = response_handle.read(config.PROXY_STREAM_CHUNK_SIZE)
+                chunk = read_chunk(config.PROXY_STREAM_CHUNK_SIZE)
+                if client_disconnected.is_set():
+                    raise ConnectionAbortedError('Client disconnected from the upstream event stream')
                 if not chunk:
                     break
                 total_bytes += len(chunk)
@@ -283,7 +308,7 @@ def handle_proxy_request(handler):
                 handler.wfile.write(chunk)
                 handler.wfile.flush()
         except Exception as error:
-            if _is_client_disconnect_error(error):
+            if client_disconnected.is_set() or _is_client_disconnect_error(error):
                 set_response_data(
                     handler,
                     status=upstream['status'],
@@ -299,6 +324,9 @@ def handle_proxy_request(handler):
                 return
             raise
         finally:
+            stream_finished.set()
+            if watcher:
+                watcher.join()
             if response_handle:
                 response_handle.close()
 

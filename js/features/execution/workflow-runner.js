@@ -1,3 +1,4 @@
+import { isSeedreamMultiResult } from './seedream-groups.js';
 import { runReadyWorkflowNodes } from './workflow-node-scheduler.js';
 import { createFileImportRunReader, fileImportOutput, findImageFileSource, getFileDerivedInputConnection, hasOriginalFileInput, isOriginalFileImport } from '../workflow/file-import.js';
 import { FILE_ATTACHMENTS_PORT } from './model-file-attachments.js';
@@ -2082,6 +2083,17 @@ export function createWorkflowRunnerApi({
         // Check all video batches before any provider request. A reference to
         // one frame slot must not name a different frame in a later batch.
         const videoInputs = node.type === 'VideoGenerate' ? batches.map(batch => prepareVideoExecutionInput(node, batch, connections)) : [];
+        if (node.type === 'ImageGenerate') {
+            const settings = readImageGenerationSettings(node, documentRef);
+            const model = state.models?.find(candidate => candidate.id === settings.apiConfigId);
+            if (model?.protocol === 'seedream' && isSeedreamMultiResult(settings.protocolParams)) {
+                delete node.data.concurrentRequestStatus;
+                prepareApiNodeGenerationProgress(node, batches.length);
+                const seedreamRun = {};
+                for (const batch of batches) await executeNode(node, batch, signal, { seedreamRun });
+                return batches.at(-1);
+            }
+        }
         if (plan?.imageRetryNodeId === node.id) return retryImageBatchSlot(node, batches, signal, plan, recipe);
         prepareApiNodeGenerationProgress(node, batches.length);
         if (node.type === 'ImageGenerate') return executeTrackedImageBatches(node, batches, signal, recipe);
@@ -3032,7 +3044,7 @@ export function createWorkflowRunnerApi({
                                 originalFailures.add(nid);
                                 collectDownstreamNodeIds(plan, nid).forEach(id => blockedByOriginal.add(id));
                             }
-                            if (err.fileImportFailure || plan.imageBatch || !state.autoRetry || plan.agentSequential || plan.imageRetryNodeId) {
+                            if (node.seedreamRequestSubmitted || err.fileImportFailure || plan.imageBatch || !state.autoRetry || plan.agentSequential || plan.imageRetryNodeId) {
                                 showToast(`「${nodeTitle}」出错: ${errorMsg}`, 'error', 5000);
                                 terminatedByError = true;
                                 if (!plan.imageBatch && !err.fileImportFailure) session.stopped = true;
@@ -3045,6 +3057,7 @@ export function createWorkflowRunnerApi({
                             unregisterNodeCancelHandler(session, nid);
                             delete node.activeMediaOperationId;
                             delete node.activeMediaOperationIds;
+                            delete node.seedreamRequestSubmitted;
                             delete node.productRetouchResultCommitted;
                             delete node.imageGenerationRetryActive;
                             runningNodes.delete(nid);

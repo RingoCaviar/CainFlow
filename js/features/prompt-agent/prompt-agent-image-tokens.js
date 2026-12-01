@@ -5,7 +5,14 @@ export function readImageSize(url) {
         const start = url.indexOf(',') + 1;
         const raw = atob(url.slice(start, start + 262144));
         const bytes = Uint8Array.from(raw, c => c.charCodeAt(0));
-        const view = new DataView(bytes.buffer);
+        return readImageSizeBytes(bytes);
+    } catch { return null; }
+}
+
+export function readImageSizeBytes(bytes) {
+    try {
+        const raw = String.fromCharCode(...bytes.subarray(0, 16));
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
         let width, height;
         if (view.getUint32(0) === 0x89504e47) {
             width = view.getUint32(16); height = view.getUint32(20);

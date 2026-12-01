@@ -63,6 +63,34 @@ async function readReplies() {
     for (const request of pending.values()) request.reject(new Error('本地服务连接已经关闭'));
 }
 
+function providerBodyStream(streamId, signal) {
+    let finished = false, onAbort;
+    const finish = (release = false) => {
+        if (finished) return;
+        finished = true;
+        signal?.removeEventListener('abort', onAbort);
+        if (release) return rpc('closeProviderStream', { streamId }).catch(() => {});
+    };
+    return new ReadableStream({
+        start(controller) {
+            onAbort = () => { controller.error(signal.reason); void finish(true); };
+            signal?.addEventListener('abort', onAbort, { once: true });
+            if (signal?.aborted) onAbort();
+        },
+        async pull(controller) {
+            try {
+                const chunk = await rpc('readProviderChunk', { streamId });
+                if (finished) return;
+                if (chunk === null) { finish(); controller.close(); }
+                else controller.enqueue(Buffer.from(chunk, 'base64'));
+            } catch (error) {
+                if (!finished) { finish(); controller.error(error); }
+            }
+        },
+        cancel() { return finish(true); }
+    });
+}
+
 async function requestProvider({ url, method, headers, body, signal }) {
     signal?.throwIfAborted();
     const request = new Request(url, { method, headers, body });
@@ -77,9 +105,15 @@ async function requestProvider({ url, method, headers, body, signal }) {
     });
     let result;
     try { result = await Promise.race([requestResult, cancelled]); }
-    finally { signal?.removeEventListener('abort', onAbort); }
+    catch (error) {
+        // The HTTP opener may return its headers after this node is stopped.
+        void requestResult.then(value => value.streamId && rpc('closeProviderStream', { streamId: value.streamId })).catch(() => {});
+        throw error;
+    } finally { signal?.removeEventListener('abort', onAbort); }
     signal?.throwIfAborted();
-    return new Response([204, 205, 304].includes(result.status) ? null : Buffer.from(result.body, 'base64'), {
+    const responseBody = result.streamId ? providerBodyStream(result.streamId, signal)
+        : [204, 205, 304].includes(result.status) ? null : Buffer.from(result.body, 'base64');
+    return new Response(responseBody, {
         status: result.status, headers: result.headers
     });
 }

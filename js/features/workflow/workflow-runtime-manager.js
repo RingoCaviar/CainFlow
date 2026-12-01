@@ -358,6 +358,7 @@ export function serializeRuntimeNode(node, doc) {
             serialized.moderation = readElementControlValue(doc, `${node.id}-moderation`, 'auto');
             serialized.background = readElementControlValue(doc, `${node.id}-background`, 'auto');
             serialized.search = readElementControlValue(doc, `${node.id}-search`, false) === true;
+            if (node.data?.seedreamLastFailure) serialized.seedreamLastFailure = node.data.seedreamLastFailure;
             if (node.data?.seedreamResults) serialized.seedreamResults = node.data.seedreamResults;
             if (node.data?.imageSizeDrafts) serialized.imageSizeDrafts = structuredClone(node.data.imageSizeDrafts);
             if (node.data?.protocolVariantDrafts) applyProtocolVariantSnapshot(serialized, node.data);
@@ -872,6 +873,8 @@ export function createWorkflowRuntimeManager({
     function syncVisibleImageGenerateAsyncUi(runtimeNode, node) {
         if (!runtimeNode || !node) return;
         node.data = node.data || {};
+        if (runtimeNode.data?.seedreamLastFailure) node.data.seedreamLastFailure = structuredClone(runtimeNode.data.seedreamLastFailure);
+        else delete node.data.seedreamLastFailure;
         if (runtimeNode.data?.seedreamResults) node.data.seedreamResults = structuredClone(runtimeNode.data.seedreamResults);
         else delete node.data.seedreamResults;
         [

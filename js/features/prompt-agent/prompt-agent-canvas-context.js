@@ -1,6 +1,7 @@
 import { VISUAL_STYLE_FIELDS, VISUAL_STYLE_PRESETS, VISUAL_STYLE_DETAIL_LEVELS, normalizeVisualStyleDetailLevel, normalizeVisualStyle } from '../visual-style/visual-style.js';
 import { agentNodeDefinition as getNodeDefinition } from './prompt-agent-reference-inputs.js';
 import { publicImageProtocolFields } from './prompt-agent-parameters.js';
+import { projectSeedreamResults } from './seedream-result-projection.js';
 import { listNodeDefinitions } from '../../nodes/registry.js';
 import { fileImportOutput, isOriginalFileImport, normalizeFileImport, normalizeImportNodeType } from '../workflow/file-import.js';
 import { getDynamicNodePorts } from '../../nodes/node-view-factory.js';
@@ -76,12 +77,14 @@ export function projectCanvasNode(node, running = false) {
     // URL mode may retain old upload keys for switching back, but those are not its current output.
     const assetKeys = original || (type === 'ImageImport' && node.importMode === 'url') ? []
         : node.mediaAssetKeys?.length ? node.mediaAssetKeys : [node.imageImportAssetKey, node.imageAssetKey];
+    const seedream = projectSeedreamResults(node, assetKeys);
     return {
         id: node.id, type, name: node.customTitle || definition?.title || type,
         position: { x: Number(node.x) || 0, y: Number(node.y) || 0, width: Number(node.width) || definition?.defaultWidth || 0, height: Number(node.height) || definition?.defaultHeight || 0 },
         enabled: node.enabled !== false, running, editable: CANVAS_TYPES.includes(type) && node.isClone !== true,
         patchable: definition?.type === type && node.isClone !== true, parameters,
         ...(commerceDetailPage ? { commerceDetailPage } : {}),
+        ...(seedream ? { seedream } : {}),
         ...(fileImport ? { fileImport: {
             name: fileImport.name, type: fileImportOutput(fileImport).name, status: node.fileImportStatus || (fileImport.id ? 'registered' : 'unbound')
         } } : {}),

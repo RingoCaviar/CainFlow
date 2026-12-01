@@ -1,9 +1,10 @@
+import { createSeedreamLayerView } from './seedream-layer-view.js';
 import { getCanonicalImageList, getCanonicalImageIndex } from '../features/execution/execution-data-utils.js';
 import { getImageOutputAssets, projectImageOutput } from './image-output-projection.js';
 import { getSurfaceCoordinator } from '../features/ui/surface-coordinator.js';
 import { createPreviewPriority } from '../features/media/media-preview-cache.js';
 
-export function createImageNodeResults({ state, documentRef, createActions = () => null, readAsset = async () => '',
+export function createImageNodeResults({ state, documentRef, createActions = () => null, extractResultImage, readAsset = async () => '',
     readSourceImages = async () => [], createThumbnail = async source => source, rememberThumbnail = () => {},
     scheduleSave = () => {}, onLayout = () => {}, showToast = () => {} }) {
     const views = new WeakMap();
@@ -37,6 +38,22 @@ export function createImageNodeResults({ state, documentRef, createActions = () 
         previewObserver.observe(host);
     }
     const same = (left, right) => left.length === right.length && left.every((value, index) => value === right[index]);
+    function groupDetails(group, metadata, title) {
+        const info = documentRef.createElement('details');
+        info.className = 'image-node-group-details';
+        const heading = documentRef.createElement('summary');
+        heading.textContent = title;
+        info.append(heading);
+        const lines = [group.failure, ...(group.errors || []).map(error => `成员 ${error.image_index + 1}：${error.code} ${error.message}`)];
+        if (metadata.usage) lines.push('用量 ' + JSON.stringify(metadata.usage));
+        if (metadata.requestId) lines.push('请求 ID ' + metadata.requestId);
+        for (const line of lines.filter(Boolean)) {
+            const row = documentRef.createElement('div');
+            row.textContent = line;
+            info.append(row);
+        }
+        return info;
+    }
     function render(nodeId) {
         const node = state.nodes.get(nodeId), host = documentRef.getElementById(`${nodeId}-image-results`);
         if (node?.type !== 'ImageGenerate' || !host) return;
@@ -45,8 +62,11 @@ export function createImageNodeResults({ state, documentRef, createActions = () 
         const retained = images.length || Number(node.data?.imageCount) > 0 || node.data?.imageAssetReady === true
             || node.data?.imageMemoryReleased === true;
         const stopped = node.runStatus === 'aborted' || node.runStatus === 'error' || node.isFailed === true;
-        const count = running || stopped || !retained ? 0 : outputCount;
+        const retainedSeedream = node.data?.seedreamResults?.length > 0;
+        const count = !retained || ((running || stopped) && !retainedSeedream) ? 0 : outputCount;
         const index = count ? getCanonicalImageIndex(node, new Array(count)) : 0;
+        const layerMetadata = node.data?.seedreamResults;
+        const lastFailure = node.data?.seedreamLastFailure;
         const previous = views.get(host);
         const sameBatch = previous?.node === node && previous.count === count && same(previous.assets, assets)
             && (assets.length > 0 || same(previous.images, images));
@@ -55,17 +75,18 @@ export function createImageNodeResults({ state, documentRef, createActions = () 
         const missing = missingSlots.has(index);
         const thumbnail = compacted || missing ? '' : node.data?.imagePreviewThumbnail || '';
         if (previous && previous.node === node && previous.count === count && previous.index === index && previous.missing === missing
-            && previous.thumbnail === thumbnail && same(previous.images, images) && same(previous.assets, assets)) return;
+            && previous.lastFailure === lastFailure && previous.layerMetadata === layerMetadata && previous.thumbnail === thumbnail && same(previous.images, images) && same(previous.assets, assets)) return;
         const galleryOpen = sameBatch && previous.galleryOpen;
         const scrollTop = previous?.grid?.scrollTop || 0;
         previous?.dispose?.();
         const menuId = `image-node-batch-${nodeId}`;
-        const view = { node, images, assets, count, index, thumbnail, missing, missingSlots, galleryOpen,
+        const view = { node, images, assets, layerMetadata, lastFailure, count, index, thumbnail, missing, missingSlots, galleryOpen,
             priority: createPreviewPriority(host.isConnected && (!Observer || node.el?.dataset?.renderProjection === 'full') ? 1 : 0),
             thumbnails: sameBatch ? previous.thumbnails : new Map(), thumbnailRequests: sameBatch ? previous.thumbnailRequests : new Map() };
         view.dispose = () => {
             view.disposed = true;
             view.stopTracking?.();
+            view.layerView?.close();
             view.stopPreviewVisibility?.();
             view.thumbnailObserver?.disconnect();
             surfaces?.forgetPopover(menuId);
@@ -75,10 +96,14 @@ export function createImageNodeResults({ state, documentRef, createActions = () 
             host._cleanupFns.push(() => views.get(host)?.dispose?.());
         }
         views.set(host, view);
-        host.replaceChildren(); host.hidden = count === 0;
+        host.replaceChildren(); host.hidden = count === 0 && !lastFailure;
+        if (lastFailure) {
+            const label = { cancelled: '已取消', interrupted: '连接中断', failed: '失败' }[lastFailure.status] || '失败';
+            host.append(groupDetails(lastFailure, lastFailure, `最近请求 · ${label} · ${lastFailure.completed ? '已收到终态' : '未收到终态'}`));
+        }
         if (!count) { onLayout(nodeId); return; }
         const assetKey = assets[index], original = images[index], legacyKey = node.data?.imageAssetKey;
-        const sameResult = () => !['waiting','error','aborted'].includes(node.runStatus) && node.isFailed !== true
+        const sameResult = () => (retainedSeedream || (!['waiting','error','aborted'].includes(node.runStatus) && node.isFailed !== true))
             && (assetKey ? getImageOutputAssets(node)[index] === assetKey : original
                 ? getCanonicalImageList(node)[index] === original : node.data?.imageAssetKey === legacyKey);
         const isCurrent = () => state.nodes.get(nodeId) === node && !state.runningNodeIds?.has(nodeId) && sameResult();
@@ -217,6 +242,12 @@ export function createImageNodeResults({ state, documentRef, createActions = () 
         status.setAttribute('aria-expanded', String(!!galleryOpen)); status.setAttribute('aria-controls', `${nodeId}-result-batch`);
         navigation.insertBefore(status, navigation.lastElementChild);
         if (count > 1) host.append(navigation);
+        const member = node.data?.seedreamResults?.[index];
+        if (member?.group && member.z_index == null) {
+            const group = member.group;
+            const stateLabel = group.failure ? '中断' : !group.completed ? '接收中' : group.errors.length ? '部分失败' : '完成';
+            host.append(groupDetails(group, member, `第 ${group.requestIndex + 1} 次请求 · 成员 ${member.image_index + 1} · ${stateLabel}`));
+        }
         const gallery = documentRef.createElement('section'); gallery.id = `${nodeId}-result-batch`;
         gallery.className = 'image-node-result-batch'; gallery.hidden = !galleryOpen;
         gallery.setAttribute('aria-label', '整批生成结果');
@@ -272,6 +303,9 @@ export function createImageNodeResults({ state, documentRef, createActions = () 
         close.addEventListener('click', event => { event.stopPropagation(); hideGallery(); status.focus({ preventScroll: true }); });
         if (galleryOpen) showGallery();
         if (actions) host.append(actions.element);
+        view.layerView = createSeedreamLayerView({ documentRef, metadata: layerMetadata, index, readOriginalAt, choose, showToast,
+            extract: extractResultImage && ((slot, name) => extractResultImage(nodeId, assets[slot], name, slot)) });
+        if (view.layerView) host.append(view.layerView.trigger);
         onLayout(nodeId);
     }
     return { render };

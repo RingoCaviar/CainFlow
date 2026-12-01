@@ -1,3 +1,4 @@
+import { imageVariantId } from '../execution/seedream.js';
 import { connectionTopologyChange } from '../../canvas/connection-projection.js';
 import { normalizeVisualStyle, normalizeVisualStyleDetailLevel } from '../visual-style/visual-style.js';
 import { batchBaseline, instantiateCanvasPlan, layoutIndependentCanvasNodes } from './prompt-agent-canvas-batches.js';
@@ -85,7 +86,7 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
                 const proposed = generationParameters(step);
                 const capabilities = imageParameterCapabilities(config.model, config.provider);
                 if (plan.imageBatch && capabilities.maxReferences === 0) throw new Error('当前生图模型不支持参考图输入，请选择支持图生图的模型。');
-                const parameters = sizeFields(proposed);
+                const parameters = { ...sizeFields(proposed), protocolParams: proposed.protocolParams };
                 const sources = { ...step.parameterSources };
                 if (plan.explicitImageParameters) {
                     for (const key of Object.keys(proposed)) sources[key] = '本轮设置';
@@ -98,7 +99,7 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
                 for (const [key, value] of Object.entries(sizeFields(defaults))) {
                     if (sources[key] === '方案建议') { parameters[key] = value; sources[key] = '面板默认'; }
                 }
-                const size = resolveDraftImageSize({ protocol: getEffectiveProtocol(config.model, config.provider), modelId: config.model.modelId,
+                const size = resolveDraftImageSize({ protocol: getEffectiveProtocol(config.model, config.provider), modelId: imageVariantId(config.model),
                     current, defaults, parameters, sizeIntent: step.sizeIntent, answer: step.sizeAnswer, sources });
                 if (step.sizeIntent) for (const key of Object.keys(size.patch)) {
                     if (!Object.hasOwn(step.sizeAnswer || {}, key) && sources[key] !== '本轮设置') sources[key] = step.sizeIntent.referenceSize ? '参考图比例' : 'Agent 设置';

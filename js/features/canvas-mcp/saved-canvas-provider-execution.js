@@ -1,4 +1,7 @@
-import { seedreamResultMetadata } from '../execution/seedream.js';
+import { isSeedreamLayerMode } from '../execution/seedream-layers.js';
+import { consumeSeedreamResults } from '../execution/seedream-group-response.js';
+import { isSeedreamMultiResult } from '../execution/seedream-groups.js';
+import { imageVariantId, seedreamResultMetadata } from '../execution/seedream.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { getPrimaryTextInput } from '../execution/execution-data-utils.js';
 import { buildImageRequestPrompt, createImageRequestPlan } from '../execution/image-request-plan.js';
@@ -93,18 +96,19 @@ async function waitForAsyncImage(createResult, { model, provider, protocol, requ
     throw savedExecutionError('timeout');
 }
 
-export async function generateSavedImages(node, inputs, { state, signal, requestProvider, resolveMentions, publishImage, readAttachment }) {
+export async function generateSavedImages(node, inputs, { state, signal, requestProvider, resolveMentions, publishImage, groupRun, readAttachment }) {
     const { model, provider } = modelConfiguration(state, node, 'image');
     const settings = readImageGenerationSettings(node);
     const promptText = buildImageRequestPrompt({ state, nodeId: node.id, settings, inputs });
     const resolved = await resolveMentions(node, inputs, [promptText], { signal });
     const [prompt] = resolved.prompts;
     inputs = resolved.inputs;
-    if (!prompt) throw savedExecutionError('input');
+    if (!prompt && !isSeedreamLayerMode(model.protocol, settings.protocolParams)) throw savedExecutionError('input');
     if (validateUniversalImageInputs({ state, node, inputs })) throw savedExecutionError('input');
     const requestPlan = createImageRequestPlan({ model, provider, settings, prompt, inputs, thinking: node.data.thinking });
     const { protocol, asyncImage, edit, url } = requestPlan;
-    const attachments = await requestPlan.readAttachments({ signal, read: readAttachment });
+    const attachments = await requestPlan.readAttachments({ signal, read: readAttachment,
+        readImage: (value, requestSignal) => inlineImage(value, requestProvider, requestSignal, { allowRemote: true }) });
     const body = requestPlan.buildBody(attachments);
 
     for (let index = 0; index < settings.generationCount; index++) {
@@ -113,6 +117,17 @@ export async function generateSavedImages(node, inputs, { state, signal, request
             ? await buildOpenAiImageEditFormData(body, inputs, model.modelId, value => inlineImage(value))
             : JSON.stringify(body);
         const response = await providerResponse(requestProvider, { url, method: 'POST', headers: headersFor(provider, protocol, !edit), body: payload, signal }, attachments);
+        if (protocol === 'seedream' && isSeedreamMultiResult(body)) {
+            await consumeSeedreamResults(response, body, { ...groupRun.beginRequest(), signal, modelId: imageVariantId(model),
+                async resolveImage(item) {
+                    const result = extractImageResult(provider, { data: [item] }, model, body.layer_decomposition && item.z_index > 0 ? 'png' : body.output_format);
+                    if (result?.dataUrl) return result.dataUrl;
+                    const blob = await inlineImage(result.url, requestProvider, signal, { allowRemote: true });
+                    return `data:${blob.type};base64,${Buffer.from(await blob.arrayBuffer()).toString('base64')}`;
+                }
+            });
+            continue;
+        }
         const responseBody = await response.json();
         const result = asyncImage ? await waitForAsyncImage(responseBody, { model, provider, protocol, requestProvider, signal })
             : extractImageResult(provider, responseBody, model, body.output_format);

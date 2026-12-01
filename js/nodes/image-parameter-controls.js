@@ -64,8 +64,9 @@ export function getImageGenerateExtraProtocol(protocol, modelId, drafts = {}) {
     };
     const parameters = Object.entries(protocol.parameters).reduce((result, [paramId, param]) => {
         const effectiveId = param.id || paramId;
+        const extraBackground = protocol.id === 'seedream' && effectiveId === 'background';
         if (param.exposed !== true || param.taskTypes && !param.taskTypes.includes('image')
-            || STANDARD_PROTOCOL_FIELDS.has(paramId) || STANDARD_PROTOCOL_FIELDS.has(effectiveId)) return result;
+            || (!extraBackground && (STANDARD_PROTOCOL_FIELDS.has(paramId) || STANDARD_PROTOCOL_FIELDS.has(effectiveId)))) return result;
         if (protocol.id === 'openai' && Object.hasOwn(openAiOptions, effectiveId)) {
             const values = openAiOptions[effectiveId];
             if (values?.length) result[paramId] = {

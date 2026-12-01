@@ -61,7 +61,7 @@ import {
 } from './prompt-image-mentions.js';
 
 const builtInImageProtocols = new Map([[TtapiProtocol.id, TtapiProtocol], [TtapiOpenaiProtocol.id, TtapiOpenaiProtocol]]);
-const imageProtocolOutputFields = new Set(['output_format', 'output_compression', 'response_format', ...OPENAI_GIF_FRAME_FIELDS]);
+const imageProtocolOutputFields = new Set(['background', 'output_format', 'output_compression', 'response_format', ...OPENAI_GIF_FRAME_FIELDS]);
 const videoProtocolOutputFields = new Set(['duration', 'ratio', 'aspect_ratio', 'resolution', 'size', 'generate_audio', 'watermark', 'response_format']);
 
 export function createNodeDomBindingsApi({
@@ -85,6 +85,7 @@ export function createNodeDomBindingsApi({
     runToNode = () => {},
     openNodeLog = () => {},
     createImageResultActions,
+    extractResultImage,
     readResultAsset,
     createResultThumbnail,
     rememberResultThumbnail,
@@ -201,7 +202,7 @@ export function createNodeDomBindingsApi({
         onLayout: nodeId => {
             if (state.nodes.get(nodeId)?.type !== 'ECommerceImageSet') scheduleConnectedInputFieldLayout(nodeId);
         } });
-    const nodeResults = createImageNodeResults({ state, documentRef, createActions: createImageResultActions,
+    const nodeResults = createImageNodeResults({ state, documentRef, createActions: createImageResultActions, extractResultImage,
         readAsset: readResultAsset, readSourceImages: readReferenceSourceImages, createThumbnail: createResultThumbnail,
         rememberThumbnail: rememberResultThumbnail, scheduleSave, onLayout: scheduleConnectedInputFieldLayout, showToast });
     function getNodeParameterRoot(root) {
@@ -1641,7 +1642,23 @@ export function createNodeDomBindingsApi({
         };
     }
 
+    function syncLayerControls(id) {
+        const mode = documentRef.getElementById(`${id}-param-layer_decomposition`);
+        if (!mode) return;
+        const layers = mode.value === 'true';
+        for (const key of ['layer_max_images', 'text_recognition']) {
+            const field = documentRef.getElementById(`${id}-${key}-field`);
+            if (field) field.classList.toggle('hidden', !layers);
+        }
+        const sizes = documentRef.getElementById(`${id}-resolution`);
+        for (const option of Array.from(sizes?.options || [])) {
+            if (option.value === 'auto') option.disabled = !layers;
+            if (option.value === 'custom') option.disabled = layers;
+        }
+    }
+
     function bindImageGenerateProtocolParamInputs(id, root) {
+        syncLayerControls(id);
         const container = root || documentRef.getElementById(`${id}-protocol-params`);
         if (!container) return;
         container.querySelectorAll(`:is(input, select, textarea)[id^="${id}-param-"]`).forEach((input) => {
@@ -1649,6 +1666,7 @@ export function createNodeDomBindingsApi({
             input.dataset.protocolParamBound = '1';
             const saveProtocolParams = () => {
                 syncImageGenerateProtocolParams(id);
+                syncLayerControls(id);
                 syncImageAdvancedSummary(id);
                 if (!state.nodes.get(id)?.isClone) syncClonesFromSource(id);
                 scheduleSave();

@@ -1,3 +1,6 @@
+import { applySeedreamEditing, seedreamEditingParameters } from './seedream-editing.js';
+import { applySeedreamGroups, seedreamGroupParameters } from './seedream-groups.js';
+import { applySeedreamLayers, seedreamLayerParameters } from './seedream-layers.js';
 import { readImageSize } from '../prompt-agent/prompt-agent-image-tokens.js';
 
 // 北京区方舟图片生成 API：https://console.volcengine.com/ark/region:cn-beijing/docs/image-generation-api
@@ -40,6 +43,9 @@ export function seedreamParameters(profile) {
     return {
         referenceImages: { id: 'referenceImages', label: '参考图', exposed: true, inputPort: true,
             portType: 'image', portOnly: true, portCount: profile.maxReferences },
+        ...seedreamEditingParameters(profile),
+        ...seedreamGroupParameters(profile),
+        ...seedreamLayerParameters(profile),
         response_format: select('response_format', '返回格式', ['url', 'b64_json']),
         watermark: select('watermark', '水印', ['true', 'false']),
         optimize_prompt_mode: select('optimize_prompt_mode', '提示词优化', profile.fast ? ['standard', 'fast'] : ['standard']),
@@ -131,5 +137,11 @@ export function buildSeedreamRequest({ model, prompt, resolution, images, parame
         if (key === 'optimize_prompt_mode') body.optimize_prompt_options = { mode: value };
         else body[key] = key === 'watermark' ? String(value) === 'true' : value;
     }
+    const profile = seedreamModels[imageVariantId(model)];
+    // Only active fields from the resolved variant participate in encoding.
+    const active = Object.fromEntries(Object.entries(values).filter(([key]) => Object.hasOwn(parameters, key)));
+    applySeedreamLayers(body, active, profile, images);
+    if (!body.layer_decomposition) applySeedreamEditing(body, active, profile, images);
+    applySeedreamGroups(body, active, profile, images);
     return body;
 }

@@ -13,7 +13,7 @@ export function createImagePainterApi({
     windowRef = window,
     requestAnimationFrameRef = requestAnimationFrame
 }) {
-    function openImagePainter(src, nodeId) {
+    function openImagePainter(src, nodeId, { saveCopy, saveLabel } = {}) {
         const overlay = documentRef.createElement('div');
         overlay.className = 'painter-overlay';
         documentRef.body?.classList.add('preview-active');
@@ -90,6 +90,11 @@ export function createImagePainterApi({
         const ctx = canvas.getContext('2d');
         const container = overlay.querySelector('.painter-canvas-container');
         const undoBtn = overlay.querySelector('#painter-undo');
+        if (saveCopy) {
+            const button = overlay.querySelector('#painter-save');
+            button.title = saveLabel;
+            button.setAttribute('aria-label', saveLabel);
+        }
 
         const img = new Image();
         img.crossOrigin = 'anonymous';
@@ -446,6 +451,11 @@ export function createImagePainterApi({
                 shapes.forEach((shape) => drawShape(shape));
 
                 const data = canvas.toDataURL('image/png');
+                if (saveCopy) {
+                    await saveCopy(data);
+                    cleanup();
+                    return;
+                }
                 const node = state.nodes.get(nodeId);
                 if (node?.type === 'ImageSave') {
                     const created = await applyEditedImage({ nodeId, dataUrl: data, node, source: src });

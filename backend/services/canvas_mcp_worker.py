@@ -1,8 +1,10 @@
+import base64
 import json
 import os
 from pathlib import Path
 import queue
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -20,6 +22,37 @@ class CanvasWorkerError(Exception):
     def __init__(self, message, code='runtime_failed'):
         super().__init__(message)
         self.code = code
+
+
+class ProviderEventStream:
+    """An already-authorized HTTP response owned by one worker invocation."""
+
+    def __init__(self, response, headers, limit):
+        self.response = response
+        self.status = response.code
+        self.headers = headers
+        self.remaining = limit
+        self._read_lock = threading.Lock()
+
+    def read_chunk(self):
+        with self._read_lock:
+            data = self.response.read1(min(65536, self.remaining + 1))
+            self.remaining -= len(data)
+            if self.remaining < 0:
+                raise CanvasWorkerError('供应商事件流超过运行时的传输上限。', 'provider_body_too_large')
+            return base64.b64encode(data).decode('ascii') if data else None
+
+    def close(self):
+        # HTTPResponse.close can wait for a blocked read1. Wake that reader
+        # even if the upstream never sends another SSE event.
+        stream = getattr(self.response, 'fp', None)
+        sock = getattr(getattr(stream, 'raw', None), '_sock', None)
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        self.response.close()
 
 
 @lru_cache(maxsize=8)
@@ -49,6 +82,8 @@ class CanvasWorker:
         self._process = None
         self._write_lock = threading.Lock()
         self._stop = None
+        self._streams = {}
+        self._streams_lock = threading.Lock()
         self._closed = threading.Event()
 
     def _send(self, message):
@@ -81,7 +116,32 @@ class CanvasWorker:
             return
         number = frame['id']
         try:
-            result = callbacks[frame['method']](frame['args'])
+            method, args = frame['method'], frame['args']
+            if method == 'readProviderChunk':
+                stream_id = args['streamId']
+                with self._streams_lock:
+                    stream = self._streams.get(stream_id)
+                if stream is None:
+                    raise CanvasWorkerError('供应商事件流已经关闭。', 'stream_closed')
+                try:
+                    result = stream.read_chunk()
+                except Exception:
+                    self._close_stream(stream_id)
+                    raise
+                if result is None:
+                    self._close_stream(stream_id)
+            elif method == 'closeProviderStream':
+                self._close_stream(args['streamId'])
+                result = None
+            else:
+                result = callbacks[method](args)
+                if isinstance(result, ProviderEventStream):
+                    with self._streams_lock:
+                        if self._closed.is_set():
+                            result.close()
+                            return
+                        self._streams[number] = result
+                    result = {'streamId': number, 'status': result.status, 'headers': result.headers}
             reply = {'id': number, 'result': result}
         except Exception as error:
             reply = {
@@ -94,6 +154,12 @@ class CanvasWorker:
                     self._send(reply)
                 except (OSError, CanvasWorkerError):
                     self._closed.set()
+
+    def _close_stream(self, stream_id):
+        with self._streams_lock:
+            stream = self._streams.pop(stream_id, None)
+        if stream is not None:
+            stream.close()
 
     def execute(self, command, callbacks):
         executable = resolve_node()
@@ -129,7 +195,7 @@ class CanvasWorker:
                     return frame['response']
                 if 'error' in frame:
                     raise CanvasWorkerError(frame['error'], frame.get('errorCode', 'runtime_failed'))
-                if frame.get('method') == 'requestProvider':
+                if frame.get('method') in ('requestProvider', 'readProviderChunk'):
                     threading.Thread(target=self._reply, args=(callbacks, frame), daemon=True).start()
                 else:
                     self._reply(callbacks, frame)
@@ -137,6 +203,10 @@ class CanvasWorker:
             raise CanvasWorkerError('无法连接本地工作流运行时。') from error
         finally:
             self._closed.set()
+            with self._streams_lock:
+                active = list(self._streams)
+            for stream_id in active:
+                self._close_stream(stream_id)
             if self._process is not None:
                 with self._write_lock:
                     if self._process.poll() is None:

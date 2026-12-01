@@ -1,4 +1,5 @@
 import base64
+import concurrent.futures
 import json
 import tempfile
 import threading
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 from backend.services import canvas_mcp_app_data
 from backend.services.canvas_mcp_bridge import CanvasMcpError
+from backend.services.canvas_mcp_worker import CanvasWorker
 from backend.services.media_library import MediaLibrary
 from backend.services.storage_service import StorageService
 
@@ -23,7 +25,7 @@ class CanvasMcpGeneratedHistoryTests(unittest.TestCase):
         storage.put_document('session', {'models': [{'id': 'model-1', 'name': 'Image Model'}]})
         library = MediaLibrary(storage)
         owners = {kind: json.dumps(['workflow', node, kind]) for kind, node in (
-            ('new-image', 'image'), ('new-video', 'video'), ('old-owner', 'image'), ('wrong-format', 'invalid-format'),
+            ('new-image', 'image'), ('first-event', 'partial'), ('new-video', 'video'), ('old-owner', 'image'), ('wrong-format', 'invalid-format'),
         )}
 
         def asset(kind, value, owner):
@@ -32,6 +34,7 @@ class CanvasMcpGeneratedHistoryTests(unittest.TestCase):
                                                 'workflow-operation', owners[owner])[0]['asset_key']
 
         image = asset('image/png', b'this image', 'new-image')
+        partial = asset('image/png', b'first event', 'first-event')
         video = asset('video/mp4', b'this video', 'new-video')
         old = asset('image/png', b'stale', 'old-owner')
         wrong_format = asset('video/mp4', b'not an image', 'wrong-format')
@@ -47,6 +50,7 @@ class CanvasMcpGeneratedHistoryTests(unittest.TestCase):
             node('video', 'VideoGenerate', {'videos': [{'prompt': 'Video result'}]}, [video], [('new-video', video)]),
             node('imported', 'ImageImport', {}, [image], [('new-image', image)]),
             node('failed', 'ImageGenerate', {}, [image], [('new-image', image)]),
+            node('partial', 'ImageGenerate', {}, [partial, old], [('first-event', partial), ('old-owner', old)]),
             node('invalid-format', 'ImageGenerate', {}, [wrong_format], [('wrong-format', wrong_format)]),
         ]}
         results = [
@@ -54,15 +58,17 @@ class CanvasMcpGeneratedHistoryTests(unittest.TestCase):
             {'nodeId': 'video', 'succeeded': True, 'mediaAssetKeys': [video]},
             {'nodeId': 'imported', 'succeeded': True, 'mediaAssetKeys': [image]},
             {'nodeId': 'failed', 'succeeded': False, 'mediaAssetKeys': [image]},
+            {'nodeId': 'partial', 'succeeded': False, 'partialGeneration': True, 'mediaAssetKeys': [partial, old]},
             {'nodeId': 'invalid-format', 'succeeded': True, 'mediaAssetKeys': [wrong_format]},
         ]
         with patch.object(canvas_mcp_app_data, 'storage_service', storage):
             archived = canvas_mcp_app_data.publish_generated_history(document, results,
-                published_owner_ids={owners[owner] for owner in ('new-image', 'new-video', 'wrong-format')})
+                published_owner_ids={owners[owner] for owner in ('new-image', 'new-video', 'wrong-format', 'first-event')})
 
-        self.assertEqual({'saved': 2, 'failed': 1}, archived)
+        self.assertEqual({'saved': 3, 'failed': 1}, archived)
         rows = {row['nodeId']: row for row in library.list_page(20)['items']}
-        self.assertEqual({'image', 'video'}, rows.keys())
+        self.assertEqual({'image', 'video', 'partial'}, rows.keys())
+        self.assertEqual(b'first event', (destination / rows['partial']['relativePath']).read_bytes())
         self.assertEqual('Image Model', rows['image']['model'])
         self.assertTrue(rows['image']['relativePath'].startswith('A path_segment-'))
         self.assertTrue(rows['video']['relativePath'].startswith('Video result-'))
@@ -89,6 +95,94 @@ class ProviderHandler(BaseHTTPRequestHandler):
 
 
 class CanvasMcpProviderTests(unittest.TestCase):
+    def test_worker_stages_sse_member_before_provider_finishes_and_retains_request_id(self):
+        self.check_staged_stream('complete')
+
+    def test_worker_releases_stalled_upstream_and_publishes_received_image_on_node_stop(self):
+        self.check_staged_stream('cancel')
+
+    def test_worker_publishes_received_image_after_premature_eof(self):
+        self.check_staged_stream('disconnect')
+
+    def check_staged_stream(self, ending):
+        peer_closed = threading.Event()
+        staged = threading.Event()
+        release = threading.Event()
+        requested = []
+        png = (Path(__file__).parent / 'fixtures' / 'seedream-alpha.png').read_bytes()
+        encoded = base64.b64encode(png).decode('ascii')
+
+        class Ark(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                requested.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream')
+                self.send_header('X-Tt-Logid', 'test-request')
+                self.end_headers()
+                def event(value):
+                    self.wfile.write(b'data: ' + json.dumps(value).encode('ascii') + b'\n\n')
+                    self.wfile.flush()
+                event({'type': 'image_generation.partial_succeeded', 'image_index': 0, 'b64_json': encoded,
+                       'output_format': 'png'})
+                if ending == 'cancel':
+                    self.connection.settimeout(6)
+                    try:
+                        if not self.connection.recv(1):
+                            peer_closed.set()
+                    except ConnectionResetError:
+                        peer_closed.set()
+                    except TimeoutError:
+                        pass
+                    return
+                release.wait(10)
+                if ending == 'disconnect':
+                    return
+                try:
+                    event({'type': 'image_generation.completed', 'usage': {'generated_images': 1}})
+                except OSError:
+                    pass
+
+        server = self.enterContext(ThreadingHTTPServer(('127.0.0.1', 0), Ark))
+        thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(server.shutdown)
+        providers = [{'id': 'p', 'endpoint': f'http://127.0.0.1:{server.server_port}', 'apikey': 'local'}]
+        command = {'method': 'execute', 'args': {'nodeIds': ['generate']}, 'models': [{
+            'id': 'm', 'modelId': 'doubao-seedream-4-0-260415', 'protocol': 'seedream',
+            'providerIds': ['p'], 'taskType': 'image'}], 'providers': providers,
+            'document': {'workflowId': 'w', 'nodes': [{'id': 'generate', 'type': 'ImageGenerate',
+                'apiConfigId': 'm', 'providerId': 'p', 'prompt': '海报', 'protocolParams': {'stream': 'true',
+                    'sequential_image_generation': 'auto', 'response_format': 'b64_json'}}], 'connections': []}}
+
+        def stage(args):
+            self.assertEqual(encoded, args['dataUrl'].split(',', 1)[1])
+            staged.set()
+            return {'ownerId': 'staged', 'assetKeys': ['media:alpha']}
+
+        callbacks = {'requestProvider': lambda args: canvas_mcp_app_data.request_provider(args, providers), 'stageMedia': stage}
+        with patch.object(canvas_mcp_app_data, '_session', return_value={}), concurrent.futures.ThreadPoolExecutor() as pool:
+            worker = CanvasWorker()
+            future = pool.submit(worker.execute, command, callbacks)
+            try:
+                self.assertTrue(staged.wait(5), 'first image must reach the worker before the HTTP terminal event')
+                if ending == 'cancel':
+                    self.assertTrue(worker.stop(['generate']))
+                    self.assertTrue(peer_closed.wait(3), 'stop must close the still-idle HTTP stream')
+            finally:
+                release.set()
+            result = future.result(timeout=5)
+        self.assertTrue(requested[0]['stream'])
+        image = result['document']['nodes'][0]['seedreamResults'][0]
+        self.assertEqual('test-request', image['requestId'])
+        self.assertEqual(ending == 'complete', image['group']['completed'])
+        self.assertEqual(['staged'], result['publishedOwnerIds'])
+        self.assertEqual(['media:alpha'], result['result']['nodeResults'][0]['mediaAssetKeys'])
+        self.assertEqual(1, len(requested))
+
     def open_provider(self):
         server = self.enterContext(ThreadingHTTPServer(('127.0.0.1', 0), ProviderHandler))
         server.requests = []

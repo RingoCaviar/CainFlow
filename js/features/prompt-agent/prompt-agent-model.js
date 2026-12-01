@@ -12,7 +12,7 @@ import { getProtocol } from '../execution/protocols/index.js';
 import { getPromptAgentInstructions } from './prompt-agent-instructions.js';
 import { normalizePromptAgentChoices } from './prompt-agent-choices.js';
 import { createPromptAgentInput } from './prompt-agent-input.js';
-import { imageRequestProtocolFields, normalizePromptAgentParameters, openAiImageParameterFormats } from './prompt-agent-parameters.js';
+import { seedreamParameterMode, imageRequestProtocolFields, normalizePromptAgentParameters, openAiImageParameterFormats } from './prompt-agent-parameters.js';
 import { getAgentSearchAvailability, normalizeAgentSearch, getConversationSearchSources } from './prompt-agent-search-data.js';
 import { searchPromptAgent } from './prompt-agent-search.js';
 import { normalizeCanvasPlan } from './prompt-agent-canvas-plan.js';
@@ -209,13 +209,18 @@ export function imageParameterCapabilities(model, provider) {
     const protocolParameters = getImageGenerateExtraProtocol(getProtocol(protocol), imageVariantId(model))?.parameters || {};
     const properties = Object.fromEntries(Object.values(protocolParameters).flatMap(parameter => {
         if (parameter.id !== 'systemPrompt' && !(imageRequestProtocolFields[protocol] || []).includes(parameter.id)) return [];
-        const type = protocol === 'openai' && OPENAI_GIF_FRAME_FIELDS.includes(parameter.id) ? 'integer'
+        const integer = (protocol === 'openai' && OPENAI_GIF_FRAME_FIELDS.includes(parameter.id))
+            || (protocol === 'seedream' && ['max_images', 'layer_max_images'].includes(parameter.id));
+        const type = integer ? 'integer'
             : { select: 'string', text: 'string', textarea: 'string', number: 'number', toggle: 'boolean' }[parameter.uiControl];
         if (!type) return [];
         const schema = { type };
         if (parameter.uiControl === 'select') schema.enum = (parameter.options || []).map(option => String(option.value ?? ''));
         if (Number.isFinite(parameter.min)) schema.minimum = parameter.min;
         if (Number.isFinite(parameter.max)) schema.maximum = parameter.max;
+        if (protocol === 'seedream' && Object.hasOwn(seedreamParameterMode, parameter.id)) {
+            schema.requiresProtocolParams = { ...seedreamParameterMode[parameter.id] };
+        }
         if (protocol === 'openai' && Object.hasOwn(openAiImageParameterFormats, parameter.id)) {
             schema.requiresOutputFormat = openAiImageParameterFormats[parameter.id];
         }

@@ -1,3 +1,19 @@
+.seedream-layer-open { margin-block: 4px; }
+.seedream-layer-dialog {
+    width: min(920px, 92vw); max-height: 85vh; overflow: auto; padding: 16px;
+    color: var(--text-primary); background: var(--bg-panel, var(--bg-input));
+    border: 1px solid var(--border-color); border-radius: 10px;
+}
+.seedream-layer-dialog::backdrop { background: rgb(0 0 0 / 48%); }
+.seedream-layer-dialog header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.seedream-layer-dialog h2 { font-size: 1.1rem; margin: 0; }
+.seedream-layer-body { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; gap: 14px; }
+.seedream-layer-body select { max-width: 100%; }
+.seedream-layer-composite { position: relative; overflow: hidden; }
+.seedream-layer-composite img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+.seedream-layer-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; user-select: text; }
+@media (max-width: 600px) { .seedream-layer-body { grid-template-columns: 1fr; } }
+
 .image-result-actions {
     display: flex;
     flex-wrap: wrap;

@@ -2,10 +2,16 @@ import { OPENAI_GIF_FRAME_FIELDS, supportsOpenAiOutputCompression } from '../../
 
 // Only parameter controls consumed by the corresponding generation request are public.
 export const imageRequestProtocolFields = {
-    seedream: ['watermark', 'optimize_prompt_mode', 'output_format', 'response_format', 'safety_identifier'],
+    seedream: ['watermark', 'optimize_prompt_mode', 'output_format', 'response_format', 'safety_identifier', 'background',
+        'sequential_image_generation', 'max_images', 'stream', 'layer_decomposition', 'layer_max_images', 'text_recognition'],
     openai: ['output_format', 'output_compression', ...OPENAI_GIF_FRAME_FIELDS, 'input_fidelity', 'style', 'response_format', 'complexity', 'edit_guide'],
     ttapi: ['image_search', 'thinking_level'],
     'ttapi-openai': ['output_format', 'output_compression']
+};
+export const seedreamParameterMode = {
+    max_images: { sequential_image_generation: 'auto' },
+    layer_max_images: { layer_decomposition: 'true' },
+    text_recognition: { layer_decomposition: 'true' }
 };
 export const publicImageProtocolFields = new Set(['systemPrompt', ...Object.values(imageRequestProtocolFields).flat()]);
 export const openAiImageParameterFormats = {
@@ -129,7 +135,23 @@ export function resolveAgentParameterPatch(parameters = {}, sources = {}, schema
         if (sources[key] !== '本轮设置' && sources[key] !== '沿用任务' && !Object.hasOwn(answers, key)) continue;
         throw clarifyParameter(key, rule);
     }
+    if (result.protocolParams && (protocolSchema?.sequential_image_generation || protocolSchema?.layer_decomposition)) {
+        validateSeedreamParameterPatch(result.protocolParams, current.protocolParams);
+    }
     return result;
+}
+
+export function validateSeedreamParameterPatch(fields = {}, current = {}) {
+    const effective = { ...current, ...fields };
+    for (const [key, condition] of Object.entries(seedreamParameterMode)) {
+        if (fields[key] == null || fields[key] === '' || fields[key] === 'false') continue;
+        if (Object.entries(condition).some(([mode, value]) => effective[mode] !== value)) {
+            throw new Error(key === 'max_images' ? '请先选择自动组图，再设置每次组图最多张数。' : '请先开启图层拆分，再设置图层数量或文字识别。');
+        }
+    }
+    const layers = effective.layer_decomposition === 'true';
+    if (layers && fields.background) throw new Error('图层拆分使用透明 PNG 图层，请清除背景设置。');
+    if (!layers && effective.background === 'transparent' && effective.output_format === 'jpeg') throw new Error('透明输出需要 PNG，请调整背景或图片格式。');
 }
 
 function readControlSchema(control, type) {
@@ -169,7 +191,7 @@ function hiddenByCapability(control, node, exceptFieldId = null) {
     return false;
 }
 
-export function readPromptAgentParameterSchema(documentRef, nodeId, node = null, { openAiOutputFormat, canChangeOpenAiOutputFormat = false } = {}) {
+export function readPromptAgentParameterSchema(documentRef, nodeId, node = null, { openAiOutputFormat, canChangeOpenAiOutputFormat = false, seedream = false, seedreamLayerMode } = {}) {
     const schema = {};
     for (const [key, suffix] of Object.entries(PROMPT_AGENT_PARAMETER_CONTROLS)) {
         const control = getPromptAgentControl(documentRef, node, `${nodeId}-${suffix}`);
@@ -178,6 +200,13 @@ export function readPromptAgentParameterSchema(documentRef, nodeId, node = null,
         const conditionalSize = ['customWidth', 'customHeight', 'aspectRatio'].includes(key);
         if (!conditionalSize && (control.disabled || hiddenByCapability(control, node))) continue;
         schema[key] = readControlSchema(control, PARAMETER_TYPES[key]);
+        if (key === 'resolution' && seedreamLayerMode !== undefined && control.options) {
+            schema[key].enum = Array.from(control.options).filter(option => {
+                if (option.value === 'auto') return seedreamLayerMode;
+                if (option.value === 'custom') return !seedreamLayerMode;
+                return !option.disabled;
+            }).map(option => option.value);
+        }
     }
     if (schema.resolution?.enum && !schema.resolution.enum.includes('custom')) {
         delete schema.customWidth;
@@ -195,8 +224,10 @@ export function readPromptAgentParameterSchema(documentRef, nodeId, node = null,
         const allowedFormats = (canChangeOpenAiOutputFormat || openAiOutputFormat !== undefined) && Object.hasOwn(openAiImageParameterFormats, key)
             ? openAiImageParameterFormats[key] : null;
         if (allowedFormats && !canChangeOpenAiOutputFormat && !allowedFormats.includes(openAiOutputFormat)) continue;
-        if (hiddenByCapability(control, node, allowedFormats ? `${nodeId}-${key}-field` : null)) continue;
-        protocolProperties[key] = readControlSchema(control, allowedFormats && OPENAI_GIF_FRAME_FIELDS.includes(key) ? 'integer' : 'string');
+        const mode = seedream && Object.hasOwn(seedreamParameterMode, key) && seedreamParameterMode[key];
+        if (hiddenByCapability(control, node, allowedFormats || mode ? `${nodeId}-${key}-field` : null)) continue;
+        protocolProperties[key] = readControlSchema(control, ((allowedFormats && OPENAI_GIF_FRAME_FIELDS.includes(key)) || ['layer_max_images', 'max_images'].includes(key)) ? 'integer' : 'string');
+        if (mode) protocolProperties[key].requiresProtocolParams = { ...mode };
         if (allowedFormats) protocolProperties[key].requiresOutputFormat = allowedFormats;
     }
     if (Object.keys(protocolProperties).length) schema.protocolParams = { type: 'object', properties: protocolProperties };

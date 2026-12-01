@@ -25,7 +25,10 @@ import {
     getResolvedProviderIdForModel,
     resolveProviderUrl
 } from './provider-request-utils.js';
-import { seedreamResultMetadata } from './seedream.js';
+import { isSeedreamLayerMode } from './seedream-layers.js';
+import { consumeSeedreamResults, createSeedreamRunResults } from './seedream-group-response.js';
+import { isSeedreamMultiResult } from './seedream-groups.js';
+import { imageVariantId, seedreamResultMetadata } from './seedream.js';
 import { buildImageRequestPrompt, createImageRequestPlan } from './image-request-plan.js';
 import { resolveCommerceImageGenerationSettings } from './commerce-run-preflight.js';
 import { getOpenAiImageCapabilities } from './openai-image-capabilities.js';
@@ -543,6 +546,99 @@ export function createExecutionCoreApi({
         if (normalizedImages.length > 0 && getNodeImageResultPersistence(node.type) !== IMAGE_RESULT_PERSISTENCE.PERSISTENT) {
             void propagateImagesToDownstreamPreview(node.id, normalizedImages).catch(() => {});
         }
+    }
+
+    async function runSeedreamGroup(node, body, { executionContext, prepared, singleRetry, prompt, modelCfg,
+        apiCfg, protocol, generationCount, headers, url, signal }) {
+        const { id } = node;
+        const run = executionContext.seedreamRun || {};
+        const workflowId = getActiveWorkflowId();
+        const collected = [];
+        run.unpublished ||= new Map();
+        run.results ||= createSeedreamRunResults(async (image, requestIndex) => {
+            signal?.throwIfAborted();
+            if (prepared) await prepared.validateImage?.(image);
+            await saveImageGenerationHistoryEntry({ nodeId: id, image, prompt: run.prompts[requestIndex], model: modelCfg.name,
+                generationDurationSeconds: getNodeGenerationDurationSeconds(node) });
+            signal?.throwIfAborted();
+            if (prepared || singleRetry || !workflowId) return null;
+            const operationId = globalThis.crypto.randomUUID();
+            (node.activeMediaOperationIds ||= new Set()).add(operationId);
+            const asset = await saveWorkflowNodeMediaAsset(image, workflowId, node.id, operationId);
+            if (!asset?.asset_key) throw new Error('方舟产物未能保存到本地，请检查存储空间。');
+            run.unpublished.set(asset, operationId);
+            return asset;
+        }, async members => {
+            if (prepared || singleRetry) return;
+            if (state.nodes.get(id) !== node) throw new Error('原节点已移除。');
+            const newAssets = members.map(item => item.asset).filter(asset => run.unpublished.has(asset));
+            if (newAssets.length) signal?.throwIfAborted();
+            const images = members.map(item => item.image);
+            const assets = members.map(item => item.asset?.asset_key);
+            for (const asset of newAssets) {
+                rememberWorkflowMediaOperation(node, [asset]);
+                // The workflow now owns this member through its pending save.
+                node.activeMediaOperationIds?.delete(run.unpublished.get(asset));
+                run.unpublished.delete(asset);
+            }
+            setCanonicalImageOutput(node, images, { assetKey: assets[0], assetReady: Boolean(assets[0]),
+                currentIndex: images.length - 1, imagePromptList: members.map(item => run.prompts[item.metadata.group.requestIndex] || '') });
+            if (assets[0]) node.data.mediaAssetKeys = assets;
+            delete node.data.seedreamLastFailure;
+            node.data.seedreamResults = members.map(item => item.metadata);
+            node.generationAttemptIncomplete = members.some(item => item.metadata.group.failure || item.metadata.group.errors.length > 0);
+            node.preserveSeedreamResult = true;
+            onNodeResultUpdated(id);
+            connectionProjection?.nodeGeometryChanged(id);
+            scheduleSave();
+        });
+        run.prompts ||= [];
+        for (let index = 0; index < generationCount; index++) {
+            signal?.throwIfAborted();
+            const request = run.results.beginRequest();
+            run.prompts[request.requestIndex] = hasOriginalFileInput(node, state) ? '' : prompt;
+            const finish = prepared?.startRequestLog?.({ model: modelCfg, provider: apiCfg, url, protocol, requestBody: body });
+            if (!prepared) logRequestToPanel('请求发送: ' + modelCfg.name, url, body, { nodeId: id, providerType: protocol });
+            const results = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
+                node.seedreamRequestSubmitted = true;
+                const response = await fetchRef('/proxy', { method: 'POST', headers, body: JSON.stringify(body), signal });
+                if (!response.ok) {
+                    const text = await response.text();
+                    const context = buildProviderErrorContext(apiCfg, modelCfg, url);
+                    const err = new Error(formatProxyErrorMessage(response.status, text, 'API 错误', context));
+                    err.serverResponse = { url, requestBody: body, status: response.status, body: text };
+                    applyUserFacingError(err, classifyProviderError(response.status, text, context));
+                    throw err;
+                }
+                return consumeSeedreamResults(response, body, { ...request, signal, modelId: imageVariantId(modelCfg),
+                    onFailure(report) {
+                        if (!prepared && !singleRetry) {
+                            node.data.seedreamLastFailure = report;
+                            onNodeResultUpdated(id);
+                            scheduleSave();
+                        }
+                    }, async resolveImage(item) {
+                    const result = extractImageResult(apiCfg, { data: [item] }, modelCfg,
+                        body.layer_decomposition && item.z_index > 0 ? 'png' : body.output_format);
+                    return result.dataUrl || (result.url && await blobToDataUrl(await downloadGeneratedImage(result.url, signal)));
+                } });
+            }, { nodeType: 'ImageGenerate', onOutcome: finish }).finally(async () => {
+                if (run.unpublished.size) {
+                    const assets = [...run.unpublished.keys()];
+                    await releaseWorkflowNodeMediaAssets(assets, workflowId, id);
+                    for (const operationId of run.unpublished.values()) node.activeMediaOperationIds?.delete(operationId);
+                    run.unpublished.clear();
+                }
+            });
+            collected.push(...results.map(member => member.image));
+            if (!prepared && !singleRetry) {
+                node.generationCompletedCount = request.requestIndex + 1;
+                incrementNodeApiGenerationProgress(node, 1, { current: index + 1, total: generationCount });
+                await refreshDependentImageResizePreviews(id);
+            }
+        }
+        if (getImageHistorySidebarActive()) renderHistoryList();
+        return { image: collected.at(-1), images: collected };
     }
 
     function resetImageGenerateRunOutputs(node) {
@@ -2523,7 +2619,7 @@ export function createExecutionCoreApi({
                 const [prompt] = resolved.prompts;
 
                 if (!apiCfg.apikey) throw new Error('API 提供商密钥未配置');
-                if (!prompt) throw new Error('请输入提示词');
+                if (!prompt && !isSeedreamLayerMode(modelCfg.protocol, settings.protocolParams)) throw new Error('请输入提示词');
 
                 const requestPlan = createImageRequestPlan({ model: modelCfg, provider: apiCfg, settings, prompt, inputs,
                     thinking: node.data?.thinking, referenceFirst: prepared?.referenceFirst });
@@ -2533,7 +2629,7 @@ export function createExecutionCoreApi({
                 const isTtapiOpenAi = protocol === 'ttapi-openai';
                 const generationCount = singleRetry ? 1 : settings.generationCount;
                 targetGenerationCount = generationCount;
-                const attachments = await requestPlan.readAttachments({ signal });
+                const attachments = await requestPlan.readAttachments({ signal, readImage: getReferenceImageBlob });
 
                 if (asyncImage) {
                     if (prepared) throw new Error('当前节点需要同步生图协议，请切换模型。');
@@ -2564,6 +2660,11 @@ export function createExecutionCoreApi({
                             Authorization: `Bearer ${apiCfg.apikey}`,
                             'Content-Type': isOpenAiImageEdit ? null : 'application/json'
                         }));
+                const seedreamBody = protocol === 'seedream' && requestPlan.buildBody(attachments);
+                if (seedreamBody && isSeedreamMultiResult(seedreamBody)) {
+                    return await runSeedreamGroup(node, seedreamBody, { executionContext, prepared, singleRetry,
+                        prompt, modelCfg, apiCfg, protocol, generationCount, headers, url, signal });
+                }
                 const seedreamMetadata = [];
                 if (!prepared && !singleRetry && !executionContext.concurrentExecution) {
                     if (protocol === 'seedream') node.generationCompletedCount = 0;
@@ -2709,7 +2810,10 @@ export function createExecutionCoreApi({
                                 generationDurationSeconds: getNodeGenerationDurationSeconds(node)
                             });
                             generatedImages[index] = image;
-                            if (protocol === 'seedream' && !prepared && !singleRetry) node.data.seedreamResults = seedreamMetadata.filter((_, i) => generatedImages[i]);
+                            if (protocol === 'seedream' && !prepared && !singleRetry) {
+                                delete node.data.seedreamLastFailure;
+                                node.data.seedreamResults = seedreamMetadata.filter((_, i) => generatedImages[i]);
+                            }
                             if (!prepared && !singleRetry) {
                                 incrementNodeApiGenerationProgress(node, 1, {
                                     current: nextGenerationIndex,
@@ -2883,6 +2987,7 @@ export function createExecutionCoreApi({
                     });
                     if (requestResult.metadata) {
                         seedreamMetadata[nextGenerationIndex - 1] = requestResult.metadata;
+                        delete node.data.seedreamLastFailure;
                         node.data.seedreamResults = seedreamMetadata.slice();
                     }
                     if (requestResult.recovered) {

@@ -1,10 +1,11 @@
+import { isSeedreamLayerMode } from '../execution/seedream-layers.js';
 import { imageVariantId } from '../execution/seedream.js';
 import { replaceAgentSizeFields, resolveAgentSize, sizeFields } from './prompt-agent-size.js';
 import { resolveAgentProvider } from './prompt-agent-provider.js';
 import { getEffectiveProtocol, getGenerationInputProtocolId, getModelProviders, getModelsForTask, getResolvedProviderForModel } from '../execution/provider-request-utils.js';
 import { getModelProtocolConfig } from '../execution/model-protocol-registry.js';
 import { normalizeImageSizeControls } from '../execution/image-generation-size.js';
-import { normalizePromptAgentParameters, readPromptAgentParameterSchema, getPromptAgentControl, openAiImageParameterFormats, supportsOpenAiTransparentFormat }
+import { validateSeedreamParameterPatch, normalizePromptAgentParameters, readPromptAgentParameterSchema, getPromptAgentControl, openAiImageParameterFormats, supportsOpenAiTransparentFormat }
     from './prompt-agent-parameters.js';
 import { getCanonicalImageList, getImageImportMediaAssetReferences, getPrimaryTextInput } from '../execution/execution-data-utils.js';
 import { projectImageOutput } from '../../nodes/image-output-projection.js';
@@ -167,7 +168,7 @@ export function createPromptAgentNodeAdapter({
         const localPrompt = readValue(node, 'prompt', node.data?.prompt ?? '');
         const promptSource = getPromptSource(node);
         const parameterSchema = readPromptAgentParameterSchema(documentRef, node.id, node,
-            { canChangeOpenAiOutputFormat: getEffectiveProtocol(model, provider) === 'openai' });
+            { canChangeOpenAiOutputFormat: getEffectiveProtocol(model, provider) === 'openai', seedream: getEffectiveProtocol(model, provider) === 'seedream' });
         if (parameterSchema.protocolParams?.properties.systemPrompt) {
             protocolParams.systemPrompt = readValue(node, 'param-systemPrompt', protocolParams.systemPrompt ?? '');
         }
@@ -253,7 +254,10 @@ export function createPromptAgentNodeAdapter({
         if (state?.isRunStarting) throw new Error('工作流正在启动，请稍后再应用或生成。');
         const node = plan.targetNodeId ? state?.nodes?.get(plan.targetNodeId) : null;
         if (node?.type === 'ImageGenerate') preflightPromptChange(node, plan);
-        if ((!node || plan.prompt !== undefined) && (typeof plan.prompt !== 'string' || !plan.prompt.trim())) {
+        const selectedModel = state?.models?.find(candidate => candidate.id === modelId);
+        const layerMode = isSeedreamLayerMode(selectedModel?.protocol, { ...node?.data?.protocolParams, ...plan.parameters?.protocolParams });
+        if ((!node || plan.prompt !== undefined) && !(layerMode && (plan.prompt == null || typeof plan.prompt === 'string'))
+            && (typeof plan.prompt !== 'string' || !plan.prompt.trim())) {
             throw new Error('方案缺少可用的提示词，请先整理生图方案。');
         }
         if (plan.targetNodeId && node?.type !== 'ImageGenerate') {
@@ -290,7 +294,7 @@ export function createPromptAgentNodeAdapter({
         if (state?.isRunStarting) return false;
         const node = state?.nodes?.get(plan.targetNodeId);
         if (node?.type !== 'ImageGenerate' || isRunning(node)) return false;
-        if (plan.prompt !== undefined && (typeof plan.prompt !== 'string' || !plan.prompt.trim())) return false;
+        if (plan.prompt !== undefined && typeof plan.prompt !== 'string') return false;
         const promptSource = preflightPromptChange(node, plan);
         // Validate before any writes, including plans restored from workflows
         // or created before the user changed this node's model.
@@ -301,14 +305,17 @@ export function createPromptAgentNodeAdapter({
         const providerId = readValue(node, 'provider', node.providerId || '');
         const provider = getResolvedProviderForModel(sizeModel, state.providers, providerId);
         const protocol = getEffectiveProtocol(sizeModel, provider);
+        if (plan.prompt !== undefined && !plan.prompt.trim() && !isSeedreamLayerMode(protocol, { ...node.data?.protocolParams, ...plan.parameters?.protocolParams })) return false;
         let parameters;
         try {
             let input = plan.parameters || {};
-            if (Object.keys(sizeFields(input)).length) {
+            const changesLayerMode = protocol === 'seedream' && Object.hasOwn(input.protocolParams || {}, 'layer_decomposition');
+            if (Object.keys(sizeFields(input)).length || changesLayerMode) {
                 const size = resolveAgentSize({ protocol, modelId: imageVariantId(sizeModel), current: sizeContext?.parameters, parameters: input });
                 input = replaceAgentSizeFields(input, size.patch);
             }
-            let schema = sizeContext.parameterSchema;
+            let schema = changesLayerMode ? readPromptAgentParameterSchema(documentRef, node.id, node, { seedream: true,
+                seedreamLayerMode: isSeedreamLayerMode(protocol, input.protocolParams) }) : sizeContext.parameterSchema;
             if (protocol === 'openai') {
                 const changes = input.protocolParams || {};
                 const currentFormat = readValue(node, 'param-output_format', sizeContext.parameters.protocolParams.output_format || '');
@@ -321,6 +328,9 @@ export function createPromptAgentNodeAdapter({
                 }
             }
             parameters = normalizePromptAgentParameters(input, schema);
+            if (protocol === 'seedream' && parameters.protocolParams) {
+                validateSeedreamParameterPatch(parameters.protocolParams, sizeContext.parameters.protocolParams);
+            }
         } catch (error) {
             if (error.sizeClarification) throw error;
             return false;
@@ -384,6 +394,8 @@ export function createPromptAgentNodeAdapter({
             writeValue(node, 'param-negative_prompt', plan.negativePrompt);
         }
         const sizePlan = plan.parameters || {};
+        const { layer_decomposition: layerMode, output_format: outputFormat, ...otherProtocolParameters } = sizePlan.protocolParams || {};
+        writeValue(node, 'param-layer_decomposition', layerMode);
         for (const [field, key] of Object.entries({ quality: 'quality', moderation: 'moderation', background: 'background', search: 'search', count: 'generationCount' })) {
             if (sizePlan[field] !== undefined) node.data[key] = sizePlan[field];
         }
@@ -408,7 +420,6 @@ export function createPromptAgentNodeAdapter({
         writeValue(node, 'moderation', plan.parameters?.moderation);
         writeValue(node, 'background', plan.parameters?.background);
         writeBoolean(node, 'search', plan.parameters?.search);
-        const { output_format: outputFormat, ...otherProtocolParameters } = plan.parameters?.protocolParams || {};
         writeValue(node, 'param-output_format', outputFormat);
         Object.entries(otherProtocolParameters).forEach(([paramId, value]) => {
             if (typeof value === 'boolean') writeBoolean(node, `param-${paramId}`, value);

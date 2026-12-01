@@ -180,7 +180,8 @@ export function resolveAgentSize({ protocol = '', modelId = '', current = {}, de
     }
     if (capabilities.automaticLocksAspect && !effective.resolution) effective.aspectRatio = '';
     if (capabilities.automaticLocksAspect && effective.resolution && effective.resolution !== 'custom' && !effective.aspectRatio) effective.aspectRatio = '1:1';
-    const summary = resolveImageRequestSize({ protocol, modelId, ...effective, aspect: effective.aspectRatio }).display;
+    const protocolParams = { ...current?.protocolParams, ...parameters.protocolParams };
+    const summary = resolveImageRequestSize({ protocol, modelId, ...effective, protocolParams, aspect: effective.aspectRatio }).display;
     return { patch, effective, summary: `${resolution.label}${effective.aspectRatio ? ' · ' + effective.aspectRatio : ''} · ${summary}` };
 }
 
@@ -190,7 +191,7 @@ export function resolveDraftImageSize({ protocol = '', modelId = '', current = {
     const candidate = sizeFields(parameters);
     for (;;) {
         try {
-            return resolveDraftSize({ protocol, modelId, current, defaults, sizeIntent,
+            return resolveDraftSize({ protocol, modelId, current: { ...current, protocolParams: { ...current?.protocolParams, ...parameters?.protocolParams } }, defaults, sizeIntent,
                 answerSize, sources, selected: { ...candidate, ...answerSize } });
         } catch (error) {
             const kind = error.sizeClarification?.kind;

@@ -3956,7 +3956,8 @@ export function createMediaControllerApi({
             && context.node.importMode !== 'url'
         );
         const canDescribe = Boolean(context.node || typeof options.onDescriptionChange === 'function');
-        overlay.classList.toggle('has-paint-action', Boolean(nodeId));
+        const canAnnotate = typeof options.onAnnotate === 'function';
+        overlay.classList.toggle('has-paint-action', Boolean(nodeId) || canAnnotate);
         overlay.classList.toggle('has-crop-action', canCropImageImport);
         overlay.innerHTML = `
             <div class="preview-action-dock fullscreen-action-dock">
@@ -3971,7 +3972,7 @@ export function createMediaControllerApi({
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M5 16v5h14v-5"/></svg>
             </button>
             ${canDescribe ? '<button type="button" class="fullscreen-description-btn" title="添加图片介绍" aria-label="添加图片介绍">介绍</button>' : ''}
-            ${nodeId ? `<button type="button" class="fullscreen-paint-btn" title="绘制/编辑" aria-label="绘制或编辑图片">
+            ${nodeId || canAnnotate ? `<button type="button" class="fullscreen-paint-btn" title="${canAnnotate ? '标记参考图副本' : '绘制/编辑'}" aria-label="${canAnnotate ? '标记参考图副本' : '绘制或编辑图片'}">
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
             </button>` : ''}
                 </div>
@@ -4318,11 +4319,12 @@ export function createMediaControllerApi({
             imageContextMenu.style.top = `${event.clientY}px`;
             imageContextMenu.classList.remove('hidden');
         });
-        if (nodeId) {
+        if (nodeId || canAnnotate) {
             overlay.querySelector('.fullscreen-paint-btn').addEventListener('click', (e) => {
                 e.stopPropagation();
                 cleanup();
-                openImagePainter(images[currentIndex] || src, nodeId);
+                if (canAnnotate) void options.onAnnotate(images[currentIndex] || src).catch(error => showToast(error.message, 'warning'));
+                else openImagePainter(images[currentIndex] || src, nodeId);
             });
         }
         overlay.addEventListener('click', (e) => {

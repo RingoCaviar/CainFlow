@@ -918,9 +918,19 @@ const nodeDomBindingsApi = createNodeDomBindingsApi({
     tempConnection,
     viewportApi,
     getCachedOutputValue: (node, port) => getExecutionCoreApi().getCachedOutputValue(node, port),
+    extractResultImage(nodeId, assetKey, name, index) {
+        const source = state.nodes.get(nodeId);
+        if (!source || !assetKey?.startsWith('media:') || source.data?.mediaAssetKeys?.[index] !== assetKey) throw new Error('图层结果已变化，请重新选择。');
+        const id = addNode('ImageImport', source.x + (source.width || 300) + 72, source.y,
+            { customTitle: name, mediaAssetKeys: [assetKey], imageImportAssetKey: assetKey, imageAssetReady: true });
+        if (!id) throw new Error('无法创建图层素材节点。');
+        selectNode(id);
+    },
     createReferenceThumbnail: source => mediaControllerApi.createReferenceThumbnail(source),
     readReferenceSourceImages: async nodeId => (await mediaControllerApi.getNodeFullscreenImageContext(nodeId)).images,
-    openReferencePreview: (images, index, onClose) => openFullscreenPreview(images[index], null, { images, index, onClose }),
+    openReferencePreview: (images, index, onClose, reference) => openFullscreenPreview(images[index], null, {
+        images, index, onClose, ...(reference ? { onAnnotate: image => annotateSeedreamReference(image, reference) } : {})
+    }),
     focusReferenceSource: nodeId => focusCanvasNode(nodeId),
     getWorkflowId: () => workflowManagerApi.getActiveWorkflowId?.() || '',
     moveReferenceSource: (nodeId, connectionId, targetConnectionId) => connectionsApi.moveImageReferenceConnection(nodeId, connectionId, targetConnectionId),
@@ -1355,6 +1365,32 @@ const promptAgentNodeAdapter = createPromptAgentNodeAdapter({
     getNodeImages: async (node) => (await mediaControllerApi.getNodeFullscreenImageContext(node.id)).images,
     resolveImageSource: resolveSceneImageSource
 });
+
+async function annotateSeedreamReference(image, reference) {
+    const { source, target, connection, count, isCurrent } = reference;
+    const original = /^https?:\/\//i.test(image) ? await resolveSceneImageSource(image) : image;
+    if (!isCurrent()) throw new Error('参考来源已变化，请重新打开参考图。');
+    const saveLabel = count === 1 ? '保存标记副本并用作参考图' : '将选中的标记图另存为图片输入';
+    imagePainterApi.openImagePainter(original, null, { saveLabel, async saveCopy(dataUrl) {
+        if (!isCurrent()) throw new Error('参考来源已变化，请重新打开参考图。');
+        const id = addNode('ImageImport', source.x, source.y + (source.height || 240) + 80, { customTitle: '标记参考图' });
+        if (!id) throw new Error('创建标记参考图失败。');
+        try {
+            if (!await loadImageData(id, dataUrl, { publishAfterSave: true, filename: '标记参考图.png' })) throw new Error('保存标记图失败。');
+            if (!isCurrent()) throw new Error('参考来源已变化，请重新打开参考图。');
+            if (count === 1) {
+                const change = connectionsApi.updateInputConnection(connection.id, { from: { nodeId: id, port: 'image' } });
+                if (!change.changed) throw new Error(change.error || '更新标记参考图连线失败。');
+            }
+        } catch (error) {
+            await removeNode(id, { onlyId: true, skipHistory: true, showToast: false });
+            throw error;
+        }
+        selectNode(count === 1 ? target.id : id, false);
+        scheduleSave();
+        showToast(count === 1 ? '已连接标记副本，原图保留在画布上' : '已创建标记图输入，可连接到目标节点', 'success');
+    } });
+}
 
 async function resolveSceneImageSource(source) {
     if (/^data:image\//i.test(source)) return source;

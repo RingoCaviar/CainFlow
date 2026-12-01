@@ -14,6 +14,7 @@ from urllib.request import HTTPRedirectHandler, Request
 
 from backend.routes.protocol_routes import load_protocol_overrides
 from backend.services.canvas_mcp_bridge import CanvasMcpError
+from backend.services.canvas_mcp_worker import ProviderEventStream
 from backend.services.media_library import MIME_EXTENSIONS, MediaLibrary
 from backend.services.security_service import build_upstream_opener
 from backend.services.storage_service import StorageDocumentConflict, StorageError, storage_service
@@ -139,7 +140,9 @@ def publish_generated_history(document, node_results, *, published_owner_ids):
     for result in node_results:
         node_id = result['nodeId']
         node = nodes.get(node_id)
-        if not node or result.get('succeeded') is not True:
+        if not node:
+            continue
+        if result.get('succeeded') is not True and not (node['type'] == 'ImageGenerate' and result.get('partialGeneration') is True):
             continue
         data = node.get('data') if isinstance(node.get('data'), dict) else {}
         fields = {**data, **node}
@@ -349,12 +352,14 @@ def request_provider(args, providers):
             response = opener.open(Request(url, data=body, headers=headers, method=method), timeout=300)
         except HTTPError as error:
             response = error
+        response_headers = {name: value for name, value in response.headers.items()
+                            if name.lower() in ('content-type', 'retry-after', 'x-request-id', 'x-tt-logid')}
+        if 200 <= response.code < 300 and response.headers.get_content_type() == 'text/event-stream':
+            return ProviderEventStream(response, response_headers, _MAX_BINARY_BYTES)
         with response:
             response_data = response.read(_MAX_BINARY_BYTES + 1)
             if len(response_data) > _MAX_BINARY_BYTES:
                 raise CanvasMcpError(413, 'The provider response is too large.', 'provider_body_too_large')
-            response_headers = {name: value for name, value in response.headers.items()
-                                if name.lower() in ('content-type', 'retry-after')}
             return {'status': response.code, 'headers': response_headers,
                     'body': base64.b64encode(response_data).decode('ascii')}
     except (OSError, HTTPException, ValueError) as error:

@@ -1,3 +1,4 @@
+import { createSeedreamRunResults } from '../execution/seedream-group-response.js';
 import { runReadyWorkflowNodes } from '../execution/workflow-node-scheduler.js';
 import { canReuseCommerceOutput } from '../ecommerce-image-set/commerce-reference-revision.js';
 import { escapeHtml, splitTextForTextSplitNode } from '../../core/common-utils.js';
@@ -103,6 +104,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
     const state = { nodes, connections: saved.connections, models, providers, activeWorkflowId: saved.workflowId };
 
     const outcomes = new Map();
+    const publishedSeedreamGroups = new Map();
     const outputs = new Map();
     const cachedOutputs = new Map();
     const media = new Map();
@@ -328,15 +330,29 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 const recipe = generationRevision.beginAttempt(node, inputs);
                 const batches = shouldRunNodeForEachInput(node, inputs) ? buildInputBatches(node, inputs) : [inputs];
                 const images = [], metadata = [];
+                let groupedOutput;
+                const groupRun = createSeedreamRunResults(async image => (await storeImages(node, [image], nodeSignal))[0], members => {
+                    const keys = members.map(item => item.asset);
+                    groupedOutput = { image: members.map(item => item.image) };
+                    publishedSeedreamGroups.set(node.id, { partialGeneration: true, images: groupedOutput.image, mediaAssetKeys: keys });
+                    writeNode(node, { mediaAssetKeys: keys, imageAssetKey: keys[0], imageCount: keys.length, imageAssetReady: true,
+                        imageMemoryReleased: true, imagePreviewIndex: Math.min(node.data.imagePreviewIndex || 0, keys.length - 1),
+                        seedreamResults: members.map(item => item.metadata) });
+                    delete node.saved.mediaIntegrity;
+                    delete node.data.mediaIntegrity;
+                    if (node.saved.data) delete node.saved.data.mediaIntegrity;
+                });
                 for (const batch of batches) {
-                    await generateSavedImages(node, batch, { ...providerContext, publishImage(image, details) {
+                    await generateSavedImages(node, batch, { ...providerContext, groupRun, publishImage(image, details) {
                         images.push(image);
                         if (details) metadata.push(details);
                     } });
                 }
-                const output = await outputImages(node, images, nodeSignal);
-                if (metadata.length || node.data.seedreamResults) writeNode(node, { seedreamResults: metadata });
-                generationRevision.completeAttempt(recipe, { succeeded: true });
+                const output = groupedOutput || await outputImages(node, images, nodeSignal);
+                if (node.data.seedreamLastFailure) writeNode(node, { seedreamLastFailure: null });
+                if (!groupedOutput && (metadata.length || node.data.seedreamResults)) writeNode(node, { seedreamResults: metadata });
+                const partial = Boolean(groupedOutput && node.data.seedreamResults.some(item => item.group.errors.length > 0));
+                generationRevision.completeAttempt(recipe, { succeeded: true, partial });
                 writeNode(node, { generationRevision: node.data.generationRevision, isSucceeded: true });
                 return output;
             }
@@ -380,8 +396,9 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             const mediaAssetKeys = node.type === 'ImageImport' ? getImageImportMediaAssetReferences(node) : node.data.mediaAssetKeys || [];
             outcomes.set(id, { nodeId: id, succeeded: true, texts, images, mediaAssetKeys });
         } catch (error) {
+            if (error?.seedreamReport) writeNode(node, { seedreamLastFailure: error.seedreamReport });
             const failureCategory = nodeSignal?.aborted || isNodeStopped(id) ? 'cancelled' : error?.failureCategory || 'execution_failed';
-            outcomes.set(id, { nodeId: id, succeeded: false, failureCategory,
+            outcomes.set(id, { nodeId: id, succeeded: false, failureCategory, ...publishedSeedreamGroups.get(id),
                 ...(error?.commerceSourceId ? { commerceSourceId: error.commerceSourceId } : {}),
                 ...(error?.fileImportFailure ? { fileImportFailure: true, failureMessage: error.message } : {}) });
         }

@@ -1,3 +1,4 @@
+import { imageVariantId, seedreamModels } from '../features/execution/seedream.js';
 import { normalizeImageList } from '../features/execution/execution-data-utils.js';
 import { isOriginalFileImport, isOriginalFileUrl } from '../features/workflow/file-import.js';
 import { getImageOutputAssets } from './image-output-projection.js';
@@ -242,6 +243,18 @@ export function createImageReferenceOverview({ state, documentRef, getCachedOutp
                         if (!images[index]) throw new Error('原图缺失，请定位来源恢复。');
                         render(nodeId);
                         const complete = images.every(Boolean);
+                        const selected = state.models?.find(model => model.id === (target.apiConfigId || target.data?.apiConfigId));
+                        const version = seedreamModels[imageVariantId(selected)];
+                        const canAnnotate = target.type === 'ImageGenerate' && selected?.protocol === 'seedream' && version && version.label !== '4.0';
+                        const reference = canAnnotate ? {
+                            target, source: group.source, connection: group.connection, count: group.count,
+                            isCurrent: () => getWorkflowId() === workflowId && state.nodes.get(nodeId) === target &&
+                                state.nodes.get(group.source.id) === group.source && state.connections.includes(group.connection) &&
+                                !state.runningNodeIds?.has(nodeId) && !state.runningNodeIds?.has(group.source.id) &&
+                                (target.apiConfigId || target.data?.apiConfigId) === selected.id && seedreamModels[imageVariantId(selected)] === version &&
+                                sameList(group.assets, assetsOf(group.source)) &&
+                                (group.assets.length > 0 || sameList(group.images, normalizeImageList(getPreviewOutput(group.source, group.connection.from.port))))
+                        } : undefined;
                         await openPreview(complete ? images : [images[index]], complete ? index : 0, () => {
                             if (getWorkflowId() !== workflowId || state.nodes.get(nodeId) !== target) return;
                             documentRef.defaultView.requestAnimationFrame(() => {
@@ -252,7 +265,7 @@ export function createImageReferenceOverview({ state, documentRef, getCachedOutp
                                 const current = [...(row?.querySelectorAll('[data-source-image-index]') || [])].find(item => Number(item.dataset.sourceImageIndex) === index);
                                 if (current?.checkVisibility() && !current.disabled && !current.closest('[inert]')) current.focus({ preventScroll: true });
                             });
-                        });
+                        }, reference);
                     } catch (error) {
                         if (getWorkflowId() === workflowId && state.nodes.get(nodeId) === target) showToast(error.message || '原图不可用', 'warning');
                     }

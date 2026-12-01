@@ -72,7 +72,8 @@ export function usesOpenAiImageSize(protocol) {
 }
 
 export function getImageResolutionOptionsForProtocol(protocol, modelId) {
-    if (protocol === 'seedream') return [{ value: '', label: '默认' }, ...(seedreamModels[modelId]?.sizes || [])
+    if (protocol === 'seedream') return [{ value: '', label: '默认' },
+        ...(seedreamModels[modelId]?.label.startsWith('5.') ? [{ value: 'auto', label: '自动（拆层）' }] : []), ...(seedreamModels[modelId]?.sizes || [])
         .map(value => ({ value, label: value })), { value: 'custom', label: '自定义' }];
     if (protocol === 'newapi-image-async') return NEWAPI_ASYNC_IMAGE_RESOLUTION_OPTIONS;
     const imageSizes = protocol === 'google' ? getGoogleImageCapabilities(modelId)?.imageSizes : undefined;
@@ -188,11 +189,15 @@ export function validateOpenAiImageSize(widthValue, heightValue) {
     return { valid: errors.length === 0, errors, width, height };
 }
 
-export function resolveImageRequestSize({ protocol = '', modelId, resolution = '', aspect = '', customWidth = '', customHeight = '' } = {}) {
+export function resolveImageRequestSize({ protocol = '', modelId, resolution = '', aspect = '', customWidth = '', customHeight = '', protocolParams } = {}) {
     if (protocol === 'seedream') {
         const profile = seedreamModels[modelId];
         if (!profile) throw new Error('请在模型设置选择有效的 Seedream 底层模型版本。');
         let size = resolution;
+        if (profile.label.startsWith('5.') && [true, 'true'].includes(protocolParams?.layer_decomposition)) {
+            if (size && !['auto', ...profile.sizes].includes(size)) throw new Error('图层拆分仅支持 auto、1K、1.5K、2K 尺寸档位。');
+            return { aspect: '', resolution: size, display: size || '自动（根据输入图）' };
+        }
         if (size === 'custom') {
             const check = validateSeedreamSize(customWidth, customHeight, modelId);
             if (!check.valid) throw new Error(check.errors[0]);

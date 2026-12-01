@@ -720,3 +720,29 @@ test('selected node context preserves ordered active reference slots even with i
     const input=createPromptAgentInput({context,model:{protocol:'openai',capabilities:{imageInput:true}}});
     assert.deepEqual(input.images.map(image=>[image.reference.sourceNodeId,image.reference.sourceImageIndex]),[['B',0],['A',0],['A',1]]);
 });
+test('Agent changes Seedream layer mode with its new size options in one edit', async () => {
+    await import('../js/features/execution/protocols/seedream.js');
+    const { adapter, controls, node, state } = harness();
+    state.models = [{ id: 'm', modelId: 'doubao-seedream-5-5-261028', protocol:'seedream' }];
+    state.connections = [];
+    node.apiConfigId = 'm';
+    const mode = { ...control(''), id: 'image-1-param-layer_decomposition', options: ['', 'true', 'false'].map(value=>({value})) };
+    controls[mode.id] = mode;
+    const resolution = controls['image-1-resolution'];
+    resolution.value = '1K';
+    resolution.options = [{value:'1K'}, {value:'auto', disabled:true}, {value:'custom', disabled:false}];
+    controls['image-1-aspect'].value = '';
+    controls['image-1-custom-resolution-width'] = control('');
+    controls['image-1-custom-resolution-height'] = control('');
+    controls[node.id] = { querySelectorAll: () => [mode] };
+    mode.dispatchEvent = e => { if (e.type === 'change') {
+        resolution.options[1].disabled = mode.value !== 'true'; resolution.options[2].disabled = mode.value === 'true';
+    }};
+    resolution.dispatchEvent = e => { if(e.type==='change') assert.ok(!resolution.options.find(o=>o.value===resolution.value)?.disabled); };
+    const apply = parameters => adapter.applyPromptPlan({targetNodeId:node.id,parameters});
+    assert.equal(apply({protocolParams:{layer_decomposition:'true'},resolution:'auto'}),true);
+    assert.equal(resolution.value,'auto');
+    assert.equal(apply({protocolParams:{layer_decomposition:'false'},resolution:'custom',customWidth:1024,customHeight:1024}),true);
+    assert.equal(node.data.customWidth,'1024');
+    assert.equal(resolution.value,'custom');
+});

@@ -1,3 +1,5 @@
+import { validateRemoteSeedreamLayerSource } from './seedream-layers.js';
+import { validateRemoteSeedreamTransparency } from './seedream-editing.js';
 import { sanitizeRequestUrl } from '../../services/api-client.js';
 import './protocols/seedream.js';
 import { buildSeedreamRequest, imageVariantId } from './seedream.js';
@@ -110,6 +112,10 @@ export function createImageRequestPlan({ model, provider, settings, prompt, inpu
 
     return {
         protocol, asyncImage, edit, url, buildBody, preview,
-        readAttachments: options => prepareModelFileAttachments(files, { task: 'image', protocol }, options)
+        async readAttachments(options = {}) {
+            await validateRemoteSeedreamLayerSource(seedreamBody, options.readImage, options.signal);
+            await validateRemoteSeedreamTransparency(seedreamBody, variantId, options.readImage, options.signal);
+            return prepareModelFileAttachments(files, { task: 'image', protocol }, options);
+        }
     };
 }
