@@ -61,6 +61,7 @@ export function createNodeLifecycleApi({
     bindNodeInteractions,
     deferTextAndVideoCardFit = false,
     observeFileImports = true,
+    onOriginalImageChanged = () => {},
     serializeOneNode = null,
     pushHistory,
     scheduleSave,
@@ -1376,6 +1377,7 @@ export function createNodeLifecycleApi({
         nodeData.replaceOriginalFile = (candidate, workflowId) => changeSource(candidate, 'original', workflowId);
         nodeData.changeFromOriginalFile = (mode, options) => changeSource(null, mode, undefined, options);
         bindFileImportNode({ node: nodeData, getWorkflowId: getActiveWorkflowId, windowRef, isCurrent,
+            onImageChanged: () => onOriginalImageChanged(id),
             onPreviewChanged() {
                 windowRef.requestAnimationFrame(() => {
                     if (!isCurrent()) return;

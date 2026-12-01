@@ -1955,6 +1955,7 @@ function getNodeLifecycleApi() {
     if (!registry.nodeLifecycleApi) {
         registry.nodeLifecycleApi = createNodeLifecycleApi({
             state,
+            onOriginalImageChanged: id => nodeDomBindingsApi.refreshDependentReferenceSources(id),
             getActiveWorkflowId: () => workflowManagerApi.getActiveWorkflowId(),
             selectionApi,
             nodeConfigs: NODE_CONFIGS,

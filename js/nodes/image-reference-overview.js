@@ -1,4 +1,5 @@
 import { normalizeImageList } from '../features/execution/execution-data-utils.js';
+import { isOriginalFileImport, isOriginalFileUrl } from '../features/workflow/file-import.js';
 import { getImageOutputAssets } from './image-output-projection.js';
 import { projectImageReferences } from './image-reference-projection.js';
 import { isMultiConnectionInput, REFERENCE_IMAGES_PORT, REFERENCE_IMAGE_NODE_TYPES } from './reference-image-ports.js';
@@ -14,6 +15,8 @@ export function createImageReferenceOverview({ state, documentRef, getCachedOutp
     moveSource = () => false, disconnectSource = () => false }) {
     const views = new WeakMap();
     const assetsOf = getImageOutputAssets;
+    const getPreviewOutput = (source, port) => port === 'image' && isOriginalFileImport(source)
+        ? source.originalImagePreviewUrl : getCachedOutputValue(source, port);
     const sameList = (left, right) => left.length === right.length && left.every((value, index) => value === right[index]);
     const button = (label, action, disabled) => {
         const control = documentRef.createElement('button');
@@ -53,7 +56,7 @@ export function createImageReferenceOverview({ state, documentRef, getCachedOutp
             ? contract.supportsReferences && maxReferences !== 0
             : getGenerationNodeInputConnectionPolicy(target, REFERENCE_IMAGES_PORT)?.supported !== false;
         const connections = state.connections.filter(edge => edge.to.nodeId === nodeId && isMultiConnectionInput(target.type, edge.to.port));
-        const projection = projectImageReferences({ state, targetId: nodeId, connections, getOutput: getCachedOutputValue });
+        const projection = projectImageReferences({ state, targetId: nodeId, connections, getOutput: getPreviewOutput });
         const groups = projection.groups.map(group => {
             const downstreamIds = [...new Set(state.connections.filter(edge => edge.from.nodeId === group.source?.id).map(edge => edge.to.nodeId))];
             return { ...group, downstreamIds,
@@ -216,6 +219,7 @@ export function createImageReferenceOverview({ state, documentRef, getCachedOutp
                 const number = supported ? slots.get(`${group.connection.id}:${index}`)?.number : undefined;
                 const label = `${number ? `参考图 ${number}` : !supported ? '当前模型不使用此参考图' : group.running ? '来源运行中' : empty ? '等待来源输出' : '已停用来源'}，来自${group.name}${empty ? '' : `，源批次第 ${index + 1} 张`}`;
                 const asset = group.assets[index], original = group.images[index];
+                const localOriginal = isOriginalFileUrl(original);
                 const missing = group.missingPositions.includes(index);
                 const tile = documentRef.createElement('div'); tile.className = 'image-reference-item image-reference-drag';
                 tile.draggable = !moveLocked && groups.length > 1;
@@ -226,14 +230,14 @@ export function createImageReferenceOverview({ state, documentRef, getCachedOutp
                     const workflowId = getWorkflowId();
                     try {
                         const durable = readAsset && group.assets.length && group.assets.every(key => key.startsWith('media:'));
-                        const images = group.remote ? group.images.slice() : durable ? await Promise.all(group.assets.map(key => readAsset(key).catch(() => '')))
+                        const images = group.remote || localOriginal ? group.images.slice() : durable ? await Promise.all(group.assets.map(key => readAsset(key).catch(() => '')))
                             : await readSourceImages(group.source.id);
                         if (!durable && images.length !== group.count) throw new Error('原图批次不完整，请定位来源恢复。');
                         if (getWorkflowId() !== workflowId || state.nodes.get(nodeId) !== target || state.nodes.get(group.source.id) !== group.source
                             || !state.connections.includes(group.connection) || documentRef.querySelector('.fullscreen-overlay')
                             || state.runningNodeIds?.has(group.source.id) || group.source.runStatus === 'waiting') return;
                         const currentAsset = assetsOf(group.source)[index];
-                        const currentImage = normalizeImageList(getCachedOutputValue(group.source, group.connection.from.port))[index];
+                        const currentImage = normalizeImageList(getPreviewOutput(group.source, group.connection.from.port))[index];
                         if ((asset && asset !== currentAsset) || (!asset && original !== currentImage)) throw new Error('来源图片已改变，请重新查看。');
                         if (!images[index]) throw new Error('原图缺失，请定位来源恢复。');
                         render(nodeId);
@@ -262,7 +266,10 @@ export function createImageReferenceOverview({ state, documentRef, getCachedOutp
                 preview.innerHTML = '<svg class="image-reference-placeholder" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 6-6 5 5 3-3 4 4"/></svg>';
                 const image = documentRef.createElement('img'); image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; image.draggable = false;
                 const thumbnail = missing || group.running || empty ? '' : /^data:image\//i.test(original || '') ? original : (group.count === 1 ? group.thumbnail : '');
-                if (thumbnail) {
+                if (localOriginal && !missing && !group.running) {
+                    image.src = original;
+                    preview.append(image);
+                } else if (thumbnail) {
                     preview.append(image);
                     watchThumbnail(preview, image, thumbnail);
                 } else if (!empty && !missing && !group.running && !group.remote) {

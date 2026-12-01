@@ -324,7 +324,7 @@
     "tests/canvas-image-batch.test.mjs": {"tier": "fast", "groups": ["agent", "canvas", "workflow"]},
     "tests/canvas-mcp-actions.test.mjs": {"tier": "fast", "groups": ["canvas", "workflow"]},
     "tests/app-browser-cleanup.test.mjs": {"tier": "browser", "groups": ["tooling"], "sources": ["tests/helpers/app-browser.mjs"]},
-    "tests/file-import-app-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "desktop", "workflow"], "sources": ["css/modules/05-node-media.css", "js/features/ui/global-interactions.js", "js/features/ui/image-first-canvas.js", "js/features/workflow/file-import.js", "js/nodes/node-view-factory.js", "js/nodes/types/file-import.js", "js/nodes/types/image-import.js", "js/nodes/node-lifecycle.js", "js/nodes/node-serializer.js"]},
+    "tests/file-import-app-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "desktop", "workflow"], "sources": ["css/modules/05-node-media.css", "js/features/ui/global-interactions.js", "js/features/ui/image-first-canvas.js", "js/features/workflow/file-import.js", "js/nodes/image-reference-overview.js", "js/nodes/node-view-factory.js", "js/nodes/types/file-import.js", "js/nodes/types/image-import.js", "js/nodes/node-lifecycle.js", "js/nodes/node-serializer.js"]},
     "tests/canvas-mcp-app-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "workflow", "backend"]},
     "tests/canvas-mcp-settings-app-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "settings", "backend"], "sources": ["js/features/canvas-mcp/canvas-mcp-editor.js"]},
     "tests/canvas-navigation-browser.test.mjs": {"tier": "browser", "groups": ["canvas"]},

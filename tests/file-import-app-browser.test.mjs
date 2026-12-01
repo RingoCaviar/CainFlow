@@ -259,6 +259,60 @@ test('dragging a TXT preview moves its node until text selection is activated', 
     })()` });
 });
 
+test('a connected original image appears as a chat reference before running and sends its bytes', { timeout: 45000 }, async () => {
+    const image = await readFile(new URL('./fixtures/reference-red.png', import.meta.url));
+    await withAppBrowser({
+        autoCheckUpdatesOnLoad: false,
+        models: [{ id: 'model', modelId: 'gpt-4o', protocol: 'openai', taskType: 'chat', providerIds: ['p'] }],
+        providers: [{ id: 'p', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
+        nodes: [
+            { id: 'file', type: 'ImageImport', fileImport: { id: 'b'.repeat(32), kind: 'image', name: 'cover.png' } },
+            { id: 'chat', type: 'TextChat', x: 430, y: 100, apiConfigId: 'model', providerId: 'p', prompt: '描述参考图' }
+        ],
+        connections: [{ id: 'wire', from: { nodeId: 'file', port: 'image' }, to: { nodeId: 'chat', port: 'referenceImages' }, type: 'image' }]
+    }, async app => {
+        await app.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/storage/file-imports/content?*' }] });
+        const unregister = app.onProtocolEvent(({ method, params }) => {
+            if (method === 'Fetch.requestPaused') void app.send('Fetch.fulfillRequest', {
+                requestId: params.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'image/png' }],
+                body: image.toString('base64')
+            });
+        });
+        await app.evaluate("window.referenceVersion = 'v1'");
+        await app.waitFor("document.querySelector('#file [data-file-import-image]').naturalWidth > 0");
+        const tile = '[data-reference-connection="wire"] .image-reference-thumbnail';
+        assert.equal(await app.evaluate(`document.querySelector('${tile}').textContent`), '1');
+        await app.evaluate("document.querySelector('#chat .node-chat-parameter-button').click()");
+        await app.waitFor(`document.querySelector('${tile} img')?.naturalWidth > 0`);
+        await app.evaluate("window.referenceVersion = 'v2'");
+        await app.waitFor(`document.querySelector('${tile} img')?.src.endsWith('v=v2')`);
+        await app.evaluate(`document.querySelector('${tile}').click()`);
+        await app.waitFor("document.querySelector('.fullscreen-overlay img')?.naturalWidth > 0");
+        assert.equal(await app.evaluate("document.querySelector('.fullscreen-overlay img').src"),
+            await app.evaluate("document.querySelector('#file [data-file-import-image]').src"));
+        await app.evaluate("document.querySelector('.fullscreen-overlay .fullscreen-close').click()");
+        await runNode(app, 'chat', true);
+        await app.waitFor("Boolean(window.sentImages)");
+        assert.deepEqual(await app.evaluate('window.sentImages'), ['data:image/png;base64,' + image.toString('base64')]);
+        await app.waitFor("document.getElementById('chat-response').textContent.includes('收到图片')");
+        await app.send('Fetch.disable', {});
+        unregister();
+    }, { initScript: `(() => {
+        const nativeFetch = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+            if (String(url).startsWith('/api/storage/file-imports/info?')) return Promise.resolve(window.referenceVersion
+                ? Response.json({ kind: 'image', mime: 'image/png', version: window.referenceVersion })
+                : Response.json({ code: 'missing' }, { status: 404 }));
+            if (url === '/proxy') {
+                const message = JSON.parse(options.body).messages.findLast(item => item.role === 'user');
+                window.sentImages = message.content.filter(part => part.type === 'image_url').map(part => part.image_url.url);
+                return Promise.resolve(Response.json({ choices: [{ message: { content: '收到图片' } }] }));
+            }
+            return nativeFetch(url, options);
+        };
+    })()` });
+});
+
 test('a restored text file sends original content to a live conversation', { timeout: 45000 }, async () => {
     await withAppBrowser({
         autoCheckUpdatesOnLoad: false,

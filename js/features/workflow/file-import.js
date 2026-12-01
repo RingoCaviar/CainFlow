@@ -194,7 +194,7 @@ export function isOriginalFileUrl(value) {
     return typeof value === 'string' && value.startsWith('/api/storage/file-imports/content?');
 }
 
-export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, onReplace, onStatus, onPreviewChanged }) {
+export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, onReplace, onStatus, onPreviewChanged, onImageChanged }) {
     const surface = node.el.querySelector('.original-file-preview');
     const summary = node.el.querySelector('.original-file-summary');
     const preview = node.el.querySelector('[data-file-import-preview]');
@@ -209,9 +209,15 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
     const replace = actions.querySelector('[data-file-import-replace]');
     const replaceLabel = replace.querySelector('.image-import-action-label');
     let previewKind;
+    const updateReferenceImage = url => {
+        if ((node.originalImagePreviewUrl || '') === url) return;
+        node.originalImagePreviewUrl = url;
+        onImageChanged?.();
+    };
     const report = (state, message) => {
         if (!isCurrent() || !isOriginalFileImport(node)) return;
         node.fileImportStatus = state;
+        updateReferenceImage(state === 'ready' && previewKind === 'image' ? image.getAttribute('src') || '' : '');
         const text = [message, onStatus?.(state)].filter(Boolean).join(' ');
         if (status.textContent !== text) status.textContent = text;
         const appearance = state === 'ready' && ['image', 'video', 'text'].includes(previewKind) ? previewKind : 'summary';
@@ -248,6 +254,7 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
     let textPreviewError = '';
     let currentReference;
     const resetPreview = fileImport => {
+        updateReferenceImage('');
         version = undefined;
         previewKind = undefined;
         mediaError = '';
