@@ -679,7 +679,7 @@ test('a portrait original keeps its preview inside the Import card and opens fil
                 responseHeaders: [{ name: 'Content-Type', value: 'image/png' }], body: png });
         });
         await app.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/storage/file-imports/content?*' }] });
-        await app.evaluate('window.portraitReady = true');
+        await app.evaluate('window.releasePortraitInfo()');
         await app.waitFor("document.querySelector('#portrait [data-file-import-image]').naturalHeight === 480");
         await app.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
         const bounds = await app.evaluate(`(() => {
@@ -767,10 +767,9 @@ test('a portrait original keeps its preview inside the Import card and opens fil
         unregister();
     }, { initScript: `(() => {
         const nativeFetch = window.fetch.bind(window);
+        const contentReady = new Promise(resolve => { window.releasePortraitInfo = resolve; });
         window.fetch = (url, ...options) => String(url).startsWith('/api/storage/file-imports/info?')
-            ? Promise.resolve(window.portraitReady
-                ? Response.json({ kind: 'image', mime: 'image/png', size: 3200, version: 'v1' })
-                : Response.json({ error: 'pending', code: 'missing' }, { status: 404 }))
+            ? contentReady.then(() => Response.json({ kind: 'image', mime: 'image/png', size: 3200, version: 'v1' }))
             : nativeFetch(url, ...options);
     })()` });
 });

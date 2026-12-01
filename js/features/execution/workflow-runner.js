@@ -3053,8 +3053,11 @@ export function createWorkflowRunnerApi({
                 showToast(`正在启动第 ${retryAttempt} 轮自动重试（${actualFailures.length} 个节点）...`, 'warning', 4000);
                 failedNodes.clear();
                 originalFailures.forEach(id => failedNodes.add(id));
+                // Give the failed attempt a visible interval before the next attempt enters waiting.
+                await new Promise((resolve) => setTimeout(resolve, 500));
+                if (!isRunActive()) break;
                 resetNodesForPlan({ ...plan, mode: 'selected-only', scopeNodeSet: new Set(actualFailures) }, { preserveFixedCache: false });
-                await new Promise((resolve) => setTimeout(resolve, 1500));
+                await new Promise((resolve) => setTimeout(resolve, 1000));
                 if (!isRunActive()) break;
             }
         } finally {

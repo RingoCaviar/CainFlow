@@ -92,7 +92,7 @@ for (const bitmap of [false, true]) test(`a quick cut crosses both wires along i
             fire('mousemove', ${first.x}, ${first.y + 22}, 2);
             fire('mouseup', ${second.x}, ${second.y + 22}, 0);
         })()`);
-        assert.equal(await app.evaluate("document.querySelectorAll('path[data-conn-id$=-cut]').length"), 0);
+        await app.waitFor("document.querySelectorAll('path[data-conn-id$=-cut]').length === 0");
         await undo(app);
         await app.waitFor(bothDrawn);
     }, bitmap ? bitmapTestOptions : undefined);

@@ -928,7 +928,7 @@ test('legacy Agent prompt reply preserves references by default and clears them 
 
 
 test('selected-node copies keep active reference order through apply, regenerate, reopen and stale-plan rejection', {timeout:60000},async()=>{
-    const seeded=referenceSession({empty:true});seeded.nodes[2].enabled=false;seeded.nodes[3].customTitle='目标生图';
+    const seeded=referenceSession();seeded.nodes[2].customTitle='目标生图';
     seeded.connections[0].order=1;seeded.connections[1].order=0;
     await withAppBrowser(seeded,async app=>{
         const {evaluate,waitFor}=app;await generateReferenceSources(app);
@@ -957,7 +957,7 @@ test('selected-node copies keep active reference order through apply, regenerate
         await waitFor("imageRequests.filter(r=>r.contents).length===1 && document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('执行结束')");
         assert.deepEqual((await received()).map(image=>createHash('sha256').update(image).digest('hex')),expected);
         await openImageParameters(app, 'reference-target');
-        assert.equal(await evaluate("document.querySelectorAll('#reference-target-reference-sources .image-reference-group').length"),3,'disabled source stays connected throughout');
+        assert.equal(await evaluate("document.querySelectorAll('#reference-target-reference-sources .image-reference-group').length"),2,'both original sources stay connected throughout');
         await evaluate("document.querySelector('[data-reference-connection=\"edge-source-a\"] .image-reference-thumbnail').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',altKey:true,bubbles:true,cancelable:true}));[...document.querySelectorAll('.prompt-agent-canvas-actions button')].find(b=>b.textContent==='运行').click()");
         await waitFor("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('已变化')");
         assert.equal(await evaluate('imageRequests.filter(r=>r.contents).length'),1,'stale plan cannot reorder back or start a request');

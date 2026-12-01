@@ -344,6 +344,8 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
         }
         for (const [viewport, width] of [[1100, 480], [1024, 340], [620, 300]]) {
             await send('Emulation.setDeviceMetricsOverride', { width: viewport, height: 700, deviceScaleFactor: 1, mobile: false });
+            // Let the viewport resize handler apply its preferred width before testing the specified panel width.
+            await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
             await evaluate(`document.getElementById('prompt-agent-panel').style.width='${width}px'`);
             assert.ok(await evaluate(`(()=>{const panel=document.getElementById('prompt-agent-panel'), plan=panel.querySelector('.prompt-agent-canvas-plan');
                 return panel.scrollWidth<=panel.clientWidth+1 && plan.scrollWidth<=plan.clientWidth+1
