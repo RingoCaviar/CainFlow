@@ -2558,6 +2558,11 @@ export function createNodeDomBindingsApi({
             target === textEditor || (!target.closest('.node-header, button, input, textarea, select, .port, .node-resize-handle, .text-multi-nav')
                 && (target === el || target.closest('.node-body, .node-glass-bg')))
         );
+        const beginEditing = () => {
+            const node = state.nodes.get(id);
+            if (!node || node.isClone || isNodeRunning(id) || textEditor.disabled || textEditor.readOnly || state.batchConnectionMode?.sourceNodeId) return;
+            textEditor.focus({ preventScroll: true });
+        };
         // Background execution uses a windowless document and needs no interactive text tools.
         if (textEditor && documentRef.defaultView) {
             const title = el.querySelector('.node-title');
@@ -2574,8 +2579,8 @@ export function createNodeDomBindingsApi({
                 const locked = node?.isClone ? '克隆只读 · 可查看全文'
                     : isNodeRunning(id) ? '运行中 · 暂不可编辑'
                     : textEditor.disabled || textEditor.readOnly ? '只读 · 可查看全文' : '';
-                mode.textContent = locked || (documentRef.activeElement === textEditor ? '编辑中 · Esc 结束' : '预览 · 双击编辑');
-                mode.title = locked || '双击正文或聚焦节点后按 Enter / F2 编辑，Esc 结束';
+                mode.textContent = locked || (documentRef.activeElement === textEditor ? '编辑中 · Esc 结束' : '预览 · 点击正文编辑');
+                mode.title = locked || '点击正文或聚焦节点后按 Enter / F2 编辑，Esc 结束';
             };
             updateMode();
             textEditor.addEventListener('focus', updateMode);
@@ -2589,7 +2594,7 @@ export function createNodeDomBindingsApi({
             const instructions = documentRef.createElement('span');
             instructions.id = `${id}-text-keys`;
             instructions.hidden = true;
-            instructions.textContent = '可编辑时，双击正文或聚焦节点后按 Enter / F2 编辑，Esc 结束。';
+            instructions.textContent = '可编辑时，点击正文或聚焦节点后按 Enter / F2 编辑，Esc 结束。';
             el.append(instructions);
             el.setAttribute('aria-describedby', `${mode.id} ${instructions.id}`);
             textEditor.setAttribute('aria-describedby', `${mode.id} ${instructions.id}`);
@@ -2602,11 +2607,6 @@ export function createNodeDomBindingsApi({
                 showToast });
             (el._cleanupFns ||= []).push(disposeReader);
             el._cleanupFns.push(bindTextNodeTools({ el, tools, documentRef }));
-            const beginEditing = () => {
-                const node = state.nodes.get(id);
-                if (!node || node.isClone || isNodeRunning(id) || textEditor.disabled || textEditor.readOnly || state.batchConnectionMode?.sourceNodeId) return;
-                textEditor.focus({ preventScroll: true });
-            };
             el.tabIndex = 0;
             textEditor.tabIndex = -1;
             el.addEventListener('dblclick', event => {
@@ -2725,7 +2725,8 @@ export function createNodeDomBindingsApi({
                 return;
             }
 
-            beginNodeDrag(pos, isCloneDrag);
+            const dragging = beginNodeDrag(pos, isCloneDrag);
+            if (target === textEditor && !isCloneDrag && !e.shiftKey) dragging.onTap = beginEditing;
         });
 
         queryNodeControl(el, '.node-delete').addEventListener('click', (e) => {

@@ -33,17 +33,34 @@ async function geometry(app) {
     return app.evaluate(`['editor-first','editor-second'].map(id=>{const element=document.getElementById(id);return {id,left:element.style.left,top:element.style.top,width:element.offsetWidth}})`);
 }
 
-async function nativeClick(app, selector, { whilePressed } = {}) {
+async function nativeClick(app, selector) {
     const point = await app.evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)}),r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
     await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
     await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
-    if (whilePressed) await whilePressed();
+
     await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
 }
 
-async function clickParameterRun(app, options) {
-    await app.waitFor("(()=>{const button=document.querySelector('#image-parameter-panel [data-parameter-action=generate]'),r=button.getBoundingClientRect();return !button.disabled&&button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()");
-    await nativeClick(app, '#image-parameter-panel [data-parameter-action=generate]', options);
+async function clickParameterRun(app, { whilePressed } = {}) {
+    const button = "document.querySelector('#image-parameter-panel [data-parameter-action=generate]')";
+    let point;
+    // Moving the pointer can schedule a new panel position after a result arrives.
+    // Re-aim before pressing. Once pressed, keep the original release coordinates.
+    await app.waitFor(async () => {
+        point = await app.evaluate(`(() => {
+            const rect = ${button}.getBoundingClientRect();
+            return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        })()`);
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+        return app.evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+            const target = ${button};
+            resolve(!target.disabled && target.contains(document.elementFromPoint(${point.x}, ${point.y})));
+        })))`);
+    });
+    await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
+    assert.ok(await app.evaluate(`${button}.matches(':active')`), 'pointer press reached the generate button');
+    if (whilePressed) await whilePressed();
+    await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
 }
 
 test('the ordinary parameter popover keeps the adjacent preview input available for reverse wiring', { timeout: 30000 }, async () => {
@@ -299,7 +316,7 @@ test('parameter run executes only its current node and reuses cached upstream im
                 requestAnimationFrame(() => requestAnimationFrame(resolve));
             })`)
         });
-        // Registering both batch requests can trail the pressed-node layout on a busy release run.
+        // Both outputs must come from the same native click.
         await app.waitFor('currentNodeRequests.length===2', 15000);
         await app.waitFor("document.getElementById('editor-second-run-status').textContent==='完成'&&document.getElementById('btn-stop').disabled");
         assert.deepEqual(await app.evaluate('currentNodeRequests.map(request=>request.prompt)'), ['second local draft', 'second local draft'], 'batch count repeats only the current node');
@@ -646,7 +663,7 @@ test('one screen-space image editor follows selection and preserves edits, width
             await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight' });
         }
         const beforeZoom = await editorMeasurements(app, 'editor-first');
-        assert.equal(beforeZoom.width, 510);
+        assert.equal(beforeZoom.width, 590);
         assert.ok(Number.parseFloat(beforeZoom.font) >= 13, 'editor text retains the readable application font size');
 
         await openNode(app, 'editor-second');

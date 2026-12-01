@@ -106,7 +106,7 @@ test('unselected text cards can be clicked and dragged from the top of the card 
     });
 });
 
-test('text cards select on one click, edit on double click and keep internal clicks in the editor', { timeout: 30000 }, async () => {
+test('text cards select and edit on a body click and keep internal clicks in the editor', { timeout: 30000 }, async () => {
     const nodes = [
         { id: 'text-card', type: 'Text', x: 80, y: 80, width: 260, height: 190, text: 'original draft' },
         { id: 'other-card', type: 'Text', x: 420, y: 80, width: 260, height: 190, text: 'other draft' }
@@ -135,7 +135,7 @@ test('text cards select on one click, edit on double click and keep internal cli
         await mouse('mousePressed', textPoint);
         await mouse('mouseReleased', textPoint);
         assert.deepEqual(await selectedNodes(), ['text-card'], 'one click selects the text node');
-        assert.notEqual(await app.evaluate('document.activeElement.id'), 'text-card-text', 'one click does not enter editing');
+        assert.equal(await app.evaluate('document.activeElement.id'), 'text-card-text', 'one body click enters editing');
         await mouse('mousePressed', textPoint, { clickCount: 2 });
         await mouse('mouseReleased', textPoint, { clickCount: 2 });
         assert.equal(await app.evaluate('document.activeElement.id'), 'text-card-text', 'double click enters editing');
@@ -237,7 +237,7 @@ test('text cards preserve their reading scroll position when selected', { timeou
             assert.equal(await scrollTop(), before, `${surface} selection preserves the text reading position`);
             assert.ok(await app.evaluate("document.getElementById('scroll-text').classList.contains('selected')"));
             assert.equal(await app.evaluate("document.getElementById('nodes-layer').lastElementChild.id"), 'scroll-text', 'selection still brings the node to the front');
-            assert.notEqual(await app.evaluate('document.activeElement.id'), 'scroll-text-text');
+            assert.equal(await app.evaluate('document.activeElement.id') === 'scroll-text-text', surface === 'body');
         }
     });
 });
@@ -245,21 +245,40 @@ test('text cards preserve their reading scroll position when selected', { timeou
 test('text cards only scroll with the wheel while editing', { timeout: 30000 }, async () => {
     const text = Array.from({ length: 100 }, (_, i) => `Line ${i}`).join('\n');
     await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes: [{ id: 'wheel-text', type: 'Text', x: 80, y: 80, width: 260, height: 190, userResized: true, text }], connections: [] }, async app => {
-        const wheel = async () => {
-            const point = await app.evaluate(`(() => { const r = document.getElementById('wheel-text-text').getBoundingClientRect(); return { x: r.left + 50, y: r.top + 50 }; })()`);
-            await app.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY: 120 });
+        const zoom = () => app.evaluate("document.getElementById('zoom-level').textContent");
+        const wheel = async (selector = '#wheel-text-text', deltaY = 120) => {
+            const point = await app.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+            await app.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY });
             await app.evaluate('new Promise(resolve => setTimeout(resolve, 300))');
         };
         const position = () => app.evaluate("document.getElementById('wheel-text-text').scrollTop");
+        const initialZoom = await zoom();
         await wheel();
         assert.equal(await position(), 0, 'idle wheel does not scroll text');
+        const readingZoom = await zoom();
+        assert.notEqual(readingZoom, initialZoom, 'idle wheel zooms the canvas');
         await app.evaluate("document.getElementById('wheel-text-text').focus()");
         await wheel();
         assert.ok(await position() > 0, 'editing wheel scrolls text');
-        await app.evaluate("document.getElementById('wheel-text').focus()");
+        for (const [offset, delta] of [[0, -120], [100000, 120]]) {
+            await app.evaluate(`document.activeElement.scrollTop = ${offset}`);
+            const edge = await position();
+            await wheel('#wheel-text-text', delta);
+            assert.equal(await position(), edge);
+            assert.equal(await zoom(), readingZoom);
+        }
+        await app.evaluate("document.activeElement.value = 'short'");
+        await wheel();
+        assert.equal(await zoom(), readingZoom, 'short focused text retains the wheel');
+        await wheel('#wheel-text .node-header');
+        const headerZoom = await zoom();
+        assert.notEqual(headerZoom, readingZoom, 'wheel over title zooms while editor has focus');
+        await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+        await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
         const before = await position();
         await wheel();
         assert.equal(await position(), before, 'leaving editing restores the wheel boundary');
+        assert.notEqual(await zoom(), headerZoom);
     });
 });
 
@@ -278,7 +297,7 @@ test('text cards show an editing cursor only while editing', { timeout: 30000 },
     });
 });
 
-test('focused text cards use the full node height without an inner frame', { timeout: 30000 }, async () => {
+test('focused text cards use the full node height with an inset focus outline', { timeout: 30000 }, async () => {
     const text = Array.from({ length: 10 }, (_, index) => `Line ${index + 1}`).join('\n');
     const node = { id: 'tall-text', type: 'Text', x: 80, y: 80, width: 260, height: 300, userResized: true, text };
     await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes: [node], connections: [] }, async app => {
@@ -294,7 +313,7 @@ test('focused text cards use the full node height without an inner frame', { tim
         })()`);
         assert.equal(style.value, text);
         assert.equal(style.height, style.scrollHeight, 'all ten lines fit in a tall card');
-        assert.deepEqual([style.outline, style.border, style.shadow], ['none', '0px', 'none']);
+        assert.deepEqual([style.outline, style.border, style.shadow], ['solid', '0px', 'none']);
     });
 });
 

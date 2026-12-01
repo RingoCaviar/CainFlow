@@ -2176,6 +2176,9 @@ html:root #canvas-container .node.node-text .node-field-expand .text-node-editor
     cursor: grab;
 }
 html:root #canvas-container .node.node-text .node-field-expand .text-node-editor:focus {
+    overscroll-behavior: contain;
+    outline: 1px solid var(--accent-primary);
+    outline-offset: -1px;
     cursor: text;
 }
 html:root #canvas-container .node.node-text:has(.text-node-editor):is(:hover, :focus-within) > .node-header { display: flex; }

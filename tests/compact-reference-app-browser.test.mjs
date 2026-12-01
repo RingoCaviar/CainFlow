@@ -61,6 +61,14 @@ test('reference gallery uses square thumbnails with overlay numbers and preserve
         assert.ok(layout.height <= 68);
         assert.equal(layout.overflow, false);
         assert.deepEqual(layout.slots, [1, 1, 6]);
+        const panelWidth = () => app.evaluate("document.getElementById('image-parameter-panel').offsetWidth");
+        assert.equal(await panelWidth(), 560);
+        const singleSourceToggle = "document.querySelector('#single-a .node-bypass-btn').click()";
+        for (const count of [7, 8]) {
+            await app.evaluate(singleSourceToggle);
+            await app.waitFor(`document.querySelectorAll('#target-reference-sources [data-reference-number]').length === ${count}`);
+            assert.equal(await panelWidth(), 560);
+        }
         const spacing = await app.evaluate("(()=>{const p=document.getElementById('image-parameter-panel'),r=p.getBoundingClientRect(),thumb=p.querySelector('.image-reference-thumbnail').getBoundingClientRect(),prompt=p.querySelector('.image-node-prompt-field textarea').getBoundingClientRect(),controls=[...p.querySelectorAll('.image-parameter-settings-entry,.image-parameter-model-entry,.image-parameter-more-entry,.generation-count-control,[data-parameter-action=generate]')].map(el=>el.getBoundingClientRect());return [thumb.top-r.top,thumb.left-r.left,prompt.top-thumb.bottom,controls[0].top-prompt.bottom,prompt.left-r.left,r.right-prompt.right,r.bottom-controls.at(-1).bottom,...controls.slice(1).map((box,index)=>box.left-controls[index].right)]})()");
         assert.ok(spacing.every(gap=>Math.abs(gap-6)<0.5), 'visible edges share one spacing, including reference wrappers and nested footer groups: '+JSON.stringify(spacing));
         assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#target-reference-sources [data-reference-number]')].map(item=>item.dataset.referenceNumber)"), ['1', '2', '3', '4', '5', '6', '7', '8']);

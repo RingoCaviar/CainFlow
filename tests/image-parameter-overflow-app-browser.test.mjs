@@ -240,7 +240,7 @@ test('parameter editor uses viewport space and preserves scrolling without overl
         assert.equal(await app.evaluate("document.querySelector('.image-parameter-scroll').scrollTop"), offset, 'clicking count retains the scroll position');
         for (const width of [280, 310, 320, 390, 1280]) {
             await app.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
-            const panelWidth = Math.min(480, width - 24);
+            const panelWidth = Math.min(560, width - 24);
             await app.waitFor(`innerWidth === ${width} && innerHeight === 800 &&
                 document.getElementById('image-parameter-panel').style.width === '${panelWidth}px'`);
             for (const count of [1, 10, 100]) {

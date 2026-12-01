@@ -343,8 +343,6 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         if (view.chatEmptyTitle) setText(view.chatEmptyTitle, name);
         if (node.type !== 'ImagePreview') refreshMediaEmptyContent(node, view, name);
         if (node.type === 'ImageGenerate') {
-            // Keep eight 60 px reference thumbnails directly reachable at the default width.
-            view.wideReferenceStrip = view.form.querySelectorAll('.image-parameter-references .image-reference-thumbnail').length >= 8;
             const settings = readImageGenerationSettings(node, documentRef);
             refreshGenerationEmptyContent(node, view, name, settings);
             const model = state.models.find(item => item.id === settings.apiConfigId);

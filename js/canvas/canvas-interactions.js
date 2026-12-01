@@ -398,6 +398,7 @@ export function createCanvasInteractionsApi({
             projectionInteractionLeases.delete(CANVAS_INTERACTION_KIND.NODE_DRAG);
             return;
         }
+        if (!moved && !abort) dragging.onTap?.();
         if (moved) documentRef.dispatchEvent?.(new CustomEvent('cainflow:node-drag-ended'));
         closeProjectionInteraction(CANVAS_INTERACTION_KIND.NODE_DRAG, abort ? 'abort' : 'finish');
         scheduleSave();
@@ -1496,8 +1497,9 @@ export function createCanvasInteractionsApi({
             }
 
             const textEditor = e.target?.closest?.('.text-node-editor');
-            const idleText = textEditor && documentRef.activeElement !== textEditor;
-            if (!idleText && hasScrollableNodeAncestor(e.target)) return;
+            const focusedEditor = textEditor && documentRef.activeElement === textEditor;
+            if (focusedEditor && textEditor.closest('.node-text')) return;
+            if ((!textEditor || focusedEditor) && hasScrollableNodeAncestor(e.target)) return;
 
             e.preventDefault();
             const oldZoom = state.canvas.zoom;

@@ -1,10 +1,63 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reloadAppBrowser, withAppBrowser } from './helpers/app-browser.mjs';
-import { key, nativeClick, openParameters, persist } from './helpers/image-first-integrated-fixture.mjs';
+import { configuration, key, nativeClick, openParameters, persist } from './helpers/image-first-integrated-fixture.mjs';
 import { getProtocolVariantDraftKey } from '../js/nodes/protocol-variant-drafts.js';
 
 const params = Array.from({ length: 11 }, (_, index) => ({ key: `setting_${index}`, value: `${index}` }));
+
+test('parameter widths follow the node group, survive reload and recover after sharing space with Agent', { timeout: 45000 }, async () => {
+    const nodes = ['TextChat', 'TextChat', 'ImageGenerate', 'ImageResize'].map((type, i) => ({
+        id: 'width-' + i, type, x: 100 + i * 200, y: 60, prompt: '描述画面',
+        apiConfigId: type === 'TextChat' ? 'chat' : 'image', providerId: 'p'
+    }));
+    await withAppBrowser({ ...configuration, nodes, connections: [] }, async app => {
+        const panel = "document.getElementById('image-parameter-panel')";
+        const open = async (index, expected) => {
+            await openParameters(app, nodes[index].id);
+            assert.equal(await app.evaluate(`${panel}.offsetWidth`), expected);
+        };
+        await open(0, 560);
+        await app.evaluate(`${panel}.querySelector('[data-parameter-resize=width]').focus()`);
+        await key(app, 'ArrowRight');
+        await open(1, 570);
+        const handle = await app.evaluate(`(() => {
+            const rect = ${panel}.querySelector('[data-parameter-resize=width]').getBoundingClientRect();
+            return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+        })()`);
+        await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...handle, button: 'left', clickCount: 1 });
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: handle.x + 20, y: handle.y, buttons: 1 });
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: handle.x + 20, y: handle.y, button: 'left', clickCount: 1 });
+        await open(0, 590);
+        await open(2, 560);
+        await open(3, 440);
+        await app.evaluate(`import('/js/services/storage-documents.js').then(async ({diskStorage}) => {
+            diskStorage.setItem('cainflow_node_parameter_width', 620);
+            diskStorage.setItem('cainflow_image_generate_parameter_width', 'invalid');
+            await diskStorage.flushPromise;
+        })`);
+        await reloadAppBrowser(app);
+        await open(1, 590);
+        await open(2, 620);
+        await open(3, 620);
+        const viewport = width => app.send('Emulation.setDeviceMetricsOverride', { width, height: 600, deviceScaleFactor: 1, mobile: false });
+        await viewport(640);
+        await app.evaluate("document.getElementById('btn-prompt-agent').click()");
+        for (const index of [0, 2]) {
+            await openParameters(app, nodes[index].id);
+            await app.waitFor(`(() => {
+                const panel = ${panel}, scroll = panel.querySelector('.image-parameter-scroll');
+                const action = panel.querySelector('[data-parameter-action=generate]'), rect = action.getBoundingClientRect();
+                return panel.offsetWidth < 560 && scroll.scrollWidth <= scroll.clientWidth + 1 &&
+                    !action.disabled && action.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+            })()`);
+        }
+        await app.evaluate("document.getElementById('btn-prompt-agent').click()");
+        await viewport(1280);
+        await open(0, 590);
+        await open(2, 620);
+    });
+});
 const videoProtocolParams = { prompt: '树影在傍晚随风晃动', systemPrompt: '固定节奏' };
 const videoDraftKey = getProtocolVariantDraftKey('doubao-video', 'doubao-seedance-1-5-pro');
 const session = {
@@ -383,7 +436,7 @@ test('chat uses a compact canvas card and keeps its editable parameters and repl
         const panelBounds = () => app.evaluate(`document.querySelector('${panel}').getBoundingClientRect().toJSON()`);
         const systemSettings = `document.getElementById('${chatId}-system-settings')`;
         const initialPanel = await panelBounds();
-        assert.equal(initialPanel.width, 390);
+        assert.equal(initialPanel.width, 560);
         assert.match(await text(answerSummary), /^回答设置/);
         assert.equal(await text(`${panel} .node-chat-answer-state`), '已开启联网 · 已设置系统提示语');
         assert.equal(await app.evaluate(`${systemSettings}.checkVisibility()`), false);

@@ -38,10 +38,9 @@ test('text cards expose their identity and keyboard editing instructions without
         assert.match(info.title, /商品文案/);
         assert.ok(info.titleVisible, 'the node can be identified without hover');
         assert.match(info.hint, /Enter|F2/);
-        assert.match(info.placeholder, /双击/);
+        assert.match(info.placeholder, /点击/);
         const point = await app.evaluate(`(() => { const r = document.getElementById('batch-text-text').getBoundingClientRect(); return { x: r.left + 40, y: r.top + 40 }; })()`);
         for (const type of ['mousePressed', 'mouseReleased']) await app.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
-        await key(app, 'Enter');
         assert.equal(await app.evaluate('document.activeElement.id'), 'batch-text-text');
         assert.match(await app.evaluate("document.querySelector('#batch-text .text-node-mode').textContent"), /编辑|Esc/);
         await key(app, 'Escape');

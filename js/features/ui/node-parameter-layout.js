@@ -25,24 +25,32 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
     const generate = panel.querySelector('[data-parameter-action="generate"]');
     const closeButton = panel.querySelector('[data-parameter-action="close"]');
     const promptSizing = new WeakMap();
-    const storedWidth = Number(storage?.getItem('cainflow_node_parameter_width'));
-    let preferredWidth = storedWidth >= 280 && storedWidth <= 960 ? storedWidth : null;
-    const storedImportWidth = Number(storage?.getItem('cainflow_image_import_parameter_width'));
-    let importPreferredWidth = storedImportWidth >= 280 && storedImportWidth <= 960 ? storedImportWidth : 280;
+    function readWidth(key) {
+        const value = Number(storage?.getItem(key));
+        return value >= 280 && value <= 960 ? value : null;
+    }
+    const legacyWidth = readWidth('cainflow_node_parameter_width');
+    const widthKeys = {
+        TextChat: 'cainflow_chat_parameter_width',
+        ImageGenerate: 'cainflow_image_generate_parameter_width',
+        ImageImport: 'cainflow_image_import_parameter_width',
+        ordinary: 'cainflow_ordinary_parameter_width'
+    };
+    const widths = {
+        TextChat: readWidth(widthKeys.TextChat) ?? legacyWidth ?? 560,
+        ImageGenerate: readWidth(widthKeys.ImageGenerate) ?? legacyWidth ?? 560,
+        ImageImport: readWidth(widthKeys.ImageImport) ?? 280,
+        ordinary: readWidth(widthKeys.ordinary) ?? legacyWidth ?? 440
+    };
+    const widthGroup = () => Object.hasOwn(widthKeys, editor.current?.type) ? editor.current.type : 'ordinary';
     const dockWidthPreferences = new Map();
     for (const [type, key] of dockWidthKeys) {
         const width = Number(storage?.getItem(key));
         if (width >= dockMinWidth && width <= dockMaxWidth) dockWidthPreferences.set(type, width);
     }
     const persistDockWidth = type => storage?.setItem(dockWidthKeys.get(type), String(dockWidthPreferences.get(type)));
-    const currentWidthPreference = () => {
-        if (editor.current?.type === 'ImageImport') return importPreferredWidth;
-        if (preferredWidth !== null) return preferredWidth;
-        if (editor.current?.type === 'ImageGenerate') return views.get(editor.current)?.wideReferenceStrip ? 560 : 480;
-        return editor.current?.type === 'TextChat' ? 390 : 440;
-    };
-    const setWidthPreference = width => { if (editor.current?.type === 'ImageImport') importPreferredWidth = width; else preferredWidth = width; };
-    const persistWidthPreference = () => storage?.setItem(editor.current?.type === 'ImageImport' ? 'cainflow_image_import_parameter_width' : 'cainflow_node_parameter_width', String(Math.round(currentWidthPreference())));
+    const currentWidthPreference = () => widths[widthGroup()];
+    const persistWidthPreference = group => storage?.setItem(widthKeys[group], String(Math.round(widths[group])));
     let positionFrame = null, gesture = null, expanded = false, expandedRect = null;
     let ordinaryAnchor = null;
     let panLayout = null;
@@ -453,13 +461,12 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         gesture = null; panel.classList.remove('is-dragging', 'is-resizing');
         if (cancelled || previous.dockType && (panel.closest('[inert]')
             || dockResizeBoundsChanged(previous.dockBounds, dockWidthBounds()))) {
-            preferredWidth = previous.preferredWidth;
-            importPreferredWidth = previous.importPreferredWidth;
+            widths[previous.group] = previous.preferredWidth;
             if (previous.dockType) dockWidthPreferences.set(previous.dockType, previous.dockPreferredWidth);
             expandedRect = previous.expandedRect;
         } else if (previous.changed && previous.dockType) {
             persistDockWidth(previous.dockType);
-        } else if (!expanded && previous.changed) persistWidthPreference();
+        } else if (!expanded && previous.changed) persistWidthPreference(previous.group);
         if (previous.handle.hasPointerCapture?.(previous.id)) previous.handle.releasePointerCapture(previous.id);
         position();
     }
@@ -471,7 +478,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             const dockType = isDocked() ? editor.current.type : null;
             gesture = { kind, id: event.pointerId, handle, x: event.clientX, y: event.clientY,
                 rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
-                preferredWidth, importPreferredWidth, dockType, dockPreferredWidth: dockWidthPreferences.get(dockType),
+                group: widthGroup(), preferredWidth: currentWidthPreference(), dockType, dockPreferredWidth: dockWidthPreferences.get(dockType),
                 dockBounds: dockType ? dockWidthBounds() : null,
                 expandedRect: expandedRect ? { ...expandedRect } : null, changed: false };
             panel.classList.add(kind === 'drag' ? 'is-dragging' : 'is-resizing'); handle.setPointerCapture?.(event.pointerId);
@@ -499,8 +506,8 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             const dx = event.key === 'ArrowRight' ? 10 : event.key === 'ArrowLeft' ? -10 : 0;
             const dy = event.key === 'ArrowDown' ? 10 : event.key === 'ArrowUp' ? -10 : 0;
             if (!expanded) {
-                setWidthPreference(clamp(event.key === 'Home' ? 280 : event.key === 'End' ? 960 : rect.width + dx, 280, 960));
-                persistWidthPreference();
+                widths[widthGroup()] = clamp(event.key === 'Home' ? 280 : event.key === 'End' ? 960 : rect.width + dx, 280, 960);
+                persistWidthPreference(widthGroup());
             } else if (kind === 'drag') {
                 expandedRect.left = clamp(rect.left + dx, 12, Math.max(12, windowRef.innerWidth - rect.width - 12));
                 expandedRect.top = clamp(rect.top + dy, bounds.top, Math.max(bounds.top, windowRef.innerHeight - rect.height - 12));
@@ -527,9 +534,10 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             return;
         }
         const bounds = available();
-        gesture.changed ||= Math.abs(dx) + Math.abs(dy) > 0;
-        if (!expanded) setWidthPreference(clamp(rect.width + dx, 280, 960));
-        else if (kind === 'drag') {
+        if (!expanded) {
+            gesture.changed = dx !== 0;
+            widths[gesture.group] = gesture.changed ? clamp(rect.width + dx, 280, 960) : gesture.preferredWidth;
+        } else if (kind === 'drag') {
             expandedRect.left = clamp(rect.left + dx, 12, Math.max(12, windowRef.innerWidth - rect.width - 12));
             expandedRect.top = clamp(rect.top + dy, bounds.top, Math.max(bounds.top, windowRef.innerHeight - rect.height - 12));
         } else {
