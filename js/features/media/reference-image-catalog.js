@@ -1,3 +1,4 @@
+import { canReuseCommerceOutput, commerceOutputStatus, projectCommerceReferences } from '../ecommerce-image-set/commerce-reference-revision.js';
 import { getDerivedImagePreview } from '../../nodes/derived-image-preview.js';
 import { projectImageOutput } from '../../nodes/image-output-projection.js';
 import { projectImageReferences } from '../../nodes/image-reference-projection.js';
@@ -94,6 +95,11 @@ function describeHistory(item) {
     };
 }
 
+function visibleCanvasOutput(state, node) {
+    return node.type !== 'ECommerceImageSet' || commerceOutputStatus(node.data?.commerceImageSet ?? node.commerceImageSet,
+        projectCommerceReferences(state, node.id)) === 'available';
+}
+
 export function createReferenceImageCatalog({
     state,
     getHistoryMetadata = async () => [],
@@ -107,6 +113,7 @@ export function createReferenceImageCatalog({
         const { slots } = projectImageReferences({ state: imageState, targetId: nodeId, connections, getOutput: getNodeImages });
         const outputs = new Map();
         return slots.flatMap(({ source, connection, index, number }) => {
+            if (!visibleCanvasOutput(imageState, source)) return [];
             if (!outputs.has(source.id)) outputs.set(source.id, projectCanvasImage(source));
             const candidate = describeOutputSlot(source, outputs.get(source.id), index, connection.from.port);
             if (!candidate) return [];
@@ -120,7 +127,7 @@ export function createReferenceImageCatalog({
         for (const node of state.nodes.values()) {
             const port = node.type === 'CameraControl' ? 'cameraPreviewImage'
                 : getNodeDefinitionPorts(node.type, 'output').find(({ type }) => type === 'image')?.name;
-            if (!port || !isAvailableNode(state, node)) continue;
+            if (!port || !isAvailableNode(state, node) || !visibleCanvasOutput(state, node)) continue;
             const output = projectCanvasImage(node, port);
             for (let index = 0; index < output.count; index++) {
                 const candidate = describeOutputSlot(node, output, index, port);
@@ -153,6 +160,9 @@ export function createReferenceImageCatalog({
         }
 
         const { assetKey, legacyAssetIndex, imageUrl, imageFingerprint, sourceNodeId, sourceId, sourcePort = 'image', sourceImageIndex = 0 } = candidate;
+        const source = imageState.nodes.get(sourceNodeId);
+        const commerce = source?.type === 'ECommerceImageSet';
+        if (commerce && !await canReuseCommerceOutput(imageState, source, getImageAsset)) return '';
         const checkSource = sourceNodeId && (sourceId || !assetKey && !imageUrl);
         function getCurrentOutput() {
             const node = imageState.nodes.get(sourceNodeId);
@@ -166,6 +176,7 @@ export function createReferenceImageCatalog({
         if (checkSource && !current) return '';
         if (assetKey) {
             const value = legacyAssetIndex === undefined ? await getImageAsset(assetKey) : (await getImageAssetList(assetKey))[legacyAssetIndex];
+            if (commerce && !await canReuseCommerceOutput(imageState, source, getImageAsset)) return '';
             if (checkSource && getCurrentOutput()?.node !== current.node) return '';
             return isImage(value) ? value : '';
         }
@@ -174,6 +185,8 @@ export function createReferenceImageCatalog({
     }
 
     async function readThumbnail(candidate) {
+        const node = !candidate.historyId && state.nodes.get(candidate.sourceNodeId);
+        if (node && !visibleCanvasOutput(state, node)) return '';
         if (candidate.previewUrl) return candidate.previewUrl;
         if (candidate.thumbAssetKey) {
             const thumbnail = await getImageAsset(candidate.thumbAssetKey);

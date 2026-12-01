@@ -1,3 +1,4 @@
+import { runReadyWorkflowNodes } from './workflow-node-scheduler.js';
 import { createFileImportRunReader, fileImportOutput, findImageFileSource, getFileDerivedInputConnection, hasOriginalFileInput, isOriginalFileImport } from '../workflow/file-import.js';
 import { FILE_ATTACHMENTS_PORT } from './model-file-attachments.js';
 import { splitTextForTextSplitNode } from '../../core/common-utils.js';
@@ -6,8 +7,7 @@ import { getNodeModelConfigurationIssue } from './model-configuration-readiness.
 import { getCommerceRunBlocker, getRunInputConnections, usesCommerceRunReferences } from './commerce-run-preflight.js';
 import { getRunnableCommerceImageSetShots, getUnfinishedCommerceImageSetShots } from '../ecommerce-image-set/commerce-image-set-plan.js';
 import {
-    COMMERCE_REFERENCE_CHANGED_MESSAGE, hasCommerceReferenceChange, needsCommerceReferenceVerification,
-    projectCommerceReferences, sameCommerceReferenceProjection, verifyCommerceReferenceContent
+    COMMERCE_REFERENCE_CHANGED_MESSAGE, canReuseCommerceOutput
 } from '../ecommerce-image-set/commerce-reference-revision.js';
 import { readImageResizeSettings } from '../../nodes/image-resize-settings.js';
 import { readImageSaveFilename } from '../../nodes/image-save-settings.js';
@@ -1120,6 +1120,20 @@ export function createWorkflowRunnerApi({
     }
 
     const originalReaders = new WeakMap();
+    function originalFileSourceForOutput(node, port) {
+        return isOriginalFileImport(node) ? node : port === 'image' ? findImageFileSource(node, state) : null;
+    }
+
+    function outputReadsOriginalFile(node, port) {
+        if (originalFileSourceForOutput(node, port)) return true;
+        if (node?.type === 'Text' && port === 'text'
+            || node?.type === 'TextSplit' && (port === 'text' || /^part_\d+$/.test(port))) {
+            return Boolean(getFileDerivedInputConnection(node, state, 'text'));
+        }
+        const forwardingPort = { CustomParams: 'params', ImageMerge: 'image', TextMerge: 'text' }[node?.type];
+        return forwardingPort === port && hasOriginalFileInput(node, state);
+    }
+
     async function getEnabledNodeOutputValue(fromNode, toNode, portName, plan) {
         if (!fromNode || fromNode.enabled === false) return undefined;
         if (fromNode.type === 'CustomParams' && portName === 'params' && hasOriginalFileInput(fromNode, state)) {
@@ -1157,8 +1171,7 @@ export function createWorkflowRunnerApi({
                 getEnabledNodeOutputValue(state.nodes.get(edge.from.nodeId), toNode, edge.from.port, plan)));
             return values.flat().filter(value => value !== undefined && value !== null);
         }
-        const original = isOriginalFileImport(fromNode) ? fromNode :
-            portName === 'image' ? findImageFileSource(fromNode, state) : null;
+        const original = originalFileSourceForOutput(fromNode, portName);
         if (original) {
             if (!originalReaders.has(plan)) originalReaders.set(plan, createFileImportRunReader(getActiveWorkflowId()));
             return originalReaders.get(plan)(original, portName, toNode);
@@ -1171,17 +1184,8 @@ export function createWorkflowRunnerApi({
         }
         if (portName === 'image') {
             if (fromNode.type === 'ECommerceImageSet') {
-                const settings = fromNode.data?.commerceImageSet ?? fromNode.commerceImageSet;
-                const projection = projectCommerceReferences(state, fromNode.id);
-                const unavailable = () => new Error(`「${getNodeDisplayTitle(fromNode)}」${COMMERCE_REFERENCE_CHANGED_MESSAGE}`);
-                if (hasCommerceReferenceChange(settings, projection)) throw unavailable();
-                if (needsCommerceReferenceVerification(settings, projection)) {
-                    const sourceKey = settings.plan?.sourceKey;
-                    const verification = await verifyCommerceReferenceContent({ settings, projection, readAsset: getImageAsset });
-                    const currentSettings = fromNode.data?.commerceImageSet ?? fromNode.commerceImageSet;
-                    if (verification.status !== 'matched' || state.nodes.get(fromNode.id) !== fromNode
-                        || currentSettings?.plan?.sourceKey !== sourceKey
-                        || !sameCommerceReferenceProjection(projection, projectCommerceReferences(state, fromNode.id))) throw unavailable();
+                if (!await canReuseCommerceOutput(state, fromNode, getImageAsset)) {
+                    throw new Error(`「${getNodeDisplayTitle(fromNode)}」${COMMERCE_REFERENCE_CHANGED_MESSAGE}`);
                 }
             }
             if (toNode?.type === 'ProductRetouch') {
@@ -1330,6 +1334,8 @@ export function createWorkflowRunnerApi({
 
                 const fromNode = state.nodes.get(connection.from.nodeId);
                 if (fromNode?.enabled === false) continue;
+                // Original-file input failures belong to the consuming branch, not run admission.
+                if (outputReadsOriginalFile(fromNode, connection.from.port)) continue;
                 const outputValue = await getEnabledNodeOutputValue(fromNode, toNode, connection.from.port, plan);
                 if ((plan.agentSequential || plan.imageBatch)
                     && (outputValue === undefined || outputValue === null || outputValue === '' || (Array.isArray(outputValue) && outputValue.length === 0))) {
@@ -2180,8 +2186,7 @@ export function createWorkflowRunnerApi({
 
     async function executeNodeAttempt(node, inputs, signal, connections, plan) {
         if (isOriginalFileImport(node)) {
-            const usedAsAttachment = state.connections.some(edge => edge.from.nodeId === node.id
-                && edge.from.port === 'file' && edge.to.port === FILE_ATTACHMENTS_PORT);
+            const usedAsAttachment = plan.fileAttachmentSourceIds.has(node.id);
             const port = usedAsAttachment ? 'file' : fileImportOutput(node.fileImport ?? node.data?.fileImport).name;
             await getEnabledNodeOutputValue(node, { type: 'ImagePreview' }, port, plan);
             signal?.throwIfAborted();
@@ -2890,150 +2895,133 @@ export function createWorkflowRunnerApi({
 
         try {
             while (true) {
-                while (true) {
-                    if (!isRunActive()) break;
-
-                    const readyNodes = order.filter((nid) => {
-                        if (session.canceledBranchNodeIds.has(nid)) return false;
-                        if (completedNodes.has(nid) || runningNodes.has(nid) || failedNodes.has(nid)) return false;
+                await runReadyWorkflowNodes({
+                    order, plan,
+                    isActive: isRunActive,
+                    canStart: id => {
+                        const node = state.nodes.get(id);
+                        if (!node || node.enabled === false) completedNodes.add(id);
+                        return !session.canceledBranchNodeIds.has(id) && !completedNodes.has(id) && !failedNodes.has(id);
+                    },
+                    dependencySettled: id => completedNodes.has(id),
+                    runNode: async nid => {
+                        if (session.canceledBranchNodeIds.has(nid) || runningNodes.has(nid) || completedNodes.has(nid)) return;
+                        runningNodes.add(nid);
                         const node = state.nodes.get(nid);
-                        if (!node || node.enabled === false) {
-                            completedNodes.add(nid);
-                            return false;
+                        const nodeTitle = getNodeDisplayTitle(node);
+                        const nodeController = new AbortController();
+                        if (mediaOperationNodeTypes.has(node.type)) {
+                            node.activeMediaOperationId = globalThis.crypto?.randomUUID?.()
+                                || `run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
+                            node.activeMediaOperationIds = new Set();
+                        }
+                        const linkedAbort = createLinkedAbortSignal([
+                            session.controller.signal,
+                            nodeController.signal
+                        ]);
+                        const nodeTimeout = startNodeRunTimeout(node, nodeController);
+                        session.nodeAbortControllers.set(nid, nodeController);
+                        getRunningNodeCancelHandlers().set(nid, () => markNodeBranchCanceled(nid));
+
+                        markNodeRunning(nid, node);
+                        const timeBadge = documentRef.getElementById(`${nid}-time`);
+                        const timeContainer = documentRef.getElementById(`${nid}-time-container`);
+                        const startTime = Date.now();
+                        node.runStartedAt = startTime;
+                        let timerId = null;
+                        if (timeBadge) {
+                            if (timeContainer) timeContainer.style.display = 'flex';
+                            timerId = setInterval(() => {
+                                const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+                                timeBadge.textContent = `${elapsed}s`;
+                                if (elapsed > 60) timeBadge.style.color = 'var(--node-time-overrun-text, var(--accent-red))';
+                                else timeBadge.style.color = '';
+                            }, 100);
                         }
 
-                        const deps = (plan.incomingConnectionsByNode[nid] || []).map((c) => c.from.nodeId);
-                        return deps.every((dnid) => completedNodes.has(dnid));
-                    });
+                        try {
+                            const inputs = await collectInputsForNode(plan, nid);
+                            const loggedInputs = await executeNodeAttempt(node, inputs, linkedAbort.signal, plan.inputConnectionsByNode[nid], plan);
 
-                    if (readyNodes.length === 0 && runningNodes.size === 0) break;
-
-                    if (readyNodes.length > 0) {
-                        const capacity = plan.agentSequential ? 1 : plan.imageBatch ? 4 : Infinity;
-                        readyNodes.slice(0, Math.max(0, capacity - runningNodes.size)).forEach((nid) => {
-                            if (session.canceledBranchNodeIds.has(nid) || runningNodes.has(nid) || completedNodes.has(nid)) return;
-                            runningNodes.add(nid);
-                            const node = state.nodes.get(nid);
-                            const nodeTitle = getNodeDisplayTitle(node);
-                            const nodeController = new AbortController();
-                            if (mediaOperationNodeTypes.has(node.type)) {
-                                node.activeMediaOperationId = globalThis.crypto?.randomUUID?.()
-                                    || `run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
-                                node.activeMediaOperationIds = new Set();
+                            if (!node.productRetouchResultCommitted && (session.canceledBranchNodeIds.has(nid) || nodeController.signal.aborted)) {
+                                const abortError = new Error('Node run aborted');
+                                abortError.name = 'AbortError';
+                                throw abortError;
                             }
-                            const linkedAbort = createLinkedAbortSignal([
-                                session.controller.signal,
-                                nodeController.signal
-                            ]);
-                            const nodeTimeout = startNodeRunTimeout(node, nodeController);
-                            session.nodeAbortControllers.set(nid, nodeController);
-                            getRunningNodeCancelHandlers().set(nid, () => markNodeBranchCanceled(nid));
 
-                            (async () => {
-                                markNodeRunning(nid, node);
-                                const timeBadge = documentRef.getElementById(`${nid}-time`);
-                                const timeContainer = documentRef.getElementById(`${nid}-time-container`);
-                                const startTime = Date.now();
-                                node.runStartedAt = startTime;
-                                let timerId = null;
-                                if (timeBadge) {
-                                    if (timeContainer) timeContainer.style.display = 'flex';
-                                    timerId = setInterval(() => {
-                                        const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-                                        timeBadge.textContent = `${elapsed}s`;
-                                        if (elapsed > 60) timeBadge.style.color = 'var(--node-time-overrun-text, var(--accent-red))';
-                                        else timeBadge.style.color = '';
-                                    }, 100);
+                            if (timerId) clearInterval(timerId);
+                            const durationSec = ((Date.now() - startTime) / 1000).toFixed(2);
+                            node.isSucceeded = true;
+                            clearNodeExecutionFailure(node);
+                            node.lastDuration = durationSec;
+                            node.runStartedAt = null;
+                            clearNodeRunning(nid, node, { status: 'completed', durationSec });
+                            node.el.classList.add('completed');
+                            if (timeBadge) {
+                                timeBadge.textContent = `${durationSec}s`;
+                                timeBadge.style.color = '';
+                            }
+                            const partialResult = getCommercePartialResult(node, plan);
+                            if (partialResult) partialCommerceResults.push(partialResult);
+                            addLog(partialResult ? 'warning' : 'success', `${partialResult ? '节点部分完成' : '节点已完成'}: ${nodeTitle}`,
+                                partialResult ? describeCommercePartialResult(partialResult) : `耗时 ${durationSec}s`, createNodeCompletionLogDetails(node, loggedInputs));
+                            scheduleSave();
+                            completedNodes.add(nid);
+                        } catch (caughtError) {
+                            const err = normalizeNodeRunError(caughtError, nodeTimeout, node);
+                            if (isAbortLikeError(err)) {
+                                if (plan.commerceNodeId === nid && node.commerceShotTasks?.[plan.commerceShotId] === 'canceled') {
+                                    session.abortReason = 'manual';
+                                    session.controller.abort();
                                 }
-
-                                try {
-                                    const inputs = await collectInputsForNode(plan, nid);
-                                    const loggedInputs = await executeNodeAttempt(node, inputs, linkedAbort.signal, plan.inputConnectionsByNode[nid], plan);
-
-                                    if (!node.productRetouchResultCommitted && (session.canceledBranchNodeIds.has(nid) || nodeController.signal.aborted)) {
-                                        const abortError = new Error('Node run aborted');
-                                        abortError.name = 'AbortError';
-                                        throw abortError;
-                                    }
-
-                                    if (timerId) clearInterval(timerId);
-                                    const durationSec = ((Date.now() - startTime) / 1000).toFixed(2);
-                                    node.isSucceeded = true;
-                                    clearNodeExecutionFailure(node);
-                                    node.lastDuration = durationSec;
-                                    node.runStartedAt = null;
-                                    clearNodeRunning(nid, node, { status: 'completed', durationSec });
-                                    node.el.classList.add('completed');
-                                    if (timeBadge) {
-                                        timeBadge.textContent = `${durationSec}s`;
-                                        timeBadge.style.color = '';
-                                    }
-                                    const partialResult = getCommercePartialResult(node, plan);
-                                    if (partialResult) partialCommerceResults.push(partialResult);
-                                    addLog(partialResult ? 'warning' : 'success', `${partialResult ? '节点部分完成' : '节点已完成'}: ${nodeTitle}`,
-                                        partialResult ? describeCommercePartialResult(partialResult) : `耗时 ${durationSec}s`, createNodeCompletionLogDetails(node, loggedInputs));
-                                    scheduleSave();
-                                    completedNodes.add(nid);
-                                } catch (caughtError) {
-                                    const err = normalizeNodeRunError(caughtError, nodeTimeout, node);
-                                    if (isAbortLikeError(err)) {
-                                        if (plan.commerceNodeId === nid && node.commerceShotTasks?.[plan.commerceShotId] === 'canceled') {
-                                            session.abortReason = 'manual';
-                                            session.controller.abort();
-                                        }
-                                        if (runInput?.agentSequential) session.stopped = true;
-                                        node.runStartedAt = null;
-                                        clearNodeRunning(nid, node, { status: 'aborted' });
-                                        clearAbortedNodeFeedback(nid);
-                                        if (session.abortReason) state.abortReason = session.abortReason;
-                                        if (!session.canceledBranchNodeIds.has(nid)) {
-                                            addLog('warning', `节点已中止: ${nodeTitle}`, getAbortMessage(state));
-                                        }
-                                        return;
-                                    }
-                                    node.runStartedAt = null;
-                                    node.isSucceeded = false;
-                                    showNodeExecutionFailure(node, err);
-                                    clearNodeRunning(nid, node, { status: 'error' });
-                                    const { message: errorMsg, details: errorDetails, userFacing } = getNodeFailureLog(node, err);
-                                    if (timeBadge) timeBadge.textContent = 'Err';
-                                    addLog('error', `节点失败: ${nodeTitle}`, errorMsg, errorDetails, {
-                                        userFacing,
-                                        nodeId: nid,
-                                        nodeTitle,
-                                        suppressErrorModal: isCommerceImageGeneration(node, plan)
-                                    });
-
-                                    failedNodes.add(nid);
-
-                                    if (err.fileImportFailure) {
-                                        originalFailures.add(nid);
-                                        collectDownstreamNodeIds(plan, nid).forEach(id => blockedByOriginal.add(id));
-                                    }
-                                    if (err.fileImportFailure || plan.imageBatch || !state.autoRetry || plan.agentSequential || plan.imageRetryNodeId) {
-                                        showToast(`「${nodeTitle}」出错: ${errorMsg}`, 'error', 5000);
-                                        terminatedByError = true;
-                                        if (!plan.imageBatch && !err.fileImportFailure) session.stopped = true;
-                                    }
-                                } finally {
-                                    if (timerId) clearInterval(timerId);
-                                    nodeTimeout.clear();
-                                    linkedAbort.cleanup();
-                                    clearNodeRunning(nid, node);
-                                    unregisterNodeCancelHandler(session, nid);
-                                    delete node.activeMediaOperationId;
-                                    delete node.activeMediaOperationIds;
-                                    delete node.productRetouchResultCommitted;
-                                    delete node.imageGenerationRetryActive;
-                                    runningNodes.delete(nid);
+                                if (runInput?.agentSequential) session.stopped = true;
+                                node.runStartedAt = null;
+                                clearNodeRunning(nid, node, { status: 'aborted' });
+                                clearAbortedNodeFeedback(nid);
+                                if (session.abortReason) state.abortReason = session.abortReason;
+                                if (!session.canceledBranchNodeIds.has(nid)) {
+                                    addLog('warning', `节点已中止: ${nodeTitle}`, getAbortMessage(state));
                                 }
-                            })();
-                        });
+                                return;
+                            }
+                            node.runStartedAt = null;
+                            node.isSucceeded = false;
+                            showNodeExecutionFailure(node, err);
+                            clearNodeRunning(nid, node, { status: 'error' });
+                            const { message: errorMsg, details: errorDetails, userFacing } = getNodeFailureLog(node, err);
+                            if (timeBadge) timeBadge.textContent = 'Err';
+                            addLog('error', `节点失败: ${nodeTitle}`, errorMsg, errorDetails, {
+                                userFacing,
+                                nodeId: nid,
+                                nodeTitle,
+                                suppressErrorModal: isCommerceImageGeneration(node, plan)
+                            });
+
+                            failedNodes.add(nid);
+
+                            if (err.fileImportFailure) {
+                                originalFailures.add(nid);
+                                collectDownstreamNodeIds(plan, nid).forEach(id => blockedByOriginal.add(id));
+                            }
+                            if (err.fileImportFailure || plan.imageBatch || !state.autoRetry || plan.agentSequential || plan.imageRetryNodeId) {
+                                showToast(`「${nodeTitle}」出错: ${errorMsg}`, 'error', 5000);
+                                terminatedByError = true;
+                                if (!plan.imageBatch && !err.fileImportFailure) session.stopped = true;
+                            }
+                        } finally {
+                            if (timerId) clearInterval(timerId);
+                            nodeTimeout.clear();
+                            linkedAbort.cleanup();
+                            clearNodeRunning(nid, node);
+                            unregisterNodeCancelHandler(session, nid);
+                            delete node.activeMediaOperationId;
+                            delete node.activeMediaOperationIds;
+                            delete node.productRetouchResultCommitted;
+                            delete node.imageGenerationRetryActive;
+                            runningNodes.delete(nid);
+                        }
                     }
-
-                    await new Promise((resolve) => setTimeout(resolve, 100));
-                    if (!isRunActive()) break;
-                }
+                });
 
                 if (!isRunActive()) break;
 

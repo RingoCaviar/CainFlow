@@ -67,7 +67,7 @@ export function canvasPlanDynamicPorts(plan, context) {
     return [...checks.values()];
 }
 
-export function assertCanvasMergeResize(steps, links, identity) {
+function assertCanvasMergeResize(steps, links, identity) {
     for (const step of steps) {
         const count = step.parameters?.inputCount;
         if (step.type !== 'ImageMerge' || !step.nodeId || count === undefined) continue;
@@ -76,6 +76,37 @@ export function assertCanvasMergeResize(steps, links, identity) {
             fail('合并节点必须保留现有连线及其后的一个空输入，请先明确断开不需要的连线。');
         }
     }
+}
+
+export function validateCanvasPlanGraph(plan, { connections, currentConnections = connections, getNode, identity }) {
+    const links = projectPlanConnections(plan, connections, identity);
+    assertReferenceInputsPreserved(plan, connections, identity, links);
+    assertCanvasMergeResize(plan.steps, links, identity);
+
+    const previous = new Set(currentConnections);
+    const enabledPatches = new Map(plan.steps.filter(step => step.patch?.enabled !== undefined)
+        .map(step => [identity(step.id), step.patch.enabled]));
+    const parents = new Map();
+    for (const edge of links) {
+        const sourceId = edge.from.nodeId;
+        if (!previous.has(edge) && (enabledPatches.get(sourceId) ?? getNode(sourceId)?.enabled) === false) {
+            fail('不能新增或改写已禁用来源的输入关系。');
+        }
+        if (!parents.has(edge.to.nodeId)) parents.set(edge.to.nodeId, []);
+        parents.get(edge.to.nodeId).push(sourceId);
+    }
+    const visiting = new Set();
+    const visited = new Set();
+    function visit(id) {
+        if (visiting.has(id)) fail('方案与已有画布形成循环依赖');
+        if (visited.has(id)) return;
+        visiting.add(id);
+        for (const sourceId of parents.get(id) || []) visit(sourceId);
+        visiting.delete(id);
+        visited.add(id);
+    }
+    for (const step of plan.steps) visit(identity(step.id));
+    return links;
 }
 
 const selectedNodeScope = String.raw`(?:我\s*)?(?:当前\s*|现在\s*)?(?:已\s*)?选中(?:的)?(?:这些|所有|全部)?(?:生图|图片生成|生成图片)?节点`;
@@ -406,7 +437,7 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
         const enabled = steps.find(step => step.nodeId === external?.id && step.nodeId)?.patch?.enabled ?? external?.enabled;
         if (external && (!enabled || external.missing || external.running)) {
             const target = steps.find(step => step.id === link.to.ref);
-            const retained = external.enabled === false && !external.running && context.connections.find(edge =>
+            const retained = enabled === false && !external.running && context.connections.find(edge =>
                 edge.from.nodeId === external.id && edge.from.port === link.from.port && edge.to.nodeId === target?.nodeId
                 && (edge.to.port === link.to.port || target?.type === 'ImageGenerate' && isReferencePort(edge.to.port) && isReferencePort(link.to.port)));
             if (!retained) fail('引用的外部节点已禁用、原图缺失或正在运行');
@@ -478,7 +509,6 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
         : promptInputChangePermission(message, steps, context, mentionedIds, connections);
     const identity = ref => steps.find(step => step.id === ref)?.nodeId || (ids.has(ref) ? `new:${ref}` : ref);
     const projectedLinks = projectPlanConnections({ steps, connections, disconnects, deletes, exactDisconnectAuthorization }, context.connections, identity);
-    assertCanvasMergeResize(steps, projectedLinks, identity);
     const order = []; const visiting = new Set(); const visited = new Set();
     const visit = id => {
         if (visiting.has(id)) fail('方案存在循环依赖');
@@ -503,8 +533,8 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
         order, dependencies, baseline: canvasBaseline(context, dependencies), modelOverrides: {}, bindings: {}, runs: [] });
     const dynamicPorts = canvasPlanDynamicPorts(plan, context);
     if (dynamicPorts.length) plan.dynamicPorts = dynamicPorts;
-    assertReferenceInputsPreserved(plan, context.connections, ref => steps.find(step => step.id === ref)?.nodeId || (ids.has(ref) ? `new:${ref}` : ref));
-    const retainedLinks = projectPlanConnections(plan, context.connections, ref => steps.find(step => step.id === ref)?.nodeId || ref);
+    const graphNodes = new Map(context.nodes.map(node => [node.id, node]));
+    const retainedLinks = validateCanvasPlanGraph(plan, { connections: context.connections, getNode: id => graphNodes.get(id), identity });
     if ([...retainedDisabled].some(edge => !retainedLinks.includes(edge))) fail('已禁用来源只能原位保留，不能作为新增输入或改变顺序。');
     assertCanvasPlanPromptInputs(plan, context);
     return plan;

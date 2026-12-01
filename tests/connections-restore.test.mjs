@@ -277,36 +277,40 @@ test('connecting a new video reference appends it after existing references', ()
     });
 });
 
-test('a batch drag to a single input keeps the dragged source and removes the old path', () => {
-    let projection;
-    const { api, state, paths, frames } = createHarness(1, {
-        onTopologyChanged: change => projection.interactions.topologyChanged(change)
-    });
-    projection = createConnectionProjection({
-        requestAnimationFrameRef: callback => frames.push(callback),
-        cancelAnimationFrameRef: () => {},
-        updateDirtyConnections: api.updateDirtyConnections,
-        markConnectionDirty: api.markConnectionDirty,
-        invalidateNodePortCache: api.invalidateNodePortCache
-    });
-    for (const id of ['dragged', 'other']) {
-        const output = createPort('text', 'output', 120);
-        Object.assign(output.dataset, { nodeId: id, type: 'text' });
-        state.nodes.set(id, createNode(id, 0, output, createPort('text', 'input', 0)));
-    }
-    api.updateAllConnections();
-    const oldPath = paths.find(path => path.getAttribute('data-conn-id') === 'connection-1');
-    assert.ok(oldPath);
+for (const batch of [false, true]) {
+    test(`single input replacement uses one targeted projection (batch=${batch})`, () => {
+        let projection;
+        const { api, state, paths, frames } = createHarness(1, {
+            onTopologyChanged: change => projection.interactions.topologyChanged(change)
+        });
+        projection = createConnectionProjection({
+            requestAnimationFrameRef: callback => frames.push(callback),
+            cancelAnimationFrameRef: () => {},
+            updateDirtyConnections: api.updateDirtyConnections,
+            markConnectionDirty: api.markConnectionDirty,
+            invalidateNodePortCache: api.invalidateNodePortCache
+        });
+        for (const id of ['dragged', 'other']) {
+            const output = createPort('text', 'output', 120);
+            Object.assign(output.dataset, { nodeId: id, type: 'text' });
+            state.nodes.set(id, createNode(id, 0, output, createPort('text', 'input', 0)));
+        }
+        api.updateAllConnections();
+        const oldPath = paths.find(path => path.getAttribute('data-conn-id') === 'connection-1');
+        assert.ok(oldPath);
 
-    assert.equal(api.finishConnection({
-        nodeId: 'dragged', portName: 'text', dataType: 'text', isOutput: true,
-        dragged: true, selectedNodeIds: ['other', 'dragged']
-    }, { nodeId: 'to', port: 'text', type: 'text', dir: 'input' }), true);
-    frames.shift()();
-    assert.deepEqual(state.connections.map(edge => edge.from.nodeId), ['dragged']);
-    assert.equal(oldPath.removed, true);
-    assert.ok(paths.some(path => path.getAttribute('data-conn-id') === state.connections[0].id && !path.removed));
-});
+        assert.equal(api.finishConnection({
+            nodeId: 'dragged', portName: 'text', dataType: 'text', isOutput: true,
+            ...(batch ? { dragged: true, selectedNodeIds: ['other', 'dragged'] } : {})
+        }, { nodeId: 'to', port: 'text', type: 'text', dir: 'input' }), true);
+        assert.equal(oldPath.removed, false);
+        assert.equal(frames.length, 1);
+        frames.shift()();
+        assert.deepEqual(state.connections.map(edge => edge.from.nodeId), ['dragged']);
+        assert.equal(oldPath.removed, true);
+        assert.ok(paths.some(path => path.getAttribute('data-conn-id') === state.connections[0].id && !path.removed));
+    });
+}
 
 for (const [type, fixedPorts] of referenceTargets) {
     test(`${type} reorders and disconnects only its reference image sources`, () => {

@@ -6,7 +6,6 @@ const core = await readFile(new URL('../css/modules/04-node-core.css', import.me
 const media = await readFile(new URL('../css/modules/05-node-media.css', import.meta.url), 'utf8');
 const interactions = await readFile(new URL('../js/canvas/canvas-interactions.js', import.meta.url), 'utf8');
 const bindings = await readFile(new URL('../js/nodes/node-dom-bindings.js', import.meta.url), 'utf8');
-const serializer = await readFile(new URL('../js/nodes/node-serializer.js', import.meta.url), 'utf8');
 const controls = await readFile(new URL('../css/modules/07-node-controls.css', import.meta.url), 'utf8');
 const textStyles = await readFile(new URL('../css/modules/06-node-text.css', import.meta.url), 'utf8');
 const lifecycle = await readFile(new URL('../js/nodes/node-lifecycle.js', import.meta.url), 'utf8');
@@ -92,9 +91,6 @@ test('chat cards use all manually allocated height and resize both prompt fields
     assert.match(bindings, /resizeRole:\s*'chat-input'/);
     assert.match(bindings, /resizeRole:\s*'chat-response'/);
     assert.match(interactions, /chatResponseTargets[\s\S]*?resizeRole === 'chat-response'/);
-    assert.match(serializer, /node\.type === 'TextChat'\) serialized\.chatLayoutVersion = 3;/);
-    assert.match(lifecycle, /shouldNormalizeLegacyChatLayout[\s\S]*?effectiveRestoreData\.chatLayoutVersion !== 3/);
-    assert.match(lifecycle, /const \{ textareaHeights, \.\.\.restoredChatData \} = effectiveRestoreData;/);
 });
 
 test('generation progress stays inside the node body padding', () => {

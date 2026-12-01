@@ -437,6 +437,8 @@ class CanvasMcpService:
                 row['errorCode'] = 'node_' + category if category and SAFE_CODE.fullmatch(category) else 'node_execution_failed'
                 row['error'] = ('此节点类型尚不能在后台执行。' if category == 'unsupported_node'
                                 else '节点执行失败，请检查输入和模型设置。')
+                if category == 'commerce_reference':
+                    row['error'] = f"请检查电商套图节点 {str(result.get('commerceSourceId', ''))[:128]} 的商品参考图，确认后重新运行。"
             for index, source in enumerate(node_images if include_images else ()):
                 image = _run_image(source, min(MAX_IMAGE_CHARS, 12_000_000 - retained_image_chars))
                 if image:

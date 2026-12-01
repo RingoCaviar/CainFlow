@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { createExecutionCoreApi } from '../js/features/execution/execution-core.js';
 import { createWorkflowRunnerApi } from '../js/features/execution/workflow-runner.js';
+import { resolveWorkflowExecutionPlan } from '../js/features/execution/workflow-execution-plan.js';
 import { commerceImageSetSourceKey } from '../js/features/ecommerce-image-set/commerce-image-set-plan.js';
 import { applyImageSaveMediaState } from '../js/features/workflow/workflow-runtime-manager.js';
 import { stripOriginalFileCopies } from '../js/features/workflow/file-import.js';
@@ -21,19 +22,13 @@ function documentRef() {
 }
 
 function createRunner({ nodes, connections, executeNode, getCachedOutputValue, getImageAsset, selectedNodeIds, workflowId = '' }) {
-    const mode = selectedNodeIds ? 'selected-only' : 'all';
-    const nodeIds = selectedNodeIds ?? nodes.map(node => node.id);
+    const runOptions = { mode: selectedNodeIds ? 'selected-only' : 'all', selectedNodeIds };
     const state = {
         nodes: new Map(nodes.map((node) => [node.id, node])),
         connections,
         providers: [], models: [], selectedNodes: new Set(selectedNodeIds),
         runningNodeIds: new Set(), runningNodeCancelHandlers: new Map()
     };
-    const inputs = Object.fromEntries(nodes.map((node) => [
-        node.id,
-        connections.filter((connection) => connection.to.nodeId === node.id)
-    ]));
-    const incoming = Object.fromEntries(nodeIds.map(id => [id, inputs[id].filter(edge => nodeIds.includes(edge.from.nodeId))]));
     return createWorkflowRunnerApi({
         state,
         nodeConfigs: Object.fromEntries(nodes.map((node) => [node.type, {
@@ -44,11 +39,8 @@ function createRunner({ nodes, connections, executeNode, getCachedOutputValue, g
         }])),
         documentRef: documentRef(),
         confirmRef: () => true,
-        resolveExecutionPlan: () => ({
-            mode, nodeIds, executionOrder: nodeIds, scopeNodeSet: new Set(nodeIds), inputConnectionsByNode: inputs,
-            incomingConnectionsByNode: incoming, externalInputsByNode: {}
-        }),
-        normalizeRunOptions: () => ({ mode, selectedNodeIds }),
+        resolveExecutionPlan: () => resolveWorkflowExecutionPlan(state, runOptions),
+        normalizeRunOptions: () => runOptions,
         getCachedOutputValue,
         getImageAsset,
         getActiveWorkflowId: () => workflowId,
@@ -144,12 +136,12 @@ test('a downstream-only run restores every commerce output in order from its ret
     const assets = new Map([['media:one', 'image-one'], ['media:two', 'image-two']]);
     for (const imageList of [[], ['image-two']]) {
         const commerce = { id: 'commerce', type: 'ECommerceImageSet', enabled: true, el: element(),
-            data: { imageList, imageAssetKey: 'media:one', mediaAssetKeys: ['media:one', 'media:two'], imageCount: 2 } };
+            data: { commerceImageSet: { plan: { referenceRevision: 'v1:["media:source"]' } }, imageList, imageAssetKey: 'media:one', mediaAssetKeys: ['media:one', 'media:two'], imageCount: 2 } };
         const downstream = { id: 'downstream', type: 'ImageSave', enabled: true, el: element(), data: {} };
         const received = [];
         const runner = createRunner({
-            nodes: [commerce, downstream], selectedNodeIds: [downstream.id],
-            connections: [{ id: 'image', type: 'image', from: { nodeId: commerce.id, port: 'image' },
+            nodes: [{ id: 'ref', type: 'ImageImport', enabled: true, data: { mediaAssetKeys: ['media:source'] } }, commerce, downstream], selectedNodeIds: [downstream.id],
+            connections: [{ id: 'ref-edge', from: { nodeId: 'ref', port: 'image' }, to: { nodeId: commerce.id, port: 'referenceImages' } }, { id: 'image', type: 'image', from: { nodeId: commerce.id, port: 'image' },
                 to: { nodeId: downstream.id, port: 'image' } }],
             getCachedOutputValue: (node, port) => port === 'image' ? node.data.imageList : undefined,
             getImageAsset: async key => assets.get(key),

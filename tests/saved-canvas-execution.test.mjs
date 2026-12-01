@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { executeSavedWorkflow, planSavedWorkflowExecution } from '../js/features/canvas-mcp/saved-canvas-execution.js';
+import { commerceImageSetReferenceContentKey } from '../js/features/ecommerce-image-set/commerce-image-set-plan.js';
 import { createCanvasImageSourceId } from '../js/features/media/reference-image-identity.js';
 import '../js/features/execution/protocols/openai.js';
 import '../js/features/execution/protocols/google.js';
@@ -225,9 +226,11 @@ test('a saved workflow reads an original Markdown file into the conversation pro
     const run = await executeSavedWorkflow({ document: saved,
         models: [{ id: 'chat-model', modelId: 'gpt-4o', taskType: 'chat', protocol: 'openai', providerIds: ['provider'] }],
         providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
-        async loadFileText(nodeId, referenceId) {
+        async loadFileValue(nodeId, referenceId, kind, version) {
             assert.equal(nodeId, 'file');
             assert.equal(referenceId, 'd'.repeat(32));
+            if (kind === 'original') return { kind: 'text', name: 'notes.md', version: 'v1' };
+            assert.deepEqual([kind, version], ['text', 'v1']);
             return '# File input\n\n- 需求';
         },
         async requestProvider({ body }) {
@@ -287,12 +290,12 @@ test('saved canvas uploads the same pinned original directly to chat and Gemini 
     assert.doesNotMatch(JSON.stringify(run.document), /JVBERgD\//);
 });
 
-test('saved OpenAI conversation uploads a versioned TXT using Responses and publishes the reply', async () => {
+test('saved OpenAI conversation uses one TXT version for its prompt and raw Responses attachment', async () => {
     const reference = 'e'.repeat(32);
     const saved = document([
         { id: 'original', type: 'ImageImport', importMode: 'original', fileImport: { id: reference, name: 'notes.txt', kind: 'text' } },
         { id: 'chat', type: 'TextChat', apiConfigId: 'chat-model', providerId: 'p', prompt: 'Read the notes' }
-    ], [wire('original', 'file', 'chat', 'fileAttachments', 'file')]);
+    ], [wire('original', 'text', 'chat', 'prompt'), wire('original', 'file', 'chat', 'fileAttachments', 'file')]);
     const requests = [];
     const result = await executeSavedWorkflow({ document: saved,
         models: [{ id: 'chat-model', modelId: 'gpt-4.1-mini', taskType: 'chat', protocol: 'openai', providerIds: ['p'] }],
@@ -300,6 +303,10 @@ test('saved OpenAI conversation uploads a versioned TXT using Responses and publ
         async loadFileValue(nodeId, referenceId, mode, version) {
             assert.deepEqual([nodeId, referenceId], ['original', reference]);
             if (mode === 'original') return { name: 'notes.txt', kind: 'text', mime: 'text/plain', size: 6, version: 'v1' };
+            if (mode === 'text') {
+                assert.equal(version, 'v1');
+                return 'hello';
+            }
             assert.deepEqual([mode, version], ['attachment', 'v1']);
             return 'aGVsbG8K';
         },
@@ -310,6 +317,7 @@ test('saved OpenAI conversation uploads a versioned TXT using Responses and publ
     });
     assert.equal(result.outcome, 'completed', JSON.stringify(result.nodeResults));
     assert.equal(requests[0].url, 'https://api.openai.com/v1/responses');
+    assert.deepEqual(requests[0].body.input[0].content[0], { type: 'input_text', text: 'hello' });
     assert.deepEqual(requests[0].body.input[0].content.at(-1), {
         type: 'input_file', filename: 'notes.txt', file_data: 'data:text/plain;base64,aGVsbG8K'
     });
@@ -353,8 +361,10 @@ test('original images pass through a saved preview into the provider without med
     const run = await executeSavedWorkflow({ document: saved,
         models: [{ id: 'chat-model', modelId: 'gpt-4o', taskType: 'chat', protocol: 'openai', providerIds: ['provider'] }],
         providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
-        async loadFileValue(nodeId, reference, kind) {
-            assert.deepEqual([nodeId, reference, kind], ['original', 'a'.repeat(32), 'image']);
+        async loadFileValue(nodeId, reference, kind, version) {
+            assert.deepEqual([nodeId, reference], ['original', 'a'.repeat(32)]);
+            if (kind === 'original') return { kind: 'image', name: 'cover.png', version: 'v1' };
+            assert.deepEqual([kind, version], ['image', 'v1']);
             reads++;
             return data;
         },
@@ -374,7 +384,8 @@ test('a text split keeps its output count without saving any original content', 
         { id: 'original', type: 'FileImport', fileImport: { id: 'a'.repeat(32), name: 'notes.md' } },
         { id: 'split', type: 'TextSplit', delimiter: '|' }
     ], [wire('original', 'text', 'split', 'text')]);
-    const run = await executeSavedWorkflow({ document: saved, loadFileText: async () => 'secret-one|secret-two' });
+    const run = await executeSavedWorkflow({ document: saved, loadFileValue: async (_nodeId, _referenceId, kind) =>
+        kind === 'original' ? { kind: 'text', name: 'notes.md', version: 'v1' } : 'secret-one|secret-two' });
     assert.equal(run.outcome, 'completed');
     assert.equal(run.document.nodes.find(node => node.id === 'split').fileTextPartCount, 2);
     assert.doesNotMatch(JSON.stringify([run.document, run.nodeResults]), /secret-one|secret-two/);
@@ -394,7 +405,10 @@ test('a changed original is read once per saved run for multiple conversations',
         document: saved,
         models: [{ id: 'chat-model', modelId: 'gpt-4o', taskType: 'chat', protocol: 'openai', providerIds: ['provider'] }],
         providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
-        async loadFileText() {
+        async loadFileValue(_nodeId, _referenceId, kind, version) {
+            if (kind === 'original') return { kind: 'text', name: 'notes.md', version: source };
+            assert.equal(kind, 'text');
+            assert.equal(version, source);
             readCount++;
             return source;
         },
@@ -416,7 +430,7 @@ test('an unavailable original stops its branch while an independent text node co
         { id: 'dependent', type: 'Text' },
         { id: 'independent', type: 'Text', text: 'independent result' }
     ], [wire('original', 'text', 'dependent', 'text')]);
-    const run = await executeSavedWorkflow({ document: saved, loadFileText: async () => { throw new Error('原件已变更，请重跑。'); } });
+    const run = await executeSavedWorkflow({ document: saved, loadFileValue: async () => { throw new Error('原件已变更，请重跑。'); } });
     assert.equal(run.outcome, 'failed');
     assert.equal(run.nodeResults.find(node => node.nodeId === 'dependent').succeeded, false);
     assert.deepEqual(run.nodeResults.find(node => node.nodeId === 'independent').texts, ['independent result']);
@@ -504,4 +518,63 @@ test('saved video generation uses the registered declarative protocol and stores
     assert.deepEqual(run.document.nodes[0].mediaAssetKeys, ['media:video']);
     assert.deepEqual(run.document.nodes[0].data.mediaAssetKeys, ['media:video']);
     assert.equal(run.document.nodes[0].data.videoAssetKey, 'media:video');
+});
+
+test('saved downstream preview checks commerce reference identity before reading the adopted result', async () => {
+    const source = { id: 'photo', type: 'ImageImport', mediaAssetKeys: ['media:replacement'] };
+    const commerce = { id: 'set', type: 'ECommerceImageSet', mediaAssetKeys: ['media:old-result'],
+        commerceImageSet: { plan: { sourceKey: 'plan', referenceRevision: 'v1:["media:original"]' } } };
+    const saved = document([source, commerce, { id: 'preview', type: 'ImagePreview' }], [
+        wire('photo', 'image', 'set', 'referenceImages', 'image'), wire('set', 'image', 'preview', 'image', 'image')
+    ]);
+    const reads = [];
+    const execute = () => executeSavedWorkflow({ document: saved, nodeIds: ['preview'],
+        loadMedia: async key => { reads.push(key); return 'data:image/png;base64,AAAA'; },
+        saveMedia: async () => 'media:preview' });
+    const stale = await execute();
+    assert.equal(stale.nodeResults[0].failureCategory, 'commerce_reference');
+    assert.equal(stale.nodeResults[0].commerceSourceId, 'set');
+    assert.deepEqual(reads, []);
+    source.mediaAssetKeys = ['media:original'];
+    assert.equal((await execute()).outcome, 'completed');
+    assert.deepEqual(reads, ['media:old-result']);
+
+    const plan = commerce.commerceImageSet.plan;
+    delete plan.referenceRevision;
+    plan.referenceContentKey = await commerceImageSetReferenceContentKey(['data:image/png;base64,AAAA']);
+    reads.length = 0;
+    assert.equal((await execute()).outcome, 'completed');
+    assert.deepEqual(reads, ['media:original', 'media:old-result']);
+
+    source.mediaIntegrity = { state: 'missing', missingItems: [{ position: 0, assetKey: 'media:original' }] };
+    reads.length = 0;
+    assert.equal((await execute()).nodeResults[0].failureCategory, 'commerce_reference');
+    assert.deepEqual(reads, []);
+});
+
+test('saved batch starts the fifth ready node while the first request is still pending', async () => {
+    const ids = ['slow', 'a', 'b', 'c', 'fifth'];
+    let releaseSlow;
+    const slow = new Promise(resolve => { releaseSlow = resolve; });
+    const started = [];
+    const run = executeSavedWorkflow({
+        document: document(ids.map(id => ({ id, type: 'ImageGenerate', apiConfigId: 'model', providerId: 'provider', prompt: id }))),
+        nodeIds: ids, imageBatch: true,
+        models: [{ id: 'model', modelId: 'gpt-image-1', taskType: 'image', protocol: 'openai', providerIds: ['provider'] }],
+        providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
+        requestProvider: async ({ body }) => {
+            const { prompt } = JSON.parse(body);
+            started.push(prompt);
+            if (prompt === 'slow') await slow;
+            return Response.json({ data: [{ b64_json: 'AAAA' }] });
+        },
+        saveMedia: async (_, id) => 'media:' + id
+    });
+    try {
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(started, ids);
+    } finally {
+        releaseSlow();
+    }
+    assert.equal((await run).outcome, 'completed');
 });

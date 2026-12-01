@@ -42,12 +42,12 @@ function createCommerceExecutionFixture({ failedRole, selectedShotIds = ['main',
         nodes.set('style', { id: 'style', type: 'VisualStyle', data: { visualStyle } });
         connections.push({ from: { nodeId: 'style', port: 'style' }, to: { nodeId: node.id, port: 'style' } });
     }
-    const setConnectedReference = image => {
+    const setConnectedReference = (image, assetKey) => {
         const id = 'product-reference';
         if (!nodes.has(id)) connections.push({ from: { nodeId: id, port: 'image' }, to: {
             nodeId: node.id, port: 'referenceImages'
         } });
-        nodes.set(id, { id, type: 'ImageImport', data: { imageList: [image] } });
+        nodes.set(id, { id, type: 'ImageImport', data: { imageList: [image], ...(assetKey ? { mediaAssetKeys: [assetKey] } : {}) } });
     };
     if (syncImagePreviewNode) {
         nodes.set('preview', { id: 'preview', type: 'ImagePreview' });
@@ -1020,15 +1020,17 @@ test('adding a scene after replanning keeps compatible preset results in their o
 });
 
 test('replanning with changed references removes old photos from active output and archives their positions', async () => {
-    const { node, execute, getCachedOutputValue } = createCommerceExecutionFixture({
+    const { node, execute, getCachedOutputValue, setConnectedReference } = createCommerceExecutionFixture({
         selectedShotIds: ['main', 'detail']
     });
+    setConnectedReference(reference, 'media:original');
     await execute('plan');
     node.data.commerceImageSet.plan.confirmed = true;
     await execute('generate');
     const originalKeys = node.data.mediaAssetKeys.slice();
     const oldCandidate = getCommerceShotCandidates(node.data.commerceImageSet, 'detail')[0];
 
+    setConnectedReference(nextReference, 'media:replacement');
     await execute('plan', nextReference);
     assert.equal(getCachedOutputValue(node, 'image'), undefined);
     assert.equal(node.data.mediaAssetKeys?.length || 0, 0);
@@ -1051,10 +1053,11 @@ test('replanning with changed references removes old photos from active output a
 });
 
 test('deleting a completed scene keeps the shared image in its other output position after memory release', async () => {
-    const { node, execute, apiCalls, removeCommerceScene, getCachedOutputValue } = createCommerceExecutionFixture({
+    const { node, execute, apiCalls, removeCommerceScene, getCachedOutputValue, setConnectedReference } = createCommerceExecutionFixture({
         selectedShotIds: ['main', 'detail-overview'],
         responseImageData: role => (role === 'detail-overview' ? nextReference : reference).split(',')[1]
     });
+    setConnectedReference(reference, 'media:original');
     await execute('plan');
     const settings = node.data.commerceImageSet;
     const scene = appendCommerceSceneShot(settings, 'detail', 'scene-shared');

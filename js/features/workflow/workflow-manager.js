@@ -39,6 +39,7 @@ import {
 import { removeWorkflowTabsTransaction } from './workflow-tab-close.js';
 import { serializeConnection } from '../../canvas/connection-snapshot.js';
 import { applyWorkflowPersistenceExtensions } from '../../nodes/node-persistence-extensions.js';
+import { preserveEditorNodeSize } from '../../nodes/node-size-persistence.js';
 import { remapCopiedPromptImageMentions } from '../../nodes/prompt-image-mentions.js';
 import { createLegacyMediaMigrationCoordinator } from '../media/legacy-media-migration.js';
 import { readProductRetouchComparison } from '../product-retouch/product-retouch-comparison.js';
@@ -1113,13 +1114,13 @@ export function createWorkflowManagerApi({
             if (!node?.id) return;
             const runtimeNode = runtimeNodeById.get(node.id);
             const shouldMergeRuntimeNode = runtimeNode && (!mergeNodeIds || mergeNodeIds.has(node.id));
-            // Runtime results can arrive after the editor has moved this node.
-            mergedNodes.push(shouldMergeRuntimeNode ? {
+            // Runtime results can arrive after the editor has moved or resized this node.
+            mergedNodes.push(shouldMergeRuntimeNode ? preserveEditorNodeSize({
                 ...cloneWorkflowItem(runtimeNode),
                 x: node.x ?? runtimeNode.x,
                 y: node.y ?? runtimeNode.y,
                 ...(node.type === 'ProductRetouch' && node.productRetouch ? { productRetouch: node.productRetouch } : {})
-            } : node);
+            }, node) : node);
             mergedNodeIds.add(node.id);
             runtimeNodeById.delete(node.id);
         });

@@ -58,6 +58,7 @@ import { applyProtocolVariantSnapshot } from '../../nodes/protocol-variant-draft
 import { saveGeneratedMediaToDirectory } from '../media/generated-media-directory-save.js';
 import { downloadGeneratedVideo } from '../media/video/video-download.js';
 import { applyNodePersistenceExtensions } from '../../nodes/node-persistence-extensions.js';
+import { serializeNodeSize } from '../../nodes/node-size-persistence.js';
 import { normalizePromptImageMentions } from '../../nodes/prompt-image-mentions.js';
 import { applyImageSaveMediaState, resolveImagePreviewInputState } from '../media/image-display-input-state.js';
 export { applyImageSaveMediaState } from '../media/image-display-input-state.js';
@@ -233,9 +234,7 @@ export function serializeRuntimeNode(node, doc) {
         type: node.type,
         x: node.x,
         y: node.y,
-        width: node.width || null,
-        height: node.height || null,
-        userResized: node.userResized === true,
+        ...serializeNodeSize(node, doc),
 
         enabled: node.enabled,
         isSucceeded: node.isSucceeded === true,

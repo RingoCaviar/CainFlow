@@ -6,7 +6,7 @@ import { fileImportOutput, isOriginalFileImport, normalizeFileImport, normalizeI
 import { getDynamicNodePorts } from '../../nodes/node-view-factory.js';
 import { getImageEditGuideLabel } from '../../nodes/universal-input-policy.js';
 import { DOUBAO_VIDEO_RATIO_OPTIONS } from '../execution/provider-request-utils.js';
-import { hasCommerceReferenceChange, needsCommerceReferenceVerification, projectCommerceReferences } from '../ecommerce-image-set/commerce-reference-revision.js';
+import { commerceOutputStatus, projectCommerceReferences } from '../ecommerce-image-set/commerce-reference-revision.js';
 import { getCommerceOutputAssetKey } from '../ecommerce-image-set/commerce-detail-page.js';
 import {
     COMMERCE_IMAGE_SET_COPY_LANGUAGES, getCommerceProductInfo, getRunnableCommerceImageSetShots,
@@ -101,23 +101,19 @@ export function projectCanvasNode(node, running = false) {
 export function createCanvasContext({ workflowId, nodes, connections, selectedIds = [], mentionedIds = [], runningIds = [], getGenerationContext = null,
     getVideoAspects = null }) {
     const runningNodeIds = new Set(runningIds);
-    const commerceWithReferences = nodes.filter(node => {
-        if (node.type !== 'ECommerceImageSet') return false;
-        const settings = node.commerceImageSet ?? node.data?.commerceImageSet;
-        return settings?.plan?.sourceKey || (!settings?.plan && settings?.previousExportResults?.some(row => row?.referenceRevision));
-    });
+    const commerceNodes = nodes.filter(node => node.type === 'ECommerceImageSet');
     const unavailableCommerceOutputs = new Set();
-    if (commerceWithReferences.length) {
+    if (commerceNodes.length) {
         // The shared reference projection accepts live nodes. Serialized snapshots keep media fields at the top level.
         const referenceState = { connections, runningNodeIds, nodes: new Map(nodes.map(node => [node.id, { ...node, data: {
             ...node.data, mediaAssetKeys: node.mediaAssetKeys ?? node.data?.mediaAssetKeys,
             imageAssetKey: node.imageAssetKey ?? node.data?.imageAssetKey,
             imageCount: node.imageCount ?? node.data?.imageCount, mediaIntegrity: node.mediaIntegrity ?? node.data?.mediaIntegrity
         } }])) };
-        for (const node of commerceWithReferences) {
-            const settings = node.commerceImageSet ?? node.data.commerceImageSet;
+        for (const node of commerceNodes) {
+            const settings = node.commerceImageSet ?? node.data?.commerceImageSet;
             const references = projectCommerceReferences(referenceState, node.id);
-            if (hasCommerceReferenceChange(settings, references) || needsCommerceReferenceVerification(settings, references)) {
+            if (commerceOutputStatus(settings, references) !== 'available') {
                 unavailableCommerceOutputs.add(node.id);
             }
         }

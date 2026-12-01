@@ -1,3 +1,29 @@
+// Compare endpoint identities as well as IDs: rewiring can keep an edge ID.
+export function connectionTopologyChange(before, after, affectedNodes = []) {
+    const nodes = new Set(affectedNodes);
+    const connections = new Set();
+    const previous = new Map(before.map(edge => [edge.id, edge]));
+    function mark(edge) {
+        nodes.add(edge.from.nodeId);
+        nodes.add(edge.to.nodeId);
+        connections.add(edge.id);
+    }
+    const geometryNodes = new Set(affectedNodes);
+    for (const edge of after) {
+        // Moving an endpoint can change the lanes of stationary peers at the other end.
+        if (geometryNodes.has(edge.from.nodeId) || geometryNodes.has(edge.to.nodeId)) mark(edge);
+        const old = previous.get(edge.id);
+        previous.delete(edge.id);
+        if (old && old.from.nodeId === edge.from.nodeId && old.from.port === edge.from.port
+            && old.to.nodeId === edge.to.nodeId && old.to.port === edge.to.port
+            && old.type === edge.type && old.order === edge.order && old.maskConsumption === edge.maskConsumption) continue;
+        if (old) mark(old);
+        mark(edge);
+    }
+    for (const edge of previous.values()) mark(edge);
+    return { nodeIds: [...nodes], connectionIds: [...connections] };
+}
+
 /**
  * Keeps the derived connection rendering projection aligned with the
  * authoritative workflow model. Callers report facts; this module owns when

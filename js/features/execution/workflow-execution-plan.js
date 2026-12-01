@@ -1,4 +1,5 @@
 import { getIncludedAutoSaveNodeIds } from './generation-save-targets.js';
+import { FILE_ATTACHMENTS_PORT } from './model-file-attachments.js';
 
 export function resolveWorkflowExecutionPlan(state, runOptions, {
     isFixedTextChatWithCachedResult = () => false,
@@ -45,6 +46,7 @@ export function resolveWorkflowExecutionPlan(state, runOptions, {
 
     const incomingConnectionsByNode = Object.create(null);
     const inputConnectionsByNode = Object.create(null);
+    const fileAttachmentSourceIds = new Set();
     for (const nodeId of scopeNodeSet) {
         const useFixedCache = nodeId !== forceRunNodeId && isFixedTextChatWithCachedResult(nodes.get(nodeId));
         const incoming = useFixedCache ? [] : connections.filter(connection => (
@@ -52,6 +54,11 @@ export function resolveWorkflowExecutionPlan(state, runOptions, {
         ));
         inputConnectionsByNode[nodeId] = incoming;
         incomingConnectionsByNode[nodeId] = incoming.filter(connection => scopeNodeSet.has(connection.from.nodeId));
+        if (nodes.get(nodeId)?.enabled !== false) {
+            for (const edge of incoming) {
+                if (edge.from.port === 'file' && edge.to.port === FILE_ATTACHMENTS_PORT) fileAttachmentSourceIds.add(edge.from.nodeId);
+            }
+        }
     }
 
     const visiting = new Set();
@@ -75,5 +82,5 @@ export function resolveWorkflowExecutionPlan(state, runOptions, {
         return null;
     }
 
-    return { ...runOptions, forceRunNodeId, nodeIds, scopeNodeSet, incomingConnectionsByNode, inputConnectionsByNode, executionOrder };
+    return { ...runOptions, forceRunNodeId, nodeIds, scopeNodeSet, incomingConnectionsByNode, inputConnectionsByNode, executionOrder, fileAttachmentSourceIds };
 }

@@ -1035,6 +1035,7 @@ function getBatchConnectionModeApi() {
             validateConnection: (source, target) => connectionsApi.getConnectionTargetError(source, target),
             getBatchConnectionSources: connectionsApi.getBatchConnectionSources,
             connectBatchToNode: connectionsApi.connectBatchToNode,
+            onTopologyChanged: change => connectionProjectionInteractions.topologyChanged(change),
             pushHistory,
             updateAllConnections,
             updatePortStyles,
@@ -1414,7 +1415,7 @@ const promptAgentCanvasAdapter = createPromptAgentCanvasAdapter({
     nodeAdapter: promptAgentNodeAdapter, session: getSessionManagerApi,
     save: () => workflowManagerApi.saveActiveWorkflow({ silent: true }),
     persistInPlace: () => workflowManagerApi.persistActiveHistoryTransition({ strictRevision: true }),
-    graphChanged: () => { connectionsApi.updateAllConnections(); connectionsApi.updatePortStyles(); handleNodeGraphChanged(); },
+    graphChanged: change => { connectionProjectionInteractions.topologyChanged(change); connectionsApi.updatePortStyles(); handleNodeGraphChanged(); },
     origin: agentCanvasViewport,
     getImageAsset, runWorkflow: (input, options) => runWorkflow(input, { ...options, waitForCompletion: true }),
     cancelNode: cancelRunningNode, focusNode: (nodeId) => focusCanvasNode(nodeId, { avoidAgentPanel: true, selectOnFocus: false })

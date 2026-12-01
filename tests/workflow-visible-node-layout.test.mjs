@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { createWorkflowDesk } from '../js/features/workflow/workflow-desk.js';
-import { createWorkflowRuntimeManager } from '../js/features/workflow/workflow-runtime-manager.js';
+import { createWorkflowRuntimeManager, serializeRuntimeNode } from '../js/features/workflow/workflow-runtime-manager.js';
 
 function element(value = '') {
     return {
@@ -18,6 +18,19 @@ function element(value = '') {
         querySelectorAll: () => []
     };
 }
+
+test('background serialization preserves manual chat layout and omits measured auto image height', () => {
+    const doc = {
+        querySelectorAll: () => [],
+        getElementById: id => id === 'chat-response' ? { style: { height: '210px' } } : null
+    };
+    const chat = serializeRuntimeNode({ id: 'chat', type: 'TextChat', width: 430, height: 320, userResized: true, data: {} }, doc);
+    assert.deepEqual([chat.width, chat.height, chat.userResized], [430, 320, true]);
+    assert.equal(chat.chatLayoutVersion, 3);
+    assert.deepEqual(chat.textareaHeights, { response: 210 });
+    const auto = serializeRuntimeNode({ id: 'image', type: 'ImageGenerate', width: 410, height: 360, data: {} }, doc);
+    assert.deepEqual([auto.width, auto.height, auto.userResized], [410, null, false]);
+});
 
 test('runtime content projections refit every generation card type', async () => {
     for (const [type, data, elements] of [

@@ -1,3 +1,5 @@
+import { runReadyWorkflowNodes } from '../execution/workflow-node-scheduler.js';
+import { canReuseCommerceOutput } from '../ecommerce-image-set/commerce-reference-revision.js';
 import { escapeHtml, splitTextForTextSplitNode } from '../../core/common-utils.js';
 import { isMultiConnectionInput, orderInputConnections, MAX_REFERENCE_IMAGE_COUNT } from '../../nodes/reference-image-ports.js';
 import { projectImageOutput } from '../../nodes/image-output-projection.js';
@@ -12,7 +14,7 @@ import {
 import { resolveWorkflowExecutionPlan } from '../execution/workflow-execution-plan.js';
 import { buildInputBatches, shouldRunNodeForEachInput } from '../execution/workflow-runner.js';
 import { createReferenceImageCatalog } from '../media/reference-image-catalog.js';
-import { fileImportOutput, fileImportOutputs, findImageFileSource, getFileDerivedInputConnection, hasOriginalFileInput, isOriginalFileImport, originalFileValue } from '../workflow/file-import.js';
+import { createFileImportRunReader, fileImportOutput, findImageFileSource, getFileDerivedInputConnection, hasOriginalFileInput, isOriginalFileImport, originalFileValue } from '../workflow/file-import.js';
 import { FILE_ATTACHMENTS_PORT } from '../execution/model-file-attachments.js';
 import { migrateLegacyWorkflowData } from '../persistence/legacy-node-migration.js';
 import { normalizeVisualStyle } from '../visual-style/visual-style.js';
@@ -75,9 +77,9 @@ function collectRunOptions(nodes, nodeIds, targetNodeId, imageBatch) {
     }
     if (targetNodeId !== undefined) {
         if (!nodes.has(targetNodeId)) throw savedExecutionError('input');
-        return { mode: 'target-node', targetNodeId };
+        return { mode: 'target-node', targetNodeId, imageBatch };
     }
-    return { mode: 'all' };
+    return { mode: 'all', imageBatch };
 }
 
 export function planSavedWorkflowExecution({ document, nodeIds, targetNodeId, imageBatch = false }) {
@@ -95,7 +97,7 @@ export function planSavedWorkflowExecution({ document, nodeIds, targetNodeId, im
 }
 
 export async function executeSavedWorkflow({ document, models = [], providers = [], nodeIds, targetNodeId,
-    signal, getNodeSignal, isNodeStopped = () => false, imageBatch = false, loadMedia, loadFileText, loadFileValue, getHistoryEntry, saveMedia, requestProvider }) {
+    signal, getNodeSignal, isNodeStopped = () => false, imageBatch = false, loadMedia, loadFileValue, getHistoryEntry, saveMedia, requestProvider }) {
     const { document: saved, nodes, plan, enabledNodeIds } = planSavedWorkflowExecution({ document, nodeIds, targetNodeId, imageBatch });
     if (!plan) return { outcome: 'no-execution', nodeResults: [], document: saved };
     const state = { nodes, connections: saved.connections, models, providers, activeWorkflowId: saved.workflowId };
@@ -104,31 +106,16 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
     const outputs = new Map();
     const cachedOutputs = new Map();
     const media = new Map();
-    const originals = new Map();
-    const attachmentSources = new Set(saved.connections.filter(edge => edge.to.port === FILE_ATTACHMENTS_PORT).map(edge => edge.from.nodeId));
-    const originalSnapshots = new Map();
-    const readOriginal = (node, port) => {
-        const referenceId = node.data.fileImport?.id;
-        if (!fileImportOutputs(node.data.fileImport).some(output => output.name === port)) return undefined;
-        const key = JSON.stringify([node.id, port]);
-        if (!originals.has(key)) originals.set(key, Promise.resolve().then(async () => {
-            if (!referenceId) throw savedExecutionError('input');
-            if (attachmentSources.has(node.id) && loadFileValue) {
-                if (!originalSnapshots.has(node.id)) originalSnapshots.set(node.id, loadFileValue(node.id, referenceId, 'original'));
-                const snapshot = await originalSnapshots.get(node.id);
-                if (port === 'file') return originalFileValue(saved.workflowId, node.id, { id: referenceId }, snapshot);
-                const value = await loadFileValue(node.id, referenceId, port, snapshot.version);
-                return port === 'video' ? originalFileValue(saved.workflowId, node.id, { id: referenceId }, value) : value;
-            }
-            if (port === 'text' && loadFileText) return loadFileText(node.id, referenceId);
+    const readOriginal = createFileImportRunReader(saved.workflowId, {
+        readInfo(_workflowId, nodeId, reference) {
             if (!loadFileValue) throw savedExecutionError('input');
-            const value = await loadFileValue(node.id, referenceId, port);
-            return ['file', 'video'].includes(port)
-                ? originalFileValue(saved.workflowId, node.id, { id: referenceId }, value)
-                : value;
-        }).catch(error => { error.fileImportFailure = true; throw error; }));
-        return originals.get(key);
-    };
+            return loadFileValue(nodeId, reference.id, 'original');
+        },
+        async readOutput(workflowId, nodeId, reference, port, info) {
+            const value = await loadFileValue(nodeId, reference.id, port, info.version);
+            return port === 'video' ? originalFileValue(workflowId, nodeId, reference, value) : value;
+        }
+    });
     const readAttachment = file => loadFileValue(file.fileImport.nodeId, file.fileImport.id, 'attachment', file.version);
     const generationRevision = createImageGenerationRevisionApi({ state,
         getCachedOutputValue: (node, port) => outputs.get(node.id)?.[port] ?? cachedOutputs.get(node.id)?.[port] });
@@ -152,6 +139,9 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
     }
 
     async function savedImages(node) {
+        if (node.type === 'ECommerceImageSet' && !await canReuseCommerceOutput(state, node, readAsset)) {
+            throw Object.assign(savedExecutionError('commerce_reference'), { commerceSourceId: node.id });
+        }
         if (node.type === 'ImageImport' && node.data.importMode === 'url') {
             return /^https?:\/\//i.test(node.data.imageUrl || '') ? [node.data.imageUrl] : [];
         }
@@ -264,7 +254,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
 
     async function executeNode(node, inputs, nodeSignal) {
         if (isOriginalFileImport(node)) {
-            const port = attachmentSources.has(node.id) ? 'file' : fileImportOutput(node.data.fileImport).name;
+            const port = plan.fileAttachmentSourceIds.has(node.id) ? 'file' : fileImportOutput(node.data.fileImport).name;
             return { [port]: await readOriginal(node, port) };
         }
         const providerContext = { state, signal: nodeSignal, requestProvider, resolveMentions, readAttachment };
@@ -388,20 +378,17 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
         } catch (error) {
             const failureCategory = nodeSignal?.aborted || isNodeStopped(id) ? 'cancelled' : error?.failureCategory || 'execution_failed';
             outcomes.set(id, { nodeId: id, succeeded: false, failureCategory,
+                ...(error?.commerceSourceId ? { commerceSourceId: error.commerceSourceId } : {}),
                 ...(error?.fileImportFailure ? { fileImportFailure: true, failureMessage: error.message } : {}) });
         }
     }
 
     if (imageBatch) {
-        const pending = new Set(enabledNodeIds);
-        while (pending.size && !signal?.aborted) {
-            const ready = [...pending].filter(id => plan.incomingConnectionsByNode[id].every(edge => !pending.has(edge.from.nodeId)));
-            for (let first = 0; first < ready.length && !signal?.aborted; first += 4) {
-                const batch = ready.slice(first, first + 4);
-                await Promise.all(batch.map(runNode));
-                batch.forEach(id => pending.delete(id));
-            }
-        }
+        const enabled = new Set(enabledNodeIds);
+        await runReadyWorkflowNodes({
+            order: enabledNodeIds, plan, isActive: () => !signal?.aborted,
+            canStart: () => true, dependencySettled: id => !enabled.has(id) || outcomes.has(id), runNode
+        });
     } else {
         for (const id of enabledNodeIds) {
             if (signal?.aborted) break;

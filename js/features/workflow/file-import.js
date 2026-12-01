@@ -85,21 +85,17 @@ export async function readFileImportInfo(workflowId, nodeId, fileImport) {
     return (await fileImportResponse(fileImportUrl('info', workflowId, nodeId, fileImport))).json();
 }
 
-export async function readFileImportOutput(workflowId, node, port, toNode, snapshot) {
-    const fileImport = node.fileImport ?? node.data?.fileImport;
-    if (!fileImportOutputs(fileImport).some(output => output.name === port)) throw Object.assign(new Error('原文件输出与当前连线不兼容。'), { fileImportFailure: true });
-    const info = snapshot ?? await readFileImportInfo(workflowId, node.id, fileImport);
-    if (port !== 'file' && info.kind !== port) throw Object.assign(new Error('原文件类型已变化，请检查连线。'), { fileImportFailure: true });
-    if (port === 'text') return readFileImportText(workflowId, node.id, fileImport, info.version);
-    const url = fileImportUrl('content', workflowId, node.id, fileImport, info.version);
-    if (port === 'video' || (port === 'image' && IMAGE_DISPLAY_TYPES.has(toNode?.type))) {
-        const access = await fileImportResponse(url, { headers: { Range: 'bytes=0-0' } });
+async function readBrowserFileOutput(workflowId, nodeId, reference, port, info, displayImage) {
+    if (port === 'text') return readFileImportText(workflowId, nodeId, reference, info.version);
+    const value = originalFileValue(workflowId, nodeId, reference, info);
+    if (port === 'video' || displayImage) {
+        const access = await fileImportResponse(value.url, { headers: { Range: 'bytes=0-0' } });
         await access.body?.cancel();
     }
     if (port === 'image') {
         // Display nodes consume the original URL. Provider and processing nodes consume its bytes in memory.
-        if (IMAGE_DISPLAY_TYPES.has(toNode?.type)) return url;
-        const blob = await (await fileImportResponse(url)).blob();
+        if (displayImage) return value.url;
+        const blob = await (await fileImportResponse(value.url)).blob();
         return new Promise((resolve, reject) => {
             const reader = new FileReader();
             reader.onload = () => resolve(reader.result);
@@ -107,21 +103,27 @@ export async function readFileImportOutput(workflowId, node, port, toNode, snaps
             reader.readAsDataURL(blob);
         });
     }
-    return originalFileValue(workflowId, node.id, fileImport, info);
+    return value;
 }
 
-export function createFileImportRunReader(workflowId) {
+export function createFileImportRunReader(workflowId, { readInfo = readFileImportInfo, readOutput = readBrowserFileOutput } = {}) {
     const references = new Map();
     const snapshots = new Map(), values = new Map();
     return (node, port, toNode) => {
-        if (!references.has(node.id)) references.set(node.id, node.fileImport ?? node.data?.fileImport);
-        const reference = references.get(node.id);
-        const display = IMAGE_DISPLAY_TYPES.has(toNode?.type);
-        const output = JSON.stringify([node.id, port, port === 'image' && display]);
+        const nodeId = node.id;
+        if (!references.has(nodeId)) references.set(nodeId, node.fileImport ?? node.data?.fileImport);
+        const reference = references.get(nodeId);
+        const displayImage = port === 'image' && IMAGE_DISPLAY_TYPES.has(toNode?.type);
+        const output = JSON.stringify([nodeId, port, displayImage]);
         if (!values.has(output)) values.set(output, Promise.resolve().then(async () => {
-            const source = { id: node.id, fileImport: reference };
-            if (!snapshots.has(node.id)) snapshots.set(node.id, readFileImportInfo(workflowId, node.id, reference));
-            return readFileImportOutput(workflowId, source, port, toNode, await snapshots.get(node.id));
+            if (!reference?.id) throw new Error('请重新定位原文件。');
+            if (!fileImportOutputs(reference).some(item => item.name === port)) throw new Error('原文件输出与当前连线不兼容。');
+            if (!snapshots.has(nodeId)) snapshots.set(nodeId, Promise.resolve().then(() => readInfo(workflowId, nodeId, reference)));
+            const info = await snapshots.get(nodeId);
+            if (!info?.version) throw new Error('无法确认原文件版本，请重新运行。');
+            if (port === 'file') return originalFileValue(workflowId, nodeId, reference, info);
+            if (info.kind !== port) throw new Error('原文件类型已变化，请检查连线。');
+            return readOutput(workflowId, nodeId, reference, port, info, displayImage);
         }).catch(error => { error.fileImportFailure = true; throw error; }));
         return values.get(output);
     };

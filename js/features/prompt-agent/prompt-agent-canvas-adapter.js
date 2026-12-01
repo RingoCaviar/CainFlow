@@ -1,15 +1,16 @@
+import { connectionTopologyChange } from '../../canvas/connection-projection.js';
 import { normalizeVisualStyle, normalizeVisualStyleDetailLevel } from '../visual-style/visual-style.js';
 import { batchBaseline, instantiateCanvasPlan, layoutIndependentCanvasNodes } from './prompt-agent-canvas-batches.js';
 import { prepareCanvasPlanRecreation } from './prompt-agent-canvas-recreation.js';
-import { normalizePlanInputs, projectPlanConnections, referenceManifest, assertReferenceInputsPreserved, isReferencePort, assertPromptOnlyReferenceRecipe } from './prompt-agent-reference-inputs.js';
+import { normalizePlanInputs, projectPlanConnections, referenceManifest, isReferencePort, assertPromptOnlyReferenceRecipe } from './prompt-agent-reference-inputs.js';
 import { replaceAgentSizeFields, resolveDraftImageSize, sizeFields } from './prompt-agent-size.js';
 import { imageParameterCapabilities } from './prompt-agent-model.js';
 import { getPromptAgentControl, resolveAgentParameterPatch } from './prompt-agent-parameters.js';
 import { getEffectiveProtocol } from '../execution/provider-request-utils.js';
 import { resolveThinking } from '../execution/thinking-config.js';
 import { createCanvasContext, canvasBaseline, cloneCanvasValue, canvasPlanExecutionNodeIds } from './prompt-agent-canvas-context.js';
-import { assertCanvasPlanCurrent, assertCanvasPlanPromptInputs, assertCanvasMergeResize, canvasPlanDynamicPorts, canvasPlanPatchPositions,
-    describeCanvasPlan, isCanvasGraphOnlyStep } from './prompt-agent-canvas-plan.js';
+import { assertCanvasPlanCurrent, assertCanvasPlanPromptInputs, canvasPlanDynamicPorts, canvasPlanPatchPositions,
+    describeCanvasPlan, isCanvasGraphOnlyStep, validateCanvasPlanGraph } from './prompt-agent-canvas-plan.js';
 import { getAvailablePromptAgentImageModels } from './prompt-agent-node-adapter.js';
 import { resolveAgentProvider } from './prompt-agent-provider.js';
 import { nodeBounds, findNearbyNodePosition, findViewportNodePosition, setNodePosition } from '../execution/node-placement.js';
@@ -112,24 +113,10 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
     }
     function validateGraph(plan, connections = state.connections) {
         const ids = new Map(plan.steps.map(step => [step.id, step.nodeId || plan.bindings?.[step.id] || `new:${step.id}`]));
-        assertReferenceInputsPreserved(plan, connections, ref => ids.get(ref) || ref);
-        const links = projectPlanConnections(plan, connections, ref => ids.get(ref) || ref);
-        assertCanvasMergeResize(plan.steps, links, ref => ids.get(ref) || ref);
-        const enabledPatches = new Map(plan.steps.filter(step => step.patch?.enabled !== undefined)
-            .map(step => [ids.get(step.id), step.patch.enabled]));
-        for (const edge of links) {
-            const source = state.nodes.get(edge.from.nodeId);
-            if ((enabledPatches.get(edge.from.nodeId) ?? source?.enabled) === false && !state.connections.includes(edge)
-                && !(plan.templateId && plan.retainedDisabledSources?.includes(edge.from.nodeId))) throw new Error('不能新增或改写已禁用来源的输入关系。');
-        }
-        const visited = new Set(), visiting = new Set();
-        const visit = id => {
-            if (visiting.has(id)) throw new Error('方案与已有画布形成循环依赖');
-            if (visited.has(id)) return;
-            visiting.add(id); links.filter(link => link.to.nodeId === id).forEach(link => visit(link.from.nodeId));
-            visiting.delete(id); visited.add(id);
-        };
-        for (const id of ids.values()) visit(id);
+        const links = validateCanvasPlanGraph(plan, {
+            connections, currentConnections: state.connections, getNode: id => state.nodes.get(id),
+            identity: ref => ids.get(ref) || ref
+        });
         for (const step of plan.steps) {
             if (step.execute === false || !['ImageResize', 'ImagePreview', 'ImageCompare', 'ImageMerge', 'ImageSave'].includes(step.type)) continue;
             const inputs = links.filter(link => link.to.nodeId === ids.get(step.id));
@@ -219,12 +206,14 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
             && (plan.disconnects || []).every(edge => plan.steps.some(step => step.id === edge.ref));
         const originalPlan = cloneCanvasValue(plan);
         const createdNodes = [];
+        let submittedConnections = [];
         const locked = [...documentRef.body.children].map(element => [element, element.inert]);
         locked.forEach(([element]) => { element.inert = true; });
         try {
             const result = await session().applyCanvasBatch(async () => {
                 const currentRecreation = prepareCanvasPlanRecreation(plan, context());
                 if (JSON.stringify([...currentRecreation.missingIds]) !== JSON.stringify([...recreation.missingIds])) throw new Error('准备期间画布节点发生变化，请重试应用');
+                const before = [...state.connections];
                 const currentConnections = liveRecreationConnections(currentRecreation);
                 validateGraph(plan, currentConnections);
                 const promptTargets = new Set((plan.promptInputChange?.targetNodeIds || []).filter(nodeId => {
@@ -368,7 +357,8 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
                         .map(node => nodeBounds(node, zoom));
                     layoutIndependentCanvasNodes(gridNodes, { viewport, occupied: gridObstacles, zoom });
                 }
-                graphChanged();
+                submittedConnections = [...state.connections];
+                graphChanged(connectionTopologyChange(before, submittedConnections, Object.values(bindings)));
                 plan.completedSteps = (plan.completedSteps || []).filter(id => !recreation.affectedSteps.includes(id));
                 for (const id of recreation.affectedSteps) delete plan.completedReferenceOutputs?.[id];
                 plan.dependencies = plan.dependencies.filter(id => !recreation.missingIds.has(id));
@@ -388,7 +378,7 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
                 persistCapturesWorkflow: persist !== save,
                 ...(additive ? { rollbackAdditions: async () => {
                     for (const item of createdNodes) await removeNode(item.nodeId, { onlyId: true, skipHistory: true, showToast: false, notifyReferences: false });
-                    graphChanged();
+                    graphChanged(connectionTopologyChange(submittedConnections, state.connections));
                 } } : {})
             });
             plan.bindings = bindings; plan.historyId = result.historyId; plan.appliedSignature = signature;

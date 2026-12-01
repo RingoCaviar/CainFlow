@@ -7,7 +7,6 @@
 import { hasOriginalFileInput, originalFileRequestHeaders } from '../workflow/file-import.js';
 import {
     buildDoubaoVideoRequest,
-    buildNewApiAsyncImageRequest,
     buildOpenAiVideoRequest,
     buildUnifiedVideoRequest,
     extractAsyncImageResult,
@@ -737,19 +736,17 @@ export function createAsyncMediaExecutionApi({
 
     async function runAsyncImageGeneration({
         node,
-        inputs,
         signal,
         apiCfg,
         modelCfg,
-        protocol,
+        requestPlan,
         prompt,
-        aspect,
-        resolution,
         generationCount,
         concurrentRequestStatus = null,
         collectOnly = false
     }) {
         const id = node.id;
+        const { protocol, url } = requestPlan;
         const responseArea = documentRef.getElementById(`${id}-image-async-response`);
         const results = [];
         if (!collectOnly) {
@@ -761,14 +758,7 @@ export function createAsyncMediaExecutionApi({
         for (let index = 0; index < generationCount; index += 1) {
             try {
                 concurrentRequestStatus?.markRequestStatus?.(index, 'running');
-                const url = resolveProviderUrl(apiCfg, modelCfg, 'image', { action: 'create', inputs });
-                const requestBody = buildNewApiAsyncImageRequest({
-                    modelCfg,
-                    prompt,
-                    aspect,
-                    resolution,
-                    inputs
-                });
+                const requestBody = requestPlan.buildBody();
                 const headers = getProxyHeaders(url, 'POST', {
                     ...originalFileRequestHeaders(node, state),
                     Authorization: `Bearer ${apiCfg.apikey}`,

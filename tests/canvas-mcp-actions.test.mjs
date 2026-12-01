@@ -35,6 +35,71 @@ test('Agent and saved Canvas MCP expose file metadata but can only bind files th
     } }), { code: 'invalid_arguments' });
 });
 
+test('Agent and saved Canvas MCP reject a new link from a source disabled by the same plan', async () => {
+    const workflowId = 'disable-and-link';
+    const nodes = [
+        { id: 'source', type: 'Text', text: 'original', enabled: true },
+        { id: 'target', type: 'Text', enabled: true }
+    ];
+    const workflow = { workflowId, nodes, connections: [] };
+    const plan = { version: 1, steps: [
+        { id: 'sourceStep', nodeId: 'source', type: 'Text', execute: false, patch: { enabled: false } },
+        { id: 'targetStep', nodeId: 'target', type: 'Text', execute: false }
+    ], connections: [{ from: { ref: 'sourceStep', port: 'text' }, to: { ref: 'targetStep', port: 'text' } }] };
+
+    const agent = createPromptAgentCanvasAdapter({
+        state: { nodes: new Map(nodes.map(node => [node.id, node])), connections: [], selectedNodes: new Set(), models: [], providers: [] },
+        serializeNodes: () => nodes, getWorkflowId: () => workflowId
+    });
+    const mentionedIds = ['source', 'target'];
+    const agentContext = agent.context(mentionedIds);
+    await assert.rejects(async () => agent.apply(normalizeCanvasPlan(plan, agentContext, { mentionedIds })), /禁用来源/);
+    const afterAgent = agent.context(mentionedIds);
+    assert.deepEqual(afterAgent.nodes, agentContext.nodes);
+    assert.deepEqual(afterAgent.connections, agentContext.connections);
+
+    const { dispatch } = createSavedCanvasDocument({ document: workflow, revision: 'r1' });
+    const scope = { workflowId, revision: 'r1' };
+    const before = (await dispatch('read_canvas', scope)).result;
+    await assert.rejects(dispatch('edit_canvas', { ...scope, plan }), /禁用来源/);
+    assert.deepEqual((await dispatch('read_canvas', scope)).result, before);
+});
+
+test('saved canvas keeps existing wires when disabling a source and permits a new wire when re-enabling it', async () => {
+    const workflowId = 'source-toggle';
+    const nodes = ['source', 'retained', 'target'].map(id => ({ id, type: 'Text', enabled: true }));
+    const retained = { id: 'retained-wire', from: { nodeId: 'source', port: 'text' },
+        to: { nodeId: 'retained', port: 'text' }, type: 'text', order: 4 };
+    const { dispatch } = createSavedCanvasDocument({ document: { workflowId, nodes, connections: [retained] }, revision: 'r1' });
+    const scope = { workflowId, revision: 'r1' };
+    const toggle = enabled => ({ id: 'sourceStep', nodeId: 'source', type: 'Text', execute: false, patch: { enabled } });
+    const disabled = await dispatch('edit_canvas', { ...scope, plan: { version: 1, steps: [
+        toggle(false), { id: 'keep', nodeId: 'retained', type: 'Text', execute: false }
+    ], connections: [{ from: { ref: 'source', port: 'text' }, to: { ref: 'keep', port: 'text' } }] } });
+    assert.equal(disabled.document.nodes.find(node => node.id === 'source').enabled, false);
+    assert.deepEqual(disabled.document.connections, [retained]);
+    const enabled = await dispatch('edit_canvas', { ...scope, plan: { version: 1, steps: [
+        toggle(true), { id: 'targetStep', nodeId: 'target', type: 'Text', execute: false }
+    ], connections: [{ from: { ref: 'sourceStep', port: 'text' }, to: { ref: 'targetStep', port: 'text' } }] } });
+    assert.equal(enabled.document.nodes.find(node => node.id === 'source').enabled, true);
+    assert.deepEqual(enabled.document.connections[0], retained);
+    assert.deepEqual(enabled.document.connections[1].from, { nodeId: 'source', port: 'text' });
+    assert.deepEqual(enabled.document.connections[1].to, { nodeId: 'target', port: 'text' });
+});
+
+test('copying an Agent plan cannot turn an existing disabled input into a new wire', async () => {
+    const nodes = [{ id: 'source', type: 'Text', enabled: false }, { id: 'target', type: 'Text', enabled: true }];
+    const original = { id: 'original', type: 'text', from: { nodeId: 'source', port: 'text' }, to: { nodeId: 'target', port: 'text' } };
+    const agent = createPromptAgentCanvasAdapter({
+        state: { nodes: new Map(nodes.map(node => [node.id, node])), connections: [original], selectedNodes: new Set(['target']), models: [], providers: [] },
+        serializeNodes: () => nodes, getWorkflowId: () => 'copy-disabled'
+    });
+    const before = agent.context();
+    const template = normalizeCanvasPlan({ version: 1, steps: [{ id: 'copy', nodeId: 'target', type: 'Text', execute: false }] }, before);
+    await assert.rejects(agent.apply(agent.instantiate(template)), /禁用来源/);
+    assert.deepEqual(agent.context().connections, before.connections);
+});
+
 test('saved Canvas MCP projects and validates OpenAI GIF frame and edit guide settings', async () => {
     const document = { workflowId: 'gif-workflow', connections: [], nodes: [
         { id: 'generate', type: 'ImageGenerate', apiConfigId: 'image', providerId: 'provider', prompt: '摇摆的树' }

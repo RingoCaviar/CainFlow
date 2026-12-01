@@ -1,6 +1,6 @@
-import { hasOriginalFileInput, isOriginalFileUrl, originalFileRequestHeaders } from '../workflow/file-import.js';
+import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl, originalFileRequestHeaders } from '../workflow/file-import.js';
 import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileMime, modelFileRejection, prepareModelFileAttachments, previewFileAttachments } from './model-file-attachments.js';
-import { buildVisualStylePrompt, normalizeVisualStyle, resolveVisualStyle, visualStyleKey, VISUAL_STYLE_FIELDS } from '../visual-style/visual-style.js';
+import { normalizeVisualStyle, resolveVisualStyle, visualStyleKey, VISUAL_STYLE_FIELDS } from '../visual-style/visual-style.js';
 import { resolveCommerceImageSetStyle } from '../ecommerce-image-set/commerce-art-direction.js';
 import { analyzeVisualStyle } from '../visual-style/visual-style-analysis.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
@@ -10,18 +10,12 @@ import { projectImageOutput } from '../../nodes/image-output-projection.js';
 import { normalizePromptImageMentions, resolvePromptImageMentions } from '../../nodes/prompt-image-mentions.js';
 import { resolveGenerationInputProjection } from '../../nodes/generation-input-projection.js';
 import { applyImageSaveMediaState, resolveImagePreviewInputState } from '../media/image-display-input-state.js';
-import { applyThinking, resolveThinking } from './thinking-config.js';
 /**
  * 提供工作流执行所需的核心能力，包括拓扑排序、节点执行和运行时错误处理。
  */
 import {
-    buildGoogleImageRequest,
     buildDoubaoVideoRequest,
-    buildOpenAiImageRequest,
-    buildNewApiAsyncImageRequest,
     buildOpenAiVideoRequest,
-    buildTtapiImageRequest,
-    buildTtapiOpenAiImageRequest,
     buildUnifiedVideoRequest,
     extractImageResult,
     getEffectiveProtocol,
@@ -31,7 +25,7 @@ import {
     getResolvedProviderIdForModel,
     resolveProviderUrl
 } from './provider-request-utils.js';
-import { resolveImageRequestSize } from './image-generation-size.js';
+import { buildImageRequestPrompt, createImageRequestPlan } from './image-request-plan.js';
 import { resolveCommerceImageGenerationSettings } from './commerce-run-preflight.js';
 import { getOpenAiImageCapabilities } from './openai-image-capabilities.js';
 import { createChatRequestPlan, executeChatRequestPlan, readChatResponseText, requestChatCompletion, resolveChatRequestTarget } from './chat-request-plan.js';
@@ -83,7 +77,7 @@ import {
 } from '../ecommerce-image-set/commerce-image-set-plan.js';
 import {
     COMMERCE_REFERENCE_CHANGED_MESSAGE, getCommerceReferenceRevision,
-    hasCommerceReferenceChange, needsCommerceReferenceVerification, projectCommerceReferences,
+    commerceOutputStatus, hasCommerceReferenceChange, needsCommerceReferenceVerification, projectCommerceReferences,
     sameCommerceReferenceProjection, verifyCommerceReferenceContent
 } from '../ecommerce-image-set/commerce-reference-revision.js';
 import {
@@ -1173,7 +1167,7 @@ export function createExecutionCoreApi({
             if (node.type === 'ECommerceImageSet') {
                 const settings = node.data?.commerceImageSet ?? node.commerceImageSet;
                 const projection = projectCommerceReferences(state, node.id);
-                if (hasCommerceReferenceChange(settings, projection) || needsCommerceReferenceVerification(settings, projection)) {
+                if (commerceOutputStatus(settings, projection) !== 'available') {
                     return undefined;
                 }
             }
@@ -1294,62 +1288,62 @@ export function createExecutionCoreApi({
         return params;
     }
 
-    function collectCachedInputsForNode(nodeId, { requireCompleteReferences = false } = {}) {
+    function collectCachedInputsForNode(nodeId, { requireCompleteReferences = false, deferredOriginalPorts } = {}) {
         const inputs = {};
         const node = state.nodes.get(nodeId);
-        orderInputConnections(
+        const connections = orderInputConnections(
             node?.type,
             state.connections.filter((connection) => connection.to.nodeId === nodeId)
-        )
-            .forEach((connection) => {
-                const fromNode = state.nodes.get(connection.from.nodeId);
-                if (connection.to.port === FILE_ATTACHMENTS_PORT) {
-                    const file = fromNode?.fileImport ?? fromNode?.data?.fileImport;
-                    if (file && fromNode.enabled !== false) {
-                        (inputs[FILE_ATTACHMENTS_PORT] ||= []).push({ name: file.name, mimeType: modelFileMime(file), size: file.size });
-                    }
-                    return;
+        );
+        const previewWithAttachments = deferredOriginalPorts && connections.some(edge => edge.to.port === FILE_ATTACHMENTS_PORT
+            && state.nodes.get(edge.from.nodeId)?.enabled !== false);
+        for (const connection of connections) {
+            const fromNode = state.nodes.get(connection.from.nodeId);
+            const port = connection.to.port;
+            if (port === FILE_ATTACHMENTS_PORT) {
+                const file = fromNode?.fileImport ?? fromNode?.data?.fileImport;
+                if (file && fromNode.enabled !== false) {
+                    (inputs[port] ||= []).push({ name: file.name, mimeType: modelFileMime(file), size: file.size });
                 }
-                const value = getCachedOutputValue(fromNode, connection.from.port);
-                if (requireCompleteReferences && fromNode?.enabled !== false
-                    && /^(?:referenceImages|image(?:_\d+)?)$/.test(connection.to.port)) {
-                    const images = normalizeImageList(value);
-                    const output = projectImageOutput(fromNode, images);
-                    if (!images.length) throw new Error('已连接的参考图输入未读取到图片数据，请先生成或导入原图。');
-                    if (output.missingPositions.length || output.count > images.length) {
-                        throw new Error('已连接参考来源的原图存在缺失，读取批次不完整；请恢复原图后重试。');
-                    }
+                continue;
+            }
+            if (previewWithAttachments && fromNode?.enabled !== false
+                && (fromNode?.fileDerivedText || isOriginalFileImport(fromNode) || hasOriginalFileInput(fromNode, state))) {
+                deferredOriginalPorts.add(port);
+                if (port === 'prompt' || port === 'camera_prompt') inputs[port] = '[运行时读取原文件文本]';
+                continue;
+            }
+            const value = getCachedOutputValue(fromNode, connection.from.port);
+            if (requireCompleteReferences && fromNode?.enabled !== false && /^(?:referenceImages|image(?:_\d+)?)$/.test(port)) {
+                const images = normalizeImageList(value);
+                const output = projectImageOutput(fromNode, images);
+                if (!images.length) throw new Error('已连接的参考图输入未读取到图片数据，请先生成或导入原图。');
+                if (output.missingPositions.length || output.count > images.length) {
+                    throw new Error('已连接参考来源的原图存在缺失，读取批次不完整；请恢复原图后重试。');
                 }
-                if (value === undefined) return;
-                if (isMultiConnectionInput(node?.type, connection.to.port)) {
-                    inputs[connection.to.port] = appendReferenceImages(
-                        inputs[connection.to.port],
-                        value,
-                        // Image generation validates the complete batch against its active protocol below.
-                        node?.type === 'ImageGenerate' ? Infinity : MAX_REFERENCE_IMAGE_COUNT
-                    );
-                } else {
-                    inputs[connection.to.port] = value;
-                }
-            });
+            }
+            if (value === undefined) continue;
+            if (isMultiConnectionInput(node?.type, port)) {
+                inputs[port] = appendReferenceImages(inputs[port], value,
+                    // Image generation validates the complete batch against its active protocol below.
+                    node?.type === 'ImageGenerate' ? Infinity : MAX_REFERENCE_IMAGE_COUNT);
+            } else {
+                inputs[port] = value;
+            }
+        }
         return inputs;
     }
 
-    function resolveRequestNodeConfig(node, taskType) {
-        const configId = node.type === 'ImageGenerate' ? readImageGenerationSettings(node, documentRef).apiConfigId : documentRef.getElementById(`${node.id}-apiconfig`)?.value || '';
+    function resolveRequestNodeConfig(node, imageSettings) {
+        const configId = imageSettings?.apiConfigId ?? documentRef.getElementById(`${node.id}-apiconfig`)?.value ?? '';
         const modelCfg = state.models.find((model) => model.id === configId);
         if (!modelCfg) throw new Error('未找到选定的模型配置');
-        const selectedProviderId = node.type === 'ImageGenerate' ? readImageGenerationSettings(node, documentRef).providerId : documentRef.getElementById(`${node.id}-provider`)?.value || node.providerId || '';
+        const selectedProviderId = imageSettings?.providerId ?? (documentRef.getElementById(`${node.id}-provider`)?.value || node.providerId || '');
         const resolvedProviderId = getResolvedProviderIdForModel(modelCfg, state.providers, selectedProviderId);
         const apiCfg = getResolvedProviderForModel(modelCfg, state.providers, resolvedProviderId);
         if (!apiCfg) throw new Error('未找到绑定的 API 提供商');
         const protocol = getEffectiveProtocol(modelCfg, apiCfg);
-        return {
-            modelCfg,
-            apiCfg,
-            protocol,
-            url: resolveProviderUrl(apiCfg, modelCfg, taskType, { action: 'create', inputs: collectCachedInputsForNode(node.id) })
-        };
+        return { modelCfg, apiCfg, protocol };
     }
 
     function recordProviderNodeRequest(node, apiCfg, modelCfg, url, responseOrOptions = {}, options = {}) {
@@ -1458,78 +1452,28 @@ export function createExecutionCoreApi({
         return resolved instanceof Promise ? resolved.then(build) : build(resolved);
     }
 
-    function buildImageGenerateRequestPreview(node, inputs) {
-        const prompt = buildImageGeneratePrompt(node, inputs);
-        return withRequestMentions(node, inputs, [prompt], ({ inputs, prompts }) =>
-            renderImageGenerateRequestPreview(node, inputs, prompts[0]));
-    }
-
-    function renderImageGenerateRequestPreview(node, inputs, prompt) {
-        const { id } = node;
+    function buildImageGenerateRequestPreview(node, inputs, deferredOriginalPorts) {
         const settings = readImageGenerationSettings(node, documentRef);
-        const { modelCfg, apiCfg, protocol } = resolveRequestNodeConfig(node, 'image');
-        assertImageInputCompatibility(node, inputs, settings);
-        const { aspect, resolution } = readImageGenerateRequestSize(settings, protocol, modelCfg.modelId);
-        const quality = settings.quality;
-        const moderation = settings.moderation;
-        const background = settings.background;
-        const mask = getImageGenerateMask(inputs);
-        const searchEnabled = settings.search;
-        const protocolParams = getImageGenerateProtocolParams(node);
-        const isGoogle = protocol === 'google';
-        const isTtapi = protocol === 'ttapi';
-        const isTtapiOpenAi = protocol === 'ttapi-openai';
-        const isNewApiAsyncImage = protocol === 'newapi-image-async';
-        const url = resolveProviderUrl(apiCfg, modelCfg, 'image', {
-            action: isNewApiAsyncImage ? 'create' : undefined,
-            inputs
+        const { modelCfg, apiCfg } = resolveRequestNodeConfig(node, settings);
+        const prompt = buildImageRequestPrompt({ state, nodeId: node.id, settings, inputs });
+        return withRequestMentions(node, inputs, [prompt], ({ inputs, prompts }) => {
+            assertImageInputCompatibility(node, inputs, settings);
+            const plan = createImageRequestPlan({ model: modelCfg, provider: apiCfg, settings, prompt: prompts[0],
+                inputs, thinking: node.data?.thinking });
+            const preview = plan.preview();
+            if (deferredOriginalPorts.size) {
+                preview.note = [preview.note, '来自原文件的输入仅在运行时读取。'].filter(Boolean).join(' ');
+            }
+            return {
+                nodeId: node.id, nodeType: node.type, model: modelCfg.name || modelCfg.modelId,
+                provider: apiCfg.name || apiCfg.id || '', ...preview
+            };
         });
-        const isOpenAiImageEdit = protocol === 'openai' && /\/images\/edits\/?(?:$|[?#])/i.test(url);
-        const requestBody = isNewApiAsyncImage
-            ? buildNewApiAsyncImageRequest({ modelCfg, prompt, aspect, resolution, inputs })
-            : (isTtapi
-                ? buildTtapiImageRequest({ modelCfg, prompt, inputs, aspect, resolution, searchEnabled, protocolParams })
-                : (isTtapiOpenAi
-                    ? buildTtapiOpenAiImageRequest({ modelCfg, prompt, resolution, quality, moderation, background, inputs, protocolParams })
-                    : (isGoogle
-                        ? buildGoogleImageRequest({ modelId: modelCfg.modelId, prompt, inputs, aspect, resolution, searchEnabled })
-                        : buildOpenAiImageRequest({
-                    modelCfg,
-                    prompt,
-                    resolution,
-                    quality,
-                    moderation,
-                    background,
-                    mask: isOpenAiImageEdit ? mask : null,
-                    inputs,
-                    protocolParams,
-                    protocol,
-                    url,
-                    edit: isOpenAiImageEdit
-                }))));
-        applyThinking(requestBody, { model: modelCfg, provider: apiCfg, task: 'image', protocol }, node.data?.thinking);
-        return {
-            nodeId: id,
-            nodeType: node.type,
-            model: modelCfg.name || modelCfg.modelId,
-            provider: apiCfg.name || apiCfg.id || '',
-            protocol,
-            method: 'POST',
-            url,
-            contentType: isOpenAiImageEdit ? 'multipart/form-data' : 'application/json',
-            note: isOpenAiImageEdit ? '该节点实际发送时会把参考图转换为 multipart/form-data 文件字段。' : '',
-            requestBody
-        };
-    }
-
-    function readImageGenerateRequestSize(settings, protocol, modelId) {
-        return resolveImageRequestSize({ protocol, modelId, aspect: settings.aspect, resolution: settings.resolution,
-            customWidth: settings.customWidth, customHeight: settings.customHeight });
     }
 
     function buildVideoGenerateRequestPreview(node, inputs) {
         const { id } = node;
-        const { modelCfg, apiCfg, protocol } = resolveRequestNodeConfig(node, 'video');
+        const { modelCfg, apiCfg, protocol } = resolveRequestNodeConfig(node);
         const userPrompt = (getPrimaryTextInput(inputs.prompt)
             || documentRef.querySelector?.(`#${id} [data-protocol-prompt="true"]`)?.value
             || documentRef.getElementById(`${id}-param-prompt`)?.value
@@ -1635,7 +1579,7 @@ export function createExecutionCoreApi({
 
     function createTextChatRequestPlan(node, inputs, [prompt, sysprompt]) {
         const { id } = node;
-        const { modelCfg, apiCfg, protocol } = resolveRequestNodeConfig(node, 'chat');
+        const { modelCfg, apiCfg, protocol } = resolveRequestNodeConfig(node);
         return createChatRequestPlan({
             provider: apiCfg,
             model: modelCfg,
@@ -1660,20 +1604,21 @@ export function createExecutionCoreApi({
     function buildNodeRequestPreview(nodeId) {
         const node = state.nodes.get(nodeId);
         if (!node) throw new Error('节点不存在');
-        const inputs = collectCachedInputsForNode(nodeId, { requireCompleteReferences: node.type === 'ImageGenerate' });
+        const deferredOriginalPorts = node.type === 'ImageGenerate' ? new Set() : undefined;
+        const inputs = collectCachedInputsForNode(nodeId, {
+            requireCompleteReferences: node.type === 'ImageGenerate', deferredOriginalPorts
+        });
         const attachments = inputs[FILE_ATTACHMENTS_PORT];
-        if (attachments?.length) {
-            const task = node.type === 'ImageGenerate' ? 'image' : 'chat';
-            const { modelCfg, apiCfg, protocol } = resolveRequestNodeConfig(node, task);
-            const target = task === 'chat' ? resolveChatRequestTarget({ provider: apiCfg, model: modelCfg, protocol, attachments })
-                : { protocol, url: resolveProviderUrl(apiCfg, modelCfg, task, { inputs }) };
+        if (node.type === 'TextChat' && attachments?.length) {
+            const { modelCfg, apiCfg, protocol } = resolveRequestNodeConfig(node);
+            const target = resolveChatRequestTarget({ provider: apiCfg, model: modelCfg, protocol, attachments });
             return {
                 nodeId, nodeType: node.type, model: modelCfg.name || modelCfg.modelId,
-                provider: apiCfg.name || apiCfg.id || '', ...target, method: 'POST',
+                provider: apiCfg.name || apiCfg.id || '', ...target, url: sanitizeRequestUrl(target.url), method: 'POST',
                 contentType: 'application/json', requestBody: { attachments: previewFileAttachments(attachments) }
             };
         }
-        if (node.type === 'ImageGenerate') return buildImageGenerateRequestPreview(node, inputs);
+        if (node.type === 'ImageGenerate') return buildImageGenerateRequestPreview(node, inputs, deferredOriginalPorts);
         if (node.type === 'VideoGenerate') return buildVideoGenerateRequestPreview(node, inputs);
         if (node.type === 'TextChat') return buildTextChatRequestPreview(node, inputs);
         throw new Error('该节点没有可预览的 API 请求体');
@@ -1699,48 +1644,6 @@ export function createExecutionCoreApi({
         if (isInlineImageData(value)) return dataURLtoBlob(value);
         if (isRemoteImageUrl(value)) return downloadGeneratedImage(value, signal);
         throw new Error('OpenAI 兼容图片编辑只支持 data URL 或 HTTP(S) 参考图');
-    }
-
-    function getImageGenerateMask(inputs = {}) {
-        const data = getPrimaryImageInput(inputs.mask);
-        if (!data) return null;
-        return {
-            data,
-            name: 'mask.png',
-            size: 0,
-            type: ''
-        };
-    }
-
-    function getImageGenerateProtocolParams(node) {
-        return readImageGenerationSettings(node, documentRef).protocolParams;
-    }
-
-    function buildImageGeneratePrompt(node, inputs = {}) {
-        const id = node?.id || '';
-        const settings = readImageGenerationSettings(node, documentRef);
-        const userPrompt = (getPrimaryTextInput(inputs.prompt)
-            || settings.protocolParams.prompt
-            || settings.prompt
-            || '').trim();
-        const cameraPrompt = getPrimaryTextInput(inputs.camera_prompt).trim();
-        const systemPrompt = (settings.protocolParams.systemPrompt || '').trim();
-
-        const promptSections = [];
-        if (userPrompt) {
-            promptSections.push(userPrompt);
-        }
-        if (cameraPrompt) {
-            promptSections.push(cameraPrompt);
-        }
-        const stylePrompt = buildVisualStylePrompt(resolveVisualStyle(state, id, inputs), { lettering: true });
-        if (stylePrompt) promptSections.push(stylePrompt);
-        const combinedPrompt = appendReferenceDescriptions(promptSections.join('\n\n'), state, id);
-
-        if (systemPrompt) {
-            return systemPrompt + '\n' + combinedPrompt;
-        }
-        return combinedPrompt;
     }
 
     function getOpenAiImageRequestLogBody(requestBody, inputs, modelId) {
@@ -2601,7 +2504,7 @@ export function createExecutionCoreApi({
 
             try {
                 const styleSnapshot = prepared?.visualStyleSnapshot ?? resolveVisualStyle(state, id, inputs);
-                const promptText = prepared?.prompt || buildImageGeneratePrompt(node, inputs);
+                const promptText = prepared?.prompt || buildImageRequestPrompt({ state, nodeId: id, settings, inputs, style: styleSnapshot });
                 node.pendingVisualStyleSnapshot = styleSnapshot;
                 const resolved = prepared ? { inputs, prompts: [promptText] }
                     : await resolveRequestMentions(node, inputs, [promptText], { signal });
@@ -2616,62 +2519,36 @@ export function createExecutionCoreApi({
                 if (!apiCfg) throw new Error('未找到绑定的 API 提供商');
                 if (!prepared) node.providerId = resolvedProviderId;
 
-                const quality = settings.quality;
-                const moderation = settings.moderation;
-                const background = settings.background;
-                const searchEnabled = settings.search;
                 const [prompt] = resolved.prompts;
-                const protocolParams = prepared ? settings.protocolParams : getImageGenerateProtocolParams(node);
 
                 if (!apiCfg.apikey) throw new Error('API 提供商密钥未配置');
                 if (!prompt) throw new Error('请输入提示词');
 
-                const protocol = getEffectiveProtocol(modelCfg, apiCfg);
-                resolveThinking({ model: modelCfg, provider: apiCfg, task: 'image', protocol }, node.data?.thinking);
-                const { aspect, resolution } = readImageGenerateRequestSize(settings, protocol, modelCfg.modelId);
+                const requestPlan = createImageRequestPlan({ model: modelCfg, provider: apiCfg, settings, prompt, inputs,
+                    thinking: node.data?.thinking, referenceFirst: prepared?.referenceFirst });
+                const { protocol, asyncImage, edit: isOpenAiImageEdit, url } = requestPlan;
                 const isGoogle = protocol === 'google';
                 const isTtapi = protocol === 'ttapi';
                 const isTtapiOpenAi = protocol === 'ttapi-openai';
-                const isNewApiAsyncImage = protocol === 'newapi-image-async';
                 const generationCount = singleRetry ? 1 : settings.generationCount;
                 targetGenerationCount = generationCount;
-                const attachments = await prepareModelFileAttachments(inputs[FILE_ATTACHMENTS_PORT], {
-                    task: 'image', protocol
-                }, { signal });
+                const attachments = await requestPlan.readAttachments({ signal });
 
-                if (isNewApiAsyncImage) {
+                if (asyncImage) {
                     if (prepared) throw new Error('当前节点需要同步生图协议，请切换模型。');
                     return await asyncMediaExecution.runAsyncImageGeneration({
                         node,
-                        inputs,
                         signal,
                         apiCfg,
                         modelCfg,
-                        protocol,
+                        requestPlan,
                         prompt,
-                        aspect,
-                        resolution,
                         generationCount,
                         concurrentRequestStatus: executionContext.concurrentRequestStatus,
                         collectOnly: singleRetry
                     });
                 }
 
-                const url = resolveProviderUrl(apiCfg, modelCfg, 'image', { inputs });
-                const isOpenAiImageEdit = protocol === 'openai' && /\/images\/edits\/?(?:$|[?#])/i.test(url);
-                const mask = isOpenAiImageEdit ? getImageGenerateMask(inputs) : null;
-                const buildRequestBody = () => {
-                    if (isTtapi) return buildTtapiImageRequest({ modelCfg, prompt, inputs, aspect, resolution, searchEnabled, protocolParams });
-                    if (isTtapiOpenAi) return buildTtapiOpenAiImageRequest({ modelCfg, prompt, resolution, quality, moderation, background, inputs, protocolParams });
-                    if (isGoogle) return buildGoogleImageRequest({
-                        modelId: modelCfg.modelId, prompt, inputs, aspect, resolution, searchEnabled,
-                        referenceFirst: prepared?.referenceFirst, attachments
-                    });
-                    return buildOpenAiImageRequest({
-                        modelCfg, prompt, resolution, quality, moderation, background, mask, inputs, protocolParams,
-                        protocol, url, edit: isOpenAiImageEdit
-                    });
-                };
                 const diagnosticHeaders = originalFileRequestHeaders(node, state);
                 const headers = isGoogle
                     ? getProxyHeaders(url, 'POST', diagnosticHeaders)
@@ -2707,8 +2584,7 @@ export function createExecutionCoreApi({
                         let finishRequestLog;
                         const requestUrl = prepared ? sanitizeRequestUrl(url) : url;
                         return runTrackedProviderRequest(node, apiCfg, modelCfg, requestUrl, async () => {
-                            const requestBody = buildRequestBody();
-                            applyThinking(requestBody, { model: modelCfg, provider: apiCfg, task: 'image', protocol }, node.data?.thinking);
+                            const requestBody = requestPlan.buildBody(attachments);
                             if (!prepared) showToast(
                                 generationCount > 1
                                     ? `正在调用 ${modelCfg.name} (${nextGenerationIndex}/${generationCount})...`
@@ -2890,8 +2766,7 @@ export function createExecutionCoreApi({
                         current: node.generationCompletedCount,
                         total: generationCount
                     });
-                    const requestBody = buildRequestBody();
-                    applyThinking(requestBody, { model: modelCfg, provider: apiCfg, task: 'image', protocol }, node.data?.thinking);
+                    const requestBody = requestPlan.buildBody(attachments);
                     showToast(
                         generationCount > 1
                             ? `正在调用 ${modelCfg.name} (${nextGenerationIndex}/${generationCount})...`

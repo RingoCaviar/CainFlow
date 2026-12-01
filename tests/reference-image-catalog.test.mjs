@@ -139,3 +139,17 @@ test('a full canvas candidate stops resolving when its node output changes durin
     resolveAsset(red);
     assert.equal(await pending, '');
 });
+
+test('replaced product reference hides the commerce candidate and prevents reading a prior mention', async () => {
+    const photo = { id: 'photo', type: 'ImageImport', data: { mediaAssetKeys: ['media:original'] } };
+    const set = { id: 'set', type: 'ECommerceImageSet', data: { mediaAssetKeys: ['media:result'],
+        commerceImageSet: { plan: { referenceRevision: 'v1:["media:original"]' } } } };
+    const state = stateFor([photo, set], [edge('photo-edge', 'photo', 'set', 'referenceImages', 0)]);
+    const catalog = createReferenceImageCatalog({ state, getImageAsset: () => assert.fail('stale result read') });
+    const mention = catalog.getCanvas().find(item => item.sourceNodeId === 'set');
+    assert.ok(mention);
+    photo.data.mediaAssetKeys = ['media:new'];
+    assert.equal(catalog.getCanvas().some(item => item.sourceNodeId === 'set'), false);
+    assert.equal(await catalog.readImage(mention), '');
+    assert.equal(await catalog.readThumbnail({ ...mention, previewUrl: red }), '');
+});

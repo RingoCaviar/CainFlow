@@ -1,3 +1,4 @@
+import { createNodeParameterLayout } from './node-parameter-layout.js';
 import { hasVisualStyleReference } from '../../nodes/visual-style-view.js';
 import { cleanupElementResources } from '../../core/common-utils.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
@@ -18,20 +19,6 @@ import { createProductRetouchView } from '../../nodes/product-retouch-view.js';
 import { createImageGenerationBatchView } from './image-generation-batch.js';
 
 const nodeLabels = { VisualStyle: '画面风格', ImageGenerate: '图片生成', TextChat: '智能对话', ECommerceImageSet: '电商套图', ProductRetouch: '产品精修', ImageImport: '导入', ImagePreview: '图片预览', ImageResize: '缩放图片', ColorReset: '复位颜色', ImageCompare: '图片对比', ImageMerge: '多图合一', ImageSave: '保存节点', CameraControl: '视角控制' };
-const dockWidthKeys = new Map([
-    ['ECommerceImageSet', 'cainflow_ecommerce_image_set_dock_width'],
-    ['ProductRetouch', 'cainflow_product_retouch_dock_width']
-]);
-const dockMinWidth = 300;
-const dockMaxWidth = 640;
-const dockCompactWidth = 240;
-const dockCanvasReserve = 240;
-const dockNarrowCanvasReserve = 72;
-// The desktop dock layout leaves 136px beside Agent's normal 320px minimum.
-const dockAgentReserve = 456;
-const dockWidthProperty = '--node-parameter-dock-width';
-// Allow space for the prompt, a batch heading and expanded rows, and the footer.
-const compactBatchHeight = 280;
 const cameraFields = [['pitch', '俯仰角 Pitch'], ['yaw', '偏航角 Yaw'], ['distance', '距离 Distance'], ['fov', '视野角 FOV'], ['roll', '翻滚角 Roll']];
 // Only ordinary empty states get onboarding copy. The media renderer owns
 // loading, recovery and errors, including replacements of an existing element.
@@ -67,9 +54,6 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
     store.hidden = true;
     store.className = 'image-parameter-store';
     documentRef.body.append(store, panel);
-    const dock = documentRef.getElementById('main-layout') || documentRef.body;
-    const agent = documentRef.getElementById('prompt-agent-panel');
-    const canvasContainer = documentRef.getElementById('canvas-container');
     const header = panel.querySelector('.image-parameter-header');
     const scroll = panel.querySelector('.image-parameter-scroll');
     const targetContext = documentRef.createElement('div');
@@ -91,146 +75,13 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const issue = getNodeModelConfigurationIssue({ state, node: current, documentRef });
         openModelSettings({ ...issue?.target, onClose: () => { if (current) refreshNode(current.id); } });
     });
-    const promptSizing = new WeakMap();
     const emptyPreviewContents = new WeakMap();
-    const storedWidth = Number(storage?.getItem('cainflow_node_parameter_width'));
-    let current = null, closed = null, preferredWidth = storedWidth >= 280 && storedWidth <= 960 ? storedWidth : null;
-    const storedImportWidth = Number(storage?.getItem('cainflow_image_import_parameter_width'));
-    let importPreferredWidth = storedImportWidth >= 280 && storedImportWidth <= 960 ? storedImportWidth : 280;
-    const dockWidthPreferences = new Map();
-    for (const [type, key] of dockWidthKeys) {
-        const width = Number(storage?.getItem(key));
-        if (width >= dockMinWidth && width <= dockMaxWidth) dockWidthPreferences.set(type, width);
-    }
-    const persistDockWidth = type => storage?.setItem(dockWidthKeys.get(type), String(dockWidthPreferences.get(type)));
-    const currentWidthPreference = () => {
-        if (current?.type === 'ImageImport') return importPreferredWidth;
-        if (preferredWidth !== null) return preferredWidth;
-        if (current?.type === 'ImageGenerate') return views.get(current)?.wideReferenceStrip ? 560 : 480;
-        return current?.type === 'TextChat' ? 390 : 440;
-    };
-    const setWidthPreference = width => { if (current?.type === 'ImageImport') importPreferredWidth = width; else preferredWidth = width; };
-    const persistWidthPreference = () => storage?.setItem(current?.type === 'ImageImport' ? 'cainflow_image_import_parameter_width' : 'cainflow_node_parameter_width', String(Math.round(currentWidthPreference())));
-    let positionFrame = null, gesture = null, expanded = false, expandedRect = null, returnFocusElement = null;
-    let ordinaryAnchor = null;
-    let panLayout = null;
-    let workflowSidebarMoving = false;
-    let preserveOrdinaryAnchor = false;
-    let deferredRetouchDock = null;
-    const expandButton = panel.querySelector('[data-parameter-action="expand"]');
+
+    let current = null, closed = null, returnFocusElement = null, deferredRetouchDock = null;
     const closeButton = panel.querySelector('[data-parameter-action="close"]');
-    const dragHandle = panel.querySelector('.image-parameter-drag-handle');
-    const widthHandle = panel.querySelector('[data-parameter-resize="width"]');
-    const heightHandle = panel.querySelector('[data-parameter-resize="height"]');
-    const cornerHandle = panel.querySelector('[data-parameter-resize="both"]');
-    const clamp = (value, minimum, maximum) => Math.max(minimum, Math.min(maximum, value));
-    const isDocked = () => dockWidthKeys.has(current?.type);
-    function dockWidthBounds() {
-        const layoutWidth = Math.max(1, Math.floor(Math.min(dock.clientWidth || windowRef.innerWidth, windowRef.innerWidth)));
-        // Keep a compact editor usable before increasing the canvas reserve in narrow windows.
-        const agentBesideDock = windowRef.innerWidth > 800 && agent?.classList.contains('active') && !agent.hidden;
-        const minimumCanvasReserve = Math.min(dockNarrowCanvasReserve, Math.floor(layoutWidth / 2));
-        const canvasReserve = agentBesideDock ? dockAgentReserve
-            : clamp(layoutWidth - dockCompactWidth, minimumCanvasReserve, dockCanvasReserve);
-        const maximum = clamp(layoutWidth - canvasReserve, 1, dockMaxWidth);
-        return { min: Math.min(dockMinWidth, maximum), max: maximum, layoutWidth };
-    }
-    function dockResizeBoundsChanged(previous, current) {
-        return previous.layoutWidth !== current.layoutWidth || previous.min !== current.min || previous.max !== current.max;
-    }
-    function dockWidth(type, { min, max }) {
-        const defaultWidth = clamp(windowRef.innerWidth * .34, dockMinWidth, 380);
-        return Math.round(clamp(dockWidthPreferences.get(type) ?? defaultWidth, min, max));
-    }
-    function positionDock() {
-        const bounds = dockWidthBounds();
-        if (gesture?.dockType && dockResizeBoundsChanged(gesture.dockBounds, bounds)) {
-            finishGesture(true);
-            return;
-        }
-        const { min, max } = bounds;
-        const width = dockWidth(current.type, bounds);
-        const value = `${width}px`;
-        if (documentRef.body.style.getPropertyValue(dockWidthProperty) !== value) documentRef.body.style.setProperty(dockWidthProperty, value);
-        widthHandle.setAttribute('aria-valuemin', String(min));
-        widthHandle.setAttribute('aria-valuemax', String(max));
-        widthHandle.setAttribute('aria-valuenow', String(width));
-        widthHandle.setAttribute('aria-valuetext', `${width} 像素`);
-        widthHandle.setAttribute('aria-disabled', String(min === max));
-    }
-    const available = () => {
-        const toolbar = documentRef.getElementById('toolbar');
-        // Reserve the toolbar only while it is exposed; a collapsed, wrapping
-        // toolbar must not consume the editor's usable height in small windows.
-        const toolbarActive = toolbar && (documentRef.body.matches('.toolbar-pinned, .toolbar-peek-active')
-            || toolbar.matches(':hover, :has(:focus-visible)')
-            || toolbar.querySelector('details[open], .btn.active:not(#btn-prompt-agent), [aria-expanded="true"]:not(#btn-prompt-agent), #btn-stop:not([hidden])'));
-        const top = toolbarActive
-            ? Math.min(toolbar.offsetHeight + 12, Math.max(12, windowRef.innerHeight - 12)) : 12;
-        const canvas = canvasContainer?.getBoundingClientRect();
-        let left = Math.max(12, (canvas?.left || 0) + 12);
-        const workflowPanel = documentRef.getElementById('workflow-sidebar');
-        if (workflowPanel?.classList.contains('active') && !workflowPanel.hidden) {
-            left = Math.max(left, workflowPanel.getBoundingClientRect().right + 12);
-        }
-        let right = Math.min(windowRef.innerWidth - 12, (canvas?.right || windowRef.innerWidth) - 12);
-        const agentPanel = agent;
-        if (agentPanel?.classList.contains('active') && !agentPanel.hidden) {
-            const besideAgent = Math.min(right, agentPanel.getBoundingClientRect().left - 12);
-            // Narrow windows overlap; a visible edge lets either editor be clicked
-            // to the front without squeezing its controls into a strip.
-            right = besideAgent - left >= 280 ? besideAgent : windowRef.innerWidth - 12;
-        }
-        // Keep the screen-space editor usable when sidebars or a scrolled
-        // layout leave less canvas visible than its minimum control width.
-        if (right - left < Math.min(280, windowRef.innerWidth - 24)) {
-            left = 12;
-            right = windowRef.innerWidth - 12;
-        }
-        right = Math.max(left + 1, right);
-        // Canvas navigation must not cover the
-        // parameter footer, especially in short/narrow viewports.
-        let bottom = windowRef.innerHeight - 12;
-        for (const control of [documentRef.getElementById('canvas-navigation')]) {
-            if (!control?.getClientRects().length) continue;
-            const area = control.getBoundingClientRect();
-            if (area.right > left && area.left < right) bottom = Math.min(bottom, area.top - 8);
-        }
-        // In narrow windows the horizontal navigation docks below Agent.
-        // Keep its raised composer reachable when parameters are in front.
-        if (agentPanel?.classList.contains('active') && agentPanel.classList.contains('needs-navigation-space') && !agentPanel.hidden) {
-            const composer = documentRef.getElementById('prompt-agent-form')?.getBoundingClientRect();
-            if (composer && composer.right > left && composer.left < right) bottom = Math.min(bottom, composer.top - 8);
-        }
-        bottom = Math.max(top + 1, bottom);
-        return { left, right, bottom, width: right - left, height: Math.max(1, bottom - top), top };
-    };
-    function updateMode() {
-        const docked = isDocked();
-        const canExpand = !docked && !['ImageImport', 'ImageSave', 'CameraControl'].includes(current?.type);
-        if (!canExpand) { expanded = false; expandedRect = null; }
-        expandButton.hidden = expandButton.disabled = !canExpand;
-        panel.classList.toggle('is-expanded', expanded);
-        panel.classList.toggle('is-docked', docked);
-        panel.dataset.mode = docked ? 'docked' : expanded ? 'expanded' : 'normal';
-        const parent = docked ? dock : documentRef.body;
-        if (panel.parentNode !== parent) parent.append(panel);
-        widthHandle.setAttribute('aria-label', docked ? `调整${nodeLabels[current.type]}参数宽度` : '调整节点参数浮层宽度');
-        if (docked) widthHandle.setAttribute('aria-controls', panel.id);
-        else {
-            for (const attribute of ['aria-controls', 'aria-valuemin', 'aria-valuemax', 'aria-valuenow', 'aria-valuetext', 'aria-disabled']) widthHandle.removeAttribute(attribute);
-            documentRef.body.style.removeProperty(dockWidthProperty);
-        }
-        closeButton.setAttribute('aria-label', docked ? `关闭${nodeLabels[current.type]}参数` : '关闭节点参数浮层');
-        if (docked) {
-            for (const property of ['left', 'top', 'width', 'height', 'min-width', 'max-height']) panel.style.removeProperty(property);
-        }
-        expandButton.setAttribute('aria-label', expanded ? '还原节点参数浮层' : '放大节点参数浮层');
-        expandButton.setAttribute('aria-pressed', String(expanded));
-        expandButton.innerHTML = toolIcon(expanded ? 'restore' : 'expand');
-        dragHandle.hidden = heightHandle.hidden = cornerHandle.hidden = !expanded;
-        if (header.parentNode !== panel) panel.prepend(header);
-    }
+    const layout = createNodeParameterLayout({ state, documentRef, windowRef, storage, panel, views, editor: { get current() { return current; } },
+        nodeLabels, toolIcon, setText, surfaces, cancelDeferredRetouchDock });
+    const { position, schedulePosition, positionSettingsPopup, updateMode, isDocked } = layout;
     function setReturnFocus(node, candidate = documentRef.activeElement) {
         if (node.type === 'ImageImport') returnFocusElement = node.el;
         else if (candidate?.isConnected && !panel.contains(candidate) && !candidate.closest?.('.image-parameter-store')
@@ -239,246 +90,8 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         else { node.el.setAttribute('tabindex', '-1'); returnFocusElement = node.el; }
     }
 
-    function sizePrompt() {
-        if (windowRef.CSS?.supports('field-sizing', 'content')) return;
-        const prompt = current?.parameterRoot?.querySelector('.image-generate-prompt');
-        if (!prompt?.getClientRects().length) return;
-        let sizing = promptSizing.get(prompt);
-        if (!sizing) {
-            sizing = { key: '' };
-            promptSizing.set(prompt, sizing);
-        }
-        const key = `${panel.style.width}\n${prompt.value}`;
-        if (sizing.key === key) return;
-        sizing.key = key;
-        const style = windowRef.getComputedStyle(prompt);
-        const line = Number.parseFloat(style.lineHeight) || 21;
-        const padding = Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
-        const border = Number.parseFloat(style.borderTopWidth) + Number.parseFloat(style.borderBottomWidth);
-        // Collapse before measuring: height:auto retains the textarea's rows
-        // intrinsic height and would prevent shrinking to two lines.
-        prompt.style.height = '0px';
-        const height = Math.min(line * 6 + padding + border,
-            Math.max(line * 2 + padding + border, prompt.scrollHeight + border));
-        prompt.style.height = `${Math.ceil(height)}px`;
-        prompt.style.overflowY = prompt.scrollHeight > prompt.clientHeight ? 'auto' : 'hidden';
-    }
-
-    function position({ rememberPanLayout = false } = {}) {
-        panLayout = null;
-        // Keep the action under the pointer until the native button press ends.
-        if (generate.matches(':active')) {
-            schedulePosition();
-            return;
-        }
-        positionPanel(rememberPanLayout);
-        positionSettingsPopup();
-    }
-    function positionSettingsPopup() {
-        const view = views.get(current);
-        const popup = view?.settingsPopup;
-        if (!popup?.matches(':popover-open')) return;
-        if (current.type === 'TextChat') {
-            const bounds = available();
-            const trigger = view.groupButtons.get(view.group).getBoundingClientRect();
-            const panelRect = panel.getBoundingClientRect();
-            const width = Math.min(336, bounds.width);
-            popup.style.width = `${width}px`;
-            let aboveEdge = panelRect.top - 6;
-            let above = Math.max(0, aboveEdge - bounds.top);
-            const below = Math.max(0, bounds.bottom - panelRect.bottom - 6);
-            // In short windows the editor can fill the whole available area.
-            // Borrow space from the prompt while keeping the footer actionable.
-            if (Math.max(above, below) < Math.min(96, popup.scrollHeight)) {
-                aboveEdge = footer.getBoundingClientRect().top - 6;
-                above = Math.max(0, aboveEdge - bounds.top);
-            }
-            const placeBelow = below >= popup.scrollHeight || below >= above;
-            const space = placeBelow ? below : above;
-            popup.style.maxHeight = `${space}px`;
-            popup.style.left = `${clamp(trigger.left, bounds.left, bounds.right - width)}px`;
-            popup.style.top = `${clamp(placeBelow ? panelRect.bottom + 6 : aboveEdge - popup.offsetHeight,
-                bounds.top, Math.max(bounds.top, bounds.bottom - popup.offsetHeight))}px`;
-            return;
-        }
-        const rect = footer.getBoundingClientRect();
-        const bottom = Math.min(rect.top - 6, windowRef.innerHeight - 12);
-        const width = view.group === 'more' ? Math.min(400, panel.offsetWidth) : panel.offsetWidth - 24;
-        popup.style.width = `${Math.max(0, Math.min(width, windowRef.innerWidth - 24))}px`;
-        popup.style.maxHeight = `${Math.max(0, bottom - 12)}px`;
-        const anchorLeft = view.group === 'more'
-            ? view.groupButtons.get('more').getBoundingClientRect().right - popup.offsetWidth
-            : rect.left + 12;
-        popup.style.left = `${clamp(anchorLeft, 12, Math.max(12, windowRef.innerWidth - popup.offsetWidth - 12))}px`;
-        popup.style.top = `${Math.max(12, bottom - popup.offsetHeight)}px`;
-    }
-    function anchorGeometry(rect, bounds, preferredTop) {
-        return [rect.left, rect.top, rect.width, rect.height, bounds.left, bounds.top, bounds.right, bounds.bottom, preferredTop];
-    }
-    function ordinaryPanelLeft(rect, bounds, width) {
-        return clamp(rect.left + rect.width / 2 - width / 2, bounds.left, Math.max(bounds.left, bounds.right - width));
-    }
-    function readNeighborPortRects() {
-        const rectangles = [];
-        for (const dot of canvasContainer.querySelectorAll('.node-port .port-dot')) {
-            if (current.el.contains(dot)) continue;
-            const rect = dot.getBoundingClientRect();
-            if (rect.width && rect.height) rectangles.push(rect);
-        }
-        return rectangles;
-    }
-    function avoidNeighborPorts(left, top, width, height, bounds, ports, offsetX, offsetY) {
-        const gap = 4;
-        const blocked = [];
-        for (const rect of ports) {
-            if (rect.bottom + offsetY + gap <= top || rect.top + offsetY - gap >= top + height) continue;
-            // The panel's left edge cannot start in this range without covering the port.
-            blocked.push([rect.left + offsetX - width - gap, rect.right + offsetX + gap]);
-        }
-        if (!blocked.some(([start, end]) => left > start && left < end)) return left;
-
-        blocked.sort(([a], [b]) => a - b);
-        let rightward = left;
-        for (const [start, end] of blocked) {
-            if (rightward > start && rightward < end) rightward = end;
-        }
-        let leftward = left;
-        for (const [start, end] of blocked.reverse()) {
-            if (leftward > start && leftward < end) leftward = start;
-        }
-        const canMoveLeft = leftward >= bounds.left;
-        const canMoveRight = rightward <= bounds.right - width;
-        if (canMoveLeft && (!canMoveRight || left - leftward <= rightward - left)) return leftward;
-        return canMoveRight ? rightward : left;
-    }
-    function placeOrdinaryPanel({ left, preferredTop, bounds, width, height, geometry, hasCancel, ports, offsetX = 0, offsetY = 0 }) {
-        // Follow below the card and stay at the bottom boundary instead of flipping above it.
-        const top = clamp(preferredTop, bounds.top, Math.max(bounds.top, bounds.bottom - height));
-        left = avoidNeighborPorts(left, top, width, height, bounds, ports, offsetX, offsetY);
-        if (panel.style.left !== `${left}px`) panel.style.left = `${left}px`;
-        if (panel.style.top !== `${top}px`) panel.style.top = `${top}px`;
-        ordinaryAnchor = { node: current, geometry, hasCancel, left, top, maxHeight: bounds.height };
-    }
-    function positionPanel(rememberPanLayout) {
-        if (panel.hidden || !current?.el?.isConnected) return;
-        const name = current.customTitle || current.el.dataset.nodeTitle || nodeLabels[current.type] || current.type;
-        const panelTitle = panel.querySelector('.image-parameter-title');
-        setText(panelTitle, name);
-        panelTitle.title = name;
-        if (panel.dataset.mode === 'docked') {
-            positionDock();
-            return;
-        }
-        setText(targetContext, `当前编辑：${name}`);
-        const scrollTop = scroll.scrollTop;
-        const rect = current.el.getBoundingClientRect();
-        const bounds = available();
-        const batch = views.get(current)?.batch?.element;
-        if (batch) {
-            const batchParent = bounds.height < compactBatchHeight ? scroll : panel;
-            if (batch.parentNode !== batchParent) {
-                const active = documentRef.activeElement;
-                batchParent.insertBefore(batch, batchParent === panel ? footer : null);
-                if (batch.contains(active)) active.focus({ preventScroll: true });
-            }
-        }
-        panel.style.maxHeight = `${bounds.height}px`;
-        panel.style.minWidth = `${Math.min(280, bounds.width)}px`;
-        if (expanded) {
-            ordinaryAnchor = null;
-            if (!expandedRect) {
-                const width = Math.min(860, bounds.width);
-                const height = Math.min(680, bounds.height, Math.max(160, windowRef.innerHeight - bounds.top * 2));
-                expandedRect = { left: bounds.left + (bounds.width - width) / 2, top: (windowRef.innerHeight - height) / 2, width, height };
-            }
-            const width = Math.min(expandedRect.width, bounds.width), height = Math.min(expandedRect.height, bounds.height);
-            panel.style.setProperty('--image-parameter-available-height', `${bounds.height}px`);
-            panel.style.width = `${width}px`; panel.style.height = `${height}px`;
-            panel.style.left = `${clamp(expandedRect.left, bounds.left, Math.max(bounds.left, bounds.right - width))}px`;
-            panel.style.top = `${clamp(expandedRect.top, bounds.top, Math.max(bounds.top, bounds.bottom - height))}px`;
-            heightHandle.setAttribute('aria-valuenow', String(Math.round(height)));
-            widthHandle.setAttribute('aria-valuenow', String(Math.round(width)));
-            sizePrompt();
-            scroll.scrollTop = scrollTop;
-            return;
-        }
-        const compactImport = current.type === 'ImageImport' && panel.dataset.importMode !== 'url';
-        const modeWidth = current.parameterRoot.querySelector('.image-import-mode-shell')?.offsetWidth || 112;
-        const desiredWidth = current.type === 'CameraControl' ? 300 : compactImport ? modeWidth + 72 : currentWidthPreference();
-        // Position with the same minimum width that CSS actually renders.
-        const width = Math.min(Math.max(desiredWidth, Math.min(280, bounds.width)), bounds.width);
-        panel.style.width = `${width}px`;
-        panel.style.height = '';
-        const floatingBottoms = ['.image-result-actions', '.node-run-cancel-btn']
-            .map(selector => current.el.querySelector(selector)).filter(element => element?.getClientRects().length)
-            .map(element => element.getBoundingClientRect().bottom + 12);
-        const preferredTop = Math.max(rect.bottom + 12, ...floatingBottoms);
-        const hasCancel = !!current.el.querySelector('.node-run-cancel-btn')?.getClientRects().length;
-        // Ordinary edits keep controls under the pointer. Explicit disclosure
-        // changes release this anchor so the new content can use the viewport.
-        const geometry = anchorGeometry(rect, bounds, preferredTop);
-        // A measured rectangle may round a translated edge to a slightly different subpixel.
-        const importUrlFits = current.type !== 'ImageImport' || panel.dataset.importMode !== 'url'
-            || (ordinaryAnchor && ordinaryAnchor.top + panel.offsetHeight <= bounds.bottom + 1);
-        if (preserveOrdinaryAnchor && importUrlFits && ordinaryAnchor?.node === current && ordinaryAnchor.hasCancel === hasCancel &&
-            geometry.every((value, index) => Math.abs(value - ordinaryAnchor.geometry[index]) < 0.02)) {
-            panel.style.left = `${clamp(ordinaryAnchor.left, bounds.left, Math.max(bounds.left, bounds.right - width))}px`;
-            panel.style.top = `${ordinaryAnchor.top}px`;
-            panel.style.maxHeight = `${Math.max(1, Math.min(ordinaryAnchor.maxHeight, bounds.bottom - ordinaryAnchor.top))}px`;
-            widthHandle.setAttribute('aria-valuenow', String(Math.round(width)));
-            sizePrompt();
-            scroll.scrollTop = scrollTop;
-            return;
-        }
-        preserveOrdinaryAnchor = false;
-        const left = ordinaryPanelLeft(rect, bounds, width);
-        panel.style.left = `${left}px`;
-        panel.style.top = `${preferredTop}px`;
-        widthHandle.setAttribute('aria-valuenow', String(Math.round(width)));
-        sizePrompt();
-        const height = panel.getBoundingClientRect().height;
-        const ports = readNeighborPortRects();
-        placeOrdinaryPanel({ left, preferredTop, bounds, width, height, geometry, hasCancel, ports });
-        // Some locate actions scroll the viewport natively. That offset can also
-        // clamp as the transform changes, so keep measuring while it is nonzero.
-        if (rememberPanLayout && state.canvas && !canvasContainer?.scrollLeft && !canvasContainer?.scrollTop) {
-            const { x, y, zoom } = state.canvas;
-            panLayout = { node: current, rect, bounds, preferredTop, hasCancel, width, height, ports, x, y, zoom };
-        }
-        // Measuring at the viewport limit can temporarily remove overflow and
-        // clamp the browser's scroll offset. Restore it after final layout.
-        scroll.scrollTop = scrollTop;
-    }
-    function schedulePosition() {
-        panLayout = null;
-        if (positionFrame !== null || panel.hidden) return;
-        positionFrame = windowRef.requestAnimationFrame(() => { positionFrame = null; position(); });
-    }
-    function positionDuringCanvasPan() {
-        if (expanded || panel.hidden || isDocked() || !current?.el?.isConnected) return;
-        const { x, y, zoom } = state.canvas || {};
-        const canReuseLayout = !workflowSidebarMoving && !views.get(current)?.settingsPopup?.matches(':popover-open');
-        if (!canReuseLayout || panLayout?.node !== current || panLayout.zoom !== zoom ||
-            ![x, y, zoom].every(Number.isFinite)) {
-            if (positionFrame !== null) {
-                windowRef.cancelAnimationFrame(positionFrame);
-                positionFrame = null;
-            }
-            position({ rememberPanLayout: canReuseLayout });
-            return;
-        }
-        const { rect, bounds, width, height, hasCancel, ports } = panLayout;
-        const offsetX = x - panLayout.x, offsetY = y - panLayout.y;
-        const translated = { left: rect.left + offsetX, top: rect.top + offsetY, width: rect.width, height: rect.height };
-        const preferredTop = panLayout.preferredTop + offsetY;
-        if (x !== panLayout.x || y !== panLayout.y) preserveOrdinaryAnchor = false;
-        placeOrdinaryPanel({ left: ordinaryPanelLeft(translated, bounds, width), preferredTop, bounds, width, height,
-            geometry: anchorGeometry(translated, bounds, preferredTop), hasCancel, ports, offsetX, offsetY });
-    }
     function park() {
-        ordinaryAnchor = null;
-        panLayout = null;
-        preserveOrdinaryAnchor = false;
+        layout.resetAnchor();
         if (header.parentNode !== panel) panel.prepend(header);
         if (current?.parameterRoot) {
             const currentView = views.get(current);
@@ -495,7 +108,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
     function close({ remember = true } = {}) {
         cancelDeferredRetouchDock();
         if (remember) closed = current;
-        finishGesture(true); expanded = false; expandedRect = null;
+        layout.closeLayout();
         park();
         panel.hidden = true;
         updateMode();
@@ -837,11 +450,11 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         if (current === node) {
             panel.dataset.importMode = node.type === 'ImageImport'
                 ? (!view.urlFields.hidden ? 'url' : node.importMode === 'original' ? 'original' : 'upload') : '';
-            widthHandle.hidden = node.type === 'ImageImport' && panel.dataset.importMode !== 'url';
+            layout.setWidthHandleHidden(node.type === 'ImageImport' && panel.dataset.importMode !== 'url');
             const running = state.runningNodeIds?.has(node.id) || ['waiting', 'running'].includes(node.runStatus) || node.el.classList.contains('running');
             const isChat = node.type === 'TextChat';
             const generationCount = node.type === 'ImageGenerate' ? readImageGenerationSettings(node, documentRef).generationCount : 1;
-            generate.hidden = ['ImageImport', 'ImageSave'].includes(node.type) || dockWidthKeys.has(node.type)
+            generate.hidden = ['ImageImport', 'ImageSave'].includes(node.type) || isDocked()
                 || (node.type === 'ImageMerge' && !mergeSourceCount)
                 || (node.type === 'VisualStyle' && !hasVisualStyleReference(state, node.id));
             setText(generate, node.type === 'ImagePreview' ? (running ? '更新中' : '更新预览')
@@ -925,7 +538,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const opening = current !== node || panel.hidden;
         cancelDeferredRetouchDock();
         sweep();
-        if (current !== node) { finishGesture(true); setReturnFocus(node); park(); }
+        if (current !== node) { layout.cancelGesture(); setReturnFocus(node); park(); }
         panelManager?.beforeOpen?.('parameters');
         current = node; closed = null;
         updateMode();
@@ -1167,7 +780,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             if (current !== node) return;
             // Explicit disclosure changes need a fresh content-height measurement.
             // Keep the editing anchor only for ordinary inputs, not collapsed geometry.
-            if (event.target.matches('details')) preserveOrdinaryAnchor = false;
+            if (event.target.matches('details')) layout.releaseAnchor();
             schedulePosition();
         }, true);
         form.addEventListener('pointerup', () => { if (current === node) schedulePosition(); });
@@ -1189,7 +802,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             if (isRetouchPreviewPointer(event)) {
                 if (deferredRetouchDock?.node === node && event.detail > 1) return;
                 if (event.detail === 1 && (current !== node || panel.hidden)) {
-                    const boundary = dock.getBoundingClientRect().right - dockWidth(node.type, dockWidthBounds());
+                    const boundary = layout.dockLeft(node.type);
                     if (event.clientX >= boundary) { deferRetouchDock(node); return; }
                 }
             }
@@ -1565,49 +1178,6 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
     closeButton.addEventListener('click', () => {
         if (surfaces?.closeModeless) surfaces.closeModeless(panel); else close();
     });
-    expandButton.addEventListener('click', () => {
-        if (expandButton.disabled) return;
-        finishGesture(true); expanded = !expanded; expandedRect = null; updateMode(); position(); surfaces?.bringToFront?.(panel);
-    });
-    const toolbar = documentRef.getElementById('toolbar');
-    if (toolbar) {
-        for (const event of ['focusin', 'focusout', 'pointerenter', 'pointerleave', 'transitionend']) toolbar.addEventListener(event, schedulePosition);
-        new windowRef.MutationObserver(schedulePosition).observe(toolbar, { attributes: true, subtree: true, attributeFilter: ['class', 'aria-expanded', 'open', 'hidden'] });
-        new windowRef.MutationObserver(schedulePosition).observe(documentRef.body, { attributes: true, attributeFilter: ['class'] });
-    }
-    function sidebarChanged() {
-        schedulePosition();
-        documentRef.dispatchEvent(new windowRef.Event('cainflow:canvas-sidebar-changed'));
-    }
-    const workflowSidebar = documentRef.getElementById('workflow-sidebar');
-    for (const sidebar of [agent, workflowSidebar]) {
-        if (!sidebar) continue;
-        new windowRef.MutationObserver(sidebarChanged).observe(sidebar, { attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
-        if (windowRef.ResizeObserver) new windowRef.ResizeObserver(sidebarChanged).observe(sidebar);
-        sidebar.addEventListener('transitionend', sidebarChanged);
-    }
-    // The workflow drawer can slide without resizing or mutating another attribute.
-    const trackWorkflowSidebar = event => {
-        if (event.target !== workflowSidebar || event.propertyName !== 'left') return;
-        workflowSidebarMoving = event.type === 'transitionrun';
-        schedulePosition();
-    };
-    for (const type of ['transitionrun', 'transitionend', 'transitioncancel']) {
-        workflowSidebar?.addEventListener(type, trackWorkflowSidebar);
-    }
-    canvasContainer?.addEventListener('scroll', schedulePosition, { passive: true });
-    if (windowRef.ResizeObserver) {
-        const observePanelBounds = new windowRef.ResizeObserver(() => {
-            if (!expanded && !isDocked()) schedulePosition();
-        });
-        for (const element of [panel, toolbar, canvasContainer,
-            documentRef.getElementById('canvas-navigation'), documentRef.getElementById('prompt-agent-form')]) {
-            if (element) observePanelBounds.observe(element);
-        }
-    }
-    if (windowRef.ResizeObserver) new windowRef.ResizeObserver(() => {
-        if (isDocked()) schedulePosition();
-    }).observe(dock);
     generate.addEventListener('click', () => {
         if (!current) return;
         if (generate.disabled) return;
@@ -1616,123 +1186,6 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         runCurrentNode(current.id);
     });
     panel.addEventListener('mousedown', event => event.stopPropagation());
-    for (const type of ['pointerdown', 'click', 'keydown', 'input']) {
-        panel.addEventListener(type, event => {
-            // Freeze only while editing. Execution/result layout must finish
-            // settling before it becomes the anchor for the next edit.
-            preserveOrdinaryAnchor = !event.target.closest('[data-parameter-action], [data-parameter-resize], [data-image-batch-retry], [data-image-batch-toggle]');
-        }, true);
-    }
-    function finishGesture(cancelled = false) {
-        const previous = gesture;
-        if (!previous) return;
-        gesture = null; panel.classList.remove('is-dragging', 'is-resizing');
-        if (cancelled || previous.dockType && (panel.closest('[inert]')
-            || dockResizeBoundsChanged(previous.dockBounds, dockWidthBounds()))) {
-            preferredWidth = previous.preferredWidth;
-            importPreferredWidth = previous.importPreferredWidth;
-            if (previous.dockType) dockWidthPreferences.set(previous.dockType, previous.dockPreferredWidth);
-            expandedRect = previous.expandedRect;
-        } else if (previous.changed && previous.dockType) {
-            persistDockWidth(previous.dockType);
-        } else if (!expanded && previous.changed) persistWidthPreference();
-        if (previous.handle.hasPointerCapture?.(previous.id)) previous.handle.releasePointerCapture(previous.id);
-        position();
-    }
-    for (const [handle, kind] of [[dragHandle, 'drag'], [widthHandle, 'width'], [heightHandle, 'height'], [cornerHandle, 'both']]) {
-        handle.addEventListener('pointerdown', event => {
-            if (event.button !== 0 || panel.hidden || handle.hidden || handle.getAttribute('aria-disabled') === 'true' || (!expanded && kind !== 'width')) return;
-            event.preventDefault(); event.stopPropagation(); finishGesture(true);
-            const rect = panel.getBoundingClientRect();
-            const dockType = isDocked() ? current.type : null;
-            gesture = { kind, id: event.pointerId, handle, x: event.clientX, y: event.clientY,
-                rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
-                preferredWidth, importPreferredWidth, dockType, dockPreferredWidth: dockWidthPreferences.get(dockType),
-                dockBounds: dockType ? dockWidthBounds() : null,
-                expandedRect: expandedRect ? { ...expandedRect } : null, changed: false };
-            panel.classList.add(kind === 'drag' ? 'is-dragging' : 'is-resizing'); handle.setPointerCapture?.(event.pointerId);
-        });
-        handle.addEventListener('lostpointercapture', event => { if (gesture?.id === event.pointerId) finishGesture(true); });
-        handle.addEventListener('keydown', event => {
-            if (handle.hidden) return;
-            if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
-            if (!expanded && !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-            event.preventDefault(); event.stopPropagation(); finishGesture(true);
-            if (isDocked()) {
-                const { min, max } = dockWidthBounds();
-                const width = Math.round(panel.getBoundingClientRect().width);
-                const step = event.key === 'ArrowLeft' ? 10 : -10;
-                const requested = event.key === 'Home' ? min : event.key === 'End' ? max : width + step;
-                const next = clamp(requested, min, max);
-                if (next !== width) {
-                    dockWidthPreferences.set(current.type, next);
-                    persistDockWidth(current.type);
-                    positionDock();
-                }
-                return;
-            }
-            const rect = panel.getBoundingClientRect(), bounds = available();
-            const dx = event.key === 'ArrowRight' ? 10 : event.key === 'ArrowLeft' ? -10 : 0;
-            const dy = event.key === 'ArrowDown' ? 10 : event.key === 'ArrowUp' ? -10 : 0;
-            if (!expanded) {
-                setWidthPreference(clamp(event.key === 'Home' ? 280 : event.key === 'End' ? 960 : rect.width + dx, 280, 960));
-                persistWidthPreference();
-            } else if (kind === 'drag') {
-                expandedRect.left = clamp(rect.left + dx, 12, Math.max(12, windowRef.innerWidth - rect.width - 12));
-                expandedRect.top = clamp(rect.top + dy, bounds.top, Math.max(bounds.top, windowRef.innerHeight - rect.height - 12));
-            } else {
-                const maxWidth = Math.max(1, windowRef.innerWidth - rect.left - 12), maxHeight = Math.max(1, windowRef.innerHeight - rect.top - 12);
-                if (kind !== 'height') expandedRect.width = clamp(event.key === 'Home' ? 280 : event.key === 'End' ? maxWidth : rect.width + dx, Math.min(280, bounds.width), maxWidth);
-                if (kind !== 'width') expandedRect.height = clamp(event.key === 'Home' ? 160 : event.key === 'End' ? maxHeight : rect.height + dy, Math.min(160, bounds.height), maxHeight);
-            }
-            position();
-        });
-    }
-    windowRef.addEventListener('pointermove', event => {
-        if (!gesture || event.pointerId !== gesture.id) return;
-        event.preventDefault(); event.stopPropagation();
-        const { rect, kind } = gesture, dx = event.clientX - gesture.x, dy = event.clientY - gesture.y;
-        if (gesture.dockType) {
-            if (panel.closest('[inert]')) { finishGesture(true); return; }
-            const { min, max } = dockWidthBounds();
-            const startWidth = Math.round(rect.width);
-            const next = clamp(Math.round(startWidth - dx), min, max);
-            gesture.changed = next !== startWidth;
-            dockWidthPreferences.set(gesture.dockType, gesture.changed ? next : gesture.dockPreferredWidth);
-            positionDock();
-            return;
-        }
-        const bounds = available();
-        gesture.changed ||= Math.abs(dx) + Math.abs(dy) > 0;
-        if (!expanded) setWidthPreference(clamp(rect.width + dx, 280, 960));
-        else if (kind === 'drag') {
-            expandedRect.left = clamp(rect.left + dx, 12, Math.max(12, windowRef.innerWidth - rect.width - 12));
-            expandedRect.top = clamp(rect.top + dy, bounds.top, Math.max(bounds.top, windowRef.innerHeight - rect.height - 12));
-        } else {
-            if (kind !== 'height') expandedRect.width = clamp(rect.width + dx, Math.min(280, bounds.width), Math.max(1, windowRef.innerWidth - rect.left - 12));
-            if (kind !== 'width') expandedRect.height = clamp(rect.height + dy, Math.min(160, bounds.height), Math.max(1, windowRef.innerHeight - rect.top - 12));
-        }
-        position();
-    });
-    windowRef.addEventListener('pointerup', event => {
-        if (gesture?.id === event.pointerId) finishGesture();
-    });
-    windowRef.addEventListener('pointercancel', event => { if (gesture?.id === event.pointerId) finishGesture(true); });
-    windowRef.addEventListener('blur', () => { cancelDeferredRetouchDock(); finishGesture(true); });
-    windowRef.addEventListener('keydown', event => {
-        if (event.key !== 'Escape' || event.isComposing) return;
-        cancelDeferredRetouchDock();
-        if (!gesture?.dockType) return;
-        if (panel.closest('[inert]')) { finishGesture(true); return; }
-        event.preventDefault(); event.stopImmediatePropagation();
-        finishGesture(true);
-    }, true);
-    documentRef.addEventListener('cainflow:canvas-transform', () => {
-        if (!isDocked()) schedulePosition();
-    });
-    // The canvas transform has already been applied in this animation frame.
-    documentRef.addEventListener('cainflow:canvas-pan-frame', positionDuringCanvasPan);
-    windowRef.addEventListener('resize', () => { schedulePosition(); });
     return { install, selectionChanged, close, refreshNode, openNodeSettings,
         refreshSource: sourceId => {
             const targets = new Set(state.connections.filter(edge => edge.from.nodeId === sourceId).map(edge => edge.to.nodeId));

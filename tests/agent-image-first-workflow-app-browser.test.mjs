@@ -322,6 +322,7 @@ test('mixed legacy and canonical full-batch references preserve slot identities 
     // referenceImages; explicit ordering and the complete edge identity remain.
     const canonicalConnections = connections.map(edge => ({ ...edge, to: { ...edge.to, port: 'referenceImages' } }));
     const request = '@混合来源目标[target] 复制目标节点并优化副本提示词，保留全部参考来源及其顺序，等我确认后再运行';
+    const latestStatus = "([...document.querySelectorAll('.prompt-agent-canvas-plan [role=status]')].at(-1)?.textContent || '')";
     const reply = { intent: 'generate', message: '保留全部来源，只修改副本提示词', canvasPlan: { version: 1,
         steps: [{ id: 'revise', type: 'ImageGenerate', nodeId: 'target', parameters: { prompt: 'mixed references revised prompt' }, execute: true }],
         connections: ['disabled-source', 'legacy-source', 'canonical-source'].map((source, order) => ({ from: { ref: source, port: 'image' }, to: { ref: 'revise', port: 'referenceImages' }, type: 'image', order, evidence: '保留全部参考来源及其顺序' }))
@@ -362,14 +363,28 @@ test('mixed legacy and canonical full-batch references preserve slot identities 
         assert.equal(await app.evaluate("agentWorkflowRequests.find(request=>request.messages).messages.at(-1).content.filter(part=>part.type==='image_url').length"), 3, 'only the transport pixels are deduplicated');
         assert.equal(await app.evaluate("[...document.querySelectorAll('.prompt-agent-canvas-actions button')].find(button=>button.textContent==='仅应用').disabled"), true, 'the hand-selected target model is still required');
         await chooseModel(app, 'image', 'google'); await planAction(app, '仅应用');
-        await app.waitFor("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('已应用并保存')");
+        await app.waitFor(`${latestStatus}.includes('禁用来源')`);
+        const rejected = await saved(app);
+        assert.deepEqual(rejected.connections, canonicalConnections);
+        assert.equal(rejected.nodes.length, original.nodes.length);
+
+        const replacementRequest = '@混合来源目标[target] 复制目标节点并优化副本提示词，替换参考图，使用两份已启用来源且顺序不变，等我确认后再运行';
+        const replacementReply = { ...partialReply, message: '副本使用两份启用的参考来源',
+            canvasPlan: { ...partialReply.canvasPlan, connections: partialReply.canvasPlan.connections.map((edge, order) =>
+                ({ ...edge, order, evidence: '替换参考图' })) } };
+        await app.evaluate(`agentWorkflowReply=${JSON.stringify(replacementReply)}`);
+        await change(app, 'prompt-agent-input', replacementRequest);
+        await app.evaluate("document.getElementById('prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))");
+        await app.waitFor("document.querySelectorAll('.prompt-agent-canvas-plan').length===2");
+        await planAction(app, '仅应用');
+        await app.waitFor(`${latestStatus}.includes('已应用并保存')`);
         await waitForSaved(app, "fetch('/api/storage/documents/session').then(r=>r.json()).then(d=>d.value.nodes.filter(n=>n.prompt==='mixed references revised prompt').length===1)");
         const applied = await saved(app);
         const copy = applied.nodes.find(node=>node.prompt==='mixed references revised prompt');
         assert.notEqual(copy.id,'target');
         assert.equal(applied.nodes.find(node=>node.id==='target').prompt,'target local draft');
         assert.deepEqual(applied.connections.filter(edge=>connections.some(old=>old.id===edge.id)),canonicalConnections,'original edges and metadata remain unchanged');
-        assert.deepEqual(applied.connections.filter(edge=>edge.to.nodeId===copy.id).map(edge=>edge.from.nodeId),['disabled-source','legacy-source','canonical-source']);
+        assert.deepEqual(applied.connections.filter(edge=>edge.to.nodeId===copy.id).map(edge=>edge.from.nodeId),['legacy-source','canonical-source']);
         assert.equal(await app.evaluate('agentWorkflowRequests.filter(request=>request.contents).length'),0);
         await planAction(app,'仅应用');
         await app.waitFor("!document.querySelector('.prompt-agent-actions-primary .btn-primary').disabled");
@@ -382,12 +397,12 @@ test('mixed legacy and canonical full-batch references preserve slot identities 
         assert.equal(await app.evaluate('agentWorkflowRequests.filter(request=>request.contents).length'),0,'redo never executes');
         const expected = [originals.red, originals.blue, originals.red, originals.orange, originals.red].map(image => image.split(',')[1]);
         await app.evaluate('agentWorkflowFailNext=true'); await planAction(app, '运行');
-        await app.waitFor("agentWorkflowRequests.filter(request=>request.contents).length===1&&document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('未完成')");
+        await app.waitFor(`agentWorkflowRequests.filter(request=>request.contents).length===1&&${latestStatus}.includes('未完成')`);
         await app.evaluate("document.querySelector('#modal-error .modal-close')?.click()");
         await planAction(app, '重试未完成步骤');
-        await app.waitFor("agentWorkflowRequests.filter(request=>request.contents).length===2&&document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('执行结束')");
+        await app.waitFor(`agentWorkflowRequests.filter(request=>request.contents).length===2&&${latestStatus}.includes('执行结束')`);
         await planAction(app, '运行');
-        await app.waitFor("agentWorkflowRequests.filter(request=>request.contents).length===3&&document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('执行结束')");
+        await app.waitFor(`agentWorkflowRequests.filter(request=>request.contents).length===3&&${latestStatus}.includes('执行结束')`);
         const sent = await app.evaluate("agentWorkflowRequests.filter(request=>request.contents).map(request=>({pixels:request.contents.flatMap(content=>content.parts).filter(part=>part.inlineData).map(part=>part.inlineData.data),size:request.generationConfig.imageConfig}))");
         for (const request of sent) {
             assert.deepEqual(request.pixels, expected);
@@ -410,14 +425,14 @@ test('mixed legacy and canonical full-batch references preserve slot identities 
         assert.deepEqual(restored.connections, beforeReload.connections);
         for (const id of ['legacy-source', 'canonical-source']) assert.deepEqual(restored.nodes.find(node => node.id === id).mediaAssetKeys, keys(id));
         await planAction(app, '运行');
-        await app.waitFor("agentWorkflowRequests.filter(request=>request.contents).length===1&&document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('执行结束')");
+        await app.waitFor(`agentWorkflowRequests.filter(request=>request.contents).length===1&&${latestStatus}.includes('执行结束')`);
         assert.deepEqual(await app.evaluate("agentWorkflowRequests.find(request=>request.contents).contents.flatMap(content=>content.parts).filter(part=>part.inlineData).map(part=>part.inlineData.data)"), expected);
         await open(app, 'target');
         await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-group-toggle=more]').click();document.querySelector('[data-reference-connection=legacy-edge] .image-reference-thumbnail').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',altKey:true,bubbles:true,cancelable:true}))");
         await waitForSaved(app, "fetch('/api/storage/documents/session').then(response=>response.json()).then(document=>document.value.connections.find(edge=>edge.id==='legacy-edge').order>document.value.connections.find(edge=>edge.id==='canonical-edge').order)");
         const reordered = await saved(app);
         await planAction(app, '运行');
-        await app.waitFor("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('已变化')");
+        await app.waitFor(`${latestStatus}.includes('已变化')`);
         assert.equal(await app.evaluate('agentWorkflowRequests.filter(request=>request.contents).length'), 1);
         assert.deepEqual((await saved(app)).connections, reordered.connections, 'stale rejection does not silently undo the user source ordering');
     });

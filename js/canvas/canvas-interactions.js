@@ -1,3 +1,4 @@
+import { connectionTopologyChange } from './connection-projection.js';
 /**
  * 负责画布层级的交互事件，包括拖拽、框选、平移辅助与连线过程中的交互同步。
  */
@@ -329,7 +330,7 @@ export function createCanvasInteractionsApi({
             }
         }
         if (cloned) {
-            if (!settling) publishClonedConnections();
+            if (!settling) publishClonedConnections(dragging);
         } else if (dragProjection && moved) {
             if (!settling && typeof dragProjection.nodePositionsApplied === 'function') dragProjection.nodePositionsApplied();
             else dragProjection.changed();
@@ -340,8 +341,9 @@ export function createCanvasInteractionsApi({
         return cloned;
     }
 
-    function publishClonedConnections() {
-        updateAllConnections();
+    function publishClonedConnections(dragging) {
+        if (connectionProjection?.topologyChanged) connectionProjection.topologyChanged({ nodeIds: dragging.nodes });
+        else updateAllConnections();
         onConnectionsChanged();
     }
 
@@ -376,7 +378,7 @@ export function createCanvasInteractionsApi({
             node.el.classList.remove('is-interacting', 'connection-shake-armed');
             node.el.style.removeProperty('--connection-shake-progress');
         }
-        if (cloned) publishClonedConnections();
+        if (cloned) publishClonedConnections(dragging);
 
         if (!isCurrent || abort || !moved) {
             clearConnectionInsertPreview?.();
@@ -992,8 +994,10 @@ export function createCanvasInteractionsApi({
             }
             cuttingHistoryRecorded = true;
         }
-        state.connections = state.connections.filter(connection => !connectionsToRemove.has(connection.id));
-        updateAllConnections();
+        const before = state.connections;
+        state.connections = before.filter(connection => !connectionsToRemove.has(connection.id));
+        if (connectionProjection?.topologyChanged) connectionProjection.topologyChanged(connectionTopologyChange(before, state.connections));
+        else updateAllConnections();
         updatePortStyles();
         scheduleSave();
         onConnectionsChanged();

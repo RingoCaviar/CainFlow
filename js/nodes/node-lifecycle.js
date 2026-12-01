@@ -29,6 +29,7 @@ import { withMinimumMeasurementHeights } from './node-minimum-measurement.js';
 import { settleNodeContentLayout } from './node-layout-settlement.js';
 import { definitionHasCapability, NODE_CAPABILITIES } from './node-capabilities.js';
 import { isImageFirstCardNode, rememberImageFirstRestoredSize, getImageFirstRestoredSize } from './image-first-presentation.js';
+import { normalizeRestoredNodeSize } from './node-size-persistence.js';
 import { captureNodePersistenceExtensions } from './node-persistence-extensions.js';
 import { readGenerationRevision } from './image-generation-revision.js';
 import { isPendingImagePreview, syncNodeMediaAspect } from './node-media-aspect.js';
@@ -1426,15 +1427,6 @@ export function createNodeLifecycleApi({
         }
         let effectiveRestoreData = restoreData || getNodeDefaultRestoreData(normalizedType);
         const originalFile = isOriginalFileImport({ ...effectiveRestoreData, type });
-        if (effectiveRestoreData) {
-            const { collapsed, collapsedExpandedHeight, collapsedCollapsedExpandedHeight, ...expandedData } = effectiveRestoreData;
-            const legacyExpandedHeight = Number(collapsedExpandedHeight || collapsedCollapsedExpandedHeight);
-            if (collapsed === true) {
-                if (Number.isFinite(legacyExpandedHeight) && legacyExpandedHeight > 0) expandedData.height = legacyExpandedHeight;
-                else delete expandedData.height;
-            }
-            effectiveRestoreData = expandedData;
-        }
         if (originalFile) effectiveRestoreData = {
             ...effectiveRestoreData,
             importMode: 'original',
@@ -1444,18 +1436,10 @@ export function createNodeLifecycleApi({
         const id = effectiveRestoreData?.id ? effectiveRestoreData.id : generateId();
         const isChat = normalizedType === 'TextChat';
         const usesImageCard = isImageFirstCardNode(normalizedType);
-        const shouldNormalizeLegacyChatLayout = isChat && effectiveRestoreData && effectiveRestoreData.chatLayoutVersion !== 3;
-        const restoredUserResized = effectiveRestoreData?.userResized === true;
-        const initialUserResized = restoredUserResized && !shouldNormalizeLegacyChatLayout;
-        if (shouldNormalizeLegacyChatLayout) {
-            const { textareaHeights, ...restoredChatData } = effectiveRestoreData;
-            effectiveRestoreData = restoredChatData;
-        }
-        // Recalculate automatic card height while retaining saved editor sizes.
-        if (effectiveRestoreData && (usesImageCard || isChat) && !initialUserResized) {
-            const { height, ...restoredCardData } = effectiveRestoreData;
-            effectiveRestoreData = restoredCardData;
-        }
+        const { data: restored, restoredUserResized, initialUserResized } = normalizeRestoredNodeSize(effectiveRestoreData, {
+            type: normalizedType, usesImageCard
+        });
+        effectiveRestoreData = restored;
         const el = documentRef.createElement('div');
         el.className = `node ${config.cssClass}`;
         el.classList.toggle('node-file-import', originalFile);

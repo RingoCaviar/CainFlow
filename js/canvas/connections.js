@@ -1,3 +1,4 @@
+import { connectionTopologyChange } from './connection-projection.js';
 /**
  * 负责节点端口连线的创建、删除、渲染与样式更新，是画布连接关系的核心实现。
  */
@@ -1059,9 +1060,10 @@ export function createConnectionsApi({
         let nodeId = null;
         const rollback = () => {
             if (nodeId) {
+                const previous = state.connections;
                 state.connections = beforeConnections;
                 discardCreatedNode?.(nodeId);
-                updateAllConnections(); updatePortStyles(); onConnectionsChanged();
+                projectConnectionEdit(previous); updatePortStyles(); onConnectionsChanged();
             }
             edit?.cancel();
         };
@@ -1542,6 +1544,7 @@ export function createConnectionsApi({
     function deleteConnection(connectionId) {
         const connection = getConnectionById(connectionId);
         if (!connection || hasRunningEndpoint(connection)) return false;
+        const before = state.connections;
         state.connections = state.connections.filter((candidate) => candidate.id !== connectionId);
         pathById.get(connectionId)?.remove();
         pathById.delete(connectionId);
@@ -1549,8 +1552,7 @@ export function createConnectionsApi({
         curveGeometryById.delete(connectionId);
         canvasConnectionRenderer.remove?.(connectionId);
         removeFlowDecoration(connectionId);
-        rebuildConnectionIndex();
-        updateAllConnections();
+        projectConnectionEdit(before);
         updatePortStyles();
         scheduleSave();
         onConnectionsChanged();
@@ -1577,10 +1579,10 @@ export function createConnectionsApi({
         pushHistory();
         connections.splice(to, 0, connections.splice(from, 1)[0]);
         const orders = new Map(connections.map((connection, index) => [connection.id, index]));
+        const before = state.connections;
         state.connections = state.connections.map(connection => orders.has(connection.id)
             ? { ...connection, order: orders.get(connection.id) } : connection);
-        rebuildConnectionIndex();
-        updateAllConnections();
+        projectConnectionEdit(before);
         updatePortStyles();
         scheduleSave();
         onConnectionsChanged();
@@ -2106,6 +2108,7 @@ export function createConnectionsApi({
 
         try { state.dragging?.promoteHistory?.(); }
         catch (error) { clearConnectionInsertPreview(); showToast(error.message, 'warning'); return false; }
+        const before = state.connections;
         state.connections = state.connections.filter((candidate) => candidate.id !== conn.id);
         state.connections.push(
             {
@@ -2126,7 +2129,7 @@ export function createConnectionsApi({
         );
 
         clearConnectionInsertPreview();
-        updateAllConnections();
+        projectConnectionEdit(before);
         updatePortStyles();
         showToast('节点已插入连线', 'success');
         scheduleSave();
@@ -2778,10 +2781,15 @@ export function createConnectionsApi({
         return connections;
     }
 
-    function commitConnections(connections, message, change) {
-        state.connections = connections;
-        if (change && onTopologyChanged) onTopologyChanged(change);
+    function projectConnectionEdit(before, change) {
+        if (onTopologyChanged) onTopologyChanged(change || connectionTopologyChange(before, state.connections));
         else updateAllConnections();
+    }
+
+    function commitConnections(connections, message, change) {
+        const before = state.connections;
+        state.connections = connections;
+        projectConnectionEdit(before, change);
         updatePortStyles();
         showToast(message, 'success');
         scheduleSave();
@@ -2875,6 +2883,7 @@ export function createConnectionsApi({
         if (!edge || !isUniversalInputNode(targetNode)) return fail('输入连接已变化，请重新查看');
         if (state.canvasPlanApplying) return fail('画布方案正在应用，请稍后再修改');
         if (hasRunningEndpoint(edge)) return fail('节点正在运行，暂不能修改输入连接');
+        const before = [...state.connections];
         if (disconnect) {
             const error = recordHistory(); if (error) return fail(error);
             state.connections.splice(index, 1);
@@ -2894,7 +2903,8 @@ export function createConnectionsApi({
             if (policy.multiple && !Number.isFinite(Number(next.order))) next.order = getNextInputConnectionOrder(state.connections, next.to);
             state.connections[index] = next;
         }
-        updateAllConnections(); updatePortStyles(); scheduleSave(); onConnectionsChanged();
+        projectConnectionEdit(before);
+        updatePortStyles(); scheduleSave(); onConnectionsChanged();
         return { changed: true, error: '' };
     }
 
@@ -2904,8 +2914,10 @@ export function createConnectionsApi({
         if (!plan.connections) return { changed: false, error: '' };
         if (state.connections.some((edge, index) => edge !== plan.connections[index] && hasRunningEndpoint(edge))) return fail('节点正在运行，暂不能修改输入顺序');
         try { pushHistory(); } catch (error) { return fail(error.message || '画布正在修改，请稍后再交换'); }
+        const before = state.connections;
         state.connections = plan.connections;
-        updateAllConnections(); updatePortStyles(); scheduleSave(); onConnectionsChanged();
+        projectConnectionEdit(before);
+        updatePortStyles(); scheduleSave(); onConnectionsChanged();
         return { changed: true, error: '' };
     }
 

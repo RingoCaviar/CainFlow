@@ -90,9 +90,8 @@ export function referenceManifest(nodes, connections, targets, internalIds=[]) {
 }
 
 
-export function assertReferenceInputsPreserved(plan, connections, identity) {
+export function assertReferenceInputsPreserved(plan, connections, identity, projected) {
     const targets = new Set(plan.steps.filter(step => step.type === 'ImageGenerate').map(step => identity(step.id)));
-    const projected = projectPlanConnections(plan, connections, identity);
     for (const target of targets) {
         const permission = plan.referenceInputChange;
         if (['clear', 'replace'].includes(permission?.mode) && permission.targetNodeIds?.includes(target)) continue;

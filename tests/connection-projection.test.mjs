@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createConnectionProjection } from '../js/canvas/connection-projection.js';
+import { createConnectionProjection, connectionTopologyChange } from '../js/canvas/connection-projection.js';
 
 function createHarness({
     mismatches = [],
@@ -501,4 +501,14 @@ test('late workflow restoration alignment failures stay contained when reporting
         error: failure,
         reason: 'workflow-restored-late-frame'
     });
+});
+
+test('topology invalidation includes both endpoints of rewritten and removed edges', () => {
+    const wire = (id, from, to) => ({ id, from: { nodeId: from, port: 'image' }, to: { nodeId: to, port: 'referenceImages' } });
+    const kept = wire('kept', 'untouched', 'other');
+    const before = [kept, wire('rewire', 'old', 'target'), wire('removed', 'removed-source', 'target')];
+    const after = [{ ...kept }, wire('rewire', 'new', 'target')];
+    const change = connectionTopologyChange(before, after, ['moved']);
+    assert.deepEqual(new Set(change.nodeIds), new Set(['old', 'new', 'target', 'removed-source', 'moved']));
+    assert.deepEqual(new Set(change.connectionIds), new Set(['rewire', 'removed']));
 });

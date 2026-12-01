@@ -155,6 +155,14 @@ class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CanvasMcpServiceTests(unittest.TestCase):
+    def test_commerce_reference_error_identifies_the_source(self):
+        from backend.services.canvas_mcp_bridge import CanvasMcpService
+        rows, _ = CanvasMcpService._project_results([
+            {'nodeId': 'preview', 'succeeded': False, 'failureCategory': 'commerce_reference', 'commerceSourceId': 'product-set'}
+        ], include_images=False)
+        self.assertEqual(rows[0]['errorCode'], 'node_commerce_reference')
+        self.assertIn('product-set', rows[0]['error'])
+
     def call(self, port, method, args=None, token=TOKEN):
         status, body = external(port, method, args, token=token)
         self.assertEqual(status, 200, body)

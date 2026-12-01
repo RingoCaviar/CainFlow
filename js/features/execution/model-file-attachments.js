@@ -19,6 +19,8 @@ export function checkModelFileAttachments(files, { task, protocol, imageInput })
     if (task === 'image' && protocol !== 'google') {
         throw fileAttachmentError(`当前生图接口不支持原件附件「${files[0].name}」。请选择支持文件输入的 Gemini 生图接口，图片也可连接参考图。`);
     }
+    const empty = files.find(file => file?.size === 0);
+    if (empty) throw fileAttachmentError(`文件附件「${empty.name}」为空。`);
     if (task === 'chat' && imageInput === false) {
         const visualFile = files.find(file => {
             const mimeType = modelFileMime(file);
@@ -67,7 +69,6 @@ export async function prepareModelFileAttachments(input, options, { signal, read
         if (!file?.fileImport?.id || !file.version || !file.name || !Number.isSafeInteger(file.size)) {
             throw fileAttachmentError('文件附件缺少原文件引用，请重新定位原件。');
         }
-        if (file.size === 0) throw fileAttachmentError(`文件附件「${file.name}」为空。`);
         try {
             const data = await read(file, signal);
             if (!data) throw fileAttachmentError('未读取到原件数据。');

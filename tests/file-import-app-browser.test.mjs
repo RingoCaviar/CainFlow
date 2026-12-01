@@ -330,6 +330,49 @@ test('a restored text file sends original content to a live conversation', { tim
     });
 });
 
+test('running selected nodes keeps a missing external original from stopping an independent branch', { timeout: 30000 }, async () => {
+    await withAppBrowser({
+        autoCheckUpdatesOnLoad: false,
+        models: [{ id: 'model', modelId: 'chat', protocol: 'openai', taskType: 'chat', providerIds: ['p'] }],
+        providers: [{ id: 'p', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
+        nodes: [
+            { id: 'file', type: 'ImageImport', x: 60, y: 80, fileImport: { id: 'b'.repeat(32), name: 'missing.txt', kind: 'text' } },
+            { id: 'dependent', type: 'TextChat', x: 390, y: 80, apiConfigId: 'model', providerId: 'p', prompt: 'dependent fallback' },
+            { id: 'independent', type: 'TextChat', x: 390, y: 420, apiConfigId: 'model', providerId: 'p', prompt: 'independent request' }
+        ],
+        connections: [{ id: 'missing-wire', from: { nodeId: 'file', port: 'text' }, to: { nodeId: 'dependent', port: 'prompt' }, type: 'text' }]
+    }, async app => {
+        await app.evaluate(`(() => {
+            for (const [id, ctrlKey] of [['dependent', false], ['independent', true]]) {
+                const header = document.querySelector('#' + id + ' .node-header');
+                const pos = header.getBoundingClientRect();
+                const options = { bubbles:true, button:0, ctrlKey, clientX:pos.x+6, clientY:pos.y+6 };
+                header.dispatchEvent(new MouseEvent('mousedown', options));
+                window.dispatchEvent(new MouseEvent('mouseup', options));
+            }
+        })()`);
+        assert.deepEqual(await app.evaluate("[...document.querySelectorAll('.node.selected')].map(node => node.id).sort()"), ['dependent', 'independent']);
+        await runNode(app, 'dependent', true);
+        await app.waitFor("document.getElementById('dependent').classList.contains('error')");
+        await app.waitFor("document.querySelector('#modal-error.active')?.textContent.includes('找不到原文件')");
+        await app.waitFor("document.querySelector('#independent .chat-response-area')?.textContent.includes('独立分支完成')");
+        assert.deepEqual(await app.evaluate('window.selectedFileRequests'), ['independent request']);
+    }, { initScript: `(() => {
+        const originalFetch = window.fetch.bind(window);
+        window.selectedFileRequests = [];
+        window.fetch = (url, options) => {
+            if (String(url).startsWith('/api/storage/file-imports/info?')) {
+                return Promise.resolve(Response.json({ error: '找不到原文件。', code: 'missing' }, { status: 404 }));
+            }
+            if (url === '/proxy') {
+                window.selectedFileRequests.push(JSON.parse(options.body).messages.at(-1).content);
+                return Promise.resolve(Response.json({ choices: [{ message: { content: '独立分支完成' } }] }));
+            }
+            return originalFetch(url, options);
+        };
+    })()` });
+});
+
 test('official OpenAI receives a TXT through Responses even when local preview is unavailable', { timeout: 45000 }, async () => {
     await withAppBrowser({
         autoCheckUpdatesOnLoad: false,

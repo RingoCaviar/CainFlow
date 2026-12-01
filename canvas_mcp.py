@@ -244,6 +244,7 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
         """Create, edit, delete, connect or disconnect nodes in one undoable transaction.
 
         Use step IDs for connection targets and connectionId for a single wire. Returns the revision and step-to-node bindings.
+        Disabling a source preserves existing wires. A new or rewired connection requires the source to be enabled after the edit.
         Connect existing image outputs directly. Use assetKey from read_canvas nodes[].assets for a new ImageImport.
         For existing original files, use the output ports reported by read_canvas. Bind or replace original files in the desktop editor.
 

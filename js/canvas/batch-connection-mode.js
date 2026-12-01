@@ -8,6 +8,7 @@ export function createBatchConnectionModeApi({
     canvasContainer,
     pushHistory,
     updateAllConnections,
+    onTopologyChanged,
     updatePortStyles,
     enforceNodeContentMinimum = null,
     scheduleSave,
@@ -301,7 +302,8 @@ export function createBatchConnectionModeApi({
         });
         updatePortStyles();
         enforceEndpointNodeMinimum(pair);
-        updateAllConnections();
+        if (onTopologyChanged) onTopologyChanged({ nodeIds: [pair.output.nodeId, pair.input.nodeId] });
+        else updateAllConnections();
         refreshNodeVisuals();
         scheduleSave();
         onConnectionsChanged();

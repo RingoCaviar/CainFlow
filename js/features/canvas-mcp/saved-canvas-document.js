@@ -6,7 +6,7 @@ import { getAvailablePromptAgentImageModels } from '../prompt-agent/prompt-agent
 import { imageParameterCapabilities } from '../prompt-agent/prompt-agent-model.js';
 import { resolveAgentParameterPatch } from '../prompt-agent/prompt-agent-parameters.js';
 import { resolveDraftImageSize } from '../prompt-agent/prompt-agent-size.js';
-import { projectPlanConnections } from '../prompt-agent/prompt-agent-reference-inputs.js';
+import { validateCanvasPlanGraph } from '../prompt-agent/prompt-agent-canvas-plan.js';
 import { getImageAspectOptionsForProtocol, getImageResolutionOptionsForProtocol } from '../execution/image-generation-size.js';
 import { getEffectiveProtocol, getModelProviders } from '../execution/provider-request-utils.js';
 import { normalizeVisualStyle } from '../visual-style/visual-style.js';
@@ -33,25 +33,6 @@ function configuredImages(models, providers) {
                 };
             })
     })).filter(model => model.providers.length);
-}
-
-function assertAcyclic(connections, touched) {
-    const parents = new Map();
-    for (const { from, to } of connections) {
-        if (!parents.has(to.nodeId)) parents.set(to.nodeId, []);
-        parents.get(to.nodeId).push(from.nodeId);
-    }
-    const visiting = new Set();
-    const visited = new Set();
-    const visit = id => {
-        if (visiting.has(id)) throw new Error('方案与已有画布形成循环依赖');
-        if (visited.has(id)) return;
-        visiting.add(id);
-        for (const parent of parents.get(id) || []) visit(parent);
-        visiting.delete(id);
-        visited.add(id);
-    };
-    for (const id of touched) visit(id);
 }
 
 function newNode(step, id, index) {
@@ -134,6 +115,10 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
                 step.id, step.nodeId || stagedImports.get(step.id)?.nodeId || `node_${crypto.randomUUID()}`
             ]));
             const positions = new Map(next.nodes.map(node => [node.id, node]));
+            const connections = validateCanvasPlanGraph(plan, {
+                connections: next.connections, getNode: id => positions.get(id),
+                identity: ref => Object.hasOwn(bindings, ref) ? bindings[ref] : ref
+            });
             for (const [index, step] of plan.steps.entries()) {
                 const id = bindings[step.id];
                 const node = positions.get(id) || newNode(step, id, next.nodes.length + index);
@@ -186,9 +171,6 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
                 }
             }
             next.nodes = next.nodes.filter(node => !deleted.has(node.id));
-            const identity = ref => Object.hasOwn(bindings, ref) ? bindings[ref] : ref;
-            const connections = projectPlanConnections(plan, next.connections, identity);
-            assertAcyclic(connections, Object.values(bindings));
             next.connections = connections.map(link => ({ ...link, id: link.id || `conn_${crypto.randomUUID()}` }));
             document = next;
             updatedDocument = next;

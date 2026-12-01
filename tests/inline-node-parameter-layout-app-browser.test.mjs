@@ -262,6 +262,7 @@ test('chat restores automatic and manually resized card heights across reloads',
         await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', clickCount: 1 });
         const snapshot = await persist(app);
         const resized = snapshot.nodes.find(node => node.id === 'manual-chat');
+        assert.equal(resized.chatLayoutVersion, 3);
         assert.ok(resized.width > 440 && resized.height > 360);
         assert.ok(resized.textareaHeights.response > 240);
         assert.equal(snapshot.nodes.find(node => node.id === 'auto-chat').textareaHeights?.response, undefined);

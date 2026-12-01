@@ -114,3 +114,24 @@ export async function verifyCommerceReferenceContent({ settings, projection, rea
         return { status: 'unknown' };
     }
 }
+
+export function commerceOutputStatus(settings, projection) {
+    if (hasCommerceReferenceChange(settings, projection)) return 'stale';
+    if (!savedCommerceReferenceRevision(settings) && !settings?.plan?.sourceKey) return 'unverified';
+    if (!projection?.groups?.some(group => group.enabled)) return 'unverified';
+    return needsCommerceReferenceVerification(settings, projection) ? 'unverified' : 'available';
+}
+
+export async function canReuseCommerceOutput(state, node, readAsset) {
+    const settings = node.data?.commerceImageSet ?? node.commerceImageSet;
+    const projection = projectCommerceReferences(state, node.id);
+    const status = commerceOutputStatus(settings, projection);
+    if (status !== 'unverified') return status === 'available';
+    const sourceKey = settings?.plan?.sourceKey;
+    const contentKey = settings?.plan?.referenceContentKey;
+    const verification = await verifyCommerceReferenceContent({ settings, projection, readAsset });
+    const currentSettings = node.data?.commerceImageSet ?? node.commerceImageSet;
+    return verification.status === 'matched' && state.nodes.get(node.id) === node
+        && currentSettings?.plan?.sourceKey === sourceKey && currentSettings?.plan?.referenceContentKey === contentKey
+        && sameCommerceReferenceProjection(projection, projectCommerceReferences(state, node.id));
+}

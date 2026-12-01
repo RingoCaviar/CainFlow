@@ -20,6 +20,7 @@ import { normalizeProductRetouchSettings, readProductRetouchAnalysis } from '../
 import { readProductRetouchComparison } from '../features/product-retouch/product-retouch-comparison.js';
 import { readGenerationRevision } from './image-generation-revision.js';
 import { normalizePromptImageMentions } from './prompt-image-mentions.js';
+import { serializeNodeSize } from './node-size-persistence.js';
 
 export function createNodeSerializer({ state, documentRef }) {
     function getOrderedNodes() {
@@ -45,47 +46,17 @@ export function createNodeSerializer({ state, documentRef }) {
         return orderedEntries;
     }
 
-    function getNodeTextareaHeights(id) {
-        const heights = {};
-        const node = state.nodes.get(id);
-        const textareas = new Set(documentRef.querySelectorAll(`#${id} textarea[id^="${id}-"]`));
-        node?.parameterRoot?.querySelectorAll('textarea').forEach(element => textareas.add(element));
-        textareas.forEach((textarea) => {
-            const key = textarea.id.slice(`${id}-`.length);
-            // The legacy image editor's sizing script writes its automatic height inline.
-            if (node?.type === 'ImageGenerate' && key === 'prompt'
-                && !documentRef.defaultView?.CSS?.supports('field-sizing', 'content')) return;
-            const height = parseFloat(textarea.style.height);
-            if (key && Number.isFinite(height) && height > 0) {
-                heights[key] = Math.round(height);
-                heights.manual = true;
-            }
-        });
-        if (node?.type === 'TextChat' && node.userResized === true) {
-            // An automatic measurement is not a resize and must not become a fixed height on restore.
-            const responseArea = documentRef.getElementById(`${id}-response`);
-            const responseHeight = parseFloat(responseArea?.style.height);
-            if (Number.isFinite(responseHeight) && responseHeight > 0) {
-                heights.response = Math.round(responseHeight);
-            }
-        }
-        return Object.keys(heights).length > 0 ? heights : null;
-    }
-
     function serializeNodes(nodeIds = null) {
         const selected = nodeIds ? new Set(nodeIds) : null;
         const nodes = [];
         for (const [id, node] of getOrderedNodes()) {
             if (selected && !selected.has(id)) continue;
-            const isAutoSizedImageGenerate = node.type === 'ImageGenerate' && node.userResized !== true;
             const serialized = {
                 id,
                 type: node.type,
                 x: node.x,
                 y: node.y,
-                width: node.width || null,
-                height: isAutoSizedImageGenerate ? null : (node.height || null),
-                userResized: node.userResized === true,
+                ...serializeNodeSize(node, documentRef, id),
 
                 enabled: node.enabled,
                 lastDuration: node.lastDuration || null
@@ -105,9 +76,6 @@ export function createNodeSerializer({ state, documentRef }) {
             if (Array.isArray(node.data?.imageDescriptions) && node.data.imageDescriptions.some(Boolean)) {
                 serialized.imageDescriptions = Array.from(node.data.imageDescriptions, value => String(value || '').trim().slice(0, 2000));
             }
-            const textareaHeights = getNodeTextareaHeights(id);
-            if (textareaHeights) serialized.textareaHeights = textareaHeights;
-            if (node.type === 'TextChat') serialized.chatLayoutVersion = 3;
             if (node.type === 'ECommerceImageSet') {
                 serialized.commerceImageSet = normalizeCommerceImageSetState(node.data?.commerceImageSet);
             }

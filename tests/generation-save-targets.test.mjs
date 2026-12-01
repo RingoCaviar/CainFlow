@@ -237,7 +237,7 @@ test('an already running node in the run scope prevents preparation from changin
     assert.equal(f.saved, 0);
 });
 
-test('merging a run into the editable workflow preserves existing saves and current node positions', async () => {
+test('merging a run preserves existing saves and the editor’s latest position, manual size and auto reset', async () => {
     const f = fixture();
     f.connect('existing-save', { automatic: true });
     Object.assign(f.state, { workflowTabs: [], workflowOrder: [], workflowFolders: [] });
@@ -261,20 +261,31 @@ test('merging a run into the editable workflow preserves existing saves and curr
     assert.equal(snapshot.connections[0].to.nodeId, saveId);
     const runtimeNode = snapshot.nodes.find((node) => node.id === 'generate');
     runtimeNode.lastDuration = 1200;
+    Object.assign(runtimeNode, { width: 340, height: 230, userResized: true, textareaHeights: { prompt: 140, manual: true } });
     f.source.x = 180;
     f.source.y = -90;
-    manager.updateWorkflowTabDataById('workflow-a', snapshot, {
+    Object.assign(f.source, { width: 450, height: 320, userResized: true });
+    const mergeOptions = {
         mergeRunResults: true, mergeWithCanvas: true,
         baseNodeIds: new Set(snapshot.nodes.map((node) => node.id)),
         baseConnectionIds: new Set(snapshot.connections.map((connection) => connection.id)),
         mergeNodeIds: new Set(f.core.resolveExecutionPlan(prepared).nodeIds)
-    });
+    };
+    manager.updateWorkflowTabDataById('workflow-a', snapshot, mergeOptions);
     const nextSnapshot = manager.getWorkflowTabSnapshot('A');
     assert.ok(nextSnapshot.nodes.some((node) => node.id === saveId));
     assert.equal(nextSnapshot.connections[0].to.nodeId, saveId);
     const mergedNode = nextSnapshot.nodes.find((node) => node.id === 'generate');
     assert.equal(mergedNode.lastDuration, runtimeNode.lastDuration);
     assert.deepEqual([mergedNode.x, mergedNode.y], [180, -90]);
+    assert.deepEqual([mergedNode.width, mergedNode.height, mergedNode.userResized], [450, 320, true]);
+    assert.equal(Object.hasOwn(mergedNode, 'textareaHeights'), false);
+
+    Object.assign(f.source, { width: 410, height: 195, userResized: false });
+    manager.updateWorkflowTabDataById('workflow-a', snapshot, mergeOptions);
+    const reset = manager.getWorkflowTabSnapshot('A').nodes.find(node => node.id === 'generate');
+    assert.deepEqual([reset.width, reset.height, reset.userResized], [410, null, false]);
+    assert.equal(Object.hasOwn(reset, 'textareaHeights'), false);
 });
 
 test('automatic-save identity survives real node serialization and restoration', () => {

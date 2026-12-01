@@ -1,21 +1,18 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { getPrimaryImageInput, getPrimaryTextInput } from '../execution/execution-data-utils.js';
-import { resolveImageRequestSize } from '../execution/image-generation-size.js';
+import { getPrimaryTextInput } from '../execution/execution-data-utils.js';
+import { buildImageRequestPrompt, createImageRequestPlan } from '../execution/image-request-plan.js';
 import { buildOpenAiImageEditFormData } from '../execution/openai-image-edit-form.js';
 import {
-    buildDoubaoVideoRequest, buildGoogleImageRequest, buildNewApiAsyncImageRequest, buildOpenAiImageRequest, buildOpenAiVideoRequest,
-    buildTtapiImageRequest, buildTtapiOpenAiImageRequest, buildUnifiedVideoRequest,
+    buildDoubaoVideoRequest, buildOpenAiVideoRequest, buildUnifiedVideoRequest,
     extractAsyncImageResult, extractAsyncImageStatus, extractAsyncImageTaskId, extractImageResult, getEffectiveProtocol,
     extractVideoResult, extractVideoStatus, extractVideoTaskId, getOpenAiImageContents, getResolvedProviderForModel, resolveProviderUrl
 } from '../execution/provider-request-utils.js';
 import { createChatRequestPlan, requestChatCompletion } from '../execution/chat-request-plan.js';
 import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileRejection, prepareModelFileAttachments } from '../execution/model-file-attachments.js';
 import { appendReferenceDescriptions } from '../execution/reference-image-description.js';
-import { applyThinking } from '../execution/thinking-config.js';
 import { getProtocolSnapshot } from '../execution/protocols/index.js';
 import { buildMultipartFormData } from '../execution/protocols/multipart-transport-adapter.js';
 import { compileVideoProtocol } from '../execution/protocols/video-protocol-compiler.js';
-import { buildVisualStylePrompt, resolveVisualStyle } from '../visual-style/visual-style.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
 import { validateUniversalImageInputs } from '../../nodes/universal-input-policy.js';
 import { resolveVideoExecutionInputRecord } from '../../nodes/video-execution-input-record.js';
@@ -96,35 +93,18 @@ async function waitForAsyncImage(createResult, { model, provider, protocol, requ
 }
 
 export async function generateSavedImages(node, inputs, { state, signal, requestProvider, resolveMentions, publishImage, readAttachment }) {
-    const { model, provider, protocol } = modelConfiguration(state, node, 'image');
+    const { model, provider } = modelConfiguration(state, node, 'image');
     const settings = readImageGenerationSettings(node);
-    const style = buildVisualStylePrompt(resolveVisualStyle(state, node.id, inputs), { lettering: true });
-    const userPrompt = getPrimaryTextInput(inputs.prompt) || settings.protocolParams.prompt || settings.prompt;
-    const combined = [userPrompt, getPrimaryTextInput(inputs.camera_prompt), style].map(value => String(value || '').trim()).filter(Boolean).join('\n\n');
-    const promptText = [settings.protocolParams.systemPrompt, appendReferenceDescriptions(combined, state, node.id)]
-        .map(value => String(value || '').trim()).filter(Boolean).join('\n');
+    const promptText = buildImageRequestPrompt({ state, nodeId: node.id, settings, inputs });
     const resolved = await resolveMentions(node, inputs, [promptText], { signal });
     const [prompt] = resolved.prompts;
     inputs = resolved.inputs;
     if (!prompt) throw savedExecutionError('input');
     if (validateUniversalImageInputs({ state, node, inputs })) throw savedExecutionError('input');
-    const { aspect, resolution } = resolveImageRequestSize({ ...settings, modelId: model.modelId, protocol });
-    const asyncImage = protocol === 'newapi-image-async';
-    const url = resolveProviderUrl(provider, model, 'image', { inputs, action: asyncImage ? 'create' : undefined });
-    const attachments = await prepareModelFileAttachments(inputs[FILE_ATTACHMENTS_PORT], {
-        task: 'image', protocol
-    }, { signal, read: readAttachment });
-    const edit = protocol === 'openai' && /\/images\/edits\/?(?:$|[?#])/i.test(url);
-    const maskValue = getPrimaryImageInput(inputs.mask);
-    const mask = edit && maskValue ? { data: maskValue, name: 'mask.png' } : null;
-    const params = { modelCfg: model, prompt, resolution, aspect, inputs, quality: settings.quality,
-        moderation: settings.moderation, background: settings.background, searchEnabled: settings.search,
-        protocolParams: settings.protocolParams, protocol, url, edit, mask };
-    const body = asyncImage ? buildNewApiAsyncImageRequest(params)
-        : protocol === 'google' ? buildGoogleImageRequest({ ...params, modelId: model.modelId, attachments })
-        : protocol === 'ttapi' ? buildTtapiImageRequest(params)
-            : protocol === 'ttapi-openai' ? buildTtapiOpenAiImageRequest(params) : buildOpenAiImageRequest(params);
-    if (!asyncImage) applyThinking(body, { model, provider, task: 'image', protocol }, node.data.thinking);
+    const requestPlan = createImageRequestPlan({ model, provider, settings, prompt, inputs, thinking: node.data.thinking });
+    const { protocol, asyncImage, edit, url } = requestPlan;
+    const attachments = await requestPlan.readAttachments({ signal, read: readAttachment });
+    const body = requestPlan.buildBody(attachments);
 
     for (let index = 0; index < settings.generationCount; index++) {
         signal?.throwIfAborted();

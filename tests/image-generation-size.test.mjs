@@ -13,7 +13,11 @@ import { getGoogleImageCapabilities } from '../js/features/execution/google-imag
 import { createNodeMarkup } from '../js/nodes/node-view-factory.js';
 import { imageGenerateNode } from '../js/nodes/types/image-generate.js';
 import { createExecutionCoreApi } from '../js/features/execution/execution-core.js';
+import { executeSavedWorkflow } from '../js/features/canvas-mcp/saved-canvas-execution.js';
 import { buildGoogleImageRequest, buildNewApiAsyncImageRequest, buildTtapiImageRequest, validateOpenAiImageResolutionOptions } from '../js/features/execution/provider-request-utils.js';
+import '../js/features/execution/protocols/google.js';
+import '../js/features/execution/protocols/openai.js';
+import '../js/features/execution/protocols/newapi-image-async.js';
 
 test('OpenAI resolution tiers and ratios produce valid exact request sizes', () => {
     assert.equal(validateOpenAiImageResolutionOptions(), true);
@@ -245,4 +249,107 @@ test('unmounted generation controls use the same saved request for preview and e
         {prompt:'winter station',size:'1536x1024',quality:'high',moderation:'low',background:'transparent'});
     await assert.rejects(api.nodeHandlers.ImageGenerate(node,{},new AbortController().signal),/captured saved request/);
     assert.deepEqual(sentBody,preview.requestBody);
+});
+
+test('the async image protocol rejects an incompatible retained thinking draft before sending', async () => {
+    const node = { id: 'image', type: 'ImageGenerate', apiConfigId: 'model', providerId: 'provider',
+        data: { prompt: 'async image', thinking: { mode: 'level', value: 'high' } } };
+    let sends = 0;
+    const api = createExecutionCoreApi({ state: { nodes: new Map([[node.id, node]]), connections: [],
+        models: [{ id: 'model', modelId: 'async-image', protocol: 'newapi-image-async', providerIds: ['provider'] }],
+        providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }] }, nodeConfigs: {},
+        documentRef: { getElementById: () => null, querySelectorAll: () => [] },
+        windowRef: { requestAnimationFrame: callback => callback() },
+        fetchRef: async () => { sends++; throw new Error('unexpected request'); },
+        showToast() {}, addLog() {}, fitNodeToContent() {}, getAbortMessage: () => '' });
+    assert.throws(() => api.buildNodeRequestPreview(node.id), /思考设置不可用/);
+    await assert.rejects(api.nodeHandlers.ImageGenerate(node, {}, new AbortController().signal), /思考设置不可用/);
+    assert.equal(sends, 0);
+});
+
+test('image request preview and both runs agree on Gemini defaults and only execution sends original bytes', async t => {
+    const file = { id: 'file', type: 'ImageImport', fileImport: {
+        id: 'private-reference', name: 'brief.txt', mime: 'text/plain', size: 6, data: 'PRIVATE_FILE_BYTES'
+    } };
+    const node = { id: 'image', type: 'ImageGenerate', apiConfigId: 'model', providerId: 'provider',
+        data: { prompt: '冬日车站', aspect: '16:9', resolution: '2K' } };
+    const model = { id: 'model', modelId: 'gemini-3.1-flash-image', protocol: 'google', taskType: 'image', providerIds: ['provider'] };
+    const provider = { id: 'provider', endpoint: 'https://generativelanguage.googleapis.com', type: 'google', apikey: 'private-provider-key' };
+    const state = { models: [model], providers: [provider], nodes: new Map([[file.id, file], [node.id, node]]),
+        connections: [{ id: 'wire', from: { nodeId: file.id, port: 'file' }, to: { nodeId: node.id, port: 'fileAttachments' }, type: 'file' }] };
+    let liveBody, savedBody, localReads = 0;
+    const originalUrl = '/api/storage/file-imports/content?workflowId=w&nodeId=file&referenceId=private-reference&v=v1';
+    t.mock.method(globalThis, 'fetch', async url => {
+        assert.equal(url, originalUrl);
+        localReads++;
+        return new Response(new TextEncoder().encode('origin'));
+    });
+    const api = createExecutionCoreApi({ state, nodeConfigs: {},
+        documentRef: { getElementById: () => null, querySelectorAll: () => [] },
+        windowRef: { requestAnimationFrame: callback => callback() },
+        fetchRef: async (_url, options) => { liveBody = JSON.parse(options.body); throw new Error('request captured'); },
+        showToast() {}, addLog() {}, getProxyHeaders: () => ({}), classifyProviderError: () => ({ message: 'request captured' }),
+        logRequestToPanel() {}, fitNodeToContent() {}, getAbortMessage: () => ''
+    });
+    const preview = await api.buildNodeRequestPreview(node.id);
+    assert.match(preview.url, /key=\[REDACTED\]/);
+    assert.equal(preview.requestBody.contents[0].parts[0].text, '冬日车站');
+    assert.deepEqual(preview.requestBody.generationConfig.imageConfig, { aspectRatio: '16:9', imageSize: '2K' });
+    assert.deepEqual(preview.requestBody.attachments, [{ name: 'brief.txt', mimeType: 'text/plain', size: 6 }]);
+    assert.doesNotMatch(JSON.stringify(preview), /private-provider-key|private-reference|PRIVATE_FILE_BYTES/);
+    assert.equal(localReads, 0);
+    assert.equal(liveBody, undefined);
+
+    await assert.rejects(api.nodeHandlers.ImageGenerate(node, { fileAttachments: [{
+        name: 'brief.txt', mime: 'text/plain', size: 6, version: 'v1', url: originalUrl, fileImport: { id: 'private-reference' }
+    }] }, new AbortController().signal), /request captured/);
+    assert.equal(localReads, 1);
+    assert.deepEqual(liveBody.generationConfig, preview.requestBody.generationConfig);
+    assert.deepEqual(liveBody.contents[0].parts, [
+        { text: '冬日车站' }, { inlineData: { mimeType: 'text/plain', data: 'b3JpZ2lu' } }
+    ]);
+    const result = await executeSavedWorkflow({ document: { workflowId: 'w', nodes: [file, { ...node, ...node.data }],
+        connections: state.connections }, models: [model], providers: [provider],
+        async loadFileValue(_nodeId, _referenceId, kind, version) {
+            if (kind === 'original') return { name: 'brief.txt', mime: 'text/plain', kind: 'text', size: 6, version: 'v1' };
+            assert.deepEqual([kind, version], ['attachment', 'v1']);
+            return 'b3JpZ2lu';
+        },
+        async saveMedia() { return 'media:generated'; },
+        async requestProvider({ body }) {
+            savedBody = JSON.parse(body);
+            return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'YQ==' } }] } }] });
+        }
+    });
+    assert.equal(result.outcome, 'completed', JSON.stringify(result.nodeResults));
+    assert.deepEqual(savedBody, liveBody);
+
+    const relay = { id: 'relay', type: 'TextMerge', fileDerivedText: true, data: { texts: ['PRIVATE_FILE_BYTES'] } };
+    state.nodes.set(relay.id, relay);
+    state.connections.push(
+        { id: 'file-text', from: { nodeId: file.id, port: 'text' }, to: { nodeId: relay.id, port: 'text_1' }, type: 'text' },
+        { id: 'relayed-prompt', from: { nodeId: relay.id, port: 'text' }, to: { nodeId: node.id, port: 'prompt' }, type: 'text' }
+    );
+    const privatePreview = await api.buildNodeRequestPreview(node.id);
+    assert.doesNotMatch(JSON.stringify(privatePreview), /PRIVATE_FILE_BYTES/);
+    assert.match(privatePreview.note, /运行时读取/);
+    assert.equal(localReads, 1);
+
+    file.fileImport.size = 0;
+    const emptyPreview = await api.buildNodeRequestPreview(node.id);
+    assert.match(emptyPreview.note, /文件附件「brief.txt」为空/);
+    file.fileImport.size = 6;
+
+    provider.autoComplete = false;
+    provider.endpoint = 'https://example:test-secret@controlled.test/v1/image?access_token=secret-placeholder';
+    const customEndpoint = await api.buildNodeRequestPreview(node.id);
+    assert.doesNotMatch(customEndpoint.url, /test-secret|secret-placeholder/);
+    assert.match(customEndpoint.url, /access_token=\[REDACTED\]/);
+    provider.autoComplete = true;
+    model.modelId = 'gpt-image-2';
+    model.protocol = provider.type = 'openai';
+    provider.endpoint = 'https://api.openai.com/v1';
+    const incompatible = await api.buildNodeRequestPreview(node.id);
+    assert.match(incompatible.note, /不支持原件附件「brief.txt」/);
+    assert.match(incompatible.requestBody.prompt, /运行时读取原文件文本/);
 });
