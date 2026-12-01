@@ -4,7 +4,8 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withAppBrowser } from './helpers/app-browser.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
-import { runNode } from './helpers/image-first-integrated-fixture.mjs';
+import { openParameters, runNode } from './helpers/image-first-integrated-fixture.mjs';
+import { commerceImageSetSourceKey, normalizeCommerceImageSetPlan } from '../js/features/ecommerce-image-set/commerce-image-set-plan.js';
 
 test('one Import card switches between file drops, URL and managed images', { timeout: 45000 }, async () => {
     const reference = 'a'.repeat(32), droppedReference = 'b'.repeat(32);
@@ -291,9 +292,18 @@ test('a connected original image appears as a chat reference before running and 
         assert.equal(await app.evaluate("document.querySelector('.fullscreen-overlay img').src"),
             await app.evaluate("document.querySelector('#file [data-file-import-image]').src"));
         await app.evaluate("document.querySelector('.fullscreen-overlay .fullscreen-close').click()");
+        await app.evaluate(`const prompt = document.getElementById('chat-prompt');
+            prompt.focus(); prompt.value = '描述 @'; prompt.setSelectionRange(prompt.value.length, prompt.value.length);
+            prompt.dispatchEvent(new Event('input', { bubbles: true }));`);
+        await app.waitFor("!!document.querySelector('.image-mention-picker')");
+        assert.deepEqual(await app.evaluate("[...document.querySelectorAll('.image-mention-option .image-mention-name')].map(el => el.textContent)"), ['cover.png']);
+        await app.waitFor("document.querySelector('.image-mention-option img')?.naturalWidth > 0");
+        await app.evaluate("document.querySelector('.image-mention-option').click()");
+        await app.waitFor("document.getElementById('chat-prompt').value.includes('@图片1')");
         await runNode(app, 'chat', true);
         await app.waitFor("Boolean(window.sentImages)");
         assert.deepEqual(await app.evaluate('window.sentImages'), ['data:image/png;base64,' + image.toString('base64')]);
+        assert.match(await app.evaluate('window.sentPrompt'), /描述 参考图 1/);
         await app.waitFor("document.getElementById('chat-response').textContent.includes('收到图片')");
         await app.send('Fetch.disable', {});
         unregister();
@@ -305,12 +315,87 @@ test('a connected original image appears as a chat reference before running and 
                 : Response.json({ code: 'missing' }, { status: 404 }));
             if (url === '/proxy') {
                 const message = JSON.parse(options.body).messages.findLast(item => item.role === 'user');
+                window.sentPrompt = message.content.find(part => part.type === 'text')?.text;
                 window.sentImages = message.content.filter(part => part.type === 'image_url').map(part => part.image_url.url);
                 return Promise.resolve(Response.json({ choices: [{ message: { content: '收到图片' } }] }));
             }
             return nativeFetch(url, options);
         };
     })()` });
+});
+
+test('local originals can be mentioned from each canvas prompt editor and the Agent composer', { timeout: 60000 }, async () => {
+    const png = await readFile(new URL('./fixtures/reference-red.png', import.meta.url));
+    const commerce = { platformId: 'amazon', selectedShotIds: ['detail'] };
+    commerce.plan = normalizeCommerceImageSetPlan({ sellingPoints: [], shots: [{ id: 'detail', prompt: '商品细节' }] }, 'amazon', ['detail'], commerce);
+    commerce.plan.sourceKey = await commerceImageSetSourceKey({ settings: commerce, references: ['data:image/png;base64,' + png.toString('base64')] });
+    const targets = [
+        { id: 'chat', type: 'TextChat', apiConfigId: 'chat' },
+        { id: 'image', type: 'ImageGenerate', apiConfigId: 'image' },
+        { id: 'video', type: 'VideoGenerate', apiConfigId: 'video' },
+        { id: 'commerce', type: 'ECommerceImageSet', commerceImageSet: commerce }
+    ];
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false,
+        models: [['chat', 'openai', 'gpt-4o'], ['image', 'openai', 'gpt-image-2'], ['video', 'doubao-video', 'doubao-seedance-1-5-pro']]
+            .map(([id, protocol, modelId]) => ({ id, protocol, modelId, taskType: id, name: id, providerIds: ['p'] })),
+        providers: [{ id: 'p', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
+        nodes: [{ id: 'file', type: 'ImageImport', fileImport: { id: 'a'.repeat(32), kind: 'image', name: 'cover.png' } },
+            ...targets.map(node => ({ ...node, providerId: 'p', x: 150, y: 10 }))],
+        connections: targets.map(({ id }) => ({ id: 'edge-' + id, from: { nodeId: 'file', port: 'image' },
+            to: { nodeId: id, port: 'referenceImages' }, type: 'image' }))
+    }, async app => {
+        const unregister = app.onProtocolEvent(({ method, params }) => {
+            if (method === 'Fetch.requestPaused') void app.send('Fetch.fulfillRequest', { requestId: params.requestId,
+                responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'image/png' }], body: png.toString('base64') });
+        });
+        await app.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/storage/file-imports/content?*' }] });
+        await app.evaluate('window.originalReady = true');
+        await app.waitFor("document.querySelector('#file [data-file-import-image]').naturalWidth > 0");
+        async function choose(selector, mode = 'upstream') {
+            await app.evaluate(`(() => {
+                const input = document.querySelector(${JSON.stringify(selector)});
+                if (!input) throw Error('missing field ' + ${JSON.stringify(selector)});
+                for (let el = input.parentElement; el; el = el.parentElement) if (el.tagName === 'DETAILS') el.open = true;
+                input.scrollIntoView({ block: 'center' }); input.focus(); input.value += ' @';
+                input.setSelectionRange(input.value.length, input.value.length);
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            })()`);
+            assert.ok(await app.evaluate("!!document.querySelector('.image-mention-picker')"), selector);
+            await app.evaluate(`document.querySelector('.image-mention-picker [data-mention-mode=${mode}]').click()`);
+            const option = "[...document.querySelectorAll('.image-mention-option')].find(row=>row.querySelector('.image-mention-name').textContent==='cover.png')";
+            await app.waitFor(`${option}?.querySelector('img')?.naturalWidth > 0`);
+            await app.evaluate(`${option}.click()`);
+            await app.waitFor(`document.querySelector(${JSON.stringify(selector)}).value.includes('@图片1')`);
+        }
+        await openParameters(app, 'chat');
+        await choose('#chat-prompt');
+        await openParameters(app, 'chat', 'answer');
+        await choose('#chat-sysprompt');
+        await openParameters(app, 'image');
+        await choose('#image-prompt');
+        await openParameters(app, 'image', 'more');
+        await choose('#image-param-systemPrompt');
+        await openParameters(app, 'commerce');
+        await app.evaluate("document.querySelector('[data-commerce-shot-id=detail] .commerce-image-set-shot-toggle').click()");
+        await choose('[data-commerce-shot-id=detail] [data-commerce-shot-field=prompt]');
+        await choose('#video-param-prompt');
+        await choose('#video-param-systemPrompt');
+        assert.match(await app.evaluate("document.getElementById('video-prompt').placeholder"), /@ 引用图片/,
+            'the fallback video prompt retains its picker binding when a protocol supplies the visible editor');
+        await app.evaluate("document.getElementById('image').dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0})); document.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,button:0}))");
+        await app.evaluate("document.getElementById('btn-prompt-agent').click()");
+        await choose('#prompt-agent-input');
+        await choose('#prompt-agent-input', 'scene');
+        await app.waitFor("document.querySelector('.prompt-agent-reference:not(.is-loading) img')?.src.startsWith('data:image/')");
+        assert.equal(await app.evaluate("document.querySelector('.prompt-agent-reference:not(.is-loading)').dataset.sourceNodeId"), 'file');
+        assert.deepEqual(await app.evaluate("[...document.querySelectorAll('.prompt-agent-reference img')].map(image => image.src)"),
+            ['data:image/png;base64,' + png.toString('base64')]);
+        await app.send('Fetch.disable', {});
+        unregister();
+    }, { initScript: `const originalFetch = window.fetch.bind(window);
+        window.fetch = (url, opts) => String(url).startsWith('/api/storage/file-imports/info?')
+            ? Promise.resolve(window.originalReady ? Response.json({ kind: 'image', mime: 'image/png', version: 'v1' })
+                : Response.json({ code: 'missing' }, { status: 404 })) : originalFetch(url, opts);` });
 });
 
 test('a restored text file sends original content to a live conversation', { timeout: 45000 }, async () => {

@@ -9,6 +9,29 @@ const remote = 'https://example.invalid/reference.png';
 const stateFor = (nodes, connections = []) => ({ nodes: new Map(nodes.map(node => [node.id, node])), connections });
 const edge = (id, from, to, port, order) => ({ id, from: { nodeId: from, port: 'image' }, to: { nodeId: to, port }, order });
 
+test('connected originals and generated images share chat reference numbers in live and saved workflows', async () => {
+    const reference = { id: 'b'.repeat(32), kind: 'image', name: 'cover.png' };
+    const previewUrl = '/api/storage/file-imports/content?workflowId=w&nodeId=local&referenceId=' + reference.id + '&v=1';
+    const local = { id: 'local', type: 'ImageImport', fileImport: reference, originalImagePreviewUrl: previewUrl, fileImportStatus: 'ready' };
+    const generated = { id: 'generated', type: 'ImageGenerate', data: { imageList: [red, blue, yellow] } };
+    const chat = { id: 'chat', type: 'TextChat' };
+    const state = { ...stateFor([local, generated, chat], [
+        edge('batch', 'generated', 'chat', 'referenceImages', 2), edge('original', 'local', 'chat', 'referenceImages', 1)
+    ]), activeWorkflowId: 'w' };
+    const catalog = createReferenceImageCatalog({ state });
+    const slots = () => catalog.getUpstream('chat').map(item => [item.sourceNodeId, item.referenceNumber]);
+    const expected = [['local', 1], ['generated', 2], ['generated', 3], ['generated', 4]];
+    assert.deepEqual(slots(), expected);
+    const [first] = catalog.getUpstream('chat');
+    assert.equal(first.name, reference.name);
+    assert.equal(await catalog.readThumbnail(first), previewUrl);
+    delete local.originalImagePreviewUrl;
+    local.fileImportStatus = 'missing';
+    assert.deepEqual(slots(), [['generated', 1], ['generated', 2], ['generated', 3]]);
+    delete local.fileImportStatus;
+    assert.deepEqual(slots(), expected, 'a saved run resolves the connected slot without a mounted preview');
+});
+
 test('the camera scene candidate uses only its rendered preview, independently of the input photo', async () => {
     const camera = { id: 'camera', type: 'CameraControl', data: { cameraPreviewImage: blue, image: red,
         imageCount: 2, mediaAssetKeys: ['media:input1', 'media:input2'], imagePreviewThumbnail: red } };

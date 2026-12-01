@@ -85,6 +85,17 @@ export async function readFileImportInfo(workflowId, nodeId, fileImport) {
     return (await fileImportResponse(fileImportUrl('info', workflowId, nodeId, fileImport))).json();
 }
 
+export async function readOriginalImageDataUrl(url) {
+    if (!isOriginalFileUrl(url)) throw new Error('无法读取原件图片。');
+    const blob = await (await fileImportResponse(url)).blob();
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+    });
+}
+
 async function readBrowserFileOutput(workflowId, nodeId, reference, port, info, displayImage) {
     if (port === 'text') return readFileImportText(workflowId, nodeId, reference, info.version);
     const value = originalFileValue(workflowId, nodeId, reference, info);
@@ -95,13 +106,7 @@ async function readBrowserFileOutput(workflowId, nodeId, reference, port, info, 
     if (port === 'image') {
         // Display nodes consume the original URL. Provider and processing nodes consume its bytes in memory.
         if (displayImage) return value.url;
-        const blob = await (await fileImportResponse(value.url)).blob();
-        return new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(reader.result);
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-        });
+        return readOriginalImageDataUrl(value.url);
     }
     return value;
 }

@@ -7,6 +7,8 @@ import { normalizePromptAgentParameters, readPromptAgentParameterSchema, getProm
     from './prompt-agent-parameters.js';
 import { getCanonicalImageList, getImageImportMediaAssetReferences, getPrimaryTextInput } from '../execution/execution-data-utils.js';
 import { projectImageOutput } from '../../nodes/image-output-projection.js';
+import { describeCanvasImageSlot } from '../media/reference-image-catalog.js';
+import { isOriginalFileImport, readOriginalImageDataUrl } from '../workflow/file-import.js';
 import { projectImageReferences } from '../../nodes/image-reference-projection.js';
 import { validateUniversalImageInputs } from '../../nodes/universal-input-policy.js';
 import { getProtocol } from '../execution/protocols/index.js';
@@ -85,6 +87,12 @@ export function createPromptAgentNodeAdapter({
         for (const node of state?.nodes?.values() || []) {
             if (node.type !== 'ImageImport') continue;
             importIndex += 1;
+            if (isOriginalFileImport(node)) {
+                const slot = describeCanvasImageSlot(node, 'image', 0);
+                if (slot?.previewUrl) references.push({ referenceId: slot.sourceId, sourceNodeId: node.id, sourceImageIndex: 0,
+                    name: slot.name, description: slot.description, previewUrl: slot.previewUrl });
+                continue;
+            }
             const mode = readValue(node, 'import-mode', node.importMode || 'upload');
             const url = readValue(node, 'url-input', node.imageUrl || '');
             const images = mode === 'url' ? (url ? [url] : []) : getCanonicalImageList(node);
@@ -111,12 +119,13 @@ export function createPromptAgentNodeAdapter({
             throw new Error('该图片已不在当前场景，请重新选择。');
         }
         const mode = readValue(node, 'import-mode', node.importMode || 'upload');
-        const images = mode === 'url'
+        const original = isOriginalFileImport(node);
+        const images = original ? [node.originalImagePreviewUrl] : mode === 'url'
             ? [readValue(node, 'url-input', node.imageUrl || '')]
             : await getNodeImages(node);
         const source = images?.[reference.sourceImageIndex];
         if (!source) throw new Error('无法读取原图，请先在图片导入节点恢复图片。');
-        const dataUrl = await resolveImageSource(source);
+        const dataUrl = original ? await readOriginalImageDataUrl(source) : await resolveImageSource(source);
         if (state?.nodes?.get(node.id) !== node
             || !getSceneReferenceImages().some((item) => item.referenceId === reference.referenceId)) {
             throw new Error('图片或工作流已变化，请重新选择。');
@@ -333,7 +342,8 @@ export function createPromptAgentNodeAdapter({
                 }
                 const images = getCanonicalImageList(source);
                 const assets = source.type === 'ImageImport' ? getImageImportMediaAssetReferences(source) : (source.data?.mediaAssetKeys || []);
-                if (!images.length && !assets.length && !(source.importMode === 'url' && source.imageUrl)) {
+                if (!images.length && !assets.length && !(source.importMode === 'url' && source.imageUrl)
+                    && !(isOriginalFileImport(source) && source.originalImagePreviewUrl)) {
                     throw new Error('方案参考图原图不可用，请先恢复图片。');
                 }
                 if (!reference.referenceId && reference.dataUrl && images.length && source.importMode !== 'url' && reference.dataUrl !== images[0]) {

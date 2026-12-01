@@ -6,10 +6,19 @@ import { getNodeDefinitionPorts, getNodeDefinition } from '../../nodes/registry.
 import { getCanonicalImageList } from '../execution/execution-data-utils.js';
 import { getImageDescription } from '../execution/reference-image-description.js';
 import { createCanvasImageSourceId } from './reference-image-identity.js';
+import { isOriginalFileImport, isOriginalFileUrl, originalFileValue, readOriginalImageDataUrl } from '../workflow/file-import.js';
 
 const isRemote = value => typeof value === 'string' && /^https?:\/\//i.test(value);
 const isImage = value => typeof value === 'string' && (/^data:image\//i.test(value) || isRemote(value));
-const getNodeImages = node => {
+const getNodeImages = (node, workflowId) => {
+    if (isOriginalFileImport(node)) {
+        const reference = node.fileImport ?? node.data?.fileImport;
+        if (!reference?.id || reference.kind !== 'image') return [];
+        if (node.originalImagePreviewUrl) return [node.originalImagePreviewUrl];
+        // Background and saved runs have no preview watcher. Their connected input is read by the run reader.
+        if (workflowId && !node.fileImportStatus) return [originalFileValue(workflowId, node.id, reference, {}).url];
+        return [];
+    }
     const images = getCanonicalImageList(node);
     return images.length ? images : getDerivedImagePreview(node);
 };
@@ -32,11 +41,11 @@ function getImageFingerprint(value) {
     return `${value.length}:${(hash >>> 0).toString(36)}:${(check >>> 0).toString(36)}`;
 }
 
-function projectCanvasImage(node, sourcePort = 'image') {
+function projectCanvasImage(node, sourcePort = 'image', workflowId) {
     if (node.type === 'CameraControl' && sourcePort === 'cameraPreviewImage') {
         return projectImageOutput(null, node.data?.cameraPreviewImage);
     }
-    return projectImageOutput(node, getNodeImages(node));
+    return projectImageOutput(node, getNodeImages(node, workflowId));
 }
 
 function getAssetPosition(node, output, index) {
@@ -56,12 +65,14 @@ function describeOutputSlot(node, output, index, sourcePort) {
     const image = output.images[index];
     const asset = cameraPreview ? {} : getAssetPosition(node, output, index);
     const imageUrl = !asset.assetKey && isRemote(image) ? image : undefined;
-    const imageFingerprint = !asset.assetKey && !imageUrl && isImage(image) ? getImageFingerprint(image) : undefined;
+    const originalFile = isOriginalFileImport(node) && isOriginalFileUrl(image);
+    const imageFingerprint = !asset.assetKey && !imageUrl && (isImage(image) || originalFile) ? getImageFingerprint(image) : undefined;
     if (!asset.assetKey && !imageUrl && !imageFingerprint) return null;
 
     const identity = asset.assetKey || imageUrl || imageFingerprint;
     const id = createCanvasImageSourceId(node.id, sourcePort, index, identity, asset.legacyAssetIndex);
-    const fileName = node.type === 'ImageImport' ? (output.remote ? getRemoteFileName(imageUrl) : node.imageImportFileName) : '';
+    const fileName = originalFile ? (node.fileImport ?? node.data?.fileImport)?.name
+        : node.type === 'ImageImport' ? (output.remote ? getRemoteFileName(imageUrl) : node.imageImportFileName) : '';
     const nodeTitle = node.customTitle || fileName || node.el?.dataset.nodeTitle || getNodeDefinition(node.type)?.title || node.id;
     const title = sourcePort === 'cameraPreviewImage' ? `${nodeTitle} · 视角预览` : nodeTitle;
     const description = getImageDescription(node, index);
@@ -72,7 +83,7 @@ function describeOutputSlot(node, output, index, sourcePort) {
         sourceNodeId: node.id, sourceImageIndex: index, sourcePort, ...asset, imageUrl, imageFingerprint, description,
         searchText: [fileName, description, prompt].filter(Boolean).join(' '),
         // The persisted node thumbnail can represent the last viewed member of a batch.
-        previewUrl: imageUrl || (!cameraPreview && output.count === 1 && isImage(node.data?.imagePreviewThumbnail) ? node.data.imagePreviewThumbnail : '')
+        previewUrl: originalFile ? image : imageUrl || (!cameraPreview && output.count === 1 && isImage(node.data?.imagePreviewThumbnail) ? node.data.imagePreviewThumbnail : '')
     };
 }
 
@@ -110,11 +121,12 @@ export function createReferenceImageCatalog({
 }) {
     function getUpstream(nodeId, { state: imageState = state, connections = imageState.connections } = {}) {
         if (!nodeId) return [];
-        const { slots } = projectImageReferences({ state: imageState, targetId: nodeId, connections, getOutput: getNodeImages });
+        const { slots } = projectImageReferences({ state: imageState, targetId: nodeId, connections,
+            getOutput: source => getNodeImages(source, imageState.activeWorkflowId) });
         const outputs = new Map();
         return slots.flatMap(({ source, connection, index, number }) => {
             if (!visibleCanvasOutput(imageState, source)) return [];
-            if (!outputs.has(source.id)) outputs.set(source.id, projectCanvasImage(source));
+            if (!outputs.has(source.id)) outputs.set(source.id, projectCanvasImage(source, 'image', imageState.activeWorkflowId));
             const candidate = describeOutputSlot(source, outputs.get(source.id), index, connection.from.port);
             if (!candidate) return [];
             return [{ ...candidate, id: JSON.stringify(['input', connection.id || connection.to.port, candidate.id]),
@@ -181,6 +193,10 @@ export function createReferenceImageCatalog({
             return isImage(value) ? value : '';
         }
         const value = imageUrl || current?.image;
+        if (isOriginalFileImport(current?.node) && isOriginalFileUrl(current.image)) {
+            const bytes = await readOriginalImageDataUrl(current.image);
+            return getCurrentOutput()?.image === current.image ? bytes : '';
+        }
         return isImage(value) ? value : '';
     }
 
