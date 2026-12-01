@@ -1,3 +1,4 @@
+import { imageVariantId } from '../features/execution/seedream.js';
 import { getNodeDefinitionPorts } from './registry.js';
 import { getCanonicalImageList, normalizeImageList } from '../features/execution/execution-data-utils.js';
 import { projectImageOutput } from './image-output-projection.js';
@@ -98,7 +99,7 @@ export function resolveImageGenerationInputContract(state, node) {
     if (!protocol) return { error: '当前模型协议未加载，请检查模型兼容格式。' };
     const hasVariants = Object.keys(protocol.variants || {}).length > 0;
     const resolved = hasVariants
-        ? resolveDeclarativeProtocolVariant(protocol, model.modelId) : { configuration: protocol };
+        ? resolveDeclarativeProtocolVariant(protocol, imageVariantId(model)) : { configuration: protocol };
     if (hasVariants && !resolved.variant) return { error: '当前协议未配置此模型变体，请切换兼容模型。' };
     const configuration = resolved.configuration;
     if (Array.isArray(configuration.taskTypes) && !configuration.taskTypes.includes('image')) return { error: '当前模型协议不支持图片生成。' };

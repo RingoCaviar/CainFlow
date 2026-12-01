@@ -1,3 +1,4 @@
+import { seedreamResultMetadata } from '../execution/seedream.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { getPrimaryTextInput } from '../execution/execution-data-utils.js';
 import { buildImageRequestPrompt, createImageRequestPlan } from '../execution/image-request-plan.js';
@@ -121,7 +122,7 @@ export async function generateSavedImages(node, inputs, { state, signal, request
             dataUrl = `data:${image.type};base64,${Buffer.from(await image.arrayBuffer()).toString('base64')}`;
         }
         if (!imageDataPattern.test(dataUrl || '')) throw savedExecutionError('no_image_in_response');
-        await publishImage(dataUrl);
+        await publishImage(dataUrl, protocol === 'seedream' ? seedreamResultMetadata(responseBody, response.headers) : undefined);
     }
 }
 

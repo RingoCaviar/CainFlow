@@ -16,7 +16,7 @@ from backend.services.http_helpers import write_error, write_json, write_text
 EXCLUDED_PROTOCOL_FILES = {'index.js', 'base-protocol.js', 'request-builder.js'}
 BUILT_IN_PROTOCOL_IDS = {
     'google', 'openai', 'ttapi', 'ttapi-openai', 'newapi-image-async',
-    'veo-unified', 'veo-openai', 'doubao-video', 'api6789-seedance',
+    'veo-unified', 'veo-openai', 'doubao-video', 'api6789-seedance', 'seedream',
     'async-video-api', 'relay-video', 'agnesimage'
 }
 OVERRIDE_FILE_NAME = 'protocol-overrides.json'

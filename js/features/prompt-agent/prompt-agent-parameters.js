@@ -2,6 +2,7 @@ import { OPENAI_GIF_FRAME_FIELDS, supportsOpenAiOutputCompression } from '../../
 
 // Only parameter controls consumed by the corresponding generation request are public.
 export const imageRequestProtocolFields = {
+    seedream: ['watermark', 'optimize_prompt_mode', 'output_format', 'response_format', 'safety_identifier'],
     openai: ['output_format', 'output_compression', ...OPENAI_GIF_FRAME_FIELDS, 'input_fidelity', 'style', 'response_format', 'complexity', 'edit_guide'],
     ttapi: ['image_search', 'thinking_level'],
     'ttapi-openai': ['output_format', 'output_compression']

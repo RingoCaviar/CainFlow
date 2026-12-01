@@ -1,3 +1,5 @@
+import { imageSizeControlsForVariant } from './image-generation-settings.js';
+import { imageVariantId } from '../features/execution/seedream.js';
 import { bindVisualStyleNode } from './visual-style-view.js';
 import { formatSystemPromptPreview } from './types/text-chat.js';
 import { createThinkingControl } from '../features/execution/thinking-control.js';
@@ -26,7 +28,7 @@ import {
     getResolvedProviderForModel,
     getResolvedProviderIdForModel,
     getVideoProtocolOptionMeta,
-    validateOpenAiImageSize
+    validateModelImageSize
 } from '../features/execution/provider-request-utils.js';
 import { getImageAspectSelectState, normalizeImageSizeControls, resolveImageRequestSize, usesOpenAiImageSize } from '../features/execution/image-generation-size.js';
 import { getOpenAiImageCapabilities } from '../features/execution/openai-image-capabilities.js';
@@ -1624,7 +1626,7 @@ export function createNodeDomBindingsApi({
         const provider = getResolvedProviderForModel(model, state.providers, providerId);
         const protocolId = getEffectiveProtocol(model, provider);
         const drafts = state.nodes.get(id)?.data?.protocolParams;
-        return getImageGenerateExtraProtocol(getProtocol(protocolId) || builtInImageProtocols.get(protocolId), model?.modelId, drafts);
+        return getImageGenerateExtraProtocol(getProtocol(protocolId) || builtInImageProtocols.get(protocolId), imageVariantId(model), drafts);
     }
 
     function syncImageGenerateProtocolParams(id) {
@@ -1660,7 +1662,19 @@ export function createNodeDomBindingsApi({
         const container = documentRef.getElementById(`${id}-protocol-params`);
         const node = state.nodes.get(id);
         if (!container || !node) return;
-        syncImageGenerateProtocolParams(id);
+        const selected = state.models.find(model => model.id === documentRef.getElementById(`${id}-apiconfig`)?.value);
+        const key = getProtocolVariantDraftKey(selected?.protocol, imageVariantId(selected));
+        const oldKey = container.dataset.imageDraftKey || node.data.protocolVariantKey;
+        if (key && oldKey !== key && (selected?.protocol === 'seedream' || node.data.protocolVariantKey)) {
+            const drafts = { ...node.data.protocolVariantDrafts };
+            if (oldKey) drafts[oldKey] = { ...node.data.protocolParams };
+            node.data.protocolParams = { ...(drafts[key] || (!oldKey ? node.data.protocolParams : {})) };
+            node.data.protocolVariantDrafts = drafts;
+            node.data.protocolVariantKey = key;
+        } else {
+            syncImageGenerateProtocolParams(id);
+        }
+        container.dataset.imageDraftKey = key || '';
         const extraProtocol = getImageGenerateSelectedProtocol(id);
         const parametersBySection = { output: Object.create(null), rules: Object.create(null) };
         for (const [key, parameter] of Object.entries(extraProtocol?.parameters || {})) {
@@ -1942,12 +1956,13 @@ export function createNodeDomBindingsApi({
         const { model, providerId: selectedProviderId } = syncNodeProviderOptions(id, 'ImageGenerate');
         const provider = getResolvedProviderForModel(model, state.providers, selectedProviderId);
         const protocol = getEffectiveProtocol(model, provider);
-        const controls = normalizeImageSizeControls({
+        const sizeDraft = imageSizeControlsForVariant(state.nodes.get(id), resolutionSelect, model, imageVariantId(model), {
             resolution: resolutionSelect.value,
             aspect: aspectSelect.value,
             customWidth: documentRef.getElementById(`${id}-custom-resolution-width`)?.value,
             customHeight: documentRef.getElementById(`${id}-custom-resolution-height`)?.value
-        }, protocol, model?.modelId);
+        });
+        const controls = normalizeImageSizeControls(sizeDraft, protocol, imageVariantId(model));
         const options = getImageResolutionOptionsForModel(model, state.providers, selectedProviderId);
         resolutionSelect.innerHTML = options
             .map((option) => `<option value="${option.value}">${option.label}</option>`)
@@ -2081,7 +2096,7 @@ export function createNodeDomBindingsApi({
         if (!output) return;
         try {
             output.textContent = resolveImageRequestSize({
-                protocol, modelId: model?.modelId, resolution, aspect,
+                protocol, modelId: imageVariantId(model), resolution, aspect,
                 customWidth: documentRef.getElementById(`${id}-custom-resolution-width`)?.value || '',
                 customHeight: documentRef.getElementById(`${id}-custom-resolution-height`)?.value || ''
             }).display;
@@ -2105,7 +2120,8 @@ export function createNodeDomBindingsApi({
             return true;
         }
 
-        const result = validateOpenAiImageSize(widthInput.value, heightInput.value);
+        const model = state.models.find(item => item.id === documentRef.getElementById(`${id}-apiconfig`)?.value);
+        const result = validateModelImageSize(model, widthInput.value, heightInput.value);
         const isValid = result.valid;
         hint.textContent = isValid ? '' : result.errors.join(' ');
         hint.style.display = isValid ? 'none' : 'block';

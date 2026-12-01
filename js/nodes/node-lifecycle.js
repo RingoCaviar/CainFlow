@@ -1606,6 +1606,7 @@ export function createNodeLifecycleApi({
             if (comparison) nodeData.data.productRetouchComparison = comparison;
         }
         if (normalizedType === 'ImageGenerate') {
+            if (Array.isArray(effectiveRestoreData?.seedreamResults)) nodeData.data.seedreamResults = clonePlainValue(effectiveRestoreData.seedreamResults);
             const revision = readGenerationRevision(effectiveRestoreData?.generationRevision);
             if (revision) {
                 nodeData.data.generationRevision = revision;
@@ -1615,6 +1616,7 @@ export function createNodeLifecycleApi({
         if (normalizedType === 'ImageGenerate' && typeof effectiveRestoreData?.advancedExpanded === 'boolean') {
             nodeData.data.advancedExpanded = effectiveRestoreData.advancedExpanded;
         }
+        if (effectiveRestoreData?.imageSizeDrafts) nodeData.data.imageSizeDrafts = clonePlainValue(effectiveRestoreData.imageSizeDrafts);
         if (effectiveRestoreData?.protocolVariantDrafts) {
             nodeData.data.protocolVariantDrafts = clonePlainValue(effectiveRestoreData.protocolVariantDrafts);
         }

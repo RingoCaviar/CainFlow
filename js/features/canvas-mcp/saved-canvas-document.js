@@ -1,3 +1,4 @@
+import { imageVariantId } from '../execution/seedream.js';
 import { getNodeDefinition } from '../../nodes/registry.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
 import { createCanvasContext } from '../prompt-agent/prompt-agent-canvas-context.js';
@@ -27,8 +28,8 @@ function configuredImages(models, providers) {
                     id: provider.id, name: provider.name, maxReferences,
                     parameters: {
                         ...parameters, generationCount: count,
-                        aspect: { type: 'string', enum: getImageAspectOptionsForProtocol(protocol, model.modelId).map(option => option.value) },
-                        resolution: { type: 'string', enum: getImageResolutionOptionsForProtocol(protocol, model.modelId).map(option => option.value) }
+                        aspect: { type: 'string', enum: getImageAspectOptionsForProtocol(protocol, imageVariantId(model)).map(option => option.value) },
+                        resolution: { type: 'string', enum: getImageResolutionOptionsForProtocol(protocol, imageVariantId(model)).map(option => option.value) }
                     }
                 };
             })
@@ -68,7 +69,7 @@ function applyImageParameters(node, parameters, plan, step, models, providers) {
         .filter(([, value]) => value !== undefined));
     if (Object.keys(size).length) {
         const { patch } = resolveDraftImageSize({
-            protocol: getEffectiveProtocol(model, provider), modelId: model.modelId,
+            protocol: getEffectiveProtocol(model, provider), modelId: imageVariantId(model),
             current: { ...current, aspectRatio: current.aspect }, parameters: size,
             sources: Object.fromEntries(Object.keys(size).map(key => [key, '本轮设置']))
         });
@@ -96,8 +97,8 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
             return {
                 parameterSchema: {
                     ...imageParameterCapabilities(model, provider).parameters,
-                    aspectRatio: { enum: getImageAspectOptionsForProtocol(protocol, model.modelId).map(option => option.value) },
-                    resolution: { enum: getImageResolutionOptionsForProtocol(protocol, model.modelId).map(option => option.value) }
+                    aspectRatio: { enum: getImageAspectOptionsForProtocol(protocol, imageVariantId(model)).map(option => option.value) },
+                    resolution: { enum: getImageResolutionOptionsForProtocol(protocol, imageVariantId(model)).map(option => option.value) }
                 },
                 parameters: { protocolParams: node.protocolParams ?? node.data?.protocolParams }
             };

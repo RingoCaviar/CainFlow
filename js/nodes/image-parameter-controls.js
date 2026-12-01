@@ -1,9 +1,10 @@
+import { resolveDeclarativeProtocolVariant } from '../features/execution/protocols/declarative-protocol-schema.js';
 import { getOpenAiImageCapabilities, OPENAI_GIF_FRAME_PARAMETERS } from '../features/execution/openai-image-capabilities.js';
 import { getGoogleImageCapabilities } from '../features/execution/google-image-capabilities.js';
 
 export function supportsImageWebSearch(protocol, modelId) {
     if (protocol === 'google') return getGoogleImageCapabilities(modelId)?.search !== false;
-    return !['openai', 'ttapi-openai', 'newapi-image-async'].includes(protocol);
+    return !['seedream', 'openai', 'ttapi-openai', 'newapi-image-async'].includes(protocol);
 }
 
 export function supportsOpenAiOutputCompression(format) {
@@ -44,6 +45,11 @@ const STANDARD_PROTOCOL_FIELDS = new Set([
 ]);
 export function getImageGenerateExtraProtocol(protocol, modelId, drafts = {}) {
     if (!protocol?.parameters) return null;
+    if (protocol.id === 'seedream') {
+        const resolved = resolveDeclarativeProtocolVariant(protocol, modelId);
+        if (!resolved.matched) return null;
+        protocol = resolved.configuration;
+    }
     const capabilities = protocol.id === 'openai' ? getOpenAiImageCapabilities(modelId) : null;
     const outputFormats = capabilities?.outputFormats || [];
     const savedFormat = drafts?.output_format;

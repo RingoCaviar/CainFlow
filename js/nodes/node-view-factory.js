@@ -1,3 +1,4 @@
+import { imageVariantId } from '../features/execution/seedream.js';
 import { renderVisualStyleBody } from './visual-style-view.js';
 /**
  * 根据节点类型与恢复数据生成节点的 HTML 结构。
@@ -480,7 +481,7 @@ function renderImageGenerateBody(id, restoreData, models, providers) {
     const selectedProvider = getResolvedProviderForModel(selectedModel, providers, selectedProviderId);
     const protocol = getEffectiveProtocol(selectedModel, selectedProvider);
     const isNewApiAsyncImage = !!selectedModel && protocol === 'newapi-image-async';
-    const modelId = selectedModel?.modelId;
+    const modelId = imageVariantId(selectedModel);
     const imageParameters = selectedModel ? getImageParameterValues(protocol, modelId) : {};
     const customResolutionMatch = String(rd.customResolution || '').match(/^(\d{2,5})x(\d{2,5})$/i);
     const sizeControls = normalizeImageSizeControls({

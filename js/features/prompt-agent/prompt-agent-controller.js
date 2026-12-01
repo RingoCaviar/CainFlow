@@ -1,3 +1,4 @@
+import { imageVariantId } from '../execution/seedream.js';
 import { bindTaskToReply, confirmTaskParameters, CreativeTaskConfirmationRequired, isCreativeTaskConfirmation } from './prompt-agent-task.js';
 import { normalizePromptAgentChoices } from './prompt-agent-choices.js';
 import { sizeCapabilities, replaceAgentSizeFields, resolveDraftImageSize, parseSizeAnswer } from './prompt-agent-size.js';
@@ -438,7 +439,7 @@ export function createPromptAgentController({
 
     function imageSizeCapabilities() {
         const model = getSelectedImageModel();
-        return model ? sizeCapabilities(getEffectiveProtocol(model, selectedProvider(model, 'image')), model.modelId) : null;
+        return model ? sizeCapabilities(getEffectiveProtocol(model, selectedProvider(model, 'image')), imageVariantId(model)) : null;
     }
     function selectedImageParameterCapabilities() {
         const model = getSelectedImageModel();
@@ -1841,7 +1842,7 @@ export function createPromptAgentController({
         const resolvePlanSize = (model) => {
             const context = nodeAdapter?.getContext?.(plan.targetNodeId);
             const sameModel = !context?.model || context.model.modelId === model.modelId && context.model.protocol === model.protocol;
-            return resolveDraftImageSize({ protocol: getEffectiveProtocol(model, selectedProvider(model, 'image')), modelId: model.modelId,
+            return resolveDraftImageSize({ protocol: getEffectiveProtocol(model, selectedProvider(model, 'image')), modelId: imageVariantId(model),
                 current: sameModel ? context?.parameters : {}, defaults: conversationStore.getSize(model.id), parameters: plan.parameters,
                 sizeIntent: plan.sizeIntent, answer: plan.sizeAnswer, sources: plan.parameterSources });
         };

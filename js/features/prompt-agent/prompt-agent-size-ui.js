@@ -1,3 +1,4 @@
+import { imageVariantId } from '../execution/seedream.js';
 import { createPromptAgentModelMenus } from './prompt-agent-model-menu.js';
 import { getEffectiveProtocol } from '../execution/provider-request-utils.js';
 import { resolveAgentSize, sizeCapabilities } from './prompt-agent-size.js';
@@ -48,10 +49,10 @@ export function createAgentSizeSettings({ documentRef, parent, popoverId, getMod
         const model = getModel();
         let value = getValue(model?.id) || {};
         const protocol = getEffectiveProtocol(model || {}, getProvider(model));
-        const capabilities = sizeCapabilities(protocol, model?.modelId);
+        const capabilities = sizeCapabilities(protocol, imageVariantId(model));
         let message = !model ? '请先选择生图模型。' : '';
         if (model && Object.keys(value).length) {
-            try { value = resolveAgentSize({ protocol, modelId: model.modelId, parameters: value }).patch; }
+            try { value = resolveAgentSize({ protocol, modelId: imageVariantId(model), parameters: value }).patch; }
             catch (error) { message = error.message; }
         }
         displayedValue = value;

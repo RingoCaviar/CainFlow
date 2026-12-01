@@ -25,6 +25,7 @@ export const BUILT_IN_PROTOCOL_IDS = new Set([
     'veo-unified',
     'veo-openai',
     'doubao-video',
+    'seedream',
     'api6789-seedance',
     'async-video-api',
     'relay-video',
@@ -220,6 +221,7 @@ export function loadBuiltInProtocols(overrides = {}) {
         import('./veo-unified.js'),
         import('./veo-openai.js'),
         import('./doubao-video.js'),
+        import('./seedream.js'),
         import('./api6789-video.js'),
         import('./api6789-seedance.js'),
         import('./agnesimage.js').catch(err => console.warn('[loadProtocols] agnesimage 协议未找到:', err))

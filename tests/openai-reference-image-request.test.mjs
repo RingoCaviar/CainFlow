@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFile } from 'node:fs/promises';
 import { createExecutionCoreApi } from '../js/features/execution/execution-core.js';
 import { createPromptAgentNodeAdapter } from '../js/features/prompt-agent/prompt-agent-node-adapter.js';
 import { createPromptAgentExecutionAdapter } from '../js/features/prompt-agent/prompt-agent-execution-adapter.js';
@@ -65,6 +66,158 @@ function createImageRequestHarness({
     });
     return { api, node, state, elements, requests, remoteImages, get capturedBody() { return capturedBody; } };
 }
+
+test('Seedream sends ordered references and explicit false on the same Ark JSON endpoint', async () => {
+    const { loadBuiltInProtocols } = await import('../js/features/execution/protocols/index.js');
+    await loadBuiltInProtocols();
+    const { api, node, requests, elements } = createImageRequestHarness({
+        protocol: 'seedream', modelId: 'doubao-seedream-5-5-261028',
+        provider: { endpoint: 'https://ark.example.test/api/v3' },
+        protocolParams: { watermark: 'false', output_format: 'png' }
+    });
+    elements.get('image-generate-resolution').value = '1.5K';
+    const images = ['https://img.example.test/a.png', 'https://img.example.test/b.png'];
+    await api.nodeHandlers.ImageGenerate(node, { referenceImages: images }, new AbortController().signal);
+    assert.equal(requests.length, 1);
+    assert.equal(Buffer.from(requests[0].headers.get('x-target-url-b64'), 'base64url').toString(), 'https://ark.example.test/api/v3/images/generations');
+    assert.deepEqual(await requests[0].json(), {
+        model: 'doubao-seedream-5-5-261028', prompt: '保留主体并改变背景', size: '1.5K',
+        image: images, output_format: 'png', watermark: false
+    });
+});
+
+test('dedicated Seedream endpoints expose the selected version to canvas automation and keep their wire model ID', async () => {
+    const { imageParameterCapabilities } = await import('../js/features/prompt-agent/prompt-agent-model.js');
+    const { api, node, requests, state, elements } = createImageRequestHarness({
+        protocol: 'seedream', modelId: 'ep-test', provider: { endpoint: 'https://ark.example.test' }
+    });
+    await (await import('../js/features/execution/protocols/index.js')).loadBuiltInProtocols();
+    state.models[0].seedreamModelId = 'doubao-seedream-4-0-260415';
+    state.providers[0].endpoint = 'ark.cn-beijing.volces.com';
+    const projection = imageParameterCapabilities(state.models[0], state.providers[0]);
+    assert.equal(projection.maxReferences, 14);
+    assert.deepEqual(projection.parameters.protocolParams.properties.optimize_prompt_mode.enum, ['', 'standard', 'fast']);
+    elements.get('image-generate-resolution').value = '4K';
+    await api.nodeHandlers.ImageGenerate(node, {}, new AbortController().signal);
+    const body = await requests[0].json();
+    assert.equal(Buffer.from(requests[0].headers.get('x-target-url-b64'), 'base64url').toString(),
+        'https://ark.cn-beijing.volces.com/api/v3/images/generations');
+    assert.equal(body.model, 'ep-test');
+    assert.equal(body.size, '4K');
+    assert.ok(!Object.hasOwn(body, 'image'));
+});
+
+test('Seedream enforces both generations of reference limits and rejects malformed image data before sending', async () => {
+    for (const [modelId, limit] of [['doubao-seedream-4-0-260415', 14], ['doubao-seedream-5-0-flash-260915', 10]]) {
+        const { api, node, elements, requests } = createImageRequestHarness({ protocol: 'seedream', modelId });
+        elements.get('image-generate-resolution').value = '';
+        const references = Array.from({ length: limit }, (_, i) => 'https://images.example.test/' + i);
+        const run = referenceImages => api.nodeHandlers.ImageGenerate(node, { referenceImages }, new AbortController().signal);
+        await run(references);
+        assert.deepEqual((await requests[0].json()).image, references);
+        await assert.rejects(run([...references, references[0]]), /参考图/);
+        await assert.rejects(run(['data:image/png;base64,!!!!']), /参考图/);
+        await assert.rejects(run(['https://']), /参考图/);
+        const bmp = Buffer.alloc(58);
+        bmp.write('BM'); bmp.writeUInt32LE(40, 14); bmp.writeUInt32LE(1, 18); bmp.writeUInt32LE(1, 22);
+        await assert.rejects(run(['data:image/bmp;base64,' + bmp.toString('base64')]), /尺寸/);
+        assert.equal(requests.length, 1);
+    }
+});
+
+test('Seedream model IDs, file formats, safety identifier, optimization and size limits follow the selected version', async () => {
+    const { resolveImageRequestSize } = await import('../js/features/execution/image-generation-size.js');
+    const { resolveDesiredAgentAspect } = await import('../js/features/prompt-agent/prompt-agent-size.js');
+    const { seedreamModels } = await import('../js/features/execution/seedream.js');
+    const variants = [
+        ['doubao-seedream-4-0-260415', true, false, '4K'],
+        ['doubao-seedream-4-0-20260415', true, false, '4K'],
+        ['doubao-seedream-5-0-pro-260628', true, true, '1.5K'],
+        ['doubao-seedream-5-0-flash-260915', false, true, '1.5K'],
+        ['doubao-seedream-5-5-261028', false, true, '1.5K']
+    ];
+    const png = await readFile(new URL('./fixtures/reference-red.png', import.meta.url));
+    const image = 'data:image/png;base64,' + png.toString('base64');
+    for (const [modelId, fast, output, preset] of variants) {
+        const { api, node, elements, requests } = createImageRequestHarness({ protocol: 'seedream', modelId,
+            protocolParams: { optimize_prompt_mode: fast ? 'fast' : 'standard', response_format: 'url',
+                ...(output ? { output_format: 'jpeg', safety_identifier: 'session-01' } : {}) } });
+        const size = resolution => resolveImageRequestSize({ protocol: 'seedream', modelId, resolution });
+        for (const value of seedreamModels[modelId].sizes) assert.equal(size(value).resolution, value);
+        assert.throws(() => size(output ? '4K' : '1.5K'));
+        const custom = (w, h) => resolveImageRequestSize({ protocol: 'seedream', modelId, resolution: 'custom', customWidth: w, customHeight: h });
+        assert.equal(custom(960, 960).resolution, '960x960');
+        assert.throws(() => custom(959, 960));
+        assert.throws(() => custom(8000, 480));
+        if (modelId.includes('5-5') || !output) assert.equal(custom(3840, 2160).resolution, '3840x2160');
+        else assert.throws(() => custom(3840, 2160));
+        const aspect = resolveDesiredAgentAspect({ protocol: 'seedream', modelId, aspectRatio: '8:1' });
+        assert.equal(aspect.customWidth, 8 * aspect.customHeight);
+        elements.get('image-generate-resolution').value = preset;
+        const run = referenceImages => api.nodeHandlers.ImageGenerate(node, { referenceImages }, new AbortController().signal);
+        await run([image]);
+        const body = await requests[0].json();
+        assert.equal(body.image, image);
+        assert.equal(body.model, modelId);
+        assert.equal(body.optimize_prompt_options.mode, fast ? 'fast' : 'standard');
+        assert.equal(body.response_format, 'url');
+        assert.ok(!Object.hasOwn(body, 'watermark'));
+        assert.equal(body.output_format, output ? 'jpeg' : undefined);
+        assert.equal(body.safety_identifier, output ? 'session-01' : undefined);
+        await assert.rejects(run(['data:image/png;base64,AAAA']), /参考图/);
+        if (!fast) {
+            node.data.protocolParams.optimize_prompt_mode = 'fast';
+            await assert.rejects(run([]), /优化/);
+        }
+        assert.equal(requests.length, 1);
+    }
+});
+
+test('Seedream preview uses the same ordered body as execution and excludes credentials', async () => {
+    const { createImageRequestPlan } = await import('../js/features/execution/image-request-plan.js');
+    const plan = createImageRequestPlan({
+        model: { modelId: 'doubao-seedream-5-5-261028', protocol: 'seedream' },
+        provider: { endpoint: 'https://ark.example.test/api/v3', apikey: 'local-preview-secret' },
+        prompt: '改变背景', inputs: { referenceImages: ['https://img.example.test/first', 'https://img.example.test/second'] },
+        settings: { resolution: 'custom', customWidth: '3840', customHeight: '2160', protocolParams: { watermark: false } }
+    });
+    const preview = plan.preview();
+    assert.deepEqual(preview.requestBody, plan.buildBody());
+    assert.equal(preview.requestBody.size, '3840x2160');
+    assert.equal(preview.requestBody.watermark, false);
+    assert.equal(preview.url, 'https://ark.example.test/api/v3/images/generations');
+    assert.ok(!JSON.stringify(preview).includes('local-preview-secret'));
+});
+
+test('Seedream blocks incompatible protocol overrides and unbound endpoints before sending', async t => {
+    const { setProtocolOverride, clearProtocolOverride } = await import('../js/features/execution/protocols/index.js');
+    const { node, api, requests, elements, state } = createImageRequestHarness({ modelId: 'ep-no-version', protocol: 'seedream' });
+    elements.get('image-generate-resolution').value = '';
+    const run = () => api.nodeHandlers.ImageGenerate(node, {}, new AbortController().signal);
+    await assert.rejects(run(), /版本/);
+    state.models[0].seedreamModelId = 'doubao-seedream-4-0-260415';
+    t.after(() => clearProtocolOverride('seedream'));
+    setProtocolOverride('seedream', { protocolId: 'seedream', baseSchemaVersion: 99, revision: 1,
+        config: { id: 'seedream', label: '未来配置' } });
+    await assert.rejects(run(), /更新版本/);
+    assert.equal(requests.length, 0);
+});
+
+test('Seedream migration checks live nodes before changing the model or any existing connection', async () => {
+    const { planSeedreamMigration } = await import('../js/features/settings/model-settings.js');
+    const { node, state, elements } = createImageRequestHarness({ modelId: 'doubao-seedream-4-5-251128' });
+    const dom = { getElementById: id => elements.get(id), querySelectorAll: () => [] };
+    const result = planSeedreamMigration(state, state.models[0], dom);
+    assert.equal(result.target.modelId, 'doubao-seedream-5-0-pro-260628');
+    assert.equal(result.nodes[0].controls.customWidth, '1024');
+    assert.equal(state.models[0].modelId, 'doubao-seedream-4-5-251128');
+    elements.get('image-generate-resolution').value = '4K';
+    assert.throws(() => planSeedreamMigration(state, state.models[0], dom), /分辨率/);
+    elements.get('image-generate-resolution').value = '';
+    state.connections.push({ from: { nodeId: 'source', port: 'image' }, to: { nodeId: node.id, port: 'mask' } });
+    assert.throws(() => planSeedreamMigration(state, state.models[0], dom), /蒙版/);
+    assert.equal(state.connections.length, 1);
+});
 
 test('OpenAI image edit uploads multiple references using the official image[] multipart field', async () => {
     const harness = createImageRequestHarness({ captureOnly: true });

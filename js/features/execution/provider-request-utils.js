@@ -1,3 +1,4 @@
+import { imageVariantId, seedreamModels } from './seedream.js';
 import { normalizeThinkingConfig } from './thinking-config.js';
 /**
  * 统一封装供应商请求协议、模型能力与图片响应解析逻辑。
@@ -26,6 +27,7 @@ export {
     GOOGLE_IMAGE_RESOLUTION_OPTIONS,
     OPENAI_IMAGE_RESOLUTION_OPTIONS,
     NEWAPI_ASYNC_IMAGE_RESOLUTION_OPTIONS,
+    validateModelImageSize,
     validateOpenAiImageSize
 } from './image-generation-size.js';
 
@@ -252,17 +254,17 @@ export function getGenerationInputProtocolId(modelCfg = {}) {
 export function getImageResolutionOptionsForModel(model = {}, providers = null, preferredProviderId = '') {
     const provider = getResolvedProviderForModel(model, providers, preferredProviderId);
     const protocol = getEffectiveProtocol(model, provider);
-    return getImageResolutionOptionsForProtocol(protocol, model?.modelId);
+    return getImageResolutionOptionsForProtocol(protocol, imageVariantId(model));
 }
 
 export function getImageAspectOptionsForModel(model = {}, providers = null, preferredProviderId = '') {
     const provider = getResolvedProviderForModel(model, providers, preferredProviderId);
-    return getImageAspectOptionsForProtocol(getEffectiveProtocol(model, provider), model?.modelId);
+    return getImageAspectOptionsForProtocol(getEffectiveProtocol(model, provider), imageVariantId(model));
 }
 
 export function normalizeImageResolutionForModel(resolution, model = {}, providers = null, preferredProviderId = '') {
     const provider = getResolvedProviderForModel(model, providers, preferredProviderId);
-    return normalizeImageSizeControls({ resolution }, getEffectiveProtocol(model, provider), model?.modelId).resolution;
+    return normalizeImageSizeControls({ resolution }, getEffectiveProtocol(model, provider), imageVariantId(model)).resolution;
 }
 
 function isOpenAiImageResolutionOptionValid(option) {
@@ -285,6 +287,7 @@ export function normalizeModelConfig(model = {}, index = 0, providers = null) {
         name: typeof model?.name === 'string' && model.name.trim() ? model.name.trim() : `导入模型 ${index + 1}`,
         modelId: typeof model?.modelId === 'string' ? model.modelId : '',
         providerIds,
+        ...(model?.protocol === 'seedream' && typeof model.seedreamModelId === 'string' ? { seedreamModelId: model.seedreamModelId } : {}),
         ...(normalizeThinkingConfig(model?.thinking) ? { thinking: normalizeThinkingConfig(model.thinking) } : {}),
         providerId: providerIds[0] || '',
         taskType: normalizeModelTaskType(model?.taskType, model),
@@ -303,7 +306,9 @@ export function getModelsForTask(models = [], taskType) {
 export function normalizeProviderEndpointUrl(endpoint) {
     const raw = String(endpoint || '').trim();
     if (!raw) return '';
-    return raw.includes('://') ? raw : `http://${raw}`;
+    if (raw.includes('://')) return raw;
+    const arkHost = /^ark\.[a-z0-9-]+\.volces\.com(?=[:/?#]|$)/i.test(raw);
+    return `${arkHost ? 'https' : 'http'}://${raw}`;
 }
 
 function getBaseEndpoint(endpoint) {
@@ -426,6 +431,10 @@ export function resolveProviderUrl(apiCfg, modelCfg, taskType, options = {}) {
     }
 
     if (taskType === 'image') {
+        if (protocol === 'seedream') {
+            const root = normalizeProviderEndpointUrl(apiCfg.endpoint).replace(/\/+$/, '').replace(/\/api\/v3(?:\/images\/generations)?$/i, '');
+            return `${root}/api/v3/images/generations`;
+        }
         if (protocol === 'ttapi') {
             return `${normalizeTtapiBase(base)}/gemini/image/generate`;
         }
@@ -1292,7 +1301,8 @@ export function extractImageResult(apiCfg, result, modelCfg = null, requestedOut
     const base64Data = firstImage.b64_json || firstImage.b64Json || '';
     if (base64Data) {
         const formats = ['png', 'jpeg', 'webp', 'gif', 'svg'];
-        const outputFormat = [result.output_format, requestedOutputFormat].find(format => formats.includes(format)) || 'png';
+        const outputFormat = [protocol === 'seedream' ? firstImage.output_format : undefined, result.output_format, requestedOutputFormat,
+            protocol === 'seedream' ? seedreamModels[imageVariantId(modelCfg)]?.defaultFormat : undefined].find(format => formats.includes(format)) || 'png';
         const mimeType = outputFormat === 'svg' ? 'image/svg+xml' : `image/${outputFormat}`;
         return { dataUrl: `data:${mimeType};base64,${base64Data}` };
     }

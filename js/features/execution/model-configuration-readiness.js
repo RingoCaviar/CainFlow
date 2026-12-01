@@ -1,3 +1,4 @@
+import { imageVariantId, seedreamModels } from './seedream.js';
 import { getResolvedProviderForModel, normalizeModelTaskType } from './provider-request-utils.js';
 import { getModelProtocolConfig } from './model-protocol-registry.js';
 
@@ -12,6 +13,11 @@ export function getModelConfigurationIssue({ model, providers = [], taskType, pr
     const protocol = getModelProtocolConfig(model.protocol);
     if (!protocol || (taskType && !protocol.defaultTaskTypes.includes(taskType))) {
         return { message: '请选择适用于当前用途的兼容格式', target: { ...target, field: 'protocol' } };
+    }
+    if (model.protocol === 'seedream' && !Object.hasOwn(seedreamModels, imageVariantId(model))) {
+        const endpoint = /^ep-/.test(model.modelId);
+        return { message: endpoint ? '请选择接入点对应的 Seedream 底层版本' : '请选择受支持的 Seedream 模型 ID',
+            target: { ...target, field: endpoint ? 'seedreamModelId' : 'modelId' } };
     }
     const provider = getResolvedProviderForModel(model, providers, providerId);
     if (!provider) return { message: '请先为模型绑定供应商', target: { ...target, field: 'providerIds' } };

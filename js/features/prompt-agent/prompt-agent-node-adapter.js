@@ -1,3 +1,4 @@
+import { imageVariantId } from '../execution/seedream.js';
 import { replaceAgentSizeFields, resolveAgentSize, sizeFields } from './prompt-agent-size.js';
 import { resolveAgentProvider } from './prompt-agent-provider.js';
 import { getEffectiveProtocol, getGenerationInputProtocolId, getModelProviders, getModelsForTask, getResolvedProviderForModel } from '../execution/provider-request-utils.js';
@@ -270,7 +271,7 @@ export function createPromptAgentNodeAdapter({
         if (Object.keys(sizeFields(plan.parameters)).length) {
             const current = node && readValue(node, 'apiconfig', node.apiConfigId || '') === model.id
                 ? getContext(node.id)?.parameters : {};
-            resolveAgentSize({ protocol: getEffectiveProtocol(model, provider), modelId: model.modelId, current, parameters: plan.parameters });
+            resolveAgentSize({ protocol: getEffectiveProtocol(model, provider), modelId: imageVariantId(model), current, parameters: plan.parameters });
         }
         if (node) {
             configureTarget(node, model, provider);
@@ -304,7 +305,7 @@ export function createPromptAgentNodeAdapter({
         try {
             let input = plan.parameters || {};
             if (Object.keys(sizeFields(input)).length) {
-                const size = resolveAgentSize({ protocol, modelId: sizeModel?.modelId, current: sizeContext?.parameters, parameters: input });
+                const size = resolveAgentSize({ protocol, modelId: imageVariantId(sizeModel), current: sizeContext?.parameters, parameters: input });
                 input = replaceAgentSizeFields(input, size.patch);
             }
             let schema = sizeContext.parameterSchema;
@@ -396,7 +397,7 @@ export function createPromptAgentNodeAdapter({
                 aspect: sizePlan.aspectRatio ?? readValue(node, 'aspect', node.data?.aspect || ''),
                 customWidth: sizePlan.customWidth ?? readValue(node, 'custom-resolution-width', node.data?.customWidth || ''),
                 customHeight: sizePlan.customHeight ?? readValue(node, 'custom-resolution-height', node.data?.customHeight || '')
-            }, protocol, sizeModel?.modelId);
+            }, protocol, imageVariantId(sizeModel));
             Object.assign(node.data, controls);
             writeValue(node, 'resolution', controls.resolution);
             writeValue(node, 'aspect', controls.aspect);

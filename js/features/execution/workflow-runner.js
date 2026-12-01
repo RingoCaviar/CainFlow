@@ -592,7 +592,7 @@ export function createWorkflowRunnerApi({
         }
         setNodeRunningLock(node, true);
         emitNodeRunState({ nodeId, status: 'running', running: true, startedAt,
-            preserveImageBatch: node?.imageGenerationRetryActive === true });
+            preserveImageBatch: node?.imageGenerationRetryActive === true || node?.preserveSeedreamResult === true });
         connectionProjection?.nodeAppearanceChanged(nodeId);
     }
 
@@ -676,6 +676,9 @@ export function createWorkflowRunnerApi({
             return {
                 ...readImageGenerationSettings(node, documentRef),
                 ...(node.data.generationRevision ? { generationRevision: { ...node.data.generationRevision } } : {}),
+                ...(node.data.imageSizeDrafts ? { imageSizeDrafts: node.data.imageSizeDrafts } : {}),
+                ...(node.data.protocolVariantKey ? { protocolVariantKey: node.data.protocolVariantKey,
+                    protocolVariantDrafts: node.data.protocolVariantDrafts } : {}),
                 referenceImageCount: node.data.referenceImageCount,
                 ...(node.data.thinking ? { thinking: { ...node.data.thinking } } : {})
             };
@@ -704,6 +707,20 @@ export function createWorkflowRunnerApi({
             }
 
             clearNodeExecutionFailure(node);
+            const preserveSeedream = node.type === 'ImageGenerate' && node.data?.mediaAssetKeys?.length > 0 &&
+                state.models?.find(model => model.id === readImageGenerationSettings(node, documentRef).apiConfigId)?.protocol === 'seedream';
+            if (preserveSeedream && plan.imageRetryNodeId !== nid) {
+                node.preserveSeedreamResult = true;
+                node.isSucceeded = false;
+                node.generationCompletedCount = 0;
+                node.generationAttemptIncomplete = false;
+                delete node.data.concurrentRequestStatus;
+                getRunningNodeIds().add(nid);
+                setNodeRunningLock(node, true);
+                emitNodeRunState({ nodeId: nid, status: 'waiting', preserveImageBatch: true });
+                continue;
+            }
+            delete node.preserveSeedreamResult;
             if (plan.imageRetryNodeId === nid) {
                 node.imageGenerationRetryActive = true;
                 getRunningNodeIds().add(nid);
@@ -1730,9 +1747,13 @@ export function createWorkflowRunnerApi({
             ...(isImage && recipeFingerprint ? { recipeFingerprint, batchId: node.activeMediaOperationId } : {})
         };
         const images = isImage ? [] : null;
+        const metadata = [];
         if (images && previous) {
             for (const request of previous.requests) {
-                if (request.status === 'success') images[request.index] = retained[request.resultIndex];
+                if (request.status === 'success') {
+                    images[request.index] = retained[request.resultIndex];
+                    metadata[request.index] = node.data.seedreamResults?.[request.resultIndex];
+                }
             }
         }
         const dots = [];
@@ -1782,13 +1803,16 @@ export function createWorkflowRunnerApi({
             }
         };
         const publish = () => emitConcurrentRequestStatus(node, status, images);
-        const setStatus = (index, value, error, image) => {
+        const setStatus = (index, value, error, image, imageMetadata) => {
             const request = status.requests[index];
             if (!request) return;
             request.status = value;
             request.error = value === 'failed' ? formatErrorMessage(error) : '';
             if (value !== 'success') delete request.resultIndex;
-            if (images && image) images[index] = image;
+            if (images && image) {
+                images[index] = image;
+                metadata[index] = imageMetadata;
+            }
             paintDot(request);
         };
         status.requests.forEach(paintDot);
@@ -1797,8 +1821,8 @@ export function createWorkflowRunnerApi({
         return {
             total: safeTotal,
             images,
-            mark(index, value, error, image) {
-                setStatus(index, value, error, image);
+            mark(index, value, error, image, imageMetadata) {
+                setStatus(index, value, error, image, imageMetadata);
                 publish();
             },
             markRange(start, count, value, { onlyRunning = false, error = null } = {}) {
@@ -1820,6 +1844,11 @@ export function createWorkflowRunnerApi({
                         request.resultIndex = resultIndex++;
                     }
                 }
+                if (images && resultIndex && (metadata.some(Boolean) || node.data.seedreamResults)) {
+                    node.data.seedreamResults = status.requests.filter(item => item.status === 'success')
+                        .map(item => metadata[item.index] ?? null);
+                    if (!metadata.some(Boolean)) delete node.data.seedreamResults;
+                }
                 if (!mapResults) delete status.recipeFingerprint;
                 publish();
             }
@@ -1830,10 +1859,10 @@ export function createWorkflowRunnerApi({
         return {
             requestOffset,
             requestsPerBatch,
-            markRequestStatus(relativeIndex, status, error = null, image = '') {
+            markRequestStatus(relativeIndex, status, error = null, image = '', imageMetadata) {
                 const safeIndex = Math.max(0, parseInt(relativeIndex, 10) || 0);
                 if (safeIndex >= requestsPerBatch) return;
-                requestStatusTracker?.mark(requestOffset + safeIndex, status, error, image);
+                requestStatusTracker?.mark(requestOffset + safeIndex, status, error, image, imageMetadata);
             }
         };
     }
@@ -1954,7 +1983,7 @@ export function createWorkflowRunnerApi({
             node.generationCompletedCount = images.length;
             node.generationAttemptIncomplete = images.length !== status.total;
             node.apiGenerationProgress = { completed: images.length, total: status.total };
-            tracker.mark(index, 'success', null, image);
+            tracker.mark(index, 'success', null, image, result.metadata);
             await propagateImagesToDownstreamPreview(node.id, images);
             await refreshDependentImageResizePreviews(node.id);
             connectionProjection?.nodeGeometryChanged(node.id);
@@ -2008,7 +2037,7 @@ export function createWorkflowRunnerApi({
 
     function resetNodeImageOutputsForBatch(node) {
         if (!node) return;
-        clearCanonicalImageOutput(node);
+        if (!node.preserveSeedreamResult) clearCanonicalImageOutput(node);
         if (node.type === 'ImageGenerate') {
             node.generationCompletedCount = 0;
         }

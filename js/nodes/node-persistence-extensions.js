@@ -7,7 +7,7 @@ const knownFields = new Set(`
     productRetouchAnalysis productRetouchStage
     prompt sysprompt negativePrompt apiConfigId providerId aspect aspectRatio resolution customWidth customHeight customResolution
     quality moderation background search fixed generationCount generationCompletedCount referenceImageCount referenceImageInputCount
-    advancedExpanded protocolParams protocolVariantDrafts protocolVariantKey generationRevision generationDirty generationAttemptIncomplete
+    advancedExpanded imageSizeDrafts seedreamResults protocolParams protocolVariantDrafts protocolVariantKey generationRevision generationDirty generationAttemptIncomplete
     apiGenerationProgress executionFailure isSucceeded isFailed runStatus runStartedAt lastResponse lastText
     image imageData imageDataList images imageList imagePromptList imageAssetKey imageImportAssetKey mediaAssetKeys imageAssetReady imageCount
     imagePreviewIndex imagePreviewThumbnail imageHydratedAt imageMemoryReleased imageResultPersistence mediaIntegrity

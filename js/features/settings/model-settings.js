@@ -1,3 +1,7 @@
+import { imageVariantId, seedreamModels, seedreamReplacements } from '../execution/seedream.js';
+import { imageSizeControlsForVariant, readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
+import { validateUniversalImageInputs } from '../../nodes/universal-input-policy.js';
+import { getProtocolVariantDraftKey } from '../../nodes/protocol-variant-drafts.js';
 import { confirmAction } from '../ui/app-dialogs.js';
 /**
  * Handles model rendering, fetched model workflows, request previews, and node model dropdown refresh.
@@ -12,7 +16,7 @@ import {
     normalizeModelTaskType,
     normalizeProviderEndpointUrl,
     resolveProviderUrl,
-    validateOpenAiImageSize
+    validateModelImageSize
 } from '../execution/provider-request-utils.js';
 import { getImageAspectSelectState, normalizeImageSizeControls, resolveImageRequestSize } from '../execution/image-generation-size.js';
 import { getOpenAiImageCapabilities } from '../execution/openai-image-capabilities.js';
@@ -34,6 +38,31 @@ import { bindCardToggleGestureGuard } from './card-toggle-gesture.js';
 import { getModelConfigurationIssue } from '../execution/model-configuration-readiness.js';
 
 const MAX_MODEL_CATALOG_PAGES = 20;
+
+export function planSeedreamMigration(state, model, documentRef) {
+    const modelId = seedreamReplacements.get(model.modelId);
+    const target = { ...model, modelId, protocol: 'seedream', taskType: 'image' };
+    const nextState = { ...state, models: state.models.map(item => item.id === model.id ? target : item) };
+    const nodes = [];
+    for (const node of state.nodes.values()) {
+        if (node.type !== 'ImageGenerate') continue;
+        const settings = readImageGenerationSettings(node, documentRef);
+        if (settings.apiConfigId !== model.id) continue;
+        const error = validateUniversalImageInputs({ state: nextState, node: { ...node, apiConfigId: model.id } });
+        if (error) throw new Error(`${node.id}：${error}`);
+        if (state.connections.some(edge => edge.to.nodeId === node.id && edge.to.port === 'mask')) {
+            throw new Error(`${node.id}：请先移除替代版本不支持的蒙版连线。`);
+        }
+        const size = /^(\d+)x(\d+)$/.exec(settings.resolution);
+        const controls = size ? { resolution: 'custom', customWidth: size[1], customHeight: size[2] }
+            : { resolution: settings.resolution === 'auto' ? '' : settings.resolution,
+                customWidth: settings.customWidth, customHeight: settings.customHeight };
+        try { resolveImageRequestSize({ protocol: 'seedream', modelId, ...controls }); }
+        catch (cause) { throw new Error(`${node.id}：${cause.message}`); }
+        nodes.push({ node, controls, parameters: settings.protocolParams });
+    }
+    return { target, nodes };
+}
 
 export function createModelSettings({ ctx, store, dialogs, providerSettings, getDeps }) {
     const {
@@ -173,6 +202,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
             fingerprint.includes('image') ||
             fingerprint.includes('banana') ||
             fingerprint.includes('dall-e') ||
+            fingerprint.includes('seedream') ||
             fingerprint.includes('gpt-image') ||
             fingerprint.includes('imagen') ||
             fingerprint.includes('绘画') ||
@@ -545,6 +575,14 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
             const configurationIssue = getModelConfigurationIssue({ model: mod, providers: state.providers, taskType });
             const provider = providerSettings.getResolvedModelProvider(mod);
             const protocol = isKnownModelProtocol(mod.protocol) ? mod.protocol : '';
+            const replacement = seedreamReplacements.get(mod.modelId);
+            const seedreamControl = protocol === 'seedream' && /^ep-/.test(mod.modelId)
+                ? `<div class="card-field"><label for="${controlId}-seedream-version">接入点底层模型</label>
+                    <select class="ui-select" id="${controlId}-seedream-version" data-id="${mod.id}" data-field="seedreamModelId">
+                    <option value="">请选择模型版本</option>${Object.entries(seedreamModels).map(([value, profile]) =>
+                        `<option value="${value}" ${value === mod.seedreamModelId ? 'selected' : ''}>Seedream ${profile.label} · ${value}</option>`).join('')}</select></div>`
+                : replacement ? `<div class="card-field"><span>${dialogs.escapeHtml(mod.modelId)} → ${replacement}。目标支持最多 ${seedreamModels[replacement].maxReferences} 张参考图、${seedreamModels[replacement].sizes.join(' / ')}；${seedreamModels[replacement].label === '4.0' ? '支持组图和流式，输出 JPEG' : '支持拆层和 PNG/JPEG，单图同步返回'}。原连线保留，运行前重新校验。</span>
+                    <button type="button" data-seedream-migrate="${dialogs.escapeHtml(mod.id)}">使用替代模型</button></div>` : '';
             const protocolOptions = [
                 `<option value="" ${protocol ? '' : 'selected'} disabled>请选择兼容格式（必填）</option>`,
                 ...getProtocolSelectOptions(taskType)
@@ -601,6 +639,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
                             <select id="${controlId}-protocol" class="ui-select${protocol ? '' : ' invalid model-protocol-required'}" aria-invalid="${protocol ? 'false' : 'true'}" data-id="${mod.id}" data-field="protocol">${protocolOptions}</select>
                         </div>
                     </div>
+                    ${seedreamControl}
                     <details class="model-protocol-details"><summary>请求示例与格式说明（高级）</summary><div class="card-row">
                         <div class="card-field">
                             <label>请求示例</label>
@@ -615,6 +654,29 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
             `;
             modelsList.appendChild(el);
         });
+
+        for (const button of modelsList.querySelectorAll('[data-seedream-migrate]')) {
+            button.addEventListener('click', () => {
+                const model = state.models.find(item => item.id === button.dataset.seedreamMigrate);
+                const replacement = seedreamReplacements.get(model?.modelId);
+                if (!replacement) return;
+                let migration;
+                try { migration = planSeedreamMigration(state, model, documentRef); }
+                catch (error) { showToast(error.message, 'warning'); return; }
+                for (const { node, controls, parameters } of migration.nodes) {
+                    const oldKey = getProtocolVariantDraftKey(model.protocol, model.modelId);
+                    node.data.protocolVariantDrafts = { ...node.data.protocolVariantDrafts, [oldKey]: parameters };
+                    node.data.protocolVariantKey = oldKey;
+                    const targetKey = getProtocolVariantDraftKey('seedream', replacement);
+                    node.data.imageSizeDrafts = { ...node.data.imageSizeDrafts, [targetKey]: controls };
+                    Object.assign(node.data, controls);
+                }
+                Object.assign(model, migration.target);
+                renderModels();
+                updateAllNodeModelDropdowns();
+                saveState();
+            });
+        }
 
         modelsList.querySelectorAll('input:not([data-field="providerIds"]), select').forEach((input) => {
             input.addEventListener('change', (event) => {
@@ -730,12 +792,13 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
             providerSelect.value = normalizedProviderId;
         }
         const protocol = getEffectiveProtocol(model, provider);
-        const controls = normalizeImageSizeControls({
+        const sizeDraft = imageSizeControlsForVariant(state.nodes.get(id), resolutionSelect, model, imageVariantId(model), {
             resolution: resolutionSelect.value,
             aspect: aspectSelect.value,
             customWidth: documentRef.getElementById(`${id}-custom-resolution-width`)?.value,
             customHeight: documentRef.getElementById(`${id}-custom-resolution-height`)?.value
-        }, protocol, model?.modelId);
+        });
+        const controls = normalizeImageSizeControls(sizeDraft, protocol, imageVariantId(model));
         resolutionSelect.innerHTML = getImageResolutionOptionsForModel(model, state.providers, normalizedProviderId)
             .map((option) => `<option value="${option.value}">${option.label}</option>`)
             .join('');
@@ -771,7 +834,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
         const requestedResolution = documentRef.getElementById(`${id}-requested-resolution`);
         if (requestedResolution) {
             try {
-                requestedResolution.textContent = resolveImageRequestSize({ protocol, modelId: model?.modelId, ...controls }).display;
+                requestedResolution.textContent = resolveImageRequestSize({ protocol, modelId: imageVariantId(model), ...controls }).display;
             } catch {
                 requestedResolution.textContent = '请输入有效的宽度和高度';
             }
@@ -779,7 +842,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
         const hint = documentRef.getElementById(`${id}-custom-resolution-hint`);
         if (widthInput && heightInput && hint) {
             const validation = resolutionSelect.value === 'custom'
-                ? validateOpenAiImageSize(widthInput.value, heightInput.value)
+                ? validateModelImageSize(model, widthInput.value, heightInput.value)
                 : { valid: true, errors: [] };
             hint.textContent = validation.valid ? '' : validation.errors.join(' ');
             hint.style.display = validation.valid ? 'none' : 'block';

@@ -25,6 +25,7 @@ import {
     getResolvedProviderIdForModel,
     resolveProviderUrl
 } from './provider-request-utils.js';
+import { seedreamResultMetadata } from './seedream.js';
 import { buildImageRequestPrompt, createImageRequestPlan } from './image-request-plan.js';
 import { resolveCommerceImageGenerationSettings } from './commerce-run-preflight.js';
 import { getOpenAiImageCapabilities } from './openai-image-capabilities.js';
@@ -2563,8 +2564,10 @@ export function createExecutionCoreApi({
                             Authorization: `Bearer ${apiCfg.apikey}`,
                             'Content-Type': isOpenAiImageEdit ? null : 'application/json'
                         }));
+                const seedreamMetadata = [];
                 if (!prepared && !singleRetry && !executionContext.concurrentExecution) {
-                    resetImageGenerateRunOutputs(node);
+                    if (protocol === 'seedream') node.generationCompletedCount = 0;
+                    else resetImageGenerateRunOutputs(node);
                 }
                 if (!prepared && !singleRetry) {
                     renderNodeApiGenerationProgress(node, {
@@ -2672,6 +2675,7 @@ export function createExecutionCoreApi({
                                 throw err;
                             }
 
+                            if (protocol === 'seedream') seedreamMetadata[nextGenerationIndex - 1] = seedreamResultMetadata(result, response.headers);
                             await prepared?.validateImage?.(imageData);
                             return imageData;
                         }, {
@@ -2685,7 +2689,7 @@ export function createExecutionCoreApi({
                         (_, offset) => completedBefore + offset
                     );
                     const markConcurrentRequestStatus = (relativeIndex, status, error = null, image = '') => {
-                        executionContext.concurrentRequestStatus?.markRequestStatus?.(relativeIndex, status, error, image);
+                        executionContext.concurrentRequestStatus?.markRequestStatus?.(relativeIndex, status, error, image, seedreamMetadata[relativeIndex]);
                     };
                     const requestResults = await Promise.allSettled(requestIndexes.map((index) => {
                         const nextGenerationIndex = index + 1;
@@ -2705,6 +2709,7 @@ export function createExecutionCoreApi({
                                 generationDurationSeconds: getNodeGenerationDurationSeconds(node)
                             });
                             generatedImages[index] = image;
+                            if (protocol === 'seedream' && !prepared && !singleRetry) node.data.seedreamResults = seedreamMetadata.filter((_, i) => generatedImages[i]);
                             if (!prepared && !singleRetry) {
                                 incrementNodeApiGenerationProgress(node, 1, {
                                     current: nextGenerationIndex,
@@ -2727,7 +2732,7 @@ export function createExecutionCoreApi({
                     if (rejectedRequests.length > 0) {
                         if (prepared || singleRetry) throw rejectedRequests[0].reason;
                         node.generationAttemptIncomplete = true;
-                        if (!executionContext.concurrentExecution) {
+                        if (!executionContext.concurrentExecution && (completedImages.length || protocol !== 'seedream')) {
                             commitImageGenerateOutputs(node, completedImages, prompt, signal);
                             await refreshDependentImageResizePreviews(id);
                             connectionProjection?.nodeGeometryChanged(id);
@@ -2753,7 +2758,7 @@ export function createExecutionCoreApi({
                     return {
                         image: completedImages[completedImages.length - 1] || '',
                         images: completedImages.slice(),
-                        ...(singleRetry ? { prompt } : {})
+                        ...(singleRetry ? { prompt, metadata: seedreamMetadata[0] } : {})
                     };
                 }
 
@@ -2865,7 +2870,7 @@ export function createExecutionCoreApi({
                             throw err;
                         }
 
-                        return { imageData };
+                        return { imageData, metadata: protocol === 'seedream' ? seedreamResultMetadata(result, response.headers) : undefined };
                     }, { nodeType: 'ImageGenerate' });
 
                     const imageData = requestResult.imageData;
@@ -2876,11 +2881,15 @@ export function createExecutionCoreApi({
                         model: modelCfg.name,
                         generationDurationSeconds: getNodeGenerationDurationSeconds(node)
                     });
+                    if (requestResult.metadata) {
+                        seedreamMetadata[nextGenerationIndex - 1] = requestResult.metadata;
+                        node.data.seedreamResults = seedreamMetadata.slice();
+                    }
                     if (requestResult.recovered) {
                         const generatedImages = getCanonicalImageList(node, { includeResizePreview: false }).slice(0, nextGenerationIndex);
                         generatedImages[nextGenerationIndex - 1] = imageData;
                         commitImageGenerateOutputs(node, generatedImages.slice(0, nextGenerationIndex), prompt, signal);
-                        executionContext.concurrentRequestStatus?.markRequestStatus?.(currentRequestIndex, 'success', null, imageData);
+                        executionContext.concurrentRequestStatus?.markRequestStatus?.(currentRequestIndex, 'success', null, imageData, requestResult.metadata);
                         incrementNodeApiGenerationProgress(node, 1, {
                             current: nextGenerationIndex,
                             total: generationCount
@@ -2894,7 +2903,7 @@ export function createExecutionCoreApi({
                     const generatedImages = getCanonicalImageList(node, { includeResizePreview: false }).slice(0, nextGenerationIndex);
                     generatedImages[nextGenerationIndex - 1] = imageData;
                     commitImageGenerateOutputs(node, generatedImages.slice(0, nextGenerationIndex), prompt, signal);
-                    executionContext.concurrentRequestStatus?.markRequestStatus?.(currentRequestIndex, 'success', null, imageData);
+                    executionContext.concurrentRequestStatus?.markRequestStatus?.(currentRequestIndex, 'success', null, imageData, requestResult.metadata);
                     incrementNodeApiGenerationProgress(node, 1, {
                         current: nextGenerationIndex,
                         total: generationCount

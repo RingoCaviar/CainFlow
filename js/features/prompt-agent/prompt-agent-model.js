@@ -1,3 +1,4 @@
+import { imageVariantId } from '../execution/seedream.js';
 import { orderImageReferenceConnections } from '../../nodes/image-reference-projection.js';
 import { getImageGenerateExtraProtocol, getImageParameterValues, OPENAI_GIF_FRAME_FIELDS, supportsImageWebSearch } from '../../nodes/image-parameter-controls.js';
 import { resolveImageGenerationInputContract } from '../../nodes/universal-input-policy.js';
@@ -205,11 +206,11 @@ export function imageParameterCapabilities(model, provider) {
         parameters.search = { type: 'boolean' };
     }
 
-    const protocolParameters = getImageGenerateExtraProtocol(getProtocol(protocol), model.modelId)?.parameters || {};
+    const protocolParameters = getImageGenerateExtraProtocol(getProtocol(protocol), imageVariantId(model))?.parameters || {};
     const properties = Object.fromEntries(Object.values(protocolParameters).flatMap(parameter => {
         if (parameter.id !== 'systemPrompt' && !(imageRequestProtocolFields[protocol] || []).includes(parameter.id)) return [];
         const type = protocol === 'openai' && OPENAI_GIF_FRAME_FIELDS.includes(parameter.id) ? 'integer'
-            : { select: 'string', textarea: 'string', number: 'number', toggle: 'boolean' }[parameter.uiControl];
+            : { select: 'string', text: 'string', textarea: 'string', number: 'number', toggle: 'boolean' }[parameter.uiControl];
         if (!type) return [];
         const schema = { type };
         if (parameter.uiControl === 'select') schema.enum = (parameter.options || []).map(option => String(option.value ?? ''));

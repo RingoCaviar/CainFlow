@@ -1,3 +1,4 @@
+import { imageVariantId } from '../features/execution/seedream.js';
 import { normalizeVisualStyle } from '../features/visual-style/visual-style.js';
 import { readImageGenerationSettings } from './image-generation-settings.js';
 import { renderImageNodeRunState } from './image-node-run-state.js';
@@ -122,7 +123,7 @@ export function createImageGenerationRevisionApi({ state, documentRef, getActive
         const model = (state.models || []).find(model => model.id === settings.apiConfigId);
         const provider = getResolvedProviderForModel(model, state.providers || [], settings.providerId);
         const protocol = getEffectiveProtocol(model || {}, provider), configuration = getProtocol(protocol);
-        const effectiveConfiguration = configuration ? resolveDeclarativeProtocolVariant(configuration, model?.modelId || '').configuration : null;
+        const effectiveConfiguration = configuration ? resolveDeclarativeProtocolVariant(configuration, imageVariantId(model)).configuration : null;
         const parameters = effectiveConfiguration?.parameters || null;
         const openAi = protocol === 'openai' ? getOpenAiImageCapabilities(model?.modelId) : null;
         const outputFormat = String(settings.protocolParams.output_format || '').trim().toLowerCase();
@@ -139,14 +140,14 @@ export function createImageGenerationRevisionApi({ state, documentRef, getActive
             return !parameters || definition && definition.portOnly !== true && (!definition.taskTypes || definition.taskTypes.includes('image'));
         }));
         let size;
-        try { const { resolution, aspect } = resolveImageRequestSize({ protocol, modelId: model?.modelId, ...settings }); size = { resolution, aspect }; }
+        try { const { resolution, aspect } = resolveImageRequestSize({ protocol, modelId: imageVariantId(model), ...settings }); size = { resolution, aspect }; }
         catch { size = { resolution: settings.resolution, aspect: settings.aspect, customWidth: settings.customWidth, customHeight: settings.customHeight }; }
         const prompts = (getTextInputList(fromRole('prompt')).length ? getTextInputList(fromRole('prompt')) : [settings.protocolParams.prompt || settings.prompt || '']).map(text => text.trim());
         const cameraPrompt = getPrimaryTextInput(fromRole('camera_prompt')).trim();
         const imageMentions = findPromptImageMentions(node, [...prompts, cameraPrompt, settings.protocolParams.systemPrompt])
             .map(({ token, source }) => ({ token, identity: source.connectionId
                 ? [source.connectionId, source.sourceNodeId, source.sourcePort, source.targetPort, source.sourceImageIndex] : source.sourceId || source.id }));
-        const values = { model: { id: settings.apiConfigId, modelId: model?.modelId || '', protocol }, provider: provider?.id || settings.providerId,
+        const values = { model: { id: settings.apiConfigId, modelId: model?.modelId || '', protocol, ...(protocol === 'seedream' ? { variant: imageVariantId(model) } : {}) }, provider: provider?.id || settings.providerId,
             prompt: prompts, cameraPrompt, generationCount: settings.generationCount,
             ...(imageMentions.length ? { imageMentions } : {}),
             ...size,

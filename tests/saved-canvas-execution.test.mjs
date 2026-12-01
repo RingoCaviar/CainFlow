@@ -14,6 +14,27 @@ const wire = (source, from, target, to, type = 'text', order = 0) => ({
     id: `${source}:${from}:${target}:${to}`, from: { nodeId: source, port: from }, to: { nodeId: target, port: to }, type, order
 });
 
+test('saved Seedream workflow downloads a URL result and preserves provider metadata for downstream preview', async () => {
+    const png = await readFile(new URL('./fixtures/reference-red.png', import.meta.url));
+    const saved = document([{ id: 'generate', type: 'ImageGenerate', apiConfigId: 'm', prompt: '画花' },
+        { id: 'preview', type: 'ImagePreview' }], [wire('generate', 'image', 'preview', 'image', 'image')]);
+    const result = await executeSavedWorkflow({ document: saved, nodeIds: ['generate', 'preview'],
+        models: [{ id: 'm', modelId: 'doubao-seedream-4-0-20260415', taskType: 'image', protocol: 'seedream', providerIds: ['p'] }],
+        providers: [{ id: 'p', endpoint: 'https://ark.example.test', apikey: 'test' }],
+        saveMedia: async data => { assert.equal(data, 'data:image/png;base64,' + png.toString('base64')); return 'media:red'; },
+        async requestProvider({ url, method, body }) {
+            if (method === 'GET') return new Response(png, { headers: { 'Content-Type': 'image/png' } });
+            assert.equal(url, 'https://ark.example.test/api/v3/images/generations');
+            assert.equal(JSON.parse(body).model, 'doubao-seedream-4-0-20260415');
+            return Response.json({ model: 'model-result', usage: { generated_images: 1 }, data: [{ url: 'https://images.example.test/temp.png' }] },
+                { headers: { 'x-request-id': 'saved-test' } });
+        }
+    });
+    assert.equal(result.outcome, 'completed', JSON.stringify(result.nodeResults));
+    assert.equal(result.document.nodes[0].seedreamResults[0].requestId, 'saved-test');
+    assert.deepEqual(result.document.nodes[1].mediaAssetKeys, ['media:red']);
+});
+
 test('saved workflow runs the target dependency graph and projects selected-only text inputs from storage', async () => {
     const saved = document([
         { id: 'source', type: 'Text', text: 'first\nsecond' },

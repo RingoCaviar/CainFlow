@@ -327,11 +327,15 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             case 'ImageGenerate': {
                 const recipe = generationRevision.beginAttempt(node, inputs);
                 const batches = shouldRunNodeForEachInput(node, inputs) ? buildInputBatches(node, inputs) : [inputs];
-                const images = [];
+                const images = [], metadata = [];
                 for (const batch of batches) {
-                    await generateSavedImages(node, batch, { ...providerContext, publishImage: image => images.push(image) });
+                    await generateSavedImages(node, batch, { ...providerContext, publishImage(image, details) {
+                        images.push(image);
+                        if (details) metadata.push(details);
+                    } });
                 }
                 const output = await outputImages(node, images, nodeSignal);
+                if (metadata.length || node.data.seedreamResults) writeNode(node, { seedreamResults: metadata });
                 generationRevision.completeAttempt(recipe, { succeeded: true });
                 writeNode(node, { generationRevision: node.data.generationRevision, isSucceeded: true });
                 return output;

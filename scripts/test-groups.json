@@ -507,6 +507,7 @@
     "tests/node-run-cancel-hold.test.mjs": {"tier": "fast", "groups": ["nodes", "canvas"]},
     "tests/node-theme-surface-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "canvas", "ui", "theme"], "sources": ["css/themes/dark.css"]},
     "tests/notification-policy-browser.test.mjs": {"tier": "browser", "groups": ["ui"]},
+    "tests/seedream-app-browser.test.mjs": {"tier": "browser", "groups": ["protocol", "media", "nodes"], "sources": ["js/features/execution/protocols/seedream.js", "js/features/execution/seedream.js", "js/nodes/image-generation-settings.js", "js/features/prompt-agent/prompt-agent-size-ui.js"], "full": false, "reason": "方舟专属接入点和结果元数据已有定向覆盖，常规生图与保存恢复由全量代表用例覆盖。"},
     "tests/openai-reference-image-request.test.mjs": {"tier": "fast", "groups": ["protocol", "media", "nodes"], "sources": ["js/features/execution/openai-image-capabilities.js"]},
     "tests/paper-theme.test.mjs": {"tier": "fast", "groups": ["theme"]},
     "tests/persistent-display-node-source.test.mjs": {"tier": "fast", "groups": ["nodes", "canvas"]},

@@ -1,3 +1,4 @@
+import { seedreamModels, validateSeedreamSize } from '../execution/seedream.js';
 import { getImageResolutionOptionsForProtocol, getImageAspectOptionsForProtocol, getLegacyOpenAiImageSizeSelection, OPENAI_IMAGE_DIMENSION_LIMITS, usesOpenAiImageSize, validateOpenAiImageSize, resolveImageRequestSize } from '../execution/image-generation-size.js';
 import { getGoogleImageCapabilities } from '../execution/google-image-capabilities.js';
 
@@ -14,7 +15,8 @@ export function sizeCapabilities(protocol, modelId) {
     const resolutions = getImageResolutionOptionsForProtocol(protocol, modelId);
     return { resolutions, aspects: getImageAspectOptionsForProtocol(protocol, modelId),
         automaticLocksAspect: usesOpenAiImageSize(protocol),
-        ...(resolutions.some(option => option.value === 'custom') ? { customDimensions: OPENAI_IMAGE_DIMENSION_LIMITS } : {}) };
+        ...(resolutions.some(option => option.value === 'custom') ? { customDimensions: protocol === 'seedream'
+            ? { minPixels: 921600, maxPixels: seedreamModels[modelId]?.maxPixels, maxAspectRatio: 16 } : OPENAI_IMAGE_DIMENSION_LIMITS } : {}) };
 }
 
 export function replaceAgentSizeFields(parameters, size) {
@@ -57,6 +59,17 @@ function customDimensionsForAspect(desired, tolerance, targetPixels) {
     return best;
 }
 
+function seedreamDimensionsForAspect(width, height, pixels, modelId) {
+    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height)) return null;
+    let a = width, b = height;
+    while (b) [a, b] = [b, a % b];
+    const w = width / a, h = height / a;
+    const min = Math.ceil(Math.sqrt(921600 / (w * h)));
+    const max = Math.floor(Math.sqrt(seedreamModels[modelId]?.maxPixels / (w * h)));
+    const scale = Math.max(min, Math.min(max, Math.round(Math.sqrt(pixels / (w * h)))));
+    return validateSeedreamSize(w * scale, h * scale, modelId).valid ? { width: w * scale, height: h * scale } : null;
+}
+
 export function resolveDesiredAgentAspect({ protocol = '', modelId = '', aspectRatio, referenceSize, approximate = false,
     current = {}, defaults = {}, parameters = {} } = {}) {
     const capabilities = sizeCapabilities(protocol, modelId);
@@ -94,7 +107,9 @@ export function resolveDesiredAgentAspect({ protocol = '', modelId = '', aspectR
             resolution: (preferredTier || defaultTier)?.value, aspect: nearest.value }).resolution;
         const [presetWidth, presetHeight] = String(presetSize || '').split('x').map(Number);
         const targetPixels = (!aspectRatio && !preferredTier ? width * height : presetWidth * presetHeight) || 1024 * 1024;
-        const dimensions = customDimensionsForAspect(desired, tolerance, targetPixels);
+        const dimensions = protocol === 'seedream'
+            ? seedreamDimensionsForAspect(width, height, targetPixels, modelId)
+            : customDimensionsForAspect(desired, tolerance, targetPixels);
         if (dimensions) return { resolution: 'custom', customWidth: dimensions.width, customHeight: dimensions.height };
     }
     if (!wantsExactRatio && nearest) return presetPatch();
@@ -154,7 +169,8 @@ export function resolveAgentSize({ protocol = '', modelId = '', current = {}, de
     }
     if (effective.resolution === 'custom') {
         if (!effective.customWidth || !effective.customHeight) need('自定义分辨率的比例由宽高决定，请提供具体宽度和高度。', 'dimensions');
-        const validation = validateOpenAiImageSize(effective.customWidth, effective.customHeight);
+        const validation = protocol === 'seedream' ? validateSeedreamSize(effective.customWidth, effective.customHeight, modelId)
+            : validateOpenAiImageSize(effective.customWidth, effective.customHeight);
         if (!validation.valid) invalid(validation.errors.join(' '), 'dimensions', capabilities.resolutions.filter(item => item.value !== 'custom'));
         if (requestedAspect) {
             const [w, h] = String(requestedAspect).split(':').map(Number);

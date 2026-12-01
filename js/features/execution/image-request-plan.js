@@ -1,11 +1,15 @@
 import { sanitizeRequestUrl } from '../../services/api-client.js';
+import './protocols/seedream.js';
+import { buildSeedreamRequest, imageVariantId } from './seedream.js';
+import { getProtocolSnapshot } from './protocols/index.js';
+import { resolveDeclarativeProtocolVariant } from './protocols/declarative-protocol-schema.js';
 import { buildVisualStylePrompt, resolveVisualStyle } from '../visual-style/visual-style.js';
 import { getPrimaryImageInput, getPrimaryTextInput } from './execution-data-utils.js';
 import { resolveImageRequestSize } from './image-generation-size.js';
 import { checkModelFileAttachments, FILE_ATTACHMENTS_PORT, prepareModelFileAttachments, previewFileAttachments } from './model-file-attachments.js';
 import {
     buildGoogleImageRequest, buildNewApiAsyncImageRequest, buildOpenAiImageRequest,
-    buildTtapiImageRequest, buildTtapiOpenAiImageRequest, getEffectiveProtocol, resolveProviderUrl
+    buildTtapiImageRequest, buildTtapiOpenAiImageRequest, getEffectiveProtocol, getOpenAiReferenceImages, resolveProviderUrl
 } from './provider-request-utils.js';
 import { appendReferenceDescriptions } from './reference-image-description.js';
 import { applyThinking, resolveThinking } from './thinking-config.js';
@@ -42,7 +46,8 @@ export function createImageRequestPlan({ model, provider, settings, prompt, inpu
     const thinkingOptions = { model, provider, task: 'image', protocol };
     // Validate before reading attachments or replacing any previous result.
     resolveThinking(thinkingOptions, thinking);
-    const { aspect, resolution } = resolveImageRequestSize({ ...settings, modelId: model.modelId, protocol });
+    const variantId = imageVariantId(model);
+    const { aspect, resolution } = resolveImageRequestSize({ ...settings, modelId: variantId, protocol });
     const url = resolveProviderUrl(provider, model, 'image', { inputs, action: asyncImage ? 'create' : undefined });
     const edit = protocol === 'openai' && /\/images\/edits\/?(?:$|[?#])/i.test(url);
     const maskData = edit ? getPrimaryImageInput(inputs.mask) : '';
@@ -52,8 +57,18 @@ export function createImageRequestPlan({ model, provider, settings, prompt, inpu
         searchEnabled, protocolParams, protocol, url, edit, mask };
     const fileInput = inputs[FILE_ATTACHMENTS_PORT];
     const files = Array.isArray(fileInput) ? fileInput : fileInput ? [fileInput] : [];
+    let seedreamBody;
+    if (protocol === 'seedream') {
+        const snapshot = getProtocolSnapshot(protocol);
+        if (snapshot?.executionBlockedReason) throw new Error(snapshot.executionBlockedReason);
+        const resolved = resolveDeclarativeProtocolVariant(snapshot, variantId);
+        if (!resolved.matched) throw new Error('请在模型设置选择支持的 Seedream 版本，专属接入点需要绑定底层版本。');
+        seedreamBody = buildSeedreamRequest({ model, prompt, resolution, images: getOpenAiReferenceImages(inputs),
+            parameters: resolved.configuration.parameters, values: protocolParams });
+    }
 
     function buildBody(attachments = []) {
+        if (seedreamBody) return seedreamBody;
         if (asyncImage) return buildNewApiAsyncImageRequest(parameters);
         let body;
         switch (protocol) {
