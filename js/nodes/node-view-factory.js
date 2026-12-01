@@ -944,7 +944,7 @@ function renderTextChatBody(id, restoreData, models, providers) {
                     </div>
                 </div>
                 <div class="chat-response-wrapper" id="${id}-wrapper">
-                    <div class="chat-response-area" id="${id}-response" role="region" aria-labelledby="${id}-response-label"${getChatResponseHeightStyle(rd)}>${response || '<div class="chat-response-placeholder">运行后显示回复</div>'}</div>
+                    <div class="chat-response-area" id="${id}-response" role="region" tabindex="0" aria-labelledby="${id}-response-label"${getChatResponseHeightStyle(rd)}>${response || '<div class="chat-response-placeholder">运行后显示回复</div>'}</div>
                 </div>
             </div>
             <div class="node-field node-generation-progress-field">

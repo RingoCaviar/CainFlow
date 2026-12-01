@@ -2727,6 +2727,8 @@ export function createNodeDomBindingsApi({
 
             const dragging = beginNodeDrag(pos, isCloneDrag);
             if (target === textEditor && !isCloneDrag && !e.shiftKey) dragging.onTap = beginEditing;
+            const reply = target.closest('.node-chat .chat-response-area');
+            if (reply && !isCloneDrag && !e.shiftKey) dragging.onTap = () => reply.focus({ preventScroll: true });
         });
 
         queryNodeControl(el, '.node-delete').addEventListener('click', (e) => {

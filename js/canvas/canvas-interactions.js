@@ -1496,9 +1496,9 @@ export function createCanvasInteractionsApi({
                 return;
             }
 
-            const textEditor = e.target?.closest?.('.text-node-editor');
+            const textEditor = e.target?.closest?.('.text-node-editor, .node-chat .chat-response-area');
             const focusedEditor = textEditor && documentRef.activeElement === textEditor;
-            if (focusedEditor && textEditor.closest('.node-text')) return;
+            if (focusedEditor && textEditor.closest('.node-text, .node-chat')) return;
             if ((!textEditor || focusedEditor) && hasScrollableNodeAncestor(e.target)) return;
 
             e.preventDefault();

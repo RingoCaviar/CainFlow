@@ -255,19 +255,51 @@ test('chat keeps its saved card size when an oversized reply viewport is restore
             const layout = await app.evaluate(`(() => {
                 const card = document.getElementById('compact-resized-chat');
                 const response = document.getElementById('compact-resized-chat-response');
-                response.scrollTop = response.scrollHeight;
+                response.scrollTop = 0;
                 return {
                     width: card.offsetWidth,
                     height: card.offsetHeight,
                     replyFits: response.getBoundingClientRect().bottom <= card.getBoundingClientRect().bottom,
-                    replyScrolls: response.scrollTop > 0 && getComputedStyle(response).overflowY === 'auto'
+                    overflows: response.scrollHeight > response.clientHeight
                 };
             })()`);
-            assert.deepEqual(layout, { width: 360, height: 338, replyFits: true, replyScrolls: true });
+            assert.deepEqual(layout, { width: 360, height: 338, replyFits: true, overflows: true });
             assert.equal(await app.evaluate("document.getElementById('compact-resized-chat-response').textContent"), reply);
         };
         await assertCard();
+        const response = "document.getElementById('compact-resized-chat-response')";
+        const zoom = "import('/js/app/bootstrap.js').then(async module => (await module.bootstrapCainFlowApp()).state.canvas.zoom)";
+        const wheel = async () => {
+            const point = await app.evaluate(`(() => {
+                const rect = ${response}.getBoundingClientRect();
+                return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            })()`);
+            await app.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY: 100 });
+        };
+        const initialZoom = await app.evaluate(zoom);
+        await wheel();
+        await app.waitFor(async () => (await app.evaluate(zoom)) < initialZoom);
+        assert.equal(await app.evaluate(`${response}.scrollTop`), 0);
+        await nativeClick(app, '#compact-resized-chat-response');
+        assert.ok(await app.evaluate(`document.activeElement === ${response}`));
+        const readingZoom = await app.evaluate(zoom);
+        await wheel();
+        await app.waitFor(`${response}.scrollTop > 0`);
+        assert.equal(await app.evaluate(zoom), readingZoom);
         await openParameters(app, 'compact-resized-chat');
+        const checkInput = async suffix => {
+            const field = `document.getElementById('compact-resized-chat-${suffix}')`;
+            await app.evaluate(`${field}.value = 'long line\\n'.repeat(100); ${field}.blur()`);
+            assert.ok(await app.evaluate(`${field}.checkVisibility() && ${field}.scrollHeight > ${field}.clientHeight`));
+            assert.equal(await app.evaluate(`getComputedStyle(${field}).overflowY`), 'hidden');
+            await nativeClick(app, '#compact-resized-chat-' + suffix);
+            assert.equal(await app.evaluate(`getComputedStyle(${field}).overflowY`), 'auto');
+        };
+        await checkInput('prompt');
+        await nativeClick(app, '#image-parameter-panel [data-parameter-group-toggle=answer]');
+        await nativeClick(app, '#compact-resized-chat-system-settings summary');
+        await checkInput('sysprompt');
+        await key(app, 'Escape');
         await app.evaluate(`(() => {
             const prompt = document.getElementById('compact-resized-chat-prompt');
             prompt.value = '保留原来的卡片尺寸';

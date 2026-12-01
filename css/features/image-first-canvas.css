@@ -182,6 +182,7 @@
 .image-parameter-panel .node-field :is(input, textarea)::placeholder { color: var(--text-secondary); opacity: 1; }
 .image-parameter-panel :is(button, input, select, textarea):disabled { cursor: default; }
 .image-parameter-panel .node-field textarea { min-height: 64px; overflow-y: auto; resize: vertical; }
+#image-parameter-panel[data-node-type="TextChat"] textarea:not(:focus) { overflow-y: hidden !important; }
 
 .image-parameter-panel .image-node-prompt-field { position: relative; gap: 0; }
 .image-parameter-panel .image-node-prompt-field > label { display: block; margin-bottom: 6px; color: var(--text-primary); font-weight: 500; }
@@ -425,6 +426,7 @@ html:root #canvas-container .node-chat.image-first-card .chat-response-area {
 }
 
 html:root #canvas-container .node-chat.image-first-card .is-empty .chat-response-area { min-height: 0; }
+html:root #canvas-container .node-chat.image-first-card .chat-response-area:not(:focus) { overflow-y: hidden; }
 html:root #canvas-container .node-chat.image-first-card .is-empty .chat-response-placeholder { text-align: center; }
 
 .node-chat.image-first-card .node-inputs-section .node-port::after { display: none; }
