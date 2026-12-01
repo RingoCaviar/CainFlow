@@ -180,7 +180,10 @@ class CanvasMcpProviderTests(unittest.TestCase):
         self.assertEqual('test-request', image['requestId'])
         self.assertEqual(ending == 'complete', image['group']['completed'])
         self.assertEqual(['staged'], result['publishedOwnerIds'])
-        self.assertEqual(['media:alpha'], result['result']['nodeResults'][0]['mediaAssetKeys'])
+        output = result['result']['nodeResults'][0]
+        self.assertEqual(['media:alpha'], output['mediaAssetKeys'])
+        self.assertTrue(output['archiveBeforePublish'])
+        self.assertEqual([{'prompt': '海报', 'model': 'doubao-seedream-4-0-260415'}], output['generatedHistory'])
         self.assertEqual(1, len(requested))
 
     def open_provider(self):

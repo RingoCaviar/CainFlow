@@ -6,6 +6,7 @@ import math
 import re
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from http.client import HTTPException
 from urllib.error import HTTPError
@@ -122,8 +123,8 @@ def history_media(args):
     return {'mimeType': mime, 'body': base64.b64encode(body).decode('ascii')}
 
 
-def publish_generated_history(document, node_results, *, published_owner_ids):
-    """Archive successful generation outputs after the workflow document commits."""
+def publish_generated_history(document, node_results, *, published_owner_ids, receipts=None):
+    """Archive this run's owned generation outputs in the selected directory."""
     if not published_owner_ids:
         return {'saved': 0, 'failed': 0}
     try:
@@ -171,11 +172,35 @@ def publish_generated_history(document, node_results, *, published_owner_ids):
                 duration = _number(metadata.get('generationDurationSeconds'))
                 if duration is not None and duration >= 0:
                     entry['generationDurationSeconds'] = duration
-                library.save(entry, asset[1])
+                item = library.save(entry, asset[1], rollback_on_error=receipts is not None)
+                if receipts is not None:
+                    receipts.append((item['id'], item['fileVersion']))
                 saved += 1
             except (OSError, sqlite3.Error, StorageError, ValueError):
                 failed += 1
     return {'saved': saved, 'failed': failed}
+
+
+@contextmanager
+def prepare_generated_history(document, results, published_owner_ids):
+    """Publish directory originals before replacing the locked workflow file."""
+    receipts = []
+    try:
+        counts = publish_generated_history(document, results, published_owner_ids=published_owner_ids,
+                                           receipts=receipts)
+        expected = sum(len(row.get('mediaAssetKeys') or []) for row in results)
+        if counts['failed'] or counts['saved'] != expected:
+            raise CanvasMcpError(500, '生成图片无法写入保存目录，请检查目录权限和剩余空间。', 'history_save_failed')
+        yield
+    except Exception:
+        library = MediaLibrary(storage_service)
+        for identifier, version in reversed(receipts):
+            try:
+                library.delete(identifier, version)
+            except (OSError, sqlite3.Error, StorageError, ValueError):
+                # Never remove a receipt whose file a user has since changed.
+                pass
+        raise
 
 
 def _prompt_library():

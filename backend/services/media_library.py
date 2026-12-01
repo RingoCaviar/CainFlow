@@ -10,7 +10,7 @@ import stat
 import tempfile
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
 from backend.services.storage_service import StorageError
 from backend.services.svg_image import SVG_MIME, validate_static_svg
@@ -65,7 +65,16 @@ class MediaLibrary:
             raise FileNotFoundError(path)
         return path
 
-    def save(self, entry, body):
+    def _discard_uncommitted_file(self, destination, published):
+        try:
+            current = os.lstat(destination)
+        except FileNotFoundError:
+            return
+        if (os.path.samestat(published, current) and published.st_size == current.st_size
+                and published.st_mtime_ns == current.st_mtime_ns):
+            os.unlink(destination)
+
+    def save(self, entry, body, *, rollback_on_error=False):
         self.storage.assert_storage_writable()
         if not body:
             raise ValueError('媒体内容为空，未保存')
@@ -79,7 +88,7 @@ class MediaLibrary:
         digest = hashlib.sha256(body).hexdigest()
         metadata = {key: value for key, value in entry.items() if key not in {'image', 'video', 'videoBlob', 'thumb', 'fileUrl', 'directory', 'relativePath'}}
         metadata.update(timestamp=entry.get('timestamp') or int(time.time() * 1000), mediaType='video' if mime.startswith('video/') else 'image')
-        with self.storage._lock:
+        with self.storage._lock, ExitStack() as rollback:
             root = self._root()
             os.makedirs(root, exist_ok=True)
             with self._db() as db:
@@ -125,12 +134,16 @@ class MediaLibrary:
                     with open(temporary, 'rb') as file:
                         if hashlib.sha256(file.read()).hexdigest() != digest:
                             raise OSError('写入校验失败')
+                        if rollback_on_error:
+                            published = os.fstat(file.fileno())
                     # Same-directory hard link publishes atomically and never overwrites an existing file.
                     if os.name == 'nt':
                         # Windows rename is atomic, refuses existing destinations and works on FAT/exFAT.
                         os.rename(temporary, destination)
                     else:
                         os.link(temporary, destination)
+                    if rollback_on_error:
+                        rollback.callback(self._discard_uncommitted_file, destination, published)
                 finally:
                     if os.path.exists(temporary):
                         os.unlink(temporary)
@@ -138,7 +151,9 @@ class MediaLibrary:
             with self._db() as db:
                 db.execute("UPDATE files SET status='ready',size=?,mtime=? WHERE id=?", (info.st_size, info.st_mtime_ns, identifier))
                 row = db.execute('SELECT * FROM files WHERE id=?', (identifier,)).fetchone()
-            return self._item(row)
+            item = self._item(row)
+            rollback.pop_all()
+            return item
 
     def migrate_legacy(self):
         failures = []

@@ -278,14 +278,15 @@ class CanvasMcpService:
         }
         return (worker or CanvasWorker()).execute(command, callbacks)
 
-    def _commit(self, saved, response, *, record_history=True, restore_intent=None):
+    def _commit(self, saved, response, *, record_history=True, restore_intent=None, prepare_media=None):
         from backend.services.canvas_mcp_storage import save_saved_workflow
         workflow_id = saved['document']['workflowId']
         self._require_open()
         snapshot = self._protect_undo(saved) if record_history else None
         try:
             current = save_saved_workflow(workflow_id, saved['revision'], response['document'],
-                                          owner_lists=response.get('ownerLists'), restore_intent=restore_intent)
+                                          owner_lists=response.get('ownerLists'), restore_intent=restore_intent,
+                                          prepare_media=prepare_media)
         except Exception:
             if snapshot:
                 self._release_undo([snapshot])
@@ -373,7 +374,7 @@ class CanvasMcpService:
         return started
 
     def _execute_run(self, run, saved, args):
-        from backend.services.canvas_mcp_app_data import publish_generated_history
+        from backend.services.canvas_mcp_app_data import prepare_generated_history, publish_generated_history
         from backend.services.canvas_mcp_storage import cancel_workflow_media
 
         staged = []
@@ -383,18 +384,24 @@ class CanvasMcpService:
             revision = saved['revision']
             history = {}
             if response.get('document') and response['document'] != saved['document']:
+                published = set(response.get('publishedOwnerIds', []))
+                strict = [row for row in result['nodeResults'] if row.get('archiveBeforePublish') is True]
+                remaining = [row for row in result['nodeResults'] if row.get('archiveBeforePublish') is not True]
+                def prepare_media():
+                    self._require_open()
+                    return prepare_generated_history(response['document'], strict, published)
                 with self._edits:
-                    current = self._commit(saved, response, record_history=False)
+                    current = self._commit(saved, response, record_history=False, prepare_media=prepare_media if strict else None)
                     entry = self._history.get(run['workflowId'])
                     if entry and entry['revision'] == saved['revision']:
                         entry['revision'] = current['revision']
                 revision = current['revision']
-                published = set(response.get('publishedOwnerIds', []))
                 staged[:] = [owner_id for owner_id in staged if owner_id not in published]
                 if published:
-                    exported = publish_generated_history(current['document'], result['nodeResults'],
+                    exported = publish_generated_history(current['document'], remaining,
                                                           published_owner_ids=published)
-                    history = {'historySaved': exported['saved'], 'historySaveFailures': exported['failed']}
+                    history = {'historySaved': exported['saved'] + sum(len(row['mediaAssetKeys']) for row in strict),
+                               'historySaveFailures': exported['failed']}
             rows, images = self._project_results(result.get('nodeResults', []), include_images=True)
             with self._lock:
                 run.update(status=result.get('outcome', 'completed'), revision=revision, nodeResults=rows, images=images, **history)

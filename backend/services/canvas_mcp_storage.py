@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 import uuid
+from contextlib import nullcontext
 from collections import Counter
 from pathlib import Path
 
@@ -286,7 +287,8 @@ def _commit_ownership(document, epoch, owners, consumers):
     return True
 
 
-def save_saved_workflow(workflow_id, expected_revision, document, *, owner_lists=None, restore_intent=None):
+def save_saved_workflow(workflow_id, expected_revision, document, *, owner_lists=None, restore_intent=None,
+                        prepare_media=None):
     _require_workflow_id(workflow_id)
     if (not isinstance(expected_revision, str) or not expected_revision or not isinstance(document, dict)
             or document.get('workflowId') != workflow_id or not isinstance(document.get('nodes'), list)
@@ -311,7 +313,10 @@ def save_saved_workflow(workflow_id, expected_revision, document, *, owner_lists
             if restore_markers:
                 saved['mediaOwnershipRestoreOwnerIds'] = restore_markers
             saved_body = _encode_document(saved)
-            workflow_service._atomic_write_workflow(path, saved_body)
+            # Keep both the storage epoch and the cross-process workflow lock
+            # through directory publication. A stale writer never exports.
+            with prepare_media() if prepare_media else nullcontext():
+                workflow_service._atomic_write_workflow(path, saved_body)
             result = _saved_result(name, saved_body, saved)
             try:
                 ownership_committed = _commit_ownership(saved, epoch, owners, consumers)

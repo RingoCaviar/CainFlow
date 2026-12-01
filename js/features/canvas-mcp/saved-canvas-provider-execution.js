@@ -118,7 +118,10 @@ export async function generateSavedImages(node, inputs, { state, signal, request
             : JSON.stringify(body);
         const response = await providerResponse(requestProvider, { url, method: 'POST', headers: headersFor(provider, protocol, !edit), body: payload, signal }, attachments);
         if (protocol === 'seedream' && isSeedreamMultiResult(body)) {
-            await consumeSeedreamResults(response, body, { ...groupRun.beginRequest(), signal, modelId: imageVariantId(model),
+            const group = groupRun.beginRequest();
+            const history = { prompt, model: model.name || model.modelId };
+            await consumeSeedreamResults(response, body, { requestIndex: group.requestIndex, signal, modelId: imageVariantId(model),
+                onUpdate: members => group.onUpdate(members.map(member => ({ ...member, history }))),
                 async resolveImage(item) {
                     const result = extractImageResult(provider, { data: [item] }, model, body.layer_decomposition && item.z_index > 0 ? 'png' : body.output_format);
                     if (result?.dataUrl) return result.dataUrl;

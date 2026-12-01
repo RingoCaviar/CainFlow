@@ -334,7 +334,8 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 const groupRun = createSeedreamRunResults(async image => (await storeImages(node, [image], nodeSignal))[0], members => {
                     const keys = members.map(item => item.asset);
                     groupedOutput = { image: members.map(item => item.image) };
-                    publishedSeedreamGroups.set(node.id, { partialGeneration: true, images: groupedOutput.image, mediaAssetKeys: keys });
+                    publishedSeedreamGroups.set(node.id, { partialGeneration: true, archiveBeforePublish: true,
+                        generatedHistory: members.map(item => item.history), images: groupedOutput.image, mediaAssetKeys: keys });
                     writeNode(node, { mediaAssetKeys: keys, imageAssetKey: keys[0], imageCount: keys.length, imageAssetReady: true,
                         imageMemoryReleased: true, imagePreviewIndex: Math.min(node.data.imagePreviewIndex || 0, keys.length - 1),
                         seedreamResults: members.map(item => item.metadata) });
@@ -394,7 +395,8 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             const images = original || (['ImagePreview', 'ImageMerge', 'ImageCompare'].includes(node.type) && hasOriginalFileInput(node, state))
                 ? [] : normalizeImageList(output.image);
             const mediaAssetKeys = node.type === 'ImageImport' ? getImageImportMediaAssetReferences(node) : node.data.mediaAssetKeys || [];
-            outcomes.set(id, { nodeId: id, succeeded: true, texts, images, mediaAssetKeys });
+            outcomes.set(id, { nodeId: id, succeeded: true, texts, images, mediaAssetKeys,
+                ...(publishedSeedreamGroups.has(id) ? { archiveBeforePublish: true, generatedHistory: publishedSeedreamGroups.get(id).generatedHistory } : {}) });
         } catch (error) {
             if (error?.seedreamReport) writeNode(node, { seedreamLastFailure: error.seedreamReport });
             const failureCategory = nodeSignal?.aborted || isNodeStopped(id) ? 'cancelled' : error?.failureCategory || 'execution_failed';

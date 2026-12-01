@@ -1,4 +1,5 @@
 import base64
+import copy
 import json
 import tempfile
 import unittest
@@ -7,8 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from backend import config
-from backend.services import canvas_mcp_storage, workflow_service
-from backend.services.canvas_mcp_bridge import CanvasMcpError
+from backend.services import canvas_mcp_app_data, canvas_mcp_storage, workflow_service
+from backend.services.canvas_mcp_bridge import CanvasMcpError, CanvasMcpService
+from backend.services.media_library import MediaLibrary
 from backend.services.storage_service import StorageService
 
 
@@ -23,6 +25,71 @@ class CanvasMcpStorageTests(unittest.TestCase):
         )
         self.enterContext(patch.object(config, 'WORKFLOWS_DIR', str(self.workflows)))
         self.enterContext(patch.object(canvas_mcp_storage, 'storage_service', self.storage))
+
+    def test_seedream_directory_failure_preserves_prior_workflow_and_releases_pending_media(self):
+        self.check_seedream_publish('directory_failure')
+
+    def test_seedream_index_failure_after_writing_second_file_rolls_back_both_files(self):
+        self.check_seedream_publish('index_failure')
+
+    def test_seedream_stale_version_never_archives_files(self):
+        self.check_seedream_publish('stale')
+
+    def test_seedream_directory_file_exists_before_workflow_replacement(self):
+        self.check_seedream_publish('success')
+
+    def check_seedream_publish(self, scenario):
+        self.enterContext(patch.object(canvas_mcp_app_data, 'storage_service', self.storage))
+        identity = canvas_mcp_storage.create_saved_workflow('Ark')['workflowId']
+        initial = canvas_mcp_storage.read_saved_workflow(identity)
+        old_asset = canvas_mcp_storage.stage_workflow_media(identity, 'generate', ['data:image/png;base64,b2xk'])
+        old = {'id': 'generate', 'type': 'ImageGenerate', 'prompt': '之前的成果', 'mediaAssetKeys': old_asset['assetKeys'],
+               'data': {'mediaOwnershipTemporaryOwners': [old_asset]}}
+        initial_document = {**initial['document'], 'nodes': [old]}
+        saved = canvas_mcp_storage.save_saved_workflow(identity, initial['revision'], initial_document)
+        image = 'data:image/png;base64,' + base64.b64encode((Path(__file__).parent / 'fixtures' / 'seedream-alpha.png').read_bytes()).decode('ascii')
+        pending = canvas_mcp_storage.stage_workflow_media(identity, 'generate', [image, image])
+        node = {**old, 'prompt': '本次生成', 'mediaAssetKeys': pending['assetKeys'], 'seedreamResults': [{'image_index': 0, 'group': {'completed': True}}],
+                'data': {'mediaOwnershipTemporaryOwners': [pending]}}
+        updated = copy.deepcopy(saved['document'])
+        updated['nodes'] = [node]
+        row = {'nodeId': 'generate', 'succeeded': True, 'archiveBeforePublish': True, 'images': [None], 'mediaAssetKeys': pending['assetKeys']}
+        response = {'document': updated, 'result': {'outcome': 'completed', 'nodeResults': [row]}, 'publishedOwnerIds': [pending['ownerId']]}
+        service = CanvasMcpService('t' * 40)
+        def worker(_method, _args, _saved, *, staged, worker):
+            staged.append(pending['ownerId'])
+            return response
+        self.enterContext(patch.object(service, '_worker', side_effect=worker))
+        run = {'worker': object(), 'workflowId': identity, 'revision': saved['revision']}
+        if scenario == 'stale':
+            canvas_mcp_storage.save_saved_workflow(identity, saved['revision'], {**initial_document, 'name': '外部更新'})
+        archive = MediaLibrary.save
+        if scenario == 'index_failure':
+            with MediaLibrary(self.storage)._db() as db:
+                db.execute("""CREATE TRIGGER fail_second_index BEFORE UPDATE OF status ON files
+                    WHEN NEW.status = 'ready' AND EXISTS(SELECT 1 FROM files WHERE status = 'ready')
+                    BEGIN SELECT RAISE(ABORT, 'cannot index second file'); END""")
+        seen = []
+        def save_history(library, entry, body, **options):
+            seen.append(json.loads((self.workflows / 'Ark.json').read_bytes())['nodes'][0]['prompt'])
+            if scenario == 'directory_failure' and len(seen) == 2:
+                raise OSError('disk full')
+            return archive(library, entry, body, **options)
+        with patch.object(MediaLibrary, 'save', new=save_history):
+            service._execute_run(run, saved, {})
+        self.assertEqual([] if scenario == 'stale' else ['之前的成果'] * 2, seen)
+        current = canvas_mcp_storage.read_saved_workflow(identity)['document']['nodes'][0]
+        if scenario == 'success':
+            self.assertEqual('completed', run['status'])
+            self.assertEqual(2, run['historySaved'])
+            self.assertEqual(pending['assetKeys'], current['mediaAssetKeys'])
+        else:
+            self.assertEqual('failed', run['status'])
+            self.assertEqual('stale_revision' if scenario == 'stale' else 'history_save_failed', run['errorCode'])
+            self.assertEqual(old, current)
+            self.assertEqual(b'old', self.storage.get_asset(old_asset['assetKeys'][0])[1])
+            self.assertEqual([], MediaLibrary(self.storage).list_page(20)['items'])
+            self.assertEqual([], list(Path(self.storage.get_export_directory()).iterdir()))
 
     def test_create_list_and_update_by_identity_across_folder_moves(self):
         first = canvas_mcp_storage.create_saved_workflow('Alpha')
