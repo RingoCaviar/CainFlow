@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { withAppBrowser } from './helpers/app-browser.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 import { runNode } from './helpers/image-first-integrated-fixture.mjs';
@@ -462,9 +463,15 @@ test('a replacement warns before cutting incompatible connections and shares onl
         await app.waitFor(`(${sessionQuery}).then(doc => doc?.connections.length === 1 && doc.connections[0].id === 'generic'
             && doc.connections[0].from.port === 'image' && doc.connections[0].type === 'image' && doc.nodes[0].fileImport.kind === 'image')`);
         assert.equal(await app.evaluate("document.querySelector('#file [data-direction=output]').dataset.port"), 'image');
+        const { downloadDirectory } = app;
         await app.evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', ctrlKey: true, bubbles: true, cancelable: true }))");
-        await app.waitFor('window.exportedWorkflow?.nodes?.some(node => node.type === "ImageImport")');
-        const exported = await app.evaluate('window.exportedWorkflow.nodes.find(node => node.type === "ImageImport").fileImport');
+        let downloadName;
+        await app.waitFor(async () => {
+            downloadName = (await readdir(downloadDirectory)).find(name => /^CainFlow_Project_.*\.json$/.test(name));
+            return Boolean(downloadName);
+        });
+        const workflow = JSON.parse(await readFile(join(downloadDirectory, downloadName), 'utf8'));
+        const exported = workflow.nodes.find(node => node.type === 'ImageImport')?.fileImport;
         assert.deepEqual(exported, { name: 'new.png', kind: 'image', mime: 'image/png', size: 32 });
         assert.doesNotMatch(JSON.stringify(exported), new RegExp(firstId + '|' + secondId + '|source content'));
         await app.evaluate("document.getElementById('canvas-container').focus()");
@@ -498,8 +505,6 @@ test('a replacement warns before cutting incompatible connections and shares onl
             openFileImport: (...args) => { window.openedOriginal = args; return true; },
             chooseFileImport: async () => ({ id: '${secondId}', name: 'new.png', kind: 'image', mime: 'image/png', size: 32 })
         };
-        const createUrl = URL.createObjectURL.bind(URL);
-        URL.createObjectURL = blob => { if (blob.type === 'application/json') void blob.text().then(text => window.exportedWorkflow = JSON.parse(text)); return createUrl(blob); };
         const nativeFetch = window.fetch.bind(window);
         window.fetch = (url, ...options) => {
             if (String(url).startsWith('/api/storage/file-imports/info?')) {

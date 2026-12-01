@@ -91,12 +91,16 @@ export async function withAppBrowser(session, task, { repoDirectory, initScript,
     testMetrics.serverStartMs += performance.now() - serverStart;
     testMetrics.browserStarts++;
     const browserStart = performance.now();
-    const profile = await mkdtemp(join(tmpdir(), 'cainflow-canvas-browser-'));
-    const browser = spawn(chromePath, ['--headless=new', ...chromiumNetworkArgs(), '--no-proxy-server', '--disable-gpu', '--no-sandbox', '--disable-extensions', `--user-data-dir=${profile}`, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
+    let profile, browser, browserClosed, startupError;
     let socket, getDiagnostics = () => ({ backend: server.getDiagnostics() });
     try {
+        profile = await mkdtemp(join(tmpdir(), 'cainflow-canvas-browser-'));
+        browser = spawn(chromePath, ['--headless=new', ...chromiumNetworkArgs(), '--no-proxy-server', '--disable-gpu', '--no-sandbox', '--disable-extensions', `--user-data-dir=${profile}`, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
+        browserClosed = new Promise(resolve => browser.once('close', resolve));
+        browser.once('error', error => { startupError = error; });
         let port;
         for (let i = 0; i < 100; i++) { try { port = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]; break; } catch { await delay(50); } }
+        if (startupError) throw startupError;
         assert.ok(port, 'Chrome debugging port ready');
         const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then(response => response.json());
         socket = new WebSocket(targets.find(target => target.type === 'page').webSocketDebuggerUrl);
@@ -217,6 +221,9 @@ export async function withAppBrowser(session, task, { repoDirectory, initScript,
                 throw error;
             } finally { currentStep = previous; }
         };
+        const downloadDirectory = join(server.dataDir, 'downloads');
+        await mkdir(downloadDirectory, { recursive: true });
+        await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloadDirectory });
         await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
         await send('Page.enable');
         await send('Runtime.enable');
@@ -244,18 +251,22 @@ export async function withAppBrowser(session, task, { repoDirectory, initScript,
         }
         await delay(500);
         testMetrics.browserBootMs += performance.now() - browserStart;
-        return await task({ evaluate, send, waitFor, step, server, onProtocolEvent: listener => { protocolListeners.add(listener); return () => protocolListeners.delete(listener); } });
+        return await task({ evaluate, send, waitFor, step, server, downloadDirectory, onProtocolEvent: listener => { protocolListeners.add(listener); return () => protocolListeners.delete(listener); } });
     } catch (error) {
         const failure = error instanceof Error ? error : new Error(String(error));
         failure.message += `\nBrowser/server diagnostics: ${JSON.stringify(getDiagnostics())}`;
         throw failure;
     } finally {
         const cleanupStart = performance.now();
-        socket?.close(); browser.kill();
-        await new Promise(resolve => browser.exitCode !== null ? resolve() : browser.once('exit', resolve));
-        assert.ok(resolve(profile).startsWith(resolve(tmpdir()) + sep));
-        try { await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
-        finally {
+        try {
+            socket?.close();
+            if (browser?.pid && browser.exitCode === null && browser.signalCode === null) browser.kill();
+            await browserClosed;
+            if (profile) {
+                assert.ok(resolve(profile).startsWith(resolve(tmpdir()) + sep));
+                await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+            }
+        } finally {
             await server.stop();
             testMetrics.cleanupMs += performance.now() - cleanupStart;
             await saveTestMetrics();

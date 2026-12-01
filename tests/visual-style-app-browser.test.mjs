@@ -1,10 +1,20 @@
 import test from 'node:test';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 import assert from 'node:assert/strict';
+import { join, dirname } from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/app-browser.mjs';
 import { uploadImageOriginal } from './helpers/image-upload.mjs';
 import { configuration, originals } from './helpers/image-first-integrated-fixture.mjs';
+
+async function captureStyleScreenshot(app, name) {
+    const directory = process.env.CAINFLOW_QA_SCREENSHOT_DIR;
+    if (!directory) return;
+    const path = join(directory, 'visual-style', name);
+    await mkdir(dirname(path), { recursive: true });
+    const { data } = await app.send('Page.captureScreenshot', { format: 'png' });
+    await writeFile(path, Buffer.from(data, 'base64'));
+}
 
 test('精细度五档支持真实键盘、鼠标选择与保存', { timeout: 30000 }, async () => {
     await withAppBrowser({ ...configuration, nodes: [{ id: 'style', type: 'VisualStyle', x: 360, y: 80 }, { id: 'reference', type: 'ImageImport', x: 0, y: 0 }], connections: [{ id: 'ref', from: { nodeId: 'reference', port: 'image' }, to: { nodeId: 'style', port: 'image' }, type: 'image' }] }, async app => {
@@ -59,9 +69,7 @@ test('精细度五档支持真实键盘、鼠标选择与保存', { timeout: 300
             const preset=document.querySelector('[data-style-preset]').getBoundingClientRect();
             return preset.top>=category.bottom && Math.abs(category.width-preset.width)<1;
         })()`), 'narrow presets stack without squeezing their labels or values');
-        await mkdir('.scratch/visual-style/screenshots', { recursive: true });
-        const compact = await app.send('Page.captureScreenshot', { format: 'png' });
-        await writeFile('.scratch/visual-style/screenshots/compact-320.png', Buffer.from(compact.data, 'base64'));
+        await captureStyleScreenshot(app, 'screenshots/compact-320.png');
         await waitForAutosave(app);
         await reloadAppBrowser(app);
         assert.equal(await app.evaluate("document.querySelector('[data-style-detail]').value"), 'ultra');
@@ -89,9 +97,7 @@ test('风格浮层当场展开与重新打开有相同的完整高度', { timeou
         await settle();
         assert.equal(await app.evaluate("document.activeElement===document.querySelector('#image-parameter-panel summary')"), true);
         const expanded = await measure();
-        await mkdir('.scratch/visual-style/panel-resize', { recursive: true });
-        const capture = await app.send('Page.captureScreenshot', { format: 'png' });
-        await writeFile('.scratch/visual-style/panel-resize/expanded.png', Buffer.from(capture.data, 'base64'));
+        await captureStyleScreenshot(app, 'panel-resize/expanded.png');
         await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
         await click('#style [data-style-preview]');
         await settle();
@@ -114,8 +120,7 @@ test('风格浮层当场展开与重新打开有相同的完整高度', { timeou
         await settle();
         assert.ok((await measure()).overflow > 1, 'a truly short viewport still scrolls');
         assert.ok(await app.evaluate("(()=>{const b=document.querySelector('#image-parameter-panel [data-parameter-action=generate]').getBoundingClientRect();return b.top>=0 && b.bottom<=innerHeight;})()"), 'execution stays reachable');
-        const small = await app.send('Page.captureScreenshot', { format: 'png' });
-        await writeFile('.scratch/visual-style/panel-resize/short-window.png', Buffer.from(small.data, 'base64'));
+        await captureStyleScreenshot(app, 'panel-resize/short-window.png');
     });
 });
 
@@ -191,22 +196,18 @@ test('画面风格编辑、显式提取、普通生图与保存恢复', { timeou
         assert.equal(await app.evaluate("document.getElementById('style-style-description').value"), '暖棕色，柔和自然光，细腻质感。 留白充足。');
         await app.evaluate("document.querySelector('#style [data-style-preview]').click()");
         assert.equal(await app.evaluate('styleRequests.length'), 0, 'reload does not analyze or generate');
-        await mkdir('.scratch/visual-style/screenshots', { recursive: true });
         for (const theme of ['light', 'dark', 'paper', 'pro', 'pink', 'glass-light', 'glass-dark']) {
             await app.evaluate(`document.documentElement.dataset.appTheme='${theme}'`);
-            const { data } = await app.send('Page.captureScreenshot', { format: 'png' });
-            await writeFile(`.scratch/visual-style/screenshots/${theme}.png`, Buffer.from(data, 'base64'));
+            await captureStyleScreenshot(app, `screenshots/${theme}.png`);
         }
         await app.evaluate("document.querySelector('#image-parameter-panel details').open=true");
         await app.waitFor("document.querySelector('#image-parameter-panel [data-style-model]').getBoundingClientRect().height>0");
-        const expanded = await app.send('Page.captureScreenshot', { format: 'png' });
-        await writeFile('.scratch/visual-style/screenshots/expanded.png', Buffer.from(expanded.data, 'base64'));
+        await captureStyleScreenshot(app, 'screenshots/expanded.png');
         await app.send('Emulation.setDeviceMetricsOverride', { width: 520, height: 560, deviceScaleFactor: 1, mobile: false });
         await app.waitFor("document.getElementById('image-parameter-panel').getBoundingClientRect().right <= innerWidth");
         const bounds = await app.evaluate("(()=>{const p=document.getElementById('image-parameter-panel'), b=p.querySelector('[data-parameter-action=generate]').getBoundingClientRect();return {left:p.getBoundingClientRect().left,bottom:b.bottom,width:p.scrollWidth,client:p.clientWidth};})()");
         assert.ok(bounds.left >= 0 && bounds.bottom <= 560 && bounds.width <= bounds.client + 1);
-        const narrow = await app.send('Page.captureScreenshot', { format: 'png' });
-        await writeFile('.scratch/visual-style/screenshots/narrow.png', Buffer.from(narrow.data, 'base64'));
+        await captureStyleScreenshot(app, 'screenshots/narrow.png');
         await app.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
         await app.evaluate("var detail=document.querySelector('[data-style-detail]');detail.value='low';detail.dispatchEvent(new Event('change',{bubbles:true}));");
         await waitForAutosave(app);
