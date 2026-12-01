@@ -673,7 +673,7 @@ test('explicit model changes affect the next action and never mutate an in-fligh
     assert.deepEqual(configurations, [TEST_IMAGE_MODEL.id, second.id, TEST_IMAGE_MODEL.id]);
 });
 
-test('submitting a message renders a user turn and a collapsed Agent Work Summary', async () => {
+test('submitting a message renders the Agent reply before its collapsed Work Summary', async () => {
     const { elements } = createHarness();
     elements['prompt-agent-input'].value = '做一张低饱和电影感海报';
 
@@ -682,9 +682,9 @@ test('submitting a message renders a user turn and a collapsed Agent Work Summar
     assert.equal(elements['prompt-agent-messages'].children.length, 2);
     const [userMessage, agentMessage] = elements['prompt-agent-messages'].children;
     assert.equal(userMessage.children[0].textContent, '做一张低饱和电影感海报');
-    assert.equal(agentMessage.children[0].open, false);
-    assert.equal(agentMessage.children[0].children[0].textContent, '工作过程');
-    assert.equal(agentMessage.children[1].textContent, '已整理你的创作方向。');
+    assert.equal(agentMessage.children[0].textContent, '已整理你的创作方向。');
+    assert.equal(agentMessage.children[1].open, false);
+    assert.equal(agentMessage.children[1].children[0].textContent, '工作过程');
     assert.equal(agentMessage.children[2].className, 'prompt-agent-plan');
     assert.equal(agentMessage.children[3].children[0].textContent, '应用到节点');
     assert.equal(elements['prompt-agent-input'].value, '');

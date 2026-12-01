@@ -54,6 +54,7 @@
     flex-direction: column;
     border: 1px solid var(--border-color);
     border-radius: 14px 14px 0 0;
+    --agent-content-inset: 12px;
     --agent-panel-surface: color-mix(in srgb, var(--surface-panel-strong, var(--panel-bg)) 94%, var(--text-primary));
     background: linear-gradient(var(--agent-panel-surface), var(--agent-panel-surface)), var(--surface-panel-underlay, var(--bg-canvas));
     color: var(--text-primary);
@@ -89,12 +90,13 @@ body.toolbar-controls-active .prompt-agent-panel.active {
     justify-content: space-between;
     gap: 8px;
     flex: none;
-    padding: 4px 8px 4px 12px;
+    padding: 4px var(--agent-content-inset);
     border-bottom: 1px solid var(--border-color);
 }
 .prompt-agent-header h2 { margin: 0; font-size: inherit; font-weight: 600; line-height: 1.4; }
 .prompt-agent-header .btn { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; }
 .prompt-agent-header-actions { position: relative; display: flex; align-items: center; gap: 4px; }
+#prompt-agent-model-settings-toggle, #prompt-agent-attachments-toggle { display: none; }
 .prompt-agent-resize-controls:not([hidden]) {
     position: absolute;
     z-index: var(--layer-menu);
@@ -117,7 +119,7 @@ body.toolbar-controls-active .prompt-agent-panel.active {
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 6px;
+    padding: 6px var(--agent-content-inset);
     border-top: 1px solid var(--border-color);
 }
 .prompt-agent-model-label {
@@ -174,7 +176,7 @@ body.toolbar-controls-active .prompt-agent-panel.active {
 
 .prompt-agent-model-hint {
     margin: 0;
-    padding: 0 6px 4px;
+    padding: 0 var(--agent-content-inset) 4px;
     color: var(--text-secondary);
     font-size: 13px;
     line-height: 1.45;
@@ -183,7 +185,7 @@ body.toolbar-controls-active .prompt-agent-panel.active {
 .prompt-agent-model-hint-chat {
     flex: none;
     justify-content: space-between;
-    padding: 8px 12px;
+    padding: 8px var(--agent-content-inset);
     border-bottom: 1px solid var(--border-color);
 }
 .prompt-agent-model-hint button:not(.btn) {
@@ -235,14 +237,14 @@ body.toolbar-controls-active .prompt-agent-panel.active {
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 8px;
+    padding: 16px var(--agent-content-inset);
 }
 .prompt-agent-messages:focus-visible { outline: 2px solid var(--text-link); outline-offset: -2px; }
 .prompt-agent-load-older { display: block; min-height: 32px; margin: 0 auto 12px; }
 .prompt-agent-message:focus-visible { outline: 2px solid var(--text-link); outline-offset: -2px; }
 
 .prompt-agent-empty {
-    margin: 16px 4px 0;
+    margin: 0;
     max-width: 360px;
     color: var(--text-secondary);
     line-height: 1.6;
@@ -270,16 +272,90 @@ body.toolbar-controls-active .prompt-agent-panel.active {
 .prompt-agent-empty button:focus-visible { outline: 2px solid var(--text-link); outline-offset: 2px; }
 
 .prompt-agent-message {
-    margin: 0 0 6px;
-    padding: 6px 8px;
-    border: 1px solid var(--border-color);
-    border-radius: 12px;
+    min-width: 0;
+    margin: 0;
     line-height: 1.5;
-    white-space: pre-wrap;
 }
 
-.prompt-agent-message-agent { margin-right: 0; background: transparent; border-color: transparent; border-radius: 0; }
-.prompt-agent-processing { display: inline-flex; align-items: center; gap: 8px; margin: 4px 0 10px 8px; color: var(--text-secondary); font-size: 13px; line-height: 1.5; }
+.prompt-agent-message + .prompt-agent-message { margin-block-start: 12px; }
+.prompt-agent-message + .prompt-agent-message-user { margin-block-start: 24px; }
+.prompt-agent-message-user {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    box-sizing: border-box;
+    inline-size: fit-content;
+    max-inline-size: min(85%, 440px, calc(100% - 28px));
+    margin-inline-start: auto;
+    padding: 8px 12px;
+    border-radius: 12px 12px 4px 12px;
+    background: color-mix(in srgb, var(--panel-active-bg) 65%, var(--agent-panel-surface));
+}
+.prompt-agent-message-user .prompt-agent-message-body { white-space: pre-wrap; }
+.prompt-agent-message-user .prompt-agent-message-references { margin-top: 0; }
+.prompt-agent-message-actions { position: absolute; inset-inline-end: 100%; inset-block-start: 4px; padding-inline-end: 4px; }
+.prompt-agent-message-actions-trigger {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+@media (hover: hover) {
+    .prompt-agent-message-user:has(~ .prompt-agent-message-user):not(:hover, :focus-within) .prompt-agent-message-actions-trigger:not([aria-expanded="true"]) { opacity: 0; }
+}
+.prompt-agent-message-actions-trigger:hover,
+.prompt-agent-message-actions-trigger[aria-expanded="true"] { color: var(--text-primary); background: var(--surface-control-hover); }
+.prompt-agent-message-actions-menu {
+    position: fixed;
+    inset: auto;
+    z-index: var(--layer-menu);
+    display: grid;
+    min-inline-size: 120px;
+    max-inline-size: min(220px, calc(100vw - 16px));
+    margin: 0;
+    padding: 4px;
+    border: 1px solid var(--menu-border, var(--border-color));
+    border-radius: 8px;
+    background: linear-gradient(var(--menu-surface, var(--panel-bg)), var(--menu-surface, var(--panel-bg))), var(--bg-canvas);
+    color: var(--menu-text, var(--text-primary));
+    box-shadow: var(--menu-shadow, var(--panel-shadow-soft));
+}
+.prompt-agent-message-actions-menu[hidden] { display: none; }
+.prompt-agent-message-action {
+    min-height: 28px;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 0.8125rem;
+    text-align: start;
+    cursor: pointer;
+}
+.prompt-agent-message-action:hover:not(:disabled) { background: var(--menu-hover-bg, var(--surface-control-hover)); }
+:is(.prompt-agent-message-action, .prompt-agent-message-actions-trigger):focus-visible { outline: 2px solid var(--text-link); outline-offset: -2px; }
+.prompt-agent-message-action:disabled { color: var(--text-secondary); cursor: default; }
+.prompt-agent-message-action[data-copy-state="error"] { color: var(--text-danger, var(--accent-red)); }
+.prompt-agent-message-action-target {
+    min-width: 0;
+    margin: 4px 6px 0;
+    padding-block-start: 4px;
+    border-top: 1px solid var(--menu-border, var(--border-color));
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.prompt-agent-processing { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; color: var(--text-secondary); font-size: 13px; line-height: 1.5; }
 .prompt-agent-processing-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--text-link); }
 .prompt-agent-message-body { overflow-wrap: anywhere; }
 .prompt-agent-message-body:not(:has(> *)),
@@ -293,7 +369,7 @@ body.toolbar-controls-active .prompt-agent-panel.active {
     line-height: 1.65;
 }
 .prompt-agent-message-body strong { font-weight: 600; }
-.prompt-agent-message-body p { margin: 0 0 5px; }
+.prompt-agent-message-body p { margin: 0 0 8px; }
 .prompt-agent-message-body p:last-child { margin-bottom: 0; }
 .prompt-agent-message-body :is(ul, ol) { margin: 6px 0; padding-inline-start: 1.4em; }
 .prompt-agent-message-body li + li { margin-block-start: 2px; }
@@ -317,7 +393,7 @@ body.toolbar-controls-active .prompt-agent-panel.active {
     white-space: pre-wrap;
 }
 .prompt-agent-message-body pre > code { padding: 0; background: transparent; white-space: inherit; }
-.prompt-agent-work-summary { margin-bottom: 4px; color: var(--text-secondary); font-size: 12px; }
+.prompt-agent-work-summary { margin-top: 8px; color: var(--text-secondary); font-size: 12px; }
 .prompt-agent-work-summary summary { cursor: pointer; user-select: none; }
 .prompt-agent-work-summary ol { margin: 4px 0 0; padding-left: 20px; }
 
@@ -384,7 +460,7 @@ body.toolbar-controls-active .prompt-agent-panel.active {
     border-radius: 8px;
 }
 
-.prompt-agent-composer { display: flex; flex-direction: column; align-items: stretch; padding: 6px; gap: 4px; flex: none; }
+.prompt-agent-composer { display: flex; flex-direction: column; align-items: stretch; padding: 6px var(--agent-content-inset); gap: 4px; flex: none; }
 .prompt-agent-composer-context { display: contents; }
 .prompt-agent-input-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 4px; min-width: 0; }
 .prompt-agent-input-row > #prompt-agent-add-reference { grid-column: 1; }
@@ -644,27 +720,41 @@ body.toolbar-controls-active .prompt-agent-panel.active {
     .prompt-agent-panel { right: 12px; bottom: 0; max-width: calc(100% - 124px); }
 }
 
-@container (max-width: 260px) {
-    .prompt-agent-settings { flex-direction: column; align-items: stretch; }
+@media (max-width: 720px) and (max-height: 380px) {
+    #main-layout #prompt-agent-panel.active.needs-navigation-space { bottom: 0; }
+    #main-layout:has(> #prompt-agent-panel.active) #canvas-navigation {
+        max-width: max(44px, calc(100% - var(--prompt-agent-width, 0px) - 32px));
+        justify-content: flex-start;
+    }
+    #main-layout:has(> #prompt-agent-panel.active) #canvas-navigation > .canvas-viewport-tools { display: contents; }
 }
 
 @container (max-height: 340px) {
-    .prompt-agent-model-hint:not([hidden]) { flex: 0 1 auto; min-height: 28px; overflow: auto; padding: 4px 6px; }
+    #prompt-agent-model-settings-toggle, #prompt-agent-attachments-toggle:not([hidden]) {
+        display: block;
+        width: auto;
+        padding-inline: 8px;
+        font-size: 12px;
+    }
+    .prompt-agent-panel:has(#prompt-agent-model-settings-toggle[aria-expanded="false"]) > :is(.prompt-agent-settings, #prompt-agent-image-model-hint) { display: none; }
+    .prompt-agent-messages { padding-block: 6px; }
+    .prompt-agent-model-hint:not([hidden]) { flex: 0 1 auto; min-height: 28px; overflow: auto; padding: 4px var(--agent-content-inset); }
     .prompt-agent-composer { flex: 0 1 auto; min-height: 0; gap: 0; }
     .prompt-agent-composer-context {
         display: flex;
         flex-direction: column;
         gap: 4px;
         min-height: 0;
-        max-height: max(24px, calc(100cqh - 150px));
+        max-height: min(84px, max(28px, calc(100cqh - 144px)));
         overflow: auto;
         overscroll-behavior: contain;
     }
     .prompt-agent-composer-context > * { flex: none; }
+    .prompt-agent-panel:has(#prompt-agent-attachments-toggle[aria-expanded="false"]) :is(.prompt-agent-references, .prompt-agent-reference-heading) { display: none; }
     .prompt-agent-references { max-height: none; overflow: visible; }
     .prompt-agent-input-row { flex: none; }
     #prompt-agent-input {
-        --agent-input-reserved-height: 145px;
+        --agent-input-reserved-height: 166px;
         --agent-input-available-height: max(calc(1lh + 14px), calc(100cqh - var(--agent-input-reserved-height)));
         min-height: calc(1lh + 14px) !important;
         max-height: min(calc(6lh + 14px), var(--agent-input-available-height)) !important;
@@ -872,6 +962,18 @@ body.toolbar-controls-active .prompt-agent-panel.active {
     font-weight: 500;
     line-height: inherit;
 }
+.prompt-agent-settings .prompt-agent-model-trigger:has(.prompt-agent-model-name) { display: flex; align-items: center; }
+.prompt-agent-model-trigger > :is(.prompt-agent-model-name, .prompt-agent-model-provider) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.prompt-agent-model-provider { flex: none; max-inline-size: 50%; color: var(--text-secondary); white-space: pre; }
+@container (max-width: 380px) {
+    .prompt-agent-settings { flex-direction: column; align-items: stretch; }
+    .prompt-agent-settings > .prompt-agent-model-label > span { margin-inline-start: 0; }
+    .prompt-agent-settings > .prompt-agent-model-label > .prompt-agent-model-trigger { flex: 1; text-align: start; }
+}
 .thinking-control-compact { flex: 0 0 28px; }
 .thinking-control-compact > .thinking-control-content { display: none; }
 .thinking-control-compact > summary { display: flex; align-items: center; justify-content: center; width: 28px; min-height: 28px; box-sizing: border-box; padding: 4px; list-style: none; }
@@ -949,14 +1051,15 @@ body.toolbar-controls-active .prompt-agent-panel.active {
 
 /* Canvas plan changes precede the confirmation controls. */
 .prompt-agent-canvas-plan {
-    --agent-plan-surface: color-mix(in srgb, var(--bg-input) 24%, var(--agent-panel-surface, var(--panel-bg)));
+    --agent-plan-surface: color-mix(in srgb, var(--surface-panel-strong, var(--panel-bg)) 80%, var(--agent-panel-surface, var(--panel-bg)));
     padding: 12px;
-    border-radius: 10px;
+    border-radius: 12px;
     font-size: 0.8125rem;
     background: var(--agent-plan-surface);
 }
+.prompt-agent-message-agent > :is(.prompt-agent-plan, .prompt-agent-canvas-plan, .prompt-agent-run-state) { margin-block-start: 12px; }
 .prompt-agent-plan-header { display: flex; align-items: center; min-height: 24px; }
-.prompt-agent-plan-header strong { min-width: 0; font-size: 0.875rem; font-weight: 600; }
+.prompt-agent-plan-header strong { min-width: 0; font-size: 0.875rem; font-weight: 700; }
 .prompt-agent-plan-impact { margin: 4px 0 8px; }
 .prompt-agent-plan-destructive-impact { margin: 0 0 4px; font-weight: 600; }
 .prompt-agent-canvas-plan .prompt-agent-plan-highlights { padding-inline-start: 16px; margin: 0; }
@@ -1024,32 +1127,6 @@ body.toolbar-controls-active .prompt-agent-panel.active {
 .prompt-agent-run-error summary { cursor: pointer; }
 .prompt-agent-run-error p { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-primary); }
 
-/* Conversation hierarchy: explicit speakers, quiet Agent surface, compact plans. */
-.prompt-agent-message { margin-bottom: 12px; padding: 8px 12px; white-space: normal; }
-.prompt-agent-message-user {
-    position: relative;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    row-gap: 4px;
-    width: fit-content;
-    max-width: 90%;
-    box-sizing: border-box;
-    margin: 0 0 36px auto;
-    border-color: transparent;
-    border-radius: 12px 12px 3px 12px;
-    background: var(--panel-active-bg);
-}
-.prompt-agent-message-user .prompt-agent-message-body { grid-column: 1; grid-row: 1; min-width: 0; white-space: pre-wrap; }
-.prompt-agent-message-user .prompt-agent-message-references { grid-column: 1 / -1; margin-top: 0; }
-.prompt-agent-message-actions { position: absolute; top: calc(100% + 4px); right: 0; display: flex; gap: 2px; }
-.prompt-agent-message-action { display: grid; place-items: center; width: 24px; height: 24px; padding: 4px; border: 0; border-radius: 4px; background: transparent; color: var(--text-secondary); cursor: pointer; }
-.prompt-agent-message-action svg { width: 14px; height: 14px; }
-.prompt-agent-message-action:hover { color: var(--text-primary); background: color-mix(in srgb, var(--text-primary) 7%, transparent); }
-.prompt-agent-message-action:focus-visible { outline: 2px solid var(--text-link); outline-offset: 1px; }
-.prompt-agent-message-action:disabled { opacity: .35; cursor: default; }
-.prompt-agent-message-action[data-copy-state="success"] { color: var(--text-primary); }
-.prompt-agent-message-action[data-copy-state="error"] { color: var(--accent-red); }
-.prompt-agent-message-agent { margin-left: 0; padding-left: 2px; padding-right: 2px; }
 .prompt-agent-message.prompt-agent-message-error {
     padding: 8px 10px;
     border: 1px solid var(--panel-border-strong, var(--border-color));

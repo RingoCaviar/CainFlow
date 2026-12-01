@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="../../css/modules/02-buttons.css">
 <link rel="stylesheet" href="../../css/themes.css">
 <link rel="stylesheet" href="../../css/prompt-agent.css">
-<style>body{padding:20px;background:var(--bg-canvas)}#prompt-agent-panel{position:relative;inset:auto;width:360px;height:720px}#surface-result{display:none}</style>
+<style>body{padding:20px;background:var(--bg-canvas)}#prompt-agent-panel{position:relative;inset:auto;width:var(--fixture-panel-width,360px)!important;max-width:none;height:720px}#surface-result{display:none}</style>
 <div id="fixture"></div><pre id="surface-result"></pre>
 <script type="module">
 import { createPromptAgentController } from '../../js/features/prompt-agent/prompt-agent-controller.js';
@@ -14,6 +14,7 @@ const wait = async predicate => { for(let i=0;i<50;i++){if(predicate())return;aw
 try {
     const page = new DOMParser().parseFromString(await (await fetch('../../index.html')).text(),'text/html');
     document.getElementById('fixture').appendChild(document.importNode(page.getElementById('prompt-agent-panel'),true));
+    const panel=document.getElementById('prompt-agent-panel');
     const requests = [], copied = [];
     Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>copied.push(text)}});
     let resolveReply, nativeCopies=0;
@@ -26,22 +27,32 @@ try {
     const original = {role:'user',text:'保留换行\n把光线调暖一点',referenceImages:[{referenceId:'original',sourceNodeId:'source-a',name:'原参考图',dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='}]};
     controller.init(); controller.restoreWorkflow({messages:[original,{role:'agent',text:'原来的回复'}]}); controller.open();
     const bubble=document.querySelector('.prompt-agent-message-user');
+    const trigger=bubble.querySelector('.prompt-agent-message-actions-trigger');
+    const menu=document.getElementById(trigger.getAttribute('aria-controls'));
     const copy=bubble.querySelector('[data-message-action=copy]');
     const resend=bubble.querySelector('[data-message-action=resend]');
     check(copy && resend,'用户气泡必须提供复制和重发按钮');
     check(!document.querySelector('.prompt-agent-message-agent [data-message-action]'),'不能给助手回复添加重发用户消息操作');
+    check(menu.hidden && trigger.getAttribute('aria-expanded')==='false','消息菜单默认收起');
+    trigger.focus();trigger.click();
+    check(!menu.hidden && trigger.getAttribute('aria-expanded')==='true' && document.activeElement===copy,'聚焦打开菜单后应进入复制操作');
+    const menuRect=menu.getBoundingClientRect(), bubbleRect=bubble.getBoundingClientRect();
+    check(menuRect.right<=bubbleRect.left || menuRect.left>=bubbleRect.right || menuRect.bottom<=bubbleRect.top || menuRect.top>=bubbleRect.bottom,'菜单展开不能遮挡原消息');
     copy.click();await wait(()=>copied.length===1);
     check(copied[0]===original.text,'复制必须保留完整文本和换行');
     await wait(()=>copy.title==='已复制');
     check(nativeCopies===1,'文本复制必须通知画布剪贴板状态');
     navigator.clipboard.writeText=async()=>{throw Error('拒绝剪贴板');};
     copy.click();await wait(()=>copy.title.includes('失败'));
+    copy.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    check(menu.hidden && document.activeElement===trigger,'Esc 关闭消息菜单并将焦点返回气泡操作');
     navigator.clipboard.writeText=async text=>copied.push(text);
     const input=document.getElementById('prompt-agent-input'); input.value='尚未发送的草稿';
     const transfer=new DataTransfer();transfer.items.add(new File(['draft'],'draft.png',{type:'image/png'}));
     input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,clipboardData:transfer}));
     await wait(()=>Boolean(document.querySelector('#prompt-agent-references img')));
-    resend.click();await wait(()=>requests.length===1);
+    trigger.click();resend.click();await wait(()=>requests.length===1);
+    check(menu.hidden,'重发后收起消息菜单');
     check(resend.disabled,'请求进行中重发按钮必须禁用');
     check(!copy.disabled,'请求进行中仍然可以复制文本');
     resend.click();check(requests.length===1,'重发不能重复请求');
@@ -56,38 +67,51 @@ try {
     check(requests[1].message==='尚未发送的草稿' && requests[1].referenceImages[0].referenceId==='draft','后续正常发送仍使用原草稿及其附件');
     resolveReply({intent:'chat',message:'草稿回复'});await draftRequest;
     controller.removeNodeReferences(['source-a']);
-    resend.click();await wait(()=>requests.length===3);
+    trigger.click();resend.click();await wait(()=>requests.length===3);
     check(requests[2].referenceImages.length===0,'重发不能复活已删除节点的参考图');
     resolveReply({intent:'chat',message:'移除参考图后的回复'});await wait(()=>!resend.disabled);
     controller.restoreWorkflow({archivedMessages:[{role:'user',text:'只有文字的历史消息'}],messages:[]});controller.open();
     const archivedResend=document.querySelector('[data-message-action=resend]');
+    document.querySelector('.prompt-agent-message-actions-trigger').click();
     archivedResend.click();await wait(()=>requests.length===4);
     check(requests[3].message==='只有文字的历史消息' && requests[3].referenceImages.length===0,'纯文本归档消息也能重发');
     resolveReply({intent:'chat',message:'历史消息的新回复'});await wait(()=>!archivedResend.disabled);
+    document.querySelector('.prompt-agent-message-actions-trigger').click();
     controller.restoreWorkflow({messages:[original,{role:'agent',text:'继续调整画面的光线和构图。'}]});
     controller.open();
+    check(!document.querySelector('.prompt-agent-message-actions-trigger[aria-expanded="true"]'),'切换工作流后消息菜单应收起');
     document.getElementById('prompt-agent-messages').appendChild(bubble);
     resend.click();check(requests.length===4,'旧工作流按钮不能发送到新工作流');bubble.remove();
     const samples=[];
     for(const theme of ['dark','pro','paper','light','glass-light','glass-dark','pink']){
         document.documentElement.dataset.appTheme=theme;
         for(const width of [300,480]){
-            document.getElementById('prompt-agent-panel').style.width=width+'px';
-            for(const text of ['短消息','好','这是一条较长的用户消息，用来检查多行文字与参考图不会挤占气泡外的复制和重发操作。'.repeat(3)]){
-                controller.restoreWorkflow({messages:[{...original,text},{role:'agent',text:'下一条回复'}]});controller.open();
+            panel.style.setProperty('--fixture-panel-width',width+'px');
+            for(const text of ['短消息','好','这是一条较长的用户消息，用来检查多行文字与参考图的排列。'.repeat(3)]){
+                controller.restoreWorkflow({messages:[{...original,text},{role:'agent',text:'下一条回复',workSummary:['检查参考图']},{role:'user',text:'继续'}]});controller.open();
                 const message=document.querySelector('.prompt-agent-message-user');
-                const b=message.getBoundingClientRect(),a=message.querySelector('.prompt-agent-message-actions').getBoundingClientRect();
-                const next=document.querySelector('.prompt-agent-message-agent').getBoundingClientRect();
-                check(b.width>0 && a.width>0 && a.right<=b.right+1 && a.top>=b.bottom+3,'操作按钮必须位于气泡外的右下方');
-                check(next.top>=a.bottom+8,'气泡外操作不能遮挡下一条回复');
+                const b=message.getBoundingClientRect(),a=message.querySelector('.prompt-agent-message-actions-trigger').getBoundingClientRect();
+                const answer=document.querySelector('.prompt-agent-message-agent');
+                const reply=answer.getBoundingClientRect();
+                const next=answer.nextElementSibling.getBoundingClientRect();
+                const title=document.getElementById('prompt-agent-title').getBoundingClientRect();
+                const inputRow=document.querySelector('.prompt-agent-input-row').getBoundingClientRect();
+                check(getComputedStyle(answer.nextElementSibling.querySelector('.prompt-agent-message-actions-trigger')).opacity==='1','最近一条用户消息的操作入口始终可见');
+                check(Math.abs(panel.getBoundingClientRect().width-width)<1,'测试必须使用指定的面板宽度');
+                check(a.width===24 && a.right<=b.left-3 && a.top>=b.top && a.bottom<=b.bottom+1,'操作按钮应贴在气泡左侧');
+                check(Math.abs(reply.top-b.bottom-12)<1 && Math.abs(next.top-reply.bottom-24)<1,'同轮间距应小于轮次间距');
+                check(Math.abs(title.left-reply.left)<1 && Math.abs(inputRow.left-reply.left)<1,'标题、回复和输入区左边对齐');
+                check(Math.abs(b.right-inputRow.right)<1 && b.width<=(reply.width*.85)+1,'气泡应和输入区右边对齐并限制最大宽度');
+                check(answer.firstElementChild.classList.contains('prompt-agent-message-body') && answer.querySelector('.prompt-agent-work-summary'),'先显示正文再显示工作过程');
                 check(message.scrollWidth<=message.clientWidth+1,'小尺寸气泡不得溢出');samples.push({theme,width});
             }
         }
     }
-    controller.restoreWorkflow({messages:[original,{role:'agent',text:'原来的回复'}]});controller.open();
+    controller.restoreWorkflow({messages:[original,{role:'agent',text:'保留了原图的构图，把光线调成更暖的色调。\n\n还可以微调背景，让主体更突出。',workSummary:['检查参考图']},{role:'user',text:'好，背景再浅一点。'},{role:'agent',text:'可以。用浅米色背景，保留主体的轮廓和阴影。'}]});controller.open();
     const params=new URLSearchParams(location.search);
     document.documentElement.dataset.appTheme=params.get('theme')||'paper';
-    document.getElementById('prompt-agent-panel').style.width=(params.get('width')||'360')+'px';
+    panel.style.setProperty('--fixture-panel-width',(params.get('width')||'360')+'px');
+    if (params.has('menu')) document.querySelector('.prompt-agent-message-actions-trigger').click();
     document.getElementById('surface-result').textContent=JSON.stringify({passed:true,samples});
 } catch(error) { document.getElementById('surface-result').textContent=JSON.stringify({error:error.stack}); }
 </script>

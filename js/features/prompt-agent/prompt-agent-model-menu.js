@@ -35,7 +35,7 @@ export function createPromptAgentModelMenus({ documentRef, selects, parent = nul
         menu.style.top = `${up ? Math.max(8, rect.top - menu.getBoundingClientRect().height - 4) : rect.bottom + 4}px`;
     };
     for (const entry of selects.filter(Boolean)) {
-        const { select, route, parent: parentId = parent, placeholder: emptyText = placeholder, searchLabel = route ? '模型或供应商' : '选项' } = 'select' in entry ? entry : { select: entry };
+        const { select, route, parent: parentId = parent, placeholder: emptyText = placeholder, searchLabel = route ? '模型或供应商' : '选项', splitLabel = false } = 'select' in entry ? entry : { select: entry };
         if (!select?.insertAdjacentElement) continue;
         const originalTabIndex = select.getAttribute('tabindex');
         const originalHidden = select.getAttribute('aria-hidden');
@@ -79,7 +79,18 @@ export function createPromptAgentModelMenus({ documentRef, selects, parent = nul
                 label = missingProvider
                     ? emptyText : getAgentModelLabel(model, providers, providerId);
             }
-            if (trigger.textContent !== label) trigger.textContent = label;
+            if (trigger.textContent !== label) {
+                const name = model?.name || model?.modelId || model?.id;
+                if (splitLabel && name && label.startsWith(`${name} · `)) {
+                    const modelName = documentRef.createElement('span');
+                    modelName.className = 'prompt-agent-model-name';
+                    modelName.textContent = name;
+                    const providerName = documentRef.createElement('span');
+                    providerName.className = 'prompt-agent-model-provider';
+                    providerName.textContent = label.slice(name.length);
+                    trigger.replaceChildren(modelName, providerName);
+                } else trigger.textContent = label;
+            }
             if (trigger.title !== label) trigger.title = label;
             const accessibleLabel = [select.getAttribute('aria-label'), label].filter(Boolean).join('，');
             if (trigger.getAttribute('aria-label') !== accessibleLabel) trigger.setAttribute('aria-label', accessibleLabel);

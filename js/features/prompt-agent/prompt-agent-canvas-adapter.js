@@ -43,10 +43,10 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
     renameNode, setNodesEnabled }) {
     const activePlans = new Map();
     const executionConfigs = new Map();
-    const context = (mentionedIds = [], { includeSelection = true } = {}) => createCanvasContext({ workflowId: getWorkflowId(),
+    const context = (mentionedIds = [], { includeSelection = true, selectedIds } = {}) => createCanvasContext({ workflowId: getWorkflowId(),
         nodes: serializeNodes().map(node => node.fileImport ? { ...node, fileImportStatus: state.nodes.get(node.id)?.fileImportStatus } : node),
         connections: state.connections,
-        selectedIds: includeSelection ? [...state.selectedNodes] : [], mentionedIds, runningIds: [...(state.runningNodeIds || [])],
+        selectedIds: selectedIds ?? (includeSelection ? [...state.selectedNodes] : []), mentionedIds, runningIds: [...(state.runningNodeIds || [])],
         getGenerationContext: id => nodeAdapter?.getContext(id),
         getVideoAspects: id => Array.from((documentRef ? getPromptAgentControl(documentRef, state.nodes.get(id), `${id}-aspect`) : null)?.options || [])
             .filter(option => !option.disabled && !option.hidden).map(option => option.value) });

@@ -84,11 +84,76 @@ test('real workflow switching isolates Agent drafts, attachments, model choices 
     });
 });
 
-test('user message buttons copy exact text and append a reference-preserving resend without consuming the draft', async () => {
+test('user message menu copies exact text and resends with original references without consuming the draft', async () => {
     const result = await runUiFixture('tests/fixtures/prompt-agent-message-actions.html');
     assert.equal(result.error, undefined);
     assert.equal(result.passed, true);
     assert.equal(result.samples.length, 42);
+});
+
+test('resend uses the original canvas target and keeps image-only text empty', { timeout: 45000 }, async () => {
+    const models = [{ id: 'chat', modelId: 'gpt-4o-mini', protocol: 'openai', taskType: 'chat', providerIds: ['p'], capabilities: { imageInput: true } }];
+    const providers = [{ id: 'p', endpoint: 'https://controlled.test/v1', apikey: 'test' }];
+    const nodes = [{ id: 'original', type: 'Text', customTitle: '原始文本', text: '原文', x: 40, y: 100 },
+        { id: 'later', type: 'Text', customTitle: '另一段文本', text: '现在选中的节点', x: 350, y: 100 }];
+    await withAppBrowser({ models, providers, nodes, autoCheckUpdatesOnLoad: false }, async ({ evaluate, waitFor }) => {
+        await evaluate(`(async () => {
+            window.resendApp = await import('/js/app/bootstrap.js').then(module => module.bootstrapCainFlowApp());
+            window.resendRequests = [];
+            const originalFetch = window.fetch;
+            window.fetch = async (url, options) => {
+                if (String(url) !== '/proxy') return originalFetch(url, options);
+                const body = JSON.parse(options.body);
+                const content = body.messages.at(-1).content;
+                const request = JSON.parse(typeof content === 'string' ? content : content.find(part => part.type === 'text').text);
+                resendRequests.push({ selected: request.canvas.selectedIds, text: request.userRequest });
+                return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({intent:'chat',message:'收到'})}}]}));
+            };
+            document.getElementById('btn-prompt-agent').click();
+            document.querySelector('#prompt-agent-model + button').click();
+            document.querySelector('#prompt-agent-model-menu [data-provider-id=p]').click();
+        })()`);
+        const submit = text => evaluate(`document.getElementById('prompt-agent-input').value=${JSON.stringify(text)}; resendApp.registry.promptAgentController.submit()`);
+        const resend = index => evaluate(`(() => {
+            const message = document.querySelectorAll('.prompt-agent-message-user')[${index}];
+            message.querySelector('.prompt-agent-message-actions-trigger').click();
+            const target = message.querySelector('.prompt-agent-message-action-target')?.textContent || '';
+            message.querySelector('[data-message-action=resend]').click();
+            return target;
+        })()`);
+        const message = '帮我精简这个节点的文字';
+        await evaluate("resendApp.state.selectedNodes.add('original')");
+        await submit(message);
+        await waitFor("resendRequests.length===1 && document.getElementById('prompt-agent-cancel').hidden");
+        await evaluate(`const controller = resendApp.registry.promptAgentController;
+            controller.restoreWorkflow(JSON.parse(JSON.stringify(controller.snapshotWorkflow()))); controller.open();
+            resendApp.state.selectedNodes.clear(); resendApp.state.selectedNodes.add('later')`);
+        assert.match(await resend(0), /原始文本/);
+        await waitFor("resendRequests.length===2 && document.getElementById('prompt-agent-cancel').hidden");
+        assert.deepEqual(await evaluate('resendRequests.slice(0, 2)'), [
+            { selected: ['original'], text: message }, { selected: ['original'], text: message }
+        ]);
+        await evaluate(`(async () => {
+            resendApp.state.selectedNodes.clear();
+            const controller = resendApp.registry.promptAgentController;
+            const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=';
+            controller.restoreWorkflow({ ...controller.snapshotWorkflow(), draft: {text:'', referenceImages:[{name:'原图.png', type:'image/png', dataUrl}]} });
+            controller.open();
+        })()`);
+        await waitFor("Boolean(document.querySelector('#prompt-agent-references img'))");
+        await submit('');
+        await waitFor("resendRequests.length===3 && document.getElementById('prompt-agent-cancel').hidden");
+        assert.match(await evaluate("document.querySelectorAll('.prompt-agent-message-user')[2].textContent"), /添加了 1 张参考图/);
+        await resend(2);
+        await waitFor("resendRequests.length===4 && document.getElementById('prompt-agent-cancel').hidden");
+        assert.match(await evaluate('resendRequests[2].text'), /本轮只提供了图片/);
+        assert.deepEqual(await evaluate('resendRequests[3]'), await evaluate('resendRequests[2]'));
+        await evaluate("resendApp.state.selectedNodes.add('later');resendApp.state.nodes.delete('original')");
+        await resend(0);
+        await waitFor("document.getElementById('prompt-agent-command-status').textContent.includes('原目标「原始文本」已不可用')");
+        assert.equal(await evaluate('resendRequests.length'), 4);
+        assert.deepEqual(await evaluate('[...resendApp.state.selectedNodes]'), ['later']);
+    });
 });
 
 test('Agent retries a rate-limited turn beside its restored failure with its original inputs', { timeout: 45000 }, async () => {
@@ -197,7 +262,7 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
             return {message:size('.prompt-agent-message'), input:size('#prompt-agent-input'), title:size('.prompt-agent-plan-header > strong'),
                 model:size('.prompt-agent-model-trigger'), action:size('.prompt-agent-canvas-actions .btn'),
                 step:size('.prompt-agent-step-settings'), paragraphGap:getComputedStyle(document.querySelector('.prompt-agent-message-body p')).marginBottom};})()`);
-        assert.deepEqual(typography, { message: '14px', input: '14px', title: '14px', model: '13px', action: '13px', step: '12px', paragraphGap: '5px' });
+        assert.deepEqual(typography, { message: '14px', input: '14px', title: '14px', model: '13px', action: '13px', step: '12px', paragraphGap: '8px' });
         const code = await evaluate(`(() => {
             const body = document.querySelector('.prompt-agent-message-agent .prompt-agent-message-body');
             const block = body.querySelector('pre');
@@ -230,21 +295,22 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
                 return rect.height >= 28 && rect.top >= summary.bottom;
             }) && impact.top >= header.getBoundingClientRect().bottom && summary.top >= impact.bottom && count.width > 0;
         })()`;
-        const centeredModelNames = `(() => {
+        const composerModelNames = `(() => {
             const triggers = [...document.querySelectorAll('.prompt-agent-settings > .prompt-agent-model-label > .prompt-agent-model-trigger')];
             return triggers.map(trigger => {
                 const text = document.createRange();
                 text.selectNodeContents(trigger);
                 const content = text.getBoundingClientRect();
                 const field = trigger.closest('.prompt-agent-model-label').getBoundingClientRect();
-                return { text: trigger.textContent, height: content.height, alignment: getComputedStyle(trigger).textAlign,
+                return { text: trigger.textContent, height: content.height, top: field.top,
                     offset: (content.top + content.bottom - field.top - field.bottom) / 2 };
             });
         })()`;
-        const assertCenteredModels = async label => {
-            const models = await evaluate(centeredModelNames);
-            assert.ok(models.length === 2 && models.every(model => model.height > 0 && model.alignment === 'center' && Math.abs(model.offset) <= 2),
-                `${label}: both composer model names are centered (${JSON.stringify(models)})`);
+        const assertModelRows = async (label, stacked) => {
+            const models = await evaluate(composerModelNames);
+            assert.ok(models.length === 2 && models.every(model => model.height > 0 && Math.abs(model.offset) <= 2)
+                && (stacked ? models[1].top > models[0].top : Math.abs(models[1].top - models[0].top) < 1),
+                `${label}: model names stay separate and readable (${JSON.stringify(models)})`);
         };
         for (const theme of ['dark', 'pro', 'paper', 'light', 'glass-light', 'glass-dark', 'pink']) {
             await evaluate(`document.documentElement.dataset.appTheme='${theme}'`); await delay(100);
@@ -262,13 +328,14 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
                 return panel.scrollWidth<=panel.clientWidth+1 && plus.right<=a.left && a.right<=b.left
                     && Math.abs((a.top+a.bottom)/2-(b.top+b.bottom)/2)<=2 && Math.abs((a.top+a.bottom)/2-(plus.top+plus.bottom)/2)<=2
                     && send.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));})()`), `${theme}: input and actions fit and remain clickable`);
-            const fit = await evaluate(`(()=>{const panel=document.getElementById('prompt-agent-panel'), name=document.querySelector('.prompt-agent-settings .prompt-agent-model-trigger');
-                return {nameOverflow:name.scrollWidth>name.clientWidth, ellipsis:getComputedStyle(name).textOverflow,
+            const fit = await evaluate(`(()=>{const panel=document.getElementById('prompt-agent-panel'), name=document.querySelector('.prompt-agent-settings .prompt-agent-model-name'), provider=document.querySelector('.prompt-agent-settings .prompt-agent-model-provider');
+                return {providerFits:provider.clientWidth>0 && provider.scrollWidth<=provider.clientWidth+1, provider:provider.textContent,
+                    providerWidth:[provider.clientWidth,provider.scrollWidth], triggerWidth:provider.parentElement.clientWidth, ellipsis:getComputedStyle(name).textOverflow,
                     shortActions:[...panel.querySelectorAll('.prompt-agent-canvas-plan button, #prompt-agent-send')].filter(button=>getComputedStyle(button).display!=='none' && button.getBoundingClientRect().height<28).map(button=>button.textContent),
                     panelOverflow:panel.scrollWidth-panel.clientWidth};})()`);
-            assert.ok(fit.nameOverflow && fit.ellipsis==='ellipsis' && fit.shortActions.length===0 && fit.panelOverflow<=1, `${theme}: ${JSON.stringify(fit)}`);
+            assert.ok(fit.providerFits && fit.ellipsis==='ellipsis' && fit.shortActions.length===0 && fit.panelOverflow<=1, `${theme}: ${JSON.stringify(fit)}`);
             assert.ok(await evaluate(planRows), `${theme}: the plan presents the impact before details and actions`);
-            await assertCenteredModels(theme);
+            await assertModelRows(theme, true);
             if (process.env.CAINFLOW_QA_SCREENSHOT_DIR) {
                 await mkdir(process.env.CAINFLOW_QA_SCREENSHOT_DIR, { recursive: true });
                 const shot = await send('Page.captureScreenshot', { format: 'png' });
@@ -282,7 +349,7 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
                 return panel.scrollWidth<=panel.clientWidth+1 && plan.scrollWidth<=plan.clientWidth+1
                     && document.getElementById('prompt-agent-send').getBoundingClientRect().height>=28;})()`), `${viewport}px viewport: long plan and composer fit`);
             assert.ok(await evaluate(planRows), `${viewport}px viewport: the impact and consent controls stay in order`);
-            await assertCenteredModels(`${viewport}px viewport`);
+            await assertModelRows(`${viewport}px viewport`, width <= 380);
         }
         await send('Emulation.setDeviceMetricsOverride', { width: 1500, height: 900, deviceScaleFactor: 1, mobile: false });
         const wideMeasures = await evaluate(`(() => {
@@ -327,7 +394,7 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
     });
 });
 
-test('short Agent keeps sending reachable with attachments and contains commands above a tall composer', { timeout: 30000 }, async () => {
+test('short Agent keeps conversation and sending reachable with model and attachment disclosures', { timeout: 30000 }, async () => {
     await withAppBrowser({ autoCheckUpdatesOnLoad: false, toolbarPinned: true, models: [
         { id: 'chat', modelId: 'chat', name: '对话模型', protocol: 'openai', taskType: 'chat', providerIds: ['p'] },
         { id: 'image', modelId: 'gpt-image-1', name: '生图模型', protocol: 'openai', taskType: 'image', providerIds: ['p'] }
@@ -336,7 +403,11 @@ test('short Agent keeps sending reachable with attachments and contains commands
             const { registry } = await import('/js/app/bootstrap.js').then(module => module.bootstrapCainFlowApp());
             const agent = registry.promptAgentController;
             const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=';
-            agent.restoreWorkflow({ draft: { text: '继续编辑草稿', referenceImages: [{ name: '参考图', type: 'image/png', dataUrl }] } });
+            agent.restoreWorkflow({
+                messages: Array.from({length: 6}, (_, i) => ({role: i % 2 ? 'agent' : 'user',
+                    text: i % 2 ? '已整理本轮需求。可以把背景改为浅灰色，主体保留自然阴影。' : '继续调整海报。'})),
+                draft: { text: '继续编辑草稿', referenceImages: [{ name: '参考图', type: 'image/png', dataUrl }] }
+            });
             agent.open();
             for (const field of ['prompt-agent-model', 'prompt-agent-image-model']) {
                 document.querySelector('#' + field + ' + button').click();
@@ -346,20 +417,43 @@ test('short Agent keeps sending reachable with attachments and contains commands
             document.documentElement.dataset.appTheme = 'paper';
         })()`);
         const resize = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-        await resize(512, 350);
-        await waitFor("document.body.classList.contains('toolbar-pinned') && innerHeight === 350 && document.querySelector('#prompt-agent-panel').classList.contains('needs-navigation-space')");
-        const short = await evaluate(`(() => {
-            const panel = document.querySelector('#prompt-agent-panel').getBoundingClientRect();
-            const context = document.querySelector('.prompt-agent-composer-context');
-            const reaches = id => {
-                const control = document.getElementById(id), r = control.getBoundingClientRect();
-                return r.top >= panel.top && r.bottom <= panel.bottom && !control.disabled
-                    && control.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-            };
-            return { send: reaches('prompt-agent-send'), input: reaches('prompt-agent-input'),
-                attachmentsScrollable: context.clientHeight > 0 && context.scrollHeight > context.clientHeight };
-        })()`);
-        assert.deepEqual(short, { send: true, input: true, attachmentsScrollable: true });
+        for (const [width, height] of [[512, 350], [450, 330], [384, 300]]) {
+            await resize(width, height);
+            await waitFor(`document.body.classList.contains('toolbar-pinned') && innerHeight === ${height}`);
+            await delay(100);
+            const short = await evaluate(`(() => {
+                const panel = document.querySelector('#prompt-agent-panel').getBoundingClientRect();
+                const messages = document.getElementById('prompt-agent-messages');
+                messages.scrollTop = messages.scrollHeight;
+                const bounds = messages.getBoundingClientRect(), reply = messages.lastElementChild.getBoundingClientRect();
+                const reaches = id => {
+                    const control = document.getElementById(id), r = control.getBoundingClientRect();
+                    return r.top >= panel.top && r.bottom <= panel.bottom && !control.disabled
+                        && control.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+                };
+                const visible = id => document.getElementById(id).getBoundingClientRect().height > 0;
+                const hits = ['prompt-agent-model-settings-toggle','prompt-agent-attachments-toggle'].map(id => {
+                    const rect = document.getElementById(id).getBoundingClientRect();
+                    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+                    return { id, top:rect.top, left:rect.left, target:hit?.outerHTML?.slice(0,180) };
+                });
+                const layout = { send: reaches('prompt-agent-send'), input: reaches('prompt-agent-input'),
+                    modelToggle: reaches('prompt-agent-model-settings-toggle'), attachmentToggle: reaches('prompt-agent-attachments-toggle'),
+                    modelCollapsed: !visible('prompt-agent-model-settings'), attachmentsCollapsed: !visible('prompt-agent-references'),
+                    visibleReply: Math.min(bounds.bottom, reply.bottom) - Math.max(bounds.top, reply.top), hits };
+                document.getElementById('prompt-agent-model-settings-toggle').click();
+                layout.modelCanExpand = visible('prompt-agent-model-settings');
+                document.getElementById('prompt-agent-model-settings-toggle').click();
+                document.getElementById('prompt-agent-attachments-toggle').click();
+                layout.attachmentsCanExpand = visible('prompt-agent-references');
+                document.getElementById('prompt-agent-attachments-toggle').click();
+                return layout;
+            })()`);
+            const { visibleReply, hits, ...controls } = short;
+            assert.deepEqual(controls, { send: true, input: true, modelToggle: true, attachmentToggle: true,
+                modelCollapsed: true, attachmentsCollapsed: true, modelCanExpand: true, attachmentsCanExpand: true }, `${width}×${height} ${JSON.stringify(hits)}`);
+            assert.ok(visibleReply >= 40, `${width}×${height}: visible reply ${visibleReply}px`);
+        }
         if (process.env.CAINFLOW_QA_SCREENSHOT_DIR) {
             await mkdir(process.env.CAINFLOW_QA_SCREENSHOT_DIR, { recursive: true });
             const shot = await send('Page.captureScreenshot', { format: 'png' });

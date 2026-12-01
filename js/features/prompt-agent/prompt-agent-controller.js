@@ -941,9 +941,15 @@ export function createPromptAgentController({
         references.hidden = pendingReferenceImages.length === 0;
         const heading = documentRef.getElementById('prompt-agent-reference-heading');
         const clearSelection = documentRef.getElementById('prompt-agent-reference-clear');
+        const attachmentToggle = documentRef.getElementById('prompt-agent-attachments-toggle');
         if (heading) {
             heading.hidden = pendingReferenceImages.length === 0;
             heading.textContent = `本轮待发送附件 · ${pendingReferenceImages.length}`;
+        }
+        if (attachmentToggle) {
+            attachmentToggle.hidden = pendingReferenceImages.length === 0;
+            attachmentToggle.textContent = `附件 · ${pendingReferenceImages.length} 张`;
+            if (attachmentToggle.hidden) attachmentToggle.setAttribute('aria-expanded', 'false');
         }
         if (clearSelection) clearSelection.hidden = pendingReferenceImages.length === 0;
         renderPreparedNodeContext();
@@ -1685,7 +1691,7 @@ export function createPromptAgentController({
         if (feedback) message.appendChild(feedback);
     }
 
-    function appendMessage(role, text, workSummary = [], { record = true, promptPlan = null, canvasPlan = null, nodeMentions = [], referenceImages = [], contextImages = [], intent, search, choices, requestFailure, batch = null } = {}) {
+    function appendMessage(role, text, workSummary = [], { record = true, promptPlan = null, canvasPlan = null, nodeMentions = [], referenceImages = [], contextImages = [], intent, search, choices, requestFailure, requestSnapshot, batch = null } = {}) {
         const messages = batch?.target || getElements().messages;
         if (!messages) return null;
         const followLatest = !batch && messages.scrollHeight - messages.clientHeight - messages.scrollTop <= 32;
@@ -1695,6 +1701,20 @@ export function createPromptAgentController({
         message.setAttribute('data-role', role);
         message.setAttribute('aria-label', role === 'user' ? '用户消息' : requestFailure ? 'Agent 请求失败' : 'Agent 回复');
 
+        const body = documentRef.createElement('div');
+        body.className = 'prompt-agent-message-body';
+        if (requestFailure) {
+            message.classList.add('prompt-agent-message-error');
+            const title = documentRef.createElement('strong');
+            title.className = 'prompt-agent-error-title';
+            title.textContent = '请求未完成';
+            body.appendChild(title);
+            const reason = documentRef.createElement('p');
+            reason.textContent = agentRequestFailureText(requestFailure);
+            body.appendChild(reason);
+        } else if (role === 'agent') renderAgentBody({ documentRef, body, text, sources: search?.sources || [] });
+        else body.textContent = text;
+        message.appendChild(body);
         if (role === 'agent' && workSummary.length) {
             const details = documentRef.createElement('details');
             details.className = 'prompt-agent-work-summary';
@@ -1711,21 +1731,6 @@ export function createPromptAgentController({
             details.appendChild(list);
             message.appendChild(details);
         }
-
-        const body = documentRef.createElement('div');
-        body.className = 'prompt-agent-message-body';
-        if (requestFailure) {
-            message.classList.add('prompt-agent-message-error');
-            const title = documentRef.createElement('strong');
-            title.className = 'prompt-agent-error-title';
-            title.textContent = '请求未完成';
-            body.appendChild(title);
-            const reason = documentRef.createElement('p');
-            reason.textContent = agentRequestFailureText(requestFailure);
-            body.appendChild(reason);
-        } else if (role === 'agent') renderAgentBody({ documentRef, body, text, sources: search?.sources || [] });
-        else body.textContent = text;
-        message.appendChild(body);
         if (requestFailure) appendRequestFailure(message, requestFailure);
         appendChoices(message, { role, text, intent, choices }, batch?.olderPage);
         if (search) {
@@ -1756,6 +1761,7 @@ export function createPromptAgentController({
         if (role === 'user') {
             const revision = workflowRevision;
             message.appendChild(createUserMessageActions({ documentRef, text, onNativeClipboardWrite,
+                resendTargets: requestSnapshot?.targets,
                 disabled: batch?.resendDisabled ?? (requestPending || getUsableChatModels().length === 0),
                 onResend: () => {
                     if (revision !== workflowRevision || !message.isConnected || requestPending) return;
@@ -2464,7 +2470,8 @@ export function createPromptAgentController({
 
     async function submit({ resendMessage = null, resendMessageIndex, choice = null, retry = null, onRetryBlocked = () => {} } = {}) {
         const { input } = getElements();
-        const text = retry?.imageOnly ? '' : choice?.label ?? (resendMessage ? String(resendMessage.text || '') : input?.value?.trim());
+        const savedRequest = resendMessage?.requestSnapshot;
+        const text = retry?.imageOnly ? '' : choice?.label ?? (resendMessage ? (savedRequest?.text ?? String(resendMessage.text || '')) : input?.value?.trim());
         if (!choice && !resendMessage && text?.startsWith('/')) {
             await executeCommand(text.toLowerCase());
             return;
@@ -2542,18 +2549,25 @@ export function createPromptAgentController({
         // or media reads can yield to a later canvas selection.
         const nodeMentions = confirmedRequest ? confirmedRequest.nodeMentions || []
             : resendMessage ? resendMessage.nodeMentions || [] : choice ? [] : canvasMentions?.read() || [];
-        const includeSelection = !retry && !confirmedNewTask && !choiceAnswer;
-        const canvasContext = canvasAdapter?.context(nodeMentions.map(item => item.id), { includeSelection }) || null;
-        if (retry && canvasContext) {
-            const required = [...retry.selectedIds, ...nodeMentions.map(item => item.id), retry.contextNodeId].filter(Boolean);
-            if (required.some(id => !canvasContext.nodes.some(node => node.id === id))) {
-                onRetryBlocked('原请求的画布节点已不可用，请核对后重新发送。');
-                return;
-            }
-            canvasContext.summary = { ...canvasContext.summary, selectedIds: retry.selectedIds };
+        const includeSelection = !resendMessage && !confirmedNewTask && !choiceAnswer;
+        const originalSelection = retry?.selectedIds ?? savedRequest?.selectedIds;
+        const originalContextId = retry?.contextNodeId ?? savedRequest?.contextNodeId;
+        const mentionedIds = nodeMentions.map(item => item.id);
+        const canvasContext = canvasAdapter?.context(mentionedIds, { includeSelection, selectedIds: originalSelection }) || null;
+        const originalTargets = [...new Set([...(savedRequest?.targets || []).map(target => target.id),
+            ...(originalSelection || []), ...mentionedIds, originalContextId].filter(Boolean))];
+        const reportMissingTarget = id => {
+            const name = savedRequest?.targets.find(target => target.id === id)?.name;
+            const reason = `原目标${name ? `「${name}」` : '节点'}已不可用，请重新选择节点，在输入框发送。`;
+            if (retry) onRetryBlocked(reason);
+            else setCommandStatus(reason);
+        };
+        if (resendMessage && canvasContext) {
+            const missing = originalTargets.find(id => !canvasContext.nodes.some(node => node.id === id));
+            if (missing) { reportMissingTarget(missing); return; }
         }
-        const selectedIds = canvasContext?.summary.selectedIds || [];
-        const selectedContext = retry?.contextNodeId ? nodeAdapter?.getContext?.(retry.contextNodeId) : canvasContext
+        const selectedIds = originalSelection ?? canvasContext?.summary.selectedIds ?? [];
+        const selectedContext = originalContextId ? nodeAdapter?.getContext?.(originalContextId) : canvasContext
             ? (selectedIds.length === 1 ? nodeAdapter?.getContext?.(selectedIds[0]) : null)
             : includeSelection ? nodeAdapter?.getSelectedContext?.() : null;
         scrollToLatest();
@@ -2594,7 +2608,8 @@ export function createPromptAgentController({
             catch (error) { operation.compactionError = error; }
         }
         const resolveContext = conversation => {
-            if (retry) return retry.contextNodeId ? selectedContext || null : null;
+            if (retry || savedRequest) return originalContextId ? selectedContext || null : null;
+            if (resendMessage) return nodeMentions.map(item => operation.nodeContexts.get(item.id)).find(Boolean) || null;
             const previousPlan = conversation.messages.findLast(message => message.promptPlan)?.promptPlan || conversation.previousPromptPlan;
             const previousCanvas = [...(conversation.archivedMessages || []), ...conversation.messages].findLast(message => message.canvasPlan)?.canvasPlan;
             const previousTargets = [...new Set((previousCanvas?.steps || []).filter(step => step.type === 'ImageGenerate')
@@ -2662,9 +2677,19 @@ export function createPromptAgentController({
                 ({ conversation, context, workflowReferenceImages } = fitted.request);
                 workflowMemory = conversation.memory;
             } else context = resolveContext(conversation);
+            const missing = resendMessage && originalTargets.find(id => operation.removedReferenceNodeIds?.has(id));
+            if (missing) {
+                if (isCurrentOperation(operation)) reportMissingTarget(missing);
+                return;
+            }
             operation.referenceImages = referenceImages;
+            const contextNodeId = context?.nodeId || '';
+            const targets = [...new Set([...selectedIds, ...mentionedIds, contextNodeId].filter(Boolean))].map(id => ({
+                id, name: canvasContext?.nodes.find(node => node.id === id)?.name || id
+            }));
             const userTurn = appendOperationMessage(operation, 'user', text || `添加了 ${referenceImages.length} 张参考图`, [],
-                { choiceAnswer, ...(confirmedRequest ? {} : { referenceImages, nodeMentions }) });
+                { choiceAnswer, requestSnapshot: { text, selectedIds, contextNodeId, targets },
+                    ...(confirmedRequest ? {} : { referenceImages, nodeMentions }) });
             if (userTurn.index < 0) return;
             if (isCurrentOperation(operation)) {
                 scrollToLatest();
@@ -2686,7 +2711,7 @@ export function createPromptAgentController({
                 renderPendingReferences();
             }
             pendingReply = { messageIndex: userTurn.index, referenceCount: referenceImages.length, selectedIds,
-                contextNodeId: context?.nodeId || '', imageOnly: !text };
+                contextNodeId, imageOnly: !text };
             const reply = await createReply({
                 canvasContext,
                 message: requestText,
@@ -2828,6 +2853,13 @@ export function createPromptAgentController({
         if (initialized) return;
         panelManager?.register?.('agent', { close });
         const surfacePanel = getElements().panel;
+        for (const id of ['prompt-agent-model-settings-toggle', 'prompt-agent-attachments-toggle']) {
+            const toggle = documentRef.getElementById(id);
+            toggle?.addEventListener('click', () => {
+                toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') !== 'true'));
+                if (followLatestContent) scrollToLatest();
+            });
+        }
         if (surfacePanel) surfaces?.registerModeless(surfacePanel, { close,
             isOpen: () => surfacePanel.classList.contains('active'), opener: () => getElements().button });
         const { messages, scrollBottomButton } = getElements();
@@ -3133,8 +3165,8 @@ export function createPromptAgentController({
             getSettings: conversationStore.getSearchSettings, setSettings: conversationStore.setSearchSettings,
             onChange: () => { tokenObservation = null; chatSettingsControl?.refresh(); onStateChange(); }
         });
-        modelMenus = createPromptAgentModelMenus({ documentRef, selects: [{ select: modelSelect, route: providerRoute('chat', getChatModels) },
-            { select: getElements().imageModelSelect, route: providerRoute('image', getImageModels) }
+        modelMenus = createPromptAgentModelMenus({ documentRef, selects: [{ select: modelSelect, route: providerRoute('chat', getChatModels), splitLabel: true },
+            { select: getElements().imageModelSelect, route: providerRoute('image', getImageModels), splitLabel: true }
         ] });
         bindPromptAgentCanvasDismiss({ documentRef, close });
         const { panel } = getElements();
@@ -3161,7 +3193,8 @@ export function createPromptAgentController({
         resultObserver?.disconnect();
         resultLoaders.clear();
         contentObserver?.disconnect?.();
-        const { messages } = getElements();
+        const { messages, panel } = getElements();
+        if (messages?.querySelector('.prompt-agent-message-actions-trigger[aria-expanded="true"]')) surfaces?.closePopovers(panel);
         if (messages) clearElement(messages);
     }
 
@@ -3238,6 +3271,7 @@ export function createPromptAgentController({
             choices: item.choices,
             search: item.search,
             requestFailure: item.requestFailure,
+            requestSnapshot: item.requestSnapshot,
             referenceImages: item.referenceImages || [],
             contextImages: item.contextImages || []
         }));
@@ -3268,6 +3302,7 @@ export function createPromptAgentController({
         const previous = pendingOperations.get(visibleWorkflowId);
         if (previous && isLiveOperation(previous)) previous.store.restore(snapshotWorkflow());
         thinkingControls.forEach(control => control.close());
+        documentRef.getElementById('prompt-agent-attachments-toggle')?.setAttribute('aria-expanded', 'false');
         canvasMentions?.clear();
         preparedNodeContext = null; renderPreparedNodeContext();
         preparedImageRequest = null; renderPreparedImageRequest();

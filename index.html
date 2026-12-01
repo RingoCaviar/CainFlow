@@ -312,6 +312,8 @@
                 <header class="prompt-agent-header">
                     <h2 id="prompt-agent-title">Agent</h2>
                     <div class="prompt-agent-header-actions">
+                        <button id="prompt-agent-model-settings-toggle" class="btn btn-ghost" type="button" aria-expanded="false" aria-controls="prompt-agent-model-settings">模型</button>
+                        <button id="prompt-agent-attachments-toggle" class="btn btn-ghost" type="button" aria-expanded="false" aria-controls="prompt-agent-references" hidden>附件</button>
                         <button id="prompt-agent-resize-toggle" class="btn btn-ghost" type="button" aria-label="调整 Agent 尺寸" aria-expanded="false" aria-controls="prompt-agent-resize-controls" title="调整 Agent 尺寸">
                             <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></svg>
                         </button>
@@ -336,7 +338,7 @@
                 <section id="prompt-agent-messages" class="prompt-agent-messages" role="log" aria-label="Agent 对话" tabindex="0"></section>
                 <button id="prompt-agent-scroll-bottom" class="prompt-agent-scroll-bottom" type="button" aria-controls="prompt-agent-messages" hidden>↓ 回到底部</button>
                 </div>
-                <div class="prompt-agent-settings">
+                <div id="prompt-agent-model-settings" class="prompt-agent-settings">
                     <label class="prompt-agent-model-label"><span>对话</span>
                         <select id="prompt-agent-model" aria-label="Prompt Agent 对话模型"></select>
                     </label>

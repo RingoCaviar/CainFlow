@@ -136,6 +136,7 @@ function normalizeMessage(message = {}, options = {}) {
     const choices = message.role === 'agent' && message.intent === 'clarify' && normalizePromptAgentChoices(message.choices);
     const requestFailure = message.role === 'agent' && normalizeAgentRequestFailure(message.requestFailure);
     const answer = message.role === 'user' && message.choiceAnswer;
+    const request = message.role === 'user' && message.requestSnapshot;
     return {
         role: message.role === 'agent' ? 'agent' : 'user',
         text: String(message.text || ''),
@@ -143,6 +144,15 @@ function normalizeMessage(message = {}, options = {}) {
         ...(typeof message.intent === 'string' ? { intent: message.intent } : {}),
         ...(choices ? { choices } : {}),
         ...(requestFailure ? { requestFailure } : {}),
+        ...(typeof request?.text === 'string' && Array.isArray(request.selectedIds) && Array.isArray(request.targets) ? {
+            requestSnapshot: {
+                text: request.text,
+                selectedIds: request.selectedIds.filter(id => typeof id === 'string' && id),
+                contextNodeId: typeof request.contextNodeId === 'string' ? request.contextNodeId : '',
+                targets: request.targets.filter(target => typeof target?.id === 'string' && target.id)
+                    .map(({ id, name }) => ({ id, name: typeof name === 'string' && name ? name : id }))
+            }
+        } : {}),
         ...(answer && typeof answer.question === 'string' && answer.choice === message.text
             ? { choiceAnswer: { question: answer.question, choice: answer.choice } } : {}),
         ...(Array.isArray(message.referenceImages) ? {
