@@ -1451,10 +1451,12 @@ export function createMediaControllerApi({
         const token = (node.colorResetPreviewToken || 0) + 1;
         node.colorResetPreviewToken = token;
         const config = readColorResetConfig(nodeId);
-        if (Object.prototype.hasOwnProperty.call(options, 'sourceImage')) node.cancelWhiteBalancePicking?.();
-        const sourceImage = Object.prototype.hasOwnProperty.call(options, 'sourceImage')
+        const sourceProvided = Object.prototype.hasOwnProperty.call(options, 'sourceImage');
+        const sourceImage = sourceProvided
             ? getPrimaryProcessingImage(null, Array.isArray(options.sourceImage) ? options.sourceImage : normalizeImageList(options.sourceImage))
             : await getResizeSourceImageAsync(nodeId);
+        const sourceCheck = sourceProvided && node.checkWhiteBalancePickingSource?.(sourceImage);
+        if (sourceCheck) await sourceCheck;
         if (getNodeById(nodeId) !== node || node.colorResetPreviewToken !== token) return null;
         if (!sourceImage) {
             markProcessingPreviewStale(node, '等待上游图片');
@@ -1494,7 +1496,10 @@ export function createMediaControllerApi({
                     node.data.whiteBalanceSamplePoint = analysis.samplePoint;
                 }
                 const status = getProcessingNodeElement(nodeId, `white-balance-status`);
-                if (status) { status.textContent = analysis.message; status.dataset.status = analysis.status; }
+                if (status && !getProcessingNodeElement(nodeId, 'color-preview')?.classList.contains('is-picking')) {
+                    status.textContent = analysis.message;
+                    status.dataset.status = analysis.status;
+                }
             }
             markNodeImageAssetPending(node, workflowId ? null : nodeId, 1);
             renderColorResetResult(nodeId, result);
@@ -1550,7 +1555,7 @@ export function createMediaControllerApi({
             syncClonesFromSource(id);
             scheduleSave();
         };
-        let picking = false;
+        let picking = null;
         let pickerGestureUntil = 0;
         const updateRange = (input) => {
             if (!input) return;
@@ -1589,16 +1594,28 @@ export function createMediaControllerApi({
             number?.addEventListener('dblclick', resetScalar);
         });
         const stopPicking = () => {
-            picking = false; picker?.classList.remove('active'); preview?.classList.remove('is-picking'); picker?.setAttribute('aria-pressed', 'false');
+            picking = null; picker?.classList.remove('active'); preview?.classList.remove('is-picking'); picker?.setAttribute('aria-pressed', 'false');
+            if (status?.dataset.status === 'picking') {
+                status.textContent = node.whiteBalanceMessage || '原始设置';
+                status.dataset.status = node.whiteBalanceStatus || 'idle';
+            }
         };
-        node.cancelWhiteBalancePicking = stopPicking;
+        const inputNodeId = () => state.connections.find(conn => conn.to.nodeId === id && conn.to.port === 'image')?.from.nodeId;
+        node.checkWhiteBalancePickingSource = source => {
+            const session = picking;
+            if (!session) return;
+            if (!source || inputNodeId() !== session.nodeId) { stopPicking(); return; }
+            return session.source.then(original => {
+                if (session === picking && original !== source) stopPicking();
+            });
+        };
         mode?.addEventListener('change', () => { if (!canEditProcessingNode(node)) return; stopPicking(); persistControls(); updateDirtyState(); void refreshColorResetPreview(id); });
         picker?.addEventListener('click', () => {
             if (!canEditProcessingNode(node)) return;
-            picking = !picking;
-            picker.classList.toggle('active', picking);
-            picker.setAttribute('aria-pressed', String(picking));
-            preview?.classList.toggle('is-picking', picking);
+            picking = picking ? null : { nodeId: inputNodeId(), source: getResizeSourceImageAsync(id).catch(() => null) };
+            picker.classList.toggle('active', Boolean(picking));
+            picker.setAttribute('aria-pressed', String(Boolean(picking)));
+            preview?.classList.toggle('is-picking', Boolean(picking));
             if (status) { status.textContent = picking ? '请在原图预览中点击白色或灰色区域' : (node.whiteBalanceMessage || '原始设置'); status.dataset.status = picking ? 'picking' : (node.whiteBalanceStatus || 'idle'); }
         });
         const resetWhiteBalanceState = () => {
@@ -1649,34 +1666,38 @@ export function createMediaControllerApi({
             if (status) { status.textContent = node.whiteBalanceMessage || '原始设置'; status.dataset.status = node.whiteBalanceStatus || 'idle'; }
         };
         documentRef.addEventListener('keydown', handlePickerEscape);
+        const continuesPickerClick = event => event.detail > 1 && Date.now() < pickerGestureUntil;
         preview?.addEventListener('mousedown', (event) => {
             if (picking) { pickerGestureUntil = Date.now() + 500; event.stopPropagation(); }
+            else if (continuesPickerClick(event)) event.stopPropagation();
         });
         preview?.addEventListener('dblclick', (event) => {
             if (picking || Date.now() < pickerGestureUntil) { event.preventDefault(); event.stopPropagation(); }
         });
         preview?.addEventListener('click', async (event) => {
             if (!picking) {
+                if (continuesPickerClick(event)) { event.preventDefault(); event.stopPropagation(); return; }
                 if ((!el.classList.contains('image-first-card') || event.detail === 2) && !state.justDragged && Date.now() >= pickerGestureUntil) void openStoredImageNodeFullscreen(id);
                 return;
             }
             await node.sampleWhiteBalanceFromPreview(preview.querySelector('img'), event);
         });
         node.sampleWhiteBalanceFromPreview = async (image, event) => {
-            if (!picking || !image) return;
+            const session = picking;
+            if (!session || !image) return;
             event.preventDefault();
             event.stopPropagation();
             pickerGestureUntil = Date.now() + 500;
             if (!canEditProcessingNode(node)) { stopPicking(); return; }
-            const source = await getResizeSourceImageAsync(id);
-            if (!canEditProcessingNode(node) || !picking) return;
-            if (!source) return;
+            const isCurrentPick = () => session === picking && session.nodeId === inputNodeId() && canEditProcessingNode(node);
             const rect = image.getBoundingClientRect();
+            const source = await session.source;
+            if (!source || !isCurrentPick()) return;
             const sourceInfo = await new Promise((resolve) => {
                 const img = new windowRef.Image(); img.onload = () => resolve(img); img.onerror = () => resolve(null); img.src = source;
             });
             if (!sourceInfo) return;
-            if (!canEditProcessingNode(node) || !picking) return;
+            if (!isCurrentPick()) return;
             const mapped = mapPreviewPointToImage({ x: event.clientX - rect.left, y: event.clientY - rect.top, boxWidth: rect.width, boxHeight: rect.height, imageWidth: sourceInfo.naturalWidth, imageHeight: sourceInfo.naturalHeight });
             if (!mapped) { if (status) { status.textContent = '请点击图片内容区域'; status.dataset.status = 'invalid-sample'; } return; }
             const candidatePoint = { xRatio: mapped.xRatio, yRatio: mapped.yRatio };

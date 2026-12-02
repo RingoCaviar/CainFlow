@@ -13,12 +13,14 @@ const liveSendEnabled = process.env.CAINFLOW_BROWSER_LIVE_SEND === '1';
 const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 async function startDelayedProvider() {
-    const server = createHttpServer((request, response) => {
+    let release;
+    const mayReply = new Promise(resolve => { release = resolve; });
+    const server = createHttpServer(async (request, response) => {
         request.resume();
-        setTimeout(() => {
-            response.writeHead(200, { 'Content-Type': 'application/json' });
-            response.end(JSON.stringify({ choices: [{ message: { content: '浏览器探针已完成' } }] }));
-        }, 1500);
+        await mayReply;
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        const content = JSON.stringify({ intent: 'chat', message: '浏览器探针已完成' });
+        response.end(JSON.stringify({ choices: [{ message: { content } }] }));
     });
     await new Promise((resolve, reject) => {
         server.once('error', reject);
@@ -27,8 +29,18 @@ async function startDelayedProvider() {
     const address = server.address();
     return {
         endpoint: `http://127.0.0.1:${address.port}/v1`,
-        async stop() { await new Promise((resolve) => server.close(resolve)); }
+        release,
+        async stop() { release(); await new Promise((resolve) => server.close(resolve)); }
     };
+}
+
+async function sendAgentMessage(evaluate, text) {
+    await evaluate(`(() => {
+        const input = document.getElementById('prompt-agent-input');
+        input.value = ${JSON.stringify(text)};
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        document.getElementById('prompt-agent-send').click();
+    })()`);
 }
 
 test('browser: sending without configuration gives a visible setup next step', { skip: !enabled }, async () => {
@@ -73,7 +85,7 @@ test('browser: sending without configuration gives a visible setup next step', {
             const reply = new Promise((resolve) => replies.set(id, resolve));
             socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }));
             const message = await reply;
-            assert.equal(message.exceptionDetails, undefined, message.exceptionDetails?.text);
+            assert.equal(message.result.exceptionDetails, undefined, message.result.exceptionDetails?.exception?.description);
             return message.result.result.value;
         };
         await new Promise((resolve) => {
@@ -87,15 +99,19 @@ test('browser: sending without configuration gives a visible setup next step', {
         }
         const bootState = JSON.parse(await evaluate("JSON.stringify({ ready: window.__cainflowAppReady === true, error: window.__cainflowBootstrapError || '' })"));
         assert.equal(bootState.ready, true, `application must finish booting: ${bootState.error}; browser: ${browserErrors.join(' | ')}`);
-        await evaluate("document.getElementById('btn-workspace-conversation').click()");
-        await evaluate("document.getElementById('conversation-composer').value='浏览器发送探针'; document.getElementById('conversation-send').click()");
-        await delay(400);
-        const result = JSON.parse(await evaluate("JSON.stringify({ mode: document.body.dataset.workspaceMode, title: document.getElementById('conversation-title').textContent, guidance: document.getElementById('conversation-guidance').textContent, visible: !document.getElementById('conversation-guidance').hidden, independent: document.querySelector('.conversation-list-item-meta')?.textContent || '' })"));
-        assert.equal(result.mode, 'conversation');
-        assert.equal(result.title, '新对话');
-        assert.equal(result.visible, true);
-        assert.match(result.independent, /独立对话/);
-        assert.match(result.guidance, /还没有可用的对话模型|请选择一个对话模型|Provider/);
+        await evaluate("document.getElementById('btn-prompt-agent').click()");
+        await sendAgentMessage(evaluate, '浏览器发送探针');
+        const result = await evaluate(`(() => {
+            const setup = document.getElementById('prompt-agent-add-model');
+            return { mode: document.body.dataset.workspaceMode, open: document.getElementById('prompt-agent-panel').classList.contains('active'),
+                guidance: document.getElementById('prompt-agent-model-status').textContent,
+                setupVisible: setup.checkVisibility() && !setup.disabled, label: setup.textContent };
+        })()`);
+        assert.equal(result.mode, 'canvas');
+        assert.equal(result.open, true);
+        assert.match(result.guidance, /配置对话模型/);
+        assert.equal(result.setupVisible, true);
+        assert.equal(result.label, '配置对话模型');
     } finally {
         socket?.close();
         browser.kill();
@@ -147,7 +163,7 @@ test('browser: configured chat model completes a real conversation request', { s
             const reply = new Promise((resolve) => replies.set(id, resolve));
             socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }));
             const message = await reply;
-            assert.equal(message.exceptionDetails, undefined, message.exceptionDetails?.text);
+            assert.equal(message.result.exceptionDetails, undefined, message.result.exceptionDetails?.exception?.description);
             return message.result.result.value;
         };
         for (let attempt = 0; attempt < 160; attempt += 1) {
@@ -156,31 +172,42 @@ test('browser: configured chat model completes a real conversation request', { s
         }
         const bootState = JSON.parse(await evaluate("JSON.stringify({ ready: window.__cainflowAppReady === true, error: window.__cainflowBootstrapError || '' })"));
         assert.equal(bootState.ready, true, `application must finish booting: ${bootState.error}`);
-        await evaluate("document.getElementById('btn-workspace-conversation').click()");
-        await evaluate("document.getElementById('conversation-new').click()");
-        await delay(250);
-        const modelId = await evaluate("[...document.getElementById('conversation-model').options].find((option) => /gpt-5\\.5/i.test(option.textContent))?.value || [...document.getElementById('conversation-model').options].find((option) => option.value)?.value || ''");
-        assert.ok(modelId, 'a configured chat model must be selectable');
-        await evaluate(`(() => { const select = document.getElementById('conversation-model'); select.value = ${JSON.stringify(modelId)}; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-        await delay(250);
-        await evaluate("document.getElementById('conversation-composer').value='只回复：对话链路已成功'; document.getElementById('conversation-send').click()");
+        await evaluate("document.getElementById('btn-prompt-agent').click()");
+        const modelId = await evaluate(`(() => {
+            document.querySelector('#prompt-agent-model + button').click();
+            const menu = document.getElementById('prompt-agent-model-menu');
+            const option = menu.querySelector('[aria-checked="true"][data-provider-id]') || menu.querySelector('[data-model-id][data-provider-id]:not(:disabled)');
+            option?.click();
+            return option?.dataset.modelId;
+        })()`);
+        assert.ok(modelId, 'a configured Agent chat model must be selectable');
+        const repliesBefore = await evaluate("document.querySelectorAll('.prompt-agent-message-agent').length");
+        await sendAgentMessage(evaluate, '只回复：对话链路已成功');
         let pendingVisible = false;
         for (let attempt = 0; attempt < 40; attempt += 1) {
-            const status = await evaluate("JSON.stringify([...document.querySelectorAll('.conversation-message')].map((message) => ({ role: message.className, status: message.dataset.messageStatus, text: message.textContent })))");
-            const messages = JSON.parse(status);
-            if (messages.some((message) => message.role.includes('is-user') && message.text.includes('只回复：对话链路已成功'))
-                && messages.some((message) => message.role.includes('is-assistant') && /pending|starting|running|streaming/.test(message.status))) {
+            if (await evaluate(`[...document.querySelectorAll('.prompt-agent-message-user')].at(-1)?.textContent.includes('只回复：对话链路已成功')
+                && document.getElementById('prompt-agent-cancel').checkVisibility()`)) {
                 pendingVisible = true;
                 break;
             }
             await delay(25);
         }
         assert.equal(pendingVisible, true, 'user and pending assistant messages must render before the provider responds');
+        providerFixture?.release();
         let completed = false;
         for (let attempt = 0; attempt < 240; attempt += 1) {
-            const status = await evaluate("JSON.stringify([...document.querySelectorAll('.conversation-message')].map((message) => ({ role: message.className, status: message.dataset.messageStatus, text: message.textContent })))");
-            const messages = JSON.parse(status);
-            if (messages.some((message) => message.role.includes('is-assistant') && message.status === 'completed' && message.text.length > 8)) { completed = true; break; }
+            const response = await evaluate(`(() => {
+                const replies = [...document.querySelectorAll('.prompt-agent-message-agent')].slice(${repliesBefore});
+                const last = replies.at(-1);
+                return { done: document.getElementById('prompt-agent-cancel').hidden, failed: last?.classList.contains('prompt-agent-message-error'),
+                    text: last?.querySelector('.prompt-agent-message-body')?.textContent.trim() || '' };
+            })()`);
+            assert.ok(!response.failed, 'the provider request must succeed');
+            if (response.done && response.text) {
+                if (providerFixture) assert.match(response.text, /浏览器探针已完成/);
+                completed = true;
+                break;
+            }
             await delay(500);
         }
         assert.equal(completed, true, 'configured chat send must render a completed assistant response');

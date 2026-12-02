@@ -292,7 +292,7 @@ test('touch drags a canvas node header, settles interrupted capture, and leaves 
             const node = state.nodes.get('layout-source');
             const header = node.el.querySelector('.node-header');
             window.headerDrag = {
-                state, node, mousePresses: 0,
+                state, node, header, editor: node.el.querySelector('.text-node-editor'), mousePresses: 0,
                 point: () => {
                     const rect = header.querySelector('.node-title').getBoundingClientRect();
                     return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
@@ -309,9 +309,20 @@ test('touch drags a canvas node header, settles interrupted capture, and leaves 
             type, touchPoints: point ? [{ ...point, id: 1 }] : []
         });
         const captured = 'headerDrag.state.dragging?.captureTarget?.hasPointerCapture(headerDrag.state.dragging.pointerId)';
-        const start = await app.evaluate('headerDrag.point()');
-        assert.equal(await app.evaluate(`document.elementFromPoint(${start.x},${start.y})?.closest('.node')?.id`), 'layout-source');
+        assert.equal(await app.evaluate('headerDrag.header.checkVisibility()'), false);
         const original = await app.evaluate('headerDrag.position()');
+        const body = await app.evaluate(`(() => {
+            const rect = headerDrag.editor.getBoundingClientRect();
+            return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        })()`);
+        await touch('touchStart', body);
+        await touch('touchEnd');
+        await app.waitFor("headerDrag.node.el.classList.contains('selected') && headerDrag.header.checkVisibility()");
+        assert.equal(await app.evaluate("headerDrag.editor.matches(':focus')"), false, 'a tap selects the card in preview');
+        assert.deepEqual(await app.evaluate('headerDrag.position()'), original, 'a tap leaves the card in place');
+
+        const start = await app.evaluate('headerDrag.point()');
+        assert.equal(await app.evaluate(`document.elementFromPoint(${start.x},${start.y})?.closest('.node-header')?.closest('.node')?.id`), 'layout-source');
         const end = offset(start, 60, 40);
         await touch('touchStart', start);
         await app.waitFor(captured);

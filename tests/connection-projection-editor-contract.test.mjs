@@ -21,8 +21,9 @@ test('workflow-editor selection callers report appearance intent without refresh
     assert.match(sources[2], /e\.target\.id === 'canvas-container'[\s\S]{0,200}clearSelection\(\)/);
     // SelectionApi owns both appearance and presentation notifications. The
     // caller-behavior test verifies that lifecycle selection emits each once.
-    assert.match(await read('../js/nodes/node-lifecycle.js'),
-        /function selectNode[\s\S]{0,600}selectionApi\.selectNode\(id, \{ isMulti \}\)/);
+    const lifecycle = await read('../js/nodes/node-lifecycle.js');
+    const selectNode = lifecycle.match(/^    function selectNode\([^\n]*\) \{[\s\S]*?^    \}/m)?.[0] || '';
+    assert.match(selectNode, /selectionApi\.selectNode\(id, \{ isMulti \}\)/);
     assert.doesNotMatch(combined, /marquee-clear-selection|marquee-selection-end|reason:\s*'marquee-selection'/);
 });
 

@@ -2373,25 +2373,27 @@ export function createNodeLifecycleApi({
     }
 
     function selectNode(id, isMulti) {
+        const el = state.nodes.get(id)?.el;
+        const willSelect = !isMulti || !state.selectedNodes.has(id);
+        // Move first so Chromium invalidates descendant styles for .selected in the final DOM position.
+        if (willSelect && el && el.parentElement === nodesLayer && el !== nodesLayer.lastElementChild) {
+            if (nodesLayer.moveBefore) {
+                nodesLayer.moveBefore(el, null);
+            } else {
+                const views = Array.from(el.querySelectorAll(`textarea, ${NODE_SCROLLABLE_RESULT_SELECTOR}`),
+                    element => ({ element, top: element.scrollTop, left: element.scrollLeft }));
+                const focused = el.contains(documentRef.activeElement) ? documentRef.activeElement : null;
+                nodesLayer.appendChild(el);
+                focused?.focus({ preventScroll: true });
+                for (const { element, top, left } of views) {
+                    element.scrollTop = top;
+                    element.scrollLeft = left;
+                }
+            }
+        }
         const result = selectionApi.selectNode(id, { isMulti });
         if (result.added) {
             state.activeNodeId = id;
-            const node = state.nodes.get(id);
-            if (node?.el && node.el.parentElement === nodesLayer && node.el !== nodesLayer.lastElementChild) {
-                if (nodesLayer.moveBefore) {
-                    nodesLayer.moveBefore(node.el, null);
-                } else {
-                    const views = Array.from(node.el.querySelectorAll(`textarea, ${NODE_SCROLLABLE_RESULT_SELECTOR}`),
-                        element => ({ element, top: element.scrollTop, left: element.scrollLeft }));
-                    const focused = node.el.contains(documentRef.activeElement) ? documentRef.activeElement : null;
-                    nodesLayer.appendChild(node.el);
-                    focused?.focus({ preventScroll: true });
-                    for (const { element, top, left } of views) {
-                        element.scrollTop = top;
-                        element.scrollLeft = left;
-                    }
-                }
-            }
             scheduleSave();
         }
         refreshNodeRelationCache();

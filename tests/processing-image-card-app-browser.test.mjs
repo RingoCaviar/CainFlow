@@ -113,12 +113,30 @@ test('processing pictures select parameters on one click, open originals on doub
         await app.waitFor("document.getElementById('color-card-color-preview').classList.contains('is-picking')");
         await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]').click()");
         const before = await layout(app);
+        const refreshSource = options => app.evaluate(`import('/js/app/bootstrap.js').then(m => m.bootstrapCainFlowApp())
+            .then(({ mediaControllerApi }) => mediaControllerApi.refreshDependentImageResizePreviews('processing-import', ${JSON.stringify(options)}))`);
+        await refreshSource({});
+        assert.equal(await app.evaluate("document.getElementById('color-card-white-balance-picker').getAttribute('aria-pressed')"), 'true',
+            'refreshing the same input keeps the eyedropper armed');
+        assert.equal(await app.evaluate("document.getElementById('color-card-white-balance-status').dataset.status"), 'picking');
         await clickImage(app, '#color-card-color-preview img');
+        await app.waitFor("document.getElementById('color-card-white-balance').value === 'custom'");
         await clickImage(app, '#color-card-color-preview img', 2);
         await app.waitFor("fetch('/api/storage/documents/session').then(response=>response.json()).then(document=>document.value?.nodes.find(node=>node.id==='color-card')?.whiteBalanceSamplePoint)");
         assert.equal(await app.evaluate("!!document.querySelector('.fullscreen-overlay')"), false, 'a sampling double click does not open an original');
         assert.equal(await app.evaluate("document.getElementById('image-parameter-panel').hidden"), true, 'sampling does not reopen a deliberately closed editor');
         assert.deepEqual(await layout(app), before, 'sampling does not drag or resize the picture card');
         assert.equal(await app.evaluate("document.getElementById('color-card-white-balance').value"), 'custom');
+        await open(app, 'color-card');
+        await app.evaluate("document.getElementById('color-card-white-balance-picker').click()");
+        const replacement = await app.evaluate("document.createElement('canvas').toDataURL()");
+        await refreshSource({ sourceImage: replacement });
+        assert.equal(await app.evaluate("document.getElementById('color-card-white-balance-picker').getAttribute('aria-pressed')"), 'false',
+            'replacing the image on the same input cancels sampling');
+        await refreshSource({});
+        await app.evaluate("document.getElementById('color-card-white-balance-picker').click()");
+        await refreshSource({ sourceImage: null });
+        assert.equal(await app.evaluate("document.getElementById('color-card-white-balance-picker').getAttribute('aria-pressed')"), 'false',
+            'losing the input cancels sampling');
     });
 });

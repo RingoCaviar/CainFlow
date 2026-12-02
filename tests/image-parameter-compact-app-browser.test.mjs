@@ -29,6 +29,11 @@ async function open(app, id) {
 
 const settle = app => app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
 
+async function clickAt(app, point, clickCount = 1) {
+    await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount });
+    await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount });
+}
+
 test('parameter popup supports keyboard entry, named controls and visible batch count', { timeout: 30000 }, async () => {
     await withAppBrowser({ ...session, nodes: [session.nodes[0]], connections: [] }, async app => {
         await open(app, 'image-0');
@@ -106,7 +111,7 @@ test('unselected text cards can be clicked and dragged from the top of the card 
     });
 });
 
-test('text cards select and edit on a body click and keep internal clicks in the editor', { timeout: 30000 }, async () => {
+test('text cards select on a single click, edit on a double click and keep internal clicks in the editor', { timeout: 30000 }, async () => {
     const nodes = [
         { id: 'text-card', type: 'Text', x: 80, y: 80, width: 260, height: 190, text: 'original draft' },
         { id: 'other-card', type: 'Text', x: 420, y: 80, width: 260, height: 190, text: 'other draft' }
@@ -130,12 +135,14 @@ test('text cards select and edit on a body click and keep internal clicks in the
             return { x: bounds.left + parseFloat(styles.paddingLeft) + 2, y: bounds.top + parseFloat(styles.paddingTop) + 8 };
         })()`);
         await mouse('mouseMoved', textPoint, { button: 'none' });
-        assert.ok(await app.evaluate("document.querySelector('#text-card > .node-header').checkVisibility()"), 'hover exposes the text card drag title');
+        const headerVisible = () => app.evaluate("document.querySelector('#text-card > .node-header').checkVisibility()");
+        assert.equal(await headerVisible(), false, 'hover keeps the unselected title hidden');
         assert.equal(await app.evaluate("document.querySelector('#text-card .node-delete').checkVisibility({ checkVisibilityCSS: true })"), false, 'node actions remain hidden until selected');
         await mouse('mousePressed', textPoint);
         await mouse('mouseReleased', textPoint);
         assert.deepEqual(await selectedNodes(), ['text-card'], 'one click selects the text node');
-        assert.equal(await app.evaluate('document.activeElement.id'), 'text-card-text', 'one body click enters editing');
+        assert.notEqual(await app.evaluate('document.activeElement.id'), 'text-card-text', 'one body click stays in preview');
+        assert.equal(await headerVisible(), true, 'the selected card shows its drag title');
         await mouse('mousePressed', textPoint, { clickCount: 2 });
         await mouse('mouseReleased', textPoint, { clickCount: 2 });
         assert.equal(await app.evaluate('document.activeElement.id'), 'text-card-text', 'double click enters editing');
@@ -204,41 +211,38 @@ test('text cards preserve their reading scroll position when selected', { timeou
     const node = { id: 'scroll-text', type: 'Text', x: 80, y: 80, width: 260, height: 190, userResized: true, text };
     const other = { id: 'other-scroll-text', type: 'Text', x: 420, y: 80, width: 260, height: 190, text: 'Other node' };
     await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes: [node, other], connections: [] }, async app => {
-        const mouse = (type, point) => app.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+        const cardPoint = (id, inset) => app.evaluate(`(() => {
+            const rect = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect();
+            return { x: rect.left + ${inset}, y: rect.top + 65 };
+        })()`);
         const scrollTop = () => app.evaluate("document.getElementById('scroll-text-text').scrollTop");
-        for (const surface of ['body', 'edge', 'title']) {
-            const otherPoint = await app.evaluate(`(() => {
-                const rect = document.getElementById('other-scroll-text').getBoundingClientRect();
-                return { x: rect.left + 50, y: rect.top + 65 };
-            })()`);
-            await mouse('mousePressed', otherPoint);
-            await mouse('mouseReleased', otherPoint);
+        for (const [surface, inset] of [['body', 50], ['edge', 4]]) {
+            await clickAt(app, await cardPoint('other-scroll-text', 50));
             await app.evaluate(`document.getElementById('canvas-container').focus();
                 document.getElementById('scroll-text-text').scrollTop = 750;`);
             await settle(app);
             const before = await scrollTop();
             assert.ok(before > 500, 'fixture is scrolled well beyond the first page');
-            const bodyPoint = await app.evaluate(`(() => {
-                const rect = document.getElementById('scroll-text').getBoundingClientRect();
-                return { x: rect.left + 50, y: rect.top + 65 };
-            })()`);
-            await mouse('mouseMoved', bodyPoint);
-            const point = await app.evaluate(`(() => {
-                const card = document.getElementById('scroll-text');
-                const rect = card.getBoundingClientRect();
-                const title = card.querySelector('.node-header').getBoundingClientRect();
-                return ${JSON.stringify(surface)} === 'body' ? { x: rect.left + 50, y: rect.top + 65 }
-                    : ${JSON.stringify(surface)} === 'edge' ? { x: rect.left + 4, y: rect.top + 65 }
-                    : { x: title.left + 50, y: title.top + title.height / 2 };
-            })()`);
-            await mouse('mousePressed', point);
-            await mouse('mouseReleased', point);
+            await clickAt(app, await cardPoint('scroll-text', inset));
             await settle(app);
             assert.equal(await scrollTop(), before, `${surface} selection preserves the text reading position`);
             assert.ok(await app.evaluate("document.getElementById('scroll-text').classList.contains('selected')"));
             assert.equal(await app.evaluate("document.getElementById('nodes-layer').lastElementChild.id"), 'scroll-text', 'selection still brings the node to the front');
-            assert.equal(await app.evaluate('document.activeElement.id') === 'scroll-text-text', surface === 'body');
+            assert.notEqual(await app.evaluate('document.activeElement.id'), 'scroll-text-text', `${surface} selection stays in preview`);
         }
+        const beforeTitleClick = await scrollTop();
+        const title = await app.evaluate(`(() => {
+            const header = document.querySelector('#scroll-text > .node-header');
+            if (!header.checkVisibility()) return null;
+            const rect = header.getBoundingClientRect();
+            return { x: rect.left + 50, y: rect.top + rect.height / 2 };
+        })()`);
+        assert.ok(title, 'the selected card exposes its title');
+        await clickAt(app, title);
+        await settle(app);
+        assert.equal(await scrollTop(), beforeTitleClick, 'clicking the visible title preserves the reading position');
+        assert.ok(await app.evaluate("document.getElementById('scroll-text').classList.contains('selected')"));
+        assert.notEqual(await app.evaluate('document.activeElement.id'), 'scroll-text-text');
     });
 });
 
@@ -246,8 +250,18 @@ test('text cards only scroll with the wheel while editing', { timeout: 30000 }, 
     const text = Array.from({ length: 100 }, (_, i) => `Line ${i}`).join('\n');
     await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes: [{ id: 'wheel-text', type: 'Text', x: 80, y: 80, width: 260, height: 190, userResized: true, text }], connections: [] }, async app => {
         const zoom = () => app.evaluate("document.getElementById('zoom-level').textContent");
+        const center = async selector => {
+            const point = await app.evaluate(`(() => {
+                const target = document.querySelector(${JSON.stringify(selector)});
+                if (!target.checkVisibility()) return null;
+                const rect = target.getBoundingClientRect();
+                return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            })()`);
+            assert.ok(point, `${selector} must be visible before pointer input`);
+            return point;
+        };
         const wheel = async (selector = '#wheel-text-text', deltaY = 120) => {
-            const point = await app.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+            const point = await center(selector);
             await app.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY });
             await app.evaluate('new Promise(resolve => setTimeout(resolve, 300))');
         };
@@ -257,7 +271,10 @@ test('text cards only scroll with the wheel while editing', { timeout: 30000 }, 
         assert.equal(await position(), 0, 'idle wheel does not scroll text');
         const readingZoom = await zoom();
         assert.notEqual(readingZoom, initialZoom, 'idle wheel zooms the canvas');
-        await app.evaluate("document.getElementById('wheel-text-text').focus()");
+        const editorPoint = await center('#wheel-text-text');
+        await clickAt(app, editorPoint);
+        await clickAt(app, editorPoint, 2);
+        assert.equal(await app.evaluate('document.activeElement.id'), 'wheel-text-text');
         await wheel();
         assert.ok(await position() > 0, 'editing wheel scrolls text');
         for (const [offset, delta] of [[0, -120], [100000, 120]]) {
@@ -297,7 +314,7 @@ test('text cards show an editing cursor only while editing', { timeout: 30000 },
     });
 });
 
-test('focused text cards use the full node height with an inset focus outline', { timeout: 30000 }, async () => {
+test('focused text cards use the full node height with one outer focus ring', { timeout: 30000 }, async () => {
     const text = Array.from({ length: 10 }, (_, index) => `Line ${index + 1}`).join('\n');
     const node = { id: 'tall-text', type: 'Text', x: 80, y: 80, width: 260, height: 300, userResized: true, text };
     await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes: [node], connections: [] }, async app => {
@@ -308,12 +325,15 @@ test('focused text cards use the full node height with an inset focus outline', 
         const style = await app.evaluate(`(() => {
             const input = document.activeElement;
             const css = getComputedStyle(input);
-            return { outline: css.outlineStyle, border: css.borderTopWidth, shadow: css.boxShadow,
+            const card = getComputedStyle(input.closest('.node'));
+            return { editorFrame: [css.outlineStyle, css.borderTopWidth, css.boxShadow],
+                cardRing: [card.outlineStyle, card.outlineWidth, card.outlineOffset, card.boxShadow],
                 height: input.clientHeight, scrollHeight: input.scrollHeight, value: input.value };
         })()`);
         assert.equal(style.value, text);
         assert.equal(style.height, style.scrollHeight, 'all ten lines fit in a tall card');
-        assert.deepEqual([style.outline, style.border, style.shadow], ['solid', '0px', 'none']);
+        assert.deepEqual(style.cardRing, ['solid', '2px', '0px', 'none']);
+        assert.deepEqual(style.editorFrame, ['none', '0px', 'none']);
     });
 });
 
