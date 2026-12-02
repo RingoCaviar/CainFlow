@@ -2614,8 +2614,8 @@ export function createNodeDomBindingsApi({
                 const locked = node?.isClone ? '克隆只读 · 可查看全文'
                     : isNodeRunning(id) ? '运行中 · 暂不可编辑'
                     : textEditor.disabled || textEditor.readOnly ? '只读 · 可查看全文' : '';
-                mode.textContent = locked || (documentRef.activeElement === textEditor ? '编辑中 · Esc 结束' : '预览 · 点击正文编辑');
-                mode.title = locked || '点击正文或聚焦节点后按 Enter / F2 编辑，Esc 结束';
+                mode.textContent = locked || (documentRef.activeElement === textEditor ? '编辑中 · Esc 结束' : '预览 · 双击正文编辑');
+                mode.title = locked || '双击正文或聚焦节点后按 Enter / F2 编辑，Esc 结束';
             };
             updateMode();
             textEditor.addEventListener('focus', updateMode);
@@ -2629,7 +2629,7 @@ export function createNodeDomBindingsApi({
             const instructions = documentRef.createElement('span');
             instructions.id = `${id}-text-keys`;
             instructions.hidden = true;
-            instructions.textContent = '可编辑时，点击正文或聚焦节点后按 Enter / F2 编辑，Esc 结束。';
+            instructions.textContent = '可编辑时，双击正文或聚焦节点后按 Enter / F2 编辑，Esc 结束。';
             el.append(instructions);
             el.setAttribute('aria-describedby', `${mode.id} ${instructions.id}`);
             textEditor.setAttribute('aria-describedby', `${mode.id} ${instructions.id}`);
@@ -2649,7 +2649,11 @@ export function createNodeDomBindingsApi({
                 event.stopPropagation();
                 if (documentRef.activeElement === textEditor) return;
                 event.preventDefault();
+                const caret = textEditor.selectionDirection === 'backward' ? textEditor.selectionStart : textEditor.selectionEnd;
                 beginEditing();
+                if (documentRef.activeElement === textEditor) {
+                    textEditor.setSelectionRange(caret, caret);
+                }
             });
             el.addEventListener('click', event => {
                 if (documentRef.activeElement === textEditor && isTextEditingSurface(event.target) && !event.altKey) {
@@ -2761,7 +2765,6 @@ export function createNodeDomBindingsApi({
             }
 
             const dragging = beginNodeDrag(pos, isCloneDrag);
-            if (target === textEditor && !isCloneDrag && !e.shiftKey) dragging.onTap = beginEditing;
             const reply = target.closest('.node-chat .chat-response-area');
             if (reply && !isCloneDrag && !e.shiftKey) dragging.onTap = () => reply.focus({ preventScroll: true });
         });

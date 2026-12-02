@@ -2032,8 +2032,13 @@ html:root #canvas-container .node { border-color: transparent; }
 html:root #canvas-container .node > .node-glass-bg { border-style: none; }
 html:root #canvas-container .node.running { outline: 2px solid var(--node-border-running); outline-offset: 2px; }
 html:root #canvas-container .node.error { outline: 2px solid var(--node-border-error); outline-offset: 2px; }
-html:root #canvas-container .node:focus-visible,
-html:root #canvas-container .node.node-text:has(.text-node-editor:focus-visible) { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+html:root #canvas-container .node:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+/* Draw text editing and keyboard focus on the same edge as canvas selection. */
+html:root #canvas-container .node.node-text:is(:focus-visible, :has(.text-node-editor:focus)) {
+    outline: calc(2px / var(--canvas-zoom, 1)) solid var(--accent-primary);
+    outline-offset: 0;
+    box-shadow: none !important;
+}
 html:root #canvas-container .node.image-first-card { background: var(--node-surface, var(--bg-node)); box-shadow: none; }
 #canvas-container #nodes-layer > .node.image-first-card > .node-glass-bg {
     background: var(--node-surface, var(--bg-node));
@@ -2179,15 +2184,10 @@ html:root #canvas-container .node.node-text .node-field-expand .text-node-editor
 }
 html:root #canvas-container .node.node-text .node-field-expand .text-node-editor:focus {
     overscroll-behavior: contain;
-    outline: 1px solid var(--accent-primary);
-    outline-offset: -1px;
     cursor: text;
 }
-html:root #canvas-container .node.node-text:has(.text-node-editor):is(:hover, :focus-within) > .node-header { display: flex; }
-html:root #canvas-container .node.node-text:has(.text-node-editor):not(.selected) > .node-header .header-right { visibility: hidden; }
-html:root #canvas-container .node.node-text > .node-header { display: flex; }
-html:root #canvas-container .node.node-text .text-node-editor:not(:focus) { scrollbar-width: none; }
-html:root #canvas-container .node.node-text .text-node-editor:not(:focus)::-webkit-scrollbar { display: none; }
+/* Hide the preview scrollbar's paint while preserving the editor's line breaks. */
+html:root #canvas-container .node.node-text .text-node-editor:not(:focus) { scrollbar-color: transparent transparent; }
 .text-node-tools { position: absolute; top: 100%; left: 0; display: flex; align-items: center; gap: 8px; padding-top: 6px; white-space: nowrap; transform-origin: top left; color: var(--text-secondary); font-size: 12px; z-index: 5; }
 .node-text:not(.selected):not(:focus-within):not(:hover) .text-node-tools { visibility: hidden; }
 

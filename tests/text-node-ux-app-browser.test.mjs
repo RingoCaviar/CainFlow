@@ -25,7 +25,7 @@ test('text nodes execute in a windowless workflow document and publish their out
     });
 });
 
-test('text cards expose their identity and keyboard editing instructions without hover', { timeout: 30000 }, async () => {
+test('text cards name the group for keyboard users and show the header only on selection', { timeout: 30000 }, async () => {
     await withAppBrowser(session, async app => {
         const info = await app.evaluate(`(() => {
             const card = document.getElementById('batch-text');
@@ -36,13 +36,21 @@ test('text cards expose their identity and keyboard editing instructions without
         })()`);
         assert.equal(info.role, 'group');
         assert.match(info.title, /商品文案/);
-        assert.ok(info.titleVisible, 'the node can be identified without hover');
+        assert.equal(info.titleVisible, false, 'custom titles stay hidden until selection');
+        const visibleHeader = id => app.evaluate(`document.querySelector('#${id} > .node-header').checkVisibility()`);
+        assert.equal(await visibleHeader('empty-text'), false, 'default titles follow the same rule');
         assert.match(info.hint, /Enter|F2/);
-        assert.match(info.placeholder, /点击/);
+        assert.match(info.placeholder, /双击/);
         const scrollTop = await app.evaluate("document.getElementById('batch-text-text').scrollTop = 360; document.getElementById('batch-text-text').scrollTop");
         assert.ok(scrollTop > 0);
         const point = await app.evaluate(`(() => { const r = document.getElementById('batch-text-text').getBoundingClientRect(); return { x: r.left + 40, y: r.top + 40 }; })()`);
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+        assert.equal(await visibleHeader('batch-text'), false);
         for (const type of ['mousePressed', 'mouseReleased']) await app.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+        assert.notEqual(await app.evaluate('document.activeElement.id'), 'batch-text-text');
+        assert.equal(await app.evaluate("document.getElementById('batch-text').classList.contains('selected')"), true);
+        assert.equal(await visibleHeader('batch-text'), true);
+        await key(app, 'F2');
         assert.equal(await app.evaluate('document.activeElement.id'), 'batch-text-text');
         assert.equal(await app.evaluate("document.getElementById('batch-text-text').scrollTop"), scrollTop);
         assert.match(await app.evaluate("document.querySelector('#batch-text .text-node-mode').textContent"), /编辑|Esc/);
@@ -52,6 +60,104 @@ test('text cards expose their identity and keyboard editing instructions without
         await app.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
         assert.equal(await app.evaluate("document.getElementById('batch-text-text').scrollTop"), scrollTop);
         assert.match(await app.evaluate("document.querySelector('#batch-text .text-node-mode').textContent"), /预览/);
+    });
+});
+
+test('text editing, word selection and keyboard focus share a single outer ring', async () => {
+    const node = { id: 'writing', type: 'Text', x: 80, y: 80, text: 'Compose a photograph' };
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes: [node], connections: [] }, async app => {
+        const assertRing = async focusId => {
+            const state = await app.evaluate(`(() => {
+                const card = getComputedStyle(document.getElementById('writing'));
+                const editor = getComputedStyle(document.getElementById('writing-text'));
+                return [document.activeElement.id, card.outlineStyle, card.outlineWidth, card.outlineOffset,
+                    card.boxShadow, editor.outlineStyle, editor.boxShadow];
+            })()`);
+            assert.deepEqual(state, [focusId, 'solid', '2px', '0px', 'none', 'none', 'none']);
+        };
+        const point = await app.evaluate(`(() => {
+            const editor = document.getElementById('writing-text');
+            const rect = editor.getBoundingClientRect();
+            const style = getComputedStyle(editor);
+            return { x: rect.left + parseFloat(style.paddingLeft) + 12,
+                y: rect.top + parseFloat(style.paddingTop) + parseFloat(style.lineHeight) / 2 };
+        })()`);
+        await app.evaluate("document.getElementById('writing').focus()");
+        await key(app, 'F2');
+        for (const type of ['mousePressed', 'mouseReleased']) {
+            await app.send('Input.dispatchMouseEvent', { type, x: point.x + 170, y: point.y,
+                button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
+        }
+        const lastCaret = await app.evaluate('document.activeElement.selectionEnd');
+        assert.equal(lastCaret, node.text.length);
+        await key(app, 'Escape');
+        // A separate click on an already selected node must also stay in preview.
+        for (const clickCount of [1, 1, 2]) {
+            await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount });
+            await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount });
+            if (clickCount === 1) {
+                assert.notEqual(await app.evaluate('document.activeElement.id'), 'writing-text');
+                assert.equal(await app.evaluate("document.getElementById('writing').classList.contains('selected')"), true);
+            } else await assertRing('writing-text');
+        }
+        const selection = () => app.evaluate('[document.activeElement.selectionStart, document.activeElement.selectionEnd]');
+        const [caret, end] = await selection();
+        assert.equal(caret, end, 'entering editing places a caret without selecting the word');
+        assert.equal(caret, lastCaret, 'double-clicking a different word resumes the previous caret');
+        await app.send('Input.insertText', { text: 'X' });
+        assert.equal(await app.evaluate('document.activeElement.value'), node.text.slice(0, caret) + 'X' + node.text.slice(caret));
+        for (const clickCount of [1, 2]) {
+            await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount });
+            await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount });
+        }
+        const selected = await app.evaluate('document.activeElement.value.slice(document.activeElement.selectionStart, document.activeElement.selectionEnd)');
+        assert.equal(selected.trim(), 'Compose', 'double-clicking during editing still selects a word');
+        await key(app, 'Escape');
+        await assertRing('writing');
+        await key(app, 'F2');
+        await assertRing('writing-text');
+        await key(app, 'Escape');
+        const cardLeft = () => app.evaluate("document.getElementById('writing').getBoundingClientRect().left");
+        const beforeDrag = await cardLeft();
+        const drop = { x: point.x + 60, y: point.y + 20 };
+        await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...drop, buttons: 1 });
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...drop, button: 'left', buttons: 0 });
+        await app.waitFor(async () => (await cardLeft()) > beforeDrag + 40);
+        assert.notEqual(await app.evaluate('document.activeElement.id'), 'writing-text');
+    });
+});
+
+test('double-clicking text or side padding resumes the caret in wrapped and scrolled text', async () => {
+    const node = { id: 'wrapped', type: 'Text', x: 100, y: 100, width: 260, height: 220,
+        userResized: true, text: '中文换行位置'.repeat(300) };
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes: [node], connections: [] }, async app => {
+        for (const [scrollTop, clickPadding] of [[0, false], [200, true]]) {
+            await app.evaluate("document.getElementById('wrapped').focus()");
+            await key(app, 'F2');
+            const offset = scrollTop ? 176 : 6;
+            await app.evaluate(`document.activeElement.setSelectionRange(${offset}, ${offset})`);
+            await key(app, 'Escape');
+            const click = await app.evaluate(`(() => {
+                const editor = document.getElementById('wrapped-text');
+                editor.scrollTop = ${scrollTop};
+                const rect = editor.getBoundingClientRect();
+                const x = rect.x + ${clickPadding ? -3 : 55}, y = rect.y + 152;
+                return { x, y, width: editor.clientWidth };
+            })()`);
+            for (const clickCount of [1, 2]) {
+                for (const type of ['mousePressed', 'mouseReleased']) {
+                    await app.send('Input.dispatchMouseEvent', { type, x: click.x, y: click.y,
+                        button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount });
+                }
+            }
+            const editing = await app.evaluate(`(() => {
+                const editor = document.activeElement;
+                return [editor.id, editor.selectionStart, editor.selectionEnd, editor.clientWidth, editor.scrollTop];
+            })()`);
+            assert.deepEqual(editing, ['wrapped-text', offset, offset, click.width, scrollTop]);
+            await key(app, 'Escape');
+        }
     });
 });
 
