@@ -56,6 +56,16 @@
     border-color: transparent;
 }
 :is(#canvas-navigation, .canvas-viewport-tools) > :is(button, details) { flex: 0 0 auto; }
+#canvas-navigation > .canvas-inline-edit-size:not([hidden]) {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 6px);
+    width: max-content;
+    padding: 0 10px;
+    background: var(--panel-bg-strong);
+    border: 1px solid var(--panel-border);
+}
+#canvas-navigation > .canvas-inline-edit-size[hidden] { display: none; }
 #canvas-navigation :is(.canvas-node-search-toggle, .canvas-fit-view-toggle) {
     width: 34px;
     min-width: 34px;

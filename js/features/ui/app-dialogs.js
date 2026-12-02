@@ -3,7 +3,7 @@ import { openDialogStyle1 } from './dialog-style-1.js';
 const pendingDocuments = new WeakSet();
 
 async function requestDecision({ documentRef = document, title, message = '', note = '',
-    confirmLabel = '确定', danger = false, input = null, signal = null }) {
+    confirmLabel = '确定', cancelLabel = '取消', danger = false, input = null, signal = null }) {
     // A second trigger must not replace the first decision or execute it twice.
     if (pendingDocuments.has(documentRef)) return 'cancel';
     pendingDocuments.add(documentRef);
@@ -11,7 +11,7 @@ async function requestDecision({ documentRef = document, title, message = '', no
         return await openDialogStyle1({
             id: 'app-action-dialog', documentRef, title, message, note, input, signal,
             actions: [
-                { id: 'cancel', label: '取消', variant: 'secondary', autofocus: danger },
+                { id: 'cancel', label: cancelLabel, variant: 'secondary', autofocus: danger },
                 { id: 'confirm', label: confirmLabel, variant: danger ? 'danger' : 'primary', autofocus: !danger }
             ]
         });

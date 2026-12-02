@@ -20,6 +20,14 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
     const canvasContainer = documentRef.getElementById('canvas-container');
     const header = panel.querySelector('.image-parameter-header');
     const scroll = panel.querySelector('.image-parameter-scroll');
+    const colorPreview = documentRef.createElement('img');
+    colorPreview.className = 'parameter-color-preview';
+    colorPreview.alt = '实时调色预览';
+    colorPreview.hidden = true;
+    scroll.before(colorPreview);
+    colorPreview.addEventListener('click', event => {
+        void editor.current?.sampleWhiteBalanceFromPreview?.(colorPreview, event);
+    });
     const targetContext = panel.querySelector('.image-parameter-context');
     const footer = panel.querySelector('.image-parameter-footer');
     const generate = panel.querySelector('[data-parameter-action="generate"]');
@@ -194,6 +202,22 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         prompt.style.overflowY = prompt.scrollHeight > prompt.clientHeight ? 'auto' : 'hidden';
     }
 
+    function syncColorPreview() {
+        const node = editor.current;
+        const source = node?.type === 'ColorReset' && views.get(node)?.group === 'settings'
+            ? node.el.querySelector('.color-reset-preview img') : null;
+        let url = '';
+        if (source && !panel.hidden) {
+            const frame = source.getBoundingClientRect();
+            const cover = panel.getBoundingClientRect();
+            const w = Math.max(0, Math.min(frame.right, cover.right) - Math.max(frame.left, cover.left));
+            const h = Math.max(0, Math.min(frame.bottom, cover.bottom) - Math.max(frame.top, cover.top));
+            if (frame.width && frame.height && w * h >= frame.width * frame.height * .5) url = source.getAttribute('src') || '';
+        }
+        colorPreview.hidden = !url;
+        if (url && colorPreview.getAttribute('src') !== url) colorPreview.src = url;
+        if (!url && colorPreview.hasAttribute('src')) colorPreview.removeAttribute('src');
+    }
     function position({ rememberPanLayout = false } = {}) {
         panLayout = null;
         // Keep the action under the pointer until the native button press ends.
@@ -202,6 +226,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             return;
         }
         positionPanel(rememberPanLayout);
+        if (editor.current?.type === 'ColorReset' || !colorPreview.hidden) syncColorPreview();
         positionSettingsPopup();
     }
     function positionSettingsPopup() {
@@ -387,7 +412,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
     function positionDuringCanvasPan() {
         if (expanded || panel.hidden || isDocked() || !editor.current?.el?.isConnected) return;
         const { x, y, zoom } = state.canvas || {};
-        const canReuseLayout = !workflowSidebarMoving && !views.get(editor.current)?.settingsPopup?.matches(':popover-open');
+        const canReuseLayout = editor.current.type !== 'ColorReset' && !workflowSidebarMoving && !views.get(editor.current)?.settingsPopup?.matches(':popover-open');
         if (!canReuseLayout || panLayout?.node !== editor.current || panLayout.zoom !== zoom ||
             ![x, y, zoom].every(Number.isFinite)) {
             if (positionFrame !== null) {
@@ -571,7 +596,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         dockLeft: type => dock.getBoundingClientRect().right - dockWidth(type, dockWidthBounds()),
         setWidthHandleHidden: hidden => { widthHandle.hidden = hidden; },
         cancelGesture: () => finishGesture(true),
-        closeLayout() { finishGesture(true); expanded = false; expandedRect = null; },
+        closeLayout() { finishGesture(true); expanded = false; expandedRect = null; colorPreview.hidden = true; colorPreview.removeAttribute('src'); },
         releaseAnchor() { preserveOrdinaryAnchor = false; },
         resetAnchor() { ordinaryAnchor = null; panLayout = null; preserveOrdinaryAnchor = false; }
     };

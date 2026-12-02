@@ -157,7 +157,7 @@ test('chat settings stay reachable in a narrow window without growing the primar
         assert.equal(await app.evaluate("document.getElementById('narrow-chat-question-heading').checkVisibility()"), false);
         assert.equal(await app.evaluate(`(() => {
             const prompt = document.getElementById('narrow-chat-prompt').getBoundingClientRect();
-            const buttons = [...${panel}.querySelectorAll('.image-parameter-footer button')].map(button => button.getBoundingClientRect());
+            const buttons = [...${panel}.querySelectorAll('.image-parameter-footer button')].filter(button => button.checkVisibility()).map(button => button.getBoundingClientRect());
             return Math.abs(buttons[0].left - prompt.left) < 1 &&
                 Math.abs(buttons.at(-1).right - prompt.right) < 1 &&
                 buttons.every(rect => Math.abs(rect.top - buttons[0].top) < 1 && rect.height === buttons[0].height);
@@ -235,7 +235,7 @@ test('chat settings stay reachable in a narrow window without growing the primar
         await app.waitFor(`${panel}.offsetWidth === 256`);
         assert.equal(await app.evaluate(`(() => {
             const footer = ${panel}.querySelector('.image-parameter-footer');
-            const [model, answer, generate] = [...footer.querySelectorAll('button')].map(button => button.getBoundingClientRect());
+            const [model, answer, generate] = [...footer.querySelectorAll('button')].filter(button => button.checkVisibility()).map(button => button.getBoundingClientRect());
             const right = footer.getBoundingClientRect().right - parseFloat(getComputedStyle(footer).paddingInlineEnd);
             return Math.abs(model.top - answer.top) < 1 && Math.abs(model.bottom - answer.bottom) < 1 &&
                 Math.abs(generate.top - answer.bottom - 6) < 1 && Math.abs(generate.right - right) < 1;

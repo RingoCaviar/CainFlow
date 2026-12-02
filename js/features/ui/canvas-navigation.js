@@ -3,6 +3,55 @@ import { getSurfaceCoordinator } from './surface-coordinator.js';
 
 const SEPARATE_RUN_SCOPE_MIN_CANVAS_WIDTH = 384;
 
+export function createInlineNodeViewport({ state, documentRef, canvasContainer, viewportApi, saveViewport }) {
+    const root = documentRef.getElementById('canvas-navigation');
+    const fields = {
+        VideoGenerate: '.node-video-content-section textarea, .node-video-content-section input',
+        TextSplit: '[id$="-delimiter"]',
+        CustomParams: '.custom-param-key, .custom-param-add'
+    };
+    const button = documentRef.createElement('button');
+    button.type = 'button';
+    button.className = 'canvas-inline-edit-size';
+    button.hidden = true;
+    root.append(button);
+    let previous = null;
+    const selected = () => state.selectedNodes.size === 1 ? state.nodes.get([...state.selectedNodes][0]) : null;
+    function refresh() {
+        if (previous && state.nodes.get(previous.node.id) !== previous.node) previous = null;
+        button.hidden = !previous && !(state.canvas.zoom < 1 && fields[selected()?.type]);
+        const label = previous ? '返回原视野' : '原尺寸编辑';
+        if (button.textContent !== label) button.textContent = label;
+    }
+    button.addEventListener('click', () => {
+        const node = selected();
+        let field;
+        if (previous) {
+            if (state.nodes.get(previous.node.id) === previous.node) Object.assign(state.canvas, previous.viewport);
+            previous = null;
+        } else {
+            if (!fields[node?.type]) return;
+            field = [...node.el.querySelectorAll(fields[node.type])].find(item => !item.disabled && item.checkVisibility());
+            if (!field || state.canvas.zoom >= 1) return;
+            const { x, y, zoom } = state.canvas;
+            previous = { node, viewport: { x, y, zoom } };
+            const rect = field.getBoundingClientRect();
+            const anchor = viewportApi.screenToCanvas(rect.left + rect.width / 2, rect.top);
+            Object.assign(state.canvas, { zoom: 1, x: canvasContainer.clientWidth / 2 - anchor.x,
+                y: Math.min(100, canvasContainer.clientHeight / 4) - anchor.y });
+        }
+        viewportApi.updateCanvasTransform();
+        viewportApi.refreshNodeTextRendering?.();
+        saveViewport();
+        refresh();
+        const target = field || (button.hidden ? canvasContainer : button);
+        target.focus({ preventScroll: true });
+    });
+    documentRef.addEventListener('cainflow:canvas-transform', refresh);
+    refresh();
+    return { refresh };
+}
+
 export function initCanvasNavigation({ state, canvasContainer, viewportApi, zoomToFit, focusNode, scheduleSave, documentRef = document }) {
     const root = documentRef.getElementById('canvas-navigation');
     if (!root) return;

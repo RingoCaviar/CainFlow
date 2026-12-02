@@ -47,6 +47,7 @@ export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, ge
     const panel = documentRef.createElement('section');
     panel.id = 'canvas-run-scope';
     panel.setAttribute('popover', 'manual');
+    panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-labelledby', 'canvas-run-scope-title');
     panel.innerHTML = `
         <h2 id="canvas-run-scope-title">运行范围</h2>
@@ -74,6 +75,7 @@ export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, ge
     const confirm = panel.querySelector('[data-confirm-run-scope]');
     const marked = new Set();
     let snapshot = null;
+    let opener = trigger;
     let previewSignature = '';
     let commerceSignature = '';
 
@@ -109,12 +111,14 @@ export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, ge
 
     function position() {
         if (!isOpen()) return;
-        const anchor = trigger.getBoundingClientRect();
+        const anchor = opener.getBoundingClientRect();
         const width = Math.min(362, windowRef.innerWidth - 24);
         panel.style.width = `${width}px`;
         panel.style.left = `${Math.max(12, Math.min(anchor.left, windowRef.innerWidth - 12 - width))}px`;
-        panel.style.bottom = `${windowRef.innerHeight - anchor.top + 10}px`;
-        panel.style.maxHeight = `${Math.max(32, anchor.top - 22)}px`;
+        const below = opener !== trigger && windowRef.innerHeight - anchor.bottom > anchor.top;
+        panel.style.top = below ? `${anchor.bottom + 8}px` : 'auto';
+        panel.style.bottom = below ? 'auto' : `${windowRef.innerHeight - anchor.top + 10}px`;
+        panel.style.maxHeight = `${Math.max(32, below ? windowRef.innerHeight - anchor.bottom - 20 : anchor.top - 22)}px`;
     }
 
     function close({ focus = false } = {}) {
@@ -124,7 +128,9 @@ export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, ge
         surfaces.forgetPopover(panel.id);
         if (isOpen()) panel.hidePopover();
         trigger.setAttribute('aria-expanded', 'false');
-        if (focus && !trigger.hidden) trigger.focus({ preventScroll: true });
+        opener.setAttribute('aria-expanded', 'false');
+        if (focus && opener.isConnected && !opener.hidden) opener.focus({ preventScroll: true });
+        opener = trigger;
     }
 
     function runInput() {
@@ -251,11 +257,12 @@ export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, ge
     }
 
     trigger.addEventListener('mousedown', event => event.stopPropagation());
-    trigger.addEventListener('click', () => {
+    function open(from = trigger) {
         if (isOpen()) { close({ focus: true }); return; }
         const ids = selectedIds();
         const workflowId = getWorkflowId();
         if (trigger.hidden || !workflowId || surfaces.topModal()) return;
+        opener = from;
         snapshot = { ids, workflowId };
         selectedLabel.textContent = ids.length === 1 ? '仅此节点' : `仅选中的 ${ids.length} 个节点`;
         selected.disabled = selected.closest('label').hidden = ids.length === 0;
@@ -263,12 +270,14 @@ export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, ge
         const first = ids.length ? selected : all;
         first.checked = true;
         panel.showPopover();
-        surfaces.openPopover(panel.id, { element: panel, trigger, close });
+        surfaces.openPopover(panel.id, { element: panel, trigger: opener, close });
+        opener.setAttribute('aria-expanded', 'true');
         trigger.setAttribute('aria-expanded', 'true');
         renderPreview();
         position();
         first.focus({ preventScroll: true });
-    });
+    }
+    trigger.addEventListener('click', () => open());
 
     panel.addEventListener('change', () => renderPreview());
     confirm.addEventListener('click', () => {
@@ -304,5 +313,5 @@ export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, ge
         attributes: true, attributeFilter: ['data-canvas-load-state']
     });
     refresh();
-    return { refresh };
+    return { refresh, open };
 }

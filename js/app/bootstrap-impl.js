@@ -81,6 +81,7 @@ import { installTextContextMenu } from '../features/ui/text-context-menu.js';
 import { createErrorModalControllerApi } from '../features/ui/error-modal-controller.js';
 import { openDialogStyle1 } from '../features/ui/dialog-style-1.js';
 import { createRuntimeControllerApi } from '../features/ui/runtime-controller.js';
+import { createInlineNodeViewport } from '../features/ui/canvas-navigation.js';
 import { createCanvasRunScopeMenu, projectCanvasRunScope } from '../features/ui/canvas-run-scope.js';
 import { createThemeControllerApi } from '../features/ui/theme-controller.js';
 import { applyGlobalAnimationSetting as applyGlobalAnimationSettingService } from '../features/ui/animation-controller.js';
@@ -471,6 +472,7 @@ const selectionApi = createSelectionApi({
         registry.imageFirstCanvasApi?.selectionChanged();
         registry.promptAgentController?.refreshPreparedNodeContext?.();
         registry.canvasRunScopeMenu?.refresh();
+        registry.inlineNodeViewport?.refresh();
     }
 });
 const nodeSerializer = createNodeSerializer({
@@ -777,6 +779,7 @@ const observeNodeInputRevision = event => {
 document.addEventListener('input', observeNodeInputRevision);
 document.addEventListener('change', observeNodeInputRevision);
 registry.imageFirstCanvasApi = createImageFirstCanvas({
+    openKeyboardConnection: connectionsApi.openKeyboardConnection,
     state, selectionApi, documentRef: document, windowRef: window, storage: diskStorage,
     getCachedOutputValue: (node, port) => getExecutionCoreApi().getCachedOutputValue(node, port),
     onNativeClipboardWrite: () => getClipboardControllerApi().markNativeClipboardWrite(),
@@ -958,6 +961,7 @@ const nodeDomBindingsApi = createNodeDomBindingsApi({
     updateConnectionTargetFeedback: (src) => updateConnectionTargetFeedback(src),
     clearConnectionTargetFeedback: () => clearConnectionTargetFeedback(),
     openKeyboardConnection: connectionsApi.openKeyboardConnection,
+    openVideoRunScope: opener => registry.canvasRunScopeMenu?.open(opener),
     resumeVideoGeneration: resumeWorkflowNode,
     resumeImageGeneration: resumeWorkflowNode,
     setupImageImport,
@@ -1435,7 +1439,7 @@ const cleanupRetiredSaveNodes = createRetiredSaveNodeCleanup({
     serializeNodes: () => nodeSerializer.serializeNodes(), removeNode, onNodesRemoved: handleNodesRemoved,
     graphChanged: () => { connectionsApi.updateAllConnections(); connectionsApi.updatePortStyles(); handleNodeGraphChanged(); },
     save: () => workflowManagerApi.saveActiveWorkflow({ silent: true }),
-    confirm: options => confirmAction({ ...options, confirmLabel: '清理旧节点', danger: true }), showToast
+    confirm: options => confirmAction({ ...options, danger: true }), showToast
 });
 const offerRetiredSaveNodeCleanup = options => retiredSaveCleanupReady ? cleanupRetiredSaveNodes(options) : Promise.resolve();
 new MutationObserver(records => {
@@ -2588,6 +2592,10 @@ function copyToClipboard(text) {
 
 getGlobalInteractionsApi().initGlobalInteractions();
 getRuntimeControllerApi().initRuntimeBindings();
+registry.inlineNodeViewport = createInlineNodeViewport({
+    state, documentRef: document, canvasContainer, viewportApi,
+    saveViewport: () => getSessionManagerApi().scheduleSave({ dirty: false })
+});
 registry.canvasRunScopeMenu = createCanvasRunScopeMenu({
     state, documentRef: document,
     getWorkflowId: () => workflowManagerApi.getActiveWorkflowId(),

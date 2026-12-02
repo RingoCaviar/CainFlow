@@ -2351,6 +2351,15 @@ html:root #canvas-container .node.node-text .text-node-editor:not(:focus)::-webk
 .image-parameter-panel[data-node-type="TextChat"] { container: image-parameter / inline-size; }
 .image-parameter-panel[data-node-type="TextChat"] .image-parameter-footer > .save-btn { min-height: 32px; padding-block: 4px; }
 .image-parameter-panel[data-node-type="TextChat"] .image-parameter-feedback { grid-column: 1 / -1; }
+.parameter-color-preview:not([hidden]) {
+    display: block;
+    width: 100%;
+    height: clamp(64px, 18vh, 132px);
+    object-fit: contain;
+    flex: 0 0 auto;
+    background: var(--bg-node);
+}
+.image-parameter-panel:has(.color-reset-picker[aria-pressed="true"]) .parameter-color-preview { cursor: crosshair; }
 .node-chat-footer-tools { display: flex; flex-wrap: wrap; gap: 4px; }
 .node-chat-footer-tools button {
     display: inline-flex;
@@ -2362,6 +2371,12 @@ html:root #canvas-container .node.node-text .text-node-editor:not(:focus)::-webk
     border-radius: 6px;
     color: var(--text-primary);
     background: var(--node-control-surface);
+}
+.node-chat-footer-tools [data-parameter-group-toggle="model"] {
+    max-width: min(22ch, 48cqw);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .node-chat-footer-tools button:hover { background: var(--panel-hover-bg); }
 .node-chat-footer-tools button[aria-expanded="true"] {

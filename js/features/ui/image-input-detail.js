@@ -190,7 +190,8 @@ export function createImageInputDetail({ state, node, documentRef, updateInputCo
         if (node.type === 'ImageCompare') {
             const actions = documentRef.createElement('div'); actions.className = 'image-input-compare-actions';
             const description = documentRef.createElement('span'); description.className = 'image-input-empty'; description.textContent = 'A 可选 · B 为必需输入';
-            const swapButton = button('交换 A/B', 'swap');
+            const onlyA = edges.some(edge => edge.to.port === 'imageA') && !edges.some(edge => edge.to.port === 'imageB');
+            const swapButton = button(onlyA ? '将此图用作 B' : '交换 A/B', 'swap');
             swapButton.disabled = pending || running || editing || !swapInputConnections
                 || !edges.some(edge => ['imageA', 'imageB'].includes(edge.to.port))
                 || descriptions.some(({ source }) => state.runningNodeIds?.has(source?.id) || ['waiting', 'running'].includes(source?.runStatus));

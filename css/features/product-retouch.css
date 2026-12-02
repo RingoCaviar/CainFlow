@@ -399,7 +399,8 @@ html:root #canvas-container .node.node-product-retouch.node-media-aspect { borde
 .product-retouch-analysis [role="status"]:not(:empty) { display: block; padding-top: 4px; color: var(--text-secondary); }
 .product-retouch-link {
     justify-self: start;
-    padding: 0;
+    min-height: 32px;
+    padding: 4px 6px;
     border: 0;
     background: none;
     color: var(--text-link, var(--text-primary));

@@ -294,6 +294,7 @@ function getChatResponseHeightStyle(restoreData) {
 function renderNodeFormField({
     label = '',
     content = '',
+    inputId = '',
     fieldClass = '',
     fieldId = '',
     note = ''
@@ -303,7 +304,7 @@ function renderNodeFormField({
     const idAttr = fieldId ? ` id="${fieldId}"` : '';
     return `
         <div class="${classes.join(' ')}"${idAttr}>
-            ${label ? `<label>${label}</label>` : ''}
+            ${label ? `<label${inputId ? ` for="${inputId}"` : ''}>${label}</label>` : ''}
             ${content}
             ${note ? `<div class="node-form-note">${note}</div>` : ''}
         </div>
@@ -702,7 +703,10 @@ function renderVideoGenerateBody(id, restoreData, models, providers) {
         <div class="node-video-parameters" id="${id}-protocol-params">
             <div class="node-error-msg hidden" id="${id}-video-protocol-error" role="status"></div>
             <section class="node-parameter-section node-video-content-section" aria-labelledby="${id}-video-content-heading">
-                <h3 class="node-parameter-heading" id="${id}-video-content-heading">创作内容</h3>
+                <div class="node-video-section-actions">
+                    <h3 class="node-parameter-heading" id="${id}-video-content-heading">创作内容</h3>
+                    <button type="button" class="save-btn-secondary" data-video-run-scope aria-controls="canvas-run-scope" aria-expanded="false" aria-haspopup="dialog">运行视频…</button>
+                </div>
                 ${renderImageReferenceOverview(id)}
                 ${renderNodeFormField({
                     label: '提示词',
@@ -718,6 +722,7 @@ function renderVideoGenerateBody(id, restoreData, models, providers) {
                 <div class="node-parameter-grid">
                     ${renderNodeFormField({
                         label: '生成次数',
+                        inputId: `${id}-generation-count`,
                         content: `
                             <div class="generation-count-control">
                                 <button type="button" class="generation-count-btn" data-target="${id}" data-delta="-1" title="减少生成次数">-</button>
@@ -1207,7 +1212,7 @@ function renderImageMergeBody(id) {
 function renderTextMergeBody(id) {
     return `
         <div class="text-merge-panel">
-            <div class="text-merge-summary" id="${id}-merge-summary">连接多个文本输入后，输出合并后的多文本数据</div>
+            <div class="text-merge-summary" id="${id}-merge-summary">连接文本后，下游会按输入端口顺序收到多条文本。</div>
         </div>
     `;
 }
@@ -1223,8 +1228,11 @@ function renderTextSplitBody(id, restoreData) {
         <section class="node-parameter-section" aria-labelledby="${id}-split-rule-heading">
             <h3 class="node-parameter-heading" id="${id}-split-rule-heading">拆分规则</h3>
             <div class="node-field node-field-expand text-split-delimiter-field">
+                <label for="${id}-delimiter-preset">分隔方式</label>
+                <select id="${id}-delimiter-preset"><option value="line">按行</option><option value="paragraph">按空行</option><option value="custom">自定义</option></select>
                 <label for="${id}-delimiter">分隔字符串</label>
-                <textarea id="${id}-delimiter" class="text-split-delimiter" placeholder="输入用于分割文本的字符串" rows="2"${getTextareaHeightStyle(rd, 'delimiter')}>${delimiter}</textarea>
+                <textarea id="${id}-delimiter" class="text-split-delimiter" placeholder="输入用于分割文本的字符串" rows="2"${getTextareaHeightStyle(rd, 'delimiter')}>
+${escapeHtml(delimiter)}</textarea>
             </div>
             <div class="node-field node-field-row">
                 <label for="${id}-remove-empty-lines">删除空行</label>
@@ -1250,7 +1258,7 @@ function renderTextSplitBody(id, restoreData) {
                     <input type="text" id="${id}-output-count" class="text-split-output-count-input" inputmode="numeric" pattern="[0-9]*" value="${outputCount}" ${mergeOutputEnabled ? 'disabled' : ''} />
                     <button type="button" class="text-split-output-count-btn" data-target="${id}" data-delta="1" title="增加输出数量" ${mergeOutputEnabled ? 'disabled' : ''}>+</button>
                 </div>
-                <div class="text-split-output-hint">设为 0 时根据分割结果自动生成输出端口</div>
+                <div class="text-split-output-hint">0 表示自动，每个片段对应一个输出端口</div>
             </div>
         </section>
         <section class="node-parameter-section text-split-preview-section" aria-labelledby="${id}-split-preview-heading">

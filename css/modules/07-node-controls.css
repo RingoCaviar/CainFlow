@@ -197,6 +197,13 @@
     resize: none;
 }
 
+.node-video-section-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.node-video-section-actions button { min-height: 32px; }
 .node-video-generate .chat-response-wrapper:has(> .video-generation-status-idle + .chat-response-area > .node-video-result-placeholder) {
     min-height: 0;
 }

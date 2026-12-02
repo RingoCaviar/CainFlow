@@ -83,6 +83,7 @@ export function createNodeDomBindingsApi({
     disconnectReferenceSource,
     prepareNodeContext = () => {},
     runToNode = () => {},
+    openVideoRunScope = () => {},
     openNodeLog = () => {},
     createImageResultActions,
     extractResultImage,
@@ -1449,8 +1450,8 @@ export function createNodeDomBindingsApi({
         )).length;
         if (summary) {
             summary.textContent = connectedCount > 0
-                ? `已接入 ${connectedCount} 路文本，输出为 ${connectedCount} 路合并后的多文本数据`
-                : '连接多个文本输入后，输出合并后的多文本数据';
+                ? `已连接 ${connectedCount} 路来源，下游按输入端口顺序接收多条文本。`
+                : '连接文本后，下游会按输入端口顺序收到多条文本。';
         }
 
         const currentPorts = Array.from(inputsSection.querySelectorAll('.node-port.input')).map((port) => port.dataset.port);
@@ -1511,7 +1512,7 @@ export function createNodeDomBindingsApi({
         const summary = documentRef.getElementById(`${id}-split-summary`);
         if (summary) {
             const delimiterText = splitState.delimiter
-                ? `按 ${JSON.stringify(splitState.delimiter)} 分割`
+                ? splitState.delimiter === '\n' ? '按行拆分' : splitState.delimiter === '\n\n' ? '按空行拆分' : `按 ${JSON.stringify(splitState.delimiter)} 分割`
                 : '未设置分隔字符串，整段作为一个输出';
             const emptyLineText = splitState.removeEmptyLines ? '，已删除空行' : '';
             const outputText = splitState.outputCount === 0
@@ -3073,6 +3074,12 @@ export function createNodeDomBindingsApi({
             fitNodeToContent(id);
         }
         else if (type === 'VideoGenerate') {
+            const runButton = el.querySelector('[data-video-run-scope]');
+            runButton?.addEventListener('click', () => {
+                if (state.nodes.get(id)?.el !== el) return;
+                selectionApi.setSelection([id]);
+                openVideoRunScope(runButton);
+            });
             syncNodeProviderOptions(id, type);
             syncVideoGenerateProtocolFields(id);
             const modelSelect = queryNodeControl(el, `#${id}-apiconfig`);
@@ -3216,12 +3223,17 @@ export function createNodeDomBindingsApi({
         else if (type === 'CustomParams') {
             const list = queryNodeControl(el, `#${id}-params-list`);
             const addButton = queryNodeControl(el, `#${id}-add-param`);
+            const previousKeys = new Map();
             const renumberRows = () => {
                 list?.querySelectorAll('[data-param-row]').forEach((row, index) => {
                     const keyInput = row.querySelector('.custom-param-key');
                     const valueInput = row.querySelector('.custom-param-value');
                     if (keyInput) keyInput.id = `${id}-param-key-${index}`;
                     if (valueInput) valueInput.id = `${id}-param-value-${index}`;
+                    const key = keyInput.value.trim();
+                    keyInput.setAttribute('aria-label', `第 ${index + 1} 行参数名`);
+                    valueInput.setAttribute('aria-label', key ? `${key} 的参数值` : `第 ${index + 1} 行参数值`);
+                    row.querySelector('.custom-param-remove').setAttribute('aria-label', key ? `删除参数 ${key}` : `删除第 ${index + 1} 行`);
                 });
             };
             const refreshCustomParamsPorts = () => {
@@ -3229,8 +3241,18 @@ export function createNodeDomBindingsApi({
                 if (!node) return;
                 const rows = Array.from(list?.querySelectorAll('[data-param-row]') || []);
 
-                // 保存旧的参数列表（包括空的），用于检测重命名
-                const oldParams = (node.data?.params || []).slice();
+                const oldKeys = new Set(previousKeys.values());
+                const renames = new Map();
+                const survivingKeys = new Map();
+                for (const row of rows) {
+                    const key = row.querySelector('.custom-param-key').value.trim();
+                    const previous = previousKeys.get(row);
+                    if (key && previous && previous !== key) renames.set(previous, key);
+                    survivingKeys.set(row, key);
+                }
+                previousKeys.clear();
+                for (const [row, key] of survivingKeys) previousKeys.set(row, key);
+                renumberRows();
 
                 const params = rows
                     .map((row) => {
@@ -3249,51 +3271,15 @@ export function createNodeDomBindingsApi({
                     label: row.key
                 }));
 
-                // 尝试通过索引匹配来更新连接中的端口名（处理重命名情况）
-                const portRenameMap = new Map(); // oldPortName -> newPortName
-                params.forEach((newParam, index) => {
-                    if (index < oldParams.length && oldParams[index].key) {
-                        const oldPortName = `param_${oldParams[index].key}`;
-                        const newPortName = `param_${newParam.key}`;
-                        if (oldPortName !== newPortName) {
-                            portRenameMap.set(oldPortName, newPortName);
-                        }
-                    }
+                const currentKeys = new Set(params.map(row => row.key));
+                state.connections = state.connections.filter(connection => {
+                    if (connection.to.nodeId !== id || !connection.to.port.startsWith('param_')) return true;
+                    const key = connection.to.port.slice(6);
+                    if (currentKeys.has(key) || !oldKeys.has(key)) return true;
+                    if (!renames.has(key)) return false;
+                    connection.to.port = `param_${renames.get(key)}`;
+                    return true;
                 });
-
-                // 更新连接中的端口名
-                if (portRenameMap.size > 0) {
-                    let updated = false;
-                    state.connections.forEach((conn) => {
-                        if (conn.to.nodeId === id && portRenameMap.has(conn.to.port)) {
-                            conn.to.port = portRenameMap.get(conn.to.port);
-                            updated = true;
-                        }
-                    });
-                    if (updated) {
-                        console.log(`[CustomParams] Updated ${portRenameMap.size} port names in connections`);
-                    }
-                }
-
-                // 检测被完全删除的端口（不在新参数列表中的旧参数）
-                const newPortNames = new Set(inputs.map(p => p.name));
-                const removedPorts = oldParams
-                    .filter(p => p.key)
-                    .map(p => `param_${p.key}`)
-                    .filter(name => !newPortNames.has(name) && !Array.from(portRenameMap.keys()).includes(name));
-
-                if (removedPorts.length > 0) {
-                    const before = state.connections.length;
-                    state.connections = state.connections.filter((conn) => {
-                        if (conn.to.nodeId === id && removedPorts.includes(conn.to.port)) {
-                            return false;
-                        }
-                        return true;
-                    });
-                    if (state.connections.length !== before) {
-                        console.log(`[CustomParams] Removed ${before - state.connections.length} connections for deleted ports`);
-                    }
-                }
 
                 const portsRow = node.el?.querySelector('.node-ports-row');
                 if (!portsRow) return;
@@ -3314,9 +3300,9 @@ export function createNodeDomBindingsApi({
 
                 if (inputsSection) {
                     inputsSection.innerHTML = inputs.map((port) => `
-                        <div class="node-port input" data-node-id="${id}" data-port="${port.name}" data-type="${port.type}" data-direction="input">
+                        <div class="node-port input" data-node-id="${id}" data-port="${escapeHtml(port.name)}" data-type="${port.type}" data-direction="input">
                             <div class="port-dot type-${port.type}"></div>
-                            <span class="port-label">${port.label}</span>
+                            <span class="port-label">${escapeHtml(port.label)}</span>
                         </div>
                     `).join('');
 
@@ -3356,6 +3342,9 @@ export function createNodeDomBindingsApi({
             const bindRow = (row) => {
                 const keyInput = row.querySelector('.custom-param-key');
                 const valueInput = row.querySelector('.custom-param-value');
+                previousKeys.set(row, keyInput.value.trim());
+                keyInput.placeholder = '如 seed';
+                valueInput.placeholder = '如 42';
                 keyInput?.addEventListener('input', debounce(() => {
                     refreshCustomParamsPorts();
                 }, 300));
@@ -3367,6 +3356,7 @@ export function createNodeDomBindingsApi({
                 });
                 row.querySelector('.custom-param-remove')?.addEventListener('click', () => {
                     if (!list) return;
+                    pushHistory();
                     const rows = list.querySelectorAll('[data-param-row]');
                     if (rows.length <= 1) {
                         row.querySelector('.custom-param-key').value = '';
@@ -3380,6 +3370,7 @@ export function createNodeDomBindingsApi({
                 });
             };
             list?.querySelectorAll('[data-param-row]').forEach(bindRow);
+            renumberRows();
             addButton?.addEventListener('click', () => {
                 if (!list) return;
                 const index = list.querySelectorAll('[data-param-row]').length;
@@ -3393,6 +3384,7 @@ export function createNodeDomBindingsApi({
                 `;
                 list.appendChild(row);
                 bindRow(row);
+                renumberRows();
                 fitNodeToContent(id);
                 row.querySelector('.custom-param-key')?.focus();
             });
@@ -3509,6 +3501,23 @@ export function createNodeDomBindingsApi({
                     outputCountInput.dispatchEvent(new Event('input', { bubbles: true }));
                     outputCountInput.dispatchEvent(new Event('change', { bubbles: true }));
                 });
+            });
+            const preset = documentRef.getElementById(`${id}-delimiter-preset`);
+            const delimiter = documentRef.getElementById(`${id}-delimiter`);
+            const syncPreset = () => {
+                preset.value = delimiter.value === '\n' ? 'line' : delimiter.value === '\n\n' ? 'paragraph' : 'custom';
+            };
+            syncPreset();
+            delimiter.addEventListener('input', syncPreset);
+            preset.addEventListener('change', () => {
+                if (preset.value === 'custom') {
+                    delimiter.focus();
+                    delimiter.select();
+                    return;
+                }
+                delimiter.value = preset.value === 'line' ? '\n' : '\n\n';
+                delimiter.dispatchEvent(new Event('input', { bubbles: true }));
+                delimiter.dispatchEvent(new Event('change', { bubbles: true }));
             });
             syncTextSplitOutputCountControlState(id);
             syncTextSplitNodeData(id);

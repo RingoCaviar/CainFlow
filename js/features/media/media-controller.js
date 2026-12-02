@@ -1660,14 +1660,17 @@ export function createMediaControllerApi({
                 if ((!el.classList.contains('image-first-card') || event.detail === 2) && !state.justDragged && Date.now() >= pickerGestureUntil) void openStoredImageNodeFullscreen(id);
                 return;
             }
+            await node.sampleWhiteBalanceFromPreview(preview.querySelector('img'), event);
+        });
+        node.sampleWhiteBalanceFromPreview = async (image, event) => {
+            if (!picking || !image) return;
             event.preventDefault();
             event.stopPropagation();
             pickerGestureUntil = Date.now() + 500;
             if (!canEditProcessingNode(node)) { stopPicking(); return; }
             const source = await getResizeSourceImageAsync(id);
             if (!canEditProcessingNode(node) || !picking) return;
-            const image = preview.querySelector('img');
-            if (!source || !image) return;
+            if (!source) return;
             const rect = image.getBoundingClientRect();
             const sourceInfo = await new Promise((resolve) => {
                 const img = new windowRef.Image(); img.onload = () => resolve(img); img.onerror = () => resolve(null); img.src = source;
@@ -1708,7 +1711,7 @@ export function createMediaControllerApi({
             persistControls();
             updateDirtyState();
             await refreshColorResetPreview(id); scheduleSave();
-        });
+        };
         updateDirtyState();
         const retainedPreview = node?.imageData || node?.data?.imagePreviewThumbnail;
         if (retainedPreview) {

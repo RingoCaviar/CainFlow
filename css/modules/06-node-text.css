@@ -134,6 +134,11 @@
     overflow-x: hidden;
 }
 
+.text-merge-panel {
+    padding: 8px 12px;
+    line-height: 1.5;
+}
+
 .node-chat .node-chat-result-section {
     display: flex;
     flex: 1 1 auto;

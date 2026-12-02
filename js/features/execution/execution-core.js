@@ -3307,7 +3307,7 @@ export function createExecutionCoreApi({
             node.data.texts = texts.slice();
             node.data.text = texts[texts.length - 1];
             const summary = documentRef.getElementById(`${node.id}-merge-summary`);
-            if (summary) summary.textContent = `已合并 ${texts.length} 段文本`;
+            if (summary) summary.textContent = `已按输入端口顺序输出 ${texts.length} 条文本`;
             connectionProjection?.nodeGeometryChanged(node.id);
         },
         ImageSave: async (node, inputs) => {

@@ -46,8 +46,8 @@ export function createRetiredSaveNodeCleanup({ state, getWorkflowId, session, se
         offered.add(workflowId);
         try {
             const accepted = await confirm({ title: '保存节点已弃用',
-                message: '你这个工作流里有保存节点，我们已经弃用了。点击确定会自动帮你清理场景中所有的保存节点。我们现在已经改成了全部图片和视频自动保存的机制，不需要你手动连接保存节点了。',
-                note: '清理后将自动接续上下游连线并保留输入顺序；取消则保留当前场景。', yesText: '确定', noText: '取消' });
+                message: '这个工作流包含旧保存节点。现在生成的图片和视频会自动保存。是否移除这个工作流中的全部旧保存节点？',
+                note: '移除后会接续上下游连线，并保留输入顺序。', confirmLabel: '移除旧保存节点', cancelLabel: '保留节点' });
             if (!accepted || getWorkflowId() !== workflowId) return;
             if (state.runningNodeIds?.size) throw new Error('请等待当前运行完成后再清理保存节点');
             const removedIds = [...state.nodes.values()].filter(node => node.type === 'ImageSave').map(node => node.id);

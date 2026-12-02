@@ -766,6 +766,11 @@ body.is-interacting.is-node-resizing-diagonal #canvas-container * {
     color: var(--text-dim);
 }
 
+.node-video-generate .node-field textarea::placeholder {
+    color: var(--text-secondary);
+    opacity: 1;
+}
+
 .node-field textarea {
     resize: none;
     min-height: 60px;

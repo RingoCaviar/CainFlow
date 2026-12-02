@@ -153,7 +153,9 @@ test('all seven themes keep workflow connections, media actions, settings and no
     const target = { ...session.nodes[0], x: 690, y: 350, width: 230 };
     const colorReset = { id: 'theme-color-reset', type: 'ColorReset', x: 300, y: 125, width: 320 };
     const wire = { id: 'theme-wire', from: { nodeId: source.id, port: 'text' }, to: { nodeId: target.id, port: 'prompt' }, type: 'text' };
-    await withAppBrowser({ ...session, globalAnimationEnabled: false, nodes: [source, target, colorReset], connections: [wire] }, async app => {
+    const colorInput = { id: 'theme-image', type: 'ImageImport', x: 900, y: 100 };
+    const colorWire = { id: 'color-input', type: 'image', from: { nodeId: colorInput.id, port: 'image' }, to: { nodeId: colorReset.id, port: 'image' } };
+    await withAppBrowser({ ...session, globalAnimationEnabled: false, nodes: [source, target, colorReset, colorInput], connections: [wire, colorWire] }, async app => {
         const themes = ['dark', 'pro', 'paper', 'light', 'glass-light', 'glass-dark', 'pink'];
         await app.evaluate(`(async () => {
             const { registry } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
@@ -480,7 +482,7 @@ test('footer entries toggle their menus and size entry reports current settings'
     await withAppBrowser(session, async app => {
         await openNode(app, 'editor-first');
         await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-        assert.equal(await app.evaluate("document.querySelector('#image-parameter-panel .image-parameter-settings-entry').textContent"), '自动 · 自动');
+        assert.equal(await app.evaluate("document.querySelector('#image-parameter-panel .image-parameter-settings-entry').textContent"), '尺寸 · 自动');
         const modelEntry = '#image-parameter-panel .image-parameter-model-entry';
         await nativeClick(app, modelEntry); await nativeClick(app, modelEntry);
         assert.equal(await app.evaluate("document.getElementById('editor-first-parameter-settings').matches(':popover-open')"), false, 'second model click closes menu');
@@ -501,7 +503,7 @@ test('footer entries toggle their menus and size entry reports current settings'
         await changeField(app, 'editor-first-resolution', '1K');
         assert.equal(await app.evaluate("document.querySelector('#image-parameter-panel .image-parameter-settings-entry').textContent"), '3:4 · 1K');
         await changeField(app, 'editor-first-aspect', ''); await changeField(app, 'editor-first-resolution', '');
-        assert.equal(await app.evaluate("document.querySelector('#image-parameter-panel .image-parameter-settings-entry').textContent"), '自动 · 自动');
+        assert.equal(await app.evaluate("document.querySelector('#image-parameter-panel .image-parameter-settings-entry').textContent"), '尺寸 · 自动');
     });
 });
 

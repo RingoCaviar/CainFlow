@@ -1,0 +1,194 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { parseColor, composite, contrastRatio } from './helpers/browser-theme-fixture.mjs';
+import { configuration, openParameters, nativeClick, upload, key } from './helpers/image-first-integrated-fixture.mjs';
+
+test('removing a parameter leaves other rows and their sources intact', async () => {
+    const nodes = [
+        { id: 'params', type: 'CustomParams', x: 320, y: 80, params: [{ key: 'seed', value: '42' }, { key: 'quality', value: 'high' }] },
+        { id: 'source', type: 'Text', x: 60, y: 100, text: '314' }
+    ];
+    const connections = [{ id: 'seed-wire', type: 'text', from: { nodeId: 'source', port: 'text' }, to: { nodeId: 'params', port: 'param_seed' } }];
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes, connections }, async app => {
+        const ports = () => app.evaluate("import('/js/app/bootstrap.js').then(m => m.bootstrapCainFlowApp()).then(a => a.state.connections.map(c => c.to.port))");
+        assert.deepEqual(await ports(), ['param_seed']);
+        await nativeClick(app, '#params .custom-param-remove');
+        assert.deepEqual(await ports(), []);
+        assert.equal(await app.evaluate("document.querySelector('#params .custom-param-value').value"), 'high');
+        assert.match(await app.evaluate("document.querySelector('#params .custom-param-remove').getAttribute('aria-label')"), /quality/);
+        await app.evaluate("document.getElementById('canvas-container').dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true,cancelable:true}))");
+        await app.waitFor(() => ports().then(values => values[0] === 'param_seed'));
+    });
+});
+
+test('literal blank-line delimiter keeps the same fragments and ports after reopening', async () => {
+    const nodes = [{ id: 'split', type: 'TextSplit', x: 80, y: 80, text: '甲\n乙\n\n丙', delimiter: '/', outputCount: 0, previewEnabled: true }];
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes, connections: [] }, async app => {
+        await app.evaluate("const field = document.querySelector('#split-delimiter');field.focus();field.select()");
+        await app.send('Input.insertText', { text: '\n\n' });
+        await app.evaluate("document.querySelector('#split-delimiter').blur()");
+        const read = () => app.evaluate("({ delimiter:document.querySelector('#split-delimiter').value, ports:[...document.querySelectorAll('#split .node-port.output')].map(p=>p.dataset.port), preview:document.querySelector('#split-split-preview').innerText })");
+        const before = await read();
+        assert.equal(before.delimiter, '\n\n');
+        assert.equal(before.ports.length, 2);
+        await reloadAppBrowser(app);
+        assert.deepEqual(await read(), before);
+        const choose = value => app.evaluate(`(() => {const p=document.querySelector('#split-delimiter-preset');p.value='${value}';p.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+        assert.equal(await app.evaluate("document.querySelector('#split-delimiter-preset').value"), 'paragraph');
+        await choose('line');
+        assert.equal((await read()).ports.length, 4);
+        await choose('custom');
+        assert.equal(await app.evaluate("document.activeElement.id"), 'split-delimiter');
+        await choose('paragraph');
+        assert.deepEqual(await read(), before);
+    });
+});
+
+const graph = "import('/js/app/bootstrap.js').then(m => m.bootstrapCainFlowApp())";
+const readViewport = app => app.evaluate(graph + ".then(({state:{canvas:{x,y,zoom}}})=>({x,y,zoom}))");
+const node = (id, type, data = {}) => ({ id, type, x: 120, y: 80, ...data });
+const edge = (id, from, to, port) => ({ id, type: 'image', from: { nodeId: from, port: 'image' }, to: { nodeId: to, port } });
+
+test('short windows keep a live color result beside the usable adjustments', async () => {
+    const nodes = [node('color', 'ColorReset', { x: 145, y: 90 }), node('source', 'ImageImport', { x: 920 })];
+    await withAppBrowser({ ...configuration, nodes, connections: [edge('input', 'source', 'color', 'image')] }, async app => {
+        await upload(app);
+        await openParameters(app, 'color');
+        await app.waitFor("document.querySelector('#color-color-preview img')?.naturalWidth > 0");
+        for (const [width, height] of [[1024, 600], [740, 520]]) {
+            await app.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+            const mirror = "document.querySelector('.parameter-color-preview')";
+            await app.waitFor(mirror + ".checkVisibility() && " + mirror + ".naturalWidth > 0");
+            const oldSrc = await app.evaluate(mirror + ".src");
+            await app.evaluate("(()=>{const r=document.getElementById('color-saturation');r.value=" + (width === 1024 ? -80 : -30) + ";r.dispatchEvent(new Event('input',{bubbles:true}));r.dispatchEvent(new Event('change',{bubbles:true}))})()");
+            await app.waitFor(mirror + ".src !== " + JSON.stringify(oldSrc) + " && " + mirror + ".src === document.querySelector('#color-color-preview img').src");
+            assert.ok(await app.evaluate(mirror + ".getBoundingClientRect().height >= 60"));
+        }
+        await nativeClick(app, '#color-white-balance-picker');
+        await nativeClick(app, '.parameter-color-preview');
+        await app.waitFor("['applied', 'invalid-sample'].includes(document.getElementById('color-white-balance-status').dataset.status) || document.getElementById('color-white-balance').value === 'custom'");
+    });
+});
+
+test('empty processing nodes offer an input and comparison can promote a single A or connect B directly', async () => {
+    const nodes = [node('source', 'ImageImport'), node('resize', 'ImageResize'), node('color', 'ColorReset'),
+        node('preview', 'ImagePreview'), node('compare', 'ImageCompare'), node('single', 'ImageCompare')];
+    await withAppBrowser({ ...configuration, nodes, connections: [edge('a-wire', 'source', 'single', 'imageA')] }, async app => {
+        for (const id of ['resize', 'color', 'preview', 'compare']) {
+            await openParameters(app, id);
+            assert.equal(await app.evaluate("document.querySelector('[data-parameter-action=generate]').hidden"), true);
+            assert.equal(await app.evaluate("document.querySelector('[data-parameter-action=connect-input]').checkVisibility()"), true);
+        }
+        await nativeClick(app, '[data-parameter-action=connect-input]');
+        await app.waitFor("document.querySelector('.canvas-connection-choice [role=menuitem]')");
+        const menu = '.canvas-connection-choice [role=menuitem]';
+        const sourceIndex = await app.evaluate(`[...document.querySelectorAll('${menu}')].findIndex(button => button.textContent.includes('导入'))`);
+        assert.ok(sourceIndex >= 0);
+        await nativeClick(app, `.canvas-connection-choice [role=menuitem]:nth-of-type(${sourceIndex + 1})`);
+        const target = id => graph + ".then(({state})=>state.connections.find(c=>c.to.nodeId==='" + id + "')?.to.port)";
+        await app.waitFor(() => app.evaluate(target('compare')).then(port => port === 'imageB'));
+        await app.waitFor("!document.querySelector('[data-parameter-action=generate]').disabled");
+        await openParameters(app, 'single');
+        const swap = "document.querySelector('#image-parameter-panel [data-input-action=swap]')";
+        assert.equal(await app.evaluate(swap + ".textContent"), '将此图用作 B');
+        await app.evaluate(swap + ".click()");
+        await app.waitFor(() => app.evaluate(target('single')).then(port => port === 'imageB'));
+        assert.equal(await app.evaluate(graph + ".then(({state})=>state.connections.find(c=>c.to.nodeId==='single').id)"), 'a-wire');
+    });
+});
+
+test('video opens its run preview and compact inline forms can edit at 100% and return', async () => {
+    const nodes = [node('video', 'VideoGenerate', { apiConfigId:'video', providerId:'p' }), node('split','TextSplit'),node('params','CustomParams')];
+    await withAppBrowser({ ...configuration, nodes, connections: [] }, async app => {
+        await app.send('Emulation.setDeviceMetricsOverride', { width:740, height:520, deviceScaleFactor:1, mobile:false });
+        await app.evaluate("document.querySelector('#video [data-video-run-scope]').click()");
+        await app.waitFor("document.querySelector('#canvas-run-scope').matches(':popover-open')");
+        assert.deepEqual(await app.evaluate(graph + ".then(({state})=>[[...state.selectedNodes],state.runningNodeIds.size])"), [['video'],0]);
+        assert.match(await app.evaluate("document.querySelector('.canvas-run-scope-summary').textContent"), /视频生成/);
+        await app.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+        await app.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape'});
+        await app.waitFor("!document.querySelector('#canvas-run-scope').matches(':popover-open')");
+        await app.evaluate("document.querySelector('[data-zoom=\"0.5\"]').click()");
+        const edit = "document.querySelector('.canvas-inline-edit-size')";
+        for(const id of ['video','split','params']){
+            await app.evaluate("(()=>{const h=document.querySelector('#"+id+" .node-header');h.dispatchEvent(new MouseEvent('mousedown',{button:0,bubbles:true}));document.dispatchEvent(new MouseEvent('mouseup',{button:0,bubbles:true}))})()");
+            await app.waitFor(edit + ".checkVisibility()");
+            const initial = await readViewport(app);
+            assert.equal(initial.zoom,0.5);
+            await app.evaluate(edit + ".click()");
+            assert.equal((await readViewport(app)).zoom,1);
+            assert.equal(await app.evaluate(edit + ".textContent"),'返回原视野');
+            assert.equal(await app.evaluate("document.activeElement.closest('.node')?.id"), id);
+            await app.evaluate(edit + ".click()");
+            assert.deepEqual(await readViewport(app),initial);
+        }
+    });
+});
+
+test('model summaries, accessible video controls and dock recovery name their actions', async () => {
+    const nodes = [node('video','VideoGenerate',{apiConfigId:'video',providerId:'p'}),node('image','ImageGenerate',{apiConfigId:'image',providerId:'p'}),
+        node('chat','TextChat',{apiConfigId:'chat',providerId:'p'}),node('commerce','ECommerceImageSet'),node('retouch','ProductRetouch'),node('merge','TextMerge')];
+    await withAppBrowser({...configuration,nodes,connections:[]}, async app => {
+        assert.equal(await app.evaluate("document.querySelector('#video-generation-count').labels[0].textContent"),'生成次数');
+        await app.evaluate(graph + ".then(({registry}) => registry.themeControllerApi.applyTheme('light'))");
+        const colors = await app.evaluate(`(() => {
+            const field = [...document.querySelectorAll('#video .node-video-content-section textarea')].find(el => el.checkVisibility());
+            const backgrounds = [];
+            for (let el = field; el; el = el.parentElement) backgrounds.push(getComputedStyle(el).backgroundColor);
+            return { placeholder: getComputedStyle(field, '::placeholder').color, backgrounds };
+        })()`);
+        const background = colors.backgrounds.reverse().reduce((base, color) => composite(parseColor(color), base), [255, 255, 255, 1]);
+        const contrast = contrastRatio(composite(parseColor(colors.placeholder), background), background);
+        assert.ok(contrast >= 4.5, String(contrast));
+        assert.match(await app.evaluate("document.querySelector('#merge-merge-summary').textContent"), /输入端口顺序.*多条文本/);
+        assert.ok(await app.evaluate("parseFloat(getComputedStyle(document.querySelector('.text-merge-panel')).paddingLeft) >= 8"));
+        await openParameters(app,'image');
+        assert.equal(await app.evaluate("document.querySelector('#image-parameter-panel .image-parameter-settings-entry').textContent"),'尺寸 · 自动');
+        await openParameters(app,'chat');
+        const model = "document.querySelector('#image-parameter-panel [data-parameter-group-toggle=model]')";
+        assert.match(await app.evaluate(model + ".textContent"),/受控对话/);
+        assert.match(await app.evaluate(model + ".title"),/受控供应商/);
+        await openParameters(app,'retouch');
+        assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#image-parameter-panel [data-retouch-configure-task]')].map(b=>[b.dataset.retouchConfigureTask,b.getBoundingClientRect().height>=32])"),[['chat',true],['image',true]]);
+        for (const [task, modelId] of [['chat','chat'], ['image','image']]) {
+            await app.evaluate(`document.querySelector('[data-retouch-configure-task="${task}"]').focus()`);
+            await key(app, 'Enter');
+            await app.waitFor(`document.activeElement.closest('[data-model-id]')?.dataset.modelId === '${modelId}'`);
+            await key(app, 'Escape');
+            await app.waitFor("document.querySelector('#settings-modal').classList.contains('hidden')");
+        }
+        await openParameters(app,'commerce');
+        const connect = "document.querySelector('[data-commerce-action=connect-product]')";
+        assert.equal(await app.evaluate(connect + ".checkVisibility()"),true);
+        await app.evaluate(connect + ".click()");
+        await app.waitFor("document.querySelector('.canvas-connection-choice')");
+    });
+});
+
+test('adding a missing retouch model starts with the task chosen in the dock', async () => {
+    await withAppBrowser({ ...configuration, models: [], nodes: [node('retouch', 'ProductRetouch')], connections: [] }, async app => {
+        await openParameters(app, 'retouch');
+        await app.evaluate("document.querySelector('[data-retouch-configure-task=image]').focus()");
+        await key(app, 'Enter');
+        await app.waitFor("document.activeElement.id === 'btn-add-model'");
+        assert.equal(await app.evaluate(graph + ".then(({state}) => state.models.length)"), 0);
+        await key(app, 'Enter');
+        await app.waitFor(() => app.evaluate(graph + ".then(({state}) => state.models[0]?.taskType === 'image')"));
+    });
+});
+
+test('legacy workflow offers explicit keep and remove actions', async () => {
+    for (const keep of [true,false]) {
+        await withAppBrowser({autoCheckUpdatesOnLoad:false,nodes:[node('legacy','ImageSave')],connections:[]},async app=>{
+            const dialog = "document.querySelector('#app-action-dialog:not(.hidden)')";
+            await app.waitFor(dialog + "?.querySelector('h3')?.textContent==='保存节点已弃用'");
+            const action = role => dialog + ".querySelector('button.btn[data-dialog-style-1-action=" + role + "]')";
+            assert.equal(await app.evaluate(action('cancel')+".textContent"),'保留节点');
+            assert.equal(await app.evaluate(action('confirm')+".textContent"),'移除旧保存节点');
+            await app.evaluate(action(keep?'cancel':'confirm')+".click()");
+            await app.waitFor("!"+dialog);
+            await app.waitFor("Boolean(document.getElementById('legacy'))==="+keep);
+        },{preserveRetiredSaveNodes:false});
+    }
+});

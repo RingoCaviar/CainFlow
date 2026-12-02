@@ -198,10 +198,11 @@ test('workflow runtime entry points reject a mutable name used as the workflow r
 test('text merge reports the output node id through the geometry seam', async () => {
     const calls = [];
     const node = createNode('text-merge', 'TextMerge');
+    const summary = { textContent: '' };
     const api = createExecutionCoreApi({
         state: { nodes: new Map([[node.id, node]]), models: [], providers: [], connections: [] },
         nodeConfigs: {},
-        documentRef: { getElementById: () => null },
+        documentRef: { getElementById: id => id === 'text-merge-merge-summary' ? summary : null },
         windowRef: { requestAnimationFrame: (callback) => callback() },
         connectionProjection: { nodeGeometryChanged: (nodeId) => calls.push(nodeId) },
         addLog: () => {},
@@ -209,7 +210,10 @@ test('text merge reports the output node id through the geometry seam', async ()
         refreshDependentImageResizePreviews: async () => {}
     });
 
-    await api.nodeHandlers.TextMerge(node, { text_1: 'first', text_2: 'second' });
+    await api.nodeHandlers.TextMerge(node, { text_2: 'third', text_1: ['first', 'second'] });
+
+    assert.deepEqual(node.data.texts, ['first', 'second', 'third']);
+    assert.equal(summary.textContent, '已按输入端口顺序输出 3 条文本');
 
     assert.deepEqual(calls, ['text-merge']);
 });

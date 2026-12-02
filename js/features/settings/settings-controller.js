@@ -114,7 +114,7 @@ export function createSettingsControllerApi(options) {
         }
         navigateToModelSettings = (target = {}) => {
             dialogs.closeAllSettingsOverlays();
-            settingsModalApi.openSettingsModal({ onClose: target.onClose });
+            settingsModalApi.openSettingsModal({ taskType: target.taskType, onClose: target.onClose });
             activateSettingsTab('api');
             focusConfigurationTarget(target);
         };
@@ -189,7 +189,7 @@ export function createSettingsControllerApi(options) {
         });
 
         documentRef.getElementById('btn-add-model').addEventListener('click', () => {
-            modelSettingsApi.addModel();
+            modelSettingsApi.addModel(settingsModal.dataset.newModelTask);
         });
     }
 

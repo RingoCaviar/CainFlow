@@ -328,10 +328,12 @@ export function createProductRetouchView({
     sourcePreview.addEventListener('click', () => {
         if (activeEdge) openReferencePreview(activeEdge, () => sourcePreview.focus({ preventScroll: true }));
     });
-    for (const { configure, taskType, modelField, providerField } of modelControls) {
+    for (const { configure, taskType, modelField, getOptions } of modelControls) {
         configure.addEventListener('click', () => {
             const config = settings();
-            openModelSettings({ taskType, modelId: config[modelField], providerId: config[providerField], onClose: refresh });
+            const { models } = getOptions(state, config);
+            const modelId = models.find(model => model.id === config[modelField])?.id || models[0]?.id;
+            openModelSettings({ taskType, modelId, field: 'modelId', onClose: refresh });
         });
     }
     copyAnalysis.addEventListener('click', async () => {

@@ -462,6 +462,18 @@
     "tests/image-save-media-state.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
     "tests/image-save-webview.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
     "tests/image-universal-input-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes", "canvas"]},
+    "tests/node-panel-ux-app-browser.test.mjs": {
+      "tier": "browser",
+      "groups": ["nodes", "canvas", "ui"],
+      "sources": [
+        "js/nodes/node-dom-bindings.js", "js/nodes/node-view-factory.js", "js/nodes/commerce-image-set-view.js", "js/nodes/product-retouch-view.js",
+        "js/features/ui/image-first-canvas.js", "js/features/ui/node-parameter-layout.js", "js/features/ui/image-input-detail.js",
+        "js/features/ui/canvas-navigation.js", "js/features/ui/canvas-run-scope.js", "js/features/persistence/retired-save-nodes.js",
+        "js/features/settings/settings-controller.js", "js/features/settings/settings-modal.js", "js/features/settings/model-settings.js",
+        "js/canvas/connections.js", "js/features/media/media-controller.js", "css/features/product-retouch.css", "css/features/image-first-canvas.css",
+        "css/layout/workbench.css", "css/modules/04-node-core.css", "css/modules/06-node-text.css", "css/modules/07-node-controls.css"
+      ]
+    },
     "tests/inline-node-parameter-layout-app-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "nodes"], "sources": ["css/features/image-first-canvas.css", "css/features/node-canvas-theme-skin.css", "css/modules/04-node-core.css", "css/modules/06-node-text.css", "css/modules/07-node-controls.css", "js/nodes/node-dom-bindings.js", "js/nodes/node-lifecycle.js", "js/nodes/node-view-factory.js"]},
     "tests/legacy-media-migration.test.mjs": {"tier": "fast", "groups": ["media"]},
     "tests/light-theme-interaction-family.test.mjs": {"tier": "browser", "groups": ["theme"]},

@@ -2644,7 +2644,7 @@ export function createConnectionsApi({
                     const current = getVisibleConnectionPorts(node.id, direction).find(port => port.port === target.port && port.type === target.type);
                     const latestStart = readConnectionTarget(portEl);
                     if (!current || !isPortElementVisible(portEl) || !portEl.isConnected ||
-                        latestStart.port !== start.port || latestStart.type !== start.type ||
+                        latestStart.nodeId !== start.nodeId || latestStart.port !== start.port || latestStart.type !== start.type ||
                         (source.rewiredFromConnection && !state.connections.includes(source.rewiredFromConnection))) {
                         showToast('端口或连接已变化，请重新选择', 'warning');
                     } else {
@@ -2696,7 +2696,8 @@ export function createConnectionsApi({
         const bounds = canvasContainer.getBoundingClientRect();
         menu.style.maxHeight = `${Math.max(52, bounds.height - 16)}px`;
         canvasContainer.appendChild(menu);
-        const anchor = measureConnectionTarget(portEl) || { x: bounds.left + 16, y: bounds.top + 16 };
+        const openerRect = portEl.getBoundingClientRect();
+        const anchor = measureConnectionTarget(portEl) || { x: openerRect.left + openerRect.width / 2, y: openerRect.top + openerRect.height / 2 };
         positionPortSurface(menu, bounds, anchor, menu.offsetWidth, start.dir === 'input');
         surfaces?.openPopover('keyboard-connection', { element: menu, trigger: portEl, close });
         (options[0] || menu).focus({ preventScroll: true });

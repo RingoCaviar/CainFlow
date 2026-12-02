@@ -204,6 +204,13 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
             <button type="button" class="btn btn-primary" data-commerce-action="fill" aria-describedby="${panelId}-fill-scope" hidden>补齐图位</button>
         </div>`;
     const fields = Object.fromEntries(Array.from(element.querySelectorAll('[data-commerce-field]'), control => [control.dataset.commerceField, control]));
+    const connectProduct = documentRef.createElement('button');
+    connectProduct.type = 'button';
+    connectProduct.className = 'btn btn-secondary';
+    connectProduct.dataset.commerceAction = 'connect-product';
+    connectProduct.textContent = '连接商品参考图';
+    connectProduct.addEventListener('click', () => connectReference?.());
+    productReferences.append(connectProduct);
     element.querySelector('.commerce-image-set-goods').prepend(productReferences);
     const productFields = Array.from(element.querySelectorAll('[data-commerce-product-field]'));
     const productSettings = element.querySelector('.commerce-image-set-product');
@@ -793,6 +800,8 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
         if (!busy) cancelingAll = false;
         const unavailable = node.enabled === false || node.isClone === true;
         const locked = busy || unavailable;
+        connectProduct.hidden = references.groups.length > 0;
+        connectProduct.disabled = locked;
         designReferences.update(getCommerceReferenceTypes(value), { styleReferences, locked,
             activeShotIds: activeShots.map(shot => shot.id),
             finalizedShotIds: (value.results || []).filter(row => row.finalized).map(row => row.shotId) });

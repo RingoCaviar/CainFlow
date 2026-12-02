@@ -29,7 +29,7 @@ const emptyPreviewMessages = new Set(['无输入图片', '无输入视频', '运
 /** A single editor presentation; the workflow and its original controls remain authoritative. */
 export function createImageFirstCanvas({ state, selectionApi, documentRef, windowRef, storage,
     getCachedOutputValue = () => undefined,
-    runCurrentNode, waitForNodeRun, cancelCommerceImageSet, removeCommerceScene, fitNode, onSettingsChanged = () => {}, bindPorts = () => {}, updateInputConnection, swapInputConnections, moveMergeInputConnection,
+    openKeyboardConnection, runCurrentNode, waitForNodeRun, cancelCommerceImageSet, removeCommerceScene, fitNode, onSettingsChanged = () => {}, bindPorts = () => {}, updateInputConnection, swapInputConnections, moveMergeInputConnection,
     panelManager = null, openModelSettings = () => {}, openResultPreview = () => {}, focusReferenceSource = () => {},
     openShotError = () => {}, openNodeFailureLog = () => false, openNodeRunError = null, openReferencePreview = null, bindReferencePrompt = null,
     uploadRetouchReference, referenceImageCatalog, pickCommerceStyleReference, onNativeClipboardWrite, readReferenceAsset }) {
@@ -63,6 +63,18 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
     const footer = panel.querySelector('.image-parameter-footer');
     const countSlot = panel.querySelector('.image-parameter-count-slot');
     const generate = panel.querySelector('[data-parameter-action="generate"]');
+    const connectInput = documentRef.createElement('button');
+    connectInput.type = 'button';
+    connectInput.className = 'save-btn-secondary';
+    connectInput.dataset.parameterAction = 'connect-input';
+    connectInput.setAttribute('aria-haspopup', 'menu');
+    connectInput.hidden = true;
+    generate.before(connectInput);
+    connectInput.addEventListener('click', () => {
+        if (!current || connectInput.hidden || connectInput.disabled) return;
+        openKeyboardConnection?.(connectInput, { nodeId: current.id, portName: connectInput.dataset.port,
+            dataType: 'image', isOutput: false });
+    });
     const configuration = documentRef.createElement('div');
     configuration.className = 'image-parameter-configuration';
     configuration.hidden = true;
@@ -351,7 +363,8 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             const resolutionLabel = settings.resolution === 'custom'
                 ? `${settings.customWidth || '自动'} × ${settings.customHeight || '自动'}`
                 : automaticLabel(settings.resolution);
-            const sizeSummary = `${automaticLabel(settings.aspect)} · ${resolutionLabel}`;
+            const aspectLabel = automaticLabel(settings.aspect);
+            const sizeSummary = aspectLabel === '自动' && resolutionLabel === '自动' ? '尺寸 · 自动' : `${aspectLabel} · ${resolutionLabel}`;
             if (view.settingsEntry) {
                 setText(view.settingsEntry.querySelector('.image-parameter-entry-label'), sizeSummary);
                 view.settingsEntry.title = `比例与分辨率：${sizeSummary}`;
@@ -451,8 +464,19 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             layout.setWidthHandleHidden(node.type === 'ImageImport' && panel.dataset.importMode !== 'url');
             const running = state.runningNodeIds?.has(node.id) || ['waiting', 'running'].includes(node.runStatus) || node.el.classList.contains('running');
             const isChat = node.type === 'TextChat';
+            const requiredInput = { ImageCompare: 'imageB', ImageResize: 'image', ColorReset: 'image', ImagePreview: 'image' }[node.type];
+            const sources = requiredInput ? state.connections.filter(edge => edge.to.nodeId === node.id && edge.to.port === requiredInput)
+                .map(edge => state.nodes.get(edge.from.nodeId)).filter(Boolean) : [];
+            const missingInput = !!requiredInput && !sources.length;
+            const disabledSource = sources.length > 0 && sources.every(source => source.enabled === false);
+            connectInput.hidden = !missingInput;
+            if (missingInput) {
+                Object.assign(connectInput.dataset, { nodeId: node.id, port: requiredInput, type: 'image', direction: 'input' });
+                connectInput.disabled = running || node.enabled === false || node.isClone || state.historyTransitionInProgress || state.canvasPlanApplying;
+                setText(connectInput, node.type === 'ImageCompare' ? '连接 B 图' : '连接图片');
+            }
             const generationCount = node.type === 'ImageGenerate' ? readImageGenerationSettings(node, documentRef).generationCount : 1;
-            generate.hidden = ['ImageImport', 'ImageSave'].includes(node.type) || isDocked()
+            generate.hidden = missingInput || ['ImageImport', 'ImageSave'].includes(node.type) || isDocked()
                 || (node.type === 'ImageMerge' && !mergeSourceCount)
                 || (node.type === 'VisualStyle' && !hasVisualStyleReference(state, node.id));
             setText(generate, node.type === 'ImagePreview' ? (running ? '更新中' : '更新预览')
@@ -470,6 +494,16 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             let chatHint = '';
             if (isChat) {
                 const { question, questionSource, answerState, search, reuse, systemPrompt } = view.chat;
+                const modelButton = view.groupButtons.get('model');
+                const model = state.models.find(item => item.id === documentRef.getElementById(`${node.id}-apiconfig`)?.value);
+                const provider = getResolvedProviderForModel(model, state.providers, documentRef.getElementById(`${node.id}-provider`)?.value);
+                const modelName = model?.name || model?.modelId;
+                setText(modelButton, modelName || '模型与供应商');
+                const modelTitle = ['模型与供应商', modelName, provider?.name].filter(Boolean).join(' · ');
+                if (modelButton.title !== modelTitle) {
+                    modelButton.title = modelTitle;
+                    modelButton.setAttribute('aria-label', modelTitle);
+                }
                 const questionLinks = state.connections.filter(({ from, to }) => {
                     if (to.nodeId !== node.id || to.port !== 'prompt') return false;
                     const source = state.nodes.get(from.nodeId);
@@ -501,12 +535,15 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             configuration.hidden = !issue;
             setText(configurationMessage, issue?.message || '');
             setText(configureModel, isChat ? '配置对话模型' : '配置生图模型');
-            generate.disabled = !!issue || running || node.enabled === false
+            generate.disabled = missingInput || disabledSource || !!issue || running || node.enabled === false
                 || (isChat && (node.isClone === true || needsQuestion))
                 || (node.type === 'VisualStyle' && (state.isRunning || state.runningNodeIds?.size > 0 || node.isClone))
                 || (node.type === 'ImageMerge' && !mergeHasEnabledSource)
                 || (node.type === 'CameraControl' && (node.isClone || view.cameraOpen?.disabled));
-            setText(feedback, chatHint || (node.type === 'ImageImport' ? '可从卡片导入，也可切换到 URL 输入图片链接。'
+            const inputHint = disabledSource ? '启用上游节点后可更新。'
+                : missingInput && node.type === 'ImagePreview' && node.previewInputState === 'stale' ? '保留上次预览，连接图片后可更新。'
+                : missingInput ? (node.type === 'ImageCompare' ? '需要 B 图才能更新对比。' : '先连接上游图片。') : '';
+            setText(feedback, inputHint || chatHint || (node.type === 'ImageImport' ? '可从卡片导入，也可切换到 URL 输入图片链接。'
                 : node.type === 'ImagePreview' ? (node.previewInputState === 'stale' ? '未更新 · 当前无输入' : node.previewInputState === 'empty' ? '当前无输入' : '预览当前连接的图片')
                     : node.type === 'ImageCompare' ? node.el.querySelector('.image-compare-container')?.dataset.compareMessage || 'B 为必需输入；A 可选，移动指针调整分界。'
                     : node.type === 'ImageMerge' ? mergeFeedback

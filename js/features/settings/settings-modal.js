@@ -8,6 +8,7 @@ export function createSettingsModalApi({ settingsModal, onOpen }) {
     function openSettingsModal(options = {}) {
         getSurfaceCoordinator(settingsModal.ownerDocument || document)?.closePopovers();
         returnTo = typeof options.onClose === 'function' ? options.onClose : null;
+        settingsModal.dataset.newModelTask = options.taskType || 'chat';
         document.querySelectorAll('.modal-tab-btn').forEach((button) => {
             button.classList.toggle('active', button.dataset.tab === 'api');
         });

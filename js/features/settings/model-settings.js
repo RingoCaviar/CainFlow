@@ -913,7 +913,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
         }
     }
 
-    function addModel() {
+    function addModel(requestedTask = 'chat') {
         if (state.providers.length === 0) {
             showToast('请先添加供应商，再获取或添加模型。', 'info');
             const addProvider = documentRef.getElementById('btn-add-provider');
@@ -923,14 +923,15 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
         }
         const defaultProvider = state.providers.length > 0 ? state.providers[0] : null;
         const newModelId = 'mod_' + Math.random().toString(36).substr(2, 9);
+        const taskType = normalizeModelTaskType(requestedTask);
         state.models.push({
             id: newModelId,
             name: '新模型配置',
             modelId: '',
             providerIds: defaultProvider ? [defaultProvider.id] : [],
             providerId: defaultProvider ? defaultProvider.id : '',
-            taskType: 'chat',
-            protocol: normalizeModelProtocol('', { taskType: 'chat' }, defaultProvider)
+            taskType,
+            protocol: normalizeModelProtocol('', { taskType }, defaultProvider)
         });
         store.modelCollapseState.set(newModelId, false);
         renderModels();
