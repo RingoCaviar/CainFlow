@@ -169,12 +169,19 @@ function readControlSchema(control, type) {
 
 export function getPromptAgentControl(documentRef, node, id) {
     const roots = [...new Set([node?.parameterRoot, node?.el].filter(Boolean))];
+    const selector = `[id="${id.replaceAll('"', '\\"')}"]`;
     for (const root of roots) {
         if (root.id === id) return root;
-        const control = root.querySelector?.(`[id="${id.replaceAll('"', '\\"')}"]`);
+        const control = root.querySelector?.(selector);
         if (control) return control;
     }
-    return roots.length ? null : documentRef.getElementById(id);
+    if (!roots.length) return documentRef.getElementById(id);
+    // Opening the node moves its count input from the form into the shared footer.
+    if (id === `${node.id}-generation-count`) {
+        const panel = node.parameterRoot?.closest?.('#image-parameter-panel');
+        if (panel?.dataset.nodeId === node.id) return panel.querySelector(selector);
+    }
+    return null;
 }
 
 function hiddenByCapability(control, node, exceptFieldId = null) {

@@ -36,6 +36,7 @@ import { isPendingImagePreview, syncNodeMediaAspect } from './node-media-aspect.
 import { renderPorts } from './node-view-factory.js';
 
 const ORIGINAL_FILE_PREVIEW_HEIGHTS = { summary: 112, text: 184 };
+const IMAGE_GENERATE_MIN_RESIZE_HEIGHT = 160;
 
 export function createNodeLifecycleApi({
     state,
@@ -998,7 +999,7 @@ export function createNodeLifecycleApi({
             } finally { node.el.style.width = originalWidth; }
             const manuallySized = options.manualResize === true || node.userResized === true;
             const placeholderHeight = ORIGINAL_FILE_PREVIEW_HEIGHTS[node.el.dataset.originalFilePreview]
-                ?? (manuallySized ? (generation ? 248 : 200) : (generation ? 348 : 300));
+                ?? (manuallySized ? (generation ? IMAGE_GENERATE_MIN_RESIZE_HEIGHT : 200) : (generation ? 232 : 300));
             return { minWidth: Math.min(Number(config?.minWidth) || getDefaultNodeWidth(config), restored?.width || Infinity),
                 minHeight: mediaHeight || Math.min(placeholderHeight, restored?.height || Infinity) };
         }
@@ -1565,7 +1566,7 @@ export function createNodeLifecycleApi({
         }
         const restoredSize = rememberImageFirstRestoredSize(nodeData, effectiveRestoreData);
         if (restoredSize?.width) el.style.minWidth = `${Math.min(restoredSize.width, Number(config.minWidth) || getDefaultNodeWidth(config))}px`;
-        if (restoredSize?.height) el.style.minHeight = `${Math.min(restoredSize.height, normalizedType === 'ImageGenerate' ? 248 : 200)}px`;
+        if (restoredSize?.height) el.style.minHeight = `${Math.min(restoredSize.height, normalizedType === 'ImageGenerate' ? IMAGE_GENERATE_MIN_RESIZE_HEIGHT : 200)}px`;
         if (typeof effectiveRestoreData?.imageDescription === 'string') {
             nodeData.data.imageDescription = effectiveRestoreData.imageDescription.trim().slice(0, 2000);
         }

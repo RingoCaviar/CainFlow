@@ -718,6 +718,16 @@ test('text-only models receive explicit missing-vision metadata without image pa
     }
 });
 
+test('a draft can request an image count before choosing a generation model or target', async () => {
+    const draft = (count, context) => replyHarness({ intent: 'generate', promptPlan: { prompt: '蓝色小猫', parameters: { count } } },
+        { message: '生成两张蓝色小猫', context }).result;
+    const { promptPlan } = await draft('2');
+    assert.equal(promptPlan.targetNodeId, null);
+    assert.deepEqual(promptPlan.parameters, { count: 2 });
+    for (const count of [0, 1.5, 21]) await assert.rejects(draft(count), /范围/);
+    await assert.rejects(draft(2, { nodeId: 'target', parameterSchema: {} }), /不支持参数 count/);
+});
+
 test('new plans accept only supported parameter changes and preserve null negative prompts', async () => {
     const context = { nodeId: 'node-1', negativePrompt: '保持原值', parameterSchema: {
         count: { type: 'integer', minimum: 1, maximum: 4 },

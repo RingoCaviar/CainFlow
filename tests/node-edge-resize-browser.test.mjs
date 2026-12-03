@@ -97,14 +97,25 @@ test('an empty image card can shrink on its first drag and stops at its manual m
         const card = 'document.getElementById("empty-image")';
         const readHeight = `${card}.offsetHeight`;
         const before = await app.evaluate(readHeight);
-        assert.equal(before, 348, 'the unresized placeholder starts at its automatic height');
+        assert.equal(before, 232, 'the unresized placeholder starts at its automatic height');
+        const dot = `${card}.querySelector('.node-port.output .port-dot')`;
+        const port = await app.evaluate(`(() => {
+            const el = ${dot};
+            const r = el.getBoundingClientRect();
+            const x = r.right - 3, y = r.top + r.height / 2;
+            return { x, y, hit: document.elementFromPoint(x, y) === el, mask: getComputedStyle(el).maskImage };
+        })()`);
+        assert.match(port.mask, /radial-gradient/);
+        assert.equal(port.hit, true, 'the outer part of the original connection target remains reachable');
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: port.x, y: port.y });
+        assert.equal(await app.evaluate(`getComputedStyle(${dot}).maskImage`), 'none', 'hover reveals the full port');
         const handle = await app.evaluate(`(() => {
             const rect = ${card}.querySelector('[data-resize-edge=bottom]').getBoundingClientRect();
             return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
         })()`);
         assert.equal(await app.evaluate(`document.elementFromPoint(${handle.x}, ${handle.y})?.dataset.resizeEdge`), 'bottom');
         await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...handle, button: 'left', clickCount: 1 });
-        for (const [dy, expectedHeight] of [[-32, 316], [-142, 248]]) {
+        for (const [dy, expectedHeight] of [[-32, 200], [-142, 160]]) {
             await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: handle.x, y: handle.y + dy, buttons: 1 });
             await app.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
             assert.equal(await app.evaluate(readHeight), expectedHeight, 'the first drag already uses the manual height range');
@@ -119,7 +130,7 @@ test('an empty image card can shrink on its first drag and stops at its manual m
             }
         }
         await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: handle.x, y: handle.y - 142, button: 'left', clickCount: 1 });
-        assert.equal(await app.evaluate(readHeight), 248, 'release keeps the manual minimum');
+        assert.equal(await app.evaluate(readHeight), 160, 'release keeps the manual minimum');
     });
 });
 
@@ -131,7 +142,7 @@ test('clicking a resize edge without dragging keeps automatic sizing', { timeout
         await nativeClick(app, '#image [data-resize-edge=bottom]');
         const node = (await persist(app)).nodes.find(node => node.id === 'image');
         assert.notEqual(node.userResized, true);
-        assert.equal(await app.evaluate("document.getElementById('image').offsetHeight"), 348);
+        assert.equal(await app.evaluate("document.getElementById('image').offsetHeight"), 232);
     });
 });
 
@@ -144,7 +155,7 @@ test('a legacy image card keeps the fitted size when reopened', { timeout: 30000
         assert.deepEqual(await size(), [320, 200]);
         await nativeClick(app, '#image .node-resize-handle--bottom-right', { count: 2 });
         const fitted = await size();
-        assert.ok(fitted[0] >= 360 && fitted[1] === 348, `fitted card: ${fitted.join(' × ')}`);
+        assert.ok(fitted[0] >= 360 && fitted[1] === 232, `fitted card: ${fitted.join(' × ')}`);
         assert.equal((await persist(app)).nodes.find(node => node.id === 'image').userResized, false);
         await reloadAppBrowser(app);
         assert.deepEqual(await size(), fitted);

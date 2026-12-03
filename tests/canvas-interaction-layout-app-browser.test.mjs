@@ -52,7 +52,7 @@ test('creating an image generation node avoids repeated synchronous card measure
         assert.ok(reads <= 2, `the new card was synchronously measured ${reads} times during creation`);
         await app.waitFor(`(() => {
             const node = document.querySelector('.node-generate.selected');
-            return node?.offsetHeight >= 300 && document.querySelector('#image-parameter-panel')?.checkVisibility();
+            return node?.offsetHeight === 232 && document.querySelector('#image-parameter-panel')?.checkVisibility();
         })()`);
         const id = await app.evaluate(`(async () => {
             const { registry } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();

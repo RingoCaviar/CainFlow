@@ -335,7 +335,7 @@
     "tests/compact-reference-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "sources": ["css/components/form-controls.css"]},
     "tests/compaction-provider-app-browser.test.mjs": {"tier": "browser", "groups": ["agent", "protocol", "settings"]},
     "tests/compare-image-card-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"]},
-    "tests/compare-image-first-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "full": false, "reason": "对比节点 A/B 输入和后台执行矩阵，由集成工作流保留对比主链路。"},
+    "tests/compare-image-first-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "sources": ["css/components/nodes.css", "css/features/image-first-canvas.css", "js/nodes/node-view-factory.js"], "full": false, "reason": "对比节点 A/B 输入和后台执行矩阵，由集成工作流保留对比主链路。"},
     "tests/compare-input-policy.test.mjs": {"tier": "fast", "groups": ["nodes"]},
     "tests/config-export-desktop.test.mjs": {"tier": "fast", "groups": ["settings", "desktop"], "sources": ["js/core/zip-archive.js"]},
     "tests/connection-create-app-browser.test.mjs": {"tier": "browser", "groups": ["canvas"]},

@@ -993,14 +993,6 @@
     clip-path: inset(0 calc(100% - var(--compare-x)) 0 0);
 }
 
-.image-compare-container.is-comparing .image-compare-a {
-    opacity: 1;
-}
-
-.image-compare-container.is-comparing.has-a-image .image-compare-b {
-    clip-path: inset(0 0 0 var(--compare-x));
-}
-
 .image-compare-controls {
     margin-top: 10px;
     margin-bottom: 10px;
@@ -1033,8 +1025,39 @@
     pointer-events: none;
 }
 
-.image-compare-container.is-comparing .image-compare-divider {
-    opacity: 1;
+.image-compare-container.is-comparing.has-a-image,
+.node.selected .image-compare-container.has-a-image[data-compare-state="current"] {
+    > :is(.image-compare-a, .image-compare-divider) {
+        opacity: 1;
+    }
+
+    > .image-compare-b {
+        clip-path: inset(0 0 0 var(--compare-x));
+    }
+}
+
+.node.selected .image-compare-container[data-compare-state="current"] .image-compare-divider {
+    &::before, &::after {
+        position: absolute;
+        top: 8px;
+        padding: 2px 5px;
+        border-radius: 4px;
+        background: rgb(15 23 32 / 80%);
+        color: white;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 16px;
+    }
+
+    &::before {
+        content: "A";
+        right: calc(100% + 4px);
+    }
+
+    &::after {
+        content: "B";
+        left: calc(100% + 4px);
+    }
 }
 
 .image-compare-advanced-btn svg {

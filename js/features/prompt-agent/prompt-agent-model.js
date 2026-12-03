@@ -194,11 +194,12 @@ function canApplyAdditiveCanvasPlan(plan, context, text, images) {
 
 const proposalFields = new Set(['aspectRatio', 'resolution', 'customWidth', 'customHeight', 'count',
     'quality', 'moderation', 'background', 'search', 'protocolParams']);
+const imageCountRule = { type: 'integer', minimum: 1, maximum: 20 };
 
 export function imageParameterCapabilities(model, provider) {
     if (!model) return null;
     const protocol = getEffectiveProtocol(model, provider);
-    const parameters = { count: { type: 'integer', minimum: 1, maximum: 20 } };
+    const parameters = { count: { ...imageCountRule } };
     for (const [key, values] of Object.entries(getImageParameterValues(protocol, model.modelId))) {
         if (values.length) parameters[key] = { type: 'string', enum: ['', ...values] };
     }
@@ -411,7 +412,7 @@ function normalizeReply(payload, context, images = [], userMessage = '', previou
     } else {
         parameters = normalizePromptAgentParameters(plan.parameters ?? {}, {
             aspectRatio: { type: 'string' }, resolution: { type: 'string' }, customWidth: { type: 'integer', minimum: 1 }, customHeight: { type: 'integer', minimum: 1 },
-            ...(context?.parameterSchema || {})
+            ...(context?.parameterSchema ?? { count: imageCountRule })
         });
     }
     const imageRoles = plan.imageRoles ?? [];

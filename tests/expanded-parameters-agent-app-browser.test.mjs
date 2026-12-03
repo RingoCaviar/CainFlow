@@ -48,6 +48,27 @@ async function change(app, id, value) {
     await app.evaluate(`(()=>{const input=document.getElementById(${JSON.stringify(id)});input.value=${JSON.stringify(value)};input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
 }
 
+test('Agent reads and applies the image count with the node parameters open or parked', { timeout: 30000 }, async () => {
+    await withAppBrowser(session, async app => {
+        await open(app);
+        const counts = await app.evaluate(`(async () => {
+            const { state } = await import('/js/app/bootstrap.js').then(module => module.bootstrapCainFlowApp());
+            const { createPromptAgentNodeAdapter } = await import('/js/features/prompt-agent/prompt-agent-node-adapter.js');
+            const { normalizePromptAgentParameters } = await import('/js/features/prompt-agent/prompt-agent-parameters.js');
+            const adapter = createPromptAgentNodeAdapter({ state, documentRef: document });
+            for (const [id, count] of [['first', 3], ['second', 2]]) {
+                const parameters = normalizePromptAgentParameters({ count }, adapter.getContext(id).parameterSchema);
+                if (!adapter.applyPromptPlan({ targetNodeId: id, parameters })) throw new Error('应用出图数量失败');
+            }
+            return ['first', 'second'].map(id => [
+                document.getElementById(id + '-generation-count').value,
+                adapter.getContext(id).parameters.count, state.nodes.get(id).data.generationCount
+            ]);
+        })()`);
+        assert.deepEqual(counts, [['3', 3, 3], ['2', 2, 2]]);
+    });
+});
+
 async function point(app, selector) {
     return app.evaluate(`(()=>{const rect=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:rect.x+rect.width/2,y:rect.y+rect.height/2}})()`);
 }

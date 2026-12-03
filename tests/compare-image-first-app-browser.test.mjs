@@ -36,6 +36,22 @@ async function point(app, selector) {
     return app.evaluate(`(()=>{const element=document.querySelector(${JSON.stringify(selector)}),rect=element.getBoundingClientRect(),direction=element.closest('.node-port')?.dataset.direction;return {x:rect.x+rect.width*(direction==='output'?0.75:direction==='input'?0.25:0.5),y:rect.y+rect.height/2}})()`);
 }
 
+async function compareOverlay(app) {
+    return app.evaluate(`(() => {
+        const stage = document.getElementById('compare-compare');
+        const divider = stage.querySelector('.image-compare-divider');
+        if (!divider) return null;
+        return {
+            divider: getComputedStyle(divider).opacity,
+            imageA: getComputedStyle(stage.querySelector('.image-compare-a')).opacity,
+            imageBClip: getComputedStyle(stage.querySelector('.image-compare-b')).clipPath,
+            leftLabel: getComputedStyle(divider, '::before').content,
+            rightLabel: getComputedStyle(divider, '::after').content,
+            split: stage.style.getPropertyValue('--compare-x')
+        };
+    })()`);
+}
+
 async function connect(app, source) {
     await closeInputs(app);
     const from = await point(app, `#${source} .node-port[data-direction=output][data-port=image] .port-dot`);
@@ -156,12 +172,31 @@ test('real A/B swap preserves full source batches and connection metadata with o
         await openInputs(app);
         assert.match(await app.evaluate("document.querySelector('#image-parameter-panel [data-input-connection-id=preserved-a]').textContent"), /3\s*张/);
         assert.match(await app.evaluate("document.querySelector('#image-parameter-panel [data-input-connection-id=preserved-b]').textContent"), /3\s*张/);
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await point(app, '#compare-compare') });
+        const footer = await app.evaluate(`(() => {
+            const bounds = selector => document.querySelector(selector).getBoundingClientRect();
+            const size = bounds('#compare-res');
+            const action = bounds('#compare-advanced-compare');
+            const summary = bounds('#compare .image-first-summary');
+            return { centerOffset: size.top + size.height / 2 - action.top - action.height / 2,
+                horizontalGap: action.left - size.right, summaryGap: summary.top - action.bottom };
+        })()`);
+        assert.ok(Math.abs(footer.centerOffset) < 1 && footer.horizontalGap >= 8 && footer.summaryGap >= 0,
+            'dimensions and advanced comparison share a row above the connection summary');
+        const split = await compareOverlay(app);
+        assert.equal(split.divider, '1');
+        assert.equal(split.imageA, '1');
+        assert.notEqual(split.imageBClip, 'none');
+        assert.deepEqual([split.leftLabel, split.rightLabel], ['"A"', '"B"']);
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await point(app, '#image-parameter-panel [data-input-action=swap]') });
+        assert.deepEqual(await compareOverlay(app), split, 'moving from the selected preview to its parameters keeps both sides and the divider in place');
         await app.evaluate("document.querySelector('#image-parameter-panel [data-input-action=swap]').click()");
         const swapped = connections.map(connection => ({ ...connection, to: { ...connection.to, port: connection.to.port === 'imageA' ? 'imageB' : 'imageA' } }));
         await app.waitFor("fetch('/api/storage/documents/session').then(response=>response.json()).then(document=>document.value?.connections.find(connection=>connection.id==='preserved-a')?.to.port==='imageB')");
         assert.deepEqual((await saved(app)).connections, swapped, 'swap changes actual roles while retaining edge identity, source, order and extension fields');
         await displayed(app, '#compare-compare .image-compare-a', [0, 0, 255, 255]);
         await displayed(app, '#compare-compare .image-compare-b', [255, 0, 0, 255]);
+        assert.deepEqual(await compareOverlay(app), split, 'swapping the sources preserves the selected comparison');
         const primaryA = before.nodes.find(node => node.id === 'source-a').mediaAssetKeys[0];
         const primaryB = before.nodes.find(node => node.id === 'source-b').mediaAssetKeys[0];
         await app.waitFor(`fetch('/api/storage/documents/session').then(response=>response.json()).then(document=>document.value?.nodes.find(node=>node.id==='compare')?.mediaAssetKeys?.[0]===${JSON.stringify(primaryA)})`);
@@ -186,6 +221,14 @@ test('real A/B swap preserves full source batches and connection metadata with o
         assert.deepEqual((await saved(app)).connections, swapped);
         assert.equal((await saved(app)).nodes.find(node => node.id === 'compare').customTitle, '保留对比标题');
         assert.deepEqual(await app.evaluate("(()=>{const node=document.getElementById('compare');return [node.style.left,node.style.top,node.offsetWidth]})()"), ['550px', '90px', 350]);
+        await openInputs(app);
+        assert.ok(Math.abs(parseFloat((await compareOverlay(app)).split) - 27) < 1);
+        assert.equal((await compareOverlay(app)).divider, '1', 'selecting restores the stored split before hovering the image');
+        await app.evaluate("document.getElementById('source-a').click()");
+        const deselected = await compareOverlay(app);
+        assert.equal(deselected.divider, '0');
+        assert.equal(deselected.imageA, '0');
+        assert.equal(deselected.imageBClip, 'none');
         assert.equal(await app.evaluate('compareRequests.length'), 0);
     });
 });
@@ -201,6 +244,7 @@ test('a B-only compare runs and missing B retains a visibly stale original while
         assert.deepEqual(before.pixel, [0, 0, 255, 255]);
         assert.equal(await app.evaluate("Boolean(document.querySelector('#compare-compare .image-compare-a'))"), false);
         await openInputs(app);
+        assert.equal(await compareOverlay(app), null, 'a selected B-only preview has no divider or side labels');
         await app.evaluate("document.querySelector('#image-parameter-panel [data-input-connection-id=only-b] [data-input-action=disconnect]').click()");
         await app.waitFor("document.getElementById('compare-compare').dataset.compareState==='stale'");
         await app.waitFor("document.getElementById('compare').innerText.includes('未更新')");

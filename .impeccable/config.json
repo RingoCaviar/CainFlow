@@ -287,6 +287,15 @@
         ],
         "createdAt": "2026-12-01T08:16:04.532Z",
         "reason": "Codex verified the fixture defines no shadows and samples production node-state shadows across seven themes for regression assertions."
+      },
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "artifacts/parameter-panel-material-study/index.html"
+        ],
+        "createdAt": "2026-12-03T03:03:38.377Z",
+        "reason": "设计复核：参数面板样张直接使用 DESIGN.md 中的 paper-canvas #eeece7，复现既有纸张主题。"
       }
     ]
   }
