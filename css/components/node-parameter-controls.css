@@ -1,4 +1,35 @@
 /* Shared by floating, docked and in-card node parameter editors. */
+/* In-place disclosures reveal their contents without resizing the editor on
+   every frame. Already-open sections keep their state when focus moves. */
+:is(#image-parameter-panel, #nodes-layer .node-body) details:not([data-parameter-group])::details-content {
+    opacity: .72;
+    transition: opacity var(--surface-menu-duration) var(--surface-entry-easing);
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) details[open]::details-content {
+    opacity: 1;
+}
+/* Both the scripted option list and the customizable browser picker live in
+   the top layer. Keep their resting geometry available while they enter. */
+@keyframes node-option-menu-enter {
+    from { transform: translateY(var(--node-menu-shift, 0px)) rotateX(var(--node-menu-angle, 0deg)) scaleY(.98); }
+    to { transform: none; }
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) .node-select-panel:popover-open {
+    --node-menu-shift: -4px;
+    --node-menu-angle: -4deg;
+    transform-origin: center top;
+    animation: node-option-menu-enter var(--surface-menu-duration) var(--surface-entry-easing);
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) .node-select-panel[data-placement="above"] {
+    --node-menu-shift: 4px;
+    --node-menu-angle: 4deg;
+    transform-origin: center bottom;
+}
+@supports (appearance: base-select) and selector(::picker(select)) {
+    :is(#image-parameter-panel, #nodes-layer .node-body) select:open::picker(select) {
+        animation: node-option-menu-enter var(--surface-menu-duration) var(--surface-entry-easing);
+    }
+}
 :is(#image-parameter-panel, #nodes-layer .node-body) {
     --parameter-field-height: 32px;
     --parameter-field-radius: 6px;

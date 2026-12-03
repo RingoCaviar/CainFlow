@@ -348,6 +348,7 @@
     "tests/connection-target-snap.test.mjs": {"tier": "fast", "groups": ["canvas"]},
     "tests/connections-restore.test.mjs": {"tier": "fast", "groups": ["canvas"]},
     "tests/canvas-context-submenu-app-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "ui"], "sources": ["index.html", "css/modules/08-context-menu.css", "js/features/ui/context-menu-controller.js", "js/features/ui/surface-coordinator.js"]},
+    "tests/application-panel-motion-browser.test.mjs": {"tier": "browser", "groups": ["ui", "theme", "settings"], "sources": ["css/components/surface-motion.css", "css/components/form-controls.css", "css/features/panels.css", "css/modules/08-context-menu.css", "css/modules/13-drawers-history-log.css", "js/features/ui/surface-coordinator.js", "js/features/ui/animation-controller.js", "js/features/settings/general-settings.js"]},
     "tests/context-menu-contract.test.mjs": {"tier": "fast", "groups": ["ui"]},
     "tests/text-context-menu-browser.test.mjs": {"tier": "browser", "groups": ["ui"], "sources": ["css/modules/08-context-menu.css", "js/features/ui/text-context-menu.js"]},
     "tests/commerce-candidate-comparison-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "ui", "theme"], "sources": ["js/features/ecommerce-image-set/commerce-shot-candidates-dialog.js", "css/features/image-first-canvas.css", "css/components/form-controls.css"]},
@@ -462,7 +463,7 @@
     "tests/image-save-media-state.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
     "tests/image-save-webview.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
     "tests/image-universal-input-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes", "canvas"]},
-    "tests/node-parameter-style-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "ui", "theme"], "sources": ["css/components/node-parameter-controls.css", "css/components/form-controls.css", "css/features/image-first-canvas.css", "js/nodes/node-dom-bindings.js", "js/nodes/registry.js"]},
+    "tests/node-parameter-style-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "ui", "theme"], "sources": ["js/features/settings/general-settings.js", "js/features/ui/node-parameter-motion.js", "js/features/ui/image-first-canvas.js", "js/features/ui/node-parameter-layout.js", "css/components/node-parameter-controls.css", "css/components/form-controls.css", "css/features/image-first-canvas.css", "js/nodes/node-dom-bindings.js", "js/nodes/registry.js"]},
     "tests/node-panel-ux-app-browser.test.mjs": {
       "tier": "browser",
       "groups": ["nodes", "canvas", "ui"],

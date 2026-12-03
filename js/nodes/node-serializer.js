@@ -345,6 +345,7 @@ export function createNodeSerializer({ state, documentRef }) {
             connectionLineType: state.connectionLineType,
             toolbarPinned: state.toolbarPinned === true,
             sidebarPinned: state.sidebarPinned === true,
+            panelMotionFollowsSystem: state.panelMotionFollowsSystem !== false,
             globalAnimationEnabled: state.globalAnimationEnabled,
             canvasGpuAccelerationEnabled: state.canvasGpuAccelerationEnabled !== false,
             connectionFlowAnimationEnabled: state.globalAnimationEnabled,

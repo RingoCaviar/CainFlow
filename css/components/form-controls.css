@@ -1,3 +1,4 @@
+@import './surface-motion.css';
 @import './node-parameter-controls.css';
 
 /* Native controls keep their value, label, focus and events across surfaces. */

@@ -206,6 +206,7 @@ export function createProjectIoApi({
                     canvasGpuAccelerationEnabled: currentState.canvasGpuAccelerationEnabled !== undefined
                         ? currentState.canvasGpuAccelerationEnabled : state.canvasGpuAccelerationEnabled !== false,
                     sidebarPinned: currentState.sidebarPinned !== undefined ? currentState.sidebarPinned : state.sidebarPinned,
+                    panelMotionFollowsSystem: currentState.panelMotionFollowsSystem ?? state.panelMotionFollowsSystem,
                     globalAnimationEnabled: currentState.globalAnimationEnabled !== undefined
                         ? currentState.globalAnimationEnabled
                         : (currentState.connectionFlowAnimationEnabled !== undefined ? currentState.connectionFlowAnimationEnabled : state.globalAnimationEnabled),
@@ -348,13 +349,14 @@ export function createProjectIoApi({
             }
             state.canvasGpuAccelerationEnabled = data.canvasGpuAccelerationEnabled !== false;
             applyCanvasUiSetting();
+            if (data.panelMotionFollowsSystem !== undefined) state.panelMotionFollowsSystem = data.panelMotionFollowsSystem !== false;
             if (data.globalAnimationEnabled !== undefined || data.connectionFlowAnimationEnabled !== undefined) {
                 state.globalAnimationEnabled = data.globalAnimationEnabled !== undefined
                     ? data.globalAnimationEnabled !== false
                     : data.connectionFlowAnimationEnabled !== false;
                 state.connectionFlowAnimationEnabled = state.globalAnimationEnabled;
-                applyGlobalAnimationSetting();
             }
+            applyGlobalAnimationSetting();
             if (data.canvasRender && typeof data.canvasRender === 'object') {
                 state.canvasRender = {
                     denseModeOverride: ['auto', 'on', 'off'].includes(data.canvasRender.denseModeOverride)

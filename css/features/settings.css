@@ -824,6 +824,12 @@
     outline: none;
 }
 
+#panel-system-motion-status .system-motion-reduced { display: none; }
+@media (prefers-reduced-motion: reduce) {
+    #panel-system-motion-status .system-motion-reduced { display: inline; }
+    #panel-system-motion-status .system-motion-standard { display: none; }
+}
+
 #general-settings .general-settings-compaction-hint {
     color: var(--text-secondary);
     font-size: 12px;

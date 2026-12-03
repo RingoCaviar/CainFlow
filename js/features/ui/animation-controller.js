@@ -9,5 +9,6 @@ export function applyGlobalAnimationSetting({
     const enabled = state.globalAnimationEnabled !== false;
     state.connectionFlowAnimationEnabled = enabled;
     documentRef.documentElement.classList.toggle('animations-disabled', !enabled);
+    documentRef.documentElement.classList.toggle('panel-motion-ignore-system', state.panelMotionFollowsSystem === false);
     return enabled;
 }

@@ -258,10 +258,12 @@ export function createImageNodeResults({ state, documentRef, createActions = () 
         heading.append(title, close); gallery.append(heading); media.append(gallery);
         function hideGallery() {
             view.galleryOpen = false; gallery.hidden = true; status.setAttribute('aria-expanded', 'false');
+            delete gallery.dataset.surfaceMenuOpen;
             view.thumbnailObserver?.disconnect(); surfaces?.forgetPopover(menuId);
         }
-        function showGallery() {
+        function showGallery({ restoring = false } = {}) {
             view.galleryOpen = true; gallery.hidden = false; status.setAttribute('aria-expanded', 'true');
+            if (!restoring) gallery.dataset.surfaceMenuOpen = '';
             if (!view.grid) {
                 const grid = documentRef.createElement('div'); grid.className = 'image-node-result-batch-grid';
                 view.grid = grid;
@@ -301,7 +303,7 @@ export function createImageNodeResults({ state, documentRef, createActions = () 
         }
         status.addEventListener('click', event => { event.stopPropagation(); if (view.galleryOpen) hideGallery(); else showGallery(); });
         close.addEventListener('click', event => { event.stopPropagation(); hideGallery(); status.focus({ preventScroll: true }); });
-        if (galleryOpen) showGallery();
+        if (galleryOpen) showGallery({ restoring: true });
         if (actions) host.append(actions.element);
         view.layerView = createSeedreamLayerView({ documentRef, metadata: layerMetadata, index, readOriginalAt, choose, showToast,
             extract: extractResultImage && ((slot, name) => extractResultImage(nodeId, assets[slot], name, slot)) });

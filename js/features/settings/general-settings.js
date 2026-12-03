@@ -276,7 +276,7 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
             timeout: '图片与普通工作流的请求超时。视频生成使用独立的超时设置，避免长时间排队的视频任务被图片阈值中断。',
             connectionLineType: '切换后会立即更新当前画布中的全部连线，直角连线会在拐点保留小圆角。',
             toolbarPinned: '默认关闭。开启后统一顶部工具栏会一直显示；关闭后靠近顶部时展开。',
-            globalAnimation: '默认开启。关闭后会禁用连线流动、弹窗渐入渐出、按钮过渡和提示等装饰动画；计时、进度、运行状态与危险操作确认等功能性动画仍会保留。',
+            globalAnimation: '默认开启。关闭本开关会禁用连线流动、弹窗渐入渐出、按钮过渡和提示等装饰动画；计时、进度、运行状态与危险操作确认等功能性动画仍会保留。',
             canvasGpuAcceleration: '默认开启，优化拖动、平移和缩放。若出现闪烁或显示异常，可关闭此项。此开关控制画布的额外合成优化，不改变浏览器的全局硬件加速设置。',
             notifications: '开启后，工作流运行结束时发送系统通知并播放完成音效。首次开启会检查通知权限并发送测试通知。',
             notificationVolume: '调整工作流完成时通知音效的播放音量，可用“测试音效”立即预览当前设置。'
@@ -642,6 +642,17 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
                                 <span class="toggle-slider"></span>
                             </label>
                         </div>
+                    </div>
+                    <div class="general-settings-field-divider" aria-hidden="true"></div>
+                    <div class="card-field">
+                        <div class="general-settings-control-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('面板动效跟随系统', '系统开启「减少动态效果」时，直接显示节点参数、菜单和应用面板。关闭跟随后，由上方的「装饰动画」控制。', { emphasis: true, controlId: 'setting-panel-motion-follows-system' })}
+                            <label class="toggle-switch">
+                                <input type="checkbox" role="switch" id="setting-panel-motion-follows-system" aria-label="面板动效跟随系统" aria-describedby="panel-system-motion-status" ${state.panelMotionFollowsSystem !== false ? 'checked' : ''}>
+                                <span class="toggle-slider"></span>
+                            </label>
+                        </div>
+                        <small id="panel-system-motion-status" class="general-settings-field-hint">当前系统偏好 · <span class="system-motion-standard">标准动效</span><span class="system-motion-reduced">减少动态效果</span></small>
                     </div>
                 </div>
             </div>
@@ -1080,6 +1091,12 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
         canvasGpuAccelerationInput?.addEventListener('change', (event) => {
             state.canvasGpuAccelerationEnabled = event.target.checked;
             applyCanvasUiSetting();
+            saveState();
+        });
+
+        documentRef.getElementById('setting-panel-motion-follows-system')?.addEventListener('change', event => {
+            state.panelMotionFollowsSystem = event.target.checked;
+            applyGlobalAnimationSetting();
             saveState();
         });
 

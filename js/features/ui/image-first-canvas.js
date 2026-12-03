@@ -1,4 +1,5 @@
 import { createNodeParameterLayout } from './node-parameter-layout.js';
+import { bindParameterEntrance } from './node-parameter-motion.js';
 import { hasVisualStyleReference } from '../../nodes/visual-style-view.js';
 import { cleanupElementResources } from '../../core/common-utils.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
@@ -94,6 +95,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
     const layout = createNodeParameterLayout({ state, documentRef, windowRef, storage, panel, views, editor: { get current() { return current; } },
         nodeLabels, toolIcon, setText, surfaces, cancelDeferredRetouchDock });
     const { position, schedulePosition, positionSettingsPopup, updateMode, isDocked } = layout;
+    const entrance = bindParameterEntrance(panel, windowRef, state);
     function setReturnFocus(node, candidate = documentRef.activeElement) {
         if (node.type === 'ImageImport') returnFocusElement = node.el;
         else if (candidate?.isConnected && !panel.contains(candidate) && !candidate.closest?.('.image-parameter-store')
@@ -118,6 +120,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         current = null;
     }
     function close({ remember = true } = {}) {
+        entrance.settle();
         cancelDeferredRetouchDock();
         if (remember) closed = current;
         layout.closeLayout();
@@ -149,6 +152,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         }
     }
     function setGroup(node, group, { focus = false } = {}) {
+        entrance.settle();
         const view = views.get(node);
         if (!view) return;
         if (view.settingsPopup && group === 'advanced' && node.type === 'ImageGenerate') group = 'more';
@@ -169,13 +173,14 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             view.settingsPopup.setAttribute('aria-label', view.groupButtons.get(group).dataset.parameterGroupLabel);
             view.settingsPopup.showPopover();
             surfaces?.openPopover?.(view.settingsPopup.id, { element: view.settingsPopup, trigger: view.groupButtons.get(group), relatedTriggers: [...view.groupButtons.values()], owner: panel, close: () => view.settingsPopup.hidePopover() });
-            positionSettingsPopup();
+            const placement = positionSettingsPopup();
             view.settingsPopup.scrollTop = 0;
             if (focus) {
                 const control = [...view.settingsPopup.querySelectorAll('button, input, select, textarea, summary, [tabindex]')]
                     .find(element => !element.disabled && element.tabIndex >= 0 && element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
                 control?.focus();
             }
+            entrance.play(view.settingsPopup, placement);
         }
         schedulePosition();
     }
@@ -205,6 +210,9 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             groupButtons.set(name, button);
         }
         settingsPopup.append(...sections);
+        settingsPopup.addEventListener('beforetoggle', event => {
+            if (event.newState === 'closed') entrance.settle();
+        });
         settingsPopup.addEventListener('toggle', () => {
             const visible = settingsPopup.matches(':popover-open');
             for (const [name, button] of groupButtons) button.setAttribute('aria-expanded', String(visible && views.get(node)?.group === name));
@@ -570,7 +578,9 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
 
     function open(node, group) {
         if (!views.has(node) || state.nodes.get(node.id) !== node) return;
-        const opening = current !== node || panel.hidden;
+        const wasHidden = panel.hidden;
+        const opening = current !== node || wasHidden;
+        if (opening) entrance.settle();
         cancelDeferredRetouchDock();
         sweep();
         if (current !== node) { layout.cancelGesture(); setReturnFocus(node); park(); }
@@ -600,6 +610,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         refreshNode(node.id);
         position();
         surfaces?.bringToFront?.(panel);
+        if (wasHidden && !view.settingsPopup?.matches(':popover-open')) entrance.play();
         if (opening && node.type === 'ImageImport'
             && documentRef.activeElement !== node.el.querySelector('[data-file-import-preview]')) {
             focusImportParameters(node);

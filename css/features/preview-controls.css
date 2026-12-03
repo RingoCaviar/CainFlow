@@ -43,7 +43,7 @@
     visibility: hidden;
     pointer-events: none;
     transform: translateX(12px);
-    transition: max-width 260ms ease, opacity 180ms ease, transform 260ms ease, visibility 260ms;
+    transition: opacity var(--surface-menu-duration, 140ms) ease-out, transform var(--surface-menu-duration, 140ms) ease-out;
     white-space: nowrap;
 }
 
@@ -151,6 +151,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .preview-action-dock .preview-action-list,
+    html:not(.panel-motion-ignore-system) .preview-action-dock .preview-action-list,
     :is(.fullscreen-overlay, #history-preview-modal) :is(.preview-action-list > *, .preview-action-reveal, .preview-action-download, .preview-zoom-controls button) { transition-duration: 0ms; }
 }

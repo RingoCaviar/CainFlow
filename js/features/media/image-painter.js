@@ -433,7 +433,10 @@ export function createImagePainterApi({
         function cleanup() {
             overlay.classList.remove('active');
             documentRef.body?.classList.remove('preview-active');
-            setTimeout(() => overlay.remove(), 300);
+            const removeOverlay = () => overlay.remove();
+            const fade = overlay.getAnimations?.().find(animation => animation.transitionProperty === 'opacity');
+            if (fade) fade.finished.then(removeOverlay, removeOverlay);
+            else removeOverlay();
             windowRef.removeEventListener('mousemove', onMouseMove);
             windowRef.removeEventListener('mouseup', onMouseUp);
             windowRef.removeEventListener('resize', onResize);

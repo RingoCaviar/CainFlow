@@ -1136,6 +1136,8 @@ export function createNodeDomBindingsApi({
                     const below = Math.max(0, view.innerHeight - r.bottom - 14);
                     const above = Math.max(0, r.top - 14);
                     const up = below < Math.min(220, panel.scrollHeight) && above > below;
+                    const placement = up ? 'above' : 'below';
+                    if (panel.dataset.placement !== placement) panel.dataset.placement = placement;
                     const width = Math.max(160, r.width);
                     panel.style.width = `${Math.min(width, Math.max(0, view.innerWidth - 16))}px`;
                     panel.style.maxHeight = `${Math.min(220, up ? above : below)}px`;

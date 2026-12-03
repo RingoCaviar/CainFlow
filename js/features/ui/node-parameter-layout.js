@@ -255,7 +255,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             popup.style.left = `${clamp(image ? panelRect.left : trigger.left, bounds.left, bounds.right - width)}px`;
             popup.style.top = `${clamp(placeBelow ? panelRect.bottom + 6 : aboveEdge - popup.offsetHeight,
                 bounds.top, Math.max(bounds.top, bounds.bottom - popup.offsetHeight))}px`;
-            return;
+            return placeBelow ? 'below' : 'above';
         }
         const rect = footer.getBoundingClientRect();
         const bottom = Math.min(rect.top - 6, windowRef.innerHeight - 12);
@@ -267,6 +267,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             : rect.left + 12;
         popup.style.left = `${clamp(anchorLeft, 12, Math.max(12, windowRef.innerWidth - popup.offsetWidth - 12))}px`;
         popup.style.top = `${Math.max(12, bottom - popup.offsetHeight)}px`;
+        return 'above';
     }
     function anchorGeometry(rect, bounds, preferredTop) {
         return [rect.left, rect.top, rect.width, rect.height, bounds.left, bounds.top, bounds.right, bounds.bottom, preferredTop];
@@ -392,7 +393,8 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         panel.style.top = `${preferredTop}px`;
         widthHandle.setAttribute('aria-valuenow', String(Math.round(width)));
         sizePrompt();
-        const height = panel.getBoundingClientRect().height;
+        // The entrance tilts the surface. Anchor to its resting layout box.
+        const height = panel.offsetHeight;
         const ports = readNeighborPortRects();
         placeOrdinaryPanel({ left, preferredTop, bounds, width, height, geometry, hasCancel, ports });
         // Some locate actions scroll the viewport natively. That offset can also
@@ -454,7 +456,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
     }
     // The workflow drawer can slide without resizing or mutating another attribute.
     const trackWorkflowSidebar = event => {
-        if (event.target !== workflowSidebar || event.propertyName !== 'left') return;
+        if (event.target !== workflowSidebar || event.propertyName !== 'translate') return;
         workflowSidebarMoving = event.type === 'transitionrun';
         schedulePosition();
     };

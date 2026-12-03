@@ -420,14 +420,15 @@ export function createUiControllerApi({
         }
         applyCanvasUiSetting();
 
+        if (settings.panelMotionFollowsSystem !== undefined) state.panelMotionFollowsSystem = settings.panelMotionFollowsSystem !== false;
         if (settings.globalAnimationEnabled !== undefined || settings.connectionFlowAnimationEnabled !== undefined) {
             state.globalAnimationEnabled = settings.globalAnimationEnabled !== undefined
                 ? settings.globalAnimationEnabled !== false
                 : settings.connectionFlowAnimationEnabled !== false;
             state.connectionFlowAnimationEnabled = state.globalAnimationEnabled;
-            applyGlobalAnimationSetting();
             updateAllConnections();
         }
+        applyGlobalAnimationSetting();
 
         if (settings.canvasRender && typeof settings.canvasRender === 'object') {
             state.canvasRender = {
@@ -500,6 +501,7 @@ export function createUiControllerApi({
                 connectionLineType: state.connectionLineType,
                 toolbarPinned: state.toolbarPinned === true,
                 sidebarPinned: state.sidebarPinned === true,
+                panelMotionFollowsSystem: state.panelMotionFollowsSystem !== false,
                 globalAnimationEnabled: state.globalAnimationEnabled,
                 canvasGpuAccelerationEnabled: state.canvasGpuAccelerationEnabled !== false,
                 connectionFlowAnimationEnabled: state.globalAnimationEnabled,

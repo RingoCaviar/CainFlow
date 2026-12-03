@@ -227,7 +227,9 @@ export function bindImageMentionTokens({ input, getMention, readThumbnail, onRep
                 if (button.mentionGeometry !== geometry) {
                     button.mentionGeometry = geometry;
                     Object.assign(button.style, { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px` });
-                    if (hoverTarget === button) hidePreview();
+                    // The panel can still be unfolding. Fractional changes
+                    // to the same hovered token must not restart its timer.
+                    if (hoverTarget === button && !button.matches(':hover, :focus')) hidePreview();
                 }
                 first = false;
                 count++;

@@ -469,7 +469,12 @@ test('chat uses a compact canvas card and keeps its editable parameters and repl
         const answerSummary = `${panel} [data-parameter-group-toggle=answer]`;
         const modelControl = `${panel} [data-parameter-group-toggle=model]`;
         const popupVisible = `document.querySelector('${panel} .image-parameter-settings-popup').matches(':popover-open')`;
-        const panelBounds = () => app.evaluate(`document.querySelector('${panel}').getBoundingClientRect().toJSON()`);
+        // Compare the editor's layout when the submenu opens, even if the
+        // outer surface is still visually unfolding from the node click.
+        const panelBounds = () => app.evaluate(`(() => {
+            const style = getComputedStyle(document.querySelector('${panel}'));
+            return { width: parseFloat(style.width), height: parseFloat(style.height) };
+        })()`);
         const systemSettings = `document.getElementById('${chatId}-system-settings')`;
         const initialPanel = await panelBounds();
         assert.equal(initialPanel.width, 560);

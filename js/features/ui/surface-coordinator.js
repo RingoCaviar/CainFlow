@@ -18,6 +18,7 @@ export function getSurfaceCoordinator(documentRef) {
         const entry = popovers.get(id);
         if (!entry) return;
         popovers.delete(id);
+        delete entry.element.dataset.surfaceMenuOpen;
         for (const [childId, child] of [...popovers]) if (child.parent === id) closePopover(childId);
         entry.element.style.zIndex = entry.zIndex;
         entry.close();
@@ -237,12 +238,20 @@ export function getSurfaceCoordinator(documentRef) {
             for (const [otherId, other] of [...popovers]) {
                 if (otherId !== parent && other.parent !== id && otherId !== id) closePopover(otherId);
             }
+            // Some registrations own a permanent toolbar or card containing the
+            // trigger. Its flyout has its own surface; keep the owner stationary.
+            if (!element.contains(trigger) && !element.hasAttribute('data-surface-menu-open')) {
+                element.dataset.surfaceMenuOpen = '';
+            }
             popovers.set(id, { element, trigger, relatedTriggers, owner, parent, close, zIndex: popovers.get(id)?.zIndex ?? element.style.zIndex });
             refresh();
         },
         forgetPopover(id) {
             const entry = popovers.get(id);
-            if (entry) entry.element.style.zIndex = entry.zIndex;
+            if (entry) {
+                entry.element.style.zIndex = entry.zIndex;
+                delete entry.element.dataset.surfaceMenuOpen;
+            }
             popovers.delete(id);
             for (const [childId, child] of [...popovers]) if (child.parent === id) closePopover(childId);
             refresh();
