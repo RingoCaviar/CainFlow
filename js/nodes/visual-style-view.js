@@ -6,7 +6,7 @@ const modelOptions = (state, selected) => '<option value="">选择模型</option
     .filter(model => model.capabilities?.imageInput !== false)
     .map(model => `<option value="${escape(model.id)}" ${selected === model.id ? 'selected' : ''}>${escape(model.name || model.modelId)}</option>`).join('');
 
-const presetOptions = category => '<option value="">选择预设，替换当前文本</option>' + Object.entries(VISUAL_STYLE_PRESETS)
+const presetOptions = category => '<option value="" disabled selected>选择预设，替换当前文本</option>' + Object.entries(VISUAL_STYLE_PRESETS)
     .filter(([, preset]) => preset.category === category)
     .map(([key, preset]) => `<option value="${key}">${escape(preset.label)}</option>`).join('');
 

@@ -1,0 +1,206 @@
+/* Shared by floating, docked and in-card node parameter editors. */
+:is(#image-parameter-panel, #nodes-layer .node-body) {
+    --parameter-field-height: 32px;
+    --parameter-field-radius: 6px;
+    --parameter-field-padding: 10px;
+    --parameter-row-gap: 8px;
+    --parameter-column-gap: 12px;
+    --parameter-surface: var(--surface-panel-strong, var(--bg-node));
+    --parameter-control-fill: color-mix(in srgb, var(--parameter-surface) 88%, var(--accent-primary));
+    --parameter-control-hover: color-mix(in srgb, var(--parameter-surface) 80%, var(--accent-primary));
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) [data-parameter-group-toggle] {
+    color: var(--text-secondary); background: transparent; border-color: transparent; box-shadow: none;
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) [data-parameter-group-toggle]:is(:hover,[aria-expanded="true"]) {
+    color: var(--text-primary); background: var(--parameter-control-fill);
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) .generation-count-control {
+    background: var(--parameter-control-fill);
+    border-color: transparent;
+    border-radius: var(--parameter-field-radius);
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) .generation-count-control > :is(.generation-count-btn, .generation-count-input) {
+    background: transparent; box-shadow: none; border: 0;
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) .generation-count-btn:enabled:hover { background: var(--parameter-control-hover); }
+:is(#image-parameter-panel, #nodes-layer .node-body) [data-parameter-action="generate"]:not(:disabled) { background: var(--text-primary); color: var(--bg-canvas); border-color: transparent; box-shadow: none; }
+:is(#image-parameter-panel, #nodes-layer .node-body) [data-parameter-action="generate"]:enabled:hover { background: color-mix(in srgb,var(--text-primary) 88%,var(--bg-node)); }
+:is(#image-parameter-panel, #nodes-layer .node-body) .image-parameter-settings-popup {
+    padding: 9px 14px; border-radius: 12px; color: var(--text-primary); background: var(--parameter-surface);
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) .node-select-trigger {
+    font-family: inherit; font-size: 13px; font-weight: 500; line-height: 1.4;
+    height: var(--parameter-field-height); min-height: var(--parameter-field-height); padding-inline: var(--parameter-field-padding); border: 0; border-radius: var(--parameter-field-radius); background: var(--parameter-control-fill); color: var(--text-primary); box-shadow: none;
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) .node-select-trigger:is(:hover,[aria-expanded="true"]) { background: var(--parameter-control-hover); }
+:is(#image-parameter-panel, #nodes-layer .node-body) .node-select-trigger-caret {
+    font-size: 0; width: 6px; height: 6px; flex: none; border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin: -2px 2px 0 5px;
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) .node-select.open .node-select-trigger-caret { transform: rotate(225deg); }
+:is(#image-parameter-panel, #nodes-layer .node-body) .node-select-panel {
+    background: var(--parameter-surface); color: var(--text-primary); border: 1px solid var(--node-control-border);
+    padding: 4px; border-radius: 10px; box-shadow: var(--panel-shadow-strong);
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) .node-select-option {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; border-radius: 5px; min-height: 32px; padding: 5px 10px; background: transparent;
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) .node-select-option.selected { font-weight: 650; }
+:is(#image-parameter-panel, #nodes-layer .node-body) .node-select-option.selected::after {
+    content: ''; flex: none; width: 5px; height: 9px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) .node-select-option:enabled:is(:hover,:focus-visible) { background: var(--parameter-control-fill); color: var(--text-primary); }
+:is(#image-parameter-panel, #nodes-layer .node-body) .thinking-control .node-select-native { position:absolute; width:1px; height:1px; min-height:0; opacity:0; pointer-events:none; }
+:is(#image-parameter-panel, #nodes-layer .node-body) input[type="number"] {
+    appearance: textfield; font-variant-numeric: tabular-nums;
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) input::-webkit-inner-spin-button,
+:is(#image-parameter-panel, #nodes-layer .node-body) input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+:is(#image-parameter-panel, #nodes-layer .node-body) textarea::-webkit-resizer {
+    background: linear-gradient(135deg, transparent 52%, var(--text-secondary) 53% 59%, transparent 60% 72%, var(--text-secondary) 73% 79%, transparent 80%) right bottom / 8px 8px no-repeat;
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.image-parameter-settings-popup,.node-select-panel) {
+    background: linear-gradient(var(--parameter-surface),var(--parameter-surface)), var(--bg-canvas);
+    scrollbar-width: thin; scrollbar-color: var(--node-control-border) transparent;
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) .image-size-choices button:focus-visible,
+:is(#image-parameter-panel, #nodes-layer .node-body) .image-system-rules summary:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 1px; }
+/* Let native selects keep their labels, dynamic options and change handlers.
+   In the desktop runtime their top-layer picker uses the same paint as .node-select. */
+:is(#image-parameter-panel, #nodes-layer .node-body) select:not(.node-select-native, [multiple], [size]) {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+    height: var(--parameter-field-height);
+    min-height: var(--parameter-field-height);
+    border: 0;
+    border-radius: var(--parameter-field-radius);
+    padding: 0 var(--parameter-field-padding);
+    background: var(--parameter-control-fill);
+    color: var(--text-primary);
+    font-family: inherit; font-size: 13px; font-weight: 500; line-height: 1.4;
+    box-shadow: none;
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) select:not(.node-select-native):enabled:hover {
+    background: var(--parameter-control-hover);
+}
+@supports (appearance: base-select) and selector(::picker(select)) {
+    :is(#image-parameter-panel, #nodes-layer .node-body) select:not(.node-select-native, [multiple], [size]),
+    :is(#image-parameter-panel, #nodes-layer .node-body) select:not(.node-select-native, [multiple], [size])::picker(select) {
+        appearance: base-select;
+    }
+    :is(#image-parameter-panel, #nodes-layer .node-body) select::picker(select) {
+        max-block-size: min(280px, 50dvh);
+        max-inline-size: calc(100vw - 24px);
+        padding: 4px;
+        margin-block: 5px;
+        border: 1px solid var(--node-control-border, var(--border-input));
+        border-radius: 10px;
+        background: linear-gradient(var(--parameter-surface),var(--parameter-surface)),var(--bg-canvas);
+        box-shadow: var(--panel-shadow-strong);
+        color: var(--text-primary);
+    }
+    :is(#image-parameter-panel, #nodes-layer .node-body) select::picker-icon {
+        content: '';
+        width: 6px; height: 6px; margin: -2px 2px 0 auto;
+        border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+    }
+    :is(#image-parameter-panel, #nodes-layer .node-body) select:open::picker-icon { transform: rotate(225deg); }
+    :is(#image-parameter-panel, #nodes-layer .node-body) select option {
+        min-height: 32px; padding: 5px 10px; border-radius: 5px;
+        align-items: center; font-size: 13px; white-space: normal; overflow-wrap: anywhere;
+    }
+    :is(#image-parameter-panel, #nodes-layer .node-body) select option:checked { font-weight: 650; color: var(--text-primary); }
+    :is(#image-parameter-panel, #nodes-layer .node-body) select option:enabled:is(:hover,:focus-visible) { background: var(--parameter-control-fill); }
+    :is(#image-parameter-panel, #nodes-layer .node-body) select option::checkmark { order: 1; margin-inline-start: auto; }
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.node-field > label:not(.toggle-switch),.product-retouch-model-fields label,.commerce-image-set-settings label[for]):not(:has(input[type="checkbox"],input[type="radio"])) {
+    color: var(--text-secondary); font-size: 13px; font-weight: 500; line-height: 1.5;
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.node-parameter-grid,.node-model-settings-fields) {
+    gap: var(--parameter-row-gap) var(--parameter-column-gap);
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.product-retouch-disclosure,.product-retouch-connections,.visual-style-model-settings,.node-parameter-disclosure,.node-model-settings--disclosure) > summary {
+    list-style: none;
+    cursor: pointer;
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.product-retouch-disclosure,.product-retouch-connections,.visual-style-model-settings,.node-parameter-disclosure,.node-model-settings--disclosure) > summary::before {
+    content: '';
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-inline: 2px 8px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(-45deg);
+    vertical-align: .16em;
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.product-retouch-disclosure,.product-retouch-connections,.visual-style-model-settings,.node-parameter-disclosure,.node-model-settings--disclosure)[open] > summary::before {
+    transform: rotate(45deg);
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.node-field, .custom-param-row, .commerce-image-set-settings, .product-retouch-settings, .visual-style-settings)
+    :is(input[type="text"],input[type="url"],input[type="number"],textarea):not(.text-node-editor,.generation-count-input,.text-split-output-count-input) {
+    color: var(--text-primary); caret-color: var(--accent-primary);
+    border-radius: var(--parameter-field-radius);
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.node-field,.custom-param-row,.product-retouch-settings,.commerce-image-set-settings):where(:not(.image-node-prompt-field,.node-chat-prompt-field,.node-video-prompt-field))
+    > :is(input[type="text"],input[type="url"],input[type="number"],textarea):not(.text-node-editor) {
+    box-sizing: border-box; max-width: 100%; min-width: 0;
+    padding-inline: var(--parameter-field-padding);
+    border: 1px solid var(--node-control-border, var(--border-input));
+    background: var(--parameter-surface);
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.number-stepper,.text-split-output-count-control,.image-resize-mode-shell) {
+    border-radius: var(--parameter-field-radius); border-color: transparent; background: var(--parameter-control-fill); box-shadow: none;
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) .node-field:is(.image-node-prompt-field,.node-chat-prompt-field,.node-video-prompt-field) textarea {
+    background: transparent;
+    border-color: transparent;
+    padding-inline: 0;
+    font-size: 15px;
+    line-height: 1.55;
+    color: var(--text-primary);
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.number-step,.number-stepper input,.text-split-output-count-btn,.image-resize-mode-btn) {
+    background: transparent; border-color: transparent; color: var(--text-primary); box-shadow: none;
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) .image-resize-mode-btn:is(.active,[aria-pressed="true"]) {
+    background: var(--parameter-surface); font-weight: 650; color: var(--text-primary); box-shadow: 0 1px 3px var(--node-control-border);
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.btn-primary,.save-btn):enabled {
+    background: var(--text-primary); color: var(--bg-canvas); border-color: transparent; border-radius: 6px; box-shadow: none;
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.btn-primary,.save-btn):enabled:hover {
+    background: color-mix(in srgb,var(--text-primary) 88%,var(--bg-canvas));
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.save-btn-secondary,.select-file-btn,.custom-param-add,.image-import-action,.commerce-image-set-shot-action,.product-retouch-link) {
+    color: var(--text-primary); background: var(--parameter-control-fill); border-color: transparent; border-radius: var(--parameter-field-radius); box-shadow: none;
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.save-btn-secondary,.select-file-btn,.custom-param-add,.image-import-action,.commerce-image-set-shot-action,.product-retouch-link,.number-step,.text-split-output-count-btn):enabled:hover {
+    background: var(--parameter-control-hover);
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(button,select,input,textarea,summary):not(.text-node-editor,.image-reference-thumbnail):focus-visible {
+    outline: 2px solid var(--accent-primary); outline-offset: 1px;
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.node-select-trigger,select,button):disabled { cursor: not-allowed; }
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.node-select-trigger,select:not(.node-select-native)):disabled { color: var(--text-secondary); opacity: .65; }
+@media (forced-colors: active) {
+    :is(#image-parameter-panel, #nodes-layer .node-body) select:not(.node-select-native),
+    :is(#image-parameter-panel, #nodes-layer .node-body) select::picker(select) { appearance: auto; }
+    :is(#image-parameter-panel, #nodes-layer .node-body) :is(.node-select-trigger,button,select,input,textarea):focus-visible { outline-color: Highlight; }
+}
+/* Keep the hit area and travel distance supplied by each switch size. */
+:is(#image-parameter-panel, #nodes-layer .node-body) .toggle-switch .toggle-slider {
+    background: var(--parameter-control-fill); border: 1px solid var(--text-secondary);
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) .toggle-switch input:checked + .toggle-slider {
+    background: var(--accent-primary); border-color: var(--accent-primary);
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) .toggle-switch input:focus-visible + .toggle-slider {
+    outline: 2px solid var(--accent-primary); outline-offset: 2px;
+}
+:is(#image-parameter-panel, #nodes-layer .node-body) input[type="range"] { accent-color: var(--accent-primary); }
+:is(#image-parameter-panel, #nodes-layer .node-body) ::selection {
+    background: var(--panel-active-bg); color: var(--text-primary);
+}

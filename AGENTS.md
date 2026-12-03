@@ -20,6 +20,10 @@ This repository uses the single-context domain documentation layout. See `docs/a
 
 提交信息使用中文，并保留关联的本地 Issue ID。
 
+### UI 一致性
+
+调整布局、控件或交互状态时，按[同类界面同步变更](DESIGN.md#同类界面同步变更)查全使用入口，共享实现并跨入口验收。节点参数须覆盖注册表中的浮层、停靠和内嵌布局。
+
 ### Test selection
 
 测试按 [docs/testing.md](docs/testing.md) 选范围。小改动只跑相关测试，缺覆盖就补用例并登记。全量回归显式运行，聚焦发布和主要工作流。此规则优先于技能的默认测试范围。

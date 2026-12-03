@@ -1027,6 +1027,7 @@ export function createNodeDomBindingsApi({
         panel.innerHTML = Array.from(selectEl.options || []).map((option) => `
             <button
                 type="button"
+                role="menuitemradio" aria-checked="${option.selected}"
                 class="node-select-option${option.selected ? ' selected' : ''}"
                 data-value="${escapeHtml(option.value)}"
                 ${selectEl.disabled || option.disabled ? 'disabled' : ''}
@@ -1066,11 +1067,11 @@ export function createNodeDomBindingsApi({
         const wrapper = documentRef.createElement('div');
         wrapper.className = 'node-select';
         wrapper.innerHTML = `
-            <button type="button" class="node-select-trigger" aria-expanded="false">
+            <button type="button" class="node-select-trigger" aria-haspopup="menu" aria-expanded="false">
                 <span class="node-select-trigger-label"></span>
                 <span class="node-select-trigger-caret">▾</span>
             </button>
-            <div class="node-select-panel hidden"></div>
+            <div class="node-select-panel hidden" role="menu"></div>
         `;
         selectEl.insertAdjacentElement('afterend', wrapper);
 
@@ -1085,7 +1086,6 @@ export function createNodeDomBindingsApi({
         }
 
         wrapper.addEventListener('keydown', event => {
-            if (!wrapper.closest('.image-parameter-panel[data-node-type="ImageGenerate"]')) return;
             if (event.target !== trigger && !panel.contains(event.target)) return;
             if (event.key === 'Tab' && wrapper.classList.contains('open')) {
                 closeNodeSelectDropdowns();
@@ -1123,21 +1123,12 @@ export function createNodeDomBindingsApi({
                 panel.setAttribute('popover', 'manual');
                 Object.assign(panel.style, { position: 'fixed', inset: 'auto', margin: '0', boxSizing: 'border-box' });
                 panel.showPopover();
-                const imagePanel = wrapper.closest('.image-parameter-panel[data-node-type="ImageGenerate"]');
-                if (imagePanel) {
-                    trigger.setAttribute('aria-haspopup', 'menu');
-                    panel.setAttribute('role', 'menu');
-                    panel.setAttribute('aria-label', trigger.getAttribute('aria-label'));
-                    for (const option of panel.querySelectorAll('.node-select-option')) {
-                        option.setAttribute('role', 'menuitemradio');
-                        option.setAttribute('aria-checked', String(option.classList.contains('selected')));
-                    }
-                }
+                panel.setAttribute('aria-label', trigger.getAttribute('aria-label'));
                 const view = documentRef.defaultView;
                 const position = () => {
                     if (!trigger.isConnected || !trigger.getClientRects().length) { closeNodeSelectDropdowns(); return; }
                     const r = trigger.getBoundingClientRect();
-                    const bounds = imagePanel && wrapper.closest('.image-parameter-settings-popup')?.getBoundingClientRect();
+                    const bounds = wrapper.closest('.image-parameter-settings-popup')?.getBoundingClientRect();
                     if (bounds && (r.bottom <= bounds.top || r.top >= bounds.bottom)) {
                         closeNodeSelectDropdowns();
                         return;
@@ -1145,10 +1136,10 @@ export function createNodeDomBindingsApi({
                     const below = Math.max(0, view.innerHeight - r.bottom - 14);
                     const above = Math.max(0, r.top - 14);
                     const up = below < Math.min(220, panel.scrollHeight) && above > below;
-                    const width = imagePanel ? Math.max(160, r.width) : r.width;
+                    const width = Math.max(160, r.width);
                     panel.style.width = `${Math.min(width, Math.max(0, view.innerWidth - 16))}px`;
                     panel.style.maxHeight = `${Math.min(220, up ? above : below)}px`;
-                    panel.style.left = `${Math.max(8, Math.min(imagePanel ? r.right - panel.offsetWidth : r.left, view.innerWidth - panel.offsetWidth - 8))}px`;
+                    panel.style.left = `${Math.max(8, Math.min(r.right - panel.offsetWidth, view.innerWidth - panel.offsetWidth - 8))}px`;
                     panel.style.top = `${up ? Math.max(8, r.top - panel.offsetHeight - 6) : r.bottom + 6}px`;
                 };
                 const reposition = event => { if (!panel.contains(event.target)) position(); };
@@ -1165,7 +1156,7 @@ export function createNodeDomBindingsApi({
                     documentRef.removeEventListener('scroll', reposition, true);
                 };
                 position();
-                if (imagePanel && event.detail === 0) {
+                if (event.detail === 0) {
                     const first = panel.querySelector('.selected:not(:disabled)') || panel.querySelector('button:not(:disabled)');
                     first?.focus({ preventScroll: true });
                     first?.scrollIntoView({ block: 'nearest' });
@@ -2989,7 +2980,7 @@ export function createNodeDomBindingsApi({
         if (documentRef.defaultView && ['ImageGenerate', 'TextChat'].includes(type) && !queryNodeControl(el, '.thinking-control')) {
             const node = state.nodes.get(id);
             const control = createThinkingControl({ documentRef, parent: queryNodeControl(el, '.node-body') || el,
-                enhanceSelect: type === 'ImageGenerate' ? ensureCustomNodeSelect : undefined,
+                enhanceSelect: ensureCustomNodeSelect,
                 getOptions: () => { const model = state.models.find(item => item.id === documentRef.getElementById(`${id}-apiconfig`)?.value) || {};
                     return { model, provider: getResolvedProviderForModel(model, state.providers, documentRef.getElementById(`${id}-provider`)?.value) || {}, task: type === 'TextChat' ? 'chat' : 'image', protocol: model.protocol }; },
                 getValue: () => node.data?.thinking,
