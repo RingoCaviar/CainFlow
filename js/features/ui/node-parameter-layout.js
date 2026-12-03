@@ -104,6 +104,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         widthHandle.setAttribute('aria-valuetext', `${width} 像素`);
         widthHandle.setAttribute('aria-disabled', String(min === max));
     }
+    const toastContainer = documentRef.getElementById('toast-container');
     const available = () => {
         const toolbar = documentRef.getElementById('toolbar');
         // Reserve the toolbar only while it is exposed; a collapsed, wrapping
@@ -111,7 +112,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         const toolbarActive = toolbar && (documentRef.body.matches('.toolbar-pinned, .toolbar-peek-active')
             || toolbar.matches(':hover, :has(:focus-visible)')
             || toolbar.querySelector('details[open], .btn.active:not(#btn-prompt-agent), [aria-expanded="true"]:not(#btn-prompt-agent), #btn-stop:not([hidden])'));
-        const top = toolbarActive
+        let top = toolbarActive
             ? Math.min(toolbar.offsetHeight + 12, Math.max(12, windowRef.innerHeight - 12)) : 12;
         const canvas = canvasContainer?.getBoundingClientRect();
         let left = Math.max(12, (canvas?.left || 0) + 12);
@@ -134,6 +135,13 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             right = windowRef.innerWidth - 12;
         }
         right = Math.max(left + 1, right);
+        if (toastContainer?.childElementCount
+            && windowRef.getComputedStyle(toastContainer).getPropertyValue('--reserve-parameter-toast-space').trim() === '1') {
+            const feedback = toastContainer.getBoundingClientRect();
+            if (feedback.width && feedback.height && feedback.right > left && feedback.left < right) {
+                top = Math.max(top, feedback.bottom + 4);
+            }
+        }
         // Canvas navigation must not cover the
         // parameter footer, especially in short/narrow viewports.
         let bottom = windowRef.innerHeight - 12;
@@ -465,6 +473,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
     }
     canvasContainer?.addEventListener('scroll', schedulePosition, { passive: true });
     if (windowRef.ResizeObserver) {
+        if (toastContainer) new windowRef.ResizeObserver(schedulePosition).observe(toastContainer);
         const observePanelBounds = new windowRef.ResizeObserver(() => {
             if (!expanded && !isDocked()) schedulePosition();
         });

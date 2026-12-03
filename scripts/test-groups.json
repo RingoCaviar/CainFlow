@@ -425,7 +425,7 @@
     "tests/image-first-canvas-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes", "canvas", "theme"], "sources": ["css/components/form-controls.css", "css/features/image-first-canvas.css", "css/features/node-canvas-theme-skin.css", "css/features/settings-theme-skin.css", "css/features/settings.css", "css/layout/workbench.css", "css/modules/05-node-media.css", "css/modules/14-sidebar-notices-errors.css", "js/features/ui/canvas-run-scope.js"]},
     "tests/image-first-canvas-gestures-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes", "canvas"], "sources": ["js/canvas/canvas-interactions.js", "js/features/ui/image-first-canvas.js", "js/features/ui/node-parameter-layout.js"]},
     "tests/image-first-clone-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"]},
-    "tests/image-first-integrated-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes", "agent"]},
+    "tests/image-first-integrated-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes", "agent"], "sources": ["js/features/ui/node-parameter-layout.js", "css/layout/workbench.css"]},
     "tests/image-first-mutation-budget-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"]},
     "tests/image-first-restart-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "sources": ["js/features/workflow/workflow-runtime-manager.js", "js/nodes/node-dom-bindings.js", "js/nodes/node-lifecycle.js", "js/nodes/node-size-persistence.js"]},
     "tests/image-generate-restored-height-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "sources": ["css/components/form-controls.css", "js/nodes/node-serializer.js", "js/nodes/node-view-factory.js"]},

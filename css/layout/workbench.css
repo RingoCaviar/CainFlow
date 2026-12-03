@@ -679,6 +679,17 @@ body:has(#main-layout > .image-parameter-panel.is-docked:not([hidden])) #toast-c
 }
 
 @media (max-width: 560px) {
+    body:has(#image-parameter-panel:not([hidden], .is-docked) .image-generation-batch:not([hidden])) #toast-container {
+        --reserve-parameter-toast-space: 1;
+        max-height: min(16dvh, 82px);
+        overflow: auto;
+        overscroll-behavior: contain;
+        transition: none;
+    }
+    body:has(#image-parameter-panel:not([hidden], .is-docked) .image-generation-batch:not([hidden])) #toast-container .toast {
+        flex: none;
+    }
+
     body:has(#main-layout > .image-parameter-panel.is-docked[data-node-type="ECommerceImageSet"]:not([hidden])) #toast-container {
         inset: calc(var(--floating-notices-top-offset) + var(--node-parameter-dock-header-height)) 12px auto;
         max-width: none;

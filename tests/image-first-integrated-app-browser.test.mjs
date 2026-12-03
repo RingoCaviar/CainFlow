@@ -237,6 +237,13 @@ test('seven live themes preserve real run states, compact references, native foc
             await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
             await checkPanel(app); await focusTool(app);
             await openParameters(app, 'generate', 'reference');
+            if (theme === themes[0]) {
+                await app.evaluate(`import('/js/app/bootstrap.js').then(async ({bootstrapCainFlowApp}) => {
+                    const { toastControllerApi } = (await bootstrapCainFlowApp()).registry;
+                    window.referenceTestNotice = toastControllerApi.showToast('检测到网络环境可能经过代理/透明代理，请查看左侧通知', 'warning', 0);
+                })`);
+                await app.waitFor("referenceTestNotice.element.checkVisibility() && document.getElementById('toast-container').getBoundingClientRect().bottom <= document.getElementById('image-parameter-panel').getBoundingClientRect().top");
+            }
             await app.evaluate("(()=>{const body=document.querySelector('#image-parameter-panel .image-parameter-scroll'),gallery=document.querySelector('#generate-reference-sources .image-reference-grid');body.scrollTop+=gallery.getBoundingClientRect().top-body.getBoundingClientRect().top;gallery.scrollLeft=0})()");
             await capture(app, `${theme}-narrow-normal-50`, manifest);
             const scroll = await app.evaluate("(()=>{const gallery=document.querySelector('#generate-reference-sources .image-reference-grid'),body=document.querySelector('#image-parameter-panel .image-parameter-scroll');const rect=gallery.getBoundingClientRect(),clip=body.getBoundingClientRect(),x=Math.max(15,Math.min(innerWidth-15,rect.x+rect.width/2));for(let y=Math.max(12,rect.top+4,clip.top+4);y<Math.min(innerHeight-15,rect.bottom-4,clip.bottom-4);y+=8)if(gallery.contains(document.elementFromPoint(x,y)))return {x,y,overflow:gallery.scrollWidth>gallery.clientWidth};return {overflow:gallery.scrollWidth>gallery.clientWidth,rect:rect.toJSON(),clip:clip.toJSON()}})()");
@@ -255,6 +262,7 @@ test('seven live themes preserve real run states, compact references, native foc
             assert.ok(enlarged.left>=8&&enlarged.right<=352&&enlarged.bottom<=412&&enlarged.top>=12);
             await clickVisibleSurface(app, 'image-parameter-panel');
             await focusTool(app); await checkPanel(app);
+            if (theme === themes[0]) await app.evaluate('referenceTestNotice.dismiss()');
             await capture(app, `${theme}-narrow-expanded-50`, manifest);
             assert.equal(await app.evaluate('integrationPending&&integrationRequests.length===' + requests), true, 'theme, focus, scrolling and layering cannot restart or cancel the real request');
             await nativeClick(app, '#image-parameter-panel .image-parameter-settings-entry');
