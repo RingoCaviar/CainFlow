@@ -46,7 +46,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
     };
     const widths = {
         TextChat: readWidth(widthKeys.TextChat) ?? legacyWidth ?? 560,
-        ImageGenerate: readWidth(widthKeys.ImageGenerate) ?? legacyWidth ?? 560,
+        ImageGenerate: readWidth(widthKeys.ImageGenerate) ?? legacyWidth ?? 512,
         ImageImport: readWidth(widthKeys.ImageImport) ?? 280,
         ordinary: readWidth(widthKeys.ordinary) ?? legacyWidth ?? 440
     };
@@ -233,11 +233,12 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         const view = views.get(editor.current);
         const popup = view?.settingsPopup;
         if (!popup?.matches(':popover-open')) return;
-        if (editor.current.type === 'TextChat') {
+        if (['TextChat', 'ImageGenerate'].includes(editor.current.type)) {
             const bounds = available();
             const trigger = view.groupButtons.get(view.group).getBoundingClientRect();
             const panelRect = panel.getBoundingClientRect();
-            const width = Math.min(336, bounds.width);
+            const image = editor.current.type === 'ImageGenerate';
+            const width = Math.min(image ? panel.offsetWidth : 336, bounds.width);
             popup.style.width = `${width}px`;
             let aboveEdge = panelRect.top - 6;
             let above = Math.max(0, aboveEdge - bounds.top);
@@ -251,7 +252,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             const placeBelow = below >= popup.scrollHeight || below >= above;
             const space = placeBelow ? below : above;
             popup.style.maxHeight = `${space}px`;
-            popup.style.left = `${clamp(trigger.left, bounds.left, bounds.right - width)}px`;
+            popup.style.left = `${clamp(image ? panelRect.left : trigger.left, bounds.left, bounds.right - width)}px`;
             popup.style.top = `${clamp(placeBelow ? panelRect.bottom + 6 : aboveEdge - popup.offsetHeight,
                 bounds.top, Math.max(bounds.top, bounds.bottom - popup.offsetHeight))}px`;
             return;

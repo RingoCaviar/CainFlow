@@ -49,28 +49,32 @@ async function populateSources(app) {
     }
 }
 
-test('reference gallery uses square thumbnails with overlay numbers and preserves complete source batches', { timeout: 60000 }, async () => {
+test('reference gallery uses a paged thumbnail strip with overlay numbers and preserves complete source batches', { timeout: 60000 }, async () => {
     await withAppBrowser(session, async app => {
         await populateSources(app);
         await openReferences(app);
         const layout = await app.evaluate("(()=>{const gallery=document.querySelector('#target-reference-sources .image-reference-grid'),rows=[...gallery.querySelectorAll('.image-reference-group')],tiles=[...gallery.querySelectorAll('.image-reference-thumbnail')];return {tops:tiles.map(tile=>tile.getBoundingClientRect().top),height:gallery.clientHeight,overflow:gallery.scrollWidth>gallery.clientWidth+1,slots:rows.map(row=>row.querySelectorAll('[data-source-image-index]').length),nodeHeight:document.getElementById('target').offsetHeight}})()");
         assert.ok(layout.tops.every(top => top === layout.tops[0]), 'all thumbnails stay on a single compact row');
-        assert.ok(await app.evaluate("(()=>{const refs=document.querySelector('#image-parameter-panel .image-parameter-references'),prompt=document.getElementById('target-prompt');return refs.getBoundingClientRect().bottom<=prompt.getBoundingClientRect().top&&!refs.querySelector('.node-section-label')&&!refs.closest('.image-parameter-settings-popup')&&!document.querySelector('.image-parameter-settings-popup:popover-open')})()"), 'references are visible above the prompt without opening More or adding a heading');
-        assert.equal(await app.evaluate("[...document.querySelectorAll('#target-reference-sources .image-reference-thumbnail')].every(tile=>{const r=tile.getBoundingClientRect(),n=tile.querySelector('.image-reference-number').getBoundingClientRect();return r.width===60&&r.height===60&&n.right<r.right&&n.bottom<r.bottom&&n.top>r.top+r.height/2})"), true, 'every thumbnail is square and its number floats inside the lower-right corner');
+        assert.ok(await app.evaluate("(()=>{const refs=document.querySelector('#image-parameter-panel .image-parameter-references'),prompt=document.getElementById('target-prompt');return refs.getBoundingClientRect().top>=prompt.getBoundingClientRect().bottom&&!refs.querySelector('.node-section-label')&&!refs.closest('.image-parameter-settings-popup')&&!document.querySelector('.image-parameter-settings-popup:popover-open')})()"), 'references are visible below the prompt without opening More or adding a heading');
+        assert.equal(await app.evaluate("[...document.querySelectorAll('#target-reference-sources .image-reference-thumbnail')].every(tile=>{const r=tile.getBoundingClientRect(),n=tile.querySelector('.image-reference-number').getBoundingClientRect();return r.width>=48&&r.height===48&&n.right<r.right&&n.bottom<r.bottom&&n.top>r.top+r.height/2})"), true, 'every desktop thumbnail is 48px tall and its number floats inside the lower-right corner');
         assert.equal(await app.evaluate("document.querySelectorAll('#target-reference-sources .image-reference-heading, #target-reference-sources .image-reference-tools, #target-reference-sources .image-reference-source-name').length"), 0, 'source names and toolbars do not take visible space');
         assert.ok(layout.height <= 68);
-        assert.equal(layout.overflow, false);
+        assert.equal(layout.overflow, true);
+        await app.evaluate("document.querySelector('#target-reference-sources .image-reference-paging button:last-child').click()");
+        await app.waitFor("document.querySelector('#target-reference-sources .image-reference-grid').scrollLeft > 0 && document.querySelector('#target-reference-sources .image-reference-paging button:first-child').disabled === false");
+        await app.evaluate("document.querySelector('#target-reference-sources .image-reference-paging button:first-child').click()");
+        await app.waitFor("document.querySelector('#target-reference-sources .image-reference-grid').scrollLeft === 0");
         assert.deepEqual(layout.slots, [1, 1, 6]);
         const panelWidth = () => app.evaluate("document.getElementById('image-parameter-panel').offsetWidth");
-        assert.equal(await panelWidth(), 560);
+        assert.equal(await panelWidth(), 512);
         const singleSourceToggle = "document.querySelector('#single-a .node-bypass-btn').click()";
         for (const count of [7, 8]) {
             await app.evaluate(singleSourceToggle);
             await app.waitFor(`document.querySelectorAll('#target-reference-sources [data-reference-number]').length === ${count}`);
-            assert.equal(await panelWidth(), 560);
+            assert.equal(await panelWidth(), 512);
         }
-        const spacing = await app.evaluate("(()=>{const p=document.getElementById('image-parameter-panel'),r=p.getBoundingClientRect(),thumb=p.querySelector('.image-reference-thumbnail').getBoundingClientRect(),prompt=p.querySelector('.image-node-prompt-field textarea').getBoundingClientRect(),controls=[...p.querySelectorAll('.image-parameter-settings-entry,.image-parameter-model-entry,.image-parameter-more-entry,.generation-count-control,[data-parameter-action=generate]')].map(el=>el.getBoundingClientRect());return [thumb.top-r.top,thumb.left-r.left,prompt.top-thumb.bottom,controls[0].top-prompt.bottom,prompt.left-r.left,r.right-prompt.right,r.bottom-controls.at(-1).bottom,...controls.slice(1).map((box,index)=>box.left-controls[index].right)]})()");
-        assert.ok(spacing.every(gap=>Math.abs(gap-6)<0.5), 'visible edges share one spacing, including reference wrappers and nested footer groups: '+JSON.stringify(spacing));
+        const spacing = await app.evaluate("(()=>{const p=document.getElementById('image-parameter-panel'),r=p.getBoundingClientRect(),thumb=p.querySelector('.image-reference-thumbnail').getBoundingClientRect(),prompt=p.querySelector('.image-node-prompt-field textarea').getBoundingClientRect(),controls=[...p.querySelectorAll('.image-parameter-settings-entry,.image-parameter-model-entry,.image-parameter-more-entry,.generation-count-control,[data-parameter-action=generate]')].map(el=>el.getBoundingClientRect());return [thumb.top-prompt.bottom,controls[0].top-thumb.bottom,prompt.left-r.left,r.right-prompt.right,r.bottom-controls.at(-1).bottom,...controls.slice(1).map((box,index)=>box.left-controls[index].right)]})()");
+        assert.deepEqual(spacing.map(Math.round), [8, 15, 12, 12, 12, 8, 8, 8, 8], 'the editor has 12px outer insets and 8px between related controls');
         assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#target-reference-sources [data-reference-number]')].map(item=>item.dataset.referenceNumber)"), ['1', '2', '3', '4', '5', '6', '7', '8']);
         assert.equal(await app.evaluate("document.querySelector('#target-reference-sources .image-reference-grid').title"), '参考图 8 / 16 张');
         const selectModel = id => app.evaluate(`(()=>{const field=document.getElementById('target-apiconfig');field.value=${JSON.stringify(id)};field.dispatchEvent(new Event('change',{bubbles:true}))})()`);
@@ -162,10 +166,14 @@ test('thumbnail hover actions and native drag reorder or disconnect a whole sour
         assert.deepEqual(await app.evaluate("[...document.querySelectorAll('[data-reference-connection=edge-batch] [data-reference-number]')].map(tile=>tile.dataset.referenceNumber)"), ['1', '2', '3', '4', '5', '6']);
         assert.equal(await app.evaluate("document.querySelector('.fullscreen-overlay')===null"), true, 'dragging does not open the preview');
 
+        await app.evaluate("document.querySelector('#target-reference-sources .image-reference-paging button:last-child').click()");
+        await app.waitFor("document.querySelector('#target-reference-sources .image-reference-paging button:last-child').disabled");
         await drag('[data-reference-connection=edge-single-a] .image-reference-thumbnail', '[data-reference-connection=edge-single-b] .image-reference-thumbnail', 'after');
         assert.deepEqual(await order(), ['edge-batch', 'edge-single-b', 'edge-single-a'], 'a forward move inserts after the marked source');
 
         await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await point(batchTile) });
+        await app.evaluate("document.querySelector('#target-reference-sources .image-reference-paging button:first-child').click()");
+        await app.waitFor("document.querySelector('#target-reference-sources .image-reference-grid').scrollLeft === 0");
         await click(await point(close));
         assert.deepEqual(await order(), ['edge-single-b', 'edge-single-a']);
         assert.equal(await app.evaluate("document.querySelector('.fullscreen-overlay')===null"), true, 'disconnect click does not bubble into preview');

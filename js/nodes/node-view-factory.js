@@ -528,15 +528,15 @@ function renderImageGenerateBody(id, restoreData, models, providers) {
             `
         })}
         ${renderNodeFormField({
-            label: '宽高比',
+            label: '画幅比例',
             fieldId: `${id}-aspect-field`,
-            content: `<select id="${id}-aspect"${aspectControl.disabled ? ' disabled' : ''} title="${escapeHtml(aspectControl.title)}">
+            content: `<select data-image-size-choices="aspect" id="${id}-aspect"${aspectControl.disabled ? ' disabled' : ''} title="${escapeHtml(aspectControl.title)}">
                 ${aspectControl.options.map((option) => `<option value="${option.value}"${option.disabled ? ' disabled' : ''}${option.value === aspectControl.value ? ' selected' : ''}>${option.label}</option>`).join('')}
             </select>`
         })}
         ${renderNodeFormField({
             label: '分辨率',
-            content: `<select id="${id}-resolution">
+            content: `<select data-image-size-choices="resolution" id="${id}-resolution">
                 ${resolutionOptions}
             </select>`
         })}

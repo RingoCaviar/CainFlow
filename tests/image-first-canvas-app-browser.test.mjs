@@ -426,6 +426,13 @@ test('parameter dropdowns escape scrolling containers and keep every option reac
         for (const id of ['aspect', 'resolution']) {
             await app.evaluate(`document.getElementById('editor-first-${id}').nextElementSibling.scrollIntoView({block:'nearest'})`);
             await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+            const wrapper = `#editor-first-${id} + .node-select`;
+            if (await app.evaluate(`document.querySelector('${wrapper} .node-select-trigger').hidden`)) {
+                const last = `${wrapper} .image-size-choices button:enabled:last-child`;
+                await nativeClick(app, last);
+                assert.equal(await app.evaluate(`document.querySelector('${last}').getAttribute('aria-pressed')`), 'true');
+                continue;
+            }
             await nativeClick(app, `#editor-first-${id} + .node-select .node-select-trigger`);
             await app.send('Emulation.setDeviceMetricsOverride', { width: 400, height: 380, deviceScaleFactor: 1, mobile: false });
             await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
@@ -521,16 +528,30 @@ test('an already open submenu follows viewport constraints when the window shrin
         // the editor still belongs to the screen rather than that clipped area.
         await app.evaluate("document.getElementById('main-layout').scrollLeft=100;window.dispatchEvent(new Event('resize'));new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
         assert.ok(await app.evaluate("document.getElementById('canvas-container').getBoundingClientRect().right<innerWidth-60"), 'the fixture reproduces a canvas partly outside the window');
-        const clippedLayout = await app.evaluate("(()=>{const panel=document.getElementById('image-parameter-panel'),r=panel.getBoundingClientRect(),buttons=[...panel.querySelectorAll('.image-parameter-settings-entry,.image-parameter-model-entry,.image-parameter-more-entry,[data-parameter-action=generate]')].map(el=>el.getBoundingClientRect());return {panel:r.toJSON(),fits:panel.scrollWidth<=panel.clientWidth+1,readable:buttons.every(box=>box.width>=32),aligned:buttons.every(box=>Math.abs(box.top-buttons[0].top)<1)}})()");
+        const clippedLayout = await app.evaluate(`(() => {
+            const panel = document.getElementById('image-parameter-panel');
+            const rect = selector => panel.querySelector(selector).getBoundingClientRect();
+            const entries = ['.image-parameter-settings-entry', '.image-parameter-model-entry', '.image-parameter-more-entry'].map(rect);
+            const count = rect('.generation-count-control');
+            const generate = rect('[data-parameter-action=generate]');
+            return {
+                panel: panel.getBoundingClientRect().toJSON(),
+                fits: panel.scrollWidth <= panel.clientWidth + 1,
+                readable: [...entries, count, generate].every(box => box.width >= 32),
+                aligned: entries.every(box => Math.abs(box.top - entries[0].top) < 1) &&
+                    Math.abs(count.top - generate.top) < 1 && generate.top >= entries[0].bottom + 7
+            };
+        })()`);
         assert.ok(clippedLayout.panel.width>=280&&clippedLayout.panel.left>=12&&clippedLayout.panel.right<=348, JSON.stringify(clippedLayout));
-        assert.ok(clippedLayout.fits&&clippedLayout.readable&&clippedLayout.aligned, 'a shifted canvas cannot squeeze the single-row controls into unreadable slivers');
+        assert.ok(clippedLayout.fits && clippedLayout.readable && clippedLayout.aligned,
+            'the shifted narrow viewport keeps settings aligned above the count and generation controls');
     });
 });
 
 test('generation keeps prompt above one footer row and reuses settings through a dismissible submenu', { timeout: 30000 }, async () => {
     await withAppBrowser(session, async app => {
         await openNode(app, 'editor-first');
-        assert.ok(await app.evaluate("!document.querySelector('#editor-first-prompt-field>label')&&!document.getElementById('editor-first-assistant')"));
+        assert.ok(await app.evaluate("document.querySelector('#editor-first-prompt-field>label')?.control===document.getElementById('editor-first-prompt')&&!document.getElementById('editor-first-assistant')"));
         assert.equal(await app.evaluate("document.getElementById('editor-first-prompt').getAttribute('aria-label')"), '提示词');
         const controls = await app.evaluate("(()=>{const f=document.querySelector('.image-parameter-footer'),m=f.querySelector('.image-parameter-model-entry').getBoundingClientRect(),g=f.querySelector('[data-parameter-action=generate]').getBoundingClientRect(),s=f.querySelector('.image-parameter-settings-entry').getBoundingClientRect();return {aligned:Math.abs(m.top-g.top)<2&&Math.abs(s.top-g.top)<2,width:m.width,ordered:s.right<m.left&&m.right<g.left}})()");
         assert.ok(controls.aligned&&controls.ordered, 'footer controls stay aligned and ordered');
@@ -557,7 +578,7 @@ async function editorMeasurements(app, id) {
 }
 
 test('ordinary parameters follow below their node and stop at the bottom instead of flipping above it', { timeout: 30000 }, async () => {
-    const nodes = [-100, 300, 600].map((y,index)=>({ ...session.nodes[0], id:`anchor-${index}`, x:80, y }));
+    const nodes = [-100, 500, 700].map((y,index)=>({ ...session.nodes[0], id:`anchor-${index}`, x:80, y }));
     await withAppBrowser({ ...session, nodes }, async app => {
         const measure = () => app.evaluate("(()=>{const p=document.getElementById('image-parameter-panel'),r=p.getBoundingClientRect(),n=document.getElementById(p.dataset.nodeId).getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:r.height,nodeBottom:n.bottom,viewport:innerHeight}})()");
         await openNode(app, 'anchor-0');
@@ -665,7 +686,7 @@ test('one screen-space image editor follows selection and preserves edits, width
             await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight' });
         }
         const beforeZoom = await editorMeasurements(app, 'editor-first');
-        assert.equal(beforeZoom.width, 590);
+        assert.equal(beforeZoom.width, 542);
         assert.ok(Number.parseFloat(beforeZoom.font) >= 13, 'editor text retains the readable application font size');
 
         await openNode(app, 'editor-second');

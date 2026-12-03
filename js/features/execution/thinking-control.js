@@ -2,7 +2,7 @@ import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 import { getThinkingCapability, resolveThinking } from './thinking-config.js';
 let sequence = 0;
 // DOM-only shared control. Callers own persistence and undo; refresh never writes.
-export function createThinkingControl({ documentRef, parent, getOptions, getValue, onChange, inherit = true, title = '思考设置', summaryLabel = title, compact = false, showThinking = true, renderExtra, getExtraSummary, onClose }) {
+export function createThinkingControl({ documentRef, parent, getOptions, getValue, onChange, inherit = true, title = '思考设置', summaryLabel = title, compact = false, showThinking = true, enhanceSelect, renderExtra, getExtraSummary, onClose }) {
     const host = documentRef.createElement('details'); host.className = 'thinking-control';
     const summary = documentRef.createElement('summary'); summary.textContent = compact ? '思考' : title; summary.title = title; summary.setAttribute('aria-label', summaryLabel); host.appendChild(summary);
     if (compact) {
@@ -158,6 +158,7 @@ export function createThinkingControl({ documentRef, parent, getOptions, getValu
         const nativeSelected = selectionFor(value);
         if (![...select.options].some(option => option.value === nativeSelected)) add(nativeSelected, '原思考设置不可用，请重新选择');
         select.value = nativeSelected; content.appendChild(select);
+        enhanceSelect?.(select);
         const budget = documentRef.createElement('input'); budget.type = 'number'; budget.step = '1'; budget.min = capability.min ?? 1; budget.max = capability.max ?? ''; budget.value = value?.mode === 'budget' ? value.value : ''; budget.placeholder = '输入 Token 数'; budget.setAttribute('aria-label', `${title} Token 预算`); budget.hidden = nativeSelected !== 'budget'; content.appendChild(budget);
         const status = documentRef.createElement('small'); status.setAttribute('aria-live', 'polite'); content.appendChild(status);
         try { const resolved = resolveThinking(options, value); status.textContent = capability.supported ? (resolved.setting.mode === 'default' ? '由接口决定实际思考行为' : `生效：${resolved.setting.mode === 'level' || resolved.setting.mode === 'budget' ? resolved.setting.value : resolved.setting.mode}`) : capability.reason; }

@@ -29,7 +29,7 @@ test('parameter widths follow the node group, survive reload and recover after s
         await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: handle.x + 20, y: handle.y, buttons: 1 });
         await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: handle.x + 20, y: handle.y, button: 'left', clickCount: 1 });
         await open(0, 590);
-        await open(2, 560);
+        await open(2, 512);
         await open(3, 440);
         await app.evaluate(`import('/js/services/storage-documents.js').then(async ({diskStorage}) => {
             diskStorage.setItem('cainflow_node_parameter_width', 620);

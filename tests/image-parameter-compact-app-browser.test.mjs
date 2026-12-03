@@ -56,12 +56,25 @@ test('parameter popup supports keyboard entry, named controls and visible batch 
         await key('Tab', 'Tab', 9);
         assert.ok(await app.evaluate("document.activeElement.checkVisibility({checkOpacity:true})"), 'Tab leaves the short form through a visible control');
         assert.ok(await app.evaluate("!document.activeElement.matches('.node-select-native')"), 'Tab skips hidden native selects');
-        assert.match(await axName('#image-0-resolution + .node-select .node-select-trigger'), /分辨率.*自动/);
+        assert.equal(await axName('#image-0-resolution + .node-select .image-size-choices'), '分辨率');
+        const sizeButton = '#image-0-resolution + .node-select .image-size-choices button:not([aria-pressed="true"]):not(:disabled)';
+        await app.evaluate(`document.querySelector('${sizeButton}').click()`);
+        await app.waitFor("document.querySelector('#image-0-resolution + .node-select [aria-pressed=true]').dataset.value===document.getElementById('image-0-resolution').value");
         assert.equal(await axName('#image-0-generation-count'), '生成次数');
         await app.evaluate("document.querySelector('[data-parameter-group-toggle=more]').click()");
         assert.match(await axName('#image-0-quality + .node-select .node-select-trigger'), /质量/);
+        await app.evaluate("document.querySelector('#image-0-quality + .node-select .node-select-trigger').focus()");
+        await key('ArrowDown', 'ArrowDown', 40);
+        await key('End', 'End', 35);
+        const picked = await app.evaluate("document.activeElement.dataset.value");
+        assert.ok(picked);
+        await key('Enter', 'Enter', 13);
+        assert.equal(await app.evaluate("document.getElementById('image-0-quality').value"), picked);
+        assert.ok(await app.evaluate("document.activeElement.matches('#image-0-quality + .node-select .node-select-trigger') && document.querySelector('.image-parameter-settings-popup').matches(':popover-open')"));
+
         assert.match(await axName('#image-0-moderation + .node-select .node-select-trigger'), /内容审核/);
         assert.match(await axName('#image-0-background + .node-select .node-select-trigger'), /背景/);
+        await app.evaluate("document.querySelector('#image-parameter-panel .image-system-rules summary').click()");
         assert.equal(await axName('#image-0-param-systemPrompt'), '系统提示词');
         await app.evaluate("document.querySelector('.generation-count-btn[data-delta=\"1\"]').click()");
         await key('Escape', 'Escape', 27);

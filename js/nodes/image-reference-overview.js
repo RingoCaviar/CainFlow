@@ -102,11 +102,45 @@ export function createImageReferenceOverview({ state, documentRef, getCachedOutp
         gallery.setAttribute('aria-label', `${capacity || '参考图'}，拖动缩略图调整来源顺序，图片较多时可滚动`);
         if (capacity) gallery.title = capacity;
         gallery.tabIndex = 0;
-        container.append(gallery);
+        let galleryObserver;
+        if (target.type === 'ImageGenerate') {
+            const strip = documentRef.createElement('div');
+            strip.className = 'image-reference-strip';
+            const caption = documentRef.createElement('span');
+            caption.className = 'image-reference-caption';
+            caption.textContent = '参考图';
+            const count = documentRef.createElement('small');
+            count.textContent = projection.count + ' 张';
+            caption.append(count);
+            const nav = documentRef.createElement('div');
+            nav.className = 'image-reference-paging';
+            const page = direction => gallery.scrollBy({ left: direction * (gallery.clientWidth + parseFloat(getComputedStyle(gallery).columnGap || 0)) });
+            const previous = button('上一组参考图', () => page(-1), false);
+            const next = button('下一组参考图', () => page(1), false);
+            for (const control of [previous, next]) {
+                control.setAttribute('aria-label', control.textContent);
+                control.textContent = '';
+                nav.append(control);
+            }
+            const update = () => {
+                if (!gallery.clientWidth) return;
+                nav.hidden = gallery.scrollWidth <= gallery.clientWidth + 1;
+                previous.disabled = gallery.scrollLeft <= 1;
+                next.disabled = gallery.scrollLeft + gallery.clientWidth >= gallery.scrollWidth - 1;
+            };
+            nav.hidden = true;
+            strip.append(caption, gallery, nav);
+            container.append(strip);
+            gallery.addEventListener('scroll', update, { passive: true });
+            if (documentRef.defaultView?.ResizeObserver) {
+                galleryObserver = new documentRef.defaultView.ResizeObserver(update);
+                galleryObserver.observe(gallery);
+            }
+        } else container.append(gallery);
         const pendingThumbnails = new Map();
         const Observer = documentRef.defaultView?.IntersectionObserver;
         let thumbnailObserver = null;
-        view.stopThumbnails = () => { thumbnailObserver?.disconnect(); pendingThumbnails.clear(); };
+        view.stopThumbnails = () => { thumbnailObserver?.disconnect(); galleryObserver?.disconnect(); pendingThumbnails.clear(); };
         const watchThumbnail = (control, image, source) => {
             if (!Observer) {
                 // Native lazy images are the fallback; do not eagerly create

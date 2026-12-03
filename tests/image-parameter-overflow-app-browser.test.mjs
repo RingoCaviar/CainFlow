@@ -85,16 +85,17 @@ test('short parameter fields share rows while custom dimensions and long text ke
             await group('model');
             await paired('apiconfig', 'provider');
             await group('size');
-            await paired('aspect', 'resolution');
+            assert.ok((await rect('aspect')).top < (await rect('resolution')).top, 'each size setting has a separate compact row');
             assert.equal(await app.evaluate("document.getElementById('paired-quality').closest('.node-field').checkVisibility()"), false, 'size entry excludes quality');
             await app.evaluate("(()=>{const select=document.getElementById('paired-resolution');select.value='custom';select.dispatchEvent(new Event('change',{bubbles:true}))})()");
             await settle();
             assert.ok(await app.evaluate("document.getElementById('paired-custom-resolution-field').checkVisibility()"), 'custom dimensions are genuinely open');
-            assert.ok((await rect('custom-resolution-width')).width > (await rect('resolution')).width*1.8, 'custom dimensions retain a full row');
+            assert.ok((await rect('custom-resolution-width')).width >= (await rect('resolution')).width-1, 'custom dimensions retain a full row');
             await app.evaluate("(()=>{const select=document.getElementById('paired-resolution');select.value='';select.dispatchEvent(new Event('change',{bubbles:true}))})()");
             await group('more');
             await paired('quality', 'background');
-            await paired('background', 'moderation');
+            assert.ok((await rect('moderation')).top > (await rect('background')).top, 'third property starts the next row');
+            await paired('moderation', 'param-output_format');
             const sections = await app.evaluate(`(() => {
                 const output = document.getElementById('paired-output-settings');
                 const rules = document.getElementById('paired-generation-rules');
@@ -112,8 +113,9 @@ test('short parameter fields share rows while custom dimensions and long text ke
             assert.deepEqual(sections, { labels: ['输出设置', '生成规则'], bothVisible: true, outputFirst: true, outputFields: true,
                 ruleFields: [true, true], thinkingInRules: true });
             assert.ok((await rect('param-systemPrompt')).width > (await rect('moderation')).width*1.8, 'long text remains full width');
-            assert.ok(await app.evaluate("document.querySelector('.image-parameter-settings-popup').offsetWidth<=400"), 'more settings use a content-sized popup');
-            const textLayout = await app.evaluate(`(()=>{const t=document.getElementById('paired-param-systemPrompt'),field=t.closest('.node-field'),grid=document.querySelector('.image-parameter-output-options');return {gap:field.getBoundingClientRect().top-grid.getBoundingClientRect().bottom,height:t.offsetHeight,line:parseFloat(getComputedStyle(t).lineHeight),border:parseFloat(getComputedStyle(t).borderTopWidth)}})()`);
+            assert.ok(await app.evaluate("document.querySelector('.image-parameter-settings-popup').offsetWidth<=document.querySelector('#image-parameter-panel').offsetWidth"), 'more settings use a content-sized popup');
+            await app.evaluate("(()=>{const rules=document.querySelector('#paired-systemPrompt-field .image-system-rules');if(!rules.open)rules.querySelector('summary').click()})()");
+            const textLayout = await app.evaluate(`(()=>{const t=document.getElementById('paired-param-systemPrompt'),field=t.closest('.node-field'),grid=document.getElementById('paired-output-settings');return {gap:field.getBoundingClientRect().top-grid.getBoundingClientRect().bottom,height:t.offsetHeight,line:parseFloat(getComputedStyle(t).lineHeight),border:parseFloat(getComputedStyle(t).borderTopWidth)}})()`);
             assert.ok(textLayout.gap>=10 && textLayout.border>=1, 'system prompt has deliberate spacing and a visible input border');
             assert.ok(textLayout.height<textLayout.line*3+16, 'empty system prompt starts at two lines');
             await app.evaluate("(()=>{const t=document.getElementById('paired-param-systemPrompt');t.value='长系统提示词\\n'.repeat(9);t.dispatchEvent(new Event('input',{bubbles:true}))})()");
@@ -146,7 +148,7 @@ test('short parameter fields share rows while custom dimensions and long text ke
             return {
                 outputVisible: output.checkVisibility(),
                 searchInRules: rules.contains(search) && search.closest('.node-field').checkVisibility(),
-                thinkingHeight: thinking.offsetHeight,
+                thinkingHeight: thinking.nextElementSibling.querySelector('.node-select-trigger').offsetHeight,
                 noteFont: parseFloat(getComputedStyle(rules.querySelector('.thinking-control small')).fontSize),
                 switchHeight: search.parentElement.offsetHeight,
                 trackBorder: parseFloat(getComputedStyle(track).borderTopWidth),
@@ -156,7 +158,7 @@ test('short parameter fields share rows while custom dimensions and long text ke
         })()`);
         assert.equal(supported.outputVisible, false, 'a model without output settings hides the whole section');
         assert.equal(supported.searchInRules, true, 'search belongs to generation rules when the model supports it');
-        assert.equal(supported.thinkingHeight, 38, 'expanded thinking retains the full popup control height');
+        assert.equal(supported.thinkingHeight, 32, 'expanded thinking retains the full popup control height');
         assert.ok(supported.noteFont>=12 && supported.switchHeight>=24 && supported.trackBorder>=1, 'thinking notes and the search off state stay readable and reachable');
         assert.equal(supported.searchWidth, supported.rulesWidth, 'search uses the full generation rules row');
         assert.ok(await app.evaluate("[...document.querySelector('#image-parameter-panel .thinking-control select').options].some(option=>option.value==='level:high')"), 'switching models refreshes the detached thinking control options');
@@ -240,7 +242,7 @@ test('parameter editor uses viewport space and preserves scrolling without overl
         assert.equal(await app.evaluate("document.querySelector('.image-parameter-scroll').scrollTop"), offset, 'clicking count retains the scroll position');
         for (const width of [280, 310, 320, 390, 1280]) {
             await app.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
-            const panelWidth = Math.min(560, width - 24);
+            const panelWidth = Math.min(512, width - 24);
             await app.waitFor(`innerWidth === ${width} && innerHeight === 800 &&
                 document.getElementById('image-parameter-panel').style.width === '${panelWidth}px'`);
             for (const count of [1, 10, 100]) {
@@ -281,17 +283,17 @@ test('parameter editor uses viewport space and preserves scrolling without overl
             })()`);
             assert.ok(layout.overflow <= 1, `${width}px footer must not overflow`);
             assert.ok(layout.stepperAligned, `${width}px stepper buttons and input share the control centerline`);
-            assert.ok(layout.controls.every(r => Math.abs(r.height-32)<1 && r.font===13));
-            const rows = width < 320 ? [layout.controls.slice(0, 3), layout.controls.slice(3)] : [layout.controls];
+            assert.ok(layout.controls.every(r => Math.abs(r.height-36)<1 && r.font===13));
+            const rows = panelWidth < 352 ? [layout.controls.slice(0, 3), layout.controls.slice(3)] : [layout.controls];
             for (const row of rows) {
                 assert.ok(row.every(r => Math.abs(r.top-row[0].top)<1), `${width}px controls align on their row`);
-                assert.ok(row.every((r,index)=>!index || Math.abs(r.left-row[index-1].right-6)<1), `${width}px footer gaps keep the shared 6px rhythm`);
+                assert.ok(row.every((r,index)=>!index || Math.abs(r.left-row[index-1].right-8)<1), `${width}px footer gaps keep the shared 8px spacing`);
             }
-            if (width < 320) {
-                assert.ok(Math.abs(rows[1][0].top - rows[0][0].bottom - 6) < 1);
+            if (panelWidth < 352) {
+                assert.ok(Math.abs(rows[1][0].top - rows[0][0].bottom - 8) < 1);
                 assert.ok(Math.abs(rows[1][1].right - rows[0][2].right) < 1);
             }
-            if (width === 320) {
+            if (width === 390) {
                 assert.deepEqual(layout.compactEntries.map(entry => entry.label), ['"尺寸"', '"模型"']);
                 assert.ok(layout.compactEntries.every(entry => entry.width >= 30), 'compact labels retain room for two characters');
             }
@@ -303,7 +305,7 @@ test('parameter editor uses viewport space and preserves scrolling without overl
             if (width===1280) assert.ok(layout.controls[0].width<=124 && layout.controls[0].width<layout.controls[1].width, 'short size summary uses compact width rather than an equal share');
             assert.ok(layout.controls.every(r => r.left>=0 && r.right<=width), 'all five controls remain on screen');
             assert.ok(Math.abs(layout.promptWidth-layout.fieldWidth)<1, 'More no longer takes width from the prompt');
-            assert.ok(layout.borderWidth>0 && layout.borderStyle==='solid' && !['transparent','rgba(0, 0, 0, 0)'].includes(layout.borderColor), 'prompt keeps a visible border');
+            assert.ok(layout.borderWidth>0 && layout.borderStyle==='solid' && ['transparent','rgba(0, 0, 0, 0)'].includes(layout.borderColor), 'the prompt has a quiet resting surface');
         }
     });
 });

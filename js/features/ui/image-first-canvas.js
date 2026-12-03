@@ -1129,7 +1129,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const referenceOverview = form.querySelector('.image-reference-overview');
         if (referenceOverview) {
             referenceOverview.querySelector('.node-section-label')?.remove();
-            form.prepend(referenceOverview);
+            form.querySelector('.image-node-prompt-field')?.after(referenceOverview);
         }
         group(form.querySelector(':scope > .node-model-settings'), 'model');
         const countField = form.querySelector(`[id="${nodeId}-generation-count"]`)?.closest('.node-field');
@@ -1152,7 +1152,8 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const promptField = form.querySelector('.image-node-prompt-field');
         const promptActions = promptField?.querySelector('.image-prompt-actions');
         promptActions?.remove();
-        promptField?.querySelector('label')?.remove();
+        const promptLabel = promptField?.querySelector('label');
+        if (promptLabel) promptLabel.htmlFor = nodeId + '-prompt';
         promptField?.querySelector('textarea')?.setAttribute('aria-label', '提示词');
         const moreEntry = groupButtons.get('more');
         moreEntry.className = 'image-parameter-more-entry';
