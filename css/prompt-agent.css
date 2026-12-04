@@ -408,8 +408,18 @@ body.toolbar-controls-active .prompt-agent-panel.active {
     line-height: 1.65;
 }
 .prompt-agent-message-body strong { font-weight: 600; }
-.prompt-agent-message-body p { margin: 0 0 8px; }
+.prompt-agent-message-body p { margin: 0 0 var(--agent-paragraph-gap, 8px); }
 .prompt-agent-message-body p:last-child { margin-bottom: 0; }
+@container agent-transcript (min-width: 420px) {
+    .prompt-agent-message-agent:not(.prompt-agent-message-error) > .prompt-agent-message-body {
+        margin-inline: 10px;
+        font-size: 0.9375rem;
+        line-height: 1.6;
+        --agent-paragraph-gap: 0.75rem;
+    }
+    .prompt-agent-message-user + .prompt-agent-message-agent { margin-block-start: 18px; }
+    .prompt-agent-message + .prompt-agent-message-user { margin-block-start: 28px; }
+}
 .prompt-agent-message-body :is(ul, ol) { margin: 6px 0; padding-inline-start: 1.4em; }
 .prompt-agent-message-body li + li { margin-block-start: 2px; }
 .prompt-agent-message-body :is(pre, code) { font: 0.8125rem/1.55 var(--font-mono, monospace); }

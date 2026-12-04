@@ -353,6 +353,24 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
             // Let the viewport resize handler apply its preferred width before testing the specified panel width.
             await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
             await evaluate(`document.getElementById('prompt-agent-panel').style.width='${width}px'`);
+            if (width === 480) {
+                const desktopReply = await evaluate(`(() => {
+                    const messages = document.getElementById('prompt-agent-messages');
+                    const reply = messages.querySelector('.prompt-agent-message-agent .prompt-agent-message-body');
+                    const bounds = reply.getBoundingClientRect();
+                    const left = bounds.left - messages.getBoundingClientRect().left;
+                    const style = getComputedStyle(reply);
+                    return {
+                        left, right: messages.clientWidth - left - bounds.width,
+                        font: style.fontSize, leading: style.lineHeight,
+                        paragraphGap: getComputedStyle(reply.querySelector('p')).marginBottom,
+                        userFont: getComputedStyle(messages.querySelector('.prompt-agent-message-user')).fontSize
+                    };
+                })()`);
+                assert.deepEqual(desktopReply, {
+                    left: 22, right: 22, font: '15px', leading: '24px', paragraphGap: '12px', userFont: '14px'
+                });
+            }
             assert.ok(await evaluate(`(()=>{const panel=document.getElementById('prompt-agent-panel'), plan=panel.querySelector('.prompt-agent-canvas-plan');
                 return panel.scrollWidth<=panel.clientWidth+1 && plan.scrollWidth<=plan.clientWidth+1
                     && document.getElementById('prompt-agent-send').getBoundingClientRect().height>=28;})()`), `${viewport}px viewport: long plan and composer fit`);

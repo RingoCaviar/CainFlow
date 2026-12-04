@@ -40,6 +40,10 @@ typography:
     fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif'
     fontSize: "15px"
     lineHeight: 1.55
+  agent-reply:
+    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif'
+    fontSize: "0.9375rem"
+    lineHeight: 1.6
   workflow-title:
     fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif'
     fontSize: "16px"
@@ -279,7 +283,9 @@ Agent 顶栏显示当前对话模型。点模型名打开浮层，对话模型�
 
 点对话或生图模型后，选项列表在总览的位置接替显示。列表顶部提供当前用途、返回和搜索。空间不足时贴顶栏向上打开。模型名从左边线起排，供应商作为次要信息右对齐，选中勾单独留位。搜索栏与列表之间保留一条分隔线，搜索时显示匹配反馈。Agent 方案步骤和设置页的模型与供应商选择也沿用这套选项排版。
 
-待发送参考图在输入区上方以最多三张缩略图和总数收起。展开后按发送顺序横向排列，可逐张移除或清空。面板可用高度不超过 340px 时，附件入口移到顶栏，切换尺寸时保留当前展开状态。顶栏下沿和输入区上沿使用主题分隔色，正文与输入框共享起始边线。以上布局与状态须在全部七个主题和矮面板下验收。
+对话区宽度达到 420px 时，助手正文两侧各留 22px，默认字号 15px、行高 24px、段距 12px。字号、行高与段距随文字缩放。问题到回复间隔 18px，下一轮提问前留 28px。普通文本与富文本回复共用这套排版。紧凑面板使用 12px 正文边距，与输入框外沿对齐。
+
+待发送参考图在输入区上方以最多三张缩略图和总数收起。展开后按发送顺序横向排列，可逐张移除或清空。面板可用高度不超过 340px 时，附件入口移到顶栏，切换尺寸时保留当前展开状态。顶栏下沿和输入区上沿使用主题分隔色。以上布局与状态须在全部七个主题和矮面板下验收。
 
 历史与执行日志抽屉打开时收起其下方的画布导航，轻提示移到画布另一侧。历史空态跨越整行，缩略图列可随窗口宽度收缩或滚动。统计数字采用等宽数字，列表通过边界和间距表达分组。维护和删除继续使用危险操作语义。
 
