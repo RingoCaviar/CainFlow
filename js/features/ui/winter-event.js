@@ -1,4 +1,4 @@
-export const winterEvent = { enabled: true };
+export const winterEvent = { enabled: false };
 export const winterPreference = 'cainflow_winter_snow_enabled';
 let pending = false;
 let stopSnow = null;
