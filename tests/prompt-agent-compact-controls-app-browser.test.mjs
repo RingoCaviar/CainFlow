@@ -152,10 +152,12 @@ test('seven themes preserve model routes and ordered reference disclosures in co
             const removeOpacity = () => app.evaluate(`[...document.querySelectorAll('${gallery} .prompt-agent-reference-remove')].map(el => getComputedStyle(el).opacity)`);
             if (index === 0) {
                 await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 300 });
-                assert.ok((await removeOpacity()).every(value => value === '0'));
+                const hoverOnly = await app.evaluate("matchMedia('(hover: hover) and (pointer: fine)').matches && !matchMedia('(any-pointer: coarse)').matches");
+                const idleOpacity = hoverOnly ? '0' : '1';
+                assert.deepEqual(await removeOpacity(), Array(8).fill(idleOpacity));
                 const secondImage = gallery + ' .prompt-agent-reference:nth-child(2) img';
                 await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await centerOf(secondImage) });
-                assert.deepEqual(await removeOpacity(), ['0', '1', '0', '0', '0', '0', '0', '0']);
+                assert.deepEqual(await removeOpacity(), Array.from({ length: 8 }, (_, i) => i === 1 ? '1' : idleOpacity));
                 await nativeClick(app, secondImage);
                 await app.waitFor("document.querySelector('.fullscreen-overlay img')?.src === compactTestRefs[1].dataUrl");
                 await key(app, 'Escape');
