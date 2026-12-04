@@ -45,6 +45,10 @@ test('seven themes preserve model routes and ordered reference disclosures in co
         })()`);
         const visible = selector => app.evaluate(`document.querySelector(${JSON.stringify(selector)}).checkVisibility()`);
         const focusIs = selector => app.evaluate(`document.activeElement === document.querySelector(${JSON.stringify(selector)})`);
+        const centerOf = selector => app.evaluate(`(() => {
+            const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+            return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        })()`);
         const motion = selector => app.evaluate(`(() => {
             const style = getComputedStyle(document.querySelector(${JSON.stringify(selector)}));
             return [style.animationName, style.animationDuration];
@@ -78,6 +82,7 @@ test('seven themes preserve model routes and ordered reference disclosures in co
             `);
             await resize(340, 460);
             await app.waitFor("document.querySelectorAll('#prompt-agent-reference-stack img').length === 3");
+            assert.ok(await visible('#prompt-agent-reference-stack'), theme);
             assert.equal(await visible(modelSettings), false, theme);
             assert.equal(await visible(gallery), false, theme);
             assert.equal(await visible(headerToggle), false, theme);
@@ -114,18 +119,29 @@ test('seven themes preserve model routes and ordered reference disclosures in co
 
             await nativeClick(app, draftToggle);
             assert.deepEqual(await motion(gallery), ['surface-appear', '0.14s'], theme);
+            assert.equal(await visible('#prompt-agent-reference-stack'), false, theme);
             const geometry = await app.evaluate(`(() => {
                 const strip = document.querySelector('${gallery}');
                 const items = [...strip.querySelectorAll('.prompt-agent-reference')];
                 const rect = strip.getBoundingClientRect();
                 return {
                     singleRow: new Set(items.map(item => item.getBoundingClientRect().top)).size === 1,
+                    gap: items[1].getBoundingClientRect().left - items[0].getBoundingClientRect().right,
+                    numberedPhotos: items.every((item, index) => {
+                        const image = item.querySelector('img').getBoundingClientRect();
+                        const number = item.querySelector('.prompt-agent-reference-number');
+                        const badge = number.getBoundingClientRect();
+                        return image.width === 76 && image.height === 60 && item.offsetHeight === image.height
+                            && badge.left === image.left + 4 && badge.bottom === image.bottom - 4
+                            && number.textContent === String(index + 1);
+                    }),
                     scrolls: strip.scrollWidth > strip.clientWidth,
                     names: items.map(item => item.querySelector('img').alt.split('：').at(-1)),
                     center: { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
                 };
             })()`);
-            assert.ok(geometry.singleRow && geometry.scrolls);
+            assert.equal(geometry.gap, 3, theme);
+            assert.ok(geometry.singleRow && geometry.scrolls && geometry.numberedPhotos, theme);
             assert.deepEqual(geometry.names, Array.from({ length: 8 }, (_, i) => '站台 ' + (i + 1)));
             await app.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...geometry.center, deltaX: 640, deltaY: 0 });
             await app.waitFor(`document.querySelector('${gallery}').lastElementChild.getBoundingClientRect().right <= document.querySelector('${gallery}').getBoundingClientRect().right`);
@@ -133,7 +149,32 @@ test('seven themes preserve model routes and ordered reference disclosures in co
             await app.waitFor(`document.querySelector('${gallery}').scrollLeft === 0`);
 
             const secondRemove = gallery + ' .prompt-agent-reference:nth-child(2) .prompt-agent-reference-remove';
-            await nativeClick(app, secondRemove);
+            const removeOpacity = () => app.evaluate(`[...document.querySelectorAll('${gallery} .prompt-agent-reference-remove')].map(el => getComputedStyle(el).opacity)`);
+            if (index === 0) {
+                await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 300 });
+                assert.ok((await removeOpacity()).every(value => value === '0'));
+                const secondImage = gallery + ' .prompt-agent-reference:nth-child(2) img';
+                await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await centerOf(secondImage) });
+                assert.deepEqual(await removeOpacity(), ['0', '1', '0', '0', '0', '0', '0', '0']);
+                await nativeClick(app, secondImage);
+                await app.waitFor("document.querySelector('.fullscreen-overlay img')?.src === compactTestRefs[1].dataUrl");
+                await key(app, 'Escape');
+                await app.waitFor("!document.querySelector('.fullscreen-overlay')");
+                await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 300 });
+                await app.evaluate(`document.querySelector('${gallery} .prompt-agent-reference-remove').focus()`);
+                await key(app, 'Tab');
+                assert.ok(await focusIs(secondRemove));
+                assert.equal((await removeOpacity())[1], '1');
+                await key(app, 'Enter');
+            } else if (index === 1) {
+                await app.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+                assert.ok((await removeOpacity()).every(value => value === '1'));
+                await app.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [await centerOf(secondRemove)] });
+                await app.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+                await app.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+            } else {
+                await nativeClick(app, secondRemove);
+            }
             assert.ok(await focusIs(secondRemove));
             assert.equal(await app.evaluate("document.getElementById('prompt-agent-reference-count').textContent"), '参考图 · 7 张');
             assert.ok(await app.evaluate("document.querySelectorAll('#prompt-agent-references img')[1].alt.endsWith('站台 3')"));
