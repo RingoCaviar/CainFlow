@@ -1,4 +1,5 @@
 import { confirmAction } from '../ui/app-dialogs.js';
+import { winterEvent, winterPreference, updateWinterSnow } from '../ui/winter-event.js';
 /**
  * Handles general settings rendering, notification sound, image save warnings, and cache usage.
  */
@@ -643,6 +644,17 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
                             </label>
                         </div>
                     </div>
+                    ${winterEvent.enabled ? `
+                    <div class="general-settings-field-divider" aria-hidden="true"></div>
+                    <div class="card-field">
+                        <div class="general-settings-control-row">
+                            ${dialogs.renderGeneralSettingsHelpLabel('冬日飘雪', '在画布上持续飘雪。关闭后立即停止。飘雪遵循装饰动画和系统减少动态效果设置。', { emphasis: true, controlId: 'setting-winter-snow' })}
+                            <label class="toggle-switch">
+                                <input type="checkbox" role="switch" id="setting-winter-snow" aria-label="冬日飘雪" ${localStorageRef.getItem(winterPreference) !== '0' ? 'checked' : ''}>
+                                <span class="toggle-slider"></span>
+                            </label>
+                        </div>
+                    </div>` : ''}
                     <div class="general-settings-field-divider" aria-hidden="true"></div>
                     <div class="card-field">
                         <div class="general-settings-control-row">
@@ -1100,10 +1112,15 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
             saveState();
         });
 
+        documentRef.getElementById('setting-winter-snow')?.addEventListener('change', event => {
+            localStorageRef.setItem(winterPreference, event.target.checked ? '1' : '0');
+            void updateWinterSnow(localStorageRef);
+        });
         globalAnimationInput?.addEventListener('change', (event) => {
             state.globalAnimationEnabled = event.target.checked;
             state.connectionFlowAnimationEnabled = state.globalAnimationEnabled;
             applyGlobalAnimationSetting();
+            void updateWinterSnow(localStorageRef);
             updateAllConnections();
             saveState();
         });

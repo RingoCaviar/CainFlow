@@ -32,6 +32,7 @@ import {
 } from '../services/api-client.js';
 import { createSystemNotificationService } from '../services/system-notification-service.js';
 import { diskStorage } from '../services/storage-documents.js';
+import { updateWinterSnow } from '../features/ui/winter-event.js';
 import { migrateAutoCompactTokens, readAutoCompactTokens, readCompactionModelId, readCompactionProviderId, readDiscardOverLimitContext } from '../features/prompt-agent/auto-compact-preference.js';
 import {
     createBezierPath as createBezierPathService,
@@ -2694,6 +2695,7 @@ await getConversationWorkbenchControllerApi().init().catch((error) => {
     showToast(`加载对话工作台失败：${error.message}`, 'error');
 });
 getConversationToolbarControllerApi().init();
+void updateWinterSnow(diskStorage);
 
 return {
     state,

@@ -1,0 +1,334 @@
+// Sprites are painted once per showing. The animation needs no image downloads.
+function makeSprites(lightTheme) {
+    return Array.from({ length: 7 }, (_, index) => {
+        const tile = document.createElement('canvas');
+        tile.width = tile.height = 64;
+        const ctx = tile.getContext('2d');
+        ctx.translate(32, 32);
+        const tint = lightTheme ? '106,139,162' : '229,245,255';
+        if (index < 2) {
+            const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 27);
+            glow.addColorStop(0, 'rgba(' + tint + ',.94)');
+            glow.addColorStop(.4, 'rgba(' + tint + ',.55)');
+            glow.addColorStop(1, 'rgba(' + tint + ',0)');
+            ctx.fillStyle = glow;
+            ctx.fillRect(-31, -31, 62, 62);
+        } else {
+            ctx.strokeStyle = 'rgb(' + tint + ')';
+            ctx.lineCap = 'round';
+            ctx.lineWidth = index % 2 ? 2.1 : 2.7;
+            for (let arm = 0; arm < 6; arm++) {
+                ctx.rotate(Math.PI / 3);
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.lineTo(0, -23 - index % 4);
+                for (let branch = 1; branch <= 3; branch++) {
+                    const y = -branch * 5, length = (4 - branch) * 2 + index % 3;
+                    for (const side of [-1, 1]) {
+                        ctx.moveTo(0, y);
+                        ctx.lineTo(side * length, y - length * .86);
+                    }
+                }
+                ctx.stroke();
+            }
+        }
+        return tile;
+    });
+}
+
+const capHeight = 58;
+const capBaseline = capHeight - 4;
+const snowbankHalfLifeSeconds = 20;
+
+function paintSnowbank(surface, ledge, x, y, light) {
+    const heights = ledge.live;
+    // Two continuous contours give the powder a sunlit crown and a shaded front face.
+    const front = surface.createLinearGradient(0, y - 23, 0, y + 2);
+    front.addColorStop(0, '#edf5fb');
+    front.addColorStop(.74, light ? '#ccdfed' : '#dae8f2');
+    front.addColorStop(1, light ? '#9fb6c9' : '#aabfcf');
+    const powder = surface.createLinearGradient(0, y - 43, 0, y);
+    powder.addColorStop(0, '#ffffff');
+    powder.addColorStop(.48, '#f4f9fd');
+    powder.addColorStop(1, light ? '#d7e6f1' : '#e3eef7');
+    for (const crown of [false, true]) {
+        surface.fillStyle = crown ? powder : front;
+        surface.beginPath();
+        surface.moveTo(x, y);
+        for (let i = 0; i < heights.length; i++) {
+            surface.lineTo(x + i * 3, y - heights[i]);
+        }
+        for (let i = heights.length - 1; i >= 0; i--) {
+            const fraction = .32 + .10 * Math.sin(i * .098 + ledge.phase);
+            const lower = crown ? -heights[i] * fraction : Math.min(2.4, heights[i] * .14);
+            surface.lineTo(x + i * 3, y + lower);
+        }
+        surface.closePath();
+        surface.fill();
+    }
+    surface.fillStyle = 'rgba(134,166,187,.28)';
+    for (let i = 3; i < heights.length - 1; i += 4) {
+        if (heights[i] < 5) continue;
+        const grain = .55 + .22 * Math.sin(i * 1.76 + ledge.phase);
+        surface.fillRect(x + i * 3, y - heights[i] * grain, 1.2, .8);
+    }
+}
+
+export function startSnow() {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    canvas.id = 'winter-snow';
+    canvas.setAttribute('aria-hidden', 'true');
+    canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:var(--layer-toolbar)';
+    const resize = () => {
+        canvas.width = innerWidth;
+        canvas.height = innerHeight;
+    };
+    resize();
+    const isLight = () => ['light', 'paper', 'pink', 'glass-light'].includes(document.documentElement.dataset.appTheme);
+    let light = isLight(), sprites = makeSprites(light);
+    const flakes = Array.from({ length: 78 }, (_, i) => {
+        const far = i < 44, near = i > 73;
+        return {
+            x: Math.random() * innerWidth, y: Math.random() * innerHeight, phase: Math.random() * 6.28,
+            size: far ? 2 + Math.random() * 3 : near ? 17 + Math.random() * 9 : 7 + Math.random() * 7,
+            sprite: far || near ? i % 2 : 2 + i % 5,
+            speed: far ? 18 + Math.random() * 17 : near ? 89 + Math.random() * 31 : 37 + Math.random() * 24,
+            alpha: far ? .37 : near ? .3 : .8
+        };
+    });
+    let ledges = [], nextScan = 0, lastPointer, interactiveUntil = 0;
+    const powder = [];
+    const layer = document.getElementById('nodes-layer');
+    const viewport = document.getElementById('canvas-container');
+    const candidates = new Map();
+    const visibility = new IntersectionObserver(entries => {
+        for (const { target, isIntersecting } of entries) {
+            if (isIntersecting && target.parentElement === layer) {
+                if (!candidates.has(target)) candidates.set(target, makeLedge(target));
+            } else {
+                discard(target);
+            }
+        }
+    }, { root: viewport });
+    function makeLedge(el) {
+        return { el, live: [], depth: [], phase: Math.random() * Math.PI * 2 };
+    }
+    function discard(el) {
+        candidates.get(el)?.cap?.remove();
+        candidates.delete(el);
+    }
+    function observeCard(el) {
+        if (el.classList?.contains('node')) visibility.observe(el);
+    }
+    const membership = new MutationObserver(records => {
+        for (const record of records) {
+            for (const el of record.removedNodes) {
+                if (el.nodeType !== 1) continue;
+                visibility.unobserve(el);
+                discard(el);
+            }
+            for (const el of record.addedNodes) observeCard(el);
+        }
+    });
+    if (layer) {
+        for (const card of layer.children) observeCard(card);
+        membership.observe(layer, { childList: true });
+    }
+    const agentPanel = document.querySelector('.prompt-agent-panel');
+    const inputRow = agentPanel?.querySelector('.prompt-agent-input-row');
+    const agentHeader = agentPanel?.querySelector('.prompt-agent-header');
+    const inputLedge = inputRow && makeLedge(inputRow);
+    const headerLedge = agentHeader && makeLedge(agentHeader);
+    const agentLedges = [headerLedge, inputLedge].filter(Boolean);
+    function position(ledge, rect) {
+        // The node owns the settled snow so the compositor moves both on the same frame.
+        if (ledge !== headerLedge && !ledge.cap?.isConnected) {
+            const cap = document.createElement('canvas');
+            cap.className = 'winter-snow-cap';
+            cap.setAttribute('aria-hidden', 'true');
+            cap.width = 0;
+            cap.height = capHeight;
+            cap.style.cssText = 'position:absolute;left:10px;pointer-events:none';
+            cap.style.top = -capBaseline + 'px';
+            cap.style.height = capHeight + 'px';
+            ledge.el.append(cap);
+            ledge.cap = cap;
+            ledge.ctx = cap.getContext('2d');
+        }
+        const width = ledge.cap ? ledge.el.clientWidth : rect.width;
+        const scale = ledge.cap ? rect.width / (ledge.el.offsetWidth || 1) : 1;
+        ledge.x = rect.left + (10 + (ledge.cap ? ledge.el.clientLeft : 0)) * scale;
+        ledge.y = rect.top + (ledge.cap ? ledge.el.clientTop * scale : 0);
+        ledge.step = 3 * scale;
+        const span = Math.max(0, Math.floor(width - 20));
+        if (ledge.cap && ledge.cap.width !== span) {
+            ledge.cap.width = span;
+            ledge.cap.style.width = span + 'px';
+        }
+        const count = Math.ceil(span / 3);
+        if (ledge.live.length !== count) {
+            ledge.live = Array(count).fill(0);
+            ledge.depth = ledge.live.map((_, i) => {
+                const x = i / Math.max(1, count - 1);
+                const drift = .32 + .12 * Math.sin(ledge.phase);
+                const mound = Math.exp(-((x - drift) ** 2) / .034);
+                const ripples = 3 * Math.cos(x * 17 + ledge.phase) + 1.2 * Math.sin(i * .36 + ledge.phase);
+                const shoulder = Math.exp(-((x - .77) ** 2) / .018);
+                const height = Math.sin(Math.PI * x) ** .48 * (24 + 24 * mound + 9 * shoulder + ripples);
+                return ledge === inputLedge ? height * .23 : height;
+            });
+        }
+    }
+    function sweep(event) {
+        const from = lastPointer;
+        lastPointer = event.buttons ? null : event;
+        if (!from || !lastPointer || from.pointerId !== event.pointerId) return;
+        const dx = event.clientX - from.clientX;
+        const dy = event.clientY - from.clientY;
+        if (!dx && !dy) return;
+        for (const l of ledges) {
+            if (!l.step || Math.min(from.clientY, event.clientY) > l.y + 8 ||
+                Math.max(from.clientY, event.clientY) < l.y - capBaseline * l.step / 3 - 3) continue;
+            const start = Math.max(0, Math.floor((Math.min(from.clientX, event.clientX) - l.x) / l.step) - 5);
+            const end = Math.min(l.live.length, Math.ceil((Math.max(from.clientX, event.clientX) - l.x) / l.step) + 6);
+            for (let i = start; i < end; i++) {
+                const height = l.live[i];
+                if (height < 1.3) continue;
+                const x = l.x + i * l.step;
+                // Intersect the stroke with this column's brush width, then with its snow height.
+                const radius = 5 * l.step;
+                if (!dx && Math.abs(from.clientX - x) > radius) continue;
+                const center = dx ? (x - from.clientX) / dx : 0;
+                const reach = dx ? radius / Math.abs(dx) : 1;
+                const enter = Math.max(0, center - reach);
+                const leave = Math.min(1, center + reach);
+                if (enter > leave) continue;
+                const y1 = from.clientY + dy * enter, y2 = from.clientY + dy * leave;
+                if (Math.max(y1, y2) < l.y - height * l.step / 3 - 3 || Math.min(y1, y2) > l.y + 8) continue;
+                if (height > 4 && powder.length < 120) {
+                    powder.push({ x, y: l.y - Math.random() * height * l.step / 3, age: 0, r: .7 + Math.random() * 1.5,
+                        vx: Math.sign(dx) * (19 + Math.random() * 96), vy: -14 - Math.random() * 52 });
+                }
+                l.live[i] *= .12;
+                interactiveUntil = event.timeStamp + 220;
+            }
+        }
+    }
+
+    const events = new AbortController();
+
+    let request, previous = performance.now(), started = previous;
+    function stop() {
+        cancelAnimationFrame(request);
+        events.abort();
+        membership.disconnect();
+        visibility.disconnect();
+        for (const ledge of candidates.values()) ledge.cap?.remove();
+        candidates.clear();
+        inputLedge?.cap?.remove();
+        canvas.remove();
+
+    }
+    function frame(now) {
+        const t = (now - started) / 1000;
+        const interval = now < interactiveUntil ? 1000 / 64 : 1000 / 32;
+        if (now - previous < interval) {
+            request = requestAnimationFrame(frame);
+            return;
+        }
+        const dt = Math.min(.08, (now - previous) / 1000);
+        previous = now;
+        const growth = -Math.expm1(-Math.LN2 * dt / snowbankHalfLifeSeconds);
+        if (t >= nextScan) {
+            nextScan = t + 1;
+            if (light !== isLight()) { light = isLight(); sprites = makeSprites(light); }
+        }
+        ledges.length = 0;
+        const bounds = candidates.size && viewport?.getBoundingClientRect();
+        for (const ledge of candidates.values()) {
+            const rect = ledge.el.getBoundingClientRect();
+            if (!bounds || !rect.width || !rect.height || rect.top < bounds.top || rect.top >= bounds.bottom ||
+                rect.right <= bounds.left || rect.left >= bounds.right || ledge.el.classList.contains('is-virtualized')) {
+                ledge.cap?.remove();
+                continue;
+            }
+            position(ledge, rect);
+            ledges.push(ledge);
+        }
+        if (agentPanel?.classList.contains('active')) {
+            for (const ledge of agentLedges) {
+                const rect = ledge.el.getBoundingClientRect();
+                if (!rect.width || !rect.height || rect.top < 0 || rect.top >= innerHeight ||
+                    rect.right <= 0 || rect.left >= innerWidth) continue;
+                position(ledge, rect);
+                ledges.push(ledge);
+            }
+        } else if (inputLedge?.cap?.isConnected) {
+            inputLedge.cap.remove();
+        }
+        const fade = Math.min(1, t / .7);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        for (const p of flakes) {
+            const oldY = p.y;
+            p.x += (12 + 15 * Math.sin(t * .82 + p.phase) + 8 * Math.sin(t * 1.5 + p.y * .01)) * dt;
+            p.y += p.speed * dt;
+            if (p.x > innerWidth + 15) p.x = -14;
+            if (p.y > innerHeight + 15) { p.y = -10; p.x = Math.random() * innerWidth; }
+            for (const l of ledges) {
+                const i = Math.floor((p.x - l.x) / l.step);
+                if (p.sprite < 2 || i < 0 || i >= l.live.length) continue;
+                const snowTop = l.y - l.live[i] * l.step / 3;
+                if (oldY > snowTop || p.y < snowTop) continue;
+                l.live[i] = Math.min(l === inputLedge ? 12 : capBaseline - 1, l.live[i] + .35);
+                p.y = -10;
+                p.x = Math.random() * innerWidth;
+                break;
+            }
+            ctx.save(); ctx.globalAlpha = p.alpha * fade;
+            ctx.translate(p.x, p.y); ctx.rotate(p.phase + t * .34);
+            ctx.scale(.69 + .31 * Math.cos(p.phase + t * .8) ** 2, 1);
+            ctx.drawImage(sprites[p.sprite], -p.size / 2, -p.size / 2, p.size, p.size);
+            ctx.restore();
+        }
+        ctx.globalAlpha = fade;
+        for (const l of ledges) {
+            if (!l.live.length) continue;
+            const surface = l.ctx || ctx;
+            const x = l.cap ? 0 : l.x;
+            const y = l.cap ? capBaseline : l.y;
+            if (l.cap) {
+                surface.clearRect(0, 0, l.cap.width, l.cap.height);
+                surface.globalAlpha = fade;
+            }
+            for (let i = 0; i < l.live.length; i++) {
+                l.live[i] += (l.depth[i] - l.live[i]) * growth;
+            }
+            paintSnowbank(surface, l, x, y, light);
+        }
+        for (let i = powder.length - 1; i >= 0; i--) {
+            const p = powder[i]; p.age += dt;
+            if (p.age > 1) { powder.splice(i, 1); continue; }
+            p.vy += 135 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+            ctx.globalAlpha = fade * (1 - p.age); ctx.fillStyle = light ? '#849eb5' : '#edf8ff';
+            ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        request = requestAnimationFrame(frame);
+    }
+    document.body.append(canvas);
+    const options = { signal: events.signal, passive: true };
+    document.addEventListener('pointermove', sweep, options);
+    const resetStroke = () => { lastPointer = null; };
+    for (const type of ['pointerdown', 'pointercancel', 'pointerup']) {
+        document.addEventListener(type, resetStroke, options);
+    }
+    document.addEventListener('pointerout', event => {
+        if (!event.relatedTarget) resetStroke();
+    }, options);
+    window.addEventListener('blur', resetStroke, options);
+    window.addEventListener('resize', resize, options);
+    request = requestAnimationFrame(frame);
+    return stop;
+}

@@ -1,0 +1,213 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { NODE_CONFIGS } from '../js/nodes/registry.js';
+
+import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
+
+const flag = enabled => `import('/js/features/ui/winter-event.js').then(({ winterEvent }) => { winterEvent.enabled = ${enabled}; })`;
+const session = { autoCheckUpdatesOnLoad: false, nodes: [{ id: 'winter-source', type: 'ImageImport', x: 110, y: 155 }] };
+const openSettings = app => app.evaluate("document.querySelector('#btn-settings').click();document.querySelector('#settings-tab-button-general').click();document.querySelector('#general-settings-category-canvas').click()");
+const canvas = "document.querySelector('#winter-snow')";
+
+test('winter snow plays on startup, permits node dragging, and remembers its switch and plays again on a fresh launch', async () => {
+    await withAppBrowser(session, async app => {
+        await app.waitFor(canvas);
+        assert.equal(await app.evaluate('getComputedStyle(' + canvas + ').pointerEvents'), 'none');
+        const rect = () => app.evaluate("document.querySelector('#winter-source').getBoundingClientRect().toJSON()");
+        const start = await rect();
+        const x = start.left + 12, y = start.top + 12;
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+        await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 65, y: y + 25, button: 'left', buttons: 1 });
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + 65, y: y + 25, button: 'left', clickCount: 1 });
+        assert.ok((await rect()).left > start.left + 30);
+        await openSettings(app);
+        await app.evaluate("document.querySelector('#setting-winter-snow').click()");
+        assert.equal(await app.evaluate('Boolean(' + canvas + ')'), false);
+        await reloadAppBrowser(app);
+        await openSettings(app);
+        assert.equal(await app.evaluate("document.querySelector('#setting-winter-snow').checked"), false);
+        await app.evaluate("document.querySelector('#setting-winter-snow').click()");
+        await reloadAppBrowser(app);
+        await app.waitFor(canvas);
+    }, { initScript: flag(true) });
+});
+
+test('disabled feature omits the renderer and seasonal settings row', async () => {
+    await withAppBrowser(session, async app => {
+        await openSettings(app);
+        assert.equal(await app.evaluate("Boolean(document.querySelector('#winter-snow,#setting-winter-snow'))"), false);
+        assert.equal(await app.evaluate("performance.getEntriesByType('resource').some(e => e.name.endsWith('/winter-snow.js'))"), false);
+    }, { initScript: flag(false) });
+});
+
+test('winter snow yields to reduced motion and image preview', async () => {
+    await withAppBrowser(session, async app => {
+        await app.waitFor(canvas);
+        await app.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+        await app.waitFor('!' + canvas);
+        await app.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+
+        await app.waitFor(canvas);
+        await app.evaluate("const preview = document.createElement('div'); preview.className='fullscreen-overlay'; document.body.append(preview)");
+        await app.waitFor('!' + canvas);
+        await app.evaluate("document.querySelector('.fullscreen-overlay').remove()");
+        await app.waitFor(canvas);
+    }, { initScript: flag(true) });
+});
+
+test('snow keeps drawing beyond the original opening sequence', { timeout: 45000 }, async () => {
+    await withAppBrowser(session, async app => {
+        await app.waitFor(canvas);
+        await new Promise(resolve => setTimeout(resolve, 26000));
+        const pixels = () => app.evaluate("document.querySelector('#winter-snow').toDataURL()");
+        const first = await pixels();
+        await new Promise(resolve => setTimeout(resolve, 150));
+        assert.notEqual(await pixels(), first);
+    }, { initScript: flag(true) });
+});
+
+test('settled snow follows a panned and zoomed node between particle frames', async () => {
+    await withAppBrowser(session, async app => {
+        await app.waitFor(canvas);
+        await new Promise(resolve => setTimeout(resolve, 1800));
+        const result = await app.evaluate(`(() => {
+            const node = document.querySelector('#winter-source');
+            const field = document.querySelector('#winter-snow').getContext('2d');
+            const before = node.getBoundingClientRect();
+            const x = Math.round(before.left + before.width * .25);
+            const y = Math.floor(before.top) - 1;
+            const layer = node.parentElement;
+            layer.style.transformOrigin = '0 0';
+            layer.style.transform = 'translate(-150px, 70px) scale(1.25)';
+            const after = node.getBoundingClientRect();
+            const cap = node.querySelector('.winter-snow-cap');
+            const bounds = cap?.getBoundingClientRect();
+            return {
+                moved: Math.abs(after.top - before.top) > 30,
+                stale: Array.from(field.getImageData(x, y, 20, 1).data).filter((v,i) => i % 4 === 3 && v > 180).length,
+                attached: bounds && Math.abs(bounds.bottom - after.top) < 8 && bounds.width > after.width * .7,
+                painted: cap && cap.getContext('2d').getImageData(0,0,cap.width,cap.height).data.some((v,i) => i % 4 === 3 && v > 180)
+            };
+        })()`);
+        assert.ok(result.moved);
+        assert.ok(result.stale < 10, 'a strip of settled snow remained at the previous screen position');
+        assert.ok(result.attached && result.painted);
+    }, { initScript: flag(true) });
+});
+
+test('accumulated powder forms a raised crest that can be swept away', async () => {
+    await withAppBrowser(session, async app => {
+        await app.waitFor("document.querySelector('.winter-snow-cap')");
+        await new Promise(resolve => setTimeout(resolve, 2500));
+        const visibleRows = await app.evaluate(`(() => {
+            const cap = document.querySelector('.winter-snow-cap');
+            const pixels = cap.getContext('2d').getImageData(0, 0, cap.width, cap.height).data;
+            const first = pixels.findIndex((v, i) => i % 4 === 3 && v > 180);
+            return first < 0 ? 0 : cap.height - Math.floor(first / (4 * cap.width));
+        })()`);
+        assert.ok(visibleRows > 0 && visibleRows < 16, 'snow starts as a thin layer');
+        await app.waitFor(`(() => {
+            const cap = document.querySelector('#winter-source > .winter-snow-cap');
+            const above = cap.height - 4 - 32;
+            return cap.getContext('2d').getImageData(0, 0, cap.width, above + 1).data
+                .some((v, i) => i % 4 === 3 && v > 180);
+        })()`, 100000);
+        const result = await app.evaluate(`(async () => {
+            const cap = document.querySelector('.winter-snow-cap');
+            const ctx = cap.getContext('2d');
+            const crest = () => {
+                const pixels = ctx.getImageData(0, 0, cap.width, cap.height).data;
+                for (let y = 0; y < cap.height; y++) {
+                    for (let x = 0; x < cap.width; x++) {
+                        if (pixels[(y * cap.width + x) * 4 + 3] > 180) return { x, y };
+                    }
+                }
+            };
+            const peak = crest();
+            const rect = cap.getBoundingClientRect();
+            const x = rect.left + peak.x * rect.width / cap.width;
+            const y = rect.top + peak.y * rect.height / cap.height;
+            for (const clientX of [x - 3, x]) {
+                document.dispatchEvent(new PointerEvent('pointermove', { clientX, clientY: y }));
+            }
+            await new Promise(r => setTimeout(r, 120));
+            return ctx.getImageData(peak.x, peak.y + 2, 1, 1).data[3] < 30;
+        })()`);
+        assert.ok(result, 'the visible snow crest should clear under the pointer');
+    }, { initScript: flag(true) });
+});
+
+test('a fast sweep clears the snow between sparse pointer samples', async () => {
+    await withAppBrowser(session, async app => {
+        await app.waitFor("document.querySelector('.winter-snow-cap')");
+        const cleared = await app.evaluate(`(async () => {
+            const cap = document.querySelector('.winter-snow-cap');
+            const ctx = cap.getContext('2d');
+            const middle = Math.floor(cap.width / 2), y = cap.height - 8;
+            const alpha = () => ctx.getImageData(middle, y, 1, 1).data[3];
+            for (let i = 0; i < 120 && alpha() < 200; i++) await new Promise(r => setTimeout(r, 80));
+            if (alpha() < 200) return false;
+            const rect = cap.getBoundingClientRect();
+            for (const fraction of [.15, .85]) {
+                document.dispatchEvent(new PointerEvent('pointermove', {
+                    clientX: rect.left + fraction * rect.width, clientY: rect.top + y * rect.height / cap.height
+                }));
+            }
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            return alpha() < 30;
+        })()`);
+        assert.ok(cleared, 'a single long stroke should clear its midpoint');
+    }, { initScript: flag(true) });
+});
+
+test('every visible registered node can accumulate snow in the same workflow', async () => {
+    const nodes = Object.keys(NODE_CONFIGS).map((type, i) => ({
+        id: 'snow-' + type, type, x: 40 + (i % 6) * 110, y: 90 + Math.floor(i / 6) * 100
+    }));
+    await withAppBrowser({ ...session, nodes }, async app => {
+        await app.waitFor(canvas);
+        const missing = await app.evaluate(`(async () => {
+            const ids = ${JSON.stringify(nodes.map(n => n.id))};
+            const missing = () => ids.filter(id => {
+                const cap = document.getElementById(id)?.querySelector('.winter-snow-cap');
+                return !cap || !cap.getContext('2d').getImageData(0, 0, cap.width, cap.height)
+                    .data.some((value, i) => i % 4 === 3 && value > 180);
+            });
+            for (let i = 0; i < 30 && missing().length; i++) await new Promise(r => setTimeout(r, 100));
+            return missing();
+        })()`);
+        assert.deepEqual(missing, []);
+    }, { initScript: flag(true) });
+});
+
+test('panning a node out of the viewport releases its snow and returning restores it', async () => {
+    await withAppBrowser(session, async app => {
+        const cap = "document.querySelector('#winter-source > .winter-snow-cap')";
+        await app.waitFor(cap);
+        await app.evaluate("document.querySelector('#nodes-layer').style.translate = '200vw 0'");
+        await app.waitFor('!' + cap);
+        await app.evaluate("document.querySelector('#nodes-layer').style.translate = ''");
+        await app.waitFor(cap);
+    }, { initScript: flag(true) });
+});
+
+test('Agent input accumulates snow on its upper edge while open', async () => {
+    await withAppBrowser(session, async app => {
+        const cap = "document.querySelector('.prompt-agent-input-row > .winter-snow-cap')";
+        await app.evaluate("document.getElementById('btn-prompt-agent').click()");
+        await app.waitFor(cap);
+        await app.waitFor(`(() => {
+            const c = ${cap};
+            return c?.width && c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((v,i) => i % 4 === 3 && v > 80);
+        })()`);
+        await app.evaluate("const input = document.querySelector('#prompt-agent-input'); input.focus(); input.value = 'one\\ntwo\\nthree'; input.dispatchEvent(new Event('input', {bubbles: true}))");
+        assert.ok(await app.evaluate(`(() => {
+            const c = ${cap};
+            return document.activeElement.id === 'prompt-agent-input' && getComputedStyle(c).pointerEvents === 'none' &&
+                Math.abs(c.getBoundingClientRect().bottom - c.parentElement.getBoundingClientRect().top) < 7;
+        })()`));
+        await app.evaluate("document.getElementById('btn-prompt-agent').click()");
+        await app.waitFor('!' + cap);
+    }, { initScript: flag(true) });
+});
