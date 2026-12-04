@@ -2330,6 +2330,7 @@ export function createNodeLifecycleApi({
             if (state.connections.length !== before) removedConnections = true;
             cleanupElementResources(node.el);
             disconnectNodeSizeObserver(node);
+            node.el.dispatchEvent?.(new Event('canvas-node-removing', { bubbles: true }));
             node.el.remove();
             state.nodes.delete(nid);
             removedIds.push(nid);

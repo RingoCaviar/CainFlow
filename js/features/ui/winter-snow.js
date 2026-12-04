@@ -100,6 +100,7 @@ export function startSnow() {
     });
     let ledges = [], nextScan = 0, lastPointer, interactiveUntil = 0;
     const powder = [];
+    const fallingBanks = [];
     const layer = document.getElementById('nodes-layer');
     const viewport = document.getElementById('canvas-container');
     const candidates = new Map();
@@ -113,7 +114,7 @@ export function startSnow() {
         }
     }, { root: viewport });
     function makeLedge(el) {
-        return { el, live: [], depth: [], phase: Math.random() * Math.PI * 2 };
+        return { el, live: [], depth: [], lastSlide: -Infinity, phase: Math.random() * Math.PI * 2 };
     }
     function discard(el) {
         candidates.get(el)?.cap?.remove();
@@ -125,7 +126,7 @@ export function startSnow() {
     const membership = new MutationObserver(records => {
         for (const record of records) {
             for (const el of record.removedNodes) {
-                if (el.nodeType !== 1) continue;
+                if (el.nodeType !== 1 || el.parentElement === layer) continue;
                 visibility.unobserve(el);
                 discard(el);
             }
@@ -170,6 +171,8 @@ export function startSnow() {
         const count = Math.ceil(span / 3);
         if (ledge.live.length !== count) {
             ledge.live = Array(count).fill(0);
+            ledge.strokeFloor = Array(count).fill(0);
+            ledge.strokeMark = Array(count).fill(-1);
             ledge.depth = ledge.live.map((_, i) => {
                 const x = i / Math.max(1, count - 1);
                 const drift = .32 + .12 * Math.sin(ledge.phase);
@@ -181,18 +184,58 @@ export function startSnow() {
             });
         }
     }
+    function slideEdge(ledge, index, direction, pushed, now) {
+        const count = ledge.live.length;
+        const edgeDistance = direction < 0 ? index : count - 1 - index;
+        const width = Math.min(10, Math.floor(count / 4));
+        if (width < 3 || edgeDistance > width || now - ledge.lastSlide < (pushed ? 1100 : 9000)) return;
+        const shoulder = direction < 0 ? width - 1 : count - width;
+        const height = ledge.live[shoulder];
+        const small = ledge === inputLedge;
+        if (height < (small ? 2.4 : 6) || (!pushed && height < ledge.depth[shoulder] * .9)) return;
+        let volume = 0;
+        for (let k = 0; k < width; k++) {
+            const i = direction < 0 ? k : count - 1 - k;
+            const removed = ledge.live[i] * .66 * (1 - k / width);
+            ledge.live[i] -= removed;
+            volume += removed;
+        }
+        ledge.lastSlide = now;
+        interactiveUntil = Math.max(interactiveUntil, now + 660);
+        const scale = ledge.step / 3;
+        const radius = Math.min(small ? 2.6 : 7, Math.sqrt(volume) * .76) * scale;
+        const pieces = small ? 3 : 7;
+        for (let j = 0; j < pieces && powder.length < 120; j++) {
+            const distance = j === 0 ? 2 : Math.random() * width;
+            const r = j === 0 ? radius : radius * (.16 + .29 * Math.random());
+            powder.push({
+                x: ledge.x + (direction < 0 ? distance : count - 1 - distance) * ledge.step,
+                y: ledge.y - height * scale * .42, age: 0, r, clump: j === 0,
+                vx: direction * (pushed ? 65 : 48) * (.8 + .4 * Math.random()) * scale,
+                vy: -scale * (3 + Math.random() * 14)
+            });
+        }
+    }
+
+    let stroke = 0;
     function sweep(event) {
         const from = lastPointer;
         lastPointer = event.buttons ? null : event;
-        if (!from || !lastPointer || from.pointerId !== event.pointerId) return;
+        if (!from || !lastPointer || from.pointerId !== event.pointerId) { stroke++; return; }
+        if (event.timeStamp - from.timeStamp > 150) stroke++;
         const dx = event.clientX - from.clientX;
         const dy = event.clientY - from.clientY;
         if (!dx && !dy) return;
+        const speed = Math.hypot(dx, dy) / Math.max(4, event.timeStamp - from.timeStamp);
+        const intensity = Math.max(0, Math.min(1, (speed - .12) / .65));
+        const direction = Math.sign(dx);
         for (const l of ledges) {
             if (!l.step || Math.min(from.clientY, event.clientY) > l.y + 8 ||
                 Math.max(from.clientY, event.clientY) < l.y - capBaseline * l.step / 3 - 3) continue;
             const start = Math.max(0, Math.floor((Math.min(from.clientX, event.clientX) - l.x) / l.step) - 5);
             const end = Math.min(l.live.length, Math.ceil((Math.max(from.clientX, event.clientX) - l.x) / l.step) + 6);
+            let pushed = 0;
+            let leading = -1;
             for (let i = start; i < end; i++) {
                 const height = l.live[i];
                 if (height < 1.3) continue;
@@ -207,17 +250,81 @@ export function startSnow() {
                 if (enter > leave) continue;
                 const y1 = from.clientY + dy * enter, y2 = from.clientY + dy * leave;
                 if (Math.max(y1, y2) < l.y - height * l.step / 3 - 3 || Math.min(y1, y2) > l.y + 8) continue;
-                if (height > 4 && powder.length < 120) {
-                    powder.push({ x, y: l.y - Math.random() * height * l.step / 3, age: 0, r: .7 + Math.random() * 1.5,
-                        vx: Math.sign(dx) * (19 + Math.random() * 96), vy: -14 - Math.random() * 52 });
+                // A slow pass skims the crown. Repeated samples over one column keep the same groove.
+                if (l.strokeMark[i] !== stroke) {
+                    l.strokeMark[i] = stroke;
+                    l.strokeFloor[i] = height;
                 }
-                l.live[i] *= .12;
+                const remaining = Math.min(height, l.strokeFloor[i] * (.64 - .52 * intensity));
+                const removed = height - remaining;
+                if (removed < .05) continue;
+                l.live[i] = remaining;
+                pushed += removed * .55 * (1 - intensity);
+                if (leading < 0 || direction >= 0) leading = i;
+                if (intensity > .22 && height > 3 && powder.length < 120) {
+                    const r = .7 + Math.random() * 1.6;
+                    powder.push({ x, y: l.y - height * l.step / 3, age: 0, r,
+                        vx: (direction || (Math.random() < .5 ? -1 : 1)) * intensity * (75 + Math.random() * 90) / r,
+                        vy: -(24 + intensity * 60) * (.55 + Math.random() * .6) });
+                }
                 interactiveUntil = event.timeStamp + 220;
+            }
+            if (leading >= 0 && direction && pushed > 0) {
+                const limit = l === inputLedge ? 12 : capBaseline - 1;
+                for (let offset = 1; offset <= 5; offset++) {
+                    const i = leading + direction * offset;
+                    if (i < 0 || i >= l.live.length) break;
+                    if (l.strokeMark[i] !== stroke) {
+                        l.strokeMark[i] = stroke;
+                        l.strokeFloor[i] = l.live[i];
+                    }
+                    l.live[i] = Math.min(limit, l.live[i] + pushed * (6 - offset) / 15);
+                }
+                if (intensity < .35) slideEdge(l, leading, direction, true, event.timeStamp);
             }
         }
     }
 
     const events = new AbortController();
+    layer?.addEventListener('canvas-node-removing', ({ target }) => {
+        const ledge = candidates.get(target);
+        if (fallingBanks.length >= 3 || !ledge?.cap?.isConnected || !ledge.live.some(h => h > 2)) return;
+        const rect = ledge.cap.getBoundingClientRect();
+        const bounds = viewport.getBoundingClientRect();
+        if (!rect.width || !rect.height || rect.right <= bounds.left || rect.left >= bounds.right ||
+            rect.bottom <= bounds.top || rect.top >= bounds.bottom) return;
+        const start = performance.now();
+        fallingBanks.push({ cap: ledge.cap, id: target.id, rect, start });
+        interactiveUntil = Math.max(interactiveUntil, start + 830);
+    }, { signal: events.signal });
+
+    function drawFallingBanks(now) {
+        for (let i = fallingBanks.length - 1; i >= 0; i--) {
+            const { cap, id, rect, start } = fallingBanks[i];
+            const age = (now - start) / 1000;
+            if (age >= .83 || document.getElementById(id)) {
+                fallingBanks.splice(i, 1);
+                continue;
+            }
+            // Reuse the last painted snowbank, including any grooves the pointer left behind.
+            for (let piece = 0; piece < 3; piece++) {
+                const left = Math.round(cap.width * piece / 3);
+                const width = Math.round(cap.width * (piece + 1) / 3) - left;
+                if (!width) continue;
+                const t = Math.max(0, age - .14 - piece * .035);
+                const scale = rect.width / cap.width;
+                const drift = piece - 1;
+                ctx.save();
+                ctx.globalAlpha = Math.max(0, 1 - t / .62);
+                ctx.translate(rect.left + (left + width / 2) * scale + drift * 24 * t,
+                    rect.bottom + (210 + 40 * piece) * t * t);
+                ctx.rotate(drift * t * .55);
+                ctx.drawImage(cap, left, 0, width, cap.height, -width * scale / 2, -rect.height,
+                    width * scale, rect.height);
+                ctx.restore();
+            }
+        }
+    }
 
     let request, previous = performance.now(), started = previous;
     function stop() {
@@ -282,6 +389,7 @@ export function startSnow() {
                 const snowTop = l.y - l.live[i] * l.step / 3;
                 if (oldY > snowTop || p.y < snowTop) continue;
                 l.live[i] = Math.min(l === inputLedge ? 12 : capBaseline - 1, l.live[i] + .35);
+                slideEdge(l, i, i < l.live.length / 2 ? -1 : 1, false, now);
                 p.y = -10;
                 p.x = Math.random() * innerWidth;
                 break;
@@ -293,6 +401,7 @@ export function startSnow() {
             ctx.restore();
         }
         ctx.globalAlpha = fade;
+        drawFallingBanks(now);
         for (const l of ledges) {
             if (!l.live.length) continue;
             const surface = l.ctx || ctx;
@@ -310,9 +419,20 @@ export function startSnow() {
         for (let i = powder.length - 1; i >= 0; i--) {
             const p = powder[i]; p.age += dt;
             if (p.age > 1) { powder.splice(i, 1); continue; }
-            p.vy += 135 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+            p.vy += (75 + 65 * p.r) * dt; p.x += p.vx * dt; p.y += p.vy * dt;
             ctx.globalAlpha = fade * (1 - p.age); ctx.fillStyle = light ? '#849eb5' : '#edf8ff';
-            ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath();
+            if (p.clump) {
+                ctx.fillStyle = light ? '#b1c8da' : '#daeaf6';
+                ctx.ellipse(p.x, p.y, p.r, p.r * .65, Math.sign(p.vx) * p.age * 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.fillStyle = '#f4faff';
+                ctx.ellipse(p.x, p.y - p.r * .16, p.r * .82, p.r * .44, Math.sign(p.vx) * p.age * 3, 0, Math.PI * 2);
+            } else {
+                ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+            }
+            ctx.fill();
         }
         ctx.globalAlpha = 1;
         request = requestAnimationFrame(frame);

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { key } from './helpers/image-first-integrated-fixture.mjs';
 import { NODE_CONFIGS } from '../js/nodes/registry.js';
 
 import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
@@ -127,14 +128,24 @@ test('accumulated powder forms a raised crest that can be swept away', async () 
             const peak = crest();
             const rect = cap.getBoundingClientRect();
             const x = rect.left + peak.x * rect.width / cap.width;
-            const y = rect.top + peak.y * rect.height / cap.height;
-            for (const clientX of [x - 3, x]) {
-                document.dispatchEvent(new PointerEvent('pointermove', { clientX, clientY: y }));
+            const y = rect.bottom - 8 * rect.height / cap.height;
+            const start = performance.now();
+            function move(clientX, elapsed) {
+                const event = new PointerEvent('pointermove', { clientX, clientY: y });
+                Object.defineProperty(event, 'timeStamp', { value: start + elapsed });
+                document.dispatchEvent(event);
             }
+            move(x - 18, 0);
+            move(x + 18, 360);
             await new Promise(r => setTimeout(r, 120));
-            return ctx.getImageData(peak.x, peak.y + 2, 1, 1).data[3] < 30;
+            const middleY = Math.round((peak.y + cap.height - 4) / 2);
+            const alpha = y => ctx.getImageData(peak.x, y, 1, 1).data[3];
+            const shallowGroove = alpha(peak.y + 2) < 30 && alpha(middleY) > 180;
+            move(x - 18, 380);
+            await new Promise(r => setTimeout(r, 120));
+            return shallowGroove && alpha(middleY) < 30;
         })()`);
-        assert.ok(result, 'the visible snow crest should clear under the pointer');
+        assert.ok(result, 'a slow push leaves snow in the groove and a fast return clears it deeper');
     }, { initScript: flag(true) });
 });
 
@@ -209,5 +220,87 @@ test('Agent input accumulates snow on its upper edge while open', async () => {
         })()`));
         await app.evaluate("document.getElementById('btn-prompt-agent').click()");
         await app.waitFor('!' + cap);
+    }, { initScript: flag(true) });
+});
+
+test('mature edge snow detaches on a landing and a younger bank slides under an outward slow push', async () => {
+    await withAppBrowser(session, async app => {
+        for (const push of [false, true]) {
+            const result = await app.evaluate(`(async () => {
+                const { startSnow } = await import('/js/features/ui/winter-snow.js');
+                const realFrame = window.requestAnimationFrame, realRandom = Math.random;
+                let frame, seed = 173;
+                function simulate(action) {
+                    window.requestAnimationFrame = callback => { frame = callback; return 0; };
+                    Math.random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+                    try { return action(); } finally {
+                        window.requestAnimationFrame = realFrame;
+                        Math.random = realRandom;
+                    }
+                }
+                const start = performance.now(), stop = simulate(startSnow);
+                try {
+                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                    const field = document.querySelector('#winter-snow').getContext('2d');
+                    const ellipse = field.ellipse.bind(field);
+                    let first, last, elapsed = 0;
+                    field.ellipse = (x, y, ...rest) => {
+                        first ??= { x, y, elapsed };
+                        last = { x, y };
+                        return ellipse(x, y, ...rest);
+                    };
+                    const node = document.querySelector('#winter-source').getBoundingClientRect();
+                    while (elapsed < 240000 && (!first || elapsed < first.elapsed + 500)) {
+                        elapsed += 40;
+                        if (${push} && elapsed >= 32000 && elapsed <= 33760) {
+                            const progress = (elapsed - 32000) / 1760;
+                            const event = new PointerEvent('pointermove', {
+                                clientX: node.left + node.width * (.49 - .47 * progress), clientY: node.top - 5
+                            });
+                            Object.defineProperty(event, 'timeStamp', { value: start + elapsed });
+                            simulate(() => document.dispatchEvent(event));
+                        }
+                        simulate(() => frame(start + elapsed));
+                    }
+                    return first && { time: first.elapsed, drop: last.y - first.y, leftwards: last.x < first.x };
+                } finally { stop(); }
+            })()`);
+            assert.ok(result && result.drop > 8, 'a detached clump falls below its original position');
+            if (push) assert.ok(result.leftwards && result.time >= 32000 && result.time <= 33760);
+            else assert.ok(result.time > 45000);
+        }
+    }, { initScript: flag(false) });
+});
+
+test('deleting selected nodes briefly holds their snow, drops up to three banks, and supports undo', async () => {
+    const nodes = Array.from({ length: 4 }, (_, i) => ({
+        id: 'delete-snow-' + i, type: 'ImageImport', x: 30 + i * 180, y: 180
+    }));
+    await withAppBrowser({ ...session, nodes }, async app => {
+        await app.waitFor("document.querySelectorAll('.winter-snow-cap').length === 4");
+        await new Promise(resolve => setTimeout(resolve, 3500));
+        await app.evaluate(`(() => {
+            window.snowDrops = [];
+            const ctx = document.querySelector('#winter-snow').getContext('2d');
+            const draw = ctx.drawImage.bind(ctx);
+            ctx.drawImage = (source, ...args) => {
+                if (source.className === 'winter-snow-cap' && args[0] === 0) {
+                    snowDrops.push({ source, y: ctx.getTransform().f });
+                }
+                return draw(source, ...args);
+            };
+            document.querySelector('#canvas-container').focus();
+        })()`);
+        await key(app, 'a', 'KeyA', 2);
+        await key(app, 'Delete');
+        await app.waitFor("!document.querySelector('#delete-snow-0') && snowDrops.length >= 6");
+        assert.ok(await app.evaluate("snowDrops[0].y === snowDrops.find((p,i) => i > 0 && p.source === snowDrops[0].source).y"));
+        await app.waitFor("snowDrops.some(p => p.source === snowDrops[0].source && p.y > snowDrops[0].y + 8)");
+        assert.equal(await app.evaluate("new Set(snowDrops.map(p => p.source)).size"), 3);
+        await key(app, 'z', 'KeyZ', 2);
+        await app.waitFor("document.querySelectorAll('#nodes-layer > .node').length === 4");
+        const afterUndo = await app.evaluate('snowDrops.length');
+        await new Promise(resolve => setTimeout(resolve, 120));
+        assert.equal(await app.evaluate('snowDrops.length'), afterUndo);
     }, { initScript: flag(true) });
 });
