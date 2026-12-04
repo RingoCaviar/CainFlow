@@ -63,6 +63,61 @@ test('the Agent composer shares automatic textarea sizing and keeps its keyboard
     });
 });
 
+test('compact Agent drafts grow from one line and the upper grip resizes without blocking the caret', { timeout: 30000 }, async () => {
+    await withAppBrowser(emptySession, async ({ evaluate, send, waitFor }) => {
+        await evaluate("document.getElementById('btn-prompt-agent').click()");
+        await waitFor("document.getElementById('prompt-agent-input').checkVisibility()");
+        const input = "document.getElementById('prompt-agent-input')";
+        const measure = () => evaluate(`(() => {
+            const row = document.querySelector('.prompt-agent-input-row').getBoundingClientRect();
+            const field = ${input}.getBoundingClientRect();
+            const grip = document.getElementById('prompt-agent-input-resize');
+            const handle = grip.getBoundingClientRect();
+            const x = handle.left + handle.width / 2;
+            const y = handle.top + handle.height / 2;
+            return {
+                height: row.height, textHeight: field.height, x, y,
+                gripReachable: document.elementFromPoint(x, y) === grip,
+                caretReachable: document.elementFromPoint(x, field.top + field.height / 2) === ${input}
+            };
+        })()`);
+        for (const [width, height] of [[300, 300], [480, 600], [340, 460]]) {
+            await evaluate(`(() => {
+                const panel = document.getElementById('prompt-agent-panel');
+                panel.style.setProperty('width', '${width}px', 'important');
+                panel.style.setProperty('height', '${height}px', 'important');
+                ${input}.value = '';
+                ${input}.focus();
+            })()`);
+            assert.equal((await measure()).height, 48, `${width}px: the placeholder fits one row`);
+            await send('Input.insertText', { text: '草稿' });
+            const single = await measure();
+            assert.equal(single.height, 48);
+            assert.ok(single.gripReachable && single.caretReachable, `${width}px: grip and text have distinct targets`);
+            const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 8 };
+            await send('Input.dispatchKeyEvent', { type: 'keyDown', ...enter, text: '\r' });
+            await send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+            await send('Input.insertText', { text: '第二行' });
+            assert.equal(await evaluate(`${input}.value`), '草稿\n第二行');
+            assert.ok((await measure()).height > single.height, `${width}px: Shift+Enter expands the draft`);
+            await evaluate(`${input}.select()`);
+            await send('Input.insertText', { text: '让车窗里的光落在旅人身上。'.repeat(4) });
+            assert.ok((await measure()).height > single.height, `${width}px: soft wrapping expands the draft`);
+            await evaluate(`${input}.select()`);
+            await send('Input.insertText', { text: '草稿' });
+            assert.equal((await measure()).height, single.height, `${width}px: short drafts release the extra space`);
+        }
+        const { x, y, textHeight } = await measure();
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y: y - 40, button: 'left', buttons: 1 });
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y: y - 40, button: 'left', clickCount: 1 });
+        assert.equal((await measure()).textHeight, textHeight + 40);
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y: y - 60 });
+        assert.equal((await measure()).textHeight, textHeight + 40, 'releasing the grip ends resizing');
+    });
+});
+
 test('Agent size controls support click and touch, and focus and failure text retain contrast', { timeout: 30000 }, async () => {
     await withAppBrowser(emptySession, async ({ evaluate, send }) => {
         await evaluate(`(() => {

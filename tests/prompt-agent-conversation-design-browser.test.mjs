@@ -360,12 +360,13 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
             await evaluate("document.getElementById('prompt-agent-model-settings-toggle').click()");
             await assertModelRows(`${viewport}px viewport`, true);
             await evaluate("document.getElementById('prompt-agent-model-settings-toggle').click()");
-            const inputAboveActions = await evaluate(`(() => {
+            const inlineActions = await evaluate(`(() => {
                 const input = document.getElementById('prompt-agent-input').getBoundingClientRect();
-                const actions = ['prompt-agent-add-reference', 'prompt-agent-send'].map(id => document.getElementById(id).getBoundingClientRect());
-                return actions.every(action => input.bottom <= action.top);
+                const add = document.getElementById('prompt-agent-add-reference').getBoundingClientRect();
+                const send = document.getElementById('prompt-agent-send').getBoundingClientRect();
+                return add.right <= input.left && send.left >= input.right && send.top < input.bottom;
             })()`);
-            assert.equal(inputAboveActions, width > 380, `${width}px composer keeps its actions reachable`);
+            assert.ok(inlineActions, `${width}px composer keeps its actions beside the draft`);
         }
         await send('Emulation.setDeviceMetricsOverride', { width: 1500, height: 900, deviceScaleFactor: 1, mobile: false });
         const wideMeasures = await evaluate(`(() => {
@@ -376,7 +377,16 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
         })()`);
         assert.ok(wideMeasures.body > 800 && wideMeasures.paragraph < wideMeasures.body * 0.75 && wideMeasures.code > wideMeasures.paragraph,
             `wide prose has a readable measure and code can use more room: ${JSON.stringify(wideMeasures)}`);
-        assert.ok(await evaluate(`(()=>{const input=document.getElementById('prompt-agent-input'),handle=document.getElementById('prompt-agent-input-resize'),a=input.getBoundingClientRect(),b=handle.getBoundingClientRect(),before=a.height;handle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true}));return b.top>=a.top&&b.top<a.top+22&&b.right<=a.right&&input.getBoundingClientRect().height>before})()`), 'upper-right resize handle increases the input height');
+        assert.ok(await evaluate(`(() => {
+            const input = document.getElementById('prompt-agent-input');
+            const handle = document.getElementById('prompt-agent-input-resize');
+            const row = handle.closest('.prompt-agent-input-row').getBoundingClientRect();
+            const grip = handle.getBoundingClientRect();
+            const before = input.offsetHeight;
+            handle.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowUp', bubbles: true, cancelable: true}));
+            return Math.abs(grip.left + grip.width / 2 - row.left - row.width / 2) < 1
+                && grip.top <= row.top && grip.bottom > row.top && input.offsetHeight > before;
+        })()`), 'upper-edge resize handle increases the input height');
         await evaluate("document.getElementById('prompt-agent-cancel').hidden=false;document.getElementById('prompt-agent-send').disabled=true");
         assert.ok(await evaluate(`(() => {
             const input = document.getElementById('prompt-agent-input').getBoundingClientRect();
@@ -384,7 +394,7 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
             const stop = cancel.getBoundingClientRect();
             const add = document.getElementById('prompt-agent-add-reference').getBoundingClientRect();
             return getComputedStyle(document.getElementById('prompt-agent-send')).display === 'none'
-                && input.bottom <= stop.top && add.right <= stop.left
+                && add.right <= input.left && input.right <= stop.left && stop.top < input.bottom
                 && cancel.contains(document.elementFromPoint(stop.x + stop.width / 2, stop.y + stop.height / 2));
         })()`), 'stop request replaces Send in the wide composer action row');
         await evaluate(`document.getElementById('prompt-agent-cancel').hidden = true;

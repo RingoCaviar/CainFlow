@@ -502,24 +502,37 @@ body.toolbar-controls-active .prompt-agent-panel.active {
 .prompt-agent-composer { display: flex; flex-direction: column; align-items: stretch; padding: 5px var(--agent-content-inset) 8px; gap: 4px; flex: none; border-top: 1px solid var(--panel-control-border, var(--border-color)); }
 .prompt-agent-composer-context { display: contents; }
 .prompt-agent-input-row {
+    position: relative;
+    box-sizing: border-box;
     display: grid;
-    grid-template-columns: 28px minmax(0, 1fr) auto;
+    grid-template-columns: 32px minmax(0, 1fr) auto;
     align-items: center;
     gap: 4px;
     min-width: 0;
-    padding: 4px;
+    min-height: 48px;
+    padding: 5px 6px;
     border: 1px solid var(--panel-input-border, var(--border-color));
     border-radius: 14px;
     background: var(--bg-input, var(--panel-bg));
 }
 .prompt-agent-input-row:has(textarea:focus) { border-color: var(--text-link); }
 .prompt-agent-input-row > #prompt-agent-add-reference { grid-column: 1; }
+.prompt-agent-input-row > :is(#prompt-agent-add-reference, #prompt-agent-send, #prompt-agent-cancel) {
+    align-self: end; margin-block-end: 2px;
+}
 .prompt-agent-input-row > .prompt-agent-input-wrap { grid-column: 2; }
 .prompt-agent-input-row > :is(#prompt-agent-send, #prompt-agent-cancel) { grid-column: 3; grid-row: 1; min-height: 28px; }
 .prompt-agent-input-wrap { position: relative; min-width: 0; }
-.prompt-agent-input-resize { position: absolute; top: 2px; right: 2px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-secondary); cursor: ns-resize; touch-action: none; z-index: 1; }
-.prompt-agent-input-resize::before { content: ''; position: absolute; top: 8px; right: 8px; width: 7px; height: 7px; border-top: 2px solid currentColor; border-right: 2px solid currentColor; transform: rotate(-45deg); }
-.prompt-agent-input-resize:hover, .prompt-agent-input-resize:focus-visible { color: var(--text-primary); background: var(--panel-bg-soft); }
+.prompt-agent-input-resize {
+    position: absolute; top: -10px; left: 50%; transform: translateX(-50%);
+    display: grid; place-items: center; width: 44px; height: 24px; padding: 0;
+    border: 0; border-radius: 4px; background: transparent; color: var(--text-secondary);
+    cursor: ns-resize; touch-action: none; z-index: 1;
+}
+.prompt-agent-input-resize::before {
+    content: ''; width: 22px; height: 2px; border-radius: 2px; background: currentColor;
+}
+.prompt-agent-input-resize:is(:hover, :focus-visible, :active) { color: var(--text-link); }
 .prompt-agent-input-row:has(#prompt-agent-cancel:not([hidden])) #prompt-agent-send { display: none; }
 .prompt-agent-composer.is-dragging-reference { outline: 2px solid var(--text-link); outline-offset: -4px; }
 .prompt-agent-reference-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; }
@@ -695,8 +708,8 @@ body.toolbar-controls-active .prompt-agent-panel.active {
     display: grid;
     place-items: center;
     flex: none;
-    width: 28px;
-    height: 28px;
+    width: 32px;
+    height: 32px;
     padding: 0;
     font-size: 24px;
     line-height: 1;
@@ -762,15 +775,16 @@ body.toolbar-controls-active .prompt-agent-panel.active {
 .prompt-agent-reference-option-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; line-height: 1.5; }
 #prompt-agent-input {
     --textarea-resize: none;
+    display: block;
     width: 100%;
     box-sizing: border-box;
     min-width: 0;
-    min-height: 42px;
+    min-height: calc(1lh + 14px) !important;
     max-height: 150px;
     resize: none;
     border: 1px solid transparent;
     border-radius: 6px;
-    padding: 6px 28px 6px 6px;
+    padding: 6px;
     background: transparent;
     color: var(--text-primary);
     font: inherit;
@@ -789,13 +803,6 @@ body.toolbar-controls-active .prompt-agent-panel.active {
 }
 #prompt-agent-panel .prompt-agent-input-row:has(#prompt-agent-cancel:not([hidden])) #prompt-agent-send,
 #prompt-agent-panel #prompt-agent-send[hidden] { display: none; }
-
-@container (min-width: 381px) and (min-height: 420px) {
-    .prompt-agent-input-row { grid-template-columns: 1fr auto; gap: 0; padding: 6px 8px; }
-    .prompt-agent-input-row > .prompt-agent-input-wrap { grid-column: 1 / -1; grid-row: 1; }
-    .prompt-agent-input-row > #prompt-agent-add-reference { grid-row: 2; justify-self: start; }
-    .prompt-agent-input-row > :is(#prompt-agent-send, #prompt-agent-cancel) { grid-column: 2; grid-row: 2; }
-}
 
 .prompt-agent-plan-inputs { margin: 4px 0; display: flex; flex-wrap: wrap; gap: 4px; font-size: 12px; line-height: 1.4; color: var(--text-secondary); }
 .prompt-agent-plan-inputs > span { flex-basis: 100%; }
@@ -828,7 +835,6 @@ body.toolbar-controls-active .prompt-agent-panel.active {
 @container (max-height: 340px) {
     .prompt-agent-header { padding-block: 4px; }
     .prompt-agent-composer { padding: 2px var(--agent-content-inset) 4px; }
-    .prompt-agent-input-row { padding-block: 0; }
     #prompt-agent-attachments-toggle:not([hidden]) {
         display: inline-flex;
         align-items: center;
@@ -859,7 +865,6 @@ body.toolbar-controls-active .prompt-agent-panel.active {
     #prompt-agent-input {
         --agent-input-reserved-height: 166px;
         --agent-input-available-height: max(calc(1lh + 14px), calc(100cqh - var(--agent-input-reserved-height)));
-        min-height: calc(1lh + 14px) !important;
         max-height: min(calc(6lh + 14px), var(--agent-input-available-height)) !important;
     }
     #prompt-agent-input:is([style^="height:"], [style*="; height:"]) {

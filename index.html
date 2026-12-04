@@ -391,9 +391,9 @@
                     <div class="prompt-agent-input-row">
                         <button id="prompt-agent-add-reference" class="btn btn-ghost prompt-agent-add-reference" type="button" aria-label="添加参考图" title="从场景、历史或本地添加参考图" aria-expanded="false" aria-controls="prompt-agent-reference-picker"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
                         <div class="prompt-agent-input-wrap">
-                            <textarea id="prompt-agent-input" rows="2" placeholder="描述画面，@ 引用图片，/ 使用命令" title="Enter 发送，Shift+Enter 换行" aria-label="Prompt Agent 输入，Enter 发送，Shift+Enter 换行" aria-controls="prompt-agent-command-menu" aria-haspopup="listbox" aria-autocomplete="list"></textarea>
-                            <button id="prompt-agent-input-resize" class="prompt-agent-input-resize" type="button" aria-label="调整 Agent 输入框高度" aria-keyshortcuts="ArrowUp ArrowDown" title="拖动或使用上下方向键调整输入框高度"></button>
+                            <textarea id="prompt-agent-input" rows="1" placeholder="描述画面，@ 选图，/ 命令" title="Enter 发送，Shift+Enter 换行" aria-label="Prompt Agent 输入，Enter 发送，Shift+Enter 换行" aria-controls="prompt-agent-command-menu" aria-haspopup="listbox" aria-autocomplete="list"></textarea>
                         </div>
+                        <button id="prompt-agent-input-resize" class="prompt-agent-input-resize" type="button" aria-label="调整 Agent 输入框高度" aria-controls="prompt-agent-input" aria-keyshortcuts="ArrowUp ArrowDown" title="拖动或使用上下方向键调整输入框高度"></button>
                         <button id="prompt-agent-send" class="btn btn-primary" type="submit" aria-label="发送" title="发送"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
                         <button id="prompt-agent-cancel" class="btn btn-secondary" type="button" hidden>停止请求</button>
                     </div>
