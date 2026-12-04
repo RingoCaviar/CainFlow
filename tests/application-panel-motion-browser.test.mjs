@@ -1,15 +1,51 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { withAppBrowser } from './helpers/app-browser.mjs';
-import { configuration } from './helpers/image-first-integrated-fixture.mjs';
+import { configuration, originals } from './helpers/image-first-integrated-fixture.mjs';
 
 const session = { ...configuration, nodes: [], connections: [], autoCheckUpdatesOnLoad: false };
 const click = (app, selector) => app.evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
 
+test('a second click during the Agent hinge opens one aligned selection surface, including near the viewport bottom', async () => {
+    await withAppBrowser(session, async app => {
+        await app.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 740, deviceScaleFactor: 1, mobile: false });
+        await app.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+        await click(app, '#btn-prompt-agent');
+        for (const [top, expected] of [[4, 'below'], [650, 'above']]) {
+            const result = await app.evaluate(`(() => {
+                const panel = document.getElementById('prompt-agent-panel');
+                panel.style.cssText = 'position:fixed;top:${top}px;bottom:0;width:340px';
+                const toggle = document.getElementById('prompt-agent-model-settings-toggle');
+                const group = document.getElementById('prompt-agent-model-settings');
+                const field = document.querySelector('#prompt-agent-model + button');
+                toggle.click();
+                const entrance = group.getAnimations().find(a => a.animationName === 'surface-menu-hinge');
+                entrance.pause();
+                entrance.currentTime = 0;
+                field.click();
+                const menu = document.getElementById('prompt-agent-model-menu');
+                const edge = getComputedStyle(menu).transformOrigin.split(' ')[1];
+                const rect = group.getBoundingClientRect();
+                const above = menu.dataset.placement === 'above';
+                const alignedTop = above ? group.closest('header').getBoundingClientRect().top - menu.offsetHeight - 4 : rect.top;
+                const result = { placement: menu.dataset.placement, aligned: Math.abs(menu.offsetTop - alignedTop) <= 1
+                    && Math.abs(menu.offsetLeft - rect.left) <= 1 && Math.abs(menu.offsetWidth - rect.width) <= 1,
+                    parentAtRest: getComputedStyle(group).transform === 'none',
+                    anchoredEdge: Math.abs(parseFloat(edge) - (above ? menu.offsetHeight : 0)) <= 1,
+                    canType: document.activeElement === menu.querySelector('input') };
+                toggle.click();
+                return result;
+            })()`);
+            assert.equal(result.placement, expected);
+            assert.ok(result.parentAtRest && result.aligned && result.anchoredEdge && result.canType, JSON.stringify(result));
+        }
+    });
+});
+
 function openAndMeasure([trigger, selector]) {
-    const surface = document.querySelector(selector);
-    surface.getBoundingClientRect();
+    document.querySelector(selector)?.getBoundingClientRect();
     document.querySelector(trigger).click();
+    const surface = document.querySelector(selector);
     const style = getComputedStyle(surface);
     return {
         visible: surface.checkVisibility() && !surface.closest('.hidden'),
@@ -34,6 +70,11 @@ test('application drawers, dialogs and menus respect the live system and both us
             ['#btn-theme-toggle', '#theme-menu', '#btn-theme-toggle', 'surface-appear', 140]
         ];
         const measure = (trigger, selector) => app.evaluate('(' + openAndMeasure + ')(' + JSON.stringify([trigger, selector]) + ')');
+        const referenceImages = originals.map((dataUrl, i) => ({ name: `参考图 ${i + 1}`, type: 'image/png', dataUrl }));
+        await app.evaluate(`(async () => {
+            const { registry } = await import('/js/app/bootstrap.js').then(module => module.bootstrapCainFlowApp());
+            registry.promptAgentController.restoreWorkflow({ draft: { referenceImages: ${JSON.stringify(referenceImages)} } });
+        })()`);
         await app.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
         const themes = await app.evaluate("[...document.querySelectorAll('#theme-menu [data-theme-id]')].map(item => item.dataset.themeId)");
         assert.ok(themes.length >= 7);
@@ -63,6 +104,19 @@ test('application drawers, dialogs and menus respect the live system and both us
                     assert.ok(menu.visible);
                     assert.deepEqual(menu.animations, enabled ? [['surface-appear', 140]] : [], mode + ' Agent submenu');
                     await click(app, '#prompt-agent-resize-toggle');
+                    const group = await measure('#prompt-agent-model-settings-toggle', '#prompt-agent-model-settings');
+                    assert.deepEqual(group.animations, enabled ? [['surface-menu-hinge', 140]] : [], mode + ' model settings');
+                    for (const id of ['prompt-agent-model', 'prompt-agent-image-model']) {
+                        const options = await measure('#' + id + ' + button', '#' + id + '-menu');
+                        assert.deepEqual(options.animations, enabled ? [['surface-menu-hinge', 140]] : [], mode + ' ' + id);
+                        await click(app, '#' + id + ' + button');
+                    }
+                    await click(app, '#prompt-agent-model-settings-toggle');
+                    const refs = await measure('#prompt-agent-draft-attachments-toggle', '#prompt-agent-references');
+                    assert.ok(refs.visible);
+                    assert.deepEqual(refs.animations, enabled ? [['surface-appear', 140]] : [], mode + ' attachment strip');
+                    await click(app, '#prompt-agent-draft-attachments-toggle');
+                    assert.ok(await app.evaluate("!document.querySelector('#prompt-agent-references').checkVisibility()"));
                 }
                 await click(app, close);
                 if (name === 'translate') {

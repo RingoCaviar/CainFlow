@@ -25,6 +25,7 @@ try {
     check(document.querySelector('#prompt-agent-model option') === chatOption
         && document.querySelector('#prompt-agent-image-model option') === imageOption,'typingKeepsModelOptions');
     check(select.value === '', 'manualSelection');
+    document.getElementById('prompt-agent-model-settings-toggle').click();
     trigger.click(); await tick();
     check(!!document.querySelector('.prompt-agent-model-menu') && panel.classList.contains('active'), 'menuStaysOpen');
     let menu = document.querySelector('.prompt-agent-model-menu');

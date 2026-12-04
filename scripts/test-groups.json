@@ -51,7 +51,7 @@
     },
     {
       "pattern": "^css/prompt-agent\\.css$",
-      "tests": ["tests/prompt-agent-conversation-design-browser.test.mjs"]
+      "tests": ["tests/prompt-agent-browser.test.mjs", "tests/prompt-agent-conversation-design-browser.test.mjs", "tests/prompt-agent-compact-browser.test.mjs"]
     },
     {
       "pattern": "^(js/features/media/image-result-actions\\.js|css/features/image-result-actions\\.css)$",
@@ -546,6 +546,7 @@
     "tests/prompt-agent-canvas-plan.test.mjs": {"tier": "browser", "groups": ["agent", "canvas"]},
     "tests/prompt-agent-commands-browser.test.mjs": {"tier": "browser", "groups": ["agent"]},
     "tests/prompt-agent-compact-browser.test.mjs": {"tier": "browser", "groups": ["agent"]},
+    "tests/prompt-agent-compact-controls-app-browser.test.mjs": {"tier": "browser", "groups": ["agent", "conversation", "theme"], "sources": ["css/prompt-agent.css", "js/features/prompt-agent/prompt-agent-controller.js", "js/features/prompt-agent/prompt-agent-model-menu.js", "js/features/ui/surface-coordinator.js"]},
     "tests/prompt-agent-compaction.test.mjs": {"tier": "fast", "groups": ["agent"]},
     "tests/prompt-agent-conversation-design-browser.test.mjs": {"tier": "browser", "groups": ["agent", "conversation"], "sources": ["js/features/prompt-agent/prompt-agent-request.js", "js/features/prompt-agent/prompt-agent-message-actions.js"]},
     "tests/prompt-agent-conversation-store.test.mjs": {"tier": "fast", "groups": ["agent", "conversation"]},
@@ -665,7 +666,7 @@
     "tests/text-chat-reference-images-batching.test.mjs": {"tier": "fast", "groups": ["conversation", "media", "nodes"]},
     "tests/theme-color-audit-browser.test.mjs": {"tier": "browser", "groups": ["theme", "agent"], "sources": ["js/features/prompt-agent/prompt-agent-canvas-ui.js", "js/features/ui/image-mention-picker.js", "css/features/image-mention-picker.css", "css/features/panels.css", "css/layout/workbench.css", "css/modules/13-drawers-history-log.css", "js/features/history/history-panel.js"]},
     "tests/thinking-config.test.mjs": {"tier": "fast", "groups": ["protocol", "settings"], "sources": ["js/features/execution/openai-chat-capabilities.js"]},
-    "tests/thinking-controls-browser.test.mjs": {"tier": "browser", "groups": ["protocol", "settings", "agent"]},
+    "tests/thinking-controls-browser.test.mjs": {"tier": "browser", "groups": ["protocol", "settings", "agent"], "sources": ["js/features/execution/thinking-control.js"]},
     "tests/thumbnail-cache-manager.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
     "tests/toast-canvas-navigation-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "ui"]},
     "tests/toolbar-button-edges-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "ui"]},

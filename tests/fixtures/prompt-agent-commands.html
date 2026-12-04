@@ -196,12 +196,24 @@ try {
         for (const width of [300, 612]) {
             panel.style.width = `${width}px`;
             const bounds = panel.getBoundingClientRect();
+            const settingsToggle = document.getElementById('prompt-agent-model-settings-toggle');
+            settingsToggle.click();
+            const modelSelectors = [document.getElementById('prompt-agent-model'), imageModelSelect];
+            const modelSelectorsFit = modelSelectors.every(select => {
+                const field = select.parentElement;
+                const trigger = field.querySelector('.prompt-agent-model-trigger').getBoundingClientRect();
+                const label = field.getBoundingClientRect();
+                return trigger.width >= 40 && trigger.left >= bounds.left && trigger.right <= bounds.right
+                    && label.left >= bounds.left && label.right <= bounds.right && field.scrollWidth <= field.clientWidth + 1;
+            });
+            settingsToggle.click();
+            type('/');
+            const ring = menu.querySelector('.prompt-agent-context-usage');
             const menuBounds = menu.getBoundingClientRect();
             const inputBounds = input.getBoundingClientRect();
             const formBounds = document.getElementById('prompt-agent-form').getBoundingClientRect();
             const active = menu.querySelector('[aria-selected="true"]');
             const inactive = menu.querySelector('[aria-selected="false"]');
-            const modelSelectors = [document.getElementById('prompt-agent-model'), imageModelSelect];
             samples.push({
                 theme, width,
                 ringVisible: getComputedStyle(ring).backgroundImage.includes('conic-gradient')
@@ -210,13 +222,7 @@ try {
                 menuFits: menuBounds.left >= bounds.left && menuBounds.right <= bounds.right && menuBounds.top > bounds.top,
                 optionsFit: menu.scrollWidth <= menu.clientWidth + 1 && [...menu.children].every((item) => item.scrollWidth <= item.clientWidth + 1),
                 composerFits: formBounds.bottom <= bounds.bottom && inputBounds.width >= 100 && formBounds.width <= bounds.width,
-                modelSelectorsFit: modelSelectors.every((select) => {
-                    const selectBounds = select.parentElement.querySelector('.prompt-agent-model-trigger').getBoundingClientRect();
-                    const labelBounds = select.parentElement.getBoundingClientRect();
-                    return selectBounds.width >= 40 && selectBounds.left >= bounds.left && selectBounds.right <= bounds.right
-                        && labelBounds.left >= bounds.left && labelBounds.right <= bounds.right
-                        && select.parentElement.scrollWidth <= select.parentElement.clientWidth + 1;
-                }),
+                modelSelectorsFit,
                 modelLabels: modelSelectors.map((select) => select.parentElement.textContent),
                 selectedBorder: getComputedStyle(active).borderTopColor,
                 unselectedBorder: getComputedStyle(inactive).borderTopColor,

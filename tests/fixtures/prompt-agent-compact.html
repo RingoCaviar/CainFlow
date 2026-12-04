@@ -44,22 +44,31 @@ try {
     check(first.panel.style.width === '812px', 'restoreWindow');
     first.controller.close(); first.controller.open(); check(saved === 812 && first.panel.style.width === '812px', 'reopen');
     const next = mount(); check(next.panel.style.width === '812px', 'reconstruct');
+    const modelToggle = document.getElementById('prompt-agent-model-settings-toggle');
+    modelToggle.click();
     for (const theme of ['light','dark','pink']) {
         document.documentElement.dataset.appTheme = theme;
         for (const key of ['Home','ArrowLeft','End']) {
             next.handle.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
             const rect = next.panel.getBoundingClientRect();
             const settings = next.panel.querySelector('.prompt-agent-settings');
-            check([...settings.children].every(el => { const r=el.getBoundingClientRect(); return r.left>=rect.left && r.right<=rect.right; }) && next.panel.scrollWidth<=next.panel.clientWidth, `${theme}-${key}`);
+            check([...settings.querySelectorAll('.prompt-agent-model-label')].every(el => {
+                const row = el.getBoundingClientRect();
+                return row.width > 0 && row.left >= rect.left && row.right <= rect.right;
+            }) && next.panel.scrollWidth <= next.panel.clientWidth, `${theme}-${key}`);
         }
     }
     // A 1200px host reserves 360px for usable canvas and parameter controls.
     check(saved === 840 && !('panelWidth' in next.controller.snapshotWorkflow()), 'globalOnly');
     const header = next.panel.querySelector('.prompt-agent-header');
     const transcript = next.panel.querySelector('.prompt-agent-transcript').getBoundingClientRect();
+    const menu = next.panel.querySelector('.prompt-agent-settings').getBoundingClientRect();
+    modelToggle.click();
+    const closed = next.panel.querySelector('.prompt-agent-transcript').getBoundingClientRect();
     check(header.querySelector('#btn-close-prompt-agent').getBoundingClientRect().height >= 24
         && header.getBoundingClientRect().bottom <= transcript.top
-        && transcript.bottom <= next.panel.querySelector('.prompt-agent-settings').getBoundingClientRect().top, 'bottomSettings');
+        && menu.top >= header.getBoundingClientRect().bottom && menu.height > 0
+        && transcript.top === closed.top && transcript.bottom === closed.bottom, 'overlaySettings');
     if (new URLSearchParams(location.search).has('screenshot')) {
         document.documentElement.dataset.appTheme = 'dark';
         next.handle.dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true,cancelable:true}));

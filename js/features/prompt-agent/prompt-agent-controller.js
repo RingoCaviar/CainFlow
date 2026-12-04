@@ -360,6 +360,16 @@ export function createPromptAgentController({
         const statusText = models.length === 0 ? '让 Agent 回复前，请先配置对话模型。' : error?.message || '已选对话模型不可用，请检查配置。';
         if (modelStatus && modelStatus.textContent !== statusText) modelStatus.textContent = statusText;
         const hideHint = !error && models.some(model => model.id === selected);
+        const currentLabel = documentRef.getElementById('prompt-agent-current-model');
+        if (currentLabel) {
+            const model = models.find(item => item.id === selected);
+            const name = model?.name || model?.modelId || '选择模型';
+            if (currentLabel.textContent !== name) currentLabel.textContent = name;
+            const trigger = documentRef.getElementById('prompt-agent-model-settings-toggle');
+            const fullName = model ? getAgentModelLabel(model, getProviders(), conversationStore.getProvider('chat', selected)) : name;
+            trigger.title = '模型设置 · ' + fullName;
+            trigger.setAttribute('aria-label', trigger.title);
+        }
         if (modelHint && modelHint.hidden !== hideHint) modelHint.hidden = hideHint;
         const configureLabel = models.length === 0 ? '配置对话模型' : '修复对话模型配置';
         if (addModelButton && addModelButton.textContent !== configureLabel) addModelButton.textContent = configureLabel;
@@ -924,14 +934,26 @@ export function createPromptAgentController({
                 removeButton.textContent = '×';
                 removeButton.setAttribute('aria-label', `移除 ${image.alt}`);
                 removeButton.addEventListener('click', () => {
+                    const returnFocus = documentRef.activeElement === removeButton;
                     removePendingReference(reference);
                     referencePickerError = '';
                     renderPendingReferences();
+                    if (returnFocus) {
+                        const remaining = container.querySelectorAll('.prompt-agent-reference-remove');
+                        (remaining[Math.min(index, remaining.length - 1)] || getElements().addReferenceButton)?.focus();
+                    }
                 });
                 item.appendChild(removeButton);
             }
             container.appendChild(item);
         });
+    }
+
+    function setReferencesExpanded(expanded) {
+        getElements().panel?.classList.toggle('references-expanded', expanded);
+        for (const id of ['prompt-agent-attachments-toggle', 'prompt-agent-draft-attachments-toggle']) {
+            documentRef.getElementById(id)?.setAttribute('aria-expanded', String(expanded));
+        }
     }
 
     function renderPendingReferences() {
@@ -943,6 +965,8 @@ export function createPromptAgentController({
         const heading = documentRef.getElementById('prompt-agent-reference-heading');
         const clearSelection = documentRef.getElementById('prompt-agent-reference-clear');
         const attachmentToggle = documentRef.getElementById('prompt-agent-attachments-toggle');
+        const draftToggle = documentRef.getElementById('prompt-agent-draft-attachments-toggle');
+        const count = pendingReferenceImages.length;
         if (heading) {
             heading.hidden = pendingReferenceImages.length === 0;
             heading.textContent = `本轮待发送附件 · ${pendingReferenceImages.length}`;
@@ -950,8 +974,21 @@ export function createPromptAgentController({
         if (attachmentToggle) {
             attachmentToggle.hidden = pendingReferenceImages.length === 0;
             attachmentToggle.textContent = `附件 · ${pendingReferenceImages.length} 张`;
-            if (attachmentToggle.hidden) attachmentToggle.setAttribute('aria-expanded', 'false');
         }
+        if (draftToggle) {
+            draftToggle.hidden = !count;
+            documentRef.getElementById('prompt-agent-reference-count').textContent = `参考图 · ${count} 张`;
+            const stack = documentRef.getElementById('prompt-agent-reference-stack');
+            const urls = pendingReferenceImages.slice(0, 3).map(ref => ref.previewUrl || ref.dataUrl).filter(Boolean);
+            if (urls.length !== stack.children.length || urls.some((url, i) => stack.children[i].getAttribute('src') !== url)) {
+                stack.replaceChildren(...urls.map(url => {
+                    const img = documentRef.createElement('img');
+                    img.src = url; img.alt = ''; img.draggable = false;
+                    return img;
+                }));
+            }
+        }
+        if (!count) setReferencesExpanded(false);
         if (clearSelection) clearSelection.hidden = pendingReferenceImages.length === 0;
         renderPreparedNodeContext();
         renderPreparedImageRequest();
@@ -1223,6 +1260,7 @@ export function createPromptAgentController({
                     if (!isCurrent()) return;
                     delete pending.loading; pending.error = error.message;
                     referencePickerError = `${pending.name}：${error.message}`;
+                    setReferencesExpanded(true);
                 }
                 if (isCurrent()) renderPendingReferences();
             });
@@ -1394,6 +1432,7 @@ export function createPromptAgentController({
             setReferencePickerOpen(false);
             closeCommandMenu();
             setResizeControlsOpen(false);
+            setModelSettingsOpen(false);
         }
     }
 
@@ -2850,14 +2889,26 @@ export function createPromptAgentController({
         else surfaces?.forgetPopover('agent-resize');
     }
 
+    function setModelSettingsOpen(open) {
+        const trigger = documentRef.getElementById('prompt-agent-model-settings-toggle');
+        const settings = documentRef.getElementById('prompt-agent-model-settings');
+        if (!trigger || !settings || settings.hidden === !open) return;
+        trigger.setAttribute('aria-expanded', String(open));
+        settings.hidden = !open;
+        if (open) surfaces?.openPopover(settings.id, { element: settings, trigger, close: () => setModelSettingsOpen(false) });
+        else surfaces?.forgetPopover(settings.id);
+    }
+
     function init() {
         if (initialized) return;
         panelManager?.register?.('agent', { close });
         const surfacePanel = getElements().panel;
-        for (const id of ['prompt-agent-model-settings-toggle', 'prompt-agent-attachments-toggle']) {
+        const modelsToggle = documentRef.getElementById('prompt-agent-model-settings-toggle');
+        modelsToggle?.addEventListener('click', () => setModelSettingsOpen(modelsToggle.getAttribute('aria-expanded') !== 'true'));
+        for (const id of ['prompt-agent-draft-attachments-toggle', 'prompt-agent-attachments-toggle']) {
             const toggle = documentRef.getElementById(id);
             toggle?.addEventListener('click', () => {
-                toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') !== 'true'));
+                setReferencesExpanded(toggle.getAttribute('aria-expanded') !== 'true');
                 if (followLatestContent) scrollToLatest();
             });
         }
@@ -3132,7 +3183,7 @@ export function createPromptAgentController({
             if (!select?.parentElement?.appendChild) continue;
             const isImage = purpose === 'image';
             let sizeSettings = null;
-            const control = createThinkingControl({ documentRef, parent: select.parentElement, compact: true, showThinking: !isImage,
+            const control = createThinkingControl({ documentRef, parent: select.parentElement, parentPopoverId: 'prompt-agent-model-settings', compact: true, showThinking: !isImage,
                 title: isImage ? '生图模型生成尺寸设置' : '对话模型高级设置',
                 summaryLabel: purpose === 'chat' ? '对话模型高级设置' : '生图模型生成尺寸设置',
                 getOptions: () => { const model = models().find(item => item.id === select.value) || {}; return { model, provider: selectedProvider(model, purpose), task: purpose, protocol: model.protocol }; },
@@ -3166,8 +3217,8 @@ export function createPromptAgentController({
             getSettings: conversationStore.getSearchSettings, setSettings: conversationStore.setSearchSettings,
             onChange: () => { tokenObservation = null; chatSettingsControl?.refresh(); onStateChange(); }
         });
-        modelMenus = createPromptAgentModelMenus({ documentRef, selects: [{ select: modelSelect, route: providerRoute('chat', getChatModels), splitLabel: true },
-            { select: getElements().imageModelSelect, route: providerRoute('image', getImageModels), splitLabel: true }
+        modelMenus = createPromptAgentModelMenus({ documentRef, parent: 'prompt-agent-model-settings', selects: [{ select: modelSelect, route: providerRoute('chat', getChatModels), splitLabel: true, overviewTitle: '对话模型' },
+            { select: getElements().imageModelSelect, route: providerRoute('image', getImageModels), splitLabel: true, overviewTitle: '生图模型' }
         ] });
         bindPromptAgentCanvasDismiss({ documentRef, close });
         const { panel } = getElements();
@@ -3210,13 +3261,17 @@ export function createPromptAgentController({
             const empty = documentRef.createElement('div');
             empty.className = 'prompt-agent-empty';
             const title = documentRef.createElement('h3'); title.textContent = '想创作什么画面？';
-            const help = documentRef.createElement('p'); help.textContent = '描述主体、风格和用途。说「先预览方案」可先审阅。「直接新建并运行」可执行符合条件的新方案。修改、删除已有节点或断开已有连线仍需确认。';
+            const help = documentRef.createElement('p'); help.textContent = '描述主体、风格和用途，或从一个示例开始。';
             empty.appendChild(title); empty.appendChild(help);
             for (const [label, text] of [
-                ['插入产品摄影示例', '帮我规划一张产品摄影图：主体是一只白色陶瓷杯，柔和自然光，简洁背景，用于商品展示。请先预览方案。'],
-                ['插入人物肖像示例', '帮我规划一张人物肖像：自然表情，电影光线，暖色背景。请先预览方案。']
+                ['白瓷杯的产品摄影', '帮我规划一张产品摄影图：主体是一只白色陶瓷杯，柔和自然光，简洁背景，用于商品展示。请先预览方案。'],
+                ['电影光下的暖色人像', '帮我规划一张人物肖像：自然表情，电影光线，暖色背景。请先预览方案。']
             ]) {
-                const example = documentRef.createElement('button'); example.type = 'button'; example.textContent = label;
+                const example = documentRef.createElement('button');
+                example.type = 'button';
+                example.textContent = label;
+                example.setAttribute('aria-label', '插入示例：' + label);
+                example.title = '将示例填入草稿';
                 example.addEventListener('click', () => {
                     const input = getElements().input;
                     if (!input) return;
@@ -3227,6 +3282,14 @@ export function createPromptAgentController({
                 });
                 empty.appendChild(example);
             }
+            const permissions = documentRef.createElement('details');
+            const summary = documentRef.createElement('summary');
+            summary.textContent = '画布操作与确认';
+            const guidance = documentRef.createElement('p');
+            guidance.textContent = '说「先预览方案」可先审阅。「直接新建并运行」可执行符合条件的新方案。修改、删除已有节点或断开已有连线仍需确认。';
+            permissions.appendChild(summary);
+            permissions.appendChild(guidance);
+            empty.appendChild(permissions);
             messages.appendChild(empty);
         } else {
             if (transcriptStart > 0) {
@@ -3300,10 +3363,11 @@ export function createPromptAgentController({
     }
 
     function restoreWorkflow(value) {
+        setReferencesExpanded(false);
+        setModelSettingsOpen(false);
         const previous = pendingOperations.get(visibleWorkflowId);
         if (previous && isLiveOperation(previous)) previous.store.restore(snapshotWorkflow());
         thinkingControls.forEach(control => control.close());
-        documentRef.getElementById('prompt-agent-attachments-toggle')?.setAttribute('aria-expanded', 'false');
         canvasMentions?.clear();
         preparedNodeContext = null; renderPreparedNodeContext();
         preparedImageRequest = null; renderPreparedImageRequest();

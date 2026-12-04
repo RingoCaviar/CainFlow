@@ -13,7 +13,10 @@ test('image size options open on a real pointer click and remain selectable insi
    await send('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1});
    await send('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});
   };
-  await evaluate("document.getElementById('btn-prompt-agent').click();document.querySelector('#prompt-agent-image-model + button').click();document.querySelector('#prompt-agent-image-model-menu [data-model-id=image][data-provider-id=p]').click()");
+  await evaluate("document.getElementById('btn-prompt-agent').click()");
+  await click('#prompt-agent-model-settings-toggle');
+  await click('#prompt-agent-image-model + button');
+  await click('#prompt-agent-image-model-menu [data-model-id=image][data-provider-id=p]');
   await click('#prompt-agent-image-model + button + .thinking-control > summary');
   await waitFor("!!document.querySelector('.prompt-agent-thinking-menu')");
   assert.equal(await evaluate("!!document.querySelector('.prompt-agent-size-settings > strong')"),false);

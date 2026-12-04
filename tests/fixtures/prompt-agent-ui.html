@@ -183,7 +183,11 @@ try {
         && document.activeElement === input && requests.length === 0;
     const shellNamed = title?.tagName === 'H2' && title.textContent === 'Agent'
         && messages.querySelector('.prompt-agent-empty h3')?.textContent === '想创作什么画面？';
-    const permissionGuidance = messages.querySelector('.prompt-agent-empty p')?.textContent;
+    const permissions = messages.querySelector('.prompt-agent-empty details');
+    const startsCollapsed = !permissions.open;
+    permissions.querySelector('summary').click();
+    const permissionGuidance = startsCollapsed && permissions.open && permissions.querySelector('p').innerText;
+    permissions.querySelector('summary').click();
     const grip = document.getElementById('prompt-agent-input-resize');
     const gripHitArea = grip.offsetWidth >= 24 && grip.offsetHeight >= 24;
     const contrastSamples = {};
@@ -192,7 +196,7 @@ try {
         const labels = [...panel.querySelectorAll('.prompt-agent-settings > label > span')];
         contrastSamples[theme] = {
             placeholder: getComputedStyle(input, '::placeholder').color,
-            inputBackground: getComputedStyle(input).backgroundColor,
+            inputBackground: getComputedStyle(input.closest('.prompt-agent-input-row')).backgroundColor,
             underlay: getComputedStyle(panel).backgroundColor,
             labels: labels.map(label => ({
                 color: getComputedStyle(label).color,
@@ -215,6 +219,7 @@ try {
     const imageSetup = document.getElementById('prompt-agent-add-image-model');
     imageSetup.click();
     const addImageModelOpensSettings = settingsOpens === 2 && !imageSetup.hidden && imageSetup.textContent === '配置生图模型';
+    document.getElementById('prompt-agent-model-settings-toggle').click();
     document.querySelector('#prompt-agent-model + button').click();
     document.querySelector('#prompt-agent-model-menu [data-model-id="chat-1"][data-provider-id="provider-1"]').click();
     const opened = panel.classList.contains('active')
@@ -223,8 +228,10 @@ try {
         && modelHint.hidden
         && !document.getElementById('prompt-agent-send').disabled;
     const modelSelect = document.getElementById('prompt-agent-model');
-    const selectIsModern = getComputedStyle(modelSelect).appearance === 'none'
-        && parseFloat(getComputedStyle(modelSelect.parentElement).borderRadius) >= 6;
+    const modelTrigger = modelSelect.nextElementSibling;
+    const selectIsModern = modelTrigger.matches('button.prompt-agent-model-trigger')
+        && modelTrigger.getAttribute('aria-haspopup') === 'dialog' && modelTrigger.checkVisibility()
+        && parseFloat(getComputedStyle(modelSelect.closest('.prompt-agent-settings')).borderRadius) >= 6;
     panel.style.width = '320px';
     const narrowPanelRect = panel.getBoundingClientRect();
     const narrowLabelRect = modelSelect.parentElement.getBoundingClientRect();
@@ -233,6 +240,7 @@ try {
         && narrowCloseRect.right <= narrowPanelRect.right - 6
         && narrowLabelRect.width >= 100;
 
+    document.getElementById('prompt-agent-model-settings-toggle').click();
     panel.style.width = '612px';
     await tick();
     const widthStyle = panel.style.width;

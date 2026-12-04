@@ -5,6 +5,24 @@ export function getAgentModelLabel(model, providers = [], providerId = '') {
     return getAgentProviderLabel(model, providers, providerId);
 }
 
+function renderModelLabel(element, label, name) {
+    if (!name || !label.startsWith(name + ' · ')) {
+        element.textContent = label;
+        return;
+    }
+    const doc = element.ownerDocument;
+    const model = doc.createElement('span');
+    model.className = 'prompt-agent-model-name';
+    model.textContent = name;
+    const provider = doc.createElement('span');
+    provider.className = 'prompt-agent-model-provider';
+    const separator = doc.createElement('span');
+    separator.className = 'prompt-agent-provider-separator';
+    separator.textContent = ' · ';
+    provider.append(separator, label.slice(name.length + separator.textContent.length));
+    element.replaceChildren(model, provider);
+}
+
 // Adapt the node select contract (native value + input/change) without node bindings.
 export function createPromptAgentModelMenus({ documentRef, selects, parent = null, placeholder = '请选择模型' }) {
     const windowRef = documentRef.defaultView;
@@ -14,8 +32,9 @@ export function createPromptAgentModelMenus({ documentRef, selects, parent = nul
     const refreshers = [];
     const close = (restoreFocus = false) => {
         if (!current) return;
-        const { trigger, menu } = current;
+        const { trigger, menu, overview } = current;
         current = null;
+        if (overview) overview.inert = false;
         surfaces?.forgetPopover(menu.id);
         menu.remove();
         trigger.setAttribute('aria-expanded', 'false');
@@ -23,19 +42,23 @@ export function createPromptAgentModelMenus({ documentRef, selects, parent = nul
     };
     const position = () => {
         if (!current) return;
-        const { trigger, menu } = current;
-        const rect = trigger.getBoundingClientRect();
-        const width = Math.min(Math.max(280, rect.width), windowRef.innerWidth - 16);
-        const above = Math.max(0, rect.top - 12);
-        const below = Math.max(0, windowRef.innerHeight - rect.bottom - 12);
-        const up = above >= Math.min(300, menu.scrollHeight) || above >= below;
+        const { trigger, menu, overview } = current;
+        const rect = (overview || trigger).getBoundingClientRect();
+        const width = Math.min(overview ? rect.width : Math.max(280, rect.width), windowRef.innerWidth - 16);
+        const upperEdge = (overview ? overview.closest('header').getBoundingClientRect().top : rect.top) - 4;
+        const lowerEdge = overview ? rect.top : rect.bottom + 4;
+        const above = Math.max(0, upperEdge - 8);
+        const below = Math.max(0, windowRef.innerHeight - lowerEdge - 8);
         menu.style.width = `${width}px`;
+        const wanted = Math.min(300, menu.scrollHeight + 2);
+        const up = overview ? below < wanted && above > below : above >= wanted || above >= below;
+        menu.dataset.placement = up ? 'above' : 'below';
         menu.style.maxHeight = `${Math.min(300, up ? above : below)}px`;
         menu.style.left = `${Math.max(8, Math.min(rect.left, windowRef.innerWidth - width - 8))}px`;
-        menu.style.top = `${up ? Math.max(8, rect.top - menu.getBoundingClientRect().height - 4) : rect.bottom + 4}px`;
+        menu.style.top = `${up ? Math.max(8, upperEdge - menu.offsetHeight) : lowerEdge}px`;
     };
     for (const entry of selects.filter(Boolean)) {
-        const { select, route, parent: parentId = parent, placeholder: emptyText = placeholder, searchLabel = route ? '模型或供应商' : '选项', splitLabel = false } = 'select' in entry ? entry : { select: entry };
+        const { select, route, parent: parentId = parent, placeholder: emptyText = placeholder, searchLabel = route ? '模型或供应商' : '选项', splitLabel = false, overviewTitle } = 'select' in entry ? entry : { select: entry };
         if (!select?.insertAdjacentElement) continue;
         const originalTabIndex = select.getAttribute('tabindex');
         const originalHidden = select.getAttribute('aria-hidden');
@@ -62,7 +85,7 @@ export function createPromptAgentModelMenus({ documentRef, selects, parent = nul
                 if (!ids.length && !selectedProvider) ids.push('');
                 if (selectedProvider && !ids.includes(selectedProvider)) ids.push(selectedProvider);
             }
-            return ids.map(providerId => ({ value: model.id, providerId,
+            return ids.map(providerId => ({ value: model.id, providerId, name: model.name || model.modelId || model.id,
                 textContent: getAgentModelLabel(model, route.getProviders(), providerId),
                 disabled: option.disabled || !providerId || !bound.some(provider => provider.id === providerId),
                 selected: option.selected && selectedProvider === providerId }));
@@ -81,15 +104,7 @@ export function createPromptAgentModelMenus({ documentRef, selects, parent = nul
             }
             if (trigger.textContent !== label) {
                 const name = model?.name || model?.modelId || model?.id;
-                if (splitLabel && name && label.startsWith(`${name} · `)) {
-                    const modelName = documentRef.createElement('span');
-                    modelName.className = 'prompt-agent-model-name';
-                    modelName.textContent = name;
-                    const providerName = documentRef.createElement('span');
-                    providerName.className = 'prompt-agent-model-provider';
-                    providerName.textContent = label.slice(name.length);
-                    trigger.replaceChildren(modelName, providerName);
-                } else trigger.textContent = label;
+                renderModelLabel(trigger, label, splitLabel && name);
             }
             if (trigger.title !== label) trigger.title = label;
             const accessibleLabel = [select.getAttribute('aria-label'), label].filter(Boolean).join('，');
@@ -112,10 +127,12 @@ export function createPromptAgentModelMenus({ documentRef, selects, parent = nul
             if (select.disabled) return;
             const menu = documentRef.createElement('div');
             menu.id = `${select.id}-menu`;
-            menu.className = 'prompt-agent-model-menu';
+            menu.className = 'prompt-agent-model-menu surface-menu-hinge';
             if (parentId) menu.dataset.agentPopoverParent = parentId;
             menu.setAttribute('role', 'dialog');
             menu.setAttribute('aria-label', select.getAttribute('aria-label'));
+            const settings = overviewTitle ? select.closest('.prompt-agent-settings') : null;
+            const overview = settings?.checkVisibility() ? settings : null;
             const search = documentRef.createElement('input');
             search.type = 'search';
             search.className = 'prompt-agent-model-search';
@@ -123,7 +140,21 @@ export function createPromptAgentModelMenus({ documentRef, selects, parent = nul
             search.setAttribute('aria-label', `搜索${searchLabel}`);
             search.autocomplete = 'off';
             search.spellcheck = false;
-            menu.appendChild(search);
+            let back;
+            if (overview) {
+                const header = documentRef.createElement('div');
+                header.className = 'prompt-agent-model-menu-header';
+                back = documentRef.createElement('button');
+                back.type = 'button';
+                back.className = 'prompt-agent-model-back';
+                back.textContent = overviewTitle;
+                back.setAttribute('aria-label', '返回模型设置，当前为' + overviewTitle);
+                back.title = '返回模型设置';
+                back.addEventListener('click', () => close(true));
+                search.placeholder = '搜索';
+                header.append(back, search);
+                menu.appendChild(header);
+            } else menu.appendChild(search);
             const status = documentRef.createElement('div');
             status.className = 'prompt-agent-model-search-status';
             status.setAttribute('role', 'status');
@@ -141,7 +172,12 @@ export function createPromptAgentModelMenus({ documentRef, selects, parent = nul
                 const item = documentRef.createElement('button');
                 item.type = 'button';
                 item.className = 'prompt-agent-model-option';
-                item.textContent = option.textContent;
+                renderModelLabel(item, option.textContent, option.name);
+                if (option.name) {
+                    item.classList.add('prompt-agent-model-route');
+                    item.setAttribute('aria-label', option.textContent);
+                    item.title = option.textContent;
+                }
                 item.disabled = option.disabled;
                 item.setAttribute('role', 'option');
                 item.setAttribute('aria-selected', String(option.selected));
@@ -174,15 +210,16 @@ export function createPromptAgentModelMenus({ documentRef, selects, parent = nul
                     if (matches) count++;
                 }
                 status.textContent = count === 0 ? `没有匹配的${searchLabel}` : query ? `${count} 个匹配项` : `${list.children.length} 个选项`;
-                status.hidden = !list.children.length;
+                status.hidden = route ? !query && count > 0 : !list.children.length;
             };
             search.addEventListener('input', filterOptions);
             filterOptions();
             documentRef.body.appendChild(menu);
-            current = { select, trigger, menu, options };
+            current = { select, trigger, menu, options, overview };
             surfaces?.openPopover(menu.id, { element: menu, trigger, close,
                 parent: parentId });
             if (!current) return;
+            if (overview) overview.inert = true;
             trigger.setAttribute('aria-expanded', 'true');
             position();
             search.focus();
@@ -190,7 +227,12 @@ export function createPromptAgentModelMenus({ documentRef, selects, parent = nul
                 const items = visibleItems().filter(item => !item.disabled);
                 const index = items.indexOf(documentRef.activeElement);
                 if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); }
-                else if (event.key === 'Tab') { close(true); }
+                else if (event.key === 'Tab') {
+                    if (back && event.shiftKey && event.target === search) { event.preventDefault(); back.focus(); }
+                    else if (back && !event.shiftKey && event.target === back) { event.preventDefault(); search.focus(); }
+                    else close(true);
+                }
+                else if (back && event.target === back) return;
                 else if (event.key === 'Enter' || (event.key === ' ' && documentRef.activeElement !== search)) {
                     if (documentRef.activeElement === search) {
                         if (items.length === 1) { event.preventDefault(); event.stopPropagation(); items[0].click(); }

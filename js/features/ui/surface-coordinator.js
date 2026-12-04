@@ -235,8 +235,15 @@ export function getSurfaceCoordinator(documentRef) {
             if (top && owner !== top) { close(); return; }
             if (modeless.has(owner)) api.bringToFront(owner);
             // Parent/child menus are one interaction tree, unrelated menus are exclusive.
+            const ancestors = new Set();
+            // A fast second click must anchor the child to its parent's resting position.
+            const parentMenu = popovers.get(parent)?.element;
+            if (parentMenu?.classList.contains('surface-menu-hinge')) {
+                parentMenu.getAnimations().find(animation => animation.animationName === 'surface-menu-hinge')?.finish();
+            }
+            for (let next = parent; next && !ancestors.has(next); next = popovers.get(next)?.parent) ancestors.add(next);
             for (const [otherId, other] of [...popovers]) {
-                if (otherId !== parent && other.parent !== id && otherId !== id) closePopover(otherId);
+                if (!ancestors.has(otherId) && other.parent !== id && otherId !== id) closePopover(otherId);
             }
             // Some registrations own a permanent toolbar or card containing the
             // trigger. Its flyout has its own surface; keep the owner stationary.

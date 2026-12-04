@@ -80,6 +80,9 @@ test('Agent size controls support click and touch, and focus and failure text re
             await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode, modifiers });
         };
         await key('Tab', 9, 8);
+        assert.equal(await evaluate('document.activeElement.id'), 'prompt-agent-resize-toggle');
+        await key('Tab', 9, 8);
+        assert.equal(await evaluate('document.activeElement.id'), 'prompt-agent-model-settings-toggle');
         await key('Tab', 9, 8);
         assert.equal(await evaluate('document.activeElement.id'), 'prompt-agent-resize');
         for (const theme of ['dark', 'pro', 'paper', 'light', 'glass-light', 'glass-dark', 'pink']) {

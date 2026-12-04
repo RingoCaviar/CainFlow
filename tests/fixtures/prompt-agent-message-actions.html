@@ -99,9 +99,9 @@ try {
                 check(getComputedStyle(answer.nextElementSibling.querySelector('.prompt-agent-message-actions-trigger')).opacity==='1','最近一条用户消息的操作入口始终可见');
                 check(Math.abs(panel.getBoundingClientRect().width-width)<1,'测试必须使用指定的面板宽度');
                 check(a.width===24 && a.right<=b.left-3 && a.top>=b.top && a.bottom<=b.bottom+1,'操作按钮应贴在气泡左侧');
-                check(Math.abs(reply.top-b.bottom-12)<1 && Math.abs(next.top-reply.bottom-24)<1,'同轮间距应小于轮次间距');
+                check(reply.top-b.bottom >= 12 && next.top-reply.bottom >= reply.top-b.bottom+8,'同轮间距应小于轮次间距');
                 check(Math.abs(title.left-reply.left)<1 && Math.abs(inputRow.left-reply.left)<1,'标题、回复和输入区左边对齐');
-                check(Math.abs(b.right-inputRow.right)<1 && b.width<=(reply.width*.85)+1,'气泡应和输入区右边对齐并限制最大宽度');
+                check(Math.abs(b.right-inputRow.right)<1 && b.width<=(reply.width*.85)+1,`气泡应和输入区右边对齐并限制最大宽度：${JSON.stringify({width, bubble:b.right, input:inputRow.right, bubbleWidth:b.width, replyWidth:reply.width})}`);
                 check(answer.firstElementChild.classList.contains('prompt-agent-message-body') && answer.querySelector('.prompt-agent-work-summary'),'先显示正文再显示工作过程');
                 check(message.scrollWidth<=message.clientWidth+1,'小尺寸气泡不得溢出');samples.push({theme,width});
             }

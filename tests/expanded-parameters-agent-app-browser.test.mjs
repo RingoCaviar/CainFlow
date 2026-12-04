@@ -215,10 +215,14 @@ test('native text undo and panel buttons never undo or delete graph nodes, and E
         await app.waitFor("document.getElementById('clone-node-count-dialog').classList.contains('hidden')");
         assert.equal(await app.evaluate("!document.getElementById('image-parameter-panel').hidden&&document.getElementById('prompt-agent-panel').classList.contains('active')"), true);
         await clickVisibleSurface(app, 'prompt-agent-panel');
+        await click(app, '#prompt-agent-model-settings-toggle');
         await click(app, '#prompt-agent-model + button');
         await app.waitFor("Boolean(document.getElementById('prompt-agent-model-menu'))");
         await key(app, 'Escape');
         assert.equal(await app.evaluate("Boolean(document.getElementById('prompt-agent-model-menu'))"), false);
+        assert.equal(await app.evaluate("document.getElementById('prompt-agent-model-settings').hidden"), false);
+        await key(app, 'Escape');
+        assert.equal(await app.evaluate("document.getElementById('prompt-agent-model-settings').hidden"), true);
         assert.equal(await app.evaluate("!document.getElementById('image-parameter-panel').hidden&&document.getElementById('prompt-agent-panel').classList.contains('active')"), true, 'Escape closes the owned model popup first');
         await key(app, 'Escape');
         await app.waitFor("!document.getElementById('prompt-agent-panel').classList.contains('active')");

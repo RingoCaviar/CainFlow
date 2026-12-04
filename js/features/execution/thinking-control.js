@@ -2,7 +2,7 @@ import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 import { getThinkingCapability, resolveThinking } from './thinking-config.js';
 let sequence = 0;
 // DOM-only shared control. Callers own persistence and undo; refresh never writes.
-export function createThinkingControl({ documentRef, parent, getOptions, getValue, onChange, inherit = true, title = '思考设置', summaryLabel = title, compact = false, showThinking = true, enhanceSelect, renderExtra, getExtraSummary, onClose }) {
+export function createThinkingControl({ documentRef, parent, parentPopoverId = null, getOptions, getValue, onChange, inherit = true, title = '思考设置', summaryLabel = title, compact = false, showThinking = true, enhanceSelect, renderExtra, getExtraSummary, onClose }) {
     const host = documentRef.createElement('details'); host.className = 'thinking-control';
     const summary = documentRef.createElement('summary'); summary.textContent = compact ? '思考' : title; summary.title = title; summary.setAttribute('aria-label', summaryLabel); host.appendChild(summary);
     if (compact) {
@@ -21,7 +21,7 @@ export function createThinkingControl({ documentRef, parent, getOptions, getValu
         onClose?.();
         host.open = false;
         if (content.parentNode === documentRef.body) host.appendChild(content);
-        content.classList.remove('prompt-agent-thinking-menu');
+        content.classList.remove('prompt-agent-thinking-menu', 'surface-menu-hinge');
         content.removeAttribute('style');
         summary.setAttribute('aria-expanded', 'false');
     };
@@ -36,6 +36,7 @@ export function createThinkingControl({ documentRef, parent, getOptions, getValu
         const above = Math.max(0, rect.top - margin - gap);
         const below = Math.max(0, view.innerHeight - rect.bottom - margin - gap);
         const placeAbove = above >= desiredHeight || above >= below;
+        content.dataset.placement = placeAbove ? 'above' : 'below';
         const available = placeAbove ? above : below;
         const height = Math.max(1, Math.min(maxHeight, available));
         content.style.maxHeight = `${height}px`;
@@ -178,9 +179,10 @@ export function createThinkingControl({ documentRef, parent, getOptions, getValu
         if (host.open) {
             refresh();
             if (compact) {
-                content.classList.add('prompt-agent-thinking-menu'); content.setAttribute('role', 'dialog'); content.setAttribute('aria-label', title); documentRef.body.appendChild(content); position();
+                content.classList.add('prompt-agent-thinking-menu', 'surface-menu-hinge'); content.setAttribute('role', 'dialog'); content.setAttribute('aria-label', title); documentRef.body.appendChild(content);
                 summary.setAttribute('aria-expanded', 'true');
-                surfaces?.openPopover(popoverId, { element: content, trigger: summary, owner: documentRef.getElementById('prompt-agent-panel'), close });
+                surfaces?.openPopover(popoverId, { element: content, trigger: summary, owner: documentRef.getElementById('prompt-agent-panel'), parent: parentPopoverId, close });
+                position();
                 (content.querySelector('[aria-checked="true"]') || content.querySelector('button:not(:disabled), input:not(:disabled), select:not(:disabled)'))?.focus({ preventScroll: true });
             }
         } else close();

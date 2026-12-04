@@ -49,18 +49,26 @@ test('Agent popups expose valid controls and keep keyboard focus through attachm
         await press('Escape', 27);
         assert.equal(await focus(), 'prompt-agent-add-reference');
 
+        await evaluate("document.getElementById('prompt-agent-model-settings-toggle').focus()");
+        await press('Enter', 13, { text: '\r' });
         await evaluate("document.querySelector('#prompt-agent-model + button').focus()");
+        const isModelTrigger = node => node.role?.value === 'button' && node.name?.value.startsWith('Prompt Agent 对话模型');
+        const modelTrigger = (await ax()).find(isModelTrigger);
+        assert.equal(property(modelTrigger, 'hasPopup'), 'dialog');
+        assert.equal(property(modelTrigger, 'expanded'), false);
         await press('Enter', 13, { text: '\r' });
         const modelNodes = await ax();
-        const modelTrigger = modelNodes.find(node => node.role?.value === 'button' && node.name?.value.startsWith('Prompt Agent 对话模型'));
-        assert.equal(property(modelTrigger, 'hasPopup'), 'dialog');
-        assert.equal(property(modelTrigger, 'expanded'), true);
+        assert.ok(!modelNodes.some(isModelTrigger));
+        assert.ok(modelNodes.some(node => node.role?.value === 'button' && node.name?.value.includes('返回模型设置')));
+        assert.equal(await evaluate("document.querySelector('#prompt-agent-model + button').getAttribute('aria-expanded')"), 'true');
         assert.ok(modelNodes.some(node => node.role?.value === 'dialog' && node.name?.value === 'Prompt Agent 对话模型'));
         assert.ok(modelNodes.some(node => node.role?.value === 'searchbox' && property(node, 'focused') === true));
         await press('ArrowDown', 40);
         await press('Enter', 13, { text: '\r' });
         assert.equal(await evaluate("document.activeElement === document.querySelector('#prompt-agent-model + button')"), true);
 
+        await press('Escape', 27);
+        assert.equal(await focus(), 'prompt-agent-model-settings-toggle');
         await evaluate("document.getElementById('prompt-agent-input').focus()");
         await send('Input.insertText', { text: '/' });
         const commandNodes = await ax();

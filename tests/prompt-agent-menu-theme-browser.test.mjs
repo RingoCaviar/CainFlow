@@ -122,8 +122,11 @@ test('unchanged Agent model refresh preserves native options and labels while re
 test('Agent search switch stays editable regardless of capability across themes', { timeout: 60000 }, async () => {
     await withAppBrowser({ autoCheckUpdatesOnLoad: false, models: [{ id: 'chat', modelId: 'test', name: '受控对话', agentSearch: 'web', protocol: 'openai', taskType: 'chat', providerIds: ['p'] }], providers: [{ id: 'p', name: 'Controlled', endpoint: 'https://controlled.test/v1', apikey: 'test' }] }, async ({ evaluate, send, waitFor }) => {
         await send('Emulation.setDeviceMetricsOverride', { width: 640, height: 720, deviceScaleFactor: 1, mobile: false });
-        await evaluate(`document.getElementById('btn-prompt-agent').click(); document.getElementById('prompt-agent-panel').style.width='300px'; document.getElementById('prompt-agent-model').parentElement.querySelector('.thinking-control > summary').click()`);
+        await evaluate(`document.getElementById('btn-prompt-agent').click(); document.getElementById('prompt-agent-panel').style.width='300px';
+            document.getElementById('prompt-agent-model-settings-toggle').click();
+            document.getElementById('prompt-agent-model').parentElement.querySelector('.thinking-control > summary').click()`);
         await waitFor("!!document.querySelector('.prompt-agent-thinking-menu #prompt-agent-search-enabled')");
+        await evaluate("Promise.all(document.querySelector('.prompt-agent-thinking-menu').getAnimations().map(animation => animation.finished))");
         for (const theme of themes) {
             await evaluate(`document.documentElement.dataset.appTheme='${theme}'`);
             const state = await evaluate(`(()=>{const input=document.getElementById('prompt-agent-search-enabled'),slider=input.nextElementSibling;slider.scrollIntoView({block:'nearest'});const r=slider.getBoundingClientRect();return {disabled:input.disabled,hit:slider.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),inside:r.left>=0&&r.right<=640&&r.top>=0&&r.bottom<=720};})()`);

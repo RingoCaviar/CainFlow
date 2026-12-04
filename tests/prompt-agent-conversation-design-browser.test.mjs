@@ -318,6 +318,10 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
                 context.fillStyle=getComputedStyle(document.getElementById('prompt-agent-panel')).backgroundColor;
                 context.fillRect(0,0,1,1); return context.getImageData(0,0,1,1).data[3];})()`);
             assert.equal(underlayAlpha, theme.startsWith('glass-') ? 0 : 255, `${theme}: only glass themes permit a transparent panel`);
+            assert.ok(await evaluate(`(() => {
+                const input = getComputedStyle(document.getElementById('prompt-agent-input'));
+                return input.borderTopColor === 'rgba(0, 0, 0, 0)' && input.backgroundColor === 'rgba(0, 0, 0, 0)';
+            })()`), `${theme}: the composer owns the input surface and border`);
             const sendPoint = await evaluate(`(()=>{const r=document.getElementById('prompt-agent-send').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
             await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...sendPoint });
             assert.ok(await evaluate(`(()=>{return [...document.querySelectorAll('#prompt-agent-panel button, #prompt-agent-search-menu button')].every(button=>{
@@ -328,6 +332,7 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
                 return panel.scrollWidth<=panel.clientWidth+1 && plus.right<=a.left && a.right<=b.left
                     && Math.abs((a.top+a.bottom)/2-(b.top+b.bottom)/2)<=2 && Math.abs((a.top+a.bottom)/2-(plus.top+plus.bottom)/2)<=2
                     && send.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));})()`), `${theme}: input and actions fit and remain clickable`);
+            await evaluate("document.getElementById('prompt-agent-model-settings-toggle').click()");
             const fit = await evaluate(`(()=>{const panel=document.getElementById('prompt-agent-panel'), name=document.querySelector('.prompt-agent-settings .prompt-agent-model-name'), provider=document.querySelector('.prompt-agent-settings .prompt-agent-model-provider');
                 return {providerFits:provider.clientWidth>0 && provider.scrollWidth<=provider.clientWidth+1, provider:provider.textContent,
                     providerWidth:[provider.clientWidth,provider.scrollWidth], triggerWidth:provider.parentElement.clientWidth, ellipsis:getComputedStyle(name).textOverflow,
@@ -336,6 +341,7 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
             assert.ok(fit.providerFits && fit.ellipsis==='ellipsis' && fit.shortActions.length===0 && fit.panelOverflow<=1, `${theme}: ${JSON.stringify(fit)}`);
             assert.ok(await evaluate(planRows), `${theme}: the plan presents the impact before details and actions`);
             await assertModelRows(theme, true);
+            await evaluate("document.getElementById('prompt-agent-model-settings-toggle').click()");
             if (process.env.CAINFLOW_QA_SCREENSHOT_DIR) {
                 await mkdir(process.env.CAINFLOW_QA_SCREENSHOT_DIR, { recursive: true });
                 const shot = await send('Page.captureScreenshot', { format: 'png' });
@@ -351,7 +357,15 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
                 return panel.scrollWidth<=panel.clientWidth+1 && plan.scrollWidth<=plan.clientWidth+1
                     && document.getElementById('prompt-agent-send').getBoundingClientRect().height>=28;})()`), `${viewport}px viewport: long plan and composer fit`);
             assert.ok(await evaluate(planRows), `${viewport}px viewport: the impact and consent controls stay in order`);
-            await assertModelRows(`${viewport}px viewport`, width <= 380);
+            await evaluate("document.getElementById('prompt-agent-model-settings-toggle').click()");
+            await assertModelRows(`${viewport}px viewport`, true);
+            await evaluate("document.getElementById('prompt-agent-model-settings-toggle').click()");
+            const inputAboveActions = await evaluate(`(() => {
+                const input = document.getElementById('prompt-agent-input').getBoundingClientRect();
+                const actions = ['prompt-agent-add-reference', 'prompt-agent-send'].map(id => document.getElementById(id).getBoundingClientRect());
+                return actions.every(action => input.bottom <= action.top);
+            })()`);
+            assert.equal(inputAboveActions, width > 380, `${width}px composer keeps its actions reachable`);
         }
         await send('Emulation.setDeviceMetricsOverride', { width: 1500, height: 900, deviceScaleFactor: 1, mobile: false });
         const wideMeasures = await evaluate(`(() => {
@@ -364,9 +378,22 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
             `wide prose has a readable measure and code can use more room: ${JSON.stringify(wideMeasures)}`);
         assert.ok(await evaluate(`(()=>{const input=document.getElementById('prompt-agent-input'),handle=document.getElementById('prompt-agent-input-resize'),a=input.getBoundingClientRect(),b=handle.getBoundingClientRect(),before=a.height;handle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true}));return b.top>=a.top&&b.top<a.top+22&&b.right<=a.right&&input.getBoundingClientRect().height>before})()`), 'upper-right resize handle increases the input height');
         await evaluate("document.getElementById('prompt-agent-cancel').hidden=false;document.getElementById('prompt-agent-send').disabled=true");
-        assert.ok(await evaluate(`(()=>{const input=document.getElementById('prompt-agent-input').getBoundingClientRect(),cancel=document.getElementById('prompt-agent-cancel'),r=cancel.getBoundingClientRect();return getComputedStyle(document.getElementById('prompt-agent-send')).display==='none'&&input.right<=r.left&&Math.abs((input.top+input.bottom)/2-(r.top+r.bottom)/2)<=2&&cancel.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()`), 'stop request replaces Send at the right of the text box');
-        await evaluate("document.getElementById('prompt-agent-cancel').hidden=true;document.querySelector('#prompt-agent-image-model + button').click();document.querySelector('#prompt-agent-image-model-menu [data-model-id=image][data-provider-id=p]').click()");
+        assert.ok(await evaluate(`(() => {
+            const input = document.getElementById('prompt-agent-input').getBoundingClientRect();
+            const cancel = document.getElementById('prompt-agent-cancel');
+            const stop = cancel.getBoundingClientRect();
+            const add = document.getElementById('prompt-agent-add-reference').getBoundingClientRect();
+            return getComputedStyle(document.getElementById('prompt-agent-send')).display === 'none'
+                && input.bottom <= stop.top && add.right <= stop.left
+                && cancel.contains(document.elementFromPoint(stop.x + stop.width / 2, stop.y + stop.height / 2));
+        })()`), 'stop request replaces Send in the wide composer action row');
+        await evaluate(`document.getElementById('prompt-agent-cancel').hidden = true;
+            document.getElementById('prompt-agent-model-settings-toggle').click();
+            document.querySelector('#prompt-agent-image-model + button').click();
+            document.querySelector('#prompt-agent-image-model-menu [data-model-id=image][data-provider-id=p]').click();
+            document.getElementById('prompt-agent-model-settings-toggle').click();`);
         await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 560, deviceScaleFactor: 1, mobile: false });
+        await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
         await evaluate(`(() => {
             const summary = document.querySelector('.prompt-agent-plan-overview > summary');
             summary.scrollIntoView({ block: 'start' });
@@ -440,6 +467,7 @@ test('short Agent keeps conversation and sending reachable with model and attach
                     return { id, top:rect.top, left:rect.left, target:hit?.outerHTML?.slice(0,180) };
                 });
                 const layout = { send: reaches('prompt-agent-send'), input: reaches('prompt-agent-input'),
+                    resize: reaches('prompt-agent-resize-toggle'), close: reaches('btn-close-prompt-agent'),
                     modelToggle: reaches('prompt-agent-model-settings-toggle'), attachmentToggle: reaches('prompt-agent-attachments-toggle'),
                     modelCollapsed: !visible('prompt-agent-model-settings'), attachmentsCollapsed: !visible('prompt-agent-references'),
                     visibleReply: Math.min(bounds.bottom, reply.bottom) - Math.max(bounds.top, reply.top), hits };
@@ -452,7 +480,7 @@ test('short Agent keeps conversation and sending reachable with model and attach
                 return layout;
             })()`);
             const { visibleReply, hits, ...controls } = short;
-            assert.deepEqual(controls, { send: true, input: true, modelToggle: true, attachmentToggle: true,
+            assert.deepEqual(controls, { send: true, input: true, resize: true, close: true, modelToggle: true, attachmentToggle: true,
                 modelCollapsed: true, attachmentsCollapsed: true, modelCanExpand: true, attachmentsCanExpand: true }, `${width}×${height} ${JSON.stringify(hits)}`);
             assert.ok(visibleReply >= 40, `${width}×${height}: visible reply ${visibleReply}px`);
         }

@@ -296,6 +296,24 @@
         ],
         "createdAt": "2026-12-03T03:03:38.377Z",
         "reason": "设计复核：参数面板样张直接使用 DESIGN.md 中的 paper-canvas #eeece7，复现既有纸张主题。"
+      },
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "tests/fixtures/prompt-agent-interactions.html"
+        ],
+        "createdAt": "2026-12-04T06:30:15.728Z",
+        "reason": "Codex 已审查：该浏览器测试夹具读取主题底色并验证菜单，没有声明任何阴影。"
+      },
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "tests/fixtures/prompt-agent-commands.html"
+        ],
+        "createdAt": "2026-12-04T06:39:23.789Z",
+        "reason": "Codex 已审查：该测试夹具读取命令进度环和选项背景色，没有声明或绘制阴影。"
       }
     ]
   }

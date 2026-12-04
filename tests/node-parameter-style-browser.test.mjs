@@ -244,7 +244,7 @@ test('all grouped menus enter in both panel sizes and both kinds of field picker
                 const list = document.querySelector('.node-select-panel:popover-open');
                 return [getComputedStyle(list).animationName, getComputedStyle(list).animationDuration, list.dataset.placement];
             })()`);
-            assert.deepEqual(custom.slice(0, 2), ['node-option-menu-enter', duration]);
+            assert.deepEqual(custom.slice(0, 2), ['surface-menu-hinge', duration]);
             assert.ok(['above', 'below'].includes(custom[2]));
             await key(app, 'Escape');
             await key(app, 'Escape');
@@ -255,7 +255,7 @@ test('all grouped menus enter in both panel sizes and both kinds of field picker
             await app.send('Input.dispatchKeyEvent', { type: 'keyUp', ...space });
             await app.waitFor(field + ".matches(':open')");
             assert.deepEqual(await app.evaluate(`(() => { const s = getComputedStyle(${field}, '::picker(select)'); return [s.animationName, s.animationDuration]; })()`),
-                ['node-option-menu-enter', duration], 'docked picker');
+                ['surface-menu-hinge', duration], 'docked picker');
             await app.send('Input.dispatchKeyEvent', { type: 'keyDown', ...escape });
             await app.send('Input.dispatchKeyEvent', { type: 'keyUp', ...escape });
         }
