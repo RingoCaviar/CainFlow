@@ -217,18 +217,20 @@ export function startSnow() {
         }
     }
 
-    let stroke = 0;
+    let stroke = 0, lastDirection = 0;
     function sweep(event) {
         const from = lastPointer;
         lastPointer = event.buttons ? null : event;
         if (!from || !lastPointer || from.pointerId !== event.pointerId) { stroke++; return; }
-        if (event.timeStamp - from.timeStamp > 150) stroke++;
+
         const dx = event.clientX - from.clientX;
         const dy = event.clientY - from.clientY;
         if (!dx && !dy) return;
         const speed = Math.hypot(dx, dy) / Math.max(4, event.timeStamp - from.timeStamp);
         const intensity = Math.max(0, Math.min(1, (speed - .12) / .65));
         const direction = Math.sign(dx);
+        if (event.timeStamp - from.timeStamp > 150 || (direction && direction !== lastDirection)) stroke++;
+        if (direction) lastDirection = direction;
         for (const l of ledges) {
             if (!l.step || Math.min(from.clientY, event.clientY) > l.y + 8 ||
                 Math.max(from.clientY, event.clientY) < l.y - capBaseline * l.step / 3 - 3) continue;
@@ -261,11 +263,12 @@ export function startSnow() {
                 l.live[i] = remaining;
                 pushed += removed * .55 * (1 - intensity);
                 if (leading < 0 || direction >= 0) leading = i;
-                if (intensity > .22 && height > 3 && powder.length < 120) {
+                const input = l === inputLedge;
+                if (intensity > .22 && height > 3 && (!input || i % 4 === 0) && powder.length < (input ? 24 : 120)) {
                     const r = .7 + Math.random() * 1.6;
-                    powder.push({ x, y: l.y - height * l.step / 3, age: 0, r,
-                        vx: (direction || (Math.random() < .5 ? -1 : 1)) * intensity * (75 + Math.random() * 90) / r,
-                        vy: -(24 + intensity * 60) * (.55 + Math.random() * .6) });
+                    powder.push({ x, y: l.y - height * l.step / 3, age: 0, r: input ? r * .65 : r,
+                        vx: (direction || (Math.random() < .5 ? -1 : 1)) * intensity * (75 + Math.random() * 90) / r * (input ? .5 : 1),
+                        vy: -(24 + intensity * 60) * (.55 + Math.random() * .6) * (input ? .5 : 1) });
                 }
                 interactiveUntil = event.timeStamp + 220;
             }

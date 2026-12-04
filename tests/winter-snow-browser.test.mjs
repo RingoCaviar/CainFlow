@@ -34,6 +34,16 @@ test('winter snow plays on startup, permits node dragging, and remembers its swi
     }, { initScript: flag(true) });
 });
 
+test('normal startup respects the configured winter event flag', async () => {
+    const { winterEvent } = await import('../js/features/ui/winter-event.js');
+    await withAppBrowser(session, async app => {
+        if (winterEvent.enabled) await app.waitFor(canvas);
+        await openSettings(app);
+        assert.equal(await app.evaluate("Boolean(document.querySelector('#setting-winter-snow'))"), winterEvent.enabled);
+        assert.equal(await app.evaluate('Boolean(' + canvas + ')'), winterEvent.enabled);
+    });
+});
+
 test('disabled feature omits the renderer and seasonal settings row', async () => {
     await withAppBrowser(session, async app => {
         await openSettings(app);
@@ -141,9 +151,12 @@ test('accumulated powder forms a raised crest that can be swept away', async () 
             const middleY = Math.round((peak.y + cap.height - 4) / 2);
             const alpha = y => ctx.getImageData(peak.x, y, 1, 1).data[3];
             const shallowGroove = alpha(peak.y + 2) < 30 && alpha(middleY) > 180;
-            move(x - 18, 380);
+            for (let step = 1; step <= 4; step++) move(x + 18 - 9 * step, 360 + 90 * step);
             await new Promise(r => setTimeout(r, 120));
-            return shallowGroove && alpha(middleY) < 30;
+            const deeperReturn = alpha(middleY) < 30;
+            move(x + 18, 740);
+            await new Promise(r => setTimeout(r, 120));
+            return shallowGroove && deeperReturn && alpha(cap.height - 10) < 30;
         })()`);
         assert.ok(result, 'a slow push leaves snow in the groove and a fast return clears it deeper');
     }, { initScript: flag(true) });
@@ -218,6 +231,29 @@ test('Agent input accumulates snow on its upper edge while open', async () => {
             return document.activeElement.id === 'prompt-agent-input' && getComputedStyle(c).pointerEvents === 'none' &&
                 Math.abs(c.getBoundingClientRect().bottom - c.parentElement.getBoundingClientRect().top) < 7;
         })()`));
+        await app.waitFor(`(() => {
+            const c = ${cap};
+            const row = c.getContext('2d').getImageData(0, c.height - 8, c.width, 1).data;
+            return row.filter((v, i) => i % 4 === 3 && v > 180).length >= 32;
+        })()`, 45000);
+        const spray = await app.evaluate(`(async () => {
+            const rect = ${cap}.getBoundingClientRect();
+            const ctx = document.querySelector('#winter-snow').getContext('2d');
+            const arc = ctx.arc;
+            const radii = [];
+            ctx.arc = function(x, y, r, ...rest) {
+                radii.push(r);
+                return arc.call(this, x, y, r, ...rest);
+            };
+            try {
+                for (const clientX of [rect.left, rect.right]) {
+                    document.dispatchEvent(new PointerEvent('pointermove', {clientX, clientY: rect.bottom - 5}));
+                }
+                for (let i = 0; !radii.length && i < 6; i++) await new Promise(requestAnimationFrame);
+                return radii;
+            } finally { ctx.arc = arc; }
+        })()`);
+        assert.ok(spray.length > 0 && spray.length <= 24 && Math.max(...spray) < 1.6);
         await app.evaluate("document.getElementById('btn-prompt-agent').click()");
         await app.waitFor('!' + cap);
     }, { initScript: flag(true) });
@@ -281,11 +317,19 @@ test('deleting selected nodes briefly holds their snow, drops up to three banks,
         await new Promise(resolve => setTimeout(resolve, 3500));
         await app.evaluate(`(() => {
             window.snowDrops = [];
+            const removals = new Map();
+            document.querySelector('#nodes-layer').addEventListener('canvas-node-removing', ({target}) => {
+                const cap = target.querySelector('.winter-snow-cap');
+                removals.set(cap, { start: performance.now(), y: cap.getBoundingClientRect().bottom });
+            }, {capture: true});
             const ctx = document.querySelector('#winter-snow').getContext('2d');
             const draw = ctx.drawImage.bind(ctx);
             ctx.drawImage = (source, ...args) => {
                 if (source.className === 'winter-snow-cap' && args[0] === 0) {
-                    snowDrops.push({ source, y: ctx.getTransform().f });
+                    const original = removals.get(source);
+                    const elapsed = (document.timeline.currentTime - original.start) / 1000;
+                    const displacement = ctx.getTransform().f - original.y;
+                    snowDrops.push({ source, elapsed, displacement });
                 }
                 return draw(source, ...args);
             };
@@ -294,8 +338,8 @@ test('deleting selected nodes briefly holds their snow, drops up to three banks,
         await key(app, 'a', 'KeyA', 2);
         await key(app, 'Delete');
         await app.waitFor("!document.querySelector('#delete-snow-0') && snowDrops.length >= 6");
-        assert.ok(await app.evaluate("snowDrops[0].y === snowDrops.find((p,i) => i > 0 && p.source === snowDrops[0].source).y"));
-        await app.waitFor("snowDrops.some(p => p.source === snowDrops[0].source && p.y > snowDrops[0].y + 8)");
+        await app.waitFor("snowDrops.some(p => p.displacement > 8)");
+        assert.ok(await app.evaluate("snowDrops.every(p => Math.abs(p.displacement - 210 * Math.max(0, p.elapsed - .14) ** 2) < 2)"));
         assert.equal(await app.evaluate("new Set(snowDrops.map(p => p.source)).size"), 3);
         await key(app, 'z', 'KeyZ', 2);
         await app.waitFor("document.querySelectorAll('#nodes-layer > .node').length === 4");
