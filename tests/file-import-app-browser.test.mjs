@@ -894,8 +894,10 @@ test('a portrait original keeps its preview inside the Import card and opens fil
             })()`), `compact import controls fit at ${width} pixels`);
         }
         await app.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/storage/file-imports/content?*' }, { urlPattern: '*/tall-url.png' }] });
-        await app.evaluate(`document.querySelector('#image-parameter-panel [data-mode=url]').click();
-            document.getElementById('portrait-url-input').value = location.origin + '/tall-url.png'`);
+        await app.evaluate("document.querySelector('#image-parameter-panel [data-mode=url]').click()");
+        // URL mode focuses the input on the next frame and can reposition the narrow panel.
+        await app.waitFor("document.activeElement?.id === 'portrait-url-input'");
+        await app.evaluate("document.getElementById('portrait-url-input').value = location.origin + '/tall-url.png'");
         await app.waitFor(`(() => {
             const button = document.getElementById('portrait-url-apply');
             const r = button.getBoundingClientRect();
@@ -914,15 +916,9 @@ test('a portrait original keeps its preview inside the Import card and opens fil
     }, { initScript: `(() => {
         const nativeFetch = window.fetch.bind(window);
         const contentReady = new Promise(resolve => { window.releasePortraitInfo = resolve; });
-        // Keep background network notices from competing with the narrow viewport click.
-        const pendingProbe = new Promise(() => {});
-        window.fetch = (url, ...options) => {
-            if (url === '/api/probe_network_target') return pendingProbe;
-            if (String(url).startsWith('/api/storage/file-imports/info?')) {
-                return contentReady.then(() => Response.json({ kind: 'image', mime: 'image/png', size: 3200, version: 'v1' }));
-            }
-            return nativeFetch(url, ...options);
-        };
+        window.fetch = (url, ...options) => String(url).startsWith('/api/storage/file-imports/info?')
+            ? contentReady.then(() => Response.json({ kind: 'image', mime: 'image/png', size: 3200, version: 'v1' }))
+            : nativeFetch(url, ...options);
     })()` });
 });
 
