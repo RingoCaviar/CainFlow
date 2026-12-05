@@ -18,6 +18,22 @@ const session = {
 
 const graph = app => app.evaluate("fetch('/api/storage/documents/session').then(response=>response.json()).then(document=>({nodes:document.value.nodes,connections:document.value.connections}))");
 
+async function reloadDocument(app) {
+    let timer, unsubscribe;
+    const loaded = new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('Reload did not finish loading its document')), 7500);
+        unsubscribe = app.onProtocolEvent(event => {
+            if (event.method === 'Page.loadEventFired') resolve();
+        });
+    });
+    try {
+        await Promise.all([loaded, app.send('Page.reload', { ignoreCache: true })]);
+    } finally {
+        clearTimeout(timer);
+        unsubscribe?.();
+    }
+}
+
 test('the real application serves a burst of assets and reloads without losing stylesheets or the saved graph', { timeout: 90000 }, async () => {
     await withAppBrowser(session, async app => {
         await app.waitFor('window.__cainflowAppReady===true');
@@ -35,7 +51,7 @@ test('the real application serves a burst of assets and reloads without losing s
         assert.deepEqual(failures, [], `a real burst must serve all 128 local stylesheet requests; ${failures.length} failed`);
         for (let iteration = 0; iteration < 3; iteration++) {
             const previous = await app.evaluate('performance.timeOrigin');
-            await app.send('Page.reload', { ignoreCache: true });
+            await reloadDocument(app);
             // Each navigation gets one attempt. A refused stylesheet or script
             // request must fail this regression instead of being hidden by retry.
             await app.waitFor(`performance.timeOrigin!==${previous} && window.__cainflowAppReady===true && document.querySelectorAll('#nodes-layer > .node').length===2`);
@@ -51,16 +67,7 @@ test('restoring a populated canvas shows loading instead of empty creation guida
     await withAppBrowser(session, async app => {
         await waitForAutosave(app);
         const reloadLoadingPage = async () => {
-            let unsubscribe;
-            const loaded = new Promise((resolve, reject) => {
-                const timer = setTimeout(() => { unsubscribe?.(); reject(new Error('Reload did not finish loading its document')); }, 7500);
-                unsubscribe = app.onProtocolEvent(event => {
-                    if (event.method !== 'Page.loadEventFired') return;
-                    clearTimeout(timer); unsubscribe(); resolve();
-                });
-            });
-            await app.send('Page.reload', { ignoreCache: true });
-            await loaded;
+            await reloadDocument(app);
             await app.waitFor('typeof window.releaseCanvasRestore === "function"');
         };
         await app.send('Page.addScriptToEvaluateOnNewDocument', { source: `const originalFetch=window.fetch;window.fetch=async(url,options)=>{
