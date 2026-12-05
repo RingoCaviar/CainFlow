@@ -2695,7 +2695,7 @@ await getConversationWorkbenchControllerApi().init().catch((error) => {
     showToast(`加载对话工作台失败：${error.message}`, 'error');
 });
 getConversationToolbarControllerApi().init();
-void updateWinterSnow(diskStorage);
+void updateWinterSnow();
 
 return {
     state,

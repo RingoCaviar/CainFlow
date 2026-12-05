@@ -10,7 +10,7 @@ const session = { autoCheckUpdatesOnLoad: false, nodes: [{ id: 'winter-source', 
 const openSettings = app => app.evaluate("document.querySelector('#btn-settings').click();document.querySelector('#settings-tab-button-general').click();document.querySelector('#general-settings-category-canvas').click()");
 const canvas = "document.querySelector('#winter-snow')";
 
-test('winter snow plays on startup, permits node dragging, and remembers its switch and plays again on a fresh launch', async () => {
+test('winter snow permits node dragging and ignores the retired preference on relaunch', async () => {
     await withAppBrowser(session, async app => {
         await app.waitFor(canvas);
         assert.equal(await app.evaluate('getComputedStyle(' + canvas + ').pointerEvents'), 'none');
@@ -23,12 +23,12 @@ test('winter snow plays on startup, permits node dragging, and remembers its swi
         await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + 65, y: y + 25, button: 'left', clickCount: 1 });
         assert.ok((await rect()).left > start.left + 30);
         await openSettings(app);
-        await app.evaluate("document.querySelector('#setting-winter-snow').click()");
-        assert.equal(await app.evaluate('Boolean(' + canvas + ')'), false);
-        await reloadAppBrowser(app);
-        await openSettings(app);
-        assert.equal(await app.evaluate("document.querySelector('#setting-winter-snow').checked"), false);
-        await app.evaluate("document.querySelector('#setting-winter-snow').click()");
+        assert.equal(await app.evaluate("Boolean(document.querySelector('#setting-winter-snow'))"), false);
+        await app.evaluate("document.querySelector('#setting-global-animation-enabled').click()");
+        await app.waitFor('!' + canvas);
+        await app.evaluate("document.querySelector('#setting-global-animation-enabled').click()");
+        await app.waitFor(canvas);
+        await app.evaluate("localStorage.setItem('cainflow_winter_snow_enabled', '0')");
         await reloadAppBrowser(app);
         await app.waitFor(canvas);
     }, { initScript: flag(true) });
@@ -39,7 +39,8 @@ test('normal startup respects the configured winter event flag', async () => {
     await withAppBrowser(session, async app => {
         if (winterEvent.enabled) await app.waitFor(canvas);
         await openSettings(app);
-        assert.equal(await app.evaluate("Boolean(document.querySelector('#setting-winter-snow'))"), winterEvent.enabled);
+        assert.equal(await app.evaluate("Boolean(document.querySelector('#setting-winter-snow'))"), false);
+        assert.equal(await app.evaluate("document.querySelector('#setting-global-animation-enabled').closest('.card-field').parentElement.textContent.includes('飘雪')"), false);
         assert.equal(await app.evaluate('Boolean(' + canvas + ')'), winterEvent.enabled);
     });
 });

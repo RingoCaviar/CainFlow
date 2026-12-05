@@ -1,15 +1,14 @@
 export const winterEvent = { enabled: true };
-export const winterPreference = 'cainflow_winter_snow_enabled';
 let pending = false;
 let stopSnow = null;
 let observing = false;
 
-export async function updateWinterSnow(storage) {
+export async function updateWinterSnow() {
     if (!winterEvent.enabled) return;
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
     if (!observing) {
         observing = true;
-        const refresh = () => void updateWinterSnow(storage);
+        const refresh = () => void updateWinterSnow();
         document.addEventListener('visibilitychange', refresh);
         window.addEventListener('pageshow', refresh);
         reduced.addEventListener('change', refresh);
@@ -20,7 +19,6 @@ export async function updateWinterSnow(storage) {
         if (canvas) observer.observe(canvas, { attributes: true, attributeFilter: ['class'] });
     }
     const eligible = () => !document.hidden && !reduced.matches
-        && storage.getItem(winterPreference) !== '0'
         && !document.documentElement.classList.contains('animations-disabled')
         && !document.querySelector('.fullscreen-overlay, .canvas-performance-protected');
     if (!eligible()) {
