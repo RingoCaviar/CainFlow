@@ -914,9 +914,15 @@ test('a portrait original keeps its preview inside the Import card and opens fil
     }, { initScript: `(() => {
         const nativeFetch = window.fetch.bind(window);
         const contentReady = new Promise(resolve => { window.releasePortraitInfo = resolve; });
-        window.fetch = (url, ...options) => String(url).startsWith('/api/storage/file-imports/info?')
-            ? contentReady.then(() => Response.json({ kind: 'image', mime: 'image/png', size: 3200, version: 'v1' }))
-            : nativeFetch(url, ...options);
+        // Keep background network notices from competing with the narrow viewport click.
+        const pendingProbe = new Promise(() => {});
+        window.fetch = (url, ...options) => {
+            if (url === '/api/probe_network_target') return pendingProbe;
+            if (String(url).startsWith('/api/storage/file-imports/info?')) {
+                return contentReady.then(() => Response.json({ kind: 'image', mime: 'image/png', size: 3200, version: 'v1' }));
+            }
+            return nativeFetch(url, ...options);
+        };
     })()` });
 });
 
