@@ -10,6 +10,45 @@ const session = { autoCheckUpdatesOnLoad: false, nodes: [{ id: 'winter-source', 
 const openSettings = app => app.evaluate("document.querySelector('#btn-settings').click();document.querySelector('#settings-tab-button-general').click();document.querySelector('#general-settings-category-canvas').click()");
 const canvas = "document.querySelector('#winter-snow')";
 
+test('falling snow has white cores in every theme during live theme changes', async () => {
+    await withAppBrowser(session, async app => {
+        await app.waitFor(canvas);
+        const themes = await app.evaluate(`(() => {
+            document.getElementById('btn-theme-toggle').click();
+            return Array.from(document.querySelectorAll('#theme-menu [data-theme-id]'), item => item.dataset.themeId);
+        })()`);
+        assert.ok(themes.includes('light'));
+        const results = [];
+        for (const theme of themes) {
+            results.push(await app.evaluate(`(async () => {
+                document.querySelector('#theme-menu [data-theme-id="${theme}"]').click();
+                await new Promise(resolve => setTimeout(resolve, 1100));
+                const field = ${canvas};
+                const ctx = field.getContext('2d');
+                const drawImage = ctx.drawImage;
+                const sprites = new Set();
+                ctx.drawImage = function (source, ...args) {
+                    if (source.width === 64 && source.height === 64) sprites.add(source);
+                    return drawImage.call(this, source, ...args);
+                };
+                try {
+                    for (let i = 0; sprites.size < 7 && i < 20; i++) await new Promise(requestAnimationFrame);
+                    return {
+                        theme: document.documentElement.dataset.appTheme,
+                        spriteCores: Array.from(sprites, sprite =>
+                            Array.from(sprite.getContext('2d').getImageData(32, 32, 1, 1).data))
+                    };
+                } finally {
+                    ctx.drawImage = drawImage;
+                }
+            })()`));
+        }
+        assert.deepEqual(results.map(result => result.theme), themes);
+        assert.deepEqual(results.filter(({ spriteCores }) => spriteCores.length !== 7 ||
+            spriteCores.some(([r, g, b, a]) => Math.min(r, g, b) < 245 || a < 220)), []);
+    }, { initScript: flag(true) });
+});
+
 test('winter snow permits node dragging and ignores the retired preference on relaunch', async () => {
     await withAppBrowser(session, async app => {
         await app.waitFor(canvas);
@@ -65,6 +104,62 @@ test('winter snow yields to reduced motion and image preview', async () => {
         await app.waitFor('!' + canvas);
         await app.evaluate("document.querySelector('.fullscreen-overlay').remove()");
         await app.waitFor(canvas);
+    }, { initScript: flag(true) });
+});
+
+test('winter snow follows both motion switches when the system reduces motion', async () => {
+    await withAppBrowser(session, async app => {
+        const followSystem = "document.querySelector('#setting-panel-motion-follows-system')";
+        const animations = "document.querySelector('#setting-global-animation-enabled')";
+        await app.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+        await app.waitFor('!' + canvas);
+        await openSettings(app);
+        assert.ok(await app.evaluate(`${followSystem}.checked && ${animations}.checked`));
+        await app.evaluate(`${followSystem}.click()`);
+        await app.waitFor(canvas, 2500);
+        await app.evaluate(`${animations}.click()`);
+        await app.waitFor('!' + canvas);
+        await app.evaluate(`${animations}.click()`);
+        await app.waitFor(canvas);
+        await reloadAppBrowser(app);
+        await app.waitFor(canvas);
+        await openSettings(app);
+        assert.ok(await app.evaluate(`!${followSystem}.checked && ${animations}.checked`));
+        await app.evaluate(`${followSystem}.click()`);
+        await app.waitFor('!' + canvas);
+    }, { initScript: flag(true) });
+});
+
+test('winter snow paints over settings without intercepting controls', async () => {
+    await withAppBrowser(session, async app => {
+        await app.waitFor(canvas);
+        const layer = () => app.evaluate(`getComputedStyle(${canvas}).zIndex`);
+        const workspaceLayer = await layer();
+        await openSettings(app);
+        await app.waitFor(`(${canvas}).parentElement.id === 'settings-modal'`, 2500);
+        const result = await app.evaluate(`(() => {
+            const field = ${canvas};
+            const panel = document.querySelector('#settings-modal .modal-panel').getBoundingClientRect();
+            const x = panel.left + panel.width / 2, y = panel.top + panel.height / 2;
+            const previous = field.style.pointerEvents;
+            const inert = field.inert;
+            const interactive = document.elementFromPoint(x, y) !== field;
+            field.inert = false;
+            field.style.pointerEvents = 'auto';
+            const paintedAboveSettings = document.elementFromPoint(x, y) === field;
+            field.style.pointerEvents = previous;
+            field.inert = inert;
+            return { interactive, paintedAboveSettings };
+        })()`);
+        assert.deepEqual(result, { interactive: true, paintedAboveSettings: true });
+        const { x, y } = await app.evaluate(`(() => {
+            const rect = document.querySelector('#settings-close').getBoundingClientRect();
+            return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        })()`);
+        await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+        await app.waitFor("document.getElementById('settings-modal').classList.contains('hidden')");
+        assert.equal(await layer(), workspaceLayer);
     }, { initScript: flag(true) });
 });
 

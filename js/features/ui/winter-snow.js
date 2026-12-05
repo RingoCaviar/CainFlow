@@ -1,25 +1,28 @@
 // Sprites are painted once per showing. The animation needs no image downloads.
-function makeSprites(lightTheme) {
+function makeSprites() {
     return Array.from({ length: 7 }, (_, index) => {
         const tile = document.createElement('canvas');
         tile.width = tile.height = 64;
         const ctx = tile.getContext('2d');
         ctx.translate(32, 32);
-        const tint = lightTheme ? '106,139,162' : '229,245,255';
         if (index < 2) {
             const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 27);
-            glow.addColorStop(0, 'rgba(' + tint + ',.94)');
-            glow.addColorStop(.4, 'rgba(' + tint + ',.55)');
-            glow.addColorStop(1, 'rgba(' + tint + ',0)');
+            glow.addColorStop(0, '#fff');
+            glow.addColorStop(.28, 'rgba(255,255,255,.86)');
+            glow.addColorStop(.63, 'rgba(145,167,184,.55)');
+            glow.addColorStop(1, 'rgba(145,167,184,0)');
             ctx.fillStyle = glow;
             ctx.fillRect(-31, -31, 62, 62);
         } else {
-            ctx.strokeStyle = 'rgb(' + tint + ')';
+            ctx.strokeStyle = '#fff';
+            ctx.shadowColor = 'rgba(112,137,158,.72)';
+            ctx.shadowBlur = 3;
+            ctx.shadowOffsetY = 1;
             ctx.lineCap = 'round';
             ctx.lineWidth = index % 2 ? 2.1 : 2.7;
+            ctx.beginPath();
             for (let arm = 0; arm < 6; arm++) {
                 ctx.rotate(Math.PI / 3);
-                ctx.beginPath();
                 ctx.moveTo(0, 0);
                 ctx.lineTo(0, -23 - index % 4);
                 for (let branch = 1; branch <= 3; branch++) {
@@ -29,8 +32,8 @@ function makeSprites(lightTheme) {
                         ctx.lineTo(side * length, y - length * .86);
                     }
                 }
-                ctx.stroke();
             }
+            ctx.stroke();
         }
         return tile;
     });
@@ -40,17 +43,17 @@ const capHeight = 58;
 const capBaseline = capHeight - 4;
 const snowbankHalfLifeSeconds = 20;
 
-function paintSnowbank(surface, ledge, x, y, light) {
+function paintSnowbank(surface, ledge, x, y) {
     const heights = ledge.live;
     // Two continuous contours give the powder a sunlit crown and a shaded front face.
     const front = surface.createLinearGradient(0, y - 23, 0, y + 2);
     front.addColorStop(0, '#edf5fb');
-    front.addColorStop(.74, light ? '#ccdfed' : '#dae8f2');
-    front.addColorStop(1, light ? '#9fb6c9' : '#aabfcf');
+    front.addColorStop(.74, '#dae8f2');
+    front.addColorStop(1, '#bdcfdd');
     const powder = surface.createLinearGradient(0, y - 43, 0, y);
     powder.addColorStop(0, '#ffffff');
     powder.addColorStop(.48, '#f4f9fd');
-    powder.addColorStop(1, light ? '#d7e6f1' : '#e3eef7');
+    powder.addColorStop(1, '#e5eff7');
     for (const crown of [false, true]) {
         surface.fillStyle = crown ? powder : front;
         surface.beginPath();
@@ -80,14 +83,12 @@ export function startSnow() {
     if (!ctx) return null;
     canvas.id = 'winter-snow';
     canvas.setAttribute('aria-hidden', 'true');
-    canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:var(--layer-toolbar)';
     const resize = () => {
         canvas.width = innerWidth;
         canvas.height = innerHeight;
     };
     resize();
-    const isLight = () => ['light', 'paper', 'pink', 'glass-light'].includes(document.documentElement.dataset.appTheme);
-    let light = isLight(), sprites = makeSprites(light);
+    const sprites = makeSprites();
     const flakes = Array.from({ length: 78 }, (_, i) => {
         const far = i < 44, near = i > 73;
         return {
@@ -98,9 +99,17 @@ export function startSnow() {
             alpha: far ? .37 : near ? .3 : .8
         };
     });
-    let ledges = [], nextScan = 0, lastPointer, interactiveUntil = 0;
+    let ledges = [], lastPointer, interactiveUntil = 0;
     const powder = [];
     const fallingBanks = [];
+    const settings = document.getElementById('settings-modal');
+    const settingsOpen = () => settings?.classList.contains('hidden') === false;
+    function placeCanvas() {
+        const parent = settingsOpen() ? settings : document.body;
+        if (canvas.parentElement !== parent) parent.append(canvas);
+    }
+    const settingsVisibility = new MutationObserver(placeCanvas);
+    if (settings) settingsVisibility.observe(settings, { attributes: true, attributeFilter: ['class'] });
     const layer = document.getElementById('nodes-layer');
     const viewport = document.getElementById('canvas-container');
     const candidates = new Map();
@@ -219,6 +228,10 @@ export function startSnow() {
 
     let stroke = 0, lastDirection = 0;
     function sweep(event) {
+        if (settingsOpen()) {
+            lastPointer = null;
+            return;
+        }
         const from = lastPointer;
         lastPointer = event.buttons ? null : event;
         if (!from || !lastPointer || from.pointerId !== event.pointerId) { stroke++; return; }
@@ -335,6 +348,7 @@ export function startSnow() {
         events.abort();
         membership.disconnect();
         visibility.disconnect();
+        settingsVisibility.disconnect();
         for (const ledge of candidates.values()) ledge.cap?.remove();
         candidates.clear();
         inputLedge?.cap?.remove();
@@ -351,10 +365,6 @@ export function startSnow() {
         const dt = Math.min(.08, (now - previous) / 1000);
         previous = now;
         const growth = -Math.expm1(-Math.LN2 * dt / snowbankHalfLifeSeconds);
-        if (t >= nextScan) {
-            nextScan = t + 1;
-            if (light !== isLight()) { light = isLight(); sprites = makeSprites(light); }
-        }
         ledges.length = 0;
         const bounds = candidates.size && viewport?.getBoundingClientRect();
         for (const ledge of candidates.values()) {
@@ -379,6 +389,7 @@ export function startSnow() {
             inputLedge.cap.remove();
         }
         const fade = Math.min(1, t / .7);
+        const crystalScale = settingsOpen() ? 1.25 : 1;
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         for (const p of flakes) {
             const oldY = p.y;
@@ -400,7 +411,8 @@ export function startSnow() {
             ctx.save(); ctx.globalAlpha = p.alpha * fade;
             ctx.translate(p.x, p.y); ctx.rotate(p.phase + t * .34);
             ctx.scale(.69 + .31 * Math.cos(p.phase + t * .8) ** 2, 1);
-            ctx.drawImage(sprites[p.sprite], -p.size / 2, -p.size / 2, p.size, p.size);
+            const size = p.sprite >= 2 ? p.size * crystalScale : p.size;
+            ctx.drawImage(sprites[p.sprite], -size / 2, -size / 2, size, size);
             ctx.restore();
         }
         ctx.globalAlpha = fade;
@@ -417,20 +429,20 @@ export function startSnow() {
             for (let i = 0; i < l.live.length; i++) {
                 l.live[i] += (l.depth[i] - l.live[i]) * growth;
             }
-            paintSnowbank(surface, l, x, y, light);
+            paintSnowbank(surface, l, x, y);
         }
         for (let i = powder.length - 1; i >= 0; i--) {
             const p = powder[i]; p.age += dt;
             if (p.age > 1) { powder.splice(i, 1); continue; }
             p.vy += (75 + 65 * p.r) * dt; p.x += p.vx * dt; p.y += p.vy * dt;
-            ctx.globalAlpha = fade * (1 - p.age); ctx.fillStyle = light ? '#849eb5' : '#edf8ff';
+            ctx.globalAlpha = fade * (1 - p.age); ctx.fillStyle = '#fbfdff';
             ctx.beginPath();
             if (p.clump) {
-                ctx.fillStyle = light ? '#b1c8da' : '#daeaf6';
+                ctx.fillStyle = '#e1edf6';
                 ctx.ellipse(p.x, p.y, p.r, p.r * .65, Math.sign(p.vx) * p.age * 3, 0, Math.PI * 2);
                 ctx.fill();
                 ctx.beginPath();
-                ctx.fillStyle = '#f4faff';
+                ctx.fillStyle = '#fbfdff';
                 ctx.ellipse(p.x, p.y - p.r * .16, p.r * .82, p.r * .44, Math.sign(p.vx) * p.age * 3, 0, Math.PI * 2);
             } else {
                 ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
@@ -440,7 +452,7 @@ export function startSnow() {
         ctx.globalAlpha = 1;
         request = requestAnimationFrame(frame);
     }
-    document.body.append(canvas);
+    placeCanvas();
     const options = { signal: events.signal, passive: true };
     document.addEventListener('pointermove', sweep, options);
     const resetStroke = () => { lastPointer = null; };

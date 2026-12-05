@@ -348,7 +348,7 @@
     "tests/connection-target-snap.test.mjs": {"tier": "fast", "groups": ["canvas"]},
     "tests/connections-restore.test.mjs": {"tier": "fast", "groups": ["canvas"]},
     "tests/canvas-context-submenu-app-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "ui"], "sources": ["index.html", "css/modules/08-context-menu.css", "js/features/ui/context-menu-controller.js", "js/features/ui/surface-coordinator.js"]},
-    "tests/winter-snow-browser.test.mjs": {"tier": "browser", "groups": ["ui", "settings"], "sources": ["js/features/ui/winter-event.js", "js/features/ui/winter-snow.js", "js/features/settings/general-settings.js"]},
+    "tests/winter-snow-browser.test.mjs": {"tier": "browser", "groups": ["ui", "settings"], "sources": ["js/features/ui/winter-event.js", "js/features/ui/winter-snow.js", "js/features/settings/general-settings.js", "css/components/surface-motion.css"]},
     "tests/application-panel-motion-browser.test.mjs": {"tier": "browser", "groups": ["ui", "theme", "settings"], "sources": ["css/components/surface-motion.css", "css/components/form-controls.css", "css/features/panels.css", "css/modules/08-context-menu.css", "css/modules/13-drawers-history-log.css", "js/features/ui/surface-coordinator.js", "js/features/ui/animation-controller.js", "js/features/settings/general-settings.js"]},
     "tests/context-menu-contract.test.mjs": {"tier": "fast", "groups": ["ui"]},
     "tests/text-context-menu-browser.test.mjs": {"tier": "browser", "groups": ["ui"], "sources": ["css/modules/08-context-menu.css", "js/features/ui/text-context-menu.js"]},
