@@ -41,13 +41,14 @@ test('Agent drag bitmaps preserve decoded image proportions with bounded one-tim
                 transfer.setData('text/uri-list', original); transfer.setData('text/plain', original);
                 const nativeDragImage = transfer.setDragImage.bind(transfer);
                 const nativeDrawImage = CanvasRenderingContext2D.prototype.drawImage;
-                let bitmap, drawing = 0, reusedDecodedImage = true;
+                let bitmap;
+                const draws = [];
                 transfer.setDragImage = (element, x, y) => {
                     bitmap = element;
                     nativeDragImage(element, x, y);
                 };
                 CanvasRenderingContext2D.prototype.drawImage = function(source, ...args) {
-                    drawing++; reusedDecodedImage &&= source === image;
+                    draws.push({ canvas: this.canvas, source });
                     return nativeDrawImage.call(this, source, ...args);
                 };
                 try {
@@ -59,9 +60,11 @@ test('Agent drag bitmaps preserve decoded image proportions with bounded one-tim
                     if (cancel) endAgentResultDrag(token);
                     await new Promise(resolve => setTimeout(resolve, 0));
                     const taken = takeAgentResultDrag(transfer);
+                    const bitmapDraws = draws.filter(draw => draw.canvas === bitmap);
                     cases.push({ width, height, bitmapWidth: bitmap.width, bitmapHeight: bitmap.height,
                         types: [...transfer.types], tokenOnly: transfer.getData(AGENT_RESULT_DRAG_TYPE) === token,
-                        drawing, reusedDecodedImage, left, right, cleaned: !bitmap.isConnected,
+                        drawing: bitmapDraws.length, reusedDecodedImage: bitmapDraws.every(draw => draw.source === image),
+                        left, right, cleaned: !bitmap.isConnected,
                         originalPreserved: cancel ? taken === null : taken?.dataUrl === original,
                         consumedOnce: takeAgentResultDrag(transfer) === null });
                 } finally {
