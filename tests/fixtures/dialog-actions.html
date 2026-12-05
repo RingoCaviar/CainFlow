@@ -5,8 +5,6 @@ import { createUpdateManager } from '../../js/features/update/update-manager.js'
 import { createProjectIoApi } from '../../js/features/persistence/project-io.js';
 const result = {};
 const noop = () => {};
-const settle = () => new Promise(resolve => setTimeout(resolve, 20));
-const waitDialog = async () => { for (let i = 0; i < 50; i++) { if (document.querySelector('#app-action-dialog:not(.hidden) button')) return; await settle(); } };
 const decide = action => {
     const button = document.querySelector(`#app-action-dialog [data-dialog-style-1-action="${action}"]`);
     if (!button) throw new Error('Expected project confirmation dialog');
@@ -35,16 +33,28 @@ try {
         localStorageRef: { getItem: () => JSON.stringify(savedSettings), setItem: (_key, value) => { imports++; mergedSettings = JSON.parse(value); } }, windowRef: { location: { reload: noop } }, getHandle: noop, addLog: noop, addNode: noop,
         applyHistoryGridCols: noop, connectionProjectionMaintenance: {}, updatePortStyles: noop,
         viewportApi: {}, showToast: noop, activateRestoredWorkflowState: async () => {} });
-    const file = new File([JSON.stringify({ nodes: [], connections: [] })], 'test.json');
-    api.importWorkflow(file); await waitDialog(); result.importsBeforeConfirm = imports;
-    decide('cancel'); await settle(); result.importsAfterCancel = imports;
-    api.importWorkflow(file); await waitDialog(); decide('confirm'); await settle(); result.importsAfterConfirm = imports;
+    const beginImport = data => {
+        const body = JSON.stringify({ nodes: [], connections: [], ...data });
+        const nativeReader = window.FileReader;
+        let completed;
+        // Deliver the fixture data directly while still exercising the real import and confirmation path.
+        window.FileReader = class {
+            readAsText() { completed = this.onload({ target: { result: body } }); }
+        };
+        try { api.importWorkflow(new File([body], 'test.json')); }
+        finally { window.FileReader = nativeReader; }
+        return completed;
+    };
+    const cancelledImport = beginImport(); result.importsBeforeConfirm = imports;
+    decide('cancel'); await cancelledImport; result.importsAfterCancel = imports;
+    const acceptedImport = beginImport();
+    decide('confirm'); await acceptedImport; result.importsAfterConfirm = imports;
     result.gpuImportPreferences = [];
     for (const stored of [undefined, false]) {
         savedSettings = { canvasGpuAccelerationEnabled: stored };
         for (const imported of [undefined, true]) {
-            const workflow = new File([JSON.stringify({ nodes: [], connections: [], canvasGpuAccelerationEnabled: imported })], 'gpu.json');
-            api.importWorkflow(workflow); await waitDialog(); decide('confirm'); await settle();
+            const completed = beginImport({ canvasGpuAccelerationEnabled: imported });
+            decide('confirm'); await completed;
             result.gpuImportPreferences.push(mergedSettings.canvasGpuAccelerationEnabled);
         }
     }
