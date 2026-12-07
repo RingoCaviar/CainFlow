@@ -2585,6 +2585,25 @@ function initFeatureModules() {
     getPromptLibraryApi().initPromptLibrary();
     promptAgentController.init();
     uiFeature.initCache();
+    if (globalThis.__cainflowDesktop?.canvasJumpLists) {
+        const noticeId = 'windows-canvas-jumplists';
+        const dismissKey = 'windows-canvas-jumplists-notice-dismissed';
+        getFloatingNoticesApi().upsertNotice({
+            id: noticeId,
+            title: '检查旧版 Canvas 的任务栏残留',
+            meta: '如果 Windows 任务栏出现卡顿，可以检查旧版测试留下的菜单文件，再选择是否备份并清理。',
+            dismissible: true,
+            dismissStorageKey: dismissKey,
+            actions: [{ label: '检查残留', onClick: () => {
+                if (!document.getElementById('cache-sidebar').classList.contains('active')) {
+                    document.getElementById('btn-toggle-cache').click();
+                }
+                document.querySelector('#canvas-jumplists [data-scan]').click();
+                diskStorage.setItem(dismissKey, 'true');
+                getFloatingNoticesApi().hideNotice(noticeId);
+            } }]
+        });
+    }
 }
 
 // ===== 通用工具 =====
