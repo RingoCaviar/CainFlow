@@ -8,14 +8,137 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlencode
 from backend import desktop_security
-from backend.routes.storage_routes import handle_get
+from backend.routes.storage_routes import _write_original_file, handle_get
 
-from backend.services.file_import import FileImportError, FileImports
+from backend.services.file_import import FileImportError, FileImports, STREAM_BLOCK_SIZE
 from backend.services.log_service import finalize_request_log, set_request_body, set_response_data, start_request_log
 from backend.webview2_runtime import WebView2InitializationResult, install_webview2_initialization_hook
 
 
 class FileImportTests(unittest.TestCase):
+    def test_polling_seventeen_settled_imports_does_not_reread_file_contents(self):
+        with tempfile.TemporaryDirectory() as folder, patch('backend.services.file_import.file_change_time', return_value=1):
+            registry = FileImports(Path(folder, 'state'))
+            selections = []
+            for i in range(17):
+                path = Path(folder, f'{i}.mp4')
+                path.write_bytes(bytes([i]) * STREAM_BLOCK_SIZE)
+                selections.append(registry.register('w', str(i), path))
+            reads = []
+            class CountedReader(io.BufferedReader):
+                def read(self, size=-1):
+                    data = super().read(size)
+                    reads.append(len(data))
+                    return data
+            with patch('backend.services.file_import._open_original_bytes', lambda p: CountedReader(io.FileIO(p, 'rb'))):
+                for _ in range(2):
+                    for i, selection in enumerate(selections):
+                        current = registry.info('w', str(i), selection['id'])
+                        self.assertEqual(selection['version'], current['version'])
+            self.assertEqual(sum(reads), 0)
+
+    def test_unstamped_stream_checks_each_delivered_block_with_bounded_reads(self):
+        self.check_stream_with_stamp(None)
+
+    def test_stream_checks_delivered_blocks_even_when_the_change_stamp_collides(self):
+        self.check_stream_with_stamp(1)
+
+    def check_stream_with_stamp(self, stamp):
+        size = STREAM_BLOCK_SIZE
+        original = b''.join(bytes([i]) * size for i in range(8))
+        with tempfile.TemporaryDirectory() as folder, patch('backend.services.file_import.file_change_time', return_value=stamp):
+            path = Path(folder, 'original.mp4')
+            path.write_bytes(original)
+            registry = FileImports(Path(folder, 'state'))
+            ref = registry.register('w', 'node', path)
+            scope = ('w', 'node', ref['id'])
+            reads = []
+
+            class CountedReader(io.BufferedReader):
+                def read(self, size=-1):
+                    block = super().read(size)
+                    reads.append(len(block))
+                    return block
+
+                def readinto(self, buffer):
+                    count = super().readinto(buffer)
+                    reads.append(count)
+                    return count
+
+            def deliver(headers, write):
+                reads.clear()
+                handler = SimpleNamespace(headers=headers, wfile=SimpleNamespace(write=write),
+                                          send_response=lambda *_: None, send_header=lambda *_: None, end_headers=lambda: None)
+                with patch('backend.routes.storage_routes.file_imports', return_value=registry), patch(
+                        'backend.services.file_import._open_original_bytes', lambda p: CountedReader(io.FileIO(p, 'rb'))):
+                    _write_original_file(handler, scope, ref['version'])
+                self.assertLessEqual(sum(reads), 2 * len(original))
+
+            received = io.BytesIO()
+            deliver({}, received.write)
+            self.assertEqual(received.getvalue(), original)
+            received = io.BytesIO()
+            deliver({'Range': f'bytes={size - 3}-{size + 4}'}, received.write)
+            self.assertEqual(received.getvalue(), original[size - 3:size + 5])
+            before = path.stat()
+            received = io.BytesIO()
+
+            def replace_after_first_block(block):
+                received.write(block)
+                if received.tell() == size:
+                    with path.open('r+b') as file:
+                        file.seek(size)
+                        file.write(b'x' * size)
+                    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+            deliver({}, replace_after_first_block)
+            self.assertEqual(received.getvalue(), original[:size])
+            self.assertNotEqual(registry.info(*scope)['version'], ref['version'])
+
+    def test_direct_read_rejects_delivered_replacement_even_after_original_is_restored(self):
+        for kind, filename in [('text', 'notes.txt'), ('image', 'photo.png'), ('attachment', 'file.pdf')]:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as folder, patch(
+                    'backend.services.file_import.file_change_time', return_value=None):
+                path = Path(folder, filename)
+                path.write_bytes(b'AAA')
+                before = path.stat()
+                registry = FileImports(Path(folder, 'state'))
+                selected = registry.register('workflow', 'node', path)
+                scope = ('workflow', 'node', selected['id'])
+                reads = []
+                class ReplacedReader(io.BufferedReader):
+                    def read(self, size=-1):
+                        if size == 4:
+                            path.write_bytes(b'BBB')
+                        block = super().read(size)
+                        reads.append(len(block))
+                        if size == 4:
+                            path.write_bytes(b'AAA')
+                            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+                        return block
+                with patch('backend.services.file_import._open_original_bytes',
+                           lambda p: ReplacedReader(io.FileIO(p, 'rb'))):
+                    with self.assertRaises(FileImportError) as stale:
+                        registry.read_value(*scope, kind, selected['version'])
+                self.assertEqual(stale.exception.code, 'changed')
+                self.assertLessEqual(sum(reads), 2 * before.st_size)
+                self.assertEqual(registry.info(*scope)['version'], selected['version'])
+
+    def test_in_place_image_rewrite_with_restored_mtime_invalidates_original(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, 'original.png')
+            fixtures = Path(__file__).parent / 'fixtures'
+            path.write_bytes((fixtures / 'reference-red.png').read_bytes())
+            registry = FileImports(Path(directory, 'state'))
+            selected = registry.register('w', 'node', path)
+            before = path.stat()
+            path.write_bytes((fixtures / 'reference-blue.png').read_bytes())
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            self.assertEqual(path.stat().st_size, before.st_size)
+            with self.assertRaises(FileImportError) as stale:
+                registry.read_value('w', 'node', selected['id'], 'image', selected['version'])
+            self.assertEqual(stale.exception.code, 'changed')
+
     def test_file_reads_and_private_proxy_requests_log_metadata_only(self):
         for path, headers in [
             ('/api/storage/file-imports/text?referenceId=private-scope', {}),

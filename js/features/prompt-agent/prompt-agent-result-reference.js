@@ -28,12 +28,16 @@ export async function restoreGeneratedReference(reference, context) {
     const recorded = recordedReferenceAssetKey(reference);
     if (recorded) return { ...reference, assetKey: recorded };
     if (!reference.dataUrl) return reference;
+    return { ...reference, assetKey: await snapshotAssetKey(reference.dataUrl) };
+}
+
+export async function snapshotAssetKey(dataUrl) {
     // The local media store addresses originals by SHA-256 of the decoded bytes.
-    const snapshot = /^data:image\/[^;,]+;base64,(.+)$/is.exec(reference.dataUrl);
+    const snapshot = /^data:image\/[^;,]+;base64,(.+)$/is.exec(dataUrl);
     if (!snapshot) throw new Error('无法确认参考图快照，请重新选择。');
     let bytes;
     try { bytes = Uint8Array.from(atob(snapshot[1]), char => char.charCodeAt(0)); }
     catch { throw new Error('无法确认参考图快照，请重新选择。'); }
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-    return { ...reference, assetKey: 'media:' + Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('') };
+    return 'media:' + Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
 }

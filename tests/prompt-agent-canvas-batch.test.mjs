@@ -2,7 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSessionManagerApi } from '../js/features/persistence/session-manager.js';
 import { createPromptAgentCanvasAdapter } from '../js/features/prompt-agent/prompt-agent-canvas-adapter.js';
-import { normalizeCanvasPlan } from '../js/features/prompt-agent/prompt-agent-canvas-plan.js';
+import { createPromptAgentConversationStore } from '../js/features/prompt-agent/prompt-agent-conversation-store.js';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createPromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
+import { normalizeCanvasPlan, projectCanvasPlan } from '../js/features/prompt-agent/prompt-agent-canvas-plan.js';
 
 function harness(options = {}) {
     const state = { nodes: new Map(), connections: [], selectedNodes: new Set(), undoStack: [], redoStack: [], runningNodeIds: new Set(), workflowTabs: [], workflowOrder: [], workflowFolders: [] };
@@ -17,6 +21,59 @@ function harness(options = {}) {
         updateAllConnections() {}, updatePortStyles() {}, clearOrphanedNodeAssets: async () => true, ...options });
     return { state, manager, add, serialize };
 }
+
+test('applying a reopened conversation restores a cleaned original under the new import node owner', async () => {
+    const { state, manager, serialize, add } = harness();
+    Object.assign(state, { models: [], providers: [], canvas: { zoom: 1 } });
+    add('gen', '');
+    state.nodes.get('gen').type = 'ImageGenerate';
+    const original = readFileSync(new URL('./fixtures/reference-red.png', import.meta.url));
+    const snapshot = 'data:image/png;base64,' + original.toString('base64');
+    const key = 'media:' + createHash('sha256').update(original).digest('hex');
+    const store = createPromptAgentConversationStore();
+    store.restore({ messages: [{ role: 'user', text: '使用第二张', referenceImages: [
+        { sourceNodeId: 'gen', sourceImageIndex: 1, dataUrl: snapshot }
+    ] }] });
+    const writes = [], cancellations = [];
+    let committed = false;
+    const adapter = createPromptAgentCanvasAdapter({ state, documentRef: { body: { children: [] } },
+        serializeNodes: serialize, getWorkflowId: () => 'w', session: () => manager,
+        origin: () => ({ x: 0, y: 0 }), graphChanged() {}, focusNode() {},
+        getImageAsset: async () => null, persistInPlace: async () => ({ committed }),
+        saveWorkflowNodeMediaAsset: async (bytes, wf, nodeId, op) => {
+            writes.push({ bytes, wf, nodeId, op });
+            return { asset_key: key, mediaTemporaryOwnerId: op };
+        },
+        cancelWorkflowNodeMediaOperation: async (...args) => cancellations.push(args),
+        addNode(type, x, y, data) {
+            add(data.id, '');
+            Object.assign(state.nodes.get(data.id), { type, x, y, data });
+            return data.id;
+        }
+    });
+    const message = '导入之前选择的第二张图';
+    const conversation = store.snapshot();
+    const model = { id: 'chat', modelId: 'test', protocol: 'openai', providerIds: ['p'] };
+    const { canvasPlan: plan } = await createPromptAgentModelReply({ message, model, models: [model], conversation,
+        canvasContext: adapter.context(), workflowReferenceImages: conversation.messages[0].referenceImages,
+        providerId: 'p', providers: [{ id: 'p', endpoint: 'https://example.test/v1', apikey: 'test' }],
+        fetchRef: async () => Response.json({ choices: [{ message: { content: JSON.stringify({ intent: 'generate',
+            canvasPlan: { version: 1, steps: [{ id: 'photo', type: 'ImageImport', imageId: 'image-1', evidence: message }] }
+        }) } }] })
+    });
+    assert.equal(plan.steps[0].assetKey, key);
+    assert.doesNotMatch(JSON.stringify(projectCanvasPlan(plan)), /base64/);
+    await assert.rejects(adapter.apply(plan, ''), /保存失败/);
+    assert.deepEqual(cancellations, [['w', writes[0].nodeId, writes[0].op]]);
+    assert.equal(state.nodes.size, 1);
+    committed = true;
+    await adapter.apply(plan, '');
+    const node = state.nodes.get(plan.bindings.photo);
+    assert.deepEqual(writes[1], { bytes: snapshot, wf: 'w', nodeId: node.id, op: writes[1].op });
+    assert.equal(node.data.imageImportAssetKey, key);
+    assert.deepEqual(node.data.mediaOwnershipTemporaryOwners, [{ ownerId: writes[1].op, assetKeys: [key] }]);
+    assert.equal(cancellations.length, 1);
+});
 
 test('multi-node canvas commit adds exactly one undo entry; undo/redo preserve whole graph without rerunning', async () => {
     const { state, manager, add } = harness(); add('old', 'before');

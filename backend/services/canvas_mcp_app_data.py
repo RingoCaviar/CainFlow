@@ -92,8 +92,7 @@ def list_history(args):
     except (OSError, StorageError, ValueError) as error:
         raise CanvasMcpError(409, 'The local history directory could not be read.', 'history_unavailable') from error
     items = [_history_row(row) for row in page['items']]
-    end = offset + len(items)
-    return {'items': items, 'total': page['count'], 'nextOffset': end if end < page['count'] else None}
+    return {'items': items, 'total': page['count'], 'nextOffset': page['nextOffset']}
 
 
 def annotate_history(args):

@@ -1458,6 +1458,7 @@ const promptAgentCanvasAdapter = createPromptAgentCanvasAdapter({
     persistInPlace: () => workflowManagerApi.persistActiveHistoryTransition({ strictRevision: true }),
     graphChanged: change => { connectionProjectionInteractions.topologyChanged(change); connectionsApi.updatePortStyles(); handleNodeGraphChanged(); },
     origin: agentCanvasViewport,
+    saveWorkflowNodeMediaAsset, cancelWorkflowNodeMediaOperation,
     getImageAsset, runWorkflow: (input, options) => runWorkflow(input, { ...options, waitForCompletion: true }),
     cancelNode: cancelRunningNode, focusNode: (nodeId) => focusCanvasNode(nodeId, { avoidAgentPanel: true, selectOnFocus: false })
 });

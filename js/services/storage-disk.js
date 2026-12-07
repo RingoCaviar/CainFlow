@@ -484,7 +484,8 @@ export function createDiskStorageApi(getState) {
             detail: { message: `有 ${result.migrationErrors.length} 项旧历史迁移失败，原文件已保留，请检查保存目录后重试。` }
         }));
         const items = result.items || [];
-        return { items: options.includeThumbs === false ? items.map(({ thumb, ...item }) => item) : items, count: result.count ?? items.length };
+        return { items: options.includeThumbs === false ? items.map(({ thumb, ...item }) => item) : items, count: result.count ?? items.length,
+            nextOffset: result.nextOffset };
     }
     async function getHistoryMetadata(options = {}) { return (await getHistoryPage(options)).items; }
 
@@ -505,7 +506,7 @@ export function createDiskStorageApi(getState) {
             generationDurationSeconds: Number.isFinite(item.generationDurationSeconds ?? item.generationDuration)
                 ? (item.generationDurationSeconds ?? item.generationDuration) : null
         }));
-        return { items, total: page.count, nextOffset: offset + items.length < page.count ? offset + items.length : null };
+        return { items, total: page.count, nextOffset: page.nextOffset !== undefined ? page.nextOffset : (offset + items.length < page.count ? offset + items.length : null) };
     }
 
     async function annotateHistoryImage({ id, fileVersion, note }, { isCurrent = () => true } = {}) {

@@ -33,6 +33,95 @@ for (const [change, keys] of [['regeneration', ['media:C', 'media:D']], ['reorde
         assert.throws(() => restore({ ...old, referenceId: undefined }), /重新选择/);
     });
 }
+test('a direct batch edge cannot stand in for the selected second original', () => {
+    const context = graph({ nodes: [{ id: 'gen', type: 'ImageGenerate', mediaAssetKeys: ['media:C', 'media:D'] }] });
+    const selected = { imageId: 'image-2', origins: ['本轮附件'], reference: {
+        sourceNodeId: 'gen', sourceImageIndex: 1, referenceId: 'canvas:gen:1:media:B' } };
+    const raw = { version: 1, steps: [{ id: 'hero', type: 'ImageGenerate', parameters: { prompt: '海报' } }],
+        connections: [{ from: { ref: 'gen', port: 'image' }, to: { ref: 'hero', port: 'referenceImages' } }] };
+    const options = { images: [selected], referencePolicy: { intent: 'edit' } };
+    assert.throws(() => normalizeCanvasPlan(raw, context, options), /单独导入/);
+    assert.equal(normalizeCanvasPlan(raw, context, { ...options, images: [] }).connections[0].from.ref, 'gen');
+    const imported = normalizeCanvasPlan({ ...raw, steps: [...raw.steps, { id: 'original', type: 'ImageImport', imageId: selected.imageId }],
+        connections: [{ ...raw.connections[0], from: { ref: 'original', port: 'image' } }] }, context, options);
+    assert.equal(imported.steps.find(step => step.id === 'original').assetKey, 'media:B');
+});
+
+test('a named upstream file present only in the catalog stays a positional edge', () => {
+    const context = graph();
+    let version = 'A';
+    context.resolveSceneReferenceId = () => JSON.stringify(['source', 0, 'original', version]);
+    const candidate = { imageId: 'scene-1', origins: ['当前画布素材'], reference: {
+        referenceId: context.resolveSceneReferenceId(), sourceNodeId: 'source', sourceImageIndex: 0 } };
+    const raw = { version: 1, steps: [{ id: 'g', type: 'ImageGenerate', parameters: { prompt: '商品图' } }],
+        connections: [{ from: { ref: 'source', port: 'image' }, to: { ref: 'g', port: 'referenceImages' } }] };
+    const plan = normalizeCanvasPlan(raw, context, { mentionedIds: ['source'], images: [candidate],
+        message: '连接产品图', referencePolicy: { intent: 'generate' } });
+    version = 'B';
+    assertCanvasPlanCurrent(plan, context);
+    assert.equal(plan.connections[0].from.ref, 'source');
+    assert.equal(plan.sceneReferences, undefined);
+});
+
+test('selecting one imported batch member always delivers only its recorded asset', () => {
+    const edge = { from: { nodeId: 'source', port: 'image' }, to: { nodeId: 'target', port: 'referenceImages' } };
+    const context = graph({ nodes: [{ id: 'source', type: 'ImageImport', mediaAssetKeys: ['media:A', 'media:B'] },
+        { id: 'target', type: 'ImageGenerate' }], connections: [edge] });
+    const reference = { referenceId: JSON.stringify(['source', 1, 'upload', 'media:B']), sourceNodeId: 'source',
+        sourceImageIndex: 1, assetKey: 'media:B' };
+    context.resolveSceneReferenceId = () => reference.referenceId;
+    const options = { images: [{ imageId: 'second', origins: ['本轮附件'], reference }], referencePolicy: { intent: 'edit' } };
+    const raw = { version: 1, steps: [{ id: 'g', type: 'ImageGenerate', parameters: { prompt: '商品图' } }],
+        connections: [{ from: { ref: 'source', port: 'image' }, to: { ref: 'g', port: 'referenceImages' } }] };
+    assert.throws(() => normalizeCanvasPlan(raw, context, options), /单独导入/);
+    const prompt = { prompt: '商品图', referenceImages: [reference] };
+    assert.throws(() => promptPlanToCanvas({ ...prompt, targetNodeId: 'target' }, context), /单独导入/);
+    const plan = promptPlanToCanvas(prompt, context);
+    assert.deepEqual(plan.connections.map(link => plan.steps.find(step => step.id === link.from.ref)?.assetKey), ['media:B']);
+});
+
+test('a retained edge follows its source but an explicitly selected file on that edge pins its version', () => {
+    const context = graph({ connections: [{ from: { nodeId: 'source', port: 'image' }, to: { nodeId: 'target', port: 'referenceImages' } }] });
+    let version = 'A';
+    const currentId = () => JSON.stringify(['source', 0, 'original', version]);
+    context.resolveSceneReferenceId = ref => ref.referenceId === currentId() ? currentId() : null;
+    const file = { sourceNodeId: 'source', referenceId: currentId(), imageId: 'image-1' };
+    const proposal = refs => promptPlanToCanvas({ targetNodeId: 'target', prompt: '改成蓝色', referenceImages: refs }, context);
+    const selected = proposal([file]);
+    const ordinary = proposal([]);
+    const edit = normalizeCanvasPlan({ version: 1, steps: [{ id: 'edit', nodeId: 'target', type: 'ImageGenerate',
+        parameters: { prompt: '改成蓝色' } }] }, context, { mentionedIds: ['target'],
+        images: [{ imageId: file.imageId, reference: file, origins: ['本轮附件'] }], referencePolicy: { intent: 'edit' } });
+    assert.equal(selected.connections.length, 0);
+    assertCanvasPlanCurrent(selected, context);
+    version = 'B';
+    assert.throws(() => assertCanvasPlanCurrent(selected, context), /重新选择/);
+    assert.throws(() => assertCanvasPlanCurrent(edit, context), /重新选择/);
+    assertCanvasPlanCurrent(ordinary, context);
+});
+
+test('reopening a legacy plan freezes its selected second result and retains other positional edges', () => {
+    const nodes = ['other', 'gen', 'target'].map(id => ({ id, type: 'ImageGenerate', mediaAssetKeys: ['media:C'] }));
+    const connections = ['other', 'gen'].map((id, order) => ({ id, order, from: { nodeId: id, port: 'image' },
+        to: { nodeId: 'target', port: 'referenceImages' } }));
+    const context = graph({ nodes, connections });
+    const snapshot = 'data:image/png;base64,Qg==';
+    const draft = { targetNodeId: 'target', prompt: '海报', referenceImages: [{ sourceNodeId: 'gen', sourceImageIndex: 1, dataUrl: snapshot }] };
+    const store = createPromptAgentConversationStore();
+    store.restore({ messages: [{ role: 'agent', text: '海报', promptPlan: draft }] });
+    const plan = promptPlanToCanvas(store.snapshot().messages[0].promptPlan, context);
+    assertCanvasPlanCurrent(plan, context);
+    const edges = projectPlanConnections(plan, connections, ref => ref === 'generate' ? 'target' : ref);
+    assert.equal(edges.find(edge => edge.from.nodeId === 'other').id, 'other');
+    assert.ok(!edges.some(edge => edge.from.nodeId === 'gen'));
+    assert.equal(plan.referenceSnapshots[plan.connections[1].from.ref], snapshot);
+    assert.deepEqual(plan.connections.map(link => link.from.ref), ['other', 'reference_1']);
+    const ordinary = promptPlanToCanvas({ ...draft, referenceImages: [{ sourceNodeId: 'gen', targetPort: 'referenceImages' }] }, context);
+    assert.deepEqual(ordinary.connections, []);
+    assert.deepEqual(projectPlanConnections(ordinary, connections, ref => ref === 'generate' ? 'target' : ref), connections);
+    assert.throws(() => promptPlanToCanvas({ ...draft, referenceImages: [{ sourceNodeId: 'gen', sourceImageIndex: 1 }] }, context), /重新选择/);
+});
+
 test('an old generated-image attachment with only its pixel snapshot restores its content-addressed asset', async () => {
     const context = graph({ nodes: [{ id: 'gen', type: 'ImageGenerate', mediaAssetKeys: ['media:replacement'] }] });
     const reference = await restoreGeneratedReference({ sourceNodeId: 'gen', sourceImageIndex: 1, dataUrl: 'data:image/png;base64,YQ==' }, context);

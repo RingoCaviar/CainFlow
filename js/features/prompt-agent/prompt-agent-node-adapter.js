@@ -379,6 +379,10 @@ export function createPromptAgentNodeAdapter({
                 }
                 const images = getCanonicalImageList(source);
                 const assets = source.type === 'ImageImport' ? getImageImportMediaAssetReferences(source) : (source.data?.mediaAssetKeys || []);
+                if (source.type === 'ImageImport' && (reference.referenceId || reference.dataUrl)
+                    && getSceneReferenceImages([source]).length > 1) {
+                    throw new Error('请将选中的原图单独导入后重新选择。');
+                }
                 if (source.type === 'ImageGenerate' && (reference.sourceImageIndex !== undefined || reference.assetKey || reference.dataUrl)) {
                     const key = reference.assetKey || reference.assetKeys?.[0];
                     if (Math.max(images.length, assets.length, source.data?.imageCount || 0) !== 1

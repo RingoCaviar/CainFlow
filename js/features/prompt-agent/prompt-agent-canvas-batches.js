@@ -52,7 +52,7 @@ export function instantiateCanvasPlan(template, current) {
     const dependencies = [...new Set(instanceConnections.filter(edge => !internal.has(edge.from.ref)).map(edge => edge.from.ref))];
     const instance = normalizePlanInputs({ version: 1, id: crypto.randomUUID(), templateId: template.id, workflowId: template.workflowId,
         steps, connections: instanceConnections, order: [...template.order], dependencies, disconnects: [], deletes: [], bindings: {}, runs: [],
-        ...Object.fromEntries(['modelOverrides','providerOverrides','thinkingOverrides','agentSizes','agentProviders','newCreativeTask','imageBatch','explicitImageParameters'].filter(key => template[key] !== undefined).map(key => [key, cloneCanvasValue(template[key])])) });
+        ...Object.fromEntries(['referenceSnapshots','modelOverrides','providerOverrides','thinkingOverrides','agentSizes','agentProviders','newCreativeTask','imageBatch','explicitImageParameters'].filter(key => template[key] !== undefined).map(key => [key, cloneCanvasValue(template[key])])) });
     instance.baseline = batchBaseline(instance, current);
     return instance;
 }

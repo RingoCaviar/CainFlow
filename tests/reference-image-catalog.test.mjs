@@ -247,6 +247,19 @@ test('a legacy batch read discards the returned original if the selected slot ch
     assert.equal(await read, '');
 });
 
+test('a scene mention of a released legacy batch reuses the matching wired original', async () => {
+    const source = { id: 'gen', type: 'ImageGenerate', data: { imageAssetKey: 'batch', imageCount: 2 } };
+    const target = { id: 'chat', type: 'TextChat', data: {} };
+    const state = stateFor([source, target], [edge('e', 'gen', 'chat', 'referenceImages')]);
+    const catalog = createReferenceImageCatalog({ state, getImageAssetList: async () => [red, blue] });
+    const selected = (await catalog.getScene())[1];
+    const token = registerPromptImageMention(target, selected, '@', { start: 0, end: 1 });
+    const result = await resolvePromptImageMentions({ node: target, inputs: { referenceImages: [red, blue] },
+        prompts: [token], getUpstream: () => catalog.getUpstream(target.id), readImage: catalog.readImage });
+    assert.deepEqual(result.inputs.referenceImages, [red, blue]);
+    assert.deepEqual(result.prompts, ['参考图 2']);
+});
+
 for (const [change, next] of [['regeneration', [yellow, red]], ['reordering', [blue, red]], ['shortening', [red]]]) {
     test(`legacy batch ${change} rejects the old scene mention and follows the connected position`, async () => {
         const source = { id: 'gen', type: 'ImageGenerate', data: { imageAssetKey: 'batch', imageCount: 2, imageList: [red, blue] } };

@@ -12,6 +12,45 @@ from backend.services.media_library import MediaLibrary
 
 
 class MediaLibraryTests(unittest.TestCase):
+    def test_hidden_replacement_keeps_adjacent_history_pages_stable(self):
+        with tempfile.TemporaryDirectory() as root:
+            library = MediaLibrary(self.make_store(root))
+            first = library.save({'timestamp': 4_000_000_000_000, 'mimeType': 'image/png', 'prompt': '旧图'}, b'old')
+            second = library.save({'timestamp': 3_000_000_000_000, 'mimeType': 'image/png'}, b'two')
+            path = Path(first['directory'], first['relativePath'])
+            before = path.stat()
+            path.write_bytes(b'new')
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            page = library.list_page(limit=1)
+            following = library.list_page(limit=1, offset=page['nextOffset'])
+            self.assertEqual([first['id'], second['id']], [p['items'][0]['id'] for p in (page, following)])
+            self.assertIsNone(following['nextOffset'])
+            self.assertNotEqual(first['fileVersion'], page['items'][0]['fileVersion'])
+            self.assertFalse(page['items'][0].get('prompt'))
+
+    def test_unavailable_entry_does_not_hide_healthy_history(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = self.make_store(root)
+            store.initialize()
+            folder = Path(store.get_export_directory())
+            for name in ('busy.png', 'healthy.png'):
+                (folder / name).write_bytes(b'image')
+            os.utime(folder / 'healthy.png', (1, 1))
+            library = MediaLibrary(store)
+            refresh = library._refresh_image
+            for error in (PermissionError('busy'), ValueError('changed during read')):
+                def refresh_available(db, row):
+                    if row['path'] == 'busy.png':
+                        raise error
+                    return refresh(db, row)
+                with self.subTest(error=error), patch.object(library, '_refresh_image', refresh_available):
+                    self.assertEqual([item['relativePath'] for item in library.list()], ['healthy.png'])
+                    first = library.list_page(limit=1)
+                    self.assertEqual((first['items'], first['nextOffset']), ([], 1))
+                    second = library.list_page(limit=1, offset=first['nextOffset'])
+                    self.assertEqual([item['relativePath'] for item in second['items']], ['healthy.png'])
+                    self.assertIsNone(second['nextOffset'])
+
     def test_static_svg_keeps_its_original_bytes_and_file_extension(self):
         original = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8">'
                     '<defs><linearGradient id="sky"><stop offset="0" stop-color="blue"/></linearGradient></defs>'
@@ -209,6 +248,26 @@ class MediaLibraryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '文件已变化'):
                 library.read(item['id'], item['fileVersion'])
             self.assertEqual(b'new reference image', library.read(item['id'], current['fileVersion'])[1])
+
+    def test_stale_history_delete_rechecks_bytes_even_when_change_stamp_collides(self):
+        for read_first in (False, True):
+            with self.subTest(read_first=read_first), tempfile.TemporaryDirectory() as root, patch(
+                    'backend.services.media_library._change_stamp', return_value='same'):
+                library = MediaLibrary(self.make_store(root))
+                original = library.save({'mimeType': 'image/png'}, b'AAA')
+                path = Path(original['directory'], original['relativePath'])
+                info = path.stat()
+                path.write_bytes(b'BBB')
+                os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+                if read_first:
+                    with self.assertRaisesRegex(ValueError, '文件已变化'):
+                        library.read(original['id'], original['fileVersion'])
+                    self.assertNotEqual(library.get(original['id'])['fileVersion'], original['fileVersion'])
+                with self.assertRaisesRegex(ValueError, '文件已变化'):
+                    library.delete(original['id'], original['fileVersion'])
+                self.assertEqual(path.read_bytes(), b'BBB')
+                current = library.get(original['id'])
+                self.assertTrue(library.delete(current['id'], current['fileVersion']))
 
     def test_same_name_size_and_mtime_do_not_rebind_an_image_reference(self):
         for replace in (True, False):

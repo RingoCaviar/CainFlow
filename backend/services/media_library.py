@@ -12,6 +12,7 @@ import time
 import uuid
 from contextlib import ExitStack, contextmanager
 
+from backend.services.file_change_time import file_change_time
 from backend.services.storage_service import StorageError
 from backend.services.svg_image import SVG_MIME, validate_static_svg
 
@@ -23,31 +24,12 @@ MIME_EXTENSIONS = {'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.we
                    'video/quicktime': '.mov', 'video/x-matroska': '.mkv', 'video/x-msvideo': '.avi'}
 
 
-if os.name == 'nt':
-    import ctypes
-    import msvcrt
-    from ctypes import wintypes
-
-    class _FileBasicInfo(ctypes.Structure):
-        _fields_ = [(name, ctypes.c_int64) for name in ('created', 'accessed', 'written', 'changed')] + [('attributes', wintypes.DWORD)]
-
-    _get_basic_info = ctypes.WinDLL('kernel32', use_last_error=True).GetFileInformationByHandleEx
-    _get_basic_info.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
-    _get_basic_info.restype = wintypes.BOOL
-
-
 def _file_id(info):
     return f"{info.st_dev}:{info.st_ino}:{getattr(info, 'st_birthtime_ns', 0)}"
 
 
 def _change_stamp(file, info):
-    # Windows st_ctime is creation time. FileBasicInfo also exposes the filesystem change time.
-    changed = info.st_ctime_ns
-    if os.name == 'nt':
-        basic = _FileBasicInfo()
-        if not _get_basic_info(msvcrt.get_osfhandle(file.fileno()), 0, ctypes.byref(basic), ctypes.sizeof(basic)):
-            return None
-        changed = basic.changed
+    changed = file_change_time(file, info)
     if not changed or not info.st_ino:
         return None
     return f'{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{changed}'
@@ -213,7 +195,7 @@ class MediaLibrary:
             return f'{version}:{hashlib.sha256(identity).hexdigest()}'
         return version
 
-    def _refresh_image(self, db, row):
+    def _refresh_image(self, db, row, *, verify=False):
         if not row['mime'].startswith('image/'):
             return row
         path = self._path(row)
@@ -222,7 +204,7 @@ class MediaLibrary:
             before = os.fstat(file.fileno())
             file_id = _file_id(before)
             stamp = _change_stamp(file, before)
-            cached = stamp and metadata.get('_imageStamp') == stamp and metadata.get('_imageDigest')
+            cached = not verify and stamp and metadata.get('_imageStamp') == stamp and metadata.get('_imageDigest')
             digest = cached or hashlib.file_digest(file, 'sha256').hexdigest()
             info = os.stat(path)
             if (not os.path.samestat(before, info) or (before.st_size, before.st_mtime_ns) != (info.st_size, info.st_mtime_ns)
@@ -236,7 +218,9 @@ class MediaLibrary:
                 and metadata.get('_imageFileId') == file_id):
             return row
         if changed:
-            metadata = {}
+            # A replacement detected only by fingerprint must keep the sort key used to select this page.
+            same_stat = (row['size'], row['mtime']) == (info.st_size, info.st_mtime_ns)
+            metadata = {'timestamp': metadata['timestamp']} if same_stat and metadata.get('timestamp') else {}
         metadata.update(_imageDigest=digest, _imageStamp=stamp, _imageFileId=file_id)
         db.execute('UPDATE files SET metadata=?, size=?, mtime=?, digest=? WHERE id=?',
                    (json.dumps(metadata, ensure_ascii=False), info.st_size, info.st_mtime_ns,
@@ -324,26 +308,28 @@ class MediaLibrary:
             selected = visible[offset:offset + limit] if limit > 0 else visible[offset:]
             ids = [identifier for _, identifier in selected]
             rows = {}
-            for offset in range(0, len(ids), 500):
-                batch = ids[offset:offset + 500]
+            for start in range(0, len(ids), 500):
+                batch = ids[start:start + 500]
                 rows.update((row['id'], row) for row in db.execute(
                     'SELECT * FROM files WHERE id IN (' + ','.join('?' for _ in batch) + ')', batch))
             items = []
             for identifier in ids:
                 try:
                     items.append(self._item(self._refresh_image(db, rows[identifier]), thumbnail_urls))
-                except FileNotFoundError:
-                    continue  # The file was removed after scandir returned its entry.
-            return {'items': items, 'count': len(visible) - (len(ids) - len(items))}
+                except (OSError, ValueError):
+                    continue  # An unavailable original must not hide other entries.
+            end = offset + len(ids)
+            return {'items': items, 'count': len(visible) if limit else len(visible) - (len(ids) - len(items)),
+                    'nextOffset': end if end < len(visible) else None}
 
-    def _current_row(self, identifier):
+    def _current_row(self, identifier, *, verify=False):
         with self._db() as db:
             row = db.execute("SELECT * FROM files WHERE id=? AND status='ready'", (int(identifier),)).fetchone()
             if not row or row['root'] != self._root():
                 return None
             try:
                 self._path(row)
-                return self._refresh_image(db, row)
+                return self._refresh_image(db, row, verify=verify)
             except FileNotFoundError:
                 return None
 
@@ -380,6 +366,7 @@ class MediaLibrary:
                 if version and row['mime'].startswith('image/'):
                     digest = hashlib.sha256(body).hexdigest()
                     if digest != metadata['_imageDigest']:
+                        self._current_row(identifier, verify=True)
                         raise ValueError('文件已变化，请重新选择历史图片')
                     if stamp is None:
                         file.seek(0)
@@ -449,12 +436,13 @@ class MediaLibrary:
 
     def delete(self, identifier, version=None):
         with self.storage._lock:
-            row = self._current_row(identifier)
+            row = self._current_row(identifier, verify=True)
             if not row:
                 return False
             path = self._path(row)
             info = os.stat(path)
-            if version != self._version(row) or (info.st_size, info.st_mtime_ns) != (row['size'], row['mtime']):
+            if (version != self._version(row) or (info.st_size, info.st_mtime_ns) != (row['size'], row['mtime'])
+                    or row['mime'].startswith('image/') and _file_id(info) != json.loads(row['metadata'])['_imageFileId']):
                 raise ValueError('文件已变化，请刷新历史后重新确认删除')
             os.unlink(path)
             with self._db() as db:

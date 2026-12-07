@@ -41,7 +41,7 @@ test('import exposes its source identity before saving so canvas deletion cancel
     assert.equal(await importing, null);
     assert.equal(state.nodes.size, 0);
 });
-function harness() {
+function harness(overrides = {}) {
     const state = { nodes: new Map() };
     let creates = 0, reads = 0, fail = false;
     const source = createPromptAgentReferenceSource({ state,
@@ -49,10 +49,55 @@ function harness() {
         getHistoryMetadata: async () => [{id:1,mediaType:'image',fileVersion:'v1',timestamp:1},{id:2,mediaType:'video',timestamp:3},{id:3,mediaType:'image',fileVersion:'v1',timestamp:2}],
         getHistoryEntry: async (_, options) => { if (!options.metadataOnly) reads++; return {image:image.dataUrl,fileVersion:options.fileVersion}; }, getImageAsset: async () => 'thumbnail',
         createImportNode: () => { const id=String(++creates); state.nodes.set(id,{id,type:'ImageImport'}); return id; },
-        loadImageData: async id => { if(fail) return false; state.nodes.get(id).imageImportAssetKey='media:image'; return true; }
+        loadImageData: async id => { if(fail) return false; state.nodes.get(id).imageImportAssetKey='media:image'; return true; },
+        ...overrides
     });
     return {source,state,get creates(){return creates;},get reads(){return reads;},fail: value=>{fail=value;}};
 }
+test('a node edited during final history validation keeps its edit and cannot impersonate the original', async () => {
+    let release, started;
+    const validating = new Promise(resolve => { started = resolve; });
+    const h = harness({ getHistoryEntry: async (_id, { metadataOnly, fileVersion }) => {
+        if (metadataOnly && !release) {
+            started();
+            await new Promise(resolve => { release = resolve; });
+        }
+        return { fileVersion, image: image.dataUrl };
+    }, discardImportNode: id => h.state.nodes.delete(id) });
+    const candidate = { historyId: '1', historyVersion: 'v1' };
+    const options = { isCurrent: () => true };
+    const pending = h.source.importReference({ ...candidate }, options);
+    await validating;
+    const edited = h.state.nodes.get('1');
+    Object.assign(edited, { imageImportAssetKey: 'media:edited', imageImportWriteToken: 2 });
+    release();
+    await assert.rejects(pending, /重新选择/);
+    assert.equal(h.state.nodes.get('1'), edited);
+    assert.equal(edited.agentReferenceSource, undefined);
+    const retried = await h.source.importReference({ ...candidate }, options);
+    assert.notEqual(retried.sourceNodeId, edited.id);
+});
+
+test('a history save settling after a second upload cannot claim the second asset', async () => {
+    let published, finish;
+    const ready = new Promise(resolve => { published = resolve; });
+    const h = harness({ loadImageData: async id => {
+        const node = h.state.nodes.get(id);
+        Object.assign(node, { imageImportWriteToken: 1, imageImportAssetKey: 'media:A' });
+        published();
+        await new Promise(resolve => { finish = resolve; });
+        return true;
+    }, discardImportNode: id => h.state.nodes.delete(id) });
+    const pending = h.source.importReference({ historyId: '1', historyVersion: 'v1' }, { isCurrent: () => true });
+    await ready;
+    const node = h.state.nodes.get('1');
+    Object.assign(node, { imageImportWriteToken: 2, imageImportAssetKey: 'media:B' });
+    finish();
+    await assert.rejects(pending, /重新选择/);
+    assert.equal(h.state.nodes.get('1').imageImportAssetKey, 'media:B');
+    assert.equal(node.agentReferenceSource, undefined);
+});
+
 test('history catalog only includes images in descending order without loading originals',async()=>{
     const h=harness();assert.deepEqual((await h.source.listHistory()).map(x=>x.historyId),['3','1']);assert.equal(h.reads,0);
 });

@@ -1,3 +1,4 @@
+import { snapshotAssetKey } from './prompt-agent-result-reference.js';
 import { imageVariantId } from '../execution/seedream.js';
 import { connectionTopologyChange } from '../../canvas/connection-projection.js';
 import { normalizeVisualStyle, normalizeVisualStyleDetailLevel } from '../visual-style/visual-style.js';
@@ -41,7 +42,7 @@ function generationReferenceTargetIds(plan, recorded = []) {
 }
 
 export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNodes, getWorkflowId, addNode, removeNode, onNodesRemoved = () => {},
-    nodeAdapter, session, save, persistInPlace = save, graphChanged, origin, getImageAsset, runWorkflow, cancelNode, focusNode,
+    nodeAdapter, session, save, persistInPlace = save, graphChanged, origin, getImageAsset, saveWorkflowNodeMediaAsset, cancelWorkflowNodeMediaOperation, runWorkflow, cancelNode, focusNode,
     renameNode, setNodesEnabled }) {
     const activePlans = new Map();
     const executionConfigs = new Map();
@@ -165,8 +166,52 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
         field.dispatchEvent(new documentRef.defaultView.Event('input', { bubbles: true }));
         field.dispatchEvent(new documentRef.defaultView.Event('change', { bubbles: true }));
     }
-    async function apply(plan, defaultModelId, onPlanChange = () => {}, isCurrent = () => true, {
-        stagedImports = new Map(), persist = plan.applyInPlace ? persistInPlace : save
+    async function apply(plan, defaultModelId, onPlanChange = () => {}, isCurrent = () => true, options = {}) {
+        if (!plan.referenceSnapshots) return applyPrepared(plan, defaultModelId, onPlanChange, isCurrent, options);
+        const workflowId = getWorkflowId();
+        const current = () => isCurrent() && workflowId === getWorkflowId() && plan.workflowId === workflowId;
+        const stagedImports = new Map(options.stagedImports);
+        const attempts = [];
+        let keepOwners = false;
+        try {
+            for (const step of plan.steps) {
+                if (!Object.hasOwn(plan.referenceSnapshots, step.id)) continue;
+                const snapshot = plan.referenceSnapshots[step.id];
+                if (!current()) throw new Error('方案所属会话或工作流已变化');
+                if (step.type !== 'ImageImport' || step.nodeId) throw new Error('快照必须导入独立的图片节点。');
+                const key = await snapshotAssetKey(snapshot);
+                if (step.assetKey && step.assetKey !== key) throw new Error('无法确认参考图快照，请重新选择。');
+                step.assetKey = key;
+            }
+            return await applyPrepared(plan, defaultModelId, onPlanChange, current, {
+                ...options, stagedImports,
+                restoreMissing: async step => {
+                    if (!Object.hasOwn(plan.referenceSnapshots, step.id)) return false;
+                    const snapshot = plan.referenceSnapshots[step.id];
+                    if (!current()) throw new Error('读取素材期间会话或工作流已变化');
+                    const binding = plan.bindings?.[step.id];
+                    const nodeId = state.nodes.has(binding) ? binding : 'node_' + crypto.randomUUID();
+                    const operationId = crypto.randomUUID();
+                    attempts.push({ nodeId, operationId });
+                    const asset = await saveWorkflowNodeMediaAsset(snapshot, workflowId, nodeId, operationId, { isCurrent: current });
+                    if (asset?.asset_key !== step.assetKey || !asset.mediaTemporaryOwnerId) throw new Error('恢复参考原图失败，请重新选择。');
+                    stagedImports.set(step.id, { nodeId, asset });
+                    return true;
+                },
+                persistRestored: async () => {
+                    const result = await (options.persist || persistInPlace)();
+                    keepOwners = result === true || result?.committed || result?.publicationUnknown;
+                    return result;
+                }
+            });
+        } finally {
+            if (!keepOwners) await Promise.allSettled(attempts.map(({ nodeId, operationId }) =>
+                cancelWorkflowNodeMediaOperation(workflowId, nodeId, operationId)));
+        }
+    }
+
+    async function applyPrepared(plan, defaultModelId, onPlanChange, isCurrent, {
+        stagedImports = new Map(), restoreMissing, persistRestored, persist = plan.applyInPlace ? persistInPlace : save
     } = {}) {
         if (!isCurrent()) throw new Error('方案所属会话已变化');
         if (activePlans.size && !plan.templateId) throw new Error('另一个画布方案正在执行');
@@ -182,24 +227,31 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
         const proposed = validateGraph(plan, connectionBase);
         const signature = JSON.stringify({ sizes, steps: plan.steps, connections: plan.connections, disconnects: plan.disconnects || [], deletes: plan.deletes || [],
             models: Object.fromEntries(Object.entries(selected).map(([id, config]) => [id, { modelId: config.model.id, providerId: config.provider.id, thinking: config.thinking }])) });
-        if (plan.appliedSignature === signature && plan.steps.every(step => state.nodes.has(plan.bindings?.[step.id]))) {
+        const alreadyApplied = plan.appliedSignature === signature && plan.steps.every(step => state.nodes.has(plan.bindings?.[step.id]));
+        if (!alreadyApplied && libraryStep) validatePromptLibraryWrite(plan, libraryStep, initialContext);
+        const workflowId = getWorkflowId();
+        let restored = false;
+        for (const step of plan.steps) {
+            if (alreadyApplied && !Object.hasOwn(plan.referenceSnapshots || {}, step.id)) continue;
+            const staged = stagedImports.get(step.id);
+            if (staged && (step.nodeId || step.type !== 'ImageImport' || step.assetKey !== staged.asset.asset_key || state.nodes.has(staged.nodeId))) {
+                throw new Error('历史原图暂存与导入节点不匹配，请重新导入。');
+            }
+            if (step.assetKey && !staged && !await getImageAsset(step.assetKey)) {
+                if (!await restoreMissing?.(step)) throw new Error('本地原图缺失，请重新选择参考图后再应用方案。');
+                restored = true;
+                persist = persistRestored;
+            }
+        }
+        if (!isCurrent()) throw new Error('读取素材期间会话已变化，未创建节点');
+        if (getWorkflowId() !== workflowId) throw new Error('工作流已切换');
+        if (alreadyApplied && !restored) {
             const saved = await persist();
             if (saved?.publicationUnknown) throw new Error('无法确认画布保存结果，请重新打开工作流查看后再重试。');
             if (saved === false || saved?.committed === false) throw new Error('方案保存失败，请重试');
             executionConfigs.set(plan.id, configurationSnapshot);
             return plan;
         }
-        if (libraryStep) validatePromptLibraryWrite(plan, libraryStep, initialContext);
-        const workflowId = getWorkflowId();
-        for (const step of plan.steps) {
-            const staged = stagedImports.get(step.id);
-            if (staged && (step.nodeId || step.type !== 'ImageImport' || step.assetKey !== staged.asset.asset_key || state.nodes.has(staged.nodeId))) {
-                throw new Error('历史原图暂存与导入节点不匹配，请重新导入。');
-            }
-            if (step.assetKey && !staged && !await getImageAsset(step.assetKey)) throw new Error('本地原图缺失，请重新选择参考图后再应用方案。');
-        }
-        if (!isCurrent()) throw new Error('读取素材期间会话已变化，未创建节点');
-        if (getWorkflowId() !== workflowId) throw new Error('工作流已切换');
         if (JSON.stringify(configurationSnapshot) !== JSON.stringify({ models: state.models, providers: state.providers })) throw new Error('模型配置已变化，请检查模型后重新应用');
         const latestRecreation = prepareCanvasPlanRecreation(plan, context());
         if (JSON.stringify([...latestRecreation.missingIds]) !== JSON.stringify([...recreation.missingIds])) throw new Error('准备期间画布节点发生变化，请重试应用');
@@ -239,13 +291,18 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
                 for (const id of plan.order) {
                     const step = plan.steps.find(item => item.id === id);
                     let nodeId = step.nodeId || bindings[id];
+                    const staged = stagedImports.get(id);
+                    if (staged && nodeId && state.nodes.has(nodeId) && (nodeId !== staged.nodeId
+                        || !rememberWorkflowMediaOperation(state.nodes.get(nodeId), [staged.asset]))) {
+                        throw new Error('无法登记恢复原图的保存记录。');
+                    }
                     if (!nodeId || recreation.missingIds.has(nodeId)) {
                         const config = selected[id];
-                        const staged = stagedImports.get(id);
                         const parameters = config && step.type === 'ImageGenerate'
                             ? { prompt: step.parameters.prompt } : step.type === 'VisualStyle' ? { visualStyle: normalizeVisualStyle(step.parameters), styleDetailLevel: normalizeVisualStyleDetailLevel(step.parameters.styleDetailLevel) } : step.parameters;
                         nodeId = addNode(step.type, viewport.x, viewport.y, { ...parameters, customTitle: step.title,
-                            ...(staged ? { id: staged.nodeId, agentReferenceSource: {
+                            ...(staged ? { id: staged.nodeId } : {}),
+                            ...(staged?.id != null ? { agentReferenceSource: {
                                 historyId: staged.id, historyVersion: staged.fileVersion, assetKey: step.assetKey
                             } } : {}),
                             ...(config ? { apiConfigId: config.model.id, providerId: config.provider.id } : {}),

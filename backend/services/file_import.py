@@ -1,14 +1,19 @@
 import base64
 import codecs
+import hashlib
 import mimetypes
 import os
 import sqlite3
 import stat
+import threading
+import time
 import uuid
+from collections import OrderedDict
 from contextlib import closing, contextmanager
 from pathlib import Path
 
 from backend import config
+from backend.services.file_change_time import file_change_time
 
 
 if os.name == 'nt':
@@ -65,8 +70,90 @@ WINDOWS_EXECUTABLE_EXTENSIONS = {
 }
 
 
-def file_import_version(info):
-    return f'{info.st_dev:x}-{info.st_ino:x}-{info.st_size:x}-{info.st_mtime_ns:x}-{info.st_ctime_ns:x}'
+STREAM_BLOCK_SIZE = 128 * 1024
+_DIGEST_BYTES = hashlib.sha256().digest_size
+_versions = OrderedDict()
+_block_manifests = OrderedDict()
+_fingerprint_lock = threading.Lock()
+
+
+def _version_prefix(info):
+    return f'{info.st_dev:x}-{info.st_ino:x}-{info.st_size:x}-{info.st_mtime_ns:x}-'
+
+
+def _cache_key(source, info):
+    changed = file_change_time(source, info)
+    return (_version_prefix(info), changed) if changed and info.st_ino else None
+
+
+def _forget_fingerprint(source):
+    key = _cache_key(source, os.fstat(source.fileno()))
+    with _fingerprint_lock:
+        _versions.pop(key, None)
+        _block_manifests.pop(key, None)
+
+
+def file_import_version(source, info, block_digests=None, *, refresh=False):
+    key = _cache_key(source, info)
+    with _fingerprint_lock:
+        version = _versions.get(key)
+        if not refresh and version and (block_digests is None or key in _block_manifests):
+            _versions.move_to_end(key)
+            if block_digests is not None:
+                block_digests.extend(_block_manifests[key])
+                _block_manifests.move_to_end(key)
+            return version
+
+    digest = hashlib.sha256()
+    cache_blocks = info.st_size <= STREAM_BLOCK_SIZE * (2 * 1024 * 1024 // _DIGEST_BYTES)
+    hashes = bytearray() if block_digests is not None or (key and cache_blocks) else None
+    try:
+        source.seek(0)
+        remaining = info.st_size
+        while remaining:
+            size = min(remaining, STREAM_BLOCK_SIZE)
+            block = source.read(size)
+            if len(block) != size:
+                raise FileImportError('原文件在读取期间发生变化，请重跑。', 'changed')
+            digest.update(block)
+            if hashes is not None:
+                hashes.extend(hashlib.sha256(block).digest())
+            remaining -= size
+        after = os.fstat(source.fileno())
+        if _version_prefix(info) != _version_prefix(after) or key != _cache_key(source, after):
+            raise FileImportError('原文件在读取期间发生变化，请重跑。', 'changed')
+    finally:
+        source.seek(0)
+    version = _version_prefix(info) + digest.hexdigest()
+    # Cache settled files for preview polling and video ranges. Delivery still checks actual bytes.
+    if key and time.time_ns() - key[1] > 2_000_000_000:
+        with _fingerprint_lock:
+            _versions[key] = version
+            _versions.move_to_end(key)
+            if len(_versions) > 4096:
+                expired, _ = _versions.popitem(last=False)
+                _block_manifests.pop(expired, None)
+            if cache_blocks:
+                _block_manifests[key] = bytes(hashes)
+                _block_manifests.move_to_end(key)
+                if len(_block_manifests) > 16:
+                    _block_manifests.popitem(last=False)
+    if block_digests is not None:
+        block_digests.extend(hashes)
+    return version
+
+
+def verified_stream_range(source, block_digests, first, last):
+    position = first - first % STREAM_BLOCK_SIZE
+    source.seek(position)
+    while position <= last:
+        block = source.read(STREAM_BLOCK_SIZE)
+        offset = position // STREAM_BLOCK_SIZE * _DIGEST_BYTES
+        if not block or hashlib.sha256(block).digest() != block_digests[offset:offset + _DIGEST_BYTES]:
+            _forget_fingerprint(source)
+            return
+        yield block[max(0, first - position):last - position + 1]
+        position += len(block)
 
 
 class FileImportError(ValueError):
@@ -101,7 +188,8 @@ class FileImports:
             raise FileImportError('请选择可读取的普通文件。')
         try:
             with _open_original_bytes(path) as source:
-                info = self._info(path, os.fstat(source.fileno()))
+                snapshot = os.fstat(source.fileno())
+                info = self._info(path, snapshot, file_import_version(source, snapshot, refresh=True))
         except OSError as error:
             raise FileImportError('无法读取所选文件。') from error
         reference = uuid.uuid4().hex
@@ -110,7 +198,7 @@ class FileImports:
         return {'id': reference, **info}
 
     @staticmethod
-    def _info(path, info):
+    def _info(path, info, version):
         suffix = path.suffix.lower()
         kind = ('text' if suffix in TEXT_EXTENSIONS else 'image' if suffix in IMAGE_MIME
                 else 'video' if suffix in VIDEO_MIME else 'file')
@@ -119,7 +207,7 @@ class FileImports:
         )
         return {
             'name': path.name, 'kind': kind, 'mime': mime, 'size': info.st_size,
-            'version': file_import_version(info),
+            'version': version,
         }
 
     def _path(self, workflow, node, reference):
@@ -148,17 +236,14 @@ class FileImports:
         return path
 
     @contextmanager
-    def open_content(self, workflow, node, reference, version=None):
+    def _open_source(self, workflow, node, reference):
         path = self._path(workflow, node, reference)
         try:
             with _open_original_bytes(path) as source:
                 snapshot = os.fstat(source.fileno())
                 if not stat.S_ISREG(snapshot.st_mode) or path.resolve() != path:
                     raise FileImportError('原文件位置需要重新确认。')
-                info = self._info(path, snapshot)
-                if version and version != info['version']:
-                    raise FileImportError('原文件已变更，请重新运行。', 'changed')
-                yield source, info
+                yield path, source, snapshot
         except FileNotFoundError as error:
             raise FileImportError('找不到原文件。', 'missing') from error
         except PermissionError as error:
@@ -167,31 +252,42 @@ class FileImports:
         except OSError as error:
             raise FileImportError('无法读取原文件。') from error
 
+    @contextmanager
+    def open_content(self, workflow, node, reference, version=None, *, block_digests=None):
+        with self._open_source(workflow, node, reference) as (path, source, snapshot):
+            current = file_import_version(source, snapshot, block_digests)
+            if version and version != current:
+                raise FileImportError('原文件已变更，请重新运行。', 'changed')
+            yield source, self._info(path, snapshot, current)
+
     def info(self, workflow, node, reference):
         with self.open_content(workflow, node, reference) as (_, info):
             return info
 
     def read_value(self, workflow, node, reference, kind, version=None):
-        with self.open_content(workflow, node, reference, version) as (source, info):
-            if kind == 'original':
+        if kind in ('original', 'file', 'video'):
+            with self.open_content(workflow, node, reference, version) as (_, info):
+                if kind != 'original' and kind != info['kind']:
+                    raise FileImportError('原文件类型与输出端口不兼容。', 'type_conflict')
                 return info
-            if kind == 'attachment':
-                value = source.read(info['size'] + 1)
-                if (len(value) != info['size'] or file_import_version(os.fstat(source.fileno())) != info['version']
-                        or self.info(workflow, node, reference)['version'] != info['version']):
-                    raise FileImportError('原文件在读取期间发生变化，请重跑。', 'changed')
-                return base64.b64encode(value).decode('ascii')
-            if kind != info['kind']:
+        with self._open_source(workflow, node, reference) as (path, source, snapshot):
+            info = self._info(path, snapshot, version)
+            if kind != 'attachment' and kind != info['kind']:
                 raise FileImportError('原文件类型与输出端口不兼容。', 'type_conflict')
-            if kind in ('file', 'video'):
-                return info
-            limit = MAX_TEXT_BYTES if kind == 'text' else MAX_IMAGE_BYTES
-            if info['size'] > limit:
+            limit = {'text': MAX_TEXT_BYTES, 'image': MAX_IMAGE_BYTES}.get(kind)
+            if limit is not None and snapshot.st_size > limit:
                 raise FileImportError(f'原文件超过 {limit // (1024 * 1024)} MiB 的读取上限。')
-            value = source.read(limit + 1)
-            if (len(value) > limit or file_import_version(os.fstat(source.fileno())) != info['version']
-                    or self.info(workflow, node, reference)['version'] != info['version']):
+            value = source.read(snapshot.st_size + 1)
+            delivered = _version_prefix(snapshot) + hashlib.sha256(value).hexdigest()
+            if len(value) != snapshot.st_size or version and delivered != version:
+                _forget_fingerprint(source)
+                raise FileImportError('原文件已变更，请重新运行。', 'changed')
+        # Check the current path as well as the bytes already captured for delivery.
+        with self._open_source(workflow, node, reference) as (_, source, snapshot):
+            if file_import_version(source, snapshot, refresh=True) != delivered:
                 raise FileImportError('原文件在读取期间发生变化，请重跑。', 'changed')
+        if kind == 'attachment':
+            return base64.b64encode(value).decode('ascii')
         if kind == 'image':
             return f"data:{info['mime']};base64,{base64.b64encode(value).decode('ascii')}"
         if value.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):

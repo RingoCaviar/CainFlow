@@ -280,13 +280,22 @@ export function assertCanvasPlanPromptInputs(plan, context) {
         }
     }
 }
-function bindSceneReference(reference, context, bindings) {
+function needsSingleImageImport(source, reference) {
+    return source?.type === 'ImageImport' && Math.max(source.assets.length, source.imageCount || 0,
+        (reference.sourceImageIndex ?? 0) + 1) > 1;
+}
+
+function bindSceneReference(reference, context, bindings, direct = false) {
+    if (direct && needsSingleImageImport(context.nodes.find(node => node.id === reference.sourceNodeId), reference)) {
+        fail('请用所选图片的 imageId 单独导入原图后连接。');
+    }
     const legacySnapshot = !reference.referenceId && reference.dataUrl && context.nodes.some(node =>
         node.id === reference.sourceNodeId && node.type === 'ImageImport');
     if (reference.runId || !reference.referenceId?.startsWith('[') && !legacySnapshot) return;
     const referenceId = context.resolveSceneReferenceId?.(reference);
     if (!referenceId) fail('方案参考图已变化或无法确认原图，请重新选择。');
-    bindings.push({ sourceNodeId: reference.sourceNodeId, sourceImageIndex: reference.sourceImageIndex ?? 0, referenceId });
+    bindings.push({ sourceNodeId: reference.sourceNodeId, sourceImageIndex: reference.sourceImageIndex ?? 0, referenceId,
+        ...(direct ? { singleOutput: true } : {}) });
 }
 
 function planReferenceAssetKey(reference, source) {
@@ -298,8 +307,15 @@ function planReferenceAssetKey(reference, source) {
     throw new Error('无法确认方案参考原图，请重新选择。');
 }
 
+function generatedSnapshot(reference, source) {
+    return Boolean(reference.dataUrl && (source?.type === 'ImageGenerate' || reference.runId));
+}
+
 export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds = [], images = [], referencePolicy, explicitInputChanges = false, batchSourceNodeIds = [] } = {}) {
     const sceneReferences = [];
+    const referenceSnapshots = {};
+    const selectedImages = images.filter(item => item.origins?.includes('本轮附件')
+        || referencePolicy?.selection?.mode === 'explicit' && referencePolicy.selection.imageId === item.imageId);
     if (!object(raw) || raw.version !== 1 || !Array.isArray(raw.steps) || !Array.isArray(raw.deletes || [])
         || raw.steps.length + (raw.deletes?.length || 0) < 1 || raw.steps.length + (raw.deletes?.length || 0) > 100) fail('画布方案必须为 v1，包含 1 至 100 个操作');
     const deletedIds = new Set();
@@ -337,12 +353,12 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
             if (!target) continue;
             if (raw.steps.some(step => step.id === link.from?.ref)) continue;
             const node = context.nodes.find(node => node.id === link.from?.ref);
-            const image = images.find(item => item.reference.sourceNodeId === node?.id);
+            const selected = selectedImages.find(item => item.reference.sourceNodeId === node?.id);
+            const image = selected || images.find(item => item.reference.sourceNodeId === node?.id);
             if (promptOnly && !node?.assets.some(retained)) fail('仅改提示词不能改用其他画布素材');
             const existing = target.nodeId && context.connections.some(edge => edge.to.nodeId === target.nodeId
                 && isReferencePort(edge.to.port) && edge.from.nodeId === node?.id && edge.from.port === link.from?.port);
             if (existing) continue;
-            if (image) bindSceneReference(image.reference, context, sceneReferences);
             const named = node && (mentionedIds.includes(node.id) || (message.includes(node.name)
                 && context.nodes.filter(item => item.name === node.name).length === 1));
             if (referencePolicy.intent === 'generate' && !named && !batchSourceNodeIds.includes(node?.id)
@@ -367,8 +383,12 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
             if (!image) fail('引用图片不存在');
             const reference = image.reference;
             bindSceneReference(reference, context, sceneReferences);
-            const assetKey = planReferenceAssetKey(reference, context.nodes.find(node => node.id === reference.sourceNodeId));
+            const source = context.nodes.find(node => node.id === reference.sourceNodeId);
+            const assetKey = planReferenceAssetKey(reference, source);
             if (!assetKey) fail('参考图尚未保存为本地原图资产，请重新导入');
+            if (!step.nodeId && step.type === 'ImageImport' && generatedSnapshot(reference, source)) {
+                referenceSnapshots[step.id] = reference.dataUrl;
+            }
             step = { ...step, assetKey };
         }
         const existing = step.nodeId && context.nodes.find(node => node.id === step.nodeId);
@@ -531,6 +551,16 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
         : promptInputChangePermission(message, steps, context, mentionedIds, connections);
     const identity = ref => steps.find(step => step.id === ref)?.nodeId || (ids.has(ref) ? `new:${ref}` : ref);
     const projectedLinks = projectPlanConnections({ steps, connections, disconnects, deletes, exactDisconnectAuthorization }, context.connections, identity);
+    const generators = new Set(steps.filter(step => step.type === 'ImageGenerate').map(step => identity(step.id)));
+    for (const { reference } of selectedImages) {
+        const direct = projectedLinks.some(link => generators.has(link.to.nodeId) && isReferencePort(link.to.port)
+            && link.from.nodeId === reference.sourceNodeId);
+        if (!direct) continue;
+        if (context.nodes.some(node => node.id === reference.sourceNodeId && node.type === 'ImageGenerate')) {
+            fail('请用所选图片的 imageId 单独导入原图后连接，不能用生成节点的整批输出代替。');
+        }
+        bindSceneReference(reference, context, sceneReferences, true);
+    }
     const order = []; const visiting = new Set(); const visited = new Set();
     const visit = id => {
         if (visiting.has(id)) fail('方案存在循环依赖');
@@ -549,7 +579,7 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
         ...context.connections.filter(link => steps.some(step => step.nodeId === link.from.nodeId && step.type === 'ImageGenerate')).map(link => link.to.nodeId),
         ...connections.map(link => ids.has(link.from.ref) ? null : link.from.ref)].filter(Boolean))];
     const plan = normalizePlanInputs({ version: 1, referenceInputChange, promptInputChange, id: globalThis.crypto?.randomUUID?.() || `plan-${Date.now()}-${Math.random()}`, workflowId: context.workflowId,
-        steps, connections, disconnects, deletes, ...(sceneReferences.length ? { sceneReferences } : {}), ...(exactDisconnectAuthorization ? { exactDisconnectAuthorization } : {}),
+        steps, connections, disconnects, deletes, ...(Object.keys(referenceSnapshots).length ? { referenceSnapshots } : {}), ...(sceneReferences.length ? { sceneReferences } : {}), ...(exactDisconnectAuthorization ? { exactDisconnectAuthorization } : {}),
         ...(steps.some(step => step.patch) ? { applyInPlace: true, patchPositions: canvasPlanPatchPositions(steps, context) } : {}),
         deletionConnections: context.connections.filter(link => deletedIds.has(link.from.nodeId) || deletedIds.has(link.to.nodeId)),
         order, dependencies, baseline: canvasBaseline(context, dependencies), modelOverrides: {}, bindings: {}, runs: [] });
@@ -678,7 +708,8 @@ export function describeCanvasPlan(plan, context, { changesOnly = false, valueLi
 }
 
 export function assertCanvasSceneReferences(plan, context) {
-    if (plan.sceneReferences?.some(reference => context.resolveSceneReferenceId?.(reference) !== reference.referenceId)) {
+    if (plan.sceneReferences?.some(reference => context.resolveSceneReferenceId?.(reference) !== reference.referenceId
+        || reference.singleOutput && needsSingleImageImport(context.nodes.find(node => node.id === reference.sourceNodeId), reference))) {
         fail('方案参考图已变化，请重新选择原图。');
     }
 }
@@ -722,7 +753,7 @@ export function promptPlanToCanvas(prompt, context, { message = '' } = {}) {
         ...Object.fromEntries(['sizeIntent', 'sizeAnswer', 'parameterSources', 'parameterAnswers'].filter(key => prompt[key] !== undefined)
             .map(key => [key, cloneCanvasValue(prompt[key])])),
         ...(target ? { nodeId: target.id } : {}), execute: true }];
-    const referenceInputChange = referenceInputChangePermission(message, [target?.id]);
+    let referenceInputChange = referenceInputChangePermission(message, [target?.id]);
     const connections = [], dependencies = target ? [target.id] : [];
     const existingReferences = target ? context.connections.filter(link => link.to.nodeId === target.id && isReferencePort(link.to.port)) : [];
     existingReferences.forEach(link => dependencies.push(link.from.nodeId));
@@ -734,23 +765,55 @@ export function promptPlanToCanvas(prompt, context, { message = '' } = {}) {
         if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error('参考图原图或输入顺序已变化，请根据当前画布重新生成方案。');
     }
 
-    const references = target && existingReferences.length && !referenceInputChange ? [] : prompt.referenceImages || [];
     const sceneReferences = [];
+    const keepConnections = existingReferences.length && !referenceInputChange;
+    const references = prompt.referenceImages || [];
+    const referenceSnapshots = {};
+    const replacements = new Map();
     for (const [index, image] of references.entries()) {
-        bindSceneReference(image, context, sceneReferences);
         const source = context.nodes.find(node => node.id === image.sourceNodeId);
-        const key = planReferenceAssetKey(image, source);
+        const positional = image.targetPort || image.images || image.mentionMode === 'upstream';
+        const snapshot = !positional && generatedSnapshot(image, source);
+        const legacySelection = source?.type === 'ImageGenerate' && Number.isInteger(image.sourceImageIndex)
+            && !image.referenceId && !positional && !image.assetKeys && !image.imageCount;
+        if (keepConnections && !snapshot && !legacySelection) {
+            if (image.referenceId && existingReferences.some(link => link.from.nodeId === image.sourceNodeId)) {
+                bindSceneReference(image, context, sceneReferences, true);
+                if (source?.type === 'ImageGenerate' && (source.assets.length !== 1
+                    || source.assets[0] !== recordedReferenceAssetKey(image))) {
+                    fail('请将选中的生成原图单独导入后重新选择。');
+                }
+            }
+            continue;
+        }
+        const key = snapshot ? recordedReferenceAssetKey(image) : planReferenceAssetKey(image, source);
         let ref = source?.id;
-        if (key && (image.runId || !source || source.type !== 'ImageImport' || source.assets.length > 1 || source.assets[0] !== key)) {
+        if (snapshot || key && (image.runId || !source || source.type !== 'ImageImport' || needsSingleImageImport(source, image) || source.assets[0] !== key)) {
             ref = `reference_${index + 1}`;
-            steps.unshift({ id: ref, type: 'ImageImport', title: image.name || `参考图 ${index + 1}`, parameters: {}, assetKey: key, execute: true });
-            if (source && !image.runId) dependencies.push(source.id);
+            steps.unshift({ id: ref, type: 'ImageImport', title: image.name || `参考图 ${index + 1}`, parameters: {}, ...(key ? { assetKey: key } : {}), execute: true });
+            if (snapshot) referenceSnapshots[ref] = image.dataUrl;
+            if (source && !snapshot && !image.runId) dependencies.push(source.id);
         } else if (source) dependencies.push(source.id);
         else throw new Error('方案参考图已失效，请重新选择原图');
-        connections.push({ from: { ref, port: image.sourcePort || 'image' }, to: { ref: 'generate', port: 'referenceImages' }, type: 'image', order: index });
+        bindSceneReference(image, context, sceneReferences, ref === source?.id);
+        const link = { from: { ref, port: image.sourcePort || 'image' }, to: { ref: 'generate', port: 'referenceImages' }, type: 'image', order: index };
+        if (keepConnections) {
+            const edge = existingReferences.find(edge => edge.from.nodeId === image.sourceNodeId && edge.from.port === link.from.port);
+            if (!replacements.has(edge)) replacements.set(edge, []);
+            replacements.get(edge).push(link);
+        } else connections.push(link);
+    }
+    if (replacements.size) {
+        referenceInputChange = { mode: 'replace', targetNodeIds: [target.id] };
+        for (const edge of orderImageReferenceConnections(existingReferences)) {
+            connections.push(...(replacements.get(edge) || [{ from: { ref: edge.from.nodeId, port: edge.from.port },
+                to: { ref: 'generate', port: 'referenceImages' }, type: 'image' }]));
+        }
+        connections.push(...(replacements.get(undefined) || []));
+        connections.forEach((link, order) => { link.order = order; });
     }
     return normalizePlanInputs({ version: 1, referenceInputChange, id: globalThis.crypto?.randomUUID?.() || `plan-${Date.now()}`, workflowId: context.workflowId,
-        steps, connections, ...(sceneReferences.length ? { sceneReferences } : {}),
+        steps, connections, ...(Object.keys(referenceSnapshots).length ? { referenceSnapshots } : {}), ...(sceneReferences.length ? { sceneReferences } : {}),
         disconnects: target && referenceInputChange ? existingReferences.map(link => ({ ref: 'generate', port: link.to.port })) : [],
         order: steps.map(step => step.id), dependencies: [...new Set(dependencies)],
         baseline: canvasBaseline(context, dependencies), modelOverrides: {}, bindings: {}, runs: [] });

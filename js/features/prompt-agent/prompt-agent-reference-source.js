@@ -58,10 +58,15 @@ export function createPromptAgentReferenceSource({
         if (!node && candidate.historyId) node = [...state.nodes.values()].find(item => reusable(item, candidate));
         if (node && reusable(node, candidate)) {
             onSourceNode(node.id);
+            const writeToken = node.imageImportWriteToken;
             const scene = nodeAdapter.getSceneReferenceImages().find(item => item.sourceNodeId === node.id);
             const result = await nodeAdapter.readSceneReferenceImage(scene);
             await verifyDirectory();
-            return isCurrent() ? result : null;
+            if (!isCurrent()) return null;
+            if (state.nodes.get(node.id) !== node || node.imageImportWriteToken !== writeToken || !reusable(node, candidate)) {
+                throw new Error('图片节点已修改，请重新选择。');
+            }
+            return result;
         }
         const image = (!directory && candidate.resolvedImage) || await (candidate.webImage
             ? readWebImage(candidate.webImage.imageUrl).then(dataUrl => ({ name: candidate.name, dataUrl, type: dataUrl.slice(5, dataUrl.indexOf(';')) }))
@@ -88,9 +93,10 @@ export function createPromptAgentReferenceSource({
         const expectedWriteToken = (parseInt(initialWriteToken || '0', 10) || 0) + 1;
         const initialTitle = node.customTitle;
         const initialPosition = [node.x, node.y];
-        let rollback;
+        let rollback, savedIdentity;
         const discard = () => {
             if (!canDiscard || rollback || state.nodes.get(node.id) !== node || getWorkflowId() !== workflowId
+                || savedIdentity && (assetKey(node) !== savedIdentity.key || node.imageImportWriteToken !== savedIdentity.token)
                 || node.imageImportWriteToken !== initialWriteToken && node.imageImportWriteToken !== expectedWriteToken
                 || node.importMode === 'url' || node.customTitle !== initialTitle || node.x !== initialPosition[0] || node.y !== initialPosition[1]
                 || state.connections?.some(connection => connection.from?.nodeId === node.id || connection.to?.nodeId === node.id)) return;
@@ -98,11 +104,22 @@ export function createPromptAgentReferenceSource({
         };
         if (canDiscard) signal?.addEventListener('abort', discard, { once: true });
         try {
-            const saved = await loadImageData(node.id, image.dataUrl);
+            const writing = loadImageData(node.id, image.dataUrl);
+            // The media writer claims its token synchronously, before saving and refreshing previews.
+            const writeToken = node.imageImportWriteToken;
+            const saved = await writing;
             if (!isCurrent()) { discard(); return null; }
+            if (state.nodes.get(node.id) !== node || node.imageImportWriteToken !== writeToken) {
+                throw new Error('图片节点已修改，请重新选择。');
+            }
             if (!saved) throw new Error('图片保存失败，点击重试。');
+            savedIdentity = { key: assetKey(node), token: writeToken };
             await verifyDirectory();
             if (!isCurrent()) { discard(); return null; }
+            if (state.nodes.get(node.id) !== node || assetKey(node) !== savedIdentity.key
+                || node.imageImportWriteToken !== savedIdentity.token || node.importMode === 'url') {
+                throw new Error('图片节点已修改，请重新选择。');
+            }
             if (candidate.description) setImageDescription(node, candidate.description);
             candidate.savedAssetKey = assetKey(node);
             if (candidate.historyId) node.agentReferenceSource = { historyId: String(candidate.historyId), assetKey: assetKey(node),

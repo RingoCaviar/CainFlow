@@ -87,8 +87,15 @@ export function findPromptImageMentionUpstream(source, upstream) {
     const sameConnectionSlot = candidate => candidate.connectionId === source.connectionId && candidate.sourceNodeId === source.sourceNodeId
         && candidate.sourcePort === source.sourcePort && candidate.targetPort === source.targetPort
         && candidate.sourceImageIndex === source.sourceImageIndex;
-    const sameSource = candidate => (candidate.sourceId || candidate.id) === (source.sourceId || source.id)
-        && (!source.targetPort || source.targetPort === candidate.targetPort);
+    const sameSource = candidate => {
+        if (source.targetPort && source.targetPort !== candidate.targetPort) return false;
+        if ((candidate.sourceId || candidate.id) === (source.sourceId || source.id)) return true;
+        // A released list has no in-memory fingerprint. getUpstreamLabel checks the actual input bytes.
+        return source.legacyAssetIndex !== undefined && !candidate.imageFingerprint
+            && candidate.assetKey === source.assetKey && candidate.legacyAssetIndex === source.legacyAssetIndex
+            && candidate.sourceNodeId === source.sourceNodeId && candidate.sourcePort === source.sourcePort
+            && candidate.sourceImageIndex === source.sourceImageIndex;
+    };
     return source.connectionId ? upstream.find(sameConnectionSlot) : upstream.find(sameSource);
 }
 

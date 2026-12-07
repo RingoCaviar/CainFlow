@@ -77,6 +77,9 @@ function normalizePromptPlan(plan) {
             ['name', 'description', 'type', 'referenceId', 'sourceNodeId', 'sourceImageIndex', 'sourcePort', 'targetPort', 'assetKey', 'assetKeys', 'runId', 'resultNumber', 'imageId', 'role', 'purpose', 'imageCount'].forEach((key) => {
                 if (image[key] !== undefined && image[key] !== null) safe[key] = clone(image[key]);
             });
+            if (image.sourceNodeId && (!image.referenceId || image.referenceId.startsWith('canvas:'))
+                && Number.isInteger(image.sourceImageIndex) && !image.targetPort && !image.images
+                && /^data:image\/[^;,]+;base64,/i.test(image.dataUrl)) safe.dataUrl = image.dataUrl;
             if (Array.isArray(image.images)) safe.imageCount = image.images.length;
             return safe;
         });

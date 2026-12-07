@@ -1,13 +1,12 @@
 import ipaddress
 import json
-import os
 import re
 
 from backend.services.media_library import MediaLibrary
 from urllib.parse import parse_qs, unquote, urlparse
 
 from backend import config, desktop_security
-from backend.services.file_import import FileImportError, file_import_version, file_imports
+from backend.services.file_import import FileImportError, file_imports, verified_stream_range
 from backend.services.http_helpers import read_json_body, read_request_body, write_bytes, write_error, write_json
 from backend.services.storage_service import DOCUMENT_NAMES, StorageDocumentConflict, StorageError, storage_service
 from backend.services.svg_image import is_svg_mime
@@ -79,7 +78,8 @@ def handle_asset_head(handler):
 
 
 def _write_original_file(handler, scope, version):
-    with file_imports().open_content(*scope, version=version) as (source, info):
+    block_digests = bytearray()
+    with file_imports().open_content(*scope, version=version, block_digests=block_digests) as (source, info):
         size = info['size']
         first, last, status = 0, size - 1, 200
         range_header = handler.headers.get('Range')
@@ -104,15 +104,9 @@ def _write_original_file(handler, scope, version):
             handler.send_header('Content-Range', f'bytes {first}-{last}/{size}')
         handler.end_headers()
         handler.close_connection = True
-        remaining = last - first + 1
         try:
-            source.seek(first)
-            while remaining:
-                chunk = source.read(min(remaining, 128 * 1024))
-                if not chunk or file_import_version(os.fstat(source.fileno())) != info['version']:
-                    break
+            for chunk in verified_stream_range(source, block_digests, first, last):
                 handler.wfile.write(chunk)
-                remaining -= len(chunk)
         except OSError:
             pass
 
