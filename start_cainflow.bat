@@ -4,6 +4,7 @@ chcp 65001 >nul
 title CainFlow Launcher
 
 set "APP_DIR=%~dp0"
+set "PYTHONDONTWRITEBYTECODE=1"
 set "PYTHON_CMD="
 
 cls

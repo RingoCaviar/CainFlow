@@ -1,7 +1,7 @@
 import { startCainflowServer, chromePath, chromiumNetworkArgs } from './browser-theme-fixture.mjs';
 import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { testWorkspace as tmpdir } from '../../scripts/test-workspace.mjs';
 import { join, resolve, sep, basename } from 'node:path';
 import assert from 'node:assert/strict';
 import { sanitizeDetails } from '../../js/services/api-client.js';

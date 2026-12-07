@@ -30,6 +30,41 @@ from backend.native_dialogs import (
 from backend.services.desktop_bridge import DesktopBridge
 
 
+@unittest.skipUnless(os.name == 'nt', 'Windows Jump Lists')
+class CanvasJumpListTests(unittest.TestCase):
+    def test_recovery_preserves_an_entry_replaced_after_scan(self):
+        from backend.services import canvas_jumplists
+        with tempfile.TemporaryDirectory() as root:
+            file = Path(root) / 'canvas.customDestinations-ms'
+            destination = Path(root) / 'backup'
+            file.write_bytes(b'new unrelated jump list')
+            with self.assertRaises(OSError):
+                canvas_jumplists._backup_and_remove(file, destination)
+            self.assertEqual(b'new unrelated jump list', file.read_bytes())
+            self.assertFalse(destination.exists())
+
+    def test_preview_then_move_only_canvas_entries(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, APPDATA=root), mock.patch.object(desktop.config, "DATA_DIR", root):
+            bridge = DesktopBridge('test', None)
+            self.assertEqual(bridge.scan_canvas_jumplists()['scanned'], 0)
+            directory = Path(root) / 'Microsoft/Windows/Recent/CustomDestinations'
+            directory.mkdir(parents=True)
+            profile = Path(tempfile.gettempdir()) / 'cainflow-canvas-browser-abc123'
+            entry = directory / 'canvas.customDestinations-ms'
+            content = b'x' + f'--user-data-dir="{profile}"'.encode('utf-16-le')
+            entry.write_bytes(content)
+            other = directory / 'other.customDestinations-ms'
+            other.write_bytes(str(profile).encode('utf-16-le'))
+            preview = bridge.scan_canvas_jumplists()
+            self.assertEqual((preview['scanned'], preview['matched'], preview['moved']), (2, 1, 0))
+            result = bridge.clean_canvas_jumplists()
+            self.assertEqual((result['moved'], result['errors']), (1, 0))
+            self.assertEqual(Path(result['backup']).parent, Path(root) / 'recovery' / 'jumplists')
+            self.assertEqual((Path(result['backup']) / entry.name).read_bytes(), content)
+            self.assertTrue(other.exists())
+            self.assertEqual(bridge.clean_canvas_jumplists()['matched'], 0)
+
+
 class _ThreadedServer(__import__('socketserver').ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
@@ -431,7 +466,16 @@ class BrowserFallbackTests(unittest.TestCase):
         httpd = mock.Mock()
         server_thread = mock.Mock()
         fake_webview = mock.Mock()
-        fake_webview.start.side_effect = RuntimeError('WebView2 initialization failed')
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.object(desktop.config, 'DATA_DIR', directory))
+        def fail_start(**options):
+            self.assertTrue(options['private_mode'])
+            profile = Path(options['storage_path'])
+            self.assertEqual(Path(directory) / 'temp' / 'webview', profile.parent.parent)
+            profile.mkdir()
+            (profile / 'cache').write_bytes(b'cache')
+            raise RuntimeError('WebView2 initialization failed')
+        fake_webview.start.side_effect = fail_start
         order = []
         with mock.patch.dict('sys.modules', {'webview': fake_webview}), \
                 mock.patch.object(desktop.sys, 'platform', 'win32'), \
@@ -446,6 +490,7 @@ class BrowserFallbackTests(unittest.TestCase):
                 mock.patch.object(desktop, '_handle_missing_webview', side_effect=lambda _reason='': order.append('fallback') or 0):
             self.assertEqual(desktop.run_desktop(), 0)
 
+        self.assertEqual([], list((Path(directory) / 'temp' / 'webview').iterdir()))
         self.assertEqual(order, ['stop', 'security', 'lock', 'fallback'])
         fake_webview.create_window.return_value.destroy.assert_called_once_with()
 

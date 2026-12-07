@@ -13,6 +13,20 @@ from backend.services.history_file_delete import delete_verified_file
 
 
 class MediaLibraryTests(unittest.TestCase):
+    def test_archive_rollback_removes_verified_original_and_preserves_replacement(self):
+        with tempfile.TemporaryDirectory() as root:
+            library = MediaLibrary(self.make_store(root))
+            item = library.save({'mimeType': 'image/png'}, b'archived', rollback_on_error=True)
+            folder = Path(item['directory'])
+            library.delete(item['id'], item['fileVersion'], archive_rollback=True)
+            self.assertEqual([], list(folder.iterdir()))
+            item = library.save({'mimeType': 'image/png'}, b'archived', rollback_on_error=True)
+            path = folder / item['relativePath']
+            path.write_bytes(b'replaced')
+            with self.assertRaises(ValueError):
+                library.delete(item['id'], item['fileVersion'], archive_rollback=True)
+            self.assertEqual(b'replaced', path.read_bytes())
+
     def test_hidden_replacement_keeps_adjacent_history_pages_stable(self):
         with tempfile.TemporaryDirectory() as root:
             library = MediaLibrary(self.make_store(root))

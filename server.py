@@ -1,4 +1,8 @@
 import argparse
+import sys
+
+if __name__ == '__main__':
+    sys.dont_write_bytecode = True
 
 from backend.desktop import run_desktop
 from backend.main import run_browser

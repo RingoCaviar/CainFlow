@@ -16,6 +16,7 @@ from backend.services.storage_service import storage_service
 from backend.services.image_clipboard import copy_png_to_clipboard
 from backend.services.file_import import file_imports
 from backend.services.windows_taskbar_service import WindowsTaskbarService
+from backend.services.canvas_jumplists import recover_canvas_jumplists
 
 
 _DOS_DEVICE_NAME = re.compile(r'CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]')
@@ -71,6 +72,12 @@ class DesktopBridge:
 
     def clear_taskbar_status(self):
         return self._taskbar_service.clear()
+
+    def scan_canvas_jumplists(self):
+        return recover_canvas_jumplists()
+
+    def clean_canvas_jumplists(self):
+        return recover_canvas_jumplists(apply=True)
 
     def choose_directory(self):
         if not self._window:

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdtempSync, utimesSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { testWorkspace as tmpdir } from '../scripts/test-workspace.mjs';
 import { join, resolve, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -15,11 +15,39 @@ function removeTestDirectory(directory) {
     rmSync(target, { recursive: true, force: true });
 }
 
+test('test workspaces isolate children and reclaim an interrupted run without touching neighbors', () => {
+    const moduleUrl = new URL('../scripts/test-workspace.mjs', import.meta.url).href;
+    const code = "import { testWorkspace } from " + JSON.stringify(moduleUrl) + "; const dir=testWorkspace();";
+    const env = { ...process.env };
+    delete env.CAINFLOW_TEST_RUN;
+    const launch = extra => execFileSync(process.execPath, ['--input-type=module', '-e', code + extra], { env, encoding: 'utf8' });
+    const interrupted = launch("process.removeAllListeners('exit'); process.stdout.write(dir);");
+    assert.ok(existsSync(join(interrupted, '.owner')));
+    const parent = resolve(interrupted, '..');
+    const unknown = mkdtempSync(join(parent, 'unmarked-'));
+    const reused = mkdtempSync(join(parent, `run-${process.pid}-`));
+    const marker = join(reused, '.owner');
+    writeFileSync(marker, reused.split(sep).pop());
+    utimesSync(marker, 1, 1); // This live PID started long after the previous run.
+    try {
+        const clean = launch("process.stdout.write(JSON.stringify([dir,process.env.TEMP,process.env.CAINFLOW_LOG_DIR]));");
+        const [dir, temp, log] = JSON.parse(clean);
+        assert.equal(temp, dir);
+        assert.equal(log, join(dir, 'log'));
+        assert.equal(existsSync(interrupted), false);
+        assert.equal(existsSync(dir), false);
+        assert.ok(existsSync(unknown));
+        assert.equal(existsSync(reused), false);
+    } finally {
+        rmSync(unknown, { recursive: true });
+    }
+});
+
 test('isolated Chromium launches use the upstream Windows loopback workaround only on Windows', () => {
-    assert.deepEqual(chromiumNetworkArgs('win32'), ['--disable-features=TcpPortRandomizationWin']);
+    assert.deepEqual(chromiumNetworkArgs('win32'), ['--test-type', '--disable-features=TcpPortRandomizationWin']);
     assert.deepEqual(chromiumNetworkArgs('linux'), []);
     assert.deepEqual(chromiumNetworkArgs('darwin'), []);
-    const expected = process.platform === 'win32' ? ['--disable-features=TcpPortRandomizationWin'] : [];
+    const expected = process.platform === 'win32' ? ['--test-type', '--disable-features=TcpPortRandomizationWin'] : [];
     assert.deepEqual(chromiumNetworkArgs(), expected);
 });
 

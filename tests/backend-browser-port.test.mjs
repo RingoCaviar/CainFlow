@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { testWorkspace as tmpdir } from '../scripts/test-workspace.mjs';
 import { join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,7 +22,7 @@ async function verifyLauncher(mode) {
     const child = spawn(process.env.CAINFLOW_PYTHON || 'python', [...entry, `--${mode}`, '--port', '0'], {
         cwd: fileURLToPath(new URL('../', import.meta.url)),
         env: { ...process.env, PYTHONUNBUFFERED: '1', CAINFLOW_SKIP_BROWSER_AUTO_OPEN: headless ? '0' : '1',
-            CAINFLOW_DATA_DIR: join(directory, 'data'), CAINFLOW_WORKFLOWS_DIR: join(directory, 'workflows') },
+            CAINFLOW_EXPORTS_DIR: join(directory, 'exports'), CAINFLOW_LOG_DIR: join(directory, 'log'), CAINFLOW_DATA_DIR: join(directory, 'data'), CAINFLOW_WORKFLOWS_DIR: join(directory, 'workflows') },
         stdio: ['ignore', 'pipe', 'pipe']
     });
     let output = '', launchError;

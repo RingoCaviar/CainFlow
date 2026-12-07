@@ -76,6 +76,11 @@ export async function initializeDesktopBridge() {
     runtimeInfo = await api.get_runtime_info();
     globalThis.__cainflowDesktop = {
         info: runtimeInfo,
+        canvasJumpLists: runtimeInfo.platform === 'win32' && typeof api.clean_canvas_jumplists === 'function'
+            && typeof api.scan_canvas_jumplists === 'function' ? {
+                scan: () => api.scan_canvas_jumplists(),
+                clean: () => api.clean_canvas_jumplists(),
+            } : null,
         restartAfterUpdate: runtimeInfo.updateRestart === true && typeof api.restart_after_update === 'function'
             ? jobId => api.restart_after_update(jobId) : null,
         chooseDirectory: () => api.choose_directory(),

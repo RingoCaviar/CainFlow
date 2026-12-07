@@ -78,14 +78,15 @@ class MediaLibrary:
             raise FileNotFoundError(path)
         return path
 
-    def _discard_uncommitted_file(self, destination, published):
+    def _discard_uncommitted_file(self, destination, published, digest):
+        def verify(file):
+            if (_file_id(published) != _file_id(os.fstat(file.fileno()))
+                    or hashlib.file_digest(file, 'sha256').hexdigest() != digest):
+                raise ValueError('归档文件已被替换，保留当前文件')
         try:
-            current = os.lstat(destination)
-        except FileNotFoundError:
-            return
-        if (os.path.samestat(published, current) and published.st_size == current.st_size
-                and published.st_mtime_ns == current.st_mtime_ns):
-            os.unlink(destination)
+            delete_verified_file(destination, verify, retain=False)
+        except (OSError, ValueError):
+            pass  # Leave externally replaced files alone.
 
     def save(self, entry, body, *, rollback_on_error=False):
         self.storage.assert_storage_writable()
@@ -133,6 +134,7 @@ class MediaLibrary:
                     db.execute('INSERT INTO files(id,root,path,metadata,mime,digest,status) VALUES(?,?,?,?,?,?,?)',
                                (identifier, root, filename, json.dumps(metadata, ensure_ascii=False), mime, digest, 'pending'))
             destination = os.path.join(root, filename)
+            published = None
             if os.path.lexists(destination):
                 self._path({'root': root, 'path': filename})
                 with open(destination, 'rb') as file:
@@ -148,8 +150,7 @@ class MediaLibrary:
                     with open(temporary, 'rb') as file:
                         if hashlib.sha256(file.read()).hexdigest() != digest:
                             raise OSError('写入校验失败')
-                        if rollback_on_error:
-                            published = os.fstat(file.fileno())
+                        published = os.fstat(file.fileno())
                     # Same-directory hard link publishes atomically and never overwrites an existing file.
                     if os.name == 'nt':
                         # Windows rename is atomic, refuses existing destinations and works on FAT/exFAT.
@@ -157,7 +158,7 @@ class MediaLibrary:
                     else:
                         os.link(temporary, destination)
                     if rollback_on_error:
-                        rollback.callback(self._discard_uncommitted_file, destination, published)
+                        rollback.callback(self._discard_uncommitted_file, destination, published, digest)
                 finally:
                     if os.path.exists(temporary):
                         os.unlink(temporary)
@@ -166,6 +167,10 @@ class MediaLibrary:
                 db.execute("UPDATE files SET status='ready',size=?,mtime=? WHERE id=?", (info.st_size, info.st_mtime_ns, identifier))
                 row = db.execute('SELECT * FROM files WHERE id=?', (identifier,)).fetchone()
                 row = self._refresh_media(db, row)
+                fingerprint = json.loads(row['metadata'])
+                if fingerprint['_imageDigest'] != digest or (published is not None
+                        and fingerprint['_imageFileId'] != _file_id(published)):
+                    raise ValueError('生成结果写入期间原文件已变化')
             item = self._item(row)
             rollback.pop_all()
             return item
@@ -448,7 +453,7 @@ class MediaLibrary:
             self._update_versioned_metadata(row, {'note': note})
             return {'id': identifier, 'fileVersion': version, 'note': note}
 
-    def delete(self, identifier, version=None):
+    def delete(self, identifier, version=None, *, archive_rollback=False):
         with self.storage._lock:
             row = self._current_row(identifier, verify=True)
             if not row:
@@ -467,7 +472,7 @@ class MediaLibrary:
                         or hashlib.file_digest(file, 'sha256').hexdigest() != metadata['_imageDigest']):
                     raise ValueError('文件已变化，请刷新历史后重新确认删除')
 
-            delete_verified_file(path, verify)
+            delete_verified_file(path, verify, retain=not archive_rollback)
             with self._db() as db:
                 db.execute("UPDATE files SET status='deleted' WHERE id=?", (int(identifier),))
             # Only release the history cache owner. Other workflow/undo owners remain valid.

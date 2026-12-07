@@ -17,6 +17,9 @@ test('an already terminated test browser releases its profile, downloads and bac
             const browser = children.find(child => child.spawnargs?.includes('--headless=new'));
             const backend = children.find(child => child.pid === server.pid);
             assert.ok(browser && backend);
+            if (process.platform === 'win32') {
+                assert.ok(browser.spawnargs.includes('--test-type'), 'disable Chrome Jump Lists for temporary profiles');
+            }
             const profile = browser.spawnargs.find(arg => arg.startsWith('--user-data-dir=')).slice('--user-data-dir='.length);
             directories.push(profile, downloadDirectory, server.dataDir, server.workflowsDir);
             await Promise.all(directories.map(directory => access(directory)));

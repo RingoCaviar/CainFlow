@@ -1,3 +1,4 @@
+import { testWorkspace } from './test-workspace.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -115,6 +116,7 @@ function main() {
         console.error(`Missing test coverage for:\n${plan.uncovered.join('\n')}\nAdd or update a related test and register its source or impact rule in scripts/test-groups.json.`);
         if (plan.suggestedGroups.length) console.error(`Groups to inspect for related tests: ${plan.suggestedGroups.join(', ')}`);
     }
+    testWorkspace();
     process.env.CAINFLOW_PYTHON = options.python;
     const saveReport = createReportWriter(options.reportPath, { requestedMode: plan.requestedMode, effectiveMode: plan.effectiveMode,
         changed: plan.changed, uncovered: plan.uncovered, suggestedGroups: plan.suggestedGroups, phases: plan.phases });

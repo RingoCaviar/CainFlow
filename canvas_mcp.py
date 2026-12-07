@@ -1,5 +1,10 @@
 """Stdio MCP server for saved workflows in the local CainFlow service."""
 
+import sys
+
+if __name__ == '__main__':
+    sys.dont_write_bytecode = True
+
 import argparse
 import asyncio
 import json

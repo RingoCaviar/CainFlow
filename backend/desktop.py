@@ -9,6 +9,7 @@ import webbrowser
 from datetime import datetime
 
 from backend import config, desktop_security
+from backend.services.runtime_workspace import owned_workspace
 from backend.browser_status_window import BrowserServiceStatus, show_browser_service_window
 from backend.main import create_server, get_app_version_tag, initialize_runtime
 from backend.native_dialogs import (
@@ -317,7 +318,12 @@ def run_desktop():
                     file_drop_origin=f'http://{config.LOCAL_HOST}:{port}',
                     register_file_drop=file_imports().register,
                 )
-            webview.start(func=smoke_worker, args=(window,) if smoke_worker else None, gui=gui, debug=False)
+            options = dict(func=smoke_worker, args=(window,) if smoke_worker else None, gui=gui, debug=False)
+            if sys.platform == 'win32':
+                with owned_workspace(os.path.join(config.DATA_DIR, 'temp', 'webview')) as run:
+                    webview.start(**options, private_mode=True, storage_path=str(run / 'profile'))
+            else:
+                webview.start(**options)
         except Exception as error:
             webview_error = error
             _destroy_window_safely(window)

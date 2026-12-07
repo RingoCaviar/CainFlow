@@ -28,7 +28,7 @@ function Remove-PathIfExists {
   param([string]$Path)
   if (Test-Path -LiteralPath $Path) {
     $resolvedTarget = (Resolve-Path -LiteralPath $Path).Path
-    $resolvedTemp = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\', '/')
+    $resolvedTemp = (Join-Path (Resolve-RepoRoot) '.scratch\smoke-runs')
     $targetParent = Split-Path -Parent $resolvedTarget
     $targetName = Split-Path -Leaf $resolvedTarget
     if (![string]::Equals($targetParent, $resolvedTemp, [System.StringComparison]::OrdinalIgnoreCase) -or
@@ -171,7 +171,16 @@ function Start-BackgroundProcess {
     ""
   }
 
+  $runPathLiteral = (Split-Path -Parent $StdoutPath).Replace("'", "''")
 $bootstrap = @"
+`$runDirectory = '$runPathLiteral'
+`$env:CAINFLOW_DATA_DIR = Join-Path `$runDirectory 'data'
+`$env:CAINFLOW_WORKFLOWS_DIR = Join-Path `$runDirectory 'workflows'
+`$env:CAINFLOW_EXPORTS_DIR = Join-Path `$runDirectory 'exports'
+`$env:CAINFLOW_LOG_DIR = Join-Path `$runDirectory 'log'
+`$env:TEMP = `$runDirectory
+`$env:TMP = `$runDirectory
+`$env:PYTHONDONTWRITEBYTECODE = '1'
 `$env:CAINFLOW_SKIP_BROWSER_AUTO_OPEN = '1'
 `$env:CAINFLOW_SKIP_FATAL_PAUSE = '1'
 `$env:CAINFLOW_DESKTOP_SMOKE_MARKER = '$($DesktopSmokeMarker.Replace("'", "''"))'
@@ -228,6 +237,7 @@ function Wait-ForCainFlowHealthy {
 
 function Invoke-ReleaseMode {
   param(
+    [string]$RepoRoot,
     [string]$ResolvedZipPath,
     [int]$TimeoutSeconds
   )
@@ -236,7 +246,7 @@ function Invoke-ReleaseMode {
     throw "Release zip not found: $ResolvedZipPath"
   }
 
-  $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("cainflow-smoke-" + [guid]::NewGuid().ToString("N"))
+  $tempRoot = Join-Path (Join-Path $RepoRoot '.scratch\smoke-runs') ("cainflow-smoke-" + [guid]::NewGuid().ToString("N"))
   $stdoutPath = Join-Path $tempRoot "stdout.log"
   $stderrPath = Join-Path $tempRoot "stderr.log"
   $extractDir = Join-Path $tempRoot "package"
@@ -252,9 +262,21 @@ function Invoke-ReleaseMode {
       throw "CainFlow.exe was not found after extracting the release package."
     }
 
-    $previousSmokeMarker = $env:CAINFLOW_DESKTOP_SMOKE_MARKER
+    $environment = @{
+      TEMP = $tempRoot
+      TMP = $tempRoot
+      CAINFLOW_DESKTOP_SMOKE_MARKER = $smokeMarker
+      CAINFLOW_DATA_DIR = $null
+      CAINFLOW_WORKFLOWS_DIR = $null
+      CAINFLOW_EXPORTS_DIR = $null
+      CAINFLOW_LOG_DIR = $null
+    }
+    $previous = @{}
     try {
-      $env:CAINFLOW_DESKTOP_SMOKE_MARKER = $smokeMarker
+      foreach ($name in $environment.Keys) {
+        $previous[$name] = [Environment]::GetEnvironmentVariable($name)
+        [Environment]::SetEnvironmentVariable($name, $environment[$name])
+      }
       $process = Start-Process `
         -FilePath $programPath `
         -WorkingDirectory $extractDir `
@@ -263,7 +285,9 @@ function Invoke-ReleaseMode {
         -WindowStyle Hidden `
         -PassThru
     } finally {
-      $env:CAINFLOW_DESKTOP_SMOKE_MARKER = $previousSmokeMarker
+      foreach ($name in $previous.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $previous[$name])
+      }
     }
 
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
@@ -312,7 +336,7 @@ function Invoke-SourceMode {
     [int]$TimeoutSeconds
   )
 
-  $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("cainflow-source-smoke-" + [guid]::NewGuid().ToString("N"))
+  $tempRoot = Join-Path (Join-Path $RepoRoot '.scratch\smoke-runs') ("cainflow-source-smoke-" + [guid]::NewGuid().ToString("N"))
   $stdoutPath = Join-Path $tempRoot "stdout.log"
   $stderrPath = Join-Path $tempRoot "stderr.log"
   $process = $null
@@ -360,7 +384,7 @@ try {
       "CainFlow source smoke test passed"
     )
   } else {
-    Invoke-ReleaseMode -ResolvedZipPath $ZipPath -TimeoutSeconds $StartupTimeoutSeconds
+    Invoke-ReleaseMode -RepoRoot $repoRoot -ResolvedZipPath $ZipPath -TimeoutSeconds $StartupTimeoutSeconds
     $summaryLines = @(
       "Mode: release",
       "Release zip: $ZipPath",

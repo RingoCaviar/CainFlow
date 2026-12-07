@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { createServer as createHttpServer } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { testWorkspace as tmpdir } from '../scripts/test-workspace.mjs';
 
 import { chromePath, startCainflowServer, chromiumNetworkArgs } from './helpers/browser-theme-fixture.mjs';
 

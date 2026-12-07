@@ -10,3 +10,12 @@ test('launcher diagnostics remain cmd-safe across Windows code pages', () => {
     assert.match(launcher, /echo\s+%PYTHON_CMD% -m pip install -r requirements\.txt/);
     assert.doesNotMatch(launcher, /[^\x00-\x7F]/);
 });
+
+test('source smoke runs isolate backend state and logs under the smoke workspace', async () => {
+    const script = await readFile(new URL('../scripts/smoke-test-cainflow.ps1', import.meta.url), 'utf8');
+    for (const name of ['DATA', 'WORKFLOWS', 'EXPORTS', 'LOG']) {
+        assert.ok(script.includes('CAINFLOW_' + name + '_DIR = Join-Path'));
+    }
+    assert.ok(script.includes('.scratch\\smoke-runs'));
+    assert.match(launcher, /set "?PYTHONDONTWRITEBYTECODE=1/i);
+});

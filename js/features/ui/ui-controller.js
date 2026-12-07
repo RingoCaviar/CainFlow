@@ -1169,6 +1169,36 @@ export function createUiControllerApi({
 
         if (!btnToggle || !cacheSidebar) return;
 
+        const jumpLists = documentRef.getElementById('canvas-jumplists');
+        if (jumpLists) {
+            const scan = jumpLists.querySelector('[data-scan]');
+            const clean = jumpLists.querySelector('[data-clean]');
+            const status = jumpLists.querySelector('[data-result]');
+            const updateVisibility = () => { jumpLists.hidden = !globalThis.__cainflowDesktop?.canvasJumpLists; };
+            updateVisibility();
+            btnToggle.addEventListener('click', updateVisibility);
+            const run = async (apply) => {
+                scan.disabled = clean.disabled = true;
+                status.textContent = apply ? '正在检查并移动残留文件…' : '正在检查跳转列表…';
+                try {
+                    const api = globalThis.__cainflowDesktop.canvasJumpLists;
+                    const result = await (apply ? api.clean() : api.scan());
+                    status.textContent = apply
+                        ? `已检查 ${result.scanned} 项，已移入备份 ${result.moved} 项。`
+                        : `已检查 ${result.scanned} 项，发现 Canvas 残留 ${result.matched} 项。`;
+                    if (result.errors) status.textContent += ` 有 ${result.errors} 项处理失败，可重新检查。`;
+                    if (result.backup) status.textContent += ` 备份位置：${result.backup}`;
+                    clean.disabled = result.matched <= result.moved;
+                } catch (error) {
+                    status.textContent = `操作未完成，可重新检查。 ${error.message || error}`;
+                } finally {
+                    scan.disabled = false;
+                }
+            };
+            scan.addEventListener('click', () => run(false));
+            clean.addEventListener('click', () => run(true));
+        }
+
         const integrityRoot = documentRef.getElementById('media-integrity-panel');
         let lastIntegrityViewKey = '';
         const integrityController = createMediaIntegrityDrawerController({

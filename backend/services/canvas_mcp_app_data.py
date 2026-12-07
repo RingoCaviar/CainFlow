@@ -204,7 +204,7 @@ def prepare_generated_history(document, results, published_owner_ids):
         library = MediaLibrary(storage_service)
         for identifier, version in reversed(receipts):
             try:
-                library.delete(identifier, version)
+                library.delete(identifier, version, archive_rollback=True)
             except (OSError, sqlite3.Error, StorageError, ValueError):
                 # Never remove a receipt whose file a user has since changed.
                 pass

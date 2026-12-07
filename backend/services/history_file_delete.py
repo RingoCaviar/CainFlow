@@ -40,7 +40,7 @@ def _delete_windows(path, verify):
             raise ctypes.WinError(ctypes.get_last_error())
 
 
-def _delete_posix(path, verify):
+def _delete_posix(path, verify, retain):
     # POSIX unlink takes a name. Claim the entry with one atomic rename before
     # inspecting it, so a replacement at the public name is never unlinked.
     directory = tempfile.mkdtemp(prefix=RECOVERY_DIR_PREFIX, dir=os.path.dirname(path))
@@ -59,6 +59,8 @@ def _delete_posix(path, verify):
             fd = os.open(claimed, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd, 'rb') as source:
                 verify(source)
+            if not retain:
+                os.unlink(claimed)  # Only verified originals from an aborted publication.
             # A writer opened before the rename may still be saving this inode.
             # Retain its directory entry for manual recovery, including later writes.
         except BaseException:
@@ -75,8 +77,8 @@ def _delete_posix(path, verify):
             os.rmdir(directory)
 
 
-def delete_verified_file(path, verify):
+def delete_verified_file(path, verify, *, retain=True):
     if os.name == 'nt':
         _delete_windows(path, verify)
     else:
-        _delete_posix(path, verify)
+        _delete_posix(path, verify, retain)

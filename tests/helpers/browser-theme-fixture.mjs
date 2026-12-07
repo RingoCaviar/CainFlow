@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { testWorkspace as tmpdir } from '../../scripts/test-workspace.mjs';
 import { join, resolve, sep } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { inflateSync } from 'node:zlib';
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 // https://github.com/microsoft/playwright/pull/43605
 // Chromium's random port binding can fail on loopback despite available ports.
 export function chromiumNetworkArgs(platform = process.platform) {
-    return platform === 'win32' ? ['--disable-features=TcpPortRandomizationWin'] : [];
+    return platform === 'win32' ? ['--test-type', '--disable-features=TcpPortRandomizationWin'] : [];
 }
 
 export const chromePath = [
@@ -47,7 +47,7 @@ export async function startCainflowServer({ session = null, repoDirectory = repo
         let startupLog = '', startupError;
         child = spawn(python, ['-u', '-c', isolatedServerLauncher, String(port)], {
             cwd: repoDirectory,
-            env: { ...process.env, NO_PROXY: [process.env.NO_PROXY, '127.0.0.1,localhost,::1'].filter(Boolean).join(','), no_proxy: [process.env.no_proxy, '127.0.0.1,localhost,::1'].filter(Boolean).join(','), PYTHONUNBUFFERED: '1', CAINFLOW_DATA_DIR: dataDir, CAINFLOW_EXPORTS_DIR: join(dataDir, 'exports'), CAINFLOW_WORKFLOWS_DIR: workflowsDir, CAINFLOW_SKIP_BROWSER_AUTO_OPEN: '1' },
+            env: { ...process.env, NO_PROXY: [process.env.NO_PROXY, '127.0.0.1,localhost,::1'].filter(Boolean).join(','), no_proxy: [process.env.no_proxy, '127.0.0.1,localhost,::1'].filter(Boolean).join(','), PYTHONUNBUFFERED: '1', CAINFLOW_DATA_DIR: dataDir, CAINFLOW_LOG_DIR: join(dataDir, 'log'), CAINFLOW_EXPORTS_DIR: join(dataDir, 'exports'), CAINFLOW_WORKFLOWS_DIR: workflowsDir, CAINFLOW_SKIP_BROWSER_AUTO_OPEN: '1' },
             stdio: ['ignore', 'pipe', 'pipe']
         });
         const backendProcess = child;

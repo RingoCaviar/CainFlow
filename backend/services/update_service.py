@@ -19,6 +19,7 @@ from urllib import request as urllib_request
 from urllib.parse import unquote
 
 from backend import config, state
+from backend.services.runtime_workspace import owned_workspace, reap_workspaces
 from backend.services.security_service import detect_available_proxy
 from backend.services.version_service import get_app_user_agent
 
@@ -73,35 +74,17 @@ def _delete_file_quietly(path):
         pass
 
 
+def _update_program_directory():
+    if sys.platform == 'darwin' and getattr(sys, 'frozen', False):
+        # The CLI executable may live outside the per-user Application Support directory.
+        return Path(sys.executable).resolve().parent
+    return Path(config.EXE_DIR).resolve()
+
+
 def cleanup_update_temp_files():
-    app_dir = Path(config.EXE_DIR).resolve()
-    target_path = Path(config.MAIN_EXE_PATH).resolve()
-    current_pending_path = None
-    pending_script_path = None
-    if target_path.parent == app_dir:
-        current_pending_path = target_path.with_name(f'{target_path.stem}.update{target_path.suffix}')
-        pending_script_path = target_path.with_name(_get_pending_replace_script_name())
-    for pattern in (
-        '.Cainflow_*.zip.download',
-        'Cainflow_*.zip',
-        'CainFlow*.update.exe',
-        '*.update.exe',
-        'CainFlow.update',
-        '*.update',
-    ):
-        for path in app_dir.glob(pattern):
-            if not path.is_file():
-                continue
-            is_current_pending = current_pending_path is not None and path.resolve() == current_pending_path
-            if is_current_pending and pending_script_path and pending_script_path.exists():
-                continue
-            if is_current_pending and pending_script_path and not pending_script_path.exists():
-                _delete_file_quietly(pending_script_path)
-            _delete_file_quietly(path)
-    if target_path.parent == app_dir:
-        _delete_file_quietly(target_path.with_name(f'.{target_path.name}.new'))
-        if pending_script_path and pending_script_path.exists() and not current_pending_path.exists():
-            _delete_file_quietly(pending_script_path)
+    # A previous version's replacement helper owns its adjacent pending program
+    # and restart marker until it finishes. Never infer ownership from a suffix.
+    reap_workspaces(_update_program_directory() / '.cainflow-update')
 
 
 def _create_ssl_context():
@@ -719,7 +702,7 @@ def _has_valid_program_header(path):
 
 
 def _extract_main_program_to_temp(zip_path, member_name, target_path):
-    temp_program = target_path.with_name(f'.{target_path.name}.new')
+    temp_program = Path(zip_path).parent / f'.{target_path.name}.new'
     _delete_file_quietly(temp_program)
 
     try:
@@ -864,6 +847,9 @@ def _launch_pending_replace_script(script_path):
 
 
 def _replace_main_program(temp_program, target_path):
+    pending_path = target_path.with_name(f'{target_path.stem}.update{target_path.suffix}')
+    if pending_path.exists() or target_path.with_name(_get_pending_replace_script_name()).exists():
+        raise RuntimeError('上一次更新的替换尚未完成，请先完成重启并检查安装目录')
     try:
         os.replace(temp_program, target_path)
         if sys.platform == 'darwin':
@@ -877,8 +863,6 @@ def _replace_main_program(temp_program, target_path):
         if os.name != 'nt' and sys.platform != 'darwin':
             raise
         try:
-            pending_path = target_path.with_name(f'{target_path.stem}.update{target_path.suffix}')
-            _delete_file_quietly(pending_path)
             os.replace(temp_program, pending_path)
             if sys.platform == 'darwin':
                 pending_path.chmod(pending_path.stat().st_mode | 0o755)
@@ -977,109 +961,110 @@ def download_and_prepare_latest_update(
     if cancel_event and cancel_event.is_set():
         raise UpdateCancelled('用户已取消下载')
 
-    app_dir = Path(config.EXE_DIR).resolve()
+    app_dir = _update_program_directory()
     app_dir.mkdir(parents=True, exist_ok=True)
-    zip_path = app_dir / zip_filename
-    proxy_switched = bool(proxy_override)
+    with owned_workspace(app_dir / '.cainflow-update') as staging:
+        zip_path = staging / zip_filename
+        proxy_switched = bool(proxy_override)
 
-    def low_speed_callback(interval_speed, downloaded_bytes, total_bytes):
-        nonlocal proxy_switched
-        if proxy_switched:
-            return None
-        proxy_switched = True
-        if status_callback:
-            status_callback(
-                'proxy_testing',
-                f'下载速度持续低于 500KB/s，正在测试代理连通性...',
-                downloaded_bytes,
-                total_bytes,
-            )
-        proxy = _resolve_update_download_proxy()
-        if not proxy:
+        def low_speed_callback(interval_speed, downloaded_bytes, total_bytes):
+            nonlocal proxy_switched
+            if proxy_switched:
+                return None
+            proxy_switched = True
             if status_callback:
                 status_callback(
-                    'downloading',
-                    '未找到可用代理，继续使用当前连接下载更新...',
+                    'proxy_testing',
+                    f'下载速度持续低于 500KB/s，正在测试代理连通性...',
                     downloaded_bytes,
                     total_bytes,
                 )
-            return None
-        if status_callback:
-            status_callback(
-                'proxy_switching',
-                f'已找到可用代理（{_describe_update_proxy(proxy)}），正在切换到代理重新下载更新...',
-                downloaded_bytes,
-                total_bytes,
-            )
-        return proxy
-
-    try:
-        while True:
-            try:
-                downloaded_bytes = _download_release_zip(
-                    str(asset.get('browser_download_url')),
-                    zip_path,
-                    expected_total_hint=_get_release_asset_size(asset),
-                    progress_callback=progress_callback,
-                    cancel_event=cancel_event,
-                    response_callback=response_callback,
-                    low_speed_callback=low_speed_callback,
-                    proxy_override=proxy_override,
-                )
-                break
-            except UpdateProxySwitch as switch:
-                proxy_override = switch.proxy
-                _delete_file_quietly(zip_path)
-                if cancel_event and cancel_event.is_set():
-                    raise UpdateCancelled('用户已取消下载')
-                release_data, asset, tag_name, zip_filename = resolve_release_download_info(proxy_override)
-                api_asset_fallback_used = release_data.get('source') == 'github_api'
-                zip_path = app_dir / zip_filename
-            except InvalidReleaseZip:
-                _delete_file_quietly(zip_path)
-                if api_asset_fallback_used:
-                    raise
+            proxy = _resolve_update_download_proxy()
+            if not proxy:
                 if status_callback:
                     status_callback(
-                        'resolving',
-                        '页面解析到的更新文件不是有效 ZIP，正在使用 GitHub API 备用地址...',
+                        'downloading',
+                        '未找到可用代理，继续使用当前连接下载更新...',
+                        downloaded_bytes,
+                        total_bytes,
                     )
-                release_data = _read_latest_release_data_from_api(repo_name, proxy_override=proxy_override)
-                asset = _select_release_zip_asset(release_data)
-                tag_name = str(release_data.get('tag_name') or '').strip()
-                zip_filename = _safe_zip_filename(asset.get('name'), tag_name)
-                api_asset_fallback_used = True
-                zip_path = app_dir / zip_filename
+                return None
+            if status_callback:
+                status_callback(
+                    'proxy_switching',
+                    f'已找到可用代理（{_describe_update_proxy(proxy)}），正在切换到代理重新下载更新...',
+                    downloaded_bytes,
+                    total_bytes,
+                )
+            return proxy
 
-        if cancel_event and cancel_event.is_set():
-            raise UpdateCancelled('用户已取消下载')
+        try:
+            while True:
+                try:
+                    downloaded_bytes = _download_release_zip(
+                        str(asset.get('browser_download_url')),
+                        zip_path,
+                        expected_total_hint=_get_release_asset_size(asset),
+                        progress_callback=progress_callback,
+                        cancel_event=cancel_event,
+                        response_callback=response_callback,
+                        low_speed_callback=low_speed_callback,
+                        proxy_override=proxy_override,
+                    )
+                    break
+                except UpdateProxySwitch as switch:
+                    proxy_override = switch.proxy
+                    _delete_file_quietly(zip_path)
+                    if cancel_event and cancel_event.is_set():
+                        raise UpdateCancelled('用户已取消下载')
+                    release_data, asset, tag_name, zip_filename = resolve_release_download_info(proxy_override)
+                    api_asset_fallback_used = release_data.get('source') == 'github_api'
+                    zip_path = staging / zip_filename
+                except InvalidReleaseZip:
+                    _delete_file_quietly(zip_path)
+                    if api_asset_fallback_used:
+                        raise
+                    if status_callback:
+                        status_callback(
+                            'resolving',
+                            '页面解析到的更新文件不是有效 ZIP，正在使用 GitHub API 备用地址...',
+                        )
+                    release_data = _read_latest_release_data_from_api(repo_name, proxy_override=proxy_override)
+                    asset = _select_release_zip_asset(release_data)
+                    tag_name = str(release_data.get('tag_name') or '').strip()
+                    zip_filename = _safe_zip_filename(asset.get('name'), tag_name)
+                    api_asset_fallback_used = True
+                    zip_path = staging / zip_filename
 
-        target_path = Path(config.MAIN_EXE_PATH).resolve()
-        if target_path.parent != app_dir:
-            raise RuntimeError('更新目标路径异常，已停止更新')
+            if cancel_event and cancel_event.is_set():
+                raise UpdateCancelled('用户已取消下载')
 
-        member_name = _find_main_program_member(zip_path)
-        temp_exe = _extract_main_program_to_temp(zip_path, member_name, target_path)
+            target_path = Path(config.MAIN_EXE_PATH).resolve()
+            if target_path.parent != app_dir:
+                raise RuntimeError('更新目标路径异常，已停止更新')
 
-        if cancel_event and cancel_event.is_set():
-            _delete_file_quietly(temp_exe)
-            raise UpdateCancelled('用户已取消下载')
+            member_name = _find_main_program_member(zip_path)
+            temp_exe = _extract_main_program_to_temp(zip_path, member_name, target_path)
 
-        replacement_result = _replace_main_program(temp_exe, target_path)
+            if cancel_event and cancel_event.is_set():
+                _delete_file_quietly(temp_exe)
+                raise UpdateCancelled('用户已取消下载')
 
-        return {
-            'success': True,
-            'tagName': tag_name,
-            'assetName': str(asset.get('name') or zip_filename),
-            'targetPath': str(target_path),
-            'extractedMember': member_name,
-            'downloadedBytes': downloaded_bytes,
-            'totalBytes': downloaded_bytes,
-            'proxy': _normalize_update_proxy(proxy_override),
-            **replacement_result,
-        }
-    finally:
-        _delete_file_quietly(zip_path)
+            replacement_result = _replace_main_program(temp_exe, target_path)
+
+            return {
+                'success': True,
+                'tagName': tag_name,
+                'assetName': str(asset.get('name') or zip_filename),
+                'targetPath': str(target_path),
+                'extractedMember': member_name,
+                'downloadedBytes': downloaded_bytes,
+                'totalBytes': downloaded_bytes,
+                'proxy': _normalize_update_proxy(proxy_override),
+                **replacement_result,
+            }
+        finally:
+            _delete_file_quietly(zip_path)
 
 
 def _snapshot_job(job):
