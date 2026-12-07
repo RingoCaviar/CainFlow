@@ -430,7 +430,8 @@ test('history original handoff preserves drafts and applies real reference edges
         assert.deepEqual(await evaluate("[...document.querySelectorAll('#history-image-result-actions button')].slice(0,4).map(b=>b.textContent)"), ['放大','交给助手','下载','更多']);
         await evaluate("document.querySelector('#history-image-result-actions [data-result-action=reference]').click()");
         await waitFor("document.querySelectorAll('#prompt-agent-references img').length===1 && !document.querySelector('#prompt-agent-references .is-loading')");
-        assert.equal(await evaluate("document.querySelector('#prompt-agent-references img').src"), selectedOriginal);
+        assert.equal(await evaluate("document.querySelector('#prompt-agent-references img').src === " + JSON.stringify(selectedOriginal)), true,
+            await evaluate("document.querySelector('#prompt-agent-references button[title]')?.title || document.querySelector('#prompt-agent-references').innerText"));
         assert.equal(await evaluate("document.getElementById('prompt-agent-input').value"), '保留我的修改说明');
         assert.equal(await evaluate("document.getElementById('history-preview-modal').classList.contains('hidden')"), true);
         assert.equal(await evaluate("document.getElementById('prompt-agent-insert-image-request').checkVisibility()"), false);

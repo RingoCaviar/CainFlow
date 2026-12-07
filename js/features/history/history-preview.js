@@ -347,7 +347,7 @@ export function createHistoryPreviewApi({
         actionHost?.replaceChildren();
         if (!isVideo && actionHost && createImageResultActions) {
             const actions = createImageResultActions({
-                name: `历史图片 ${item.id}`, historyId: item.id, assetKey: item.imageAssetKey,
+                name: `历史图片 ${item.id}`, historyId: item.id, historyVersion: item.fileVersion, assetKey: item.imageAssetKey,
                 readOriginal: async () => (await getFullHistoryItem(item))?.image || '',
                 isCurrent: () => token === previewState.loadToken && previewState.currentItem?.id === item.id,
                 beforeHandoff: () => { closeHistoryPreview(); onImageHandoff(); },

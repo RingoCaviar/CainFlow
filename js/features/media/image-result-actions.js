@@ -34,7 +34,7 @@ export function createImageResultActions({ documentRef, source, getWorkflowId, o
                 source.beforeHandoff?.();
                 await prepareReference({ workflowId, image, assetKey: source.assetKey, historyId: source.historyId, name: source.name,
                     sourceNodeId: source.sourceNodeId, sourcePort: source.sourcePort, sourceImageIndex: source.sourceImageIndex,
-                    runId: source.runId });
+                    ...(source.historyVersion && { historyVersion: source.historyVersion }), runId: source.runId });
             } else if (action === 'download') await downloadImage(image, source);
             else if (action === 'copy') await copyImage(image);
         } catch (error) {

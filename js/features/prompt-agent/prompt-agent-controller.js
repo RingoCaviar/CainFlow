@@ -1614,6 +1614,7 @@ export function createPromptAgentController({
         }
         if (revision !== workflowRevision || reference.workflowId !== getWorkflowId()) return false;
         const candidate = { ...createImageResultReferenceIdentity(reference, { fallbackIdentity: identity }),
+            historyVersion: reference.historyVersion,
             name: reference.name || '结果原图', resolvedImage: { name: reference.name || '结果原图', dataUrl: reference.image } };
         await toggleImportedReference(candidate, { toggle: false });
         if (revision !== workflowRevision || reference.workflowId !== getWorkflowId()) return false;
