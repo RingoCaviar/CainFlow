@@ -8,6 +8,7 @@ import { normalizeCanvasPlan, assertCanvasPlanCurrent, promptPlanToCanvas, descr
 import { createPromptAgentConversationStore } from '../js/features/prompt-agent/prompt-agent-conversation-store.js';
 import { createPromptAgentInput } from '../js/features/prompt-agent/prompt-agent-input.js';
 import { createPromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
+import { restoreGeneratedReference } from '../js/features/prompt-agent/prompt-agent-result-reference.js';
 import { projectPlanConnections } from '../js/features/prompt-agent/prompt-agent-reference-inputs.js';
 import { createPromptAgentCanvasAdapter } from '../js/features/prompt-agent/prompt-agent-canvas-adapter.js';
 import { canvasRevisionFingerprint } from '../js/features/canvas-mcp/cainflow-app-actions.js';
@@ -16,6 +17,30 @@ const graph = (extra = {}) => createCanvasContext({ workflowId: 'workflow-a', no
     { id: 'source', type: 'ImageImport', customTitle: '产品图', mediaAssetKeys: ['media:source'], data: { apikey: 'secret' }, imageUrl: 'https://private.test/token' },
     { id: 'target', type: 'ImageGenerate', prompt: 'old', apiConfigId: 'manual', provider: { apikey: 'secret' } }
 ], connections: [], ...extra });
+
+for (const [change, keys] of [['regeneration', ['media:C', 'media:D']], ['reordering', ['media:B', 'media:A']], ['shortening', ['media:A']]]) {
+    test(`Agent restores only the recorded generated image after batch ${change}`, () => {
+        const context = graph({ nodes: [{ id: 'gen', type: 'ImageGenerate', mediaAssetKeys: keys }] });
+        const old = { sourceNodeId: 'gen', sourceImageIndex: 1, referenceId: 'canvas:gen:1:media:B' };
+        const convert = reference => promptPlanToCanvas({ prompt: '海报', referenceImages: [reference] }, context);
+        const plan = convert(old);
+        assert.equal(plan.steps.find(step => step.type === 'ImageImport').assetKey, 'media:B');
+        assert.throws(() => convert({ ...old, assetKey: 'media:A' }), /重新选择/);
+        assert.throws(() => convert({ ...old, referenceId: undefined }), /重新选择/);
+        const raw = { version: 1, steps: [{ id: 'photo', type: 'ImageImport', imageId: 'image-1' }] };
+        const restore = reference => normalizeCanvasPlan(raw, context, { images: [{ imageId: 'image-1', reference }] });
+        assert.equal(restore(old).steps[0].assetKey, 'media:B');
+        assert.throws(() => restore({ ...old, referenceId: undefined }), /重新选择/);
+    });
+}
+test('an old generated-image attachment with only its pixel snapshot restores its content-addressed asset', async () => {
+    const context = graph({ nodes: [{ id: 'gen', type: 'ImageGenerate', mediaAssetKeys: ['media:replacement'] }] });
+    const reference = await restoreGeneratedReference({ sourceNodeId: 'gen', sourceImageIndex: 1, dataUrl: 'data:image/png;base64,YQ==' }, context);
+    const plan = promptPlanToCanvas({ prompt: '海报', referenceImages: [reference] }, context);
+    assert.equal(plan.steps.find(step => step.type === 'ImageImport').assetKey,
+        'media:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb');
+});
+
 const draft = () => ({ version: 1, steps: [
     { id: 'hero', type: 'ImageGenerate', parameters: { prompt: '商品海报' } },
     { id: 'resize', type: 'ImageResize', parameters: { scalePercent: 50 } },

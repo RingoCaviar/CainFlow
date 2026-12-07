@@ -1647,6 +1647,8 @@ function getClipboardControllerApi() {
     return registry.clipboardControllerApi;
 }
 
+let workflowViewRevision = 0;
+
 function getGlobalInteractionsApi() {
     if (!registry.globalInteractionsApi) {
         registry.globalInteractionsApi = createGlobalInteractionsApi({
@@ -1661,6 +1663,7 @@ function getGlobalInteractionsApi() {
             clipboardControllerApi: getClipboardControllerApi(),
             pushHistory,
             getActiveWorkflowId: () => workflowManagerApi.getActiveWorkflowId(),
+            getWorkflowViewRevision: () => workflowViewRevision,
             appendInactiveFileImports: (...args) => workflowManagerApi.appendInactiveFileImports(...args),
             toggleNodesEnabled,
             showToast,
@@ -2345,6 +2348,7 @@ const workflowManagerApi = createWorkflowManagerApi({
     }),
     onRetouchComparisonRemoved: nodeId => registry.imageFirstCanvasApi?.refreshNode(nodeId),
     onWorkflowViewApplied: (workflow) => {
+        workflowViewRevision++;
         const batchMode = registry.batchConnectionModeApi;
         if (batchMode?.isActive()) batchMode.exit();
         getWorkflowRuntimeManagerApi().refreshVisibleWorkflowRunState(workflow);

@@ -510,7 +510,7 @@ export function createDiskStorageApi(getState) {
 
     async function annotateHistoryImage({ id, fileVersion, note }, { isCurrent = () => true } = {}) {
         if (!Number.isSafeInteger(id) || id === 0) throw new Error('历史图片 ID 无效');
-        if (typeof fileVersion !== 'string' || !/^[0-9]{1,20}:-?[0-9]{1,20}$/.test(fileVersion)) {
+        if (typeof fileVersion !== 'string' || !/^[0-9]{1,20}:-?[0-9]{1,20}(?::[0-9a-f]{64})?$/.test(fileVersion)) {
             throw new Error('请提供本次读取的历史图片版本');
         }
         if (typeof note !== 'string' || [...note.trim()].length > 80 || /[\x00-\x1f\x7f]/.test(note)) {
@@ -539,8 +539,16 @@ export function createDiskStorageApi(getState) {
     async function getHistory() { return Promise.all((await getHistoryMetadata()).map(hydrateHistory)); }
     async function getHistoryCount() { return (await getHistoryPage({ limit: 1, includeThumbs: false })).count; }
     async function getHistoryEntry(id, options = {}) {
-        const response = await requestLibrary(`/api/storage/library/${encodeURIComponent(id)}`, { cache: 'no-store' });
-        return response.ok ? hydrateHistory((await response.json()).item, options) : null;
+        const metadata = async () => {
+            const response = await requestLibrary(`/api/storage/library/${encodeURIComponent(id)}`, { cache: 'no-store' });
+            return response.ok ? (await response.json()).item : null;
+        };
+        const entry = await metadata();
+        if (!entry || options.fileVersion && entry.fileVersion !== options.fileVersion) return null;
+        if (options.metadataOnly) return entry;
+        const original = await hydrateHistory(entry, options);
+        if (options.fileVersion && (await metadata())?.fileVersion !== options.fileVersion) return null;
+        return original;
     }
     async function updateHistoryThumb(id, thumb, entry) {
         const response = await requestLibrary(`/api/storage/library/${encodeURIComponent(id)}/thumbnail`, {
@@ -566,7 +574,7 @@ export function createDiskStorageApi(getState) {
     async function getHistoryImageBlob(id, { fileVersion } = {}) {
         if (fileVersion !== undefined) {
             if (!Number.isSafeInteger(id) || id === 0 || typeof fileVersion !== 'string'
-                || !/^[0-9]{1,20}:-?[0-9]{1,20}$/.test(fileVersion)) return null;
+                || !/^[0-9]{1,20}:-?[0-9]{1,20}(?::[0-9a-f]{64})?$/.test(fileVersion)) return null;
             try {
                 const response = await requestLibrary('/api/storage/library/' + encodeURIComponent(id) + '/file', {
                     cache: 'no-store', redirect: 'error', headers: { 'X-Media-Version': fileVersion }

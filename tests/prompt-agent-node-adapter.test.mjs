@@ -4,6 +4,8 @@ import test from 'node:test';
 import { createPromptAgentNodeAdapter, getAvailablePromptAgentImageModels } from '../js/features/prompt-agent/prompt-agent-node-adapter.js';
 import { createPromptAgentReferenceSource } from '../js/features/prompt-agent/prompt-agent-reference-source.js';
 import { createPromptAgentInput } from '../js/features/prompt-agent/prompt-agent-input.js';
+import { assertCanvasPlanCurrent, promptPlanToCanvas } from '../js/features/prompt-agent/prompt-agent-canvas-plan.js';
+import { createCanvasContext } from '../js/features/prompt-agent/prompt-agent-canvas-context.js';
 import { createPromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
 
 test('a manually imported search original replaces old connections and reaches the generation input', async () => {
@@ -611,6 +613,37 @@ test('different images in one import retain separate descriptions', async () => 
     adapter.setSceneReferenceDescription(references[1], '背面');
     assert.deepEqual(adapter.getSceneReferenceImages().map(ref => ref.description), ['正面', '背面']);
     assert.equal((await adapter.readSceneReferenceImage(references[1])).description, '背面');
+});
+
+test('a legacy unkeyed Agent reference needs matching original bytes to read or reconnect', async () => {
+    const { adapter, state } = harness();
+    const source = state.nodes.get('source-1');
+    const first = 'data:image/png;base64,Zmlyc3Q=';
+    source.data = { imageList: [first] };
+    const [selected] = adapter.getSceneReferenceImages();
+    const legacy = { sourceNodeId: source.id, sourceImageIndex: 0, referenceId: JSON.stringify([source.id, 0, 'upload', '']) };
+    const apply = ref => adapter.applyPromptPlan({ targetNodeId: 'image-1', prompt: '参考原图', referenceImages: [ref] });
+    const prepare = ref => createPromptAgentReferenceSource({ state, nodeAdapter: adapter })
+        .preparePlanReferences({ referenceImages: [ref] }, { isCurrent: () => true });
+    const context = { ...createCanvasContext({ workflowId: 'wf', nodes: [source], connections: [] }),
+        resolveSceneReferenceId: adapter.resolveSceneReferenceId };
+    const convert = ref => promptPlanToCanvas({ prompt: '参考原图', referenceImages: [ref] }, context);
+    assert.equal((await adapter.readSceneReferenceImage(selected)).dataUrl, first);
+    await assert.rejects(adapter.readSceneReferenceImage(legacy), /重新选择/);
+    assert.throws(() => apply(legacy), /重新选择/);
+    await assert.rejects(prepare(legacy), /重新选择/);
+    assert.throws(() => convert(legacy), /重新选择/);
+    const plan = convert({ ...legacy, dataUrl: first });
+    assertCanvasPlanCurrent(plan, context);
+    assert.equal((await adapter.readSceneReferenceImage({ ...legacy, dataUrl: first })).dataUrl, first);
+    source.data.imageList = ['data:image/png;base64,c2Vjb25k'];
+    await assert.rejects(adapter.readSceneReferenceImage(selected), /重新选择/);
+    assert.throws(() => apply({ ...legacy, dataUrl: first }), /重新选择/);
+    assert.throws(() => assertCanvasPlanCurrent(plan, context), /重新选择/);
+    source.data = { mediaAssetKeys: ['media:new'], imagePreviewThumbnail: first };
+    assert.throws(() => convert({ ...legacy, dataUrl: first }), /重新选择/);
+    assert.throws(() => convert({ ...legacy, referenceId: JSON.stringify([source.id, 0, 'upload', 'media:old']) }), /重新选择/);
+    assert.doesNotThrow(() => convert({ ...legacy, assetKey: 'media:new' }));
 });
 
 test('selecting a cached scene image hydrates its original lazily instead of sending its thumbnail', async () => {

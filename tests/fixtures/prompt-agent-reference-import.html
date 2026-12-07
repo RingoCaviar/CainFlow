@@ -1,18 +1,22 @@
 <!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../../css/modules/00-foundation.css"><link rel="stylesheet" href="../../css/modules/02-buttons.css"><link rel="stylesheet" href="../../css/prompt-agent.css"><link rel="stylesheet" href="../../css/themes.css"><style>#prompt-agent-panel{position:relative;inset:auto;height:800px}#surface-result{display:none}</style></head><body><pre id="surface-result"></pre><script type="module">
 import {createPromptAgentController} from '../../js/features/prompt-agent/prompt-agent-controller.js';
 import {createPromptAgentReferenceSource} from '../../js/features/prompt-agent/prompt-agent-reference-source.js';
+import {createPromptAgentConversationStore} from '../../js/features/prompt-agent/prompt-agent-conversation-store.js';
+import {createPromptAgentInput} from '../../js/features/prompt-agent/prompt-agent-input.js';
 const result={};
 try {
  const page=new DOMParser().parseFromString(await(await fetch('../../index.html')).text(),'text/html');document.body.appendChild(document.importNode(page.getElementById('prompt-agent-panel'),true));
  const dataUrl='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=';
+ let historyVersion='v1', historyPixels=dataUrl;
+ let activeWorkflow='A', holdHistoryRead;
  const state={nodes:new Map()};let created=0,reads=0,previewed=0,globalDrops=0,slowResolve=null,replyGate=null;const requests=[];
  const nodeAdapter={getSceneReferenceImages:()=>[...state.nodes.values()].filter(n=>n.imageImportAssetKey).map(n=>({name:n.name,referenceId:`node:${n.id}`,sourceNodeId:n.id,previewUrl:dataUrl})),readSceneReferenceImage:async c=>({...c,dataUrl})};
  const source=createPromptAgentReferenceSource({state,nodeAdapter,
- getHistoryMetadata:async()=>Array.from({length:65},(_,i)=>({id:i+1,mediaType:'image',timestamp:i,name:`历史 ${i+1}`,prompt:`内容 ${i+1}`,thumbAssetKey:`thumb:${i+1}`,thumb:'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="#596ab0"/><circle cx="40" cy="40" r="22" fill="#bec8f3"/></svg>')})),
- getHistoryEntry:async()=>{reads++;return{image:dataUrl};},getImageAsset:async()=>dataUrl,
+ getHistoryMetadata:async()=>Array.from({length:65},(_,i)=>({id:i+1,fileVersion:historyVersion,mediaType:'image',timestamp:i,name:`历史 ${i+1}`,prompt:`内容 ${i+1}`,thumbAssetKey:`thumb:${i+1}`,thumb:'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="#596ab0"/><circle cx="40" cy="40" r="22" fill="#bec8f3"/></svg>')})),
+ getHistoryEntry:async(id,options)=>{reads++;if(holdHistoryRead&&!options?.metadataOnly)await holdHistoryRead();return historyVersion ? {image:historyPixels,fileVersion:historyVersion} : null;},getImageAsset:async()=>dataUrl,
  createImportNode:({name})=>{const id=String(++created);state.nodes.set(id,{id,name,type:'ImageImport'});return id;},
  loadImageData:async id=>{state.nodes.get(id).imageImportAssetKey=`media:${id}`;return true;}});
- const controller=createPromptAgentController({documentRef:document,nodeAdapter,referenceSource:source,getPanelWidth:()=>300,getChatModels:()=>[{id:'chat',modelId:'chat'}],
+ const controller=createPromptAgentController({documentRef:document,nodeAdapter,referenceSource:source,getWorkflowId:()=>activeWorkflow,getPanelWidth:()=>300,getChatModels:()=>[{id:'chat',modelId:'chat'}],
  readReferenceFile:file=>file.name==='slow.png'?new Promise(resolve=>{slowResolve=()=>resolve({name:file.name,dataUrl});}):Promise.resolve({name:file.name,dataUrl}),
  openResultPreview:()=>{previewed++;},createReply:async request=>{requests.push(request);return replyGate ? replyGate(request) : {intent:'chat',message:'收到'};}});
  controller.init();controller.open();
@@ -40,7 +44,7 @@ try {
  await sendFiles(['slow.png']);check(document.getElementById('prompt-agent-send').disabled,'loadingBlocksSend');
  pending.querySelector('.prompt-agent-reference-remove').click();slowResolve();await tick();check(created===4,'removeCancels');
  await sendFiles(['slow.png']);controller.restoreWorkflow(null);slowResolve();await tick();check(created===4&&pending.children.length===0,'workflowFence');controller.open();
- const historyDrop=new Event('drop',{bubbles:true,cancelable:true});Object.defineProperty(historyDrop,'dataTransfer',{value:{files:[],getData:type=>type==='application/x-cainflow-history-image'?'12':'',types:['application/x-cainflow-history-image']}});panel.dispatchEvent(historyDrop);await tick();await tick();check(created===5&&pending.children.length===1&&globalDrops===0,'historyDrop');
+ const historyDrop=new Event('drop',{bubbles:true,cancelable:true});Object.defineProperty(historyDrop,'dataTransfer',{value:{files:[],getData:type=>type==='application/x-cainflow-history-image'?'12':type==='application/x-cainflow-history-version'?historyVersion:'',types:['application/x-cainflow-history-image']}});panel.dispatchEvent(historyDrop);await tick();await tick();check(created===5&&pending.children.length===1&&globalDrops===0,'historyDrop');
  const upload=document.getElementById('prompt-agent-reference-upload');Object.defineProperty(upload,'files',{value:[new File(['x'],'upload.png',{type:'image/png'})]});upload.dispatchEvent(new Event('change'));await tick();await tick();check(created===6&&pending.children.length===2,'upload');
  await sendFiles(['slow.png']);input.value='/clear';await controller.submit();slowResolve();await tick();check(created===6&&pending.children.length===0,'clearFence');
  await sendFiles(['remove-a.png','keep-b.png']);
@@ -59,6 +63,52 @@ try {
  &&!document.querySelector('.prompt-agent-message-references img'),'lateReplyCannotRestoreDeletedReference');
  replyGate=null;await sendFiles(['batch-a.png','batch-b.png']);state.nodes.delete('10');state.nodes.delete('11');controller.removeNodeReferences(['10','11']);
  check(pending.children.length===0,'batchDeletionRemovesPending');
+ controller.restoreWorkflow(null);controller.open();
+ const dropHistory=async()=>{panel.dispatchEvent(historyDrop);await tick();await tick();};
+ await dropHistory();
+ historyVersion='v2';historyPixels='data:image/png;base64,Qg==';
+ document.getElementById('prompt-agent-add-reference').click();document.getElementById('prompt-agent-tab-history').click();await tick();
+ const newest=[...list.querySelectorAll('.prompt-agent-reference-option')].find(item=>item.dataset.referenceId===JSON.stringify(['history','12','v2']));
+ newest.click();await tick();await tick();
+ input.value='使用两版原图';await controller.submit();
+ check(requests.at(-1).referenceImages.map(ref=>ref.dataUrl).join(',')===[dataUrl,historyPixels].join(','),'reselectNewHistoryVersion');
+ const versionsSnapshot=JSON.parse(JSON.stringify(controller.snapshotWorkflow()));
+ historyVersion=null;state.nodes.clear();const readsAtDelete=reads;
+ controller.restoreWorkflow(versionsSnapshot);controller.open();
+ const reopened=createPromptAgentConversationStore();reopened.restore(controller.snapshotWorkflow());
+ const followup=createPromptAgentInput({message:'沿用上次的参考图',model:{protocol:'openai'},conversation:reopened.getCompactionContext(),workflowReferenceImages:reopened.getReferenceImages()});
+ check(followup.media.map(item=>item.url).join(',')===[dataUrl,historyPixels].join(',')&&reads===readsAtDelete,'reopenedDeletedHistorySnapshots');
+ historyVersion='slow';
+ controller.restoreWorkflow(null);controller.open();
+ const pickSlowHistory = async () => {
+   document.getElementById('prompt-agent-add-reference').click();
+   document.getElementById('prompt-agent-tab-history').click();
+   await tick();
+   let release;
+   holdHistoryRead = () => new Promise(resolve => { release=resolve; });
+   list.querySelector('.prompt-agent-reference-option').click();
+   await tick();
+   if (!release) throw new Error('history selection did not start reading');
+   return async () => { holdHistoryRead=null; release(); await tick(); };
+ };
+ input.value='草稿 A';
+ const beforeSwitch=created;
+ const releaseAfterSwitch=await pickSlowHistory();
+ const savedA=controller.snapshotWorkflow();
+ activeWorkflow='B';controller.restoreWorkflow(null);controller.open();input.value='草稿 B';
+ await releaseAfterSwitch();
+ const draftB=controller.snapshotWorkflow().draft;
+ activeWorkflow='A';controller.restoreWorkflow(savedA);controller.open();
+ const draftA=controller.snapshotWorkflow().draft;
+ check(draftB.text==='草稿 B'&&!draftB.referenceImages.length&&draftA.text==='草稿 A'
+   &&!draftA.referenceImages.length&&created===beforeSwitch,'switchConversationDuringHistoryRead');
+ const releaseAfterReopen=await pickSlowHistory();
+ controller.close();
+ if(panel.classList.contains('active'))throw new Error('panel did not close');
+ controller.open();await releaseAfterReopen();
+ const resumed=controller.snapshotWorkflow().draft;
+ check(panel.classList.contains('active')&&resumed.text==='草稿 A'&&resumed.referenceImages.length===1
+   &&resumed.referenceImages[0].dataUrl===historyPixels&&created===beforeSwitch+1,'reopenConversationDuringHistoryRead');
  if(new URLSearchParams(location.search).has('screenshot')){document.getElementById('prompt-agent-add-reference').click();document.getElementById('prompt-agent-tab-history').click();await tick();document.documentElement.dataset.appTheme='dark';}
 }catch(error){result.error=error.stack||error.message;}
 document.getElementById('surface-result').textContent=JSON.stringify(result);

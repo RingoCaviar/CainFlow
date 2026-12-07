@@ -19,6 +19,79 @@ const setup = `window.archiveHeld=false;window.archiveMode='hold';window.archive
 };`;
 const metadata = app => app.evaluate("fetch('/api/storage/library').then(r=>r.json())");
 
+test('history drop writes only to the canvas view where the drop started', { timeout: 45000 }, async () => {
+    const tabs = ['A', 'B'].map(name => {
+        const workflowId = 'drop-' + name;
+        const nodes = [{ id: 'marker-' + name, type: 'Text', text: name, x: 50, y: 50 }];
+        return { name, workflowId, data: { workflowId, nodes, connections: [] } };
+    });
+    await withAppBrowser({ ...session, ...tabs[0].data, workflowTabs: tabs,
+        activeWorkflowId: tabs[0].workflowId, activeWorkflowName: 'A' }, async app => {
+        for (const tab of tabs) {
+            await writeFile(join(app.server.workflowsDir, tab.name + '.json'), JSON.stringify(tab.data));
+        }
+        const directory = join(app.server.dataDir, 'exports');
+        await mkdir(directory, { recursive: true });
+        await writeFile(join(directory, 'drop.png'), image);
+        await app.evaluate(`(async () => {
+            const { bootstrapCainFlowApp } = await import('/js/app/bootstrap.js');
+            const { state } = await bootstrapCainFlowApp();
+            window.dropHistoryCard = (hold) => {
+                const transfer = new DataTransfer();
+                const dispatch = (element, type) => element.dispatchEvent(new DragEvent(type,
+                    { dataTransfer: transfer, clientX: 600, clientY: 300, bubbles: true, cancelable: true }));
+                const card = document.querySelector('#history-list .history-card');
+                dispatch(card, 'dragstart');
+                if (hold) {
+                    const drag = state.draggedHistoryImage;
+                    const read = drag.readImage;
+                    window.releaseHistoryRead = null;
+                    drag.readImage = async () => {
+                        const original = await read();
+                        if (!original) throw new Error('missing test original');
+                        await new Promise(resolve => { window.releaseHistoryRead = resolve; });
+                        return original;
+                    };
+                }
+                dispatch(document.getElementById('canvas-container'), 'drop');
+                dispatch(card, 'dragend');
+            };
+            window.importedNodes = () => [...state.nodes.values()].filter(node => node.type === 'ImageImport');
+        })()`);
+        const openHistory = async () => {
+            await app.evaluate("if (!document.querySelector('#history-sidebar.active')) document.getElementById('btn-history').click()");
+            await app.waitFor("!!document.querySelector('#history-list .history-card[data-file-version]')");
+        };
+        const switchTo = async name => {
+            const selector = JSON.stringify('.workflow-item[data-name="' + name + '"]');
+            await app.waitFor(`!!document.querySelector(${selector})`);
+            await app.evaluate(`document.querySelector(${selector}).click()`);
+            await app.waitFor(`document.querySelector(${selector})?.classList.contains('is-active')
+                && !!document.getElementById('marker-${name}') && document.documentElement.dataset.canvasLoadState === 'ready'`);
+        };
+        for (const rebuild of [false, true]) {
+            await openHistory();
+            await app.evaluate("window.originalMarker = document.getElementById('marker-A'); dropHistoryCard(true)");
+            await app.waitFor("typeof releaseHistoryRead === 'function'");
+            await app.evaluate("document.getElementById('btn-close-history').click(); document.getElementById('btn-toggle-workflow').click()");
+            await switchTo('B');
+            if (rebuild) {
+                await app.evaluate("document.querySelector('.workflow-item[data-name=A] .workflow-item-more').click(); document.getElementById('menu-close-workflow').click()");
+                await app.waitFor("!!document.querySelector('.workflow-item[data-name=A]:not(.is-open)')");
+            }
+            await switchTo('A');
+            assert.equal(await app.evaluate("document.getElementById('marker-A') !== originalMarker"), rebuild);
+            // All continuations after the gated read run before the next browser task.
+            await app.evaluate('releaseHistoryRead(); new Promise(resolve => setTimeout(resolve, 0))');
+            assert.equal(await app.evaluate('importedNodes().length'), 0);
+            await app.evaluate("document.getElementById('btn-close-workflow').click()");
+        }
+        await openHistory();
+        await app.evaluate('dropHistoryCard(false)');
+        await app.waitFor('importedNodes().length === 1 && !!importedNodes()[0].imageImportAssetKey');
+    });
+});
+
 test('generation archives the complete batch before publishing; directory history switches and physically deletes', {timeout:60000}, async()=>{
     await withAppBrowser(session,async app=>{
         await app.evaluate(runWorkflowShortcut);

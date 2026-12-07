@@ -98,7 +98,7 @@ export function planSavedWorkflowExecution({ document, nodeIds, targetNodeId, im
 }
 
 export async function executeSavedWorkflow({ document, models = [], providers = [], nodeIds, targetNodeId,
-    signal, getNodeSignal, isNodeStopped = () => false, imageBatch = false, loadMedia, loadFileValue, getHistoryEntry, saveMedia, requestProvider }) {
+    signal, getNodeSignal, isNodeStopped = () => false, imageBatch = false, loadMedia, loadFileValue, getHistoryEntry, saveMedia, commitGeneration, requestProvider }) {
     const { document: saved, nodes, plan, enabledNodeIds } = planSavedWorkflowExecution({ document, nodeIds, targetNodeId, imageBatch });
     if (!plan) return { outcome: 'no-execution', nodeResults: [], document: saved };
     const state = { nodes, connections: saved.connections, models, providers, activeWorkflowId: saved.workflowId };
@@ -334,7 +334,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 const groupRun = createSeedreamRunResults(async image => (await storeImages(node, [image], nodeSignal))[0], members => {
                     const keys = members.map(item => item.asset);
                     groupedOutput = { image: members.map(item => item.image) };
-                    publishedSeedreamGroups.set(node.id, { partialGeneration: true, archiveBeforePublish: true,
+                    publishedSeedreamGroups.set(node.id, { partialGeneration: true,
                         generatedHistory: members.map(item => item.history), images: groupedOutput.image, mediaAssetKeys: keys });
                     writeNode(node, { mediaAssetKeys: keys, imageAssetKey: keys[0], imageCount: keys.length, imageAssetReady: true,
                         imageMemoryReleased: true, imagePreviewIndex: Math.min(node.data.imagePreviewIndex || 0, keys.length - 1),
@@ -379,31 +379,55 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
         const node = nodes.get(id);
         const branchSignal = getNodeSignal?.(id);
         const nodeSignal = signal && branchSignal ? AbortSignal.any([signal, branchSignal]) : branchSignal || signal;
+        const generates = node.type === 'ImageGenerate' || node.type === 'VideoGenerate';
+        const prior = generates && commitGeneration ? structuredClone(node.saved) : null;
+        let result, output, failureReport;
         try {
             nodeSignal?.throwIfAborted();
             if (isNodeStopped(id) || plan.incomingConnectionsByNode[id].some(edge => outcomes.get(edge.from.nodeId)?.failureCategory === 'cancelled')) {
                 throw savedExecutionError('cancelled');
             }
             const failedInput = plan.incomingConnectionsByNode[id].map(edge => outcomes.get(edge.from.nodeId)).find(result => result?.succeeded === false);
-            if (failedInput) throw Object.assign(savedExecutionError('input'), { fileImportFailure: failedInput.fileImportFailure });
-            const output = await executeNode(node, await collectInputs(node), nodeSignal);
+            if (failedInput) throw Object.assign(savedExecutionError('input'), { fileImportFailure: failedInput.fileImportFailure,
+                archiveDependency: failedInput.failureCategory === 'history_save_failed' || failedInput.archiveDependency });
+            output = await executeNode(node, await collectInputs(node), nodeSignal);
             nodeSignal?.throwIfAborted();
-            outputs.set(id, output);
             const original = isOriginalFileImport(node);
             const texts = original || (['Text', 'TextSplit', 'TextMerge'].includes(node.type) && hasOriginalFileInput(node, state)) ? [] :
                 getTextInputList(output.text ?? entriesForNumberedPorts(output, 'part_').map(([, value]) => value));
             const images = original || (['ImagePreview', 'ImageMerge', 'ImageCompare'].includes(node.type) && hasOriginalFileInput(node, state))
                 ? [] : normalizeImageList(output.image);
             const mediaAssetKeys = node.type === 'ImageImport' ? getImageImportMediaAssetReferences(node) : node.data.mediaAssetKeys || [];
-            outcomes.set(id, { nodeId: id, succeeded: true, texts, images, mediaAssetKeys,
-                ...(publishedSeedreamGroups.has(id) ? { archiveBeforePublish: true, generatedHistory: publishedSeedreamGroups.get(id).generatedHistory } : {}) });
+            result = { nodeId: id, succeeded: true, texts, images, mediaAssetKeys,
+                ...(publishedSeedreamGroups.has(id) ? { generatedHistory: publishedSeedreamGroups.get(id).generatedHistory } : {}) };
         } catch (error) {
-            if (error?.seedreamReport) writeNode(node, { seedreamLastFailure: error.seedreamReport });
+            failureReport = error?.seedreamReport;
+            if (failureReport) writeNode(node, { seedreamLastFailure: failureReport });
             const failureCategory = nodeSignal?.aborted || isNodeStopped(id) ? 'cancelled' : error?.failureCategory || 'execution_failed';
-            outcomes.set(id, { nodeId: id, succeeded: false, failureCategory, ...publishedSeedreamGroups.get(id),
+            result = { nodeId: id, succeeded: false, failureCategory, ...publishedSeedreamGroups.get(id),
+                ...(error?.archiveDependency ? { archiveDependency: true } : {}),
                 ...(error?.commerceSourceId ? { commerceSourceId: error.commerceSourceId } : {}),
-                ...(error?.fileImportFailure ? { fileImportFailure: true, failureMessage: error.message } : {}) });
+                ...(error?.fileImportFailure ? { fileImportFailure: true, failureMessage: error.message } : {}) };
         }
+        if (prior && (result.succeeded || result.partialGeneration)) {
+            try {
+                await commitGeneration(node.saved, result);
+            } catch (error) {
+                if (error.code !== 'history_save_failed') throw error;
+                result = { nodeId: id, succeeded: false, failureCategory: 'history_save_failed' };
+            }
+        }
+        if (prior && !result.succeeded && !result.partialGeneration) {
+            // A stop can arrive after staging the last file but before committing the node.
+            // Keep any provider failure report while restoring the previous successful output.
+            saved.nodes[saved.nodes.indexOf(node.saved)] = prior;
+            const fields = { ...prior.data, ...prior };
+            const restored = { ...fields, data: fields, saved: prior };
+            if (failureReport && result.failureCategory !== 'history_save_failed') writeNode(restored, { seedreamLastFailure: failureReport });
+            nodes.set(id, restored);
+        }
+        if (result.succeeded) outputs.set(id, output);
+        outcomes.set(id, result);
     }
 
     if (imageBatch) {
@@ -417,7 +441,8 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             if (signal?.aborted) break;
             await runNode(id);
             const result = outcomes.get(id);
-            if (result?.succeeded === false && result.failureCategory !== 'cancelled' && !result.fileImportFailure) break;
+            if (result?.succeeded === false && result.failureCategory !== 'cancelled' && !result.fileImportFailure
+                && result.failureCategory !== 'history_save_failed' && !result.archiveDependency) break;
         }
     }
 

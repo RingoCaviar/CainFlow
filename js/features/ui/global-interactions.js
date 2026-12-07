@@ -20,6 +20,7 @@ export function createGlobalInteractionsApi({
     scheduleSave,
     pushHistory,
     getActiveWorkflowId = () => '',
+    getWorkflowViewRevision = () => 0,
     appendInactiveFileImports = () => false,
     documentRef = document,
     windowRef = window
@@ -102,19 +103,21 @@ export function createGlobalInteractionsApi({
             }
 
             const historyDrag = state.draggedHistoryImage;
-            if (historyDrag?.image || historyDrag?.imagePromise) {
+            if (historyDrag?.readImage) {
                 if (!e.target.closest?.('#canvas-container')) return;
-                const historyImage = historyDrag.image || await historyDrag.imagePromise.catch(() => '');
+                state.draggedHistoryImage = null;
+                const workflowId = getActiveWorkflowId();
+                const viewRevision = getWorkflowViewRevision();
+                const historyImage = await historyDrag.readImage().catch(() => '');
+                if (viewRevision !== getWorkflowViewRevision() || workflowId !== getActiveWorkflowId()) return;
                 if (!historyImage) {
-                    state.draggedHistoryImage = null;
-                    showToast('读取历史原图失败', 'error');
+                    showToast('历史原图缺失或已变化，请重新拖入。', 'error');
                     return;
                 }
                 importImageDataAtDrop(e, historyImage, {
                     update: '已使用历史原图更新现有图片节点',
                     create: '已从历史记录导入原始分辨率图片'
                 }, { forceCreate: true });
-                state.draggedHistoryImage = null;
                 return;
             }
 

@@ -24,7 +24,7 @@ from backend.services.version_service import get_app_user_agent
 
 _MAX_BINARY_BYTES = 32 * 1024 * 1024
 _MAX_SAFE_INTEGER = 2**53 - 1
-_HISTORY_VERSION = re.compile(r'[0-9]{1,20}:-?[0-9]{1,20}')
+_HISTORY_VERSION = re.compile(r'[0-9]{1,20}:-?[0-9]{1,20}(?::[0-9a-f]{64})?')
 _IMAGE_TYPES = frozenset(mime for mime in MIME_EXTENSIONS if mime.startswith('image/'))
 _GENERATED_MEDIA_TYPES = {'ImageGenerate': 'image/', 'VideoGenerate': 'video/'}
 _HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9a-zA-Z-]+")
@@ -120,7 +120,14 @@ def history_media(args):
     mime, body = result
     if len(body) > _MAX_BINARY_BYTES:
         raise CanvasMcpError(413, 'The history image is too large to import.', 'media_too_large')
-    return {'mimeType': mime, 'body': base64.b64encode(body).decode('ascii')}
+    encoded = base64.b64encode(body).decode('ascii')
+    try:
+        current = library.get(identifier)
+    except (OSError, ValueError) as error:
+        raise CanvasMcpError(409, 'The history image changed or is unavailable. List history again.', 'stale_history') from error
+    if not current or current['fileVersion'] != version:
+        raise CanvasMcpError(409, 'The history image changed or is unavailable. List history again.', 'stale_history')
+    return {'mimeType': mime, 'body': encoded}
 
 
 def publish_generated_history(document, node_results, *, published_owner_ids, receipts=None):
@@ -190,7 +197,9 @@ def prepare_generated_history(document, results, published_owner_ids):
                                            receipts=receipts)
         expected = sum(len(row.get('mediaAssetKeys') or []) for row in results)
         if counts['failed'] or counts['saved'] != expected:
-            raise CanvasMcpError(500, '生成图片无法写入保存目录，请检查目录权限和剩余空间。', 'history_save_failed')
+            error = CanvasMcpError(500, '生成结果无法写入保存目录，请检查目录权限和剩余空间。', 'history_save_failed')
+            error.failed_count = max(counts['failed'], expected - counts['saved'])
+            raise error
         yield
     except Exception:
         library = MediaLibrary(storage_service)

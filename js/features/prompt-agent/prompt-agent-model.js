@@ -1,4 +1,5 @@
 import { imageVariantId } from '../execution/seedream.js';
+import { restoreGeneratedReference } from './prompt-agent-result-reference.js';
 import { orderImageReferenceConnections } from '../../nodes/image-reference-projection.js';
 import { getImageGenerateExtraProtocol, getImageParameterValues, OPENAI_GIF_FRAME_FIELDS, supportsImageWebSearch } from '../../nodes/image-parameter-controls.js';
 import { resolveImageGenerationInputContract } from '../../nodes/universal-input-policy.js';
@@ -725,6 +726,10 @@ export async function createPromptAgentModelReply({
             && (!step.nodeId || step.imageId || selectionMode === 'latest' || selectionMode === 'explicit'));
         try {
             if (canvasPlanRetry && !canvasDraft && !['clarify', 'chat'].includes(payload?.intent)) throw new Error(canvasPlanRetry.message);
+            for (const step of canvasOperations?.steps || []) {
+                const image = step.imageId && input.images.find(item => item.imageId === step.imageId);
+                if (image) image.reference = await restoreGeneratedReference(image.reference, canvasContext);
+            }
             if (Array.isArray(canvasOperations?.steps) && requestsCanvasCopy(canvasText)
                 && canvasOperations.steps.some(step => step?.nodeId)
                 && (canvasOperations.steps.some(step => step?.patch) || canvasOperations.deletes?.length || canvasOperations.disconnects?.length)) {
@@ -756,6 +761,10 @@ export async function createPromptAgentModelReply({
                     referencePolicy: { intent: visualEdit ? payload.intent : 'generate', selection: payload.targetSelection, previousAssetKeys }
                 }), message)
             } : normalizeReply(payload, context, input.images, message, previousReferences, imageParameterCapabilities);
+            if (reply.promptPlan?.referenceImages?.length) {
+                reply.promptPlan.referenceImages = await Promise.all(reply.promptPlan.referenceImages.map(reference =>
+                    restoreGeneratedReference(reference, canvasContext)));
+            }
             if (reply.canvasPlan && !reply.canvasPlan.imageBatch && previousCanvas && payload.targetSelection?.mode === 'prompt-only') {
                 const evidence = payload.targetSelection.evidence;
                 if (typeof evidence !== 'string' || !evidence.trim() || !message.includes(evidence.trim())) throw new Error('仅改提示词需要当前用户的明确指令。');

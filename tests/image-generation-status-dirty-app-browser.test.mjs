@@ -396,6 +396,12 @@ test('a held background run confirms only its own recipe while an identical node
         await activate(app, 'Status B', 'status-b'); await open(app, 'shared'); await expectUnconfirmed(app, 'shared');
         assert.equal(await app.evaluate("document.querySelector('#shared > .node-card-run-status').hidden"), true, 'the active card has no status from a same-ID background run');
         assert.equal(await app.evaluate("document.getElementById('shared-prompt').disabled"), false, 'the background workflow cannot lock a different node with the same ID');
+        const footerCount = "document.querySelector('#image-parameter-panel footer #shared-generation-count')";
+        assert.equal(await app.evaluate(footerCount + '.disabled'), false);
+        await activate(app, 'Status A', 'status-a'); await open(app, 'shared');
+        assert.equal(await app.evaluate(footerCount + '.disabled'), true, 'returning to a running workflow restores its count lock');
+        await activate(app, 'Status B', 'status-b'); await open(app, 'shared');
+        assert.equal(await app.evaluate(footerCount + '.disabled'), false);
         assert.equal(await app.evaluate("document.getElementById('shared-prompt').value"), 'shared B original');
         await change(app, 'shared-prompt', 'shared B edited during A'); await expectDirty(app, 'shared', true);
         await upload(app, 'b-ref', 1); await open(app, 'clone', 'reference');
@@ -411,6 +417,8 @@ test('a held background run confirms only its own recipe while an identical node
         assert.equal(await app.evaluate("document.querySelector('#shared > .node-card-run-status').hidden"), true, 'a completed background run does not leave a running indicator on return');
         assert.equal(await app.evaluate("document.getElementById('shared-prompt').value"), 'shared A pending');
         assert.equal(await app.evaluate("document.getElementById('shared-prompt').disabled"), false);
+        await open(app, 'shared');
+        assert.equal(await app.evaluate(footerCount + '.disabled'), false, 'completion restores editing on the original workflow');
         const graphA = await saved(app);
         assert.equal(graphA.nodes.find(node => node.id === 'shared').generationRevision.dirty, false);
         assert.equal(graphA.nodes.find(node => node.id === 'shared').mediaAssetKeys.length, 1);

@@ -1,3 +1,4 @@
+import { startHistoryImageDrag } from './history-reference.js';
 import { confirmAction } from '../ui/app-dialogs.js';
 import { buildHistoryCardMarkup, needsHistoryVideoThumbnail } from './history-utils.js';
 import { createHistoryVideoContextMenu } from './history-video-context-menu.js';
@@ -125,19 +126,13 @@ export function createHistoryPanelApi({
                 return;
             }
 
-            const itemId = Number(card.dataset.id);
-            const imagePromise = hydrateHistoryItem(itemId).then((item) => item?.image || '');
-            state.draggedHistoryImage = { id: itemId, image: null, imagePromise };
-            imagePromise.then((image) => {
-                if (state.draggedHistoryImage?.id === itemId) state.draggedHistoryImage.image = image;
-            });
-            event.dataTransfer.effectAllowed = 'copy';
-            event.dataTransfer.setData('application/x-cainflow-history-image', String(itemId));
+            startHistoryImageDrag(event, state, card, getHistoryEntry);
         };
 
         list.ondragend = () => {
+            const finished = state.draggedHistoryImage;
             setTimeout(() => {
-                state.draggedHistoryImage = null;
+                if (state.draggedHistoryImage === finished) state.draggedHistoryImage = null;
             }, 0);
         };
 

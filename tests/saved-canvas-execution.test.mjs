@@ -510,7 +510,7 @@ test('saved video generation uses the registered declarative protocol and stores
         { id: 'reference', type: 'ImageImport', importMode: 'url', imageUrl }
     ]);
     const calls = [];
-    const run = await executeSavedWorkflow({ document: saved, nodeIds: ['video'], models: [model],
+    const execute = commitGeneration => executeSavedWorkflow({ document: saved, nodeIds: ['video'], models: [model], commitGeneration,
         providers: [{ id: 'provider', endpoint: 'https://controlled.test', apikey: 'test' }],
         async requestProvider({ method, url, headers, body }) {
             calls.push([method, url]);
@@ -531,6 +531,7 @@ test('saved video generation uses the registered declarative protocol and stores
             return 'media:video';
         }
     });
+    const run = await execute();
     assert.equal(run.outcome, 'completed', JSON.stringify(run.nodeResults.map(result => result.failureCategory)));
     assert.deepEqual(calls, [
         ['POST', 'https://controlled.test/v1/videos'], ['GET', 'https://controlled.test/v1/videos/video-id'], ['GET', 'https://controlled.test/result.mp4']
@@ -539,6 +540,14 @@ test('saved video generation uses the registered declarative protocol and stores
     assert.deepEqual(run.document.nodes[0].mediaAssetKeys, ['media:video']);
     assert.deepEqual(run.document.nodes[0].data.mediaAssetKeys, ['media:video']);
     assert.equal(run.document.nodes[0].data.videoAssetKey, 'media:video');
+    const failed = await execute(async (node, result) => {
+        assert.equal(node.id, 'video');
+        assert.deepEqual(result.mediaAssetKeys, ['media:video']);
+        throw Object.assign(new Error('disk full'), { code: 'history_save_failed' });
+    });
+    assert.equal(failed.outcome, 'failed');
+    assert.equal(failed.nodeResults[0].failureCategory, 'history_save_failed');
+    assert.deepEqual(failed.document.nodes[0], saved.nodes[0]);
 });
 
 test('saved downstream preview checks commerce reference identity before reading the adopted result', async () => {

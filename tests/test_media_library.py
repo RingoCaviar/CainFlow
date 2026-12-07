@@ -210,6 +210,51 @@ class MediaLibraryTests(unittest.TestCase):
                 library.read(item['id'], item['fileVersion'])
             self.assertEqual(b'new reference image', library.read(item['id'], current['fileVersion'])[1])
 
+    def test_same_name_size_and_mtime_do_not_rebind_an_image_reference(self):
+        for replace in (True, False):
+            with self.subTest(replace=replace), tempfile.TemporaryDirectory() as root:
+                library = MediaLibrary(self.make_store(root))
+                item = library.save({'mimeType': 'image/png'}, b'AAA')
+                path = Path(item['directory'], item['relativePath'])
+                info = path.stat()
+                library.get(item['id'])  # Warm the on-disk fingerprint cache.
+                incoming = path.with_suffix('.new') if replace else path
+                incoming.write_bytes(b'BBB')
+                os.utime(incoming, ns=(info.st_atime_ns, info.st_mtime_ns))
+                if replace:
+                    os.replace(incoming, path)
+                with self.assertRaisesRegex(ValueError, '文件已变化'):
+                    library.read(item['id'], item['fileVersion'])
+                current = library.list()[0]
+                self.assertEqual(item['id'], current['id'])
+                self.assertNotEqual(item['fileVersion'], current['fileVersion'])
+                self.assertEqual(b'BBB', library.read(current['id'], current['fileVersion'])[1])
+
+    def test_versioned_read_rechecks_the_open_file_after_reading_original_bytes(self):
+        with tempfile.TemporaryDirectory() as root:
+            library = MediaLibrary(self.make_store(root))
+            item = library.save({'mimeType': 'image/png'}, b'AAA')
+            path = Path(item['directory'], item['relativePath'])
+            info = path.stat()
+            library.get(item['id'])
+            class ChangeDuringRead:
+                def __init__(self, *args):
+                    self.file = open(*args)
+                def __enter__(self):
+                    return self
+                def __exit__(self, *args):
+                    self.file.close()
+                def __getattr__(self, name):
+                    return getattr(self.file, name)
+                def read(self):
+                    data = self.file.read()
+                    path.write_bytes(b'BBB')
+                    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+                    return data
+            with patch('backend.services.media_library.open', ChangeDuringRead):
+                with self.assertRaisesRegex(ValueError, '文件已变化'):
+                    library.read(item['id'], item['fileVersion'])
+
     def test_thumbnail_urls_preserve_search_metadata_and_serve_only_the_selected_file_version(self):
         with tempfile.TemporaryDirectory() as root:
             library = MediaLibrary(self.make_store(root))

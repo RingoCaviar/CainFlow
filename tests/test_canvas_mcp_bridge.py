@@ -1,12 +1,14 @@
 import http.client
 import base64
+import hashlib
 import json
 import os
+import sqlite3
 import sys
 import threading
 import time
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from importlib.util import find_spec
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -214,6 +216,93 @@ class CanvasMcpServiceTests(unittest.TestCase):
                 self.assertEqual(self.call(port, 'list_prompts')['prompts'][0]['id'], preset['id'])
                 self.assertEqual(self.call(port, 'read_canvas', {'workflowId': created['workflowId']})['revision'], created['revision'])
 
+    def prepare_history_pair(self, port):
+        from backend.services import canvas_mcp_app_data as app
+
+        directory = Path(app.storage_service.get_export_directory())
+        directory.mkdir(parents=True, exist_ok=True)
+        paths = [directory / 'first.png', directory / 'second.png']
+        fixtures = Path(__file__).parent / 'fixtures'
+        originals = [(fixtures / f'reference-{color}.png').read_bytes() for color in ('red', 'blue')]
+        for path, original in zip(paths, originals):
+            path.write_bytes(original)
+        entries = {item['filename']: item for item in self.call(port, 'list_history')['items']}
+        items = [{field: entries[path.name][field] for field in ('id', 'fileVersion')} for path in paths]
+        keys = ['media:' + hashlib.sha256(original).hexdigest() for original in originals]
+        return paths, originals, items, keys
+
+    def test_batch_history_import_reopens_with_each_original_owned_by_its_node(self):
+        from backend.services import canvas_mcp_app_data as app
+
+        with TemporaryDirectory() as directory:
+            with running_server(data_dir=directory) as port:
+                created = self.call(port, 'create_workflow')
+                workflow = created['workflowId']
+                _, originals, items, keys = self.prepare_history_pair(port)
+                result = self.call(port, 'import_history', {
+                    'workflowId': workflow, 'revision': created['revision'], 'items': items})
+                imported = result['imported']
+                self.assertEqual([{k: row[k] for k in ('id', 'fileVersion')} for row in imported], items)
+            with running_server(data_dir=directory) as port:
+                canvas = self.call(port, 'read_canvas', {'workflowId': workflow})
+                self.assertEqual(canvas['totalNodes'], 2)
+                nodes = {node['id']: node for node in canvas['nodes']}
+                with closing(sqlite3.connect(app.storage_service.database_path)) as db:
+                    for row, key, original in zip(imported, keys, originals):
+                        node = nodes[row['nodeId']]
+                        self.assertEqual(node['type'], 'ImageImport')
+                        self.assertEqual(node['assets'], [key])
+                        self.assertEqual(app.storage_service.get_asset(key)[1], original)
+                        self.assertEqual(db.execute('SELECT workflow_id, owner_type, owner_id FROM media_asset_owner_items '
+                                                    'WHERE asset_key=?', (key,)).fetchall(),
+                                         [(workflow, 'workflow-import', node['id'])])
+                    self.assertEqual(db.execute('SELECT asset_key FROM media_operation_owner_items').fetchall(), [])
+
+    def test_batch_history_import_releases_first_original_when_second_changes(self):
+        from backend.services import canvas_mcp_app_data as app
+
+        with TemporaryDirectory() as directory:
+            with running_server(data_dir=directory) as port:
+                created = self.call(port, 'create_workflow')
+                workflow = created['workflowId']
+                paths, _, items, keys = self.prepare_history_pair(port)
+                read_original = app.history_media
+                staged = []
+
+                def replace_before_second_read(args):
+                    if args['id'] == items[1]['id']:
+                        with closing(sqlite3.connect(app.storage_service.database_path)) as db:
+                            staged.extend(db.execute('SELECT owner_id, asset_key FROM media_operation_owner_items'))
+                        previous = paths[1].stat()
+                        replacement = paths[1].with_suffix('.new')
+                        replacement.write_bytes((Path(__file__).parent / 'fixtures/reference-green.png').read_bytes())
+                        os.utime(replacement, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+                        replacement.replace(paths[1])
+                    return read_original(args)
+
+                with patch.object(app, 'history_media', side_effect=replace_before_second_read):
+                    status, error = external(port, 'import_history', {
+                        'workflowId': workflow, 'revision': created['revision'], 'items': items})
+                self.assertEqual(len(staged), 1, staged)
+                owner, key = staged[0]
+                self.assertEqual(json.loads(owner)[0], workflow)
+                self.assertEqual(key, keys[0])
+                self.assertGreaterEqual(status, 400, error)
+                self.assertEqual(error['errorCode'], 'stale_history', error)
+                with closing(sqlite3.connect(app.storage_service.database_path)) as db:
+                    self.assertEqual(db.execute('SELECT owner_id FROM media_cancelled_operation_owners '
+                                                'WHERE owner_id=?', (owner,)).fetchone(), (owner,))
+                    self.assertEqual(db.execute('SELECT asset_key FROM media_operation_owner_items').fetchall(), [])
+                    self.assertEqual(db.execute('SELECT asset_key FROM media_asset_owner_items '
+                                                'WHERE workflow_id=?', (workflow,)).fetchall(), [])
+                    self.assertEqual(db.execute('SELECT asset_key FROM media_asset_refs WHERE owner_id=?',
+                                                (owner,)).fetchall(), [])
+            with running_server(data_dir=directory) as port:
+                canvas = self.call(port, 'read_canvas', {'workflowId': workflow})
+                self.assertEqual(canvas['totalNodes'], 0)
+                self.assertEqual(canvas['revision'], created['revision'])
+
+
     def test_run_uses_saved_model_and_persists_generated_image_without_any_window(self):
         from backend.services import canvas_mcp_app_data as app
         with running_server() as port, image_provider() as (endpoint, requests):
@@ -281,6 +370,43 @@ class CanvasMcpServiceTests(unittest.TestCase):
                     self.assertEqual(image['mimeType'], 'image/svg+xml' if name == 'svg' else 'image/gif')
                     self.assertEqual(base64.b64decode(image['data']), original)
                     self.assertEqual([path.read_bytes() for path in history_directory.glob(f'*.{name}')], [original])
+
+    def test_committed_node_survives_a_stop_or_external_revision_change(self):
+        from backend.services import canvas_mcp_app_data as app, canvas_mcp_storage as storage
+        for external_edit in (False, True):
+            with self.subTest(external_edit=external_edit), running_server() as port:
+                requested, release = threading.Event(), threading.Event()
+                with image_provider({'B': (requested, release)}) as (endpoint, _):
+                    app.storage_service.put_document('session', {
+                        'models': [{'id': 'm', 'modelId': 'gpt-image-1', 'taskType': 'image',
+                                    'protocol': 'openai', 'providerIds': ['p']}],
+                        'providers': [{'id': 'p', 'endpoint': endpoint, 'apikey': 'test'}]})
+                    initial = storage.create_saved_workflow()
+                    identity = initial['workflowId']
+                    nodes = [{'id': name, 'type': 'ImageGenerate', 'prompt': name, 'apiConfigId': 'm'} for name in ('A', 'B')]
+                    saved = storage.save_saved_workflow(identity, initial['revision'], {**initial['document'], 'nodes': nodes})
+                    scope = {'workflowId': identity, 'revision': saved['revision']}
+                    started = self.call(port, 'run_workflow', scope)
+                    try:
+                        self.assertTrue(requested.wait(5))
+                        current = storage.read_saved_workflow(identity)
+                        self.assertNotEqual(saved['revision'], current['revision'])
+                        self.assertTrue(current['document']['nodes'][0]['mediaAssetKeys'])
+                        if external_edit:
+                            storage.save_saved_workflow(identity, current['revision'], {**current['document'], 'name': 'external'})
+                        else:
+                            self.assertEqual(1, self.call(port, 'stop_workflow', {**scope, 'nodeIds': ['B']})['stopped'])
+                    finally:
+                        release.set()
+                    run = self.wait_for_run(port, identity, started['runId'])
+                    self.assertEqual('failed' if external_edit else 'cancelled', run['status'], run)
+                    if external_edit:
+                        self.assertEqual('stale_revision', run['errorCode'])
+                        self.assertEqual('external', storage.read_saved_workflow(identity)['document']['name'])
+                    self.assertEqual(1, run['historySaved'])
+                    image = self.call(port, 'get_run_image', {'workflowId': identity, 'runId': started['runId'], 'nodeId': 'A'})
+                    self.assertEqual(PNG, image['data'])
+                    self.assertEqual(1, len(list(Path(app.storage_service.get_export_directory()).glob('*.png'))))
 
     def test_stops_held_provider_requests_by_node_and_by_run(self):
         from backend.services import canvas_mcp_app_data as app

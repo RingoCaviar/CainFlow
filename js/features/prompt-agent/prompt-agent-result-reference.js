@@ -9,3 +9,31 @@ export function createImageResultReferenceIdentity(reference, { fallbackIdentity
     return { referenceId: `result:${identity}`, historyId: reference.historyId && !reference.sourceNodeId && !reference.runId
         ? String(reference.historyId) : `agent-asset:${identity}` };
 }
+
+/** Older conversation attachments kept the original asset only in their canvas reference ID. */
+export function recordedReferenceAssetKey(reference) {
+    const index = reference.sourceImageIndex ?? 0;
+    const key = reference.assetKey || reference.assetKeys?.[index];
+    if (!reference.referenceId?.startsWith('canvas:')) return key;
+    const prefix = `canvas:${reference.sourceNodeId}:${index}:`;
+    const encoded = reference.referenceId.slice(prefix.length);
+    if (!reference.referenceId.startsWith(prefix) || !/^media:[^\s]+$/.test(encoded) || key && key !== encoded) {
+        throw new Error('无法确认方案参考原图，请重新选择。');
+    }
+    return encoded;
+}
+
+export async function restoreGeneratedReference(reference, context) {
+    if (!context?.nodes.some(node => node.id === reference.sourceNodeId && node.type === 'ImageGenerate')) return reference;
+    const recorded = recordedReferenceAssetKey(reference);
+    if (recorded) return { ...reference, assetKey: recorded };
+    if (!reference.dataUrl) return reference;
+    // The local media store addresses originals by SHA-256 of the decoded bytes.
+    const snapshot = /^data:image\/[^;,]+;base64,(.+)$/is.exec(reference.dataUrl);
+    if (!snapshot) throw new Error('无法确认参考图快照，请重新选择。');
+    let bytes;
+    try { bytes = Uint8Array.from(atob(snapshot[1]), char => char.charCodeAt(0)); }
+    catch { throw new Error('无法确认参考图快照，请重新选择。'); }
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    return { ...reference, assetKey: 'media:' + Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('') };
+}

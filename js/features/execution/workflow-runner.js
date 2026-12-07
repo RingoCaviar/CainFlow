@@ -1,3 +1,4 @@
+import { setNodeRunningLock } from '../../nodes/node-controls.js';
 import { isSeedreamMultiResult } from './seedream-groups.js';
 import { runReadyWorkflowNodes } from './workflow-node-scheduler.js';
 import { createFileImportRunReader, fileImportOutput, findImageFileSource, getFileDerivedInputConnection, hasOriginalFileInput, isOriginalFileImport } from '../workflow/file-import.js';
@@ -550,36 +551,6 @@ export function createWorkflowRunnerApi({
             stopBtn.disabled = !hasActiveRuns && !isRunStarting;
         }
         onRunStateChanged();
-    }
-
-    function setControlRunningLock(control, locked) {
-        if (!control) return;
-        if (locked) {
-            if (control.dataset.runningLockApplied !== '1') {
-                control.dataset.runningLockApplied = '1';
-                control.dataset.runningLockPrevDisabled = control.disabled ? '1' : '0';
-            }
-            control.disabled = true;
-            return;
-        }
-
-        if (control.dataset.runningLockApplied === '1') {
-            control.disabled = control.dataset.runningLockPrevDisabled === '1';
-            delete control.dataset.runningLockApplied;
-            delete control.dataset.runningLockPrevDisabled;
-        }
-    }
-
-    function setNodeRunningLock(node, locked) {
-        if (!node?.el) return;
-        node.el.classList.toggle('running-locked', locked);
-        const selector = 'input, select, textarea, button:not(.node-run-cancel-btn, [data-parameter-group-toggle], [data-node-read-action])';
-        const controls = new Set(node.el.querySelectorAll(selector));
-        node.parameterRoot?.querySelectorAll(selector).forEach(control => controls.add(control));
-        controls.forEach(control => {
-            if (node.type === 'ECommerceImageSet' && control.closest('.commerce-image-set-settings, .commerce-image-set-footer')) return;
-            setControlRunningLock(control, locked);
-        });
     }
 
     function markNodeRunning(nodeId, node) {

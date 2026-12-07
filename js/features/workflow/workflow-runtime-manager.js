@@ -1,3 +1,4 @@
+import { setNodeRunningLock } from '../../nodes/node-controls.js';
 import { normalizeVisualStyle, normalizeVisualStyleDetailLevel } from '../visual-style/visual-style.js';
 import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl, stripOriginalFileCopies } from './file-import.js';
 import { cleanupElementResources } from '../../core/common-utils.js';
@@ -702,7 +703,7 @@ export function createWorkflowRuntimeManager({
         });
         state.activeRunCount = activeRunCount;
         state.isRunning = activeRunCount > 0;
-        for (const node of state.nodes.values()) if (node.type === 'VisualStyle') setVisibleNodeControlsLocked(node, state.isRunning);
+        for (const node of state.nodes.values()) if (node.type === 'VisualStyle') setNodeRunningLock(node, state.isRunning);
         const activeId = getWorkflowManagerApi()?.getActiveWorkflow?.()?.workflowId || '';
         const contexts = [...workflowRunContexts.values()].filter(context => context.workflowId === activeId);
         const starting = state.isRunStarting === true && (!state.runStartingWorkflowId || state.runStartingWorkflowId === activeId);
@@ -1309,30 +1310,6 @@ export function createWorkflowRuntimeManager({
         }
     }
 
-    function setVisibleNodeControlsLocked(node, locked) {
-        if (!node?.el) return;
-        node.el.classList.toggle('running-locked', locked);
-        const selector = 'input, select, textarea, button:not(.node-run-cancel-btn, [data-parameter-group-toggle], [data-node-read-action])';
-        const controls = new Set(node.el.querySelectorAll(selector));
-        node.parameterRoot?.querySelectorAll(selector).forEach(control => controls.add(control));
-        controls.forEach((control) => {
-            if (node.type === 'ECommerceImageSet' && control.closest('.commerce-image-set-settings, .commerce-image-set-footer')) return;
-            if (locked) {
-                if (control.dataset.runningLockApplied !== '1') {
-                    control.dataset.runningLockApplied = '1';
-                    control.dataset.runningLockPrevDisabled = control.disabled ? '1' : '0';
-                }
-                control.disabled = true;
-                return;
-            }
-            if (control.dataset.runningLockApplied === '1') {
-                control.disabled = control.dataset.runningLockPrevDisabled === '1';
-                delete control.dataset.runningLockApplied;
-                delete control.dataset.runningLockPrevDisabled;
-            }
-        });
-    }
-
     function clearWorkflowRunView({ keepLock = false } = {}) {
         workflowRunViewTimers.forEach((timerId) => windowRef.clearInterval(timerId));
         workflowRunViewTimers.clear();
@@ -1344,7 +1321,7 @@ export function createWorkflowRuntimeManager({
             if (node.type === 'ECommerceImageSet' || node.type === 'ProductRetouch') syncVisibleGenerationProgress(node, {});
             node.el.classList.remove('running', 'running-locked');
             node.el.querySelector('.node-run-cancel-btn')?.classList.remove('is-holding', 'is-canceling');
-            setVisibleNodeControlsLocked(node, false);
+            setNodeRunningLock(node, false);
             removeConcurrentRequestStatusPanel(node);
         });
         workflowRunViewNodeIds.clear();
@@ -1365,7 +1342,7 @@ export function createWorkflowRuntimeManager({
         node.runStartedAt = null;
         node.el.classList.remove('running');
         node.el.querySelector('.node-run-cancel-btn')?.classList.remove('is-holding', 'is-canceling');
-        setVisibleNodeControlsLocked(node, node.type === 'VisualStyle' && state.isRunning);
+        setNodeRunningLock(node, node.type === 'VisualStyle' && state.isRunning);
         return node;
     }
 
@@ -1439,7 +1416,7 @@ export function createWorkflowRuntimeManager({
             }
             workflowRunViewNodeIds.add(nodeId);
             state.runningNodeIds.add(nodeId);
-            setVisibleNodeControlsLocked(node, true);
+            setNodeRunningLock(node, true);
             onVisibleNodeChanged(nodeId);
             return;
         }
@@ -1461,7 +1438,7 @@ export function createWorkflowRuntimeManager({
             node.runStartedAt = startedAt;
             node.el.classList.add('running');
             node.el.classList.remove('completed', 'error', 'workflow-running-locked');
-            setVisibleNodeControlsLocked(node, true);
+            setNodeRunningLock(node, true);
             startVisibleNodeRunTimer(nodeId, startedAt);
             connectionProjection?.nodeAppearanceChanged(nodeId);
             onVisibleNodeChanged(nodeId);

@@ -163,7 +163,8 @@ class CanvasMcpProviderTests(unittest.TestCase):
             staged.set()
             return {'ownerId': 'staged', 'assetKeys': ['media:alpha']}
 
-        callbacks = {'requestProvider': lambda args: canvas_mcp_app_data.request_provider(args, providers), 'stageMedia': stage}
+        committed = []
+        callbacks = {'commitGeneration': committed.append, 'requestProvider': lambda args: canvas_mcp_app_data.request_provider(args, providers), 'stageMedia': stage}
         with patch.object(canvas_mcp_app_data, '_session', return_value={}), concurrent.futures.ThreadPoolExecutor() as pool:
             worker = CanvasWorker()
             future = pool.submit(worker.execute, command, callbacks)
@@ -179,10 +180,11 @@ class CanvasMcpProviderTests(unittest.TestCase):
         image = result['document']['nodes'][0]['seedreamResults'][0]
         self.assertEqual('test-request', image['requestId'])
         self.assertEqual(ending == 'complete', image['group']['completed'])
-        self.assertEqual(['staged'], result['publishedOwnerIds'])
+        self.assertEqual([], result['publishedOwnerIds'])
+        self.assertEqual([['staged']], [batch['ownerIds'] for batch in committed])
         output = result['result']['nodeResults'][0]
         self.assertEqual(['media:alpha'], output['mediaAssetKeys'])
-        self.assertTrue(output['archiveBeforePublish'])
+        self.assertEqual(output['mediaAssetKeys'], committed[0]['result']['mediaAssetKeys'])
         self.assertEqual([{'prompt': '海报', 'model': 'doubao-seedream-4-0-260415'}], output['generatedHistory'])
         self.assertEqual(1, len(requested))
 

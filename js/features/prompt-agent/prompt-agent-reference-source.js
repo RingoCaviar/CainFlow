@@ -1,4 +1,6 @@
+import { historyReference, readSelectedHistoryImage } from '../history/history-reference.js';
 import { latestResultRun } from './prompt-agent-result-order.js';
+import { recordedReferenceAssetKey } from './prompt-agent-result-reference.js';
 import { setImageDescription } from '../execution/reference-image-description.js';
 
 export function createPromptAgentReferenceSource({
@@ -30,38 +32,46 @@ export function createPromptAgentReferenceSource({
         const entries = await getHistoryMetadata({ includeThumbs: true, throwOnError: true });
         const descriptions = readDescriptions();
         return entries.filter(item => item.mediaType !== 'video').sort((a, b) => Number(b.timestamp) - Number(a.timestamp)).map(item => ({
-            referenceId: `history:${item.id}`, historyId: String(item.id),
+            ...historyReference(item.id, item.fileVersion),
             name: item.name || item.title || `历史图片 ${item.id}`, prompt: item.prompt || '',
-            timestamp: item.timestamp, historyVersion: item.fileVersion, thumbAssetKey: item.thumbAssetKey, previewUrl: item.thumb || '',
+            timestamp: item.timestamp, thumbAssetKey: item.thumbAssetKey, previewUrl: item.thumb || '',
             description: descriptions[item.id] || ''
         }));
     }
     async function readHistory(candidate) {
-        const entry = await getHistoryEntry(candidate.historyId, { fileVersion: candidate.historyVersion });
-        if (candidate.historyVersion && entry?.fileVersion !== candidate.historyVersion) throw new Error('历史图片已变化，请刷新后重新选择。');
-        if (!entry?.image?.startsWith('data:image/')) throw new Error('历史原图缺失，请重新导入图片。');
-        return { name: candidate.name, description: candidate.description ?? readDescriptions()[candidate.historyId] ?? '', dataUrl: entry.image, type: entry.image.slice(5, entry.image.indexOf(';')) };
+        const dataUrl = await readSelectedHistoryImage(getHistoryEntry, candidate);
+        if (!dataUrl) throw new Error('历史原图缺失或已变化，请刷新后重新选择。');
+        return { name: candidate.name, description: candidate.description ?? readDescriptions()[candidate.historyId] ?? '', dataUrl, type: dataUrl.slice(5, dataUrl.indexOf(';')) };
     }
     async function importReference(candidate, { isCurrent, read, onSourceNode = () => {}, signal } = {}) {
         if (!isCurrent()) return null;
         const workflowId = getWorkflowId();
+        const directory = /^-?\d+$/.test(candidate.historyId);
+        async function verifyDirectory() {
+            if (!directory) return;
+            const current = candidate.historyVersion && await getHistoryEntry(candidate.historyId,
+                { fileVersion: candidate.historyVersion, metadataOnly: true });
+            if (!current || current.fileVersion !== candidate.historyVersion) throw new Error('历史图片已变化，请刷新后重新选择。');
+        }
+        if (directory && !candidate.historyVersion) throw new Error('无法确认历史原图，请重新选择。');
         let node = candidate.nodeId ? state.nodes.get(candidate.nodeId) : null;
         if (!node && candidate.historyId) node = [...state.nodes.values()].find(item => reusable(item, candidate));
         if (node && reusable(node, candidate)) {
             onSourceNode(node.id);
             const scene = nodeAdapter.getSceneReferenceImages().find(item => item.sourceNodeId === node.id);
             const result = await nodeAdapter.readSceneReferenceImage(scene);
+            await verifyDirectory();
             return isCurrent() ? result : null;
         }
-        const image = candidate.resolvedImage || await (candidate.webImage
+        const image = (!directory && candidate.resolvedImage) || await (candidate.webImage
             ? readWebImage(candidate.webImage.imageUrl).then(dataUrl => ({ name: candidate.name, dataUrl, type: dataUrl.slice(5, dataUrl.indexOf(';')) }))
             : read ? read() : readHistory(candidate));
         if (!isCurrent()) return null;
         candidate.resolvedImage = image;
         if (!image?.dataUrl?.startsWith('data:image/')) throw new Error('无法读取图片。');
-        const createdForReplacement = Boolean(!node && signal && discardImportNode);
+        const canDiscard = Boolean(!node && (signal || directory) && discardImportNode);
         if (!node) {
-            const id = createImportNode({ name: image.name || candidate.name, provisional: createdForReplacement });
+            const id = createImportNode({ name: image.name || candidate.name, provisional: Boolean(signal && canDiscard) });
             if (!id) throw new Error('无法创建图片导入节点。');
             candidate.nodeId = id;
             node = state.nodes.get(id);
@@ -80,17 +90,19 @@ export function createPromptAgentReferenceSource({
         const initialPosition = [node.x, node.y];
         let rollback;
         const discard = () => {
-            if (!createdForReplacement || rollback || state.nodes.get(node.id) !== node || getWorkflowId() !== workflowId
+            if (!canDiscard || rollback || state.nodes.get(node.id) !== node || getWorkflowId() !== workflowId
                 || node.imageImportWriteToken !== initialWriteToken && node.imageImportWriteToken !== expectedWriteToken
                 || node.importMode === 'url' || node.customTitle !== initialTitle || node.x !== initialPosition[0] || node.y !== initialPosition[1]
                 || state.connections?.some(connection => connection.from?.nodeId === node.id || connection.to?.nodeId === node.id)) return;
             rollback = Promise.resolve(discardImportNode(node.id)).catch(error => { console.warn('Discarding cancelled Agent image import failed:', error); });
         };
-        if (createdForReplacement) signal.addEventListener('abort', discard, { once: true });
+        if (canDiscard) signal?.addEventListener('abort', discard, { once: true });
         try {
             const saved = await loadImageData(node.id, image.dataUrl);
             if (!isCurrent()) { discard(); return null; }
             if (!saved) throw new Error('图片保存失败，点击重试。');
+            await verifyDirectory();
+            if (!isCurrent()) { discard(); return null; }
             if (candidate.description) setImageDescription(node, candidate.description);
             candidate.savedAssetKey = assetKey(node);
             if (candidate.historyId) node.agentReferenceSource = { historyId: String(candidate.historyId), assetKey: assetKey(node),
@@ -104,7 +116,7 @@ export function createPromptAgentReferenceSource({
             discard();
             throw error;
         } finally {
-            if (createdForReplacement) signal.removeEventListener('abort', discard);
+            if (canDiscard) signal?.removeEventListener('abort', discard);
             if (rollback) await rollback;
         }
     }
@@ -146,24 +158,31 @@ export function createPromptAgentReferenceSource({
         const references = [];
         for (const reference of plan.referenceImages || []) {
             if (!isCurrent()) return null;
-            const scene = nodeAdapter.getSceneReferenceImages().find(item => item.referenceId === reference.referenceId);
+            const scene = nodeAdapter.getSceneReferenceImages().find(item => item.referenceId === reference.referenceId
+                || (reference.referenceId || reference.dataUrl) && item.sourceNodeId === reference.sourceNodeId
+                    && item.sourceImageIndex === (reference.sourceImageIndex ?? 0) && !reference.runId);
             let image;
             if (scene) {
-                image = await nodeAdapter.readSceneReferenceImage(scene);
+                image = await nodeAdapter.readSceneReferenceImage({ ...reference, name: reference.name ?? scene.name,
+                    sourceNodeId: reference.sourceNodeId ?? scene.sourceNodeId, sourceImageIndex: reference.sourceImageIndex ?? scene.sourceImageIndex });
                 if (nodeAdapter.getSceneReferenceImages().filter(item => item.sourceNodeId === scene.sourceNodeId).length > 1) {
                     const candidate = { name: image.name, description: reference.description ?? image.description ?? '', resolvedImage: image };
                     image = await importReference(candidate, { isCurrent, onSourceNode,
                         read: async () => candidate.resolvedImage });
                 }
+            } else if (!reference.runId && reference.referenceId?.startsWith('[')) {
+                throw new Error('方案参考图来源已变化，请重新选择。');
             } else if (reference.runId || (reference.sourceNodeId && state.nodes.get(reference.sourceNodeId)?.type !== 'ImageImport')) {
                 // Freeze one result in an ordinary import: never connect a generator
                 // to itself, or accidentally send its entire current batch.
                 if (reference.sourceNodeId && !state.nodes.has(reference.sourceNodeId)) throw new Error('参考图来源已删除，请重新选择。');
-                const key = reference.assetKey || reference.assetKeys?.[reference.sourceImageIndex || 0];
+                const key = recordedReferenceAssetKey(reference);
                 const candidate = { name: reference.name, description: reference.description || '', ...(key ? { historyId: `agent-asset:${key}` } : {}) };
-                const dataUrl = key ? await getImageAsset(key) : reference.dataUrl;
+                const stored = key ? await getImageAsset(key) : null;
                 if (!isCurrent()) return null;
-                if (!dataUrl?.startsWith('data:image/')) throw new Error('参考原图缺失，请恢复图片后重试。');
+                if (stored && reference.dataUrl && stored !== reference.dataUrl) throw new Error('参考原图已变化，请重新选择。');
+                const dataUrl = stored || reference.dataUrl;
+                if (!dataUrl?.startsWith('data:image/')) throw new Error('参考原图缺失，请重新选择。');
                 candidate.resolvedImage = { name: reference.name, dataUrl };
                 image = await importReference(candidate, {
                     isCurrent, onSourceNode,

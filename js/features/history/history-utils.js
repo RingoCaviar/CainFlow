@@ -113,12 +113,13 @@ export function buildHistoryCardMarkup({
     const note = !isVideo && typeof item.note === 'string' ? escapeHistoryHtml(item.note) : '';
     const videoSizeText = escapeHistoryHtml(formatHistoryVideoSize(item.videoSizeBytes));
     // Directory originals remain usable while thumbnail work waits for idle time.
-    const originalPreview = !isVideo && item.fileUrl ? item.fileUrl : '';
+    const originalPreview = !isVideo && item.fileUrl
+        ? item.fileVersion ? `${item.fileUrl}?v=${encodeURIComponent(item.fileVersion)}` : item.fileUrl : '';
     const imageClass = thumb || originalPreview ? '' : 'history-card-img-pending';
     const previewSource = thumb || originalPreview || (isVideo ? VIDEO_HISTORY_PLACEHOLDER : TRANSPARENT_HISTORY_PIXEL);
 
     return `
-        <article class="history-card ${selectedClass} ${multiClass} ${compactClass} ${isVideo ? 'history-card-video' : ''}" data-id="${item.id}" draggable="${isVideo ? 'false' : 'true'}" data-media-type="${isVideo ? 'video' : 'image'}">
+        <article class="history-card ${selectedClass} ${multiClass} ${compactClass} ${isVideo ? 'history-card-video' : ''}" data-id="${item.id}" data-file-version="${escapeHistoryHtml(item.fileVersion)}" draggable="${isVideo ? 'false' : 'true'}" data-media-type="${isVideo ? 'video' : 'image'}">
             <img class="${imageClass}" src="${escapeHistoryHtml(previewSource)}" loading="lazy" decoding="async" draggable="false" alt="${prompt}" />
             ${isVideo ? '<span class="history-card-video-badge" title="视频">VIDEO</span>' : ''}
             ${durationText ? `<span class="history-card-duration" title="${isVideo ? '视频生成耗时' : '生图耗时'} ${durationText}">${durationText}</span>` : ''}

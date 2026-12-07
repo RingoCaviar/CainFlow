@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/app-browser.mjs';
 import { uploadImageOriginal } from './helpers/image-upload.mjs';
 import { openParameters } from './helpers/image-first-integrated-fixture.mjs';
 
-test('连线与场景、历史选图支持图位类型与整套参考，保存重开后按范围规划、生图', { timeout: 55000 }, async () => {
+async function withCommerceReferences(run) {
     const [product, main, detail, shared, replacement] = await Promise.all(['red', 'blue', 'green', 'yellow', 'orange']
         .map(color => readFile(new URL(`./fixtures/reference-${color}.png`, import.meta.url)).then(buffer => buffer.toString('base64'))));
     const stored = `fetch('/api/storage/documents/session').then(response=>response.json())
@@ -16,6 +18,9 @@ test('连线与场景、历史选图支持图位类型与整套参考，保存�
         window.fetch=async (url,options)=>{
             if(url!=='/proxy'||!options?.body)return actualFetch(url,options);
             if(options.body instanceof FormData){
+                if (window.replacementTest) {
+                    await new Promise(resolve => { replacementTest.finishGeneration = resolve; });
+                }
                 const images=await Promise.all([...options.body.values()].filter(value=>value instanceof Blob).map(file=>new Promise(resolve=>{
                     const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.readAsDataURL(file);
                 })));
@@ -96,6 +101,12 @@ test('连线与场景、历史选图支持图位类型与整套参考，保存�
             await app.waitFor(`!document.querySelector('${picker}') && Boolean(${added})`);
             return app.evaluate(added);
         };
+        await run({ app, stored, product, main, detail, shared, replacement, click, openReferences, picker, referenceKeys, row, select, pick });
+    }, { initScript });
+}
+
+test('连线与场景、历史选图支持图位类型与整套参考，保存重开后按范围规划、生图', { timeout: 55000 }, async () => {
+    await withCommerceReferences(async ({ app, stored, product, main, detail, shared, click, openReferences, referenceKeys, row, select, pick }) => {
         await openReferences();
         assert.match(await app.evaluate("document.querySelector('.commerce-shot-references summary').textContent"), /风格参考图/);
         await app.waitFor(`${referenceKeys}.length===1`);
@@ -162,5 +173,131 @@ test('连线与场景、历史选图支持图位类型与整套参考，保存�
                 await writeFile(`${process.env.CAINFLOW_QA_SCREENSHOT_DIR}/shot-references-${theme}-${width}.png`, Buffer.from(capture.data, 'base64'));
             }
         }
-    }, { initScript });
+    });
 });
+
+// Pause real storage responses at the requested boundary. Generation stays in flight
+// until the test has checked the replacement's ownership while the shot is locked.
+function interceptReplacement(stage, replacementUrl) {
+    const fetchOriginal = window.fetch.bind(window);
+    const control = window.replacementTest = { writes: 0 };
+    let metadataPath;
+    const pause = key => new Promise(resolve => { control[key] = resolve; });
+    window.fetch = async (url, options) => {
+        const path = new URL(url, location.href).pathname;
+        const response = await fetchOriginal(url, options);
+        if (stage === 'reading' && path.endsWith('/file') && new Headers(options?.headers).has('X-Media-Version')) {
+            metadataPath = path.slice(0, -'/file'.length);
+        } else if (metadataPath && path === metadataPath) {
+            // The history read completes only after this last file-version check.
+            metadataPath = null;
+            const json = response.json.bind(response);
+            response.json = async () => {
+                const value = await json();
+                await pause('finishReplacement');
+                return value;
+            };
+        }
+        if (path === '/api/storage/media-assets' && typeof options?.body === 'string') {
+            const body = JSON.parse(options.body);
+            if (body.action === 'materialize-owner-list' && body.values?.includes(replacementUrl)) {
+                control.writes++;
+                control.owner = body.ownerId;
+                if (stage !== 'reading') await pause('finishReplacement');
+            }
+            if (body.action === 'cancel-operation-owner' && body.ownerId === control.owner) {
+                control.cancelled = (await response.clone().json()).cancelled;
+            }
+        }
+        return response;
+    };
+}
+
+function readOwnership(db, key, owner) {
+    const rows = (sql, ...params) => db.prepare(sql).all(...params);
+    return {
+        references: rows('SELECT owner_type FROM media_asset_refs WHERE asset_key=?', key).map(row => row.owner_type),
+        temporary: rows('SELECT owner_id FROM media_operation_owner_items WHERE asset_key=?', key).map(row => row.owner_id),
+        formal: rows('SELECT workflow_id, owner_type, owner_id FROM media_asset_owner_items WHERE asset_key=?', key)
+            .map(row => [row.workflow_id, row.owner_type, row.owner_id]),
+        cancelled: rows('SELECT owner_id FROM media_cancelled_operation_owners WHERE owner_id=?', owner).length > 0
+    };
+}
+
+for (const [stage, title] of [
+    ['normal', '主图风格替换成功后重开保留新版和节点持有'],
+    ['reading', '读取新版原图期间锁定主图保留旧图且不写入新版'],
+    ['written', '新版素材写入后锁定主图撤销临时持有并保留旧图']
+]) {
+    test(title, { timeout: 55000 }, async () => {
+        await withCommerceReferences(async ({ app, stored, replacement, click, openReferences, picker, row, select, pick }) => {
+            await openReferences();
+            const oldKey = await pick('canvas', 'layout');
+            await select(oldKey, 'main');
+            await click('[data-commerce-action=plan]');
+            await app.waitFor("!!document.querySelector('[data-commerce-action=generate]:not([disabled])')");
+            await openReferences();
+            await waitForAutosave(app);
+            const newKey = 'media:' + createHash('sha256').update(Buffer.from(replacement, 'base64')).digest('hex');
+            const workflowId = await app.evaluate("fetch('/api/storage/documents/session').then(r=>r.json()).then(s=>s.value.activeWorkflowId)");
+            const pickedKeys = "[...document.querySelectorAll('[data-commerce-reference-source=selection]')].map(row=>row.dataset.commerceReferenceKey)";
+            const db = new DatabaseSync(join(app.server.dataDir, 'cainflow.db'), { readOnly: true });
+            const unowned = { references: [], temporary: [], formal: [], cancelled: false };
+            try {
+                assert.deepEqual(readOwnership(db, newKey, ''), unowned);
+                await app.evaluate(`(${interceptReplacement})(${JSON.stringify(stage)}, ${JSON.stringify('data:image/png;base64,' + replacement)})`);
+                await click(row(oldKey) + ' [data-commerce-reference-replace]');
+                await click(picker + ' [data-reference-source="history"]');
+                const choice = `[...document.querySelectorAll('${picker} [data-reference-history]')].find(b=>b.textContent.includes('replacement.png'))`;
+                await app.waitFor(`Boolean(${choice})`);
+                await app.evaluate(`${choice}.click()`);
+                await app.waitFor("typeof replacementTest.finishReplacement === 'function'");
+                const owner = await app.evaluate("replacementTest.owner || ''");
+                if (stage !== 'reading') {
+                    assert.ok(owner);
+                    assert.deepEqual(JSON.parse(owner).slice(0, 2), [workflowId, 'commerce']);
+                    assert.deepEqual(readOwnership(db, newKey, owner), {
+                        ...unowned, references: ['workflow-operation'], temporary: [owner]
+                    });
+                }
+
+                if (stage !== 'normal') {
+                    await click('[data-commerce-shot-id=main] [data-commerce-action=retry]');
+                    await app.waitFor("typeof replacementTest.finishGeneration === 'function' && !document.querySelector('[data-commerce-shot-id=main] [data-commerce-action=cancel-shot]').hidden");
+                }
+                // Drain the read's promise continuations before allowing generation to finish.
+                await app.evaluate('replacementTest.finishReplacement(); new Promise(resolve => setTimeout(resolve, 0))');
+                if (stage === 'normal') {
+                    await app.waitFor(`${pickedKeys}.includes(${JSON.stringify(newKey)})`);
+                } else {
+                    if (stage === 'written') await app.waitFor('replacementTest.cancelled === true');
+                    assert.equal(await app.evaluate('replacementTest.writes'), stage === 'written' ? 1 : 0);
+                    assert.deepEqual(await app.evaluate(pickedKeys), [oldKey]);
+                    assert.deepEqual(readOwnership(db, newKey, owner), { ...unowned, cancelled: stage === 'written' });
+                    await app.evaluate('replacementTest.finishGeneration()');
+                    await app.waitFor(stored + ".then(s=>s.results.some(r=>r.shotId==='main' && r.status==='completed'))");
+                }
+
+                const expectedKey = stage === 'normal' ? newKey : oldKey;
+                const expectedOwner = [workflowId, 'workflow-node', 'commerce'];
+                async function assertSavedReference() {
+                    assert.deepEqual((await app.evaluate(stored)).shotReferences.main, [expectedKey]);
+                    assert.deepEqual(await app.evaluate(pickedKeys), [expectedKey]);
+                    const permanent = readOwnership(db, expectedKey, owner).formal;
+                    assert.ok(permanent.some(([workflow, type, id]) => workflow === workflowId && type === 'workflow-node' && id === 'commerce'));
+                    assert.deepEqual(readOwnership(db, newKey, owner), stage === 'normal'
+                        ? { ...unowned, references: ['workflow-node'], formal: [expectedOwner] }
+                        : { ...unowned, cancelled: stage === 'written' });
+                }
+                await waitForAutosave(app);
+                await assertSavedReference();
+                await reloadAppBrowser(app);
+                await openParameters(app, 'commerce');
+                await openReferences();
+                await assertSavedReference();
+            } finally {
+                db.close();
+            }
+        });
+    });
+}

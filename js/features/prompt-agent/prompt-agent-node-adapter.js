@@ -9,8 +9,8 @@ import { validateSeedreamParameterPatch, normalizePromptAgentParameters, readPro
     from './prompt-agent-parameters.js';
 import { getCanonicalImageList, getImageImportMediaAssetReferences, getPrimaryTextInput } from '../execution/execution-data-utils.js';
 import { projectImageOutput } from '../../nodes/image-output-projection.js';
-import { describeCanvasImageSlot } from '../media/reference-image-catalog.js';
-import { isOriginalFileImport, readOriginalImageDataUrl } from '../workflow/file-import.js';
+import { createReferenceImageCatalog, describeCanvasImageSlot } from '../media/reference-image-catalog.js';
+import { isOriginalFileImport } from '../workflow/file-import.js';
 import { projectImageReferences } from '../../nodes/image-reference-projection.js';
 import { validateUniversalImageInputs } from '../../nodes/universal-input-policy.js';
 import { getProtocol } from '../execution/protocols/index.js';
@@ -54,6 +54,7 @@ export function createPromptAgentNodeAdapter({
     resolveImageSource = async (source) => source,
     createEvent = (type) => new Event(type, { bubbles: true })
 } = {}) {
+    const catalog = createReferenceImageCatalog({ state });
     function readValue(node, field, fallback = '') {
         const value = getPromptAgentControl(documentRef, node, `${node.id}-${field}`)?.value;
         return value === undefined || value === null ? fallback : value;
@@ -83,14 +84,14 @@ export function createPromptAgentNodeAdapter({
         return true;
     }
 
-    function getSceneReferenceImages() {
+    function getSceneReferenceImages(nodes = state?.nodes?.values() || []) {
         const references = [];
         let importIndex = 0;
-        for (const node of state?.nodes?.values() || []) {
+        for (const node of nodes) {
             if (node.type !== 'ImageImport') continue;
             importIndex += 1;
             if (isOriginalFileImport(node)) {
-                const slot = describeCanvasImageSlot(node, 'image', 0);
+                const slot = describeCanvasImageSlot(node, 'image', 0, state.activeWorkflowId);
                 if (slot?.previewUrl) references.push({ referenceId: slot.sourceId, sourceNodeId: node.id, sourceImageIndex: 0,
                     name: slot.name, description: slot.description, previewUrl: slot.previewUrl });
                 continue;
@@ -102,10 +103,12 @@ export function createPromptAgentNodeAdapter({
                 ? node.data.mediaAssetKeys : getImageImportMediaAssetReferences(node).slice(0, 1));
             const count = Math.max(images.length, assets.length);
             for (let index = 0; index < count; index += 1) {
+                const slotId = mode === 'upload' && !assets[index] && describeCanvasImageSlot(node, 'image', index)?.sourceId;
                 references.push({
-                    referenceId: JSON.stringify([node.id, index, mode, assets[index] || (mode === 'url' ? url : '')]),
+                    referenceId: slotId || JSON.stringify([node.id, index, mode, assets[index] || (mode === 'url' ? url : '')]),
                     sourceNodeId: node.id,
                     sourceImageIndex: index,
+                    ...(assets[index] ? { assetKey: assets[index] } : {}),
                     name: `${node.customTitle || `图片导入 ${importIndex}`}${count > 1 ? ` · ${index + 1}` : ''}`,
                     description: getImageDescription(node, index),
                     previewUrl: images[index] || (index === 0 ? node.data?.imagePreviewThumbnail || '' : '')
@@ -115,26 +118,49 @@ export function createPromptAgentNodeAdapter({
         return references;
     }
 
+    function resolveSceneReferenceId(reference) {
+        const node = state.nodes.get(reference?.sourceNodeId);
+        if (node?.type !== 'ImageImport') return null;
+        const index = reference.sourceImageIndex ?? 0;
+        const current = getSceneReferenceImages([node]).find(item => item.sourceImageIndex === index);
+        if (!current) return null;
+        const weakId = JSON.stringify([current.sourceNodeId, index, 'upload', '']);
+        const key = reference.assetKey || reference.assetKeys?.[index];
+        if (key && key !== current.assetKey) return null;
+        if (reference.referenceId && reference.referenceId !== weakId) {
+            return current.referenceId === reference.referenceId ? current.referenceId : null;
+        }
+        if (isOriginalFileImport(node) || readValue(node, 'import-mode', node.importMode || 'upload') !== 'upload') return null;
+        const image = getCanonicalImageList(node)[index];
+        if (reference.dataUrl && image && image !== reference.dataUrl) return null;
+        return key || (image && image === reference.dataUrl) ? current.referenceId : null;
+    }
+
     async function readSceneReferenceImage(reference) {
         const node = state?.nodes?.get(reference?.sourceNodeId);
-        if (node?.type !== 'ImageImport' || !getSceneReferenceImages().some((item) => item.referenceId === reference.referenceId)) {
+        const expectedId = resolveSceneReferenceId(reference);
+        if (node?.type !== 'ImageImport' || !expectedId) {
             throw new Error('该图片已不在当前场景，请重新选择。');
         }
         const mode = readValue(node, 'import-mode', node.importMode || 'upload');
         const original = isOriginalFileImport(node);
-        const images = original ? [node.originalImagePreviewUrl] : mode === 'url'
-            ? [readValue(node, 'url-input', node.imageUrl || '')]
-            : await getNodeImages(node);
-        const source = images?.[reference.sourceImageIndex];
-        if (!source) throw new Error('无法读取原图，请先在图片导入节点恢复图片。');
-        const dataUrl = original ? await readOriginalImageDataUrl(source) : await resolveImageSource(source);
+        let dataUrl;
+        if (original) {
+            dataUrl = await catalog.readImage({ sourceNodeId: node.id, sourceId: expectedId });
+        } else {
+            const source = mode === 'url' ? readValue(node, 'url-input', node.imageUrl || '')
+                : (await getNodeImages(node))?.[reference.sourceImageIndex ?? 0];
+            if (!source) throw new Error('无法读取原图，请先在图片导入节点恢复图片。');
+            dataUrl = await resolveImageSource(source);
+        }
         if (state?.nodes?.get(node.id) !== node
-            || !getSceneReferenceImages().some((item) => item.referenceId === reference.referenceId)) {
+            || resolveSceneReferenceId(reference) !== expectedId || original && !dataUrl
+            || reference.dataUrl && reference.dataUrl !== dataUrl && mode === 'upload' && !original) {
             throw new Error('图片或工作流已变化，请重新选择。');
         }
         if (!/^data:image\/[^;]+;base64,/i.test(String(dataUrl || ''))) throw new Error('无法读取此参考图，请检查图片来源。');
         return {
-            referenceId: reference.referenceId, sourceNodeId: node.id, sourceImageIndex: reference.sourceImageIndex,
+            referenceId: expectedId, sourceNodeId: node.id, sourceImageIndex: reference.sourceImageIndex ?? 0,
             name: reference.name, description: getImageDescription(node, reference.sourceImageIndex), dataUrl, type: dataUrl.slice(5, dataUrl.indexOf(';'))
         };
     }
@@ -348,11 +374,18 @@ export function createPromptAgentNodeAdapter({
                 if (port !== 'image' || (reference.sourceImageIndex || 0) !== 0) {
                     throw new Error('此参考图不能通过原节点完整输出，请将该图片单独导入后重新选择。');
                 }
-                if (reference.referenceId && !getSceneReferenceImages().some((item) => item.referenceId === reference.referenceId)) {
+                if ((reference.referenceId || source.type === 'ImageImport' && reference.dataUrl) && !resolveSceneReferenceId(reference)) {
                     throw new Error('方案参考图已变化，请重新选择参考图并整理方案。');
                 }
                 const images = getCanonicalImageList(source);
                 const assets = source.type === 'ImageImport' ? getImageImportMediaAssetReferences(source) : (source.data?.mediaAssetKeys || []);
+                if (source.type === 'ImageGenerate' && (reference.sourceImageIndex !== undefined || reference.assetKey || reference.dataUrl)) {
+                    const key = reference.assetKey || reference.assetKeys?.[0];
+                    if (Math.max(images.length, assets.length, source.data?.imageCount || 0) !== 1
+                        || (key ? assets[0] !== key : !reference.dataUrl || images[0] !== reference.dataUrl)) {
+                        throw new Error('请将选中的生成原图单独导入后重新选择。');
+                    }
+                }
                 if (!images.length && !assets.length && !(source.importMode === 'url' && source.imageUrl)
                     && !(isOriginalFileImport(source) && source.originalImagePreviewUrl)) {
                     throw new Error('方案参考图原图不可用，请先恢复图片。');
@@ -455,5 +488,5 @@ export function createPromptAgentNodeAdapter({
         }
         return references;
     }
-    return { getReferenceSnapshot, getContext, getSelectedContext, getTargetConfiguration, ensureTarget, applyPromptPlan, getSceneReferenceImages, readSceneReferenceImage, setSceneReferenceDescription };
+    return { getReferenceSnapshot, getContext, getSelectedContext, getTargetConfiguration, ensureTarget, applyPromptPlan, getSceneReferenceImages, resolveSceneReferenceId, readSceneReferenceImage, setSceneReferenceDescription };
 }

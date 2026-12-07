@@ -1,6 +1,6 @@
 import { normalizeCanvasPlan } from '../prompt-agent/prompt-agent-canvas-plan.js';
 
-const versionPattern = /^[0-9]{1,20}:-?[0-9]{1,20}$/;
+const versionPattern = /^[0-9]{1,20}:-?[0-9]{1,20}(?::[0-9a-f]{64})?$/;
 
 export function createHistoryCanvasImporter({
     canvasAdapter, listHistoryImages, getHistoryImageBlob,

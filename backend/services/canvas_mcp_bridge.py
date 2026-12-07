@@ -186,7 +186,13 @@ class CanvasMcpService:
 
         with self._edits:
             self._require_open()
-            saved = self._read(workflow_id, args['revision'])
+            revision = args['revision']
+            if method == 'stop_workflow':
+                with self._lock:
+                    active = self._active_run(workflow_id)
+                    if active and revision == active['launchRevision']:
+                        revision = active['revision']
+            saved = self._read(workflow_id, revision)
             if method == 'stop_workflow':
                 return self._stop_run(workflow_id, args.get('nodeIds'))
             self._require_idle(workflow_id)
@@ -233,7 +239,7 @@ class CanvasMcpService:
             if self._active_run(workflow_id):
                 raise CanvasMcpError(409, '此工作流已有运行，请在运行结束后再修改或启动。', 'workflow_running')
 
-    def _worker(self, method, args, saved=None, *, staged=None, worker=None):
+    def _worker(self, method, args, saved=None, *, staged=None, worker=None, commit_generation=None):
         from backend.services import canvas_mcp_app_data as app, canvas_mcp_storage as storage
 
         configuration = app.get_runtime_configuration()
@@ -276,6 +282,8 @@ class CanvasMcpService:
             'historyMedia': app.history_media, 'getPrompt': app.get_prompt,
             'requestProvider': lambda parameters: app.request_provider(parameters, configuration['providers']),
         }
+        if commit_generation is not None:
+            callbacks['commitGeneration'] = commit_generation
         return (worker or CanvasWorker()).execute(command, callbacks)
 
     def _commit(self, saved, response, *, record_history=True, restore_intent=None, prepare_media=None):
@@ -366,7 +374,7 @@ class CanvasMcpService:
                 old_id = next(key for key, run in self._runs.items() if run['status'] != 'running')
                 del self._runs[old_id]
             run = {'workflowId': workflow_id, 'runId': run_id, 'status': 'running', 'revision': saved['revision'],
-                   'worker': worker, 'nodeIds': node_ids, 'nodeResults': [], 'images': {}}
+                   'worker': worker, 'launchRevision': saved['revision'], 'nodeIds': node_ids, 'nodeResults': [], 'images': {}}
             run['thread'] = threading.Thread(target=self._execute_run, args=(run, saved, args), daemon=True)
             self._runs[run_id] = run
             started = _result_status(run)
@@ -374,43 +382,79 @@ class CanvasMcpService:
         return started
 
     def _execute_run(self, run, saved, args):
-        from backend.services.canvas_mcp_app_data import prepare_generated_history, publish_generated_history
+        from backend.services import workflow_service
+        from backend.services.canvas_mcp_app_data import prepare_generated_history
         from backend.services.canvas_mcp_storage import cancel_workflow_media
 
         staged = []
+        current = saved
+        history_saved = 0
+        history_failures = 0
+        committed_results = []
+
+        def commit(response, prepare_media=None):
+            nonlocal current
+            with self._edits:
+                previous = current['revision']
+                current = self._commit(current, response, record_history=False, prepare_media=prepare_media)
+                entry = self._history.get(run['workflowId'])
+                if entry and entry['revision'] == previous:
+                    entry['revision'] = current['revision']
+                with self._lock:
+                    run['revision'] = current['revision']
+
+        def commit_generation(parameters):
+            nonlocal history_saved, history_failures
+            node, result = parameters['node'], parameters['result']
+            published = set(parameters['ownerIds'])
+            nodes = list(current['document']['nodes'])
+            index = next((i for i, item in enumerate(nodes) if item['id'] == node['id']), None)
+            if (index is None or result['nodeId'] != node['id'] or nodes[index]['type'] != node['type']
+                    or node['type'] not in ('ImageGenerate', 'VideoGenerate') or not published.issubset(staged)):
+                raise CanvasMcpError(400, '生成结果与当前节点不匹配。', 'invalid_arguments')
+            nodes[index] = node
+            document = {**current['document'], 'nodes': nodes}
+            try:
+                commit({'document': document}, lambda: prepare_generated_history(document, [result], published))
+            except CanvasMcpError as error:
+                if error.code == 'history_save_failed':
+                    history_failures += error.failed_count
+                raise
+            staged[:] = [owner for owner in staged if owner not in published]
+            history_saved += len(result['mediaAssetKeys'])
+            image_count = len(result['mediaAssetKeys']) if node['type'] == 'ImageGenerate' else 0
+            committed_results.append({**result, 'images': [None] * image_count})
+
         try:
-            response = self._worker('execute', args, saved, staged=staged, worker=run['worker'])
+            response = self._worker('execute', args, saved, staged=staged, worker=run['worker'],
+                                    commit_generation=commit_generation)
             result = response['result']
-            revision = saved['revision']
-            history = {}
-            if response.get('document') and response['document'] != saved['document']:
-                published = set(response.get('publishedOwnerIds', []))
-                strict = [row for row in result['nodeResults'] if row.get('archiveBeforePublish') is True]
-                remaining = [row for row in result['nodeResults'] if row.get('archiveBeforePublish') is not True]
-                def prepare_media():
-                    self._require_open()
-                    return prepare_generated_history(response['document'], strict, published)
-                with self._edits:
-                    current = self._commit(saved, response, record_history=False, prepare_media=prepare_media if strict else None)
-                    entry = self._history.get(run['workflowId'])
-                    if entry and entry['revision'] == saved['revision']:
-                        entry['revision'] = current['revision']
-                revision = current['revision']
-                staged[:] = [owner_id for owner_id in staged if owner_id not in published]
-                if published:
-                    exported = publish_generated_history(current['document'], remaining,
-                                                          published_owner_ids=published)
-                    history = {'historySaved': exported['saved'] + sum(len(row['mediaAssetKeys']) for row in strict),
-                               'historySaveFailures': exported['failed']}
+            document = response.get('document')
+            if document:
+                # The worker started at the launch revision. Carry forward the markers
+                # written by this run before comparing its remaining node changes.
+                for key in ('mediaOwnershipRevision', workflow_service.MCP_WRITE_REVISION):
+                    if key in current['document']:
+                        document[key] = current['document'][key]
+                if document != current['document']:
+                    commit(response)
+                    published = set(response.get('publishedOwnerIds', []))
+                    staged[:] = [owner for owner in staged if owner not in published]
             rows, images = self._project_results(result.get('nodeResults', []), include_images=True)
             with self._lock:
-                run.update(status=result.get('outcome', 'completed'), revision=revision, nodeResults=rows, images=images, **history)
-            return
+                run.update(status=result.get('outcome', 'completed'), nodeResults=rows, images=images,
+                           historySaved=history_saved, historySaveFailures=history_failures)
+                if history_failures:
+                    run.update(errorCode='history_save_failed', error='生成结果无法写入保存目录，请检查目录权限和剩余空间。')
         except Exception as error:
             code = getattr(error, 'code', None)
             message = str(error) if isinstance(error, CanvasMcpError) else '后台工作流运行失败，请检查模型配置与节点输入。'
+            if code == 'stale_revision':
+                message = '已保存的工作流版本已变化，请重新读取画布。'
+            rows, _ = self._project_results(committed_results, include_images=False)
             with self._lock:
-                run.update(status='failed', errorCode=code if code and SAFE_CODE.fullmatch(code) else 'run_failed', error=message)
+                run.update(status='failed', errorCode=code if code and SAFE_CODE.fullmatch(code) else 'run_failed',
+                           error=message, nodeResults=rows, historySaved=history_saved, historySaveFailures=history_failures)
         finally:
             for owner_id in staged:
                 cancel_workflow_media(owner_id)
@@ -444,6 +488,10 @@ class CanvasMcpService:
                 row['errorCode'] = 'node_' + category if category and SAFE_CODE.fullmatch(category) else 'node_execution_failed'
                 row['error'] = ('此节点类型尚不能在后台执行。' if category == 'unsupported_node'
                                 else '节点执行失败，请检查输入和模型设置。')
+                if category == 'history_save_failed':
+                    row['error'] = '生成结果无法写入保存目录，请检查目录权限和剩余空间。'
+                elif result.get('archiveDependency'):
+                    row['error'] = '上游生成结果归档失败，此节点未执行。'
                 if category == 'commerce_reference':
                     row['error'] = f"请检查电商套图节点 {str(result.get('commerceSourceId', ''))[:128]} 的商品参考图，确认后重新运行。"
             for index, source in enumerate(node_images if include_images else ()):

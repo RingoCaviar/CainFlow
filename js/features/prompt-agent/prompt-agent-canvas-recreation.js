@@ -1,5 +1,5 @@
 import { canvasPlanExecutionNodeIds } from './prompt-agent-canvas-context.js';
-import { assertCanvasPlanCurrent } from './prompt-agent-canvas-plan.js';
+import { assertCanvasPlanCurrent, assertCanvasSceneReferences } from './prompt-agent-canvas-plan.js';
 import { batchBaseline } from './prompt-agent-canvas-batches.js';
 
 // Only deletion of nodes created by this plan may bypass the ordinary stale-plan guard.
@@ -12,6 +12,7 @@ export function prepareCanvasPlanRecreation(plan, context) {
         return { missingIds, connections: context.connections, affectedSteps: [] };
     }
     let saved;
+    assertCanvasSceneReferences(plan, context);
     try { saved = JSON.parse(plan.baseline); } catch { assertCanvasPlanCurrent(plan, context); }
     const incident = edge => missingIds.has(edge.from.nodeId) || missingIds.has(edge.to.nodeId);
     const remaining = { nodes: saved.nodes.filter(node => !missingIds.has(node.id)), connections: saved.connections.filter(edge => !incident(edge)) };

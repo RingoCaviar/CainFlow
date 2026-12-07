@@ -1,3 +1,4 @@
+import { historyReference } from '../history/history-reference.js';
 import { imageVariantId } from '../execution/seedream.js';
 import { bindTaskToReply, confirmTaskParameters, CreativeTaskConfirmationRequired, isCreativeTaskConfirmation } from './prompt-agent-task.js';
 import { normalizePromptAgentChoices } from './prompt-agent-choices.js';
@@ -3169,7 +3170,13 @@ export function createPromptAgentController({
             const historyId = event.dataTransfer?.getData?.('application/x-cainflow-history-image');
             if (historyId && referenceSource) {
                 event.preventDefault(); event.stopPropagation?.();
-                await toggleImportedReference({ referenceId: `history:${historyId}`, historyId, name: `历史图片 ${historyId}` }, { toggle: false });
+                const version = event.dataTransfer.getData('application/x-cainflow-history-version');
+                if (!version) {
+                    referencePickerError = '无法确认历史原图版本，请重新拖入。';
+                    renderPendingReferences();
+                    return;
+                }
+                await toggleImportedReference({ ...historyReference(historyId, version), name: `历史图片 ${historyId}` }, { toggle: false });
                 return;
             }
             if (files.some((file) => String(file.type || '').startsWith('image/'))) {

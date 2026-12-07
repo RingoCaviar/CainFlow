@@ -1,6 +1,6 @@
 import { normalizeImageList } from '../features/execution/execution-data-utils.js';
 import { getImageInputKeys } from '../features/execution/provider-request-utils.js';
-import { createCanvasImageSourceId } from '../features/media/reference-image-identity.js';
+import { createCanvasImageSourceId, getImageFingerprint } from '../features/media/reference-image-identity.js';
 import { MAX_REFERENCE_IMAGE_COUNT } from './reference-image-ports.js';
 
 const tokenPattern = /@图片(?:[1-9]\d*|\([1-9]\d*#[1-9]\d*\))/g;
@@ -75,7 +75,7 @@ export function remapCopiedPromptImageMentions(records, { nodeIds, connectionIds
         if (source.connectionId ? !mappedConnectionId : !mappedSourceNodeId) return record;
         const sourceNodeId = mappedSourceNodeId || source.sourceNodeId;
         const sourceId = createCanvasImageSourceId(sourceNodeId, source.sourcePort, source.sourceImageIndex,
-            source.assetKey || source.imageUrl || source.imageFingerprint, source.legacyAssetIndex);
+            source.assetKey || source.imageUrl || source.imageFingerprint, source.legacyAssetIndex, source.imageFingerprint);
         const id = mappedConnectionId ? JSON.stringify(['input', mappedConnectionId, sourceId]) : sourceId;
         return { token: record.token, source: { ...source, id, sourceId, sourceNodeId,
             ...(mappedConnectionId ? { connectionId: mappedConnectionId } : {}), workflowId: toWorkflowId } };
@@ -83,6 +83,7 @@ export function remapCopiedPromptImageMentions(records, { nodeIds, connectionIds
 }
 
 export function findPromptImageMentionUpstream(source, upstream) {
+    if (!source.connectionId && source.legacyAssetIndex !== undefined && !source.imageFingerprint) return;
     const sameConnectionSlot = candidate => candidate.connectionId === source.connectionId && candidate.sourceNodeId === source.sourceNodeId
         && candidate.sourcePort === source.sourcePort && candidate.targetPort === source.targetPort
         && candidate.sourceImageIndex === source.sourceImageIndex;
@@ -101,6 +102,8 @@ function getUpstreamLabel(node, inputs, source, upstream) {
     const samePort = upstream.filter(candidate => candidate.targetPort === port);
     if (slotValues.length !== samePort.length) return '';
     const index = samePort.indexOf(slot);
+    if (!source.connectionId && source.legacyAssetIndex !== undefined
+        && getImageFingerprint(slotValues[index]) !== source.imageFingerprint) return '';
     if (node.type === 'VideoGenerate') return frameLabels[port] || `参考图 ${index + 1}`;
     const previous = keys.slice(0, keys.indexOf(port)).reduce((count, key) => count + normalizeImageList(inputs[key]).length, 0);
     return `参考图 ${previous + index + 1}`;

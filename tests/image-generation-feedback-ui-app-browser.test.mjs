@@ -281,6 +281,32 @@ test('the parameter panel tracks individual images and retries just the failed s
     }, { initScript });
 });
 
+for (const startOpen of [true, false]) {
+    test(`generation count locks and unlocks in the footer when the run starts ${startOpen ? 'open' : 'parked'}`, { timeout: 45000 }, async () => {
+        const upstream = generate('upstream', 40, 80);
+        await withAppBrowser({ ...configuration, nodes: [upstream, generate('target', 600, 80)], connections: [
+            { id: 'ref', from: { nodeId: 'upstream', port: 'image' }, to: { nodeId: 'target', port: 'referenceImages' }, type: 'image', order: 0 }
+        ] }, async app => {
+            await controlled(app, true);
+            await open(app, startOpen ? 'upstream' : 'target');
+            if (startOpen) await app.evaluate(`document.querySelector('${submit}').click()`);
+            else await app.evaluate("document.getElementById('target').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:300,clientY:200}));document.getElementById('context-menu-run-to-here').click()");
+            await app.waitFor("feedbackRequests.length===1");
+            if (!startOpen) await open(app, 'upstream');
+            const footer = '#image-parameter-panel .image-parameter-count-slot';
+            const disabled = () => app.evaluate(`[...document.querySelectorAll('${footer} input, ${footer} button')].map(c=>c.disabled)`);
+            assert.deepEqual(await disabled(), [true, true, true]);
+            await app.evaluate(`document.querySelector('${footer} [data-delta="1"]').click()`);
+            assert.equal(await app.evaluate("document.getElementById('upstream-generation-count').value"), '1');
+            await app.evaluate("feedbackSuccess=true;releaseFeedback()");
+            await app.waitFor("document.getElementById('btn-stop').disabled");
+            assert.deepEqual(await disabled(), [false, false, false]);
+            await app.evaluate(`document.querySelector('${footer} [data-delta="1"]').click()`);
+            assert.equal(await app.evaluate("document.getElementById('upstream-generation-count').value"), '2');
+        });
+    });
+}
+
 test('waiting has no fabricated progress and the original reachable two-second cancel still protects a held upstream run outside locked parameters', { timeout: 45000 }, async () => {
     await withAppBrowser({ ...configuration, nodes: [generate('upstream', 40, 80), generate('target', 600, 80)], connections: [
         { id: 'reference-edge', from: { nodeId: 'upstream', port: 'image' }, to: { nodeId: 'target', port: 'referenceImages' }, type: 'image', order: 0 }

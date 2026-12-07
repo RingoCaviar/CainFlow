@@ -1,3 +1,4 @@
+import { setNodeMovableControlRoots } from '../../nodes/node-controls.js';
 import { createNodeParameterLayout } from './node-parameter-layout.js';
 import { bindParameterEntrance } from './node-parameter-motion.js';
 import { hasVisualStyleReference } from '../../nodes/visual-style-view.js';
@@ -139,6 +140,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         cleanupElementResources(view.form);
         view.form.remove();
         views.delete(node);
+        setNodeMovableControlRoots(node);
         delete node.parameterRoot;
         delete node.onImageFirstSelect;
     }
@@ -769,6 +771,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         }
         form.dataset.nodeType = node.type;
         node.parameterRoot = form;
+        setNodeMovableControlRoots(node, view.countField, view.footerTools, view.batch?.element);
         node.el.classList.add('image-first-card');
         node.el.dataset.imageFirst = 'true';
         if (node.type === 'ImageImport') {

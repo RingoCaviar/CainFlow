@@ -1,3 +1,4 @@
+import { startHistoryImageDrag } from './history-reference.js';
 import { deleteHistoryWithProgress } from './history-delete-progress.js';
 import {
     buildHistoryCardMarkup,
@@ -413,19 +414,13 @@ export function createHistoryFullscreenApi({
                 event.preventDefault();
                 return;
             }
-            const itemId = Number(card.dataset.id);
-            const imagePromise = getHistoryEntry(itemId).then((entry) => entry?.image || '');
-            state.draggedHistoryImage = { id: itemId, image: null, imagePromise };
-            imagePromise.then((image) => {
-                if (state.draggedHistoryImage?.id === itemId) state.draggedHistoryImage.image = image;
-            });
-            event.dataTransfer.effectAllowed = 'copy';
-            event.dataTransfer.setData('application/x-cainflow-history-image', String(itemId));
+            startHistoryImageDrag(event, state, card, getHistoryEntry);
         });
 
         list.addEventListener('dragend', () => {
+            const finished = state.draggedHistoryImage;
             setTimeout(() => {
-                state.draggedHistoryImage = null;
+                if (state.draggedHistoryImage === finished) state.draggedHistoryImage = null;
             }, 0);
         });
 

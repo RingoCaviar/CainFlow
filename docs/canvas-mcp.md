@@ -135,6 +135,8 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 
 后台运行会解析提示词中已保存的 `@图片` 引用。引用的画布图片缺失或历史原图版本变化时，节点会在请求供应商前报输入错误。请在编辑器重新选择原图并保存工作流。
 
+每个生成节点先将本次可发布的全部图片或视频写入保存目录，再提交新的工作流版本并允许下游读取。归档失败时回滚该节点本批文件，保留旧输出，跳过依赖该结果的下游。独立节点继续运行，整次运行显示失败，已成功的节点结果仍可读取。运行中可用启动时的版本停止本轮运行；工作流被外部修改后需重新读取版本。
+
 `get_workflow_run` 按 `nextOffset` 分页读取节点状态、文本摘要和素材键。`imageCount` 表示该节点的图片数量。新生成的图片和视频会归档到已配置的保存目录，`historySaved` 和 `historySaveFailures` 分别报告归档成功和失败的数量。`get_run_image` 读取已保存或暂存的 PNG、JPEG、WebP 或 GIF，单张上限约 4.5 MB。
 
 画面风格节点 VisualStyle 以 description 为主要编辑字段（最多 20000 字符）；styleDetailLevel 可取 minimal、low、medium、high、ultra（默认 medium），仅控制下次提取的描述详略，不改变当前风格文本；preset、medium、palette、lighting、texture、background、composition、typography、avoid 保留旧配置兼容。通过节点能力清单读取 preset 枚举。style 输出可连接图片生成或电商套图的 style 输入，每个目标只接一个风格。参考图接 image 输入，提取操作在节点参数浮层显式执行；普通运行只输出配置。内置 Agent 与 MCP 共用字段校验和连线规则。详见 [画面风格](visual-style.md)。

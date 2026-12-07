@@ -10,6 +10,7 @@ from unittest.mock import patch
 from backend import config
 from backend.services import canvas_mcp_app_data, canvas_mcp_storage, workflow_service
 from backend.services.canvas_mcp_bridge import CanvasMcpError, CanvasMcpService
+from backend.services.canvas_mcp_worker import CanvasWorker
 from backend.services.media_library import MediaLibrary
 from backend.services.storage_service import StorageService
 
@@ -38,6 +39,103 @@ class CanvasMcpStorageTests(unittest.TestCase):
     def test_seedream_directory_file_exists_before_workflow_replacement(self):
         self.check_seedream_publish('success')
 
+    def test_video_batch_directory_failure_preserves_old_video_and_revision(self):
+        initial = canvas_mcp_storage.create_saved_workflow()
+        identity = initial['workflowId']
+        previous = canvas_mcp_storage.stage_workflow_media(identity, 'video', ['data:video/mp4;base64,b2xk'])
+        node = {'id': 'video', 'type': 'VideoGenerate', 'apiConfigId': 'model', 'prompt': 'pan', 'generationCount': 2,
+                'mediaAssetKeys': previous['assetKeys'], 'videos': [{'id': 'previous', 'assetKey': previous['assetKeys'][0]}],
+                'data': {'mediaOwnershipTemporaryOwners': [previous]}}
+        saved = canvas_mcp_storage.save_saved_workflow(identity, initial['revision'], {**initial['document'], 'nodes': [node]})
+        configuration = {'providers': [{'id': 'p', 'endpoint': 'https://controlled.test', 'apikey': 'test'}],
+                         'models': [{'id': 'model', 'modelId': 'seedance2.0', 'taskType': 'video',
+                                     'protocol': 'api6789-seedance', 'providerIds': ['p']}]}
+
+        def provider(args, _providers):
+            if args['url'].endswith('.mp4'):
+                return {'status': 200, 'headers': {'Content-Type': 'video/mp4'}, 'body': 'bmV3'}
+            payload = {'id': 'task'} if args['method'] == 'POST' else {'status': 'succeeded', 'file': 'https://controlled.test/result.mp4'}
+            return {'status': 200, 'headers': {}, 'body': base64.b64encode(json.dumps(payload).encode()).decode()}
+
+        archive = MediaLibrary.save
+        attempts = []
+        def write(library, entry, body, **options):
+            attempts.append(body)
+            if len(attempts) == 2:
+                raise OSError('disk full')
+            return archive(library, entry, body, **options)
+
+        run = {'worker': CanvasWorker(), 'workflowId': identity, 'revision': saved['revision']}
+        with patch.object(canvas_mcp_app_data, 'storage_service', self.storage), \
+                patch.object(canvas_mcp_app_data, 'get_runtime_configuration', return_value=configuration), \
+                patch.object(canvas_mcp_app_data, 'request_provider', side_effect=provider), \
+                patch.object(MediaLibrary, 'save', new=write):
+            CanvasMcpService('t' * 40)._execute_run(run, saved, {})
+        self.assertEqual([b'new', b'new'], attempts, run)
+        self.assertEqual('node_history_save_failed', run['nodeResults'][0]['errorCode'])
+        self.assertEqual(saved, canvas_mcp_storage.read_saved_workflow(identity))
+        self.assertEqual([], list(Path(self.storage.get_export_directory()).iterdir()))
+        self.assertEqual([], MediaLibrary(self.storage).list_page(20)['items'])
+
+    def test_archive_failure_blocks_dependent_request_and_keeps_independent_results(self):
+        for batch in (False, True):
+            with self.subTest(image_batch=batch):
+                self.check_archive_failure_branches(batch)
+
+    def check_archive_failure_branches(self, batch):
+        identity = canvas_mcp_storage.create_saved_workflow()['workflowId']
+        initial = canvas_mcp_storage.read_saved_workflow(identity)
+        old = canvas_mcp_storage.stage_workflow_media(identity, 'B', ['data:image/png;base64,b2xk'])
+        nodes = [{'id': name, 'type': 'ImageGenerate', 'apiConfigId': 'm', 'prompt': name}
+                 for name in ('A', 'B', 'downstream', 'C')]
+        nodes[1].update(mediaAssetKeys=old['assetKeys'], generationCount=2,
+                        data={'mediaOwnershipTemporaryOwners': [old]})
+        edge = {'id': 'wire', 'type': 'image', 'from': {'nodeId': 'B', 'port': 'image'},
+                'to': {'nodeId': 'downstream', 'port': 'referenceImages'}}
+        saved = canvas_mcp_storage.save_saved_workflow(identity, initial['revision'],
+                                                      {**initial['document'], 'nodes': nodes, 'connections': [edge]})
+        png = base64.b64encode((Path(__file__).parent / 'fixtures' / 'seedream-alpha.png').read_bytes()).decode()
+        response = json.dumps({'data': [{'b64_json': png}]}).encode()
+        requests = []
+        endpoints = []
+
+        def provider(args, _providers):
+            endpoints.append(args['url'])
+            payload = json.loads(base64.b64decode(args['body']))
+            requests.append(payload['prompt'])
+            return {'status': 200, 'headers': {}, 'body': base64.b64encode(response).decode()}
+
+        attempts = []
+        archive = MediaLibrary.save
+        def write(library, entry, body, **options):
+            attempts.append(entry['nodeId'])
+            if entry['nodeId'] == 'B' and attempts.count('B') == 2:
+                raise OSError('disk full')
+            return archive(library, entry, body, **options)
+
+        configuration = {'models': [{'id': 'm', 'modelId': 'gpt-image-1', 'protocol': 'openai',
+                                      'taskType': 'image', 'providerIds': ['p']}],
+                         'providers': [{'id': 'p', 'endpoint': 'https://provider.test', 'apikey': 'test'}]}
+        run = {'worker': CanvasWorker(), 'workflowId': identity, 'revision': saved['revision']}
+        with patch.object(canvas_mcp_app_data, 'storage_service', self.storage), \
+                patch.object(canvas_mcp_app_data, 'get_runtime_configuration', return_value=configuration), \
+                patch.object(canvas_mcp_app_data, 'request_provider', side_effect=provider), \
+                patch.object(MediaLibrary, 'save', new=write):
+            CanvasMcpService('t' * 40)._execute_run(run, saved, {'imageBatch': batch})
+        self.assertCountEqual(requests, ['A', 'B', 'B', 'C'])
+        self.assertEqual(4, len(endpoints), 'the dependent image-edit request must never reach the provider')
+        self.assertEqual(('failed', 2, 1), (run['status'], run['historySaved'], run['historySaveFailures']))
+        rows = {row['nodeId']: row for row in run['nodeResults']}
+        self.assertTrue(rows['A']['succeeded'] and rows['C']['succeeded'])
+        self.assertEqual('node_history_save_failed', rows['B']['errorCode'])
+        self.assertEqual('node_input', rows['downstream']['errorCode'])
+        current = canvas_mcp_storage.read_saved_workflow(identity)
+        self.assertEqual(current['revision'], run['revision'])
+        self.assertEqual(nodes[1], current['document']['nodes'][1])
+        self.assertEqual(b'old', self.storage.get_asset(old['assetKeys'][0])[1])
+        entries = MediaLibrary(self.storage).list_page(20)['items']
+        self.assertNotIn('B', [entry['nodeId'] for entry in entries])
+
     def check_seedream_publish(self, scenario):
         self.enterContext(patch.object(canvas_mcp_app_data, 'storage_service', self.storage))
         identity = canvas_mcp_storage.create_saved_workflow('Ark')['workflowId']
@@ -53,11 +151,12 @@ class CanvasMcpStorageTests(unittest.TestCase):
                 'data': {'mediaOwnershipTemporaryOwners': [pending]}}
         updated = copy.deepcopy(saved['document'])
         updated['nodes'] = [node]
-        row = {'nodeId': 'generate', 'succeeded': True, 'archiveBeforePublish': True, 'images': [None], 'mediaAssetKeys': pending['assetKeys']}
+        row = {'nodeId': 'generate', 'succeeded': True, 'images': [None], 'mediaAssetKeys': pending['assetKeys']}
         response = {'document': updated, 'result': {'outcome': 'completed', 'nodeResults': [row]}, 'publishedOwnerIds': [pending['ownerId']]}
         service = CanvasMcpService('t' * 40)
-        def worker(_method, _args, _saved, *, staged, worker):
+        def worker(_method, _args, _saved, *, staged, worker, commit_generation):
             staged.append(pending['ownerId'])
+            commit_generation({'node': node, 'result': row, 'ownerIds': [pending['ownerId']]})
             return response
         self.enterContext(patch.object(service, '_worker', side_effect=worker))
         run = {'worker': object(), 'workflowId': identity, 'revision': saved['revision']}

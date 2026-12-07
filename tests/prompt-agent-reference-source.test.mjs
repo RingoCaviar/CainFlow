@@ -46,8 +46,8 @@ function harness() {
     let creates = 0, reads = 0, fail = false;
     const source = createPromptAgentReferenceSource({ state,
         nodeAdapter: { getSceneReferenceImages: () => [...state.nodes.values()].map(node => ({ referenceId: `node:${node.id}`, sourceNodeId: node.id })), readSceneReferenceImage: async ref => ({ ...image, ...ref }) },
-        getHistoryMetadata: async () => [{id:1,mediaType:'image',timestamp:1},{id:2,mediaType:'video',timestamp:3},{id:3,mediaType:'image',timestamp:2}],
-        getHistoryEntry: async () => { reads++; return {image:image.dataUrl}; }, getImageAsset: async () => 'thumbnail',
+        getHistoryMetadata: async () => [{id:1,mediaType:'image',fileVersion:'v1',timestamp:1},{id:2,mediaType:'video',timestamp:3},{id:3,mediaType:'image',fileVersion:'v1',timestamp:2}],
+        getHistoryEntry: async (_, options) => { if (!options.metadataOnly) reads++; return {image:image.dataUrl,fileVersion:options.fileVersion}; }, getImageAsset: async () => 'thumbnail',
         createImportNode: () => { const id=String(++creates); state.nodes.set(id,{id,type:'ImageImport'}); return id; },
         loadImageData: async id => { if(fail) return false; state.nodes.get(id).imageImportAssetKey='media:image'; return true; }
     });
@@ -58,13 +58,13 @@ test('history catalog only includes images in descending order without loading o
 });
 test('history imports reuse unchanged persisted nodes but never changed or deleted nodes',async()=>{
     const h=harness(), options={isCurrent:()=>true};
-    const first=await h.source.importReference({historyId:'1'},options);
+    const first=await h.source.importReference({historyId:'1',historyVersion:'v1'},options);
     h.state.nodes.set('1',JSON.parse(JSON.stringify(h.state.nodes.get('1'))));
-    const second=await h.source.importReference({historyId:'1'},options);
+    const second=await h.source.importReference({historyId:'1',historyVersion:'v1'},options);
     assert.equal(first.sourceNodeId,second.sourceNodeId);assert.equal(h.creates,1);assert.equal(h.reads,1);
     h.state.nodes.get('1').imageImportAssetKey='media:changed';
-    await h.source.importReference({historyId:'1'},options);assert.equal(h.creates,2);
-    h.state.nodes.delete('2');await h.source.importReference({historyId:'1'},options);assert.equal(h.creates,3);
+    await h.source.importReference({historyId:'1',historyVersion:'v1'},options);assert.equal(h.creates,2);
+    h.state.nodes.delete('2');await h.source.importReference({historyId:'1',historyVersion:'v1'},options);assert.equal(h.creates,3);
 });
 test('history mention reuses the original only for the same saved file version', async () => {
     const h = harness();
@@ -130,15 +130,28 @@ for (const outcome of ['cancelled', 'failed', 'edited', 'switched']) {
 }
 
 test('preview reads originals without importing nodes',async()=>{
-    const h=harness();assert.equal((await h.source.readHistory({historyId:'1'})).dataUrl,image.dataUrl);assert.equal(h.creates,0);
+    const h=harness();assert.equal((await h.source.readHistory({historyId:'1',historyVersion:'v1'})).dataUrl,image.dataUrl);assert.equal(h.creates,0);
+});
+
+test('deleting the directory file while saving an Agent import leaves no attachment or new node', async () => {
+    const state = { nodes: new Map() };
+    let deleted = false;
+    const source = createPromptAgentReferenceSource({ state, nodeAdapter: { getSceneReferenceImages: () => [] },
+        getHistoryEntry: async () => deleted ? null : { fileVersion: 'v1', image: image.dataUrl },
+        createImportNode: () => { state.nodes.set('new', { id: 'new', type: 'ImageImport' }); return 'new'; },
+        discardImportNode: id => state.nodes.delete(id),
+        loadImageData: async () => { deleted = true; return true; }
+    });
+    await assert.rejects(source.importReference({ historyId: '7', historyVersion: 'v1' }, { isCurrent: () => true }), /重新选择/);
+    assert.equal(state.nodes.size, 0);
 });
 test('history origin and image identity are serialized with the import node for reopening and undo',async()=>{
-    const h=harness();await h.source.importReference({historyId:'1'},{isCurrent:()=>true});
+    const h=harness();await h.source.importReference({historyId:'1',historyVersion:'v1'},{isCurrent:()=>true});
     const serializer=createNodeSerializer({state:h.state,documentRef:{getElementById:()=>null,querySelectorAll:()=>[]}});
     const nodes=JSON.parse(JSON.stringify(serializer.serializeNodes()));
-    assert.deepEqual(nodes[0].agentReferenceSource,{historyId:'1',assetKey:'media:image'});
+    assert.deepEqual(nodes[0].agentReferenceSource,{historyId:'1',historyVersion:'v1',assetKey:'media:image'});
     h.state.nodes=new Map(nodes.map(node=>[node.id,node]));
-    await h.source.importReference({historyId:'1'},{isCurrent:()=>true});assert.equal(h.creates,1);
+    await h.source.importReference({historyId:'1',historyVersion:'v1'},{isCurrent:()=>true});assert.equal(h.creates,1);
 });
 test('a missing history original reports an error without creating a node',async()=>{
     let created=false;
@@ -198,8 +211,8 @@ test('history reference descriptions survive catalog refresh before importing', 
     };
     try {
         const source = createPromptAgentReferenceSource({ state: { nodes: new Map() }, nodeAdapter: {},
-            getHistoryMetadata: async () => [{ id: 9, mediaType: 'image', timestamp: 1 }],
-            getHistoryEntry: async () => ({ image: image.dataUrl }) });
+            getHistoryMetadata: async () => [{ id: 9, mediaType: 'image', fileVersion: 'v1', timestamp: 1 }],
+            getHistoryEntry: async () => ({ image: image.dataUrl, fileVersion: 'v1' }) });
         source.saveDescription({ historyId: '9' }, '保留蓝色背景');
         const [candidate] = await source.listHistory();
         assert.equal(candidate.description, '保留蓝色背景');

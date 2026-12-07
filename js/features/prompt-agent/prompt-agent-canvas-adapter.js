@@ -45,13 +45,16 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
     renameNode, setNodesEnabled }) {
     const activePlans = new Map();
     const executionConfigs = new Map();
-    const context = (mentionedIds = [], { includeSelection = true, selectedIds } = {}) => createCanvasContext({ workflowId: getWorkflowId(),
-        nodes: serializeNodes().map(node => node.fileImport ? { ...node, fileImportStatus: state.nodes.get(node.id)?.fileImportStatus } : node),
-        connections: state.connections,
-        selectedIds: selectedIds ?? (includeSelection ? [...state.selectedNodes] : []), mentionedIds, runningIds: [...(state.runningNodeIds || [])],
-        getGenerationContext: id => nodeAdapter?.getContext(id),
-        getVideoAspects: id => Array.from((documentRef ? getPromptAgentControl(documentRef, state.nodes.get(id), `${id}-aspect`) : null)?.options || [])
-            .filter(option => !option.disabled && !option.hidden).map(option => option.value) });
+    const context = (mentionedIds = [], { includeSelection = true, selectedIds } = {}) => ({
+        resolveSceneReferenceId: nodeAdapter?.resolveSceneReferenceId,
+        ...createCanvasContext({ workflowId: getWorkflowId(),
+            nodes: serializeNodes().map(node => node.fileImport ? { ...node, fileImportStatus: state.nodes.get(node.id)?.fileImportStatus } : node),
+            connections: state.connections,
+            selectedIds: selectedIds ?? (includeSelection ? [...state.selectedNodes] : []), mentionedIds, runningIds: [...(state.runningNodeIds || [])],
+            getGenerationContext: id => nodeAdapter?.getContext(id),
+            getVideoAspects: id => Array.from((documentRef ? getPromptAgentControl(documentRef, state.nodes.get(id), `${id}-aspect`) : null)?.options || [])
+                .filter(option => !option.disabled && !option.hidden).map(option => option.value) })
+    });
     function prepare(plan) {
         normalizePlanInputs(plan);
         return plan;
@@ -193,7 +196,7 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
             if (staged && (step.nodeId || step.type !== 'ImageImport' || step.assetKey !== staged.asset.asset_key || state.nodes.has(staged.nodeId))) {
                 throw new Error('历史原图暂存与导入节点不匹配，请重新导入。');
             }
-            if (step.assetKey && !staged && !await getImageAsset(step.assetKey)) throw new Error('本地原图缺失，不能应用方案');
+            if (step.assetKey && !staged && !await getImageAsset(step.assetKey)) throw new Error('本地原图缺失，请重新选择参考图后再应用方案。');
         }
         if (!isCurrent()) throw new Error('读取素材期间会话已变化，未创建节点');
         if (getWorkflowId() !== workflowId) throw new Error('工作流已切换');

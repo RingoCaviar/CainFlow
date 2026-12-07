@@ -49,6 +49,7 @@ function normalizeReferenceImages(images = []) {
             dataUrl: image.dataUrl,
             ...(image.description ? { description: String(image.description).trim().slice(0, 2000) } : {}),
             ...(image.referenceId ? { referenceId: String(image.referenceId) } : {}),
+            ...(typeof image.assetKey === 'string' && image.assetKey.startsWith('media:') ? { assetKey: image.assetKey } : {}),
             ...(/^@图片\d+$/.test(image.mentionToken || '') ? {
                 mentionToken: image.mentionToken,
                 ...(image.mentionOnly === true ? { mentionOnly: true } : {}),

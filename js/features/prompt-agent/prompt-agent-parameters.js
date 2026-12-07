@@ -1,3 +1,4 @@
+import { getNodeControlRoots, collectNodeControls } from '../../nodes/node-controls.js';
 import { OPENAI_GIF_FRAME_FIELDS, supportsOpenAiOutputCompression } from '../../nodes/image-parameter-controls.js';
 
 // Only parameter controls consumed by the corresponding generation request are public.
@@ -168,7 +169,7 @@ function readControlSchema(control, type) {
 }
 
 export function getPromptAgentControl(documentRef, node, id) {
-    const roots = [...new Set([node?.parameterRoot, node?.el].filter(Boolean))];
+    const roots = getNodeControlRoots(node);
     const selector = `[id="${id.replaceAll('"', '\\"')}"]`;
     for (const root of roots) {
         if (root.id === id) return root;
@@ -176,16 +177,11 @@ export function getPromptAgentControl(documentRef, node, id) {
         if (control) return control;
     }
     if (!roots.length) return documentRef.getElementById(id);
-    // Opening the node moves its count input from the form into the shared footer.
-    if (id === `${node.id}-generation-count`) {
-        const panel = node.parameterRoot?.closest?.('#image-parameter-panel');
-        if (panel?.dataset.nodeId === node.id) return panel.querySelector(selector);
-    }
     return null;
 }
 
 function hiddenByCapability(control, node, exceptFieldId = null) {
-    const boundaries = [node?.parameterRoot, node?.el].filter(Boolean);
+    const boundaries = getNodeControlRoots(node);
     if (!boundaries.length) {
         const field = control.closest?.('[hidden], .hidden');
         return Boolean(field && field.id !== exceptFieldId);
@@ -221,9 +217,9 @@ export function readPromptAgentParameterSchema(documentRef, nodeId, node = null,
     }
     const prefix = `${nodeId}-param-`;
     const protocolProperties = {};
-    const roots = [...new Set([node?.parameterRoot, node?.el].filter(Boolean))];
+    const roots = getNodeControlRoots(node);
     if (!roots.length && documentRef.getElementById(nodeId)) roots.push(documentRef.getElementById(nodeId));
-    const controls = new Set(roots.flatMap(root => [...(root.querySelectorAll?.('input[id], select[id], textarea[id]') || [])]));
+    const controls = collectNodeControls(roots, 'input[id], select[id], textarea[id]');
     for (const control of controls) {
         if (!control.id.startsWith(prefix) || control.type === 'hidden' || control.hidden || control.disabled) continue;
         const key = control.id.slice(prefix.length);

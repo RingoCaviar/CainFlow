@@ -11,6 +11,7 @@ export function describeCommerceReferenceMedia(entry) {
     if (entry.image) return { imageUrl: entry.image, previewUrl: entry.image };
     const candidate = entry.bindingId ? describeCanvasImageSlot(entry.source, entry.connection.from.port, entry.index)
         : { assetKey: entry.assetKey };
+    if (candidate && entry.bindingId) candidate.connectionId = entry.connection.id || entry.bindingId;
     if (candidate && !candidate.previewUrl && candidate.legacyAssetIndex === undefined && candidate.assetKey?.startsWith('media:')) {
         candidate.previewUrl = `/api/storage/assets/${encodeURIComponent(candidate.assetKey)}`;
     }

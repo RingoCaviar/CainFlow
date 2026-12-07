@@ -314,6 +314,15 @@
         ],
         "createdAt": "2026-12-04T06:39:23.789Z",
         "reason": "Codex 已审查：该测试夹具读取命令进度环和选项背景色，没有声明或绘制阴影。"
+      },
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "tests/fixtures/prompt-agent-reference-import.html"
+        ],
+        "createdAt": "2026-12-06T13:24:41.954Z",
+        "reason": "Agent: integration fixture loads production theme CSS to verify the Agent across themes. Its inline styles only size the panel and hide test output."
       }
     ]
   }

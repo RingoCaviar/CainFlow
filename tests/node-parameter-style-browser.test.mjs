@@ -58,6 +58,38 @@ test('every registered node uses the shared parameter surface at its normal entr
     });
 });
 
+test('floating, docked and inline editors restore the original disabled state of their own controls', { timeout: 45000 }, async () => {
+    await withAppBrowser(session, async app => {
+        for (const [type, selector] of [
+            ['ImageGenerate', '#image-parameter-panel footer input[type=number]'],
+            ['ProductRetouch', '#image-parameter-panel select[data-retouch-field=lighting]'],
+            ['VideoGenerate', '#sample-VideoGenerate-generation-count']
+        ]) {
+            if (type === 'VideoGenerate') await app.evaluate("document.getElementById('sample-VideoGenerate').click()");
+            else await openParameters(app, id(type));
+            const states = await app.evaluate(`(async () => {
+                const { state } = await import('/js/app/bootstrap.js').then(module => module.bootstrapCainFlowApp());
+                const { setNodeRunningLock } = await import('/js/nodes/node-controls.js');
+                const node = state.nodes.get(${JSON.stringify(id(type))});
+                const control = document.querySelector(${JSON.stringify(selector)});
+                const original = control.disabled;
+                const observed = [];
+                for (const disabled of [false, true]) {
+                    control.disabled = disabled;
+                    setNodeRunningLock(node, true);
+                    setNodeRunningLock(node, true);
+                    observed.push(control.disabled);
+                    setNodeRunningLock(node, false);
+                    observed.push(control.disabled);
+                }
+                control.disabled = original;
+                return observed;
+            })()`);
+            assert.deepEqual(states, [true, false, true, true], type);
+        }
+    });
+});
+
 test('inline, floating and docked selectors share seven theme palettes, sizing and keyboard operation', { timeout: 45000 }, async () => {
     await withAppBrowser(session, async app => {
         await app.evaluate(`document.head.appendChild(document.createElement('style')).textContent = '*, *::before, *::after { transition-duration: 0s !important; }'`);

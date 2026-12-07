@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createReferenceImageCatalog } from '../js/features/media/reference-image-catalog.js';
+import { createDiskStorageApi } from '../js/services/storage-disk.js';
+import { createPromptAgentReferenceSource } from '../js/features/prompt-agent/prompt-agent-reference-source.js';
+import { startHistoryImageDrag } from '../js/features/history/history-reference.js';
+import { registerPromptImageMention, resolvePromptImageMentions } from '../js/nodes/prompt-image-mentions.js';
+import { createPromptAgentNodeAdapter } from '../js/features/prompt-agent/prompt-agent-node-adapter.js';
 
 const red = 'data:image/png;base64,cmVk';
 const blue = 'data:image/png;base64,Ymx1ZQ==';
@@ -8,6 +13,101 @@ const yellow = 'data:image/png;base64,eWVsbG93';
 const remote = 'https://example.invalid/reference.png';
 const stateFor = (nodes, connections = []) => ({ nodes: new Map(nodes.map(node => [node.id, node])), connections });
 const edge = (id, from, to, port, order) => ({ id, from: { nodeId: from, port: 'image' }, to: { nodeId: to, port }, order });
+
+test('dragging a history card carries the displayed version even when its path now contains a new image', async () => {
+    const state = stateFor([]), fields = new Map();
+    const event = { dataTransfer: { setData: (name, value) => fields.set(name, value) } };
+    const getEntry = async () => ({ fileVersion: 'new', image: blue });
+    startHistoryImageDrag(event, state, { dataset: { id: '42', fileVersion: 'old' } }, getEntry);
+    assert.equal(await state.draggedHistoryImage.readImage(), '');
+    const candidate = { historyId: fields.get('application/x-cainflow-history-image'),
+        historyVersion: fields.get('application/x-cainflow-history-version') };
+    assert.deepEqual(candidate, { historyId: '42', historyVersion: 'old' });
+    const agent = createPromptAgentReferenceSource({ state, getHistoryEntry: getEntry });
+    await assert.rejects(agent.importReference(candidate, { isCurrent: () => true }), /重新选择/);
+});
+
+for (const change of ['replaced', 'deleted']) {
+    test(`canvas and Agent reject a history image ${change} during original conversion`, async t => {
+        const original = { id: 7, fileUrl: '/api/storage/library/7/file', mediaType: 'image', fileVersion: '3:10:original' };
+        let current = original;
+        const readers = [];
+        let ready;
+        const converting = new Promise(resolve => { ready = resolve; });
+        const previous = globalThis.FileReader;
+        t.after(() => { if (previous) globalThis.FileReader = previous; else delete globalThis.FileReader; });
+        globalThis.FileReader = class {
+            readAsDataURL() {
+                readers.push(() => { this.result = red; this.onload(); });
+                if (readers.length === 2) ready();
+            }
+        };
+        t.mock.method(globalThis, 'fetch', async (url, options) => {
+            if (url.endsWith('/file')) {
+                assert.equal(options.headers['X-Media-Version'], original.fileVersion);
+                return new Response(new Blob(['red'], { type: 'image/png' }));
+            }
+            return Response.json({ item: current }, { status: current ? 200 : 404 });
+        });
+        const deps = { state: stateFor([]), getHistoryMetadata: async () => [original], getHistoryEntry: createDiskStorageApi(() => ({})).getHistoryEntry };
+        const canvas = createReferenceImageCatalog(deps), agent = createPromptAgentReferenceSource(deps);
+        const [mention] = await canvas.getScene(), [attachment] = await agent.listHistory();
+        assert.equal(mention.id, attachment.referenceId);
+        const reading = Promise.all([canvas.readImage(mention).then(value => assert.equal(value, '')),
+            assert.rejects(agent.readHistory(attachment), /重新选择/)]);
+        await converting;
+        current = change === 'deleted' ? null : { ...original, fileVersion: '3:10:replacement' };
+        readers.forEach(finish => finish());
+        await reading;
+    });
+}
+
+function originalReaders() {
+    const node = { id: 'local', type: 'ImageImport', fileImport: { id: 'a'.repeat(32), kind: 'image', name: 'image.png' },
+        originalImagePreviewUrl: '/api/storage/file-imports/content?workflowId=w&nodeId=local&referenceId=' + 'a'.repeat(32) + '&v=1' };
+    const state = { ...stateFor([node]), activeWorkflowId: 'w' };
+    const catalog = createReferenceImageCatalog({ state });
+    const agent = createPromptAgentNodeAdapter({ state, documentRef: { getElementById: () => null } });
+    const [mention] = catalog.getCanvas();
+    const [reference] = agent.getSceneReferenceImages();
+    assert.equal(mention.sourceId, reference.referenceId);
+    return { node, state, catalog, agent, canvasRead: () => catalog.readImage(mention), agentRead: () => agent.readSceneReferenceImage(reference) };
+}
+
+test('both original readers reject a rebound file while its previous preview is still mounted', async t => {
+    const { node, catalog, agent, canvasRead, agentRead } = originalReaders();
+    const [selected] = catalog.getCanvas();
+    node.fileImport = { ...node.fileImport, id: 'b'.repeat(32) };
+    const fetch = t.mock.method(globalThis, 'fetch', () => { throw Error('unexpected fetch'); });
+    assert.deepEqual(catalog.getCanvas(), []);
+    assert.deepEqual(agent.getSceneReferenceImages(), []);
+    assert.equal(await catalog.readThumbnail(selected), '');
+    assert.equal(await canvasRead(), '');
+    await assert.rejects(agentRead(), /重新选择/);
+    assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('both original readers discard in-flight bytes from a replaced same-ID node and allow a later read', async t => {
+    const { node, state, canvasRead, agentRead } = originalReaders();
+    const pending = [];
+    t.mock.method(globalThis, 'fetch', () => new Promise(resolve => pending.push(() => resolve(new Response('image')))));
+    const previous = globalThis.FileReader;
+    t.after(() => { if (previous) globalThis.FileReader = previous; else delete globalThis.FileReader; });
+    globalThis.FileReader = class { readAsDataURL() { this.result = red; this.onload(); } };
+    const stale = [canvasRead(), agentRead()];
+    state.nodes.set(node.id, { ...node });
+    assert.equal(pending.length, 2);
+    pending.splice(0).forEach(resolve => resolve());
+    await Promise.all([stale[0].then(value => assert.equal(value, '')), assert.rejects(stale[1], /重新选择/)]);
+    const current = [canvasRead(), agentRead()];
+    pending.splice(0).forEach(resolve => resolve());
+    assert.equal(await current[0], red);
+    assert.equal((await current[1]).dataUrl, red);
+    const rebound = [canvasRead(), agentRead()];
+    state.nodes.get(node.id).fileImport = { ...node.fileImport, id: 'b'.repeat(32) };
+    pending.splice(0).forEach(resolve => resolve());
+    await Promise.all([rebound[0].then(value => assert.equal(value, '')), assert.rejects(rebound[1], /重新选择/)]);
+});
 
 test('connected originals and generated images share chat reference numbers in live and saved workflows', async () => {
     const reference = { id: 'b'.repeat(32), kind: 'image', name: 'cover.png' };
@@ -129,11 +229,52 @@ test('reference originals are fenced against replaced files and changed raw node
 test('legacy image-list assets resolve the original at each requested position', async () => {
     const node = { id: 'legacy', type: 'ImagePreview', data: { imageAssetKey: 'legacy', imageCount: 2 } };
     const catalog = createReferenceImageCatalog({ state: stateFor([node]), getImageAssetList: async () => [red, blue] });
-    const items = catalog.getCanvas();
+    assert.equal(await catalog.readImage(catalog.getCanvas()[1]), '');
+    const items = await catalog.getScene();
     assert.equal(items.length, 2);
     assert.equal(await catalog.readImage(items[1]), blue);
     assert.equal(await catalog.readImage({ assetKey: items[0].assetKey, legacyAssetIndex: items[0].legacyAssetIndex }), red);
 });
+
+test('a legacy batch read discards the returned original if the selected slot changed while loading', async () => {
+    const node = { id: 'gen', type: 'ImageGenerate', data: { imageAssetKey: 'batch', imageCount: 2, imageList: [red, blue] } };
+    let finish;
+    const catalog = createReferenceImageCatalog({ state: stateFor([node]),
+        getImageAssetList: () => new Promise(resolve => { finish = resolve; }) });
+    const read = catalog.readImage(catalog.getCanvas()[1]);
+    node.data.imageList = [blue, red];
+    finish([red, blue]);
+    assert.equal(await read, '');
+});
+
+for (const [change, next] of [['regeneration', [yellow, red]], ['reordering', [blue, red]], ['shortening', [red]]]) {
+    test(`legacy batch ${change} rejects the old scene mention and follows the connected position`, async () => {
+        const source = { id: 'gen', type: 'ImageGenerate', data: { imageAssetKey: 'batch', imageCount: 2, imageList: [red, blue] } };
+        const target = { id: 'chat', type: 'TextChat', data: {} };
+        const state = stateFor([source, target], [edge('e', 'gen', 'chat', 'referenceImages')]);
+        let stored = [red, blue];
+        const catalog = createReferenceImageCatalog({ state, getImageAssetList: async () => stored });
+        const upstream = () => catalog.getUpstream(target.id);
+        const selected = catalog.getCanvas()[1];
+        const range = { start: 0, end: 1 };
+        const sceneToken = registerPromptImageMention(target, selected, '@', range);
+        const connectedToken = registerPromptImageMention(target, upstream()[1], '@', range);
+        const resolve = token => resolvePromptImageMentions({ node: target, inputs: { referenceImages: stored },
+            prompts: [token], getUpstream: upstream, readImage: catalog.readImage });
+        assert.equal(await catalog.readImage(selected), blue);
+        stored = next;
+        assert.equal(await catalog.readImage(selected), '', 'stored bytes changed before the live list refreshed');
+        await assert.rejects(resolve(sceneToken), /重新选择/);
+        Object.assign(source.data, { imageCount: next.length, imageList: next });
+        await assert.rejects(resolve(sceneToken), /重新选择/);
+        if (next.length === 1) await assert.rejects(resolve(connectedToken), /重新选择/);
+        else {
+            const result = await resolve(connectedToken);
+            assert.equal(result.prompts[0], '参考图 2');
+            assert.equal(result.inputs.referenceImages[1], next[1]);
+        }
+    });
+}
 
 test('a history failure keeps canvas resources available and reports that the list is partial', async () => {
     const catalog = createReferenceImageCatalog({ state: stateFor([{ id: 'import', type: 'ImageImport', data: { image: red } }]),

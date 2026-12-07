@@ -138,6 +138,17 @@ async function main() {
                 return { fileVersion, image: `data:${mimeType};base64,${body}` };
             },
             saveMedia: async (dataUrl, nodeId) => (await rpc('stageMedia', { dataUrl, nodeId })).assetKeys[0],
+            async commitGeneration(node, result) {
+                const keys = new Set(result.mediaAssetKeys);
+                const owners = (stagedOwners.get(node.id) || []).filter(owner => owner.assetKeys.every(key => keys.has(key)));
+                stagedOwners.delete(node.id);
+                const data = { ...node.data, mediaOwnershipTemporaryOwners: [...(node.data?.mediaOwnershipTemporaryOwners || []), ...owners] };
+                await rpc('commitGeneration', { node: { ...node, data }, result: {
+                    nodeId: node.id, succeeded: result.succeeded, partialGeneration: result.partialGeneration, failureCategory: result.failureCategory,
+                    mediaAssetKeys: result.mediaAssetKeys, generatedHistory: result.generatedHistory
+                }, ownerIds: owners.map(owner => owner.ownerId) });
+                node.data = data;
+            },
             requestProvider
         });
         response = { result: projectRunResults(result), document };
@@ -162,6 +173,8 @@ async function main() {
             .map(owner => [owner.ownerId, new Set(owner.assetKeys)]));
         const publishedOwnerIds = [];
         for (const node of response.document.nodes) {
+            // Generation owners are published exclusively by commitGeneration.
+            if (command.method === 'execute' && ['ImageGenerate', 'VideoGenerate'].includes(node.type)) continue;
             const referenced = referencedAssets.get(node.id);
             const owners = (stagedOwners.get(node.id) || []).filter(owner => owner.assetKeys.every(key => referenced?.has(key)));
             if (!owners.length) continue;
