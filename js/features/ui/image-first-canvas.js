@@ -613,10 +613,6 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         position();
         surfaces?.bringToFront?.(panel);
         if (wasHidden && !view.settingsPopup?.matches(':popover-open')) entrance.play();
-        if (opening && node.type === 'ImageImport'
-            && documentRef.activeElement !== node.el.querySelector('[data-file-import-preview]')) {
-            focusImportParameters(node);
-        }
     }
     function selectOnly(node) {
         if (!state.selectedNodes.has(node.id) || state.selectedNodes.size !== 1) selectionApi.setSelection([node.id]);
@@ -784,9 +780,8 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                     || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
                 event.preventDefault();
                 event.stopPropagation();
-                const alreadyOpen = current === node && !panel.hidden;
                 select(node);
-                if (alreadyOpen) focusImportParameters(node);
+                focusImportParameters(node);
             });
         }
         const observer = new MutationObserver(records => {

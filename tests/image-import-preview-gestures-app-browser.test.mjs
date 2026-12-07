@@ -31,6 +31,25 @@ async function importImage(app) {
     await app.waitFor("document.querySelector('#media-import-drop img')?.naturalWidth>0");
 }
 
+for (const gesture of ['click', 'marquee']) {
+    test(`Delete removes a ${gesture}-selected import node`, async () => {
+        await withAppBrowser({ ...configuration, nodes: [{ id: 'media-import', type: 'ImageImport', x: 150, y: 150 }], connections: [] }, async app => {
+            if (gesture === 'click') {
+                await click(app, '#media-import-drop');
+            } else {
+                const rect = await app.evaluate("document.getElementById('media-import').getBoundingClientRect().toJSON()");
+                const end = { x: rect.right + 10, y: rect.bottom + 10 };
+                await pointer(app, 'mousePressed', { x: rect.left - 20, y: rect.top - 20 });
+                await pointer(app, 'mouseMoved', end);
+                await pointer(app, 'mouseReleased', end);
+            }
+            await app.waitFor("document.querySelector('#media-import.selected')");
+            await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Delete', code: 'Delete' });
+            assert.equal(await app.evaluate("!!document.getElementById('media-import')"), false, 'selected import still exists');
+        });
+    });
+}
+
 test('an empty import card opens parameters while its explicit file button remains available', { timeout: 30000 }, async () => {
     await withAppBrowser({ ...configuration, nodes: [{ id: 'media-import', type: 'ImageImport', x: 100, y: 90 }], connections: [] }, async app => {
         await app.waitFor("document.getElementById('media-import').classList.contains('image-first-card')");
@@ -51,6 +70,8 @@ test('an empty import card opens parameters while its explicit file button remai
         assert.equal(await app.evaluate('document.activeElement.id'), 'media-import');
         await press('Enter', 'Enter');
         await app.waitFor("document.activeElement.matches('#image-parameter-panel .image-import-mode-btn[data-mode=upload]')");
+        await press('Delete', 'Delete');
+        assert.equal(await app.evaluate("!!document.querySelector('#media-import.selected')"), true, 'a focused parameter control keeps Delete local');
         await press('Tab', 'Tab');
         assert.equal(await app.evaluate("document.activeElement.dataset.mode"), 'url');
         await press('Escape', 'Escape');
@@ -60,7 +81,7 @@ test('an empty import card opens parameters while its explicit file button remai
         await press('Escape', 'Escape');
         await app.evaluate("document.getElementById('before-import').remove()");
         await click(app, '#media-import-drop');
-        await app.waitFor("document.activeElement.matches('#image-parameter-panel .image-import-mode-btn[data-mode=upload]')");
+        await app.waitFor("!document.getElementById('image-parameter-panel').hidden && document.getElementById('canvas-container').contains(document.activeElement)");
         assert.equal(await app.evaluate('importPickerClicks'), 0, 'clicking the image area does not unexpectedly open a file picker');
         assert.equal(await app.evaluate("Boolean(document.querySelector('.fullscreen-overlay'))"), false);
         await click(app, '#media-import .image-first-empty-action');
