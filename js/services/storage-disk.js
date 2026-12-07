@@ -540,15 +540,16 @@ export function createDiskStorageApi(getState) {
     async function getHistory() { return Promise.all((await getHistoryMetadata()).map(hydrateHistory)); }
     async function getHistoryCount() { return (await getHistoryPage({ limit: 1, includeThumbs: false })).count; }
     async function getHistoryEntry(id, options = {}) {
-        const metadata = async () => {
-            const response = await requestLibrary(`/api/storage/library/${encodeURIComponent(id)}`, { cache: 'no-store' });
+        const metadata = async verify => {
+            const response = await requestLibrary(`/api/storage/library/${encodeURIComponent(id)}`, { cache: 'no-store',
+                ...(verify && options.fileVersion ? { headers: { 'X-Media-Version': options.fileVersion } } : {}) });
             return response.ok ? (await response.json()).item : null;
         };
-        const entry = await metadata();
+        const entry = await metadata(options.metadataOnly);
         if (!entry || options.fileVersion && entry.fileVersion !== options.fileVersion) return null;
         if (options.metadataOnly) return entry;
         const original = await hydrateHistory(entry, options);
-        if (options.fileVersion && (await metadata())?.fileVersion !== options.fileVersion) return null;
+        if (options.fileVersion && (await metadata(true))?.fileVersion !== options.fileVersion) return null;
         return original;
     }
     async function updateHistoryThumb(id, thumb, entry) {

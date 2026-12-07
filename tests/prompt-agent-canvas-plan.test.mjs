@@ -116,8 +116,16 @@ test('reopening a legacy plan freezes its selected second result and retains oth
     assert.ok(!edges.some(edge => edge.from.nodeId === 'gen'));
     assert.equal(plan.referenceSnapshots[plan.connections[1].from.ref], snapshot);
     assert.deepEqual(plan.connections.map(link => link.from.ref), ['other', 'reference_1']);
+    const keyedDraft = { ...draft, referenceImages: [{ sourceNodeId: 'gen', sourceImageIndex: 1, referenceId: 'canvas:gen:1:media:B' }] };
+    store.restore({ messages: [{ role: 'agent', text: '海报', promptPlan: keyedDraft }] });
+    const keyedPlan = promptPlanToCanvas(store.snapshot().messages[0].promptPlan, context);
+    assert.equal(keyedPlan.steps.find(step => step.type === 'ImageImport').assetKey, 'media:B');
+    assert.deepEqual(keyedPlan.connections.map(link => link.from.ref), ['other', 'reference_1']);
     const ordinary = promptPlanToCanvas({ ...draft, referenceImages: [{ sourceNodeId: 'gen', targetPort: 'referenceImages' }] }, context);
     assert.deepEqual(ordinary.connections, []);
+    const upstream = promptPlanToCanvas({ ...draft, referenceImages: [{ ...keyedDraft.referenceImages[0],
+        targetPort: 'referenceImages' }] }, context);
+    assert.deepEqual(upstream.connections, []);
     assert.deepEqual(projectPlanConnections(ordinary, connections, ref => ref === 'generate' ? 'target' : ref), connections);
     assert.throws(() => promptPlanToCanvas({ ...draft, referenceImages: [{ sourceNodeId: 'gen', sourceImageIndex: 1 }] }, context), /重新选择/);
 });

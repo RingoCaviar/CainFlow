@@ -121,7 +121,7 @@ def history_media(args):
         raise CanvasMcpError(413, 'The history image is too large to import.', 'media_too_large')
     encoded = base64.b64encode(body).decode('ascii')
     try:
-        current = library.get(identifier)
+        current = library.get(identifier, verify=True)
     except (OSError, ValueError) as error:
         raise CanvasMcpError(409, 'The history image changed or is unavailable. List history again.', 'stale_history') from error
     if not current or current['fileVersion'] != version:

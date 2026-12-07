@@ -22,7 +22,7 @@ class FileImportTests(unittest.TestCase):
             selections = []
             for i in range(17):
                 path = Path(folder, f'{i}.mp4')
-                path.write_bytes(bytes([i]) * STREAM_BLOCK_SIZE)
+                path.write_bytes(bytes([i]) * (8 * STREAM_BLOCK_SIZE))
                 selections.append(registry.register('w', str(i), path))
             reads = []
             class CountedReader(io.BufferedReader):
@@ -36,6 +36,34 @@ class FileImportTests(unittest.TestCase):
                         current = registry.info('w', str(i), selection['id'])
                         self.assertEqual(selection['version'], current['version'])
             self.assertEqual(sum(reads), 0)
+            with patch('backend.services.file_import._open_original_bytes', lambda p: CountedReader(io.FileIO(p, 'rb'))), patch(
+                    'backend.routes.storage_routes.file_imports', return_value=registry):
+                for offset in (0, STREAM_BLOCK_SIZE + 1):
+                    reads.clear()
+                    for i, selection in enumerate(selections):
+                        received = io.BytesIO()
+                        handler = SimpleNamespace(headers={'Range': f'bytes={offset}-{offset}'}, wfile=received,
+                                                  send_response=lambda *_: None, send_header=lambda *_: None, end_headers=lambda: None)
+                        _write_original_file(handler, ('w', str(i), selection['id']), selection['version'])
+                        self.assertEqual(received.getvalue(), bytes([i]))
+                    self.assertEqual(sum(reads), 17 * STREAM_BLOCK_SIZE)
+
+
+    def test_range_crosses_verification_blocks_in_large_file_manifest(self):
+        # Lower the proof count to exercise the large-file path with a small fixture.
+        with tempfile.TemporaryDirectory() as folder, patch('backend.services.file_import._MAX_BLOCKS_PER_FILE', 2):
+            original = b''.join(bytes([i]) * STREAM_BLOCK_SIZE for i in range(5))
+            path = Path(folder, 'large.mp4')
+            path.write_bytes(original)
+            registry = FileImports(Path(folder, 'state'))
+            ref = registry.register('w', 'video', path)
+            boundary = 3 * STREAM_BLOCK_SIZE
+            received = io.BytesIO()
+            handler = SimpleNamespace(headers={'Range': f'bytes={boundary - 1}-{boundary + 2}'}, wfile=received,
+                                      send_response=lambda *_: None, send_header=lambda *_: None, end_headers=lambda: None)
+            with patch('backend.routes.storage_routes.file_imports', return_value=registry):
+                _write_original_file(handler, ('w', 'video', ref['id']), ref['version'])
+            self.assertEqual(received.getvalue(), original[boundary - 1:boundary + 3])
 
     def test_unstamped_stream_checks_each_delivered_block_with_bounded_reads(self):
         self.check_stream_with_stamp(None)

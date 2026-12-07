@@ -73,8 +73,15 @@ WINDOWS_EXECUTABLE_EXTENSIONS = {
 STREAM_BLOCK_SIZE = 128 * 1024
 _DIGEST_BYTES = hashlib.sha256().digest_size
 _versions = OrderedDict()
+_MANIFEST_BUDGET = 32 * 1024 * 1024
+_MAX_BLOCKS_PER_FILE = 32768  # At most 1 MiB of SHA-256 proofs per original.
 _block_manifests = OrderedDict()
 _fingerprint_lock = threading.Lock()
+
+
+def _verification_block_size(size):
+    blocks = max(1, (size + STREAM_BLOCK_SIZE - 1) // STREAM_BLOCK_SIZE)
+    return STREAM_BLOCK_SIZE * ((blocks + _MAX_BLOCKS_PER_FILE - 1) // _MAX_BLOCKS_PER_FILE)
 
 
 def _version_prefix(info):
@@ -105,13 +112,13 @@ def file_import_version(source, info, block_digests=None, *, refresh=False):
             return version
 
     digest = hashlib.sha256()
-    cache_blocks = info.st_size <= STREAM_BLOCK_SIZE * (2 * 1024 * 1024 // _DIGEST_BYTES)
-    hashes = bytearray() if block_digests is not None or (key and cache_blocks) else None
+    block_size = _verification_block_size(info.st_size)
+    hashes = bytearray() if block_digests is not None or key else None
     try:
         source.seek(0)
         remaining = info.st_size
         while remaining:
-            size = min(remaining, STREAM_BLOCK_SIZE)
+            size = min(remaining, block_size)
             block = source.read(size)
             if len(block) != size:
                 raise FileImportError('原文件在读取期间发生变化，请重跑。', 'changed')
@@ -133,22 +140,26 @@ def file_import_version(source, info, block_digests=None, *, refresh=False):
             if len(_versions) > 4096:
                 expired, _ = _versions.popitem(last=False)
                 _block_manifests.pop(expired, None)
-            if cache_blocks:
-                _block_manifests[key] = bytes(hashes)
-                _block_manifests.move_to_end(key)
-                if len(_block_manifests) > 16:
-                    _block_manifests.popitem(last=False)
+            _block_manifests[key] = bytes(hashes)
+            _block_manifests.move_to_end(key)
+            # A small video costs only a few digests. Bound their combined memory,
+            # so opening another preview need not evict a useful manifest.
+            used = sum(map(len, _block_manifests.values()))
+            while used > _MANIFEST_BUDGET:
+                _, evicted = _block_manifests.popitem(last=False)
+                used -= len(evicted)
     if block_digests is not None:
         block_digests.extend(hashes)
     return version
 
 
-def verified_stream_range(source, block_digests, first, last):
-    position = first - first % STREAM_BLOCK_SIZE
+def verified_stream_range(source, block_digests, first, last, original_size):
+    block_size = _verification_block_size(original_size)
+    position = first - first % block_size
     source.seek(position)
     while position <= last:
-        block = source.read(STREAM_BLOCK_SIZE)
-        offset = position // STREAM_BLOCK_SIZE * _DIGEST_BYTES
+        block = source.read(block_size)
+        offset = position // block_size * _DIGEST_BYTES
         if not block or hashlib.sha256(block).digest() != block_digests[offset:offset + _DIGEST_BYTES]:
             _forget_fingerprint(source)
             return

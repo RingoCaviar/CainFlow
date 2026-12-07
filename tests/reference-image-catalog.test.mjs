@@ -47,7 +47,10 @@ for (const change of ['replaced', 'deleted']) {
                 assert.equal(options.headers['X-Media-Version'], original.fileVersion);
                 return new Response(new Blob(['red'], { type: 'image/png' }));
             }
-            return Response.json({ item: current }, { status: current ? 200 : 404 });
+            // During a stamp collision ordinary metadata still describes the old file.
+            const verified = options.headers?.['X-Media-Version'] === original.fileVersion;
+            const item = verified ? current : original;
+            return Response.json({ item }, { status: item ? 200 : 404 });
         });
         const deps = { state: stateFor([]), getHistoryMetadata: async () => [original], getHistoryEntry: createDiskStorageApi(() => ({})).getHistoryEntry };
         const canvas = createReferenceImageCatalog(deps), agent = createPromptAgentReferenceSource(deps);

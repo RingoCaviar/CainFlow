@@ -105,7 +105,7 @@ def _write_original_file(handler, scope, version):
         handler.end_headers()
         handler.close_connection = True
         try:
-            for chunk in verified_stream_range(source, block_digests, first, last):
+            for chunk in verified_stream_range(source, block_digests, first, last, size):
                 handler.wfile.write(chunk)
         except OSError:
             pass
@@ -161,7 +161,7 @@ def handle_get(handler):
                     write_bytes(handler, media[1], content_type=media[0],
                                 headers={'Cache-Control': 'no-store', **_image_headers(media[0])})
             else:
-                item = library.get(int(path.rsplit('/', 1)[-1]))
+                item = library.get(int(path.rsplit('/', 1)[-1]), verify=bool(handler.headers.get('X-Media-Version')))
                 write_json(handler, {'item': item}, status=200 if item else 404)
         except (OSError, ValueError, StorageError) as error:
             message = '读取历史图片失败，请检查 CainFlow 的保存目录' if image_only and isinstance(error, OSError) else str(error)

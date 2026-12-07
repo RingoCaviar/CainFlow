@@ -774,12 +774,13 @@ export function promptPlanToCanvas(prompt, context, { message = '' } = {}) {
         const source = context.nodes.find(node => node.id === image.sourceNodeId);
         const positional = image.targetPort || image.images || image.mentionMode === 'upstream';
         const snapshot = !positional && generatedSnapshot(image, source);
-        const legacySelection = source?.type === 'ImageGenerate' && Number.isInteger(image.sourceImageIndex)
-            && !image.referenceId && !positional && !image.assetKeys && !image.imageCount;
+        const legacySelection = source?.type === 'ImageGenerate' && !positional
+            && (image.referenceId?.startsWith('canvas:') || !image.referenceId && !image.assetKeys && !image.imageCount
+                && (image.assetKey || Number.isInteger(image.sourceImageIndex)));
         if (keepConnections && !snapshot && !legacySelection) {
             if (image.referenceId && existingReferences.some(link => link.from.nodeId === image.sourceNodeId)) {
                 bindSceneReference(image, context, sceneReferences, true);
-                if (source?.type === 'ImageGenerate' && (source.assets.length !== 1
+                if (!positional && source?.type === 'ImageGenerate' && (source.assets.length !== 1
                     || source.assets[0] !== recordedReferenceAssetKey(image))) {
                     fail('请将选中的生成原图单独导入后重新选择。');
                 }

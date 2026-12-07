@@ -1,0 +1,70 @@
+"""Delete the directory entry whose original bytes were verified."""
+import os
+import tempfile
+
+
+if os.name == 'nt':
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    _kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    _open = _kernel.CreateFileW
+    _open.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                      wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    _open.restype = wintypes.HANDLE
+    _dispose = _kernel.SetFileInformationByHandle
+    _dispose.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    _dispose.restype = wintypes.BOOL
+    _kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+
+
+def _delete_windows(path, verify):
+    # GENERIC_READ | DELETE, share read only, OPEN_EXISTING, OPEN_REPARSE_POINT.
+    # Conflicting writers and renames fail until this verified handle closes.
+    handle = _open(path, 0x80010000, 1, None, 3, 0x00200000, None)
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except OSError:
+        _kernel.CloseHandle(handle)
+        raise
+    with os.fdopen(fd, 'rb') as source:
+        verify(source)
+        disposition = ctypes.c_ubyte(1)
+        if not _dispose(handle, 4, ctypes.byref(disposition), ctypes.sizeof(disposition)):  # FileDispositionInfo
+            raise ctypes.WinError(ctypes.get_last_error())
+
+
+def _delete_posix(path, verify):
+    # POSIX unlink takes a name. Claim the entry with one atomic rename before
+    # inspecting it, so a replacement at the public name is never unlinked.
+    directory = tempfile.mkdtemp(prefix='.cainflow-delete-', dir=os.path.dirname(path))
+    claimed = os.path.join(directory, os.path.basename(path))
+    try:
+        os.rename(path, claimed)
+        try:
+            fd = os.open(claimed, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, 'rb') as source:
+                verify(source)
+            os.unlink(claimed)
+        except BaseException:
+            # Never overwrite a concurrently created entry. Keep both originals
+            # and report the recovery location when the public name is occupied.
+            try:
+                os.link(claimed, path, follow_symlinks=False)
+            except OSError as error:
+                raise ValueError(f'文件已变化，已保留原文件：{claimed}') from error
+            os.unlink(claimed)
+            raise
+    finally:
+        if not os.path.lexists(claimed):
+            os.rmdir(directory)
+
+
+def delete_verified_file(path, verify):
+    if os.name == 'nt':
+        _delete_windows(path, verify)
+    else:
+        _delete_posix(path, verify)

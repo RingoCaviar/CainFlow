@@ -9,6 +9,7 @@ from pathlib import Path
 
 from backend.services.storage_service import StorageError, StorageService
 from backend.services.media_library import MediaLibrary
+from backend.services.history_file_delete import delete_verified_file
 
 
 class MediaLibraryTests(unittest.TestCase):
@@ -269,6 +270,73 @@ class MediaLibraryTests(unittest.TestCase):
                 current = library.get(original['id'])
                 self.assertTrue(library.delete(current['id'], current['fileVersion']))
 
+    def test_delete_does_not_unlink_file_rewritten_after_lookup(self):
+        with tempfile.TemporaryDirectory() as root:
+            library = MediaLibrary(self.make_store(root))
+            item = library.save({'mimeType': 'image/png'}, b'AAA')
+            path = Path(item['directory'], item['relativePath'])
+            lookup = library._current_row
+
+            def rewrite_after_lookup(*args, **kwargs):
+                row = lookup(*args, **kwargs)
+                info = path.stat()
+                path.write_bytes(b'BBB')
+                os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+                return row
+
+            with patch.object(library, '_current_row', rewrite_after_lookup), self.assertRaisesRegex(ValueError, '文件已变化'):
+                library.delete(item['id'], item['fileVersion'])
+            self.assertEqual(path.read_bytes(), b'BBB')
+
+    def test_delete_remains_bound_to_verified_original_until_removal(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root, 'history.png')
+            path.write_bytes(b'AAA')
+
+            def verify(source):
+                self.assertEqual(source.read(), b'AAA')
+                if os.name == 'nt':
+                    with self.assertRaises(PermissionError):
+                        path.write_bytes(b'BBB')
+                    replacement = Path(root, 'replacement.png')
+                    replacement.write_bytes(b'BBB')
+                    with self.assertRaises(PermissionError):
+                        os.replace(replacement, path)
+                else:
+                    path.write_bytes(b'BBB')
+
+            delete_verified_file(str(path), verify)
+            if os.name == 'nt':
+                self.assertFalse(path.exists())
+            else:
+                self.assertEqual(path.read_bytes(), b'BBB')
+
+    def test_stale_note_and_thumbnail_operations_verify_original_digest(self):
+        thumb = 'data:image/png;base64,QUFB'
+        for action in ('note', 'read_thumbnail', 'update_thumbnail'):
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as root, patch(
+                    'backend.services.media_library._change_stamp', return_value='same'):
+                library = MediaLibrary(self.make_store(root))
+                item = library.save({'mimeType': 'image/png'}, b'AAA')
+                identifier, version = item['id'], item['fileVersion']
+                library.update_thumbnail(identifier, thumb, version)
+                path = Path(item['directory'], item['relativePath'])
+                info = path.stat()
+                path.write_bytes(b'BBB')
+                os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+                if action == 'read_thumbnail':
+                    self.assertIsNone(library.read_thumbnail(identifier, version))
+                else:
+                    with self.assertRaisesRegex(ValueError, '文件已变化'):
+                        if action == 'note':
+                            library.set_note(identifier, 'old note', version)
+                        else:
+                            library.update_thumbnail(identifier, thumb, version)
+                current = library.get(identifier)
+                self.assertNotEqual(current['fileVersion'], version)
+                self.assertFalse(current.get('note'))
+                self.assertFalse(current.get('thumb'))
+
     def test_same_name_size_and_mtime_do_not_rebind_an_image_reference(self):
         for replace in (True, False):
             with self.subTest(replace=replace), tempfile.TemporaryDirectory() as root:
@@ -290,7 +358,7 @@ class MediaLibraryTests(unittest.TestCase):
                 self.assertEqual(b'BBB', library.read(current['id'], current['fileVersion'])[1])
 
     def test_versioned_read_rechecks_the_open_file_after_reading_original_bytes(self):
-        with tempfile.TemporaryDirectory() as root:
+        with tempfile.TemporaryDirectory() as root, patch('backend.services.media_library._change_stamp', return_value='same'):
             library = MediaLibrary(self.make_store(root))
             item = library.save({'mimeType': 'image/png'}, b'AAA')
             path = Path(item['directory'], item['relativePath'])

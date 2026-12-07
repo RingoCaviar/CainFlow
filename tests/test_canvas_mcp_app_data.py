@@ -1,6 +1,7 @@
 import base64
 import concurrent.futures
 import json
+import os
 import tempfile
 import threading
 import unittest
@@ -16,6 +17,26 @@ from backend.services.storage_service import StorageService
 
 
 class CanvasMcpGeneratedHistoryTests(unittest.TestCase):
+    def test_history_media_rechecks_bytes_after_encoding_on_stamp_collision(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        storage = StorageService(database_path=str(root / 'db'), assets_dir=str(root / 'assets'),
+                                 temp_dir=str(root / 'temp'), exports_dir=str(root / 'exports'))
+        self.enterContext(patch.object(canvas_mcp_app_data, 'storage_service', storage))
+        self.enterContext(patch('backend.services.media_library._change_stamp', return_value='same'))
+        item = MediaLibrary(storage).save({'mimeType': 'image/png'}, b'AAA')
+        path = Path(item['directory'], item['relativePath'])
+        info = path.stat()
+        encode = base64.b64encode
+
+        def replace_during_encoding(data):
+            path.write_bytes(b'BBB')
+            os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+            return encode(data)
+
+        with patch.object(base64, 'b64encode', replace_during_encoding), self.assertRaises(CanvasMcpError) as stale:
+            canvas_mcp_app_data.history_media({'id': item['id'], 'fileVersion': item['fileVersion']})
+        self.assertEqual(stale.exception.code, 'stale_history')
+
     def test_archives_only_current_successful_generation_in_saved_export_directory(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         storage = StorageService(database_path=str(root / 'cache.db'), assets_dir=str(root / 'cache'),

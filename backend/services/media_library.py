@@ -13,6 +13,7 @@ import uuid
 from contextlib import ExitStack, contextmanager
 
 from backend.services.file_change_time import file_change_time
+from backend.services.history_file_delete import delete_verified_file
 from backend.services.storage_service import StorageError
 from backend.services.svg_image import SVG_MIME, validate_static_svg
 
@@ -333,9 +334,9 @@ class MediaLibrary:
             except FileNotFoundError:
                 return None
 
-    def get(self, identifier):
+    def get(self, identifier, *, verify=False):
         with self.storage._lock:
-            row = self._current_row(identifier)
+            row = self._current_row(identifier, verify=verify)
             return self._item(row) if row else None
 
     def read(self, identifier, version=None):
@@ -368,18 +369,18 @@ class MediaLibrary:
                     if digest != metadata['_imageDigest']:
                         self._current_row(identifier, verify=True)
                         raise ValueError('文件已变化，请重新选择历史图片')
-                    if stamp is None:
-                        file.seek(0)
-                        if hashlib.file_digest(file, 'sha256').hexdigest() != digest:
-                            raise ValueError('文件已变化，请重新选择历史图片')
-                        check_version()
+                    file.seek(0)
+                    if hashlib.file_digest(file, 'sha256').hexdigest() != digest:
+                        self._current_row(identifier, verify=True)
+                        raise ValueError('文件已变化，请重新选择历史图片')
+                    check_version()
                 if row['mime'] == SVG_MIME:
                     validate_static_svg(body)
                 return row['mime'], body
 
     def read_thumbnail(self, identifier, version):
         with self.storage._lock:
-            row = self._current_row(identifier)
+            row = self._current_row(identifier, verify=True)
             if not row or version != self._version(row):
                 return None
             info = os.stat(self._path(row))
@@ -396,7 +397,7 @@ class MediaLibrary:
             raise ValueError('缩略图格式无效')
         body = base64.b64decode(thumb.split(',', 1)[1], validate=True)
         with self.storage._lock:
-            row = self._current_row(identifier)
+            row = self._current_row(identifier, verify=True)
             if not row:
                 raise ValueError('文件不存在，请刷新历史')
             info = os.stat(self._path(row))
@@ -417,7 +418,7 @@ class MediaLibrary:
         if not isinstance(version, str) or not re.fullmatch(r'[0-9]{1,20}:-?[0-9]{1,20}(?::[0-9a-f]{64})?', version):
             raise ValueError('请提供本次读取的历史图片版本')
         with self.storage._lock:
-            row = self._current_row(identifier)
+            row = self._current_row(identifier, verify=True)
             if not row or not row['mime'].startswith('image/'):
                 raise ValueError('当前保存目录中找不到这张历史图片')
             try:
@@ -440,11 +441,20 @@ class MediaLibrary:
             if not row:
                 return False
             path = self._path(row)
-            info = os.stat(path)
-            if (version != self._version(row) or (info.st_size, info.st_mtime_ns) != (row['size'], row['mtime'])
-                    or row['mime'].startswith('image/') and _file_id(info) != json.loads(row['metadata'])['_imageFileId']):
+            if version != self._version(row):
                 raise ValueError('文件已变化，请刷新历史后重新确认删除')
-            os.unlink(path)
+            metadata = json.loads(row['metadata'])
+
+            def verify(file):
+                info = os.fstat(file.fileno())
+                if (not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400
+                        or (info.st_size, info.st_mtime_ns) != (row['size'], row['mtime'])):
+                    raise ValueError('文件已变化，请刷新历史后重新确认删除')
+                if row['mime'].startswith('image/') and (_file_id(info) != metadata['_imageFileId']
+                        or hashlib.file_digest(file, 'sha256').hexdigest() != metadata['_imageDigest']):
+                    raise ValueError('文件已变化，请刷新历史后重新确认删除')
+
+            delete_verified_file(path, verify)
             with self._db() as db:
                 db.execute("UPDATE files SET status='deleted' WHERE id=?", (int(identifier),))
             # Only release the history cache owner. Other workflow/undo owners remain valid.

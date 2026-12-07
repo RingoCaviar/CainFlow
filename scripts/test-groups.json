@@ -649,7 +649,7 @@
     "tests/test_diagnostic_service.py": {"tier": "python", "groups": ["backend"]},
     "tests/test_file_import.py": {"tier": "python", "groups": ["desktop", "backend", "workflow"], "sources": ["backend/services/file_change_time.py", "backend/desktop.py", "backend/handler.py", "backend/routes/storage_routes.py", "backend/services/desktop_bridge.py", "backend/services/file_import.py", "backend/services/log_service.py", "backend/services/proxy_service.py", "backend/webview2_runtime.py"]},
     "tests/test_http_server_lifecycle.py": {"tier": "python", "groups": ["backend"]},
-    "tests/test_media_library.py": {"tier": "python", "groups": ["media", "backend"], "sources": ["backend/services/file_change_time.py", "backend/services/svg_image.py"]},
+    "tests/test_media_library.py": {"tier": "python", "groups": ["media", "backend"], "sources": ["backend/services/file_change_time.py", "backend/services/history_file_delete.py", "backend/services/svg_image.py"]},
     "tests/test_media_safety_gate.py": {"tier": "python", "groups": ["media", "backend"]},
     "tests/test_notification_routes.py": {"tier": "python", "groups": ["ui", "backend"]},
     "tests/test_prompt_agent_media.py": {"tier": "python", "groups": ["agent", "media", "backend"]},
