@@ -1,5 +1,5 @@
 import { isMultiConnectionInput } from '../../nodes/reference-image-ports.js';
-import { recordedReferenceAssetKey } from './prompt-agent-result-reference.js';
+import { hasKeyedCanvasSnapshot, recordedReferenceAssetKey } from './prompt-agent-result-reference.js';
 import { FILE_ATTACHMENTS_PORT } from '../execution/model-file-attachments.js';
 import { agentNodeDefinition as getNodeDefinition, isReferencePort, normalizePlanInputs, assertReferenceInputsPreserved, referenceManifest, projectPlanConnections, matchesDisconnectPort, isAuthorizedExactDisconnect } from './prompt-agent-reference-inputs.js';
 import { CANVAS_CREATABLE_TYPES, CANVAS_FIELDS, CANVAS_NODE_PATCH_FIELDS, CANVAS_SCALAR_RULES, CANVAS_TYPES,
@@ -308,7 +308,7 @@ function planReferenceAssetKey(reference, source) {
 }
 
 function generatedSnapshot(reference, source) {
-    return Boolean(reference.dataUrl && (source?.type === 'ImageGenerate' || reference.runId));
+    return Boolean(reference.dataUrl && (source?.type === 'ImageGenerate' || reference.runId || !source && hasKeyedCanvasSnapshot(reference)));
 }
 
 export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds = [], images = [], referencePolicy, explicitInputChanges = false, batchSourceNodeIds = [] } = {}) {

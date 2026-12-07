@@ -5,6 +5,7 @@ import { buildHistoryCardMarkup } from '../js/features/history/history-utils.js'
 import { createDiskStorageApi } from '../js/services/storage-disk.js';
 
 function createPanelDocument() {
+    const badge = {};
     const list = {
         innerHTML: '',
         replaceChildren() {},
@@ -16,12 +17,32 @@ function createPanelDocument() {
     return {
         getElementById(id) {
             if (id === 'history-list') return list;
+            if (id === 'history-total-count') return badge;
             return null;
         },
         querySelector() { return null; },
-        list
+        list, badge
     };
 }
+
+test('history sidebar follows the scan cursor past a full page of unreadable files', async () => {
+    const documentRef = createPanelDocument();
+    const state = { selectedHistoryIds: new Set() };
+    const requests = [];
+    const panel = createHistoryPanelApi({ state, documentRef, windowRef: {},
+        getHistoryPage: async options => {
+            requests.push(options);
+            return { count: 101, items: options.offset ? [{ id: 101, model: 'healthy', timestamp: 1 }] : [],
+                nextOffset: options.offset ? null : 100 };
+        }
+    });
+    await panel.renderHistoryList();
+    assert.deepEqual(requests, [{ limit: 100 }, { offset: 100, limit: 100 }]);
+    assert.deepEqual(state.historyVisibleItems.map(item => item.id), [101]);
+    assert.match(documentRef.list.innerHTML, /data-id="101"/);
+    assert.equal(documentRef.badge.textContent, `共 101 条`);
+    assert.doesNotMatch(documentRef.list.innerHTML, /暂无历史记录|侧栏仅显示/);
+});
 
 test('history sidebar hydrates a missing video thumbnail from the persisted video', async () => {
     const documentRef = createPanelDocument();

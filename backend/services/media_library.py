@@ -13,7 +13,7 @@ import uuid
 from contextlib import ExitStack, contextmanager
 
 from backend.services.file_change_time import file_change_time
-from backend.services.history_file_delete import delete_verified_file
+from backend.services.history_file_delete import RECOVERY_DIR_PREFIX, delete_verified_file
 from backend.services.storage_service import StorageError
 from backend.services.svg_image import SVG_MIME, validate_static_svg
 
@@ -268,7 +268,8 @@ class MediaLibrary:
                     if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
                         continue
                     if stat.S_ISDIR(info.st_mode):
-                        pending.append(entry.path)
+                        if not entry.name.startswith(RECOVERY_DIR_PREFIX):
+                            pending.append(entry.path)
                     elif stat.S_ISREG(info.st_mode) and os.path.splitext(entry.name)[1].lower() in IMAGE_EXTENSIONS | VIDEO_EXTENSIONS:
                         yield os.path.relpath(entry.path, root), info
 
@@ -392,6 +393,22 @@ class MediaLibrary:
                 return match.group(1), base64.b64decode(match.group(2), validate=True)
             return None
 
+    def _update_versioned_metadata(self, row, fields):
+        metadata = json.loads(row['metadata'])
+        paths = ','.join('?,?' for _ in fields)
+        values = []
+        for name, value in fields.items():
+            values.extend(('$.' + name, value))
+        with self._db() as db:
+            result = db.execute(f"UPDATE files SET metadata=json_set(metadata,{paths}) "
+                                "WHERE id=? AND root=? AND status='ready' AND size=? AND mtime=? "
+                                "AND json_extract(metadata,'$._imageFileId') IS ? "
+                                "AND json_extract(metadata,'$._imageDigest') IS ?",
+                                (*values, row['id'], row['root'], row['size'], row['mtime'],
+                                 metadata.get('_imageFileId'), metadata.get('_imageDigest')))
+            if result.rowcount != 1:
+                raise ValueError('文件已变化，请刷新历史后重新选择图片')
+
     def update_thumbnail(self, identifier, thumb, version=None):
         if not isinstance(thumb, str) or len(thumb) > 700000 or not thumb.startswith(('data:image/webp;base64,', 'data:image/jpeg;base64,', 'data:image/png;base64,')):
             raise ValueError('缩略图格式无效')
@@ -403,10 +420,7 @@ class MediaLibrary:
             info = os.stat(self._path(row))
             if version != self._version(row) or (info.st_size, info.st_mtime_ns) != (row['size'], row['mtime']):
                 raise ValueError('文件已变化，请刷新历史')
-            with self._db() as db:
-                db.execute("UPDATE files SET metadata=json_set(metadata,'$.thumb',?,'$.thumbSizeBytes',?) "
-                           "WHERE id=? AND status='ready' AND size=? AND mtime=?",
-                           (thumb, len(body), int(identifier), row['size'], row['mtime']))
+            self._update_versioned_metadata(row, {'thumb': thumb, 'thumbSizeBytes': len(body)})
 
     def set_note(self, identifier, note, version):
         self.storage.assert_storage_writable()
@@ -427,12 +441,7 @@ class MediaLibrary:
                 raise ValueError('历史图片不可用，请刷新历史后重试') from error
             if version != self._version(row) or (info.st_size, info.st_mtime_ns) != (row['size'], row['mtime']):
                 raise ValueError('文件已变化，请刷新历史后重新选择图片')
-            with self._db() as db:
-                result = db.execute("UPDATE files SET metadata=json_set(metadata,'$.note',?) "
-                                    "WHERE id=? AND root=? AND status='ready' AND size=? AND mtime=?",
-                                    (note, identifier, row['root'], row['size'], row['mtime']))
-                if result.rowcount != 1:
-                    raise ValueError('文件已变化，请刷新历史后重新选择图片')
+            self._update_versioned_metadata(row, {'note': note})
             return {'id': identifier, 'fileVersion': version, 'note': note}
 
     def delete(self, identifier, version=None):

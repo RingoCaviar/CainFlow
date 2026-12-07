@@ -96,6 +96,7 @@ test('an explicit image history version reads original bytes from only the regis
     const calls = [];
     t.mock.method(globalThis, 'fetch', async (url, options) => {
         calls.push({ url, options });
+        if (!url.endsWith('/file')) return Response.json({ item: { fileVersion: '17:999' } });
         return new Response('original-history-image', { headers: { 'Content-Type': 'image/avif' } });
     });
     const storage = createDiskStorageApi(() => ({}));
@@ -107,7 +108,32 @@ test('an explicit image history version reads original bytes from only the regis
     assert.deepEqual(calls, [{
         url: '/api/storage/library/-42/file',
         options: { cache: 'no-store', redirect: 'error', headers: { 'X-Media-Version': '17:999' } }
+    }, {
+        url: '/api/storage/library/-42',
+        options: { cache: 'no-store', headers: { 'X-Media-Version': '17:999' } }
     }]);
+});
+
+test('versioned history blobs are discarded after replacement or deletion during the body read', async t => {
+    let finishBody, startBody, current;
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+        assert.equal(options.headers['X-Media-Version'], '3:100');
+        if (!url.endsWith('/file')) return current ? Response.json({ item: current }) : new Response(null, { status: 404 });
+        return { ok: true, headers: new Headers({ 'Content-Type': 'image/png' }), blob() {
+            startBody();
+            return new Promise(resolve => { finishBody = () => resolve(new Blob(['old'])); });
+        } };
+    });
+    const storage = createDiskStorageApi(() => ({}));
+    for (const replacement of [null, { fileVersion: '3:101' }]) {
+        current = { fileVersion: '3:100' };
+        const started = new Promise(resolve => { startBody = resolve; });
+        const pending = storage.getHistoryImageBlob(1, { fileVersion: current.fileVersion });
+        await started;
+        current = replacement;
+        finishBody();
+        assert.equal(await pending, null);
+    }
 });
 
 test('history import ownership does not write after scope closes during blob conversion', async t => {

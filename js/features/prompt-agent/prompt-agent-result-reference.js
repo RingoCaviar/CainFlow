@@ -23,6 +23,17 @@ export function recordedReferenceAssetKey(reference) {
     return encoded;
 }
 
+export function hasKeyedCanvasSnapshot(reference) {
+    if (!reference.sourceNodeId || !reference.dataUrl?.startsWith('data:image/') || reference.targetPort
+        || reference.images || reference.mentionMode === 'upstream') return false;
+    if (!reference.referenceId?.startsWith('canvas:') && !reference.referenceId?.startsWith('result:') && !reference.runId) return false;
+    try {
+        return /^media:[0-9a-f]{64}$/.test(recordedReferenceAssetKey(reference));
+    } catch {
+        return false;
+    }
+}
+
 export async function restoreGeneratedReference(reference, context) {
     if (!context?.nodes.some(node => node.id === reference.sourceNodeId && node.type === 'ImageGenerate')) return reference;
     const recorded = recordedReferenceAssetKey(reference);

@@ -6,7 +6,7 @@ import { createPromptAgentConversationStore } from '../js/features/prompt-agent/
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createPromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
-import { normalizeCanvasPlan, projectCanvasPlan } from '../js/features/prompt-agent/prompt-agent-canvas-plan.js';
+import { normalizeCanvasPlan, projectCanvasPlan, promptPlanToCanvas } from '../js/features/prompt-agent/prompt-agent-canvas-plan.js';
 
 function harness(options = {}) {
     const state = { nodes: new Map(), connections: [], selectedNodes: new Set(), undoStack: [], redoStack: [], runningNodeIds: new Set(), workflowTabs: [], workflowOrder: [], workflowFolders: [] };
@@ -22,7 +22,25 @@ function harness(options = {}) {
     return { state, manager, add, serialize };
 }
 
-test('applying a reopened conversation restores a cleaned original under the new import node owner', async () => {
+test('instantiating and applying a plan both recheck the explicitly selected original', async () => {
+    const { state, add, serialize } = harness();
+    add('source', '');
+    Object.assign(state.nodes.get('source'), { type: 'ImageImport', importMode: 'url', imageUrl: 'https://example.test/A' });
+    const referenceId = () => JSON.stringify(['source', 0, 'url', state.nodes.get('source').imageUrl]);
+    const nodeAdapter = { getContext: () => null, resolveSceneReferenceId: ref => ref.referenceId === referenceId() ? referenceId() : null };
+    const adapter = createPromptAgentCanvasAdapter({ state, serializeNodes: serialize, getWorkflowId: () => 'w', nodeAdapter });
+    const draft = { version: 1, steps: [{ id: 'g', type: 'ImageGenerate', parameters: { prompt: '海报' } }],
+        connections: [{ from: { ref: 'source', port: 'image' }, to: { ref: 'g', port: 'referenceImages' } }] };
+    const plan = normalizeCanvasPlan(draft, adapter.context(), { images: [{ imageId: 'picked', origins: ['本轮附件'],
+        reference: { sourceNodeId: 'source', referenceId: referenceId() } }], referencePolicy: { intent: 'edit' } });
+    const instance = adapter.instantiate(plan);
+    state.nodes.get('source').imageUrl = 'https://example.test/B';
+    assert.throws(() => adapter.instantiate(plan), /参考图已变化/);
+    await assert.rejects(adapter.apply(instance, ''), /参考图已变化/);
+    assert.deepEqual([...state.nodes.keys()], ['source']);
+});
+
+async function assertCleanedSnapshotRestored({ deleteSource }) {
     const { state, manager, serialize, add } = harness();
     Object.assign(state, { models: [], providers: [], canvas: { zoom: 1 } });
     add('gen', '');
@@ -32,8 +50,14 @@ test('applying a reopened conversation restores a cleaned original under the new
     const key = 'media:' + createHash('sha256').update(original).digest('hex');
     const store = createPromptAgentConversationStore();
     store.restore({ messages: [{ role: 'user', text: '使用第二张', referenceImages: [
-        { sourceNodeId: 'gen', sourceImageIndex: 1, dataUrl: snapshot }
+        { sourceNodeId: 'gen', sourceImageIndex: 1, dataUrl: snapshot,
+            ...(deleteSource ? { referenceId: `canvas:gen:1:${key}` } : {}) }
     ] }] });
+    if (deleteSource) {
+        state.nodes.delete('gen');
+        store.removeNodeReferences(['gen']);
+        store.restore(store.snapshot());
+    }
     const writes = [], cancellations = [];
     let committed = false;
     const adapter = createPromptAgentCanvasAdapter({ state, documentRef: { body: { children: [] } },
@@ -53,6 +77,14 @@ test('applying a reopened conversation restores a cleaned original under the new
     });
     const message = '导入之前选择的第二张图';
     const conversation = store.snapshot();
+    if (deleteSource) {
+        const restored = promptPlanToCanvas({ prompt: '海报', referenceImages: conversation.messages[0].referenceImages }, adapter.context());
+        assert.equal(restored.referenceSnapshots.reference_1, snapshot);
+        assert.equal(restored.steps.find(step => step.id === 'reference_1').assetKey, key);
+        restored.referenceSnapshots.reference_1 = 'data:image/png;base64,QQ==';
+        await assert.rejects(adapter.apply(restored, ''), /无法确认参考图快照/);
+        assert.equal(writes.length, 0);
+    }
     const model = { id: 'chat', modelId: 'test', protocol: 'openai', providerIds: ['p'] };
     const { canvasPlan: plan } = await createPromptAgentModelReply({ message, model, models: [model], conversation,
         canvasContext: adapter.context(), workflowReferenceImages: conversation.messages[0].referenceImages,
@@ -65,7 +97,7 @@ test('applying a reopened conversation restores a cleaned original under the new
     assert.doesNotMatch(JSON.stringify(projectCanvasPlan(plan)), /base64/);
     await assert.rejects(adapter.apply(plan, ''), /保存失败/);
     assert.deepEqual(cancellations, [['w', writes[0].nodeId, writes[0].op]]);
-    assert.equal(state.nodes.size, 1);
+    assert.equal(state.nodes.size, deleteSource ? 0 : 1);
     committed = true;
     await adapter.apply(plan, '');
     const node = state.nodes.get(plan.bindings.photo);
@@ -73,7 +105,13 @@ test('applying a reopened conversation restores a cleaned original under the new
     assert.equal(node.data.imageImportAssetKey, key);
     assert.deepEqual(node.data.mediaOwnershipTemporaryOwners, [{ ownerId: writes[1].op, assetKeys: [key] }]);
     assert.equal(cancellations.length, 1);
-});
+}
+
+test('applying a reopened conversation restores a cleaned original under the new import node owner',
+    () => assertCleanedSnapshotRestored({ deleteSource: false }));
+
+test('deleting a generated source preserves a legacy selected snapshot across reopen and cache cleanup',
+    () => assertCleanedSnapshotRestored({ deleteSource: true }));
 
 test('multi-node canvas commit adds exactly one undo entry; undo/redo preserve whole graph without rerunning', async () => {
     const { state, manager, add } = harness(); add('old', 'before');

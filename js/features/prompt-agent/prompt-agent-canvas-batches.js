@@ -1,5 +1,6 @@
 import { nodeBounds, findViewportNodePosition, setNodePosition } from '../execution/node-placement.js';
 import { canvasBaseline, cloneCanvasValue } from './prompt-agent-canvas-context.js';
+import { assertCanvasSceneReferences } from './prompt-agent-canvas-plan.js';
 import { normalizePlanInputs, projectPlanConnections } from './prompt-agent-reference-inputs.js';
 
 export function batchBaseline(plan, context, ignoreOutputs = []) {
@@ -10,6 +11,7 @@ export function batchBaseline(plan, context, ignoreOutputs = []) {
 
 // A proposal is a reusable recipe. Its instances own all mutable graph/run state.
 export function instantiateCanvasPlan(template, current) {
+    assertCanvasSceneReferences(template, current);
     const saved = JSON.parse(template.baseline);
     const originalIds = template.steps.map(step => step.nodeId).filter(Boolean);
     const ids = new Set(template.dependencies);
@@ -52,7 +54,7 @@ export function instantiateCanvasPlan(template, current) {
     const dependencies = [...new Set(instanceConnections.filter(edge => !internal.has(edge.from.ref)).map(edge => edge.from.ref))];
     const instance = normalizePlanInputs({ version: 1, id: crypto.randomUUID(), templateId: template.id, workflowId: template.workflowId,
         steps, connections: instanceConnections, order: [...template.order], dependencies, disconnects: [], deletes: [], bindings: {}, runs: [],
-        ...Object.fromEntries(['referenceSnapshots','modelOverrides','providerOverrides','thinkingOverrides','agentSizes','agentProviders','newCreativeTask','imageBatch','explicitImageParameters'].filter(key => template[key] !== undefined).map(key => [key, cloneCanvasValue(template[key])])) });
+        ...Object.fromEntries(['sceneReferences','referenceSnapshots','modelOverrides','providerOverrides','thinkingOverrides','agentSizes','agentProviders','newCreativeTask','imageBatch','explicitImageParameters'].filter(key => template[key] !== undefined).map(key => [key, cloneCanvasValue(template[key])])) });
     instance.baseline = batchBaseline(instance, current);
     return instance;
 }

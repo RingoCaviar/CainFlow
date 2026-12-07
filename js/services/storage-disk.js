@@ -583,7 +583,9 @@ export function createDiskStorageApi(getState) {
                 });
                 const mime = (response.headers.get('Content-Type') || '').split(';')[0];
                 if (!response.ok || !/^image\/(?:png|jpeg|webp|gif|bmp|avif|svg\+xml)$/.test(mime)) return null;
-                return await response.blob();
+                const blob = await response.blob();
+                const current = await getHistoryEntry(id, { fileVersion, metadataOnly: true });
+                return current ? blob : null;
             } catch {
                 return null;
             }

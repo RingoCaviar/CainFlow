@@ -1,3 +1,4 @@
+import { hasKeyedCanvasSnapshot } from './prompt-agent-result-reference.js';
 import { findConfirmedCreativeRequest, restoreCreativeTask } from './prompt-agent-task.js';
 import { normalizePromptAgentChoices } from './prompt-agent-choices.js';
 import { sizeFields } from './prompt-agent-size.js';
@@ -461,18 +462,18 @@ export function createPromptAgentConversationStore() {
     function removeNodeReferences(nodeIds) {
         const removed = new Set(nodeIds);
         let changed = false;
-        const prune = (images) => {
-            const next = images.filter((image) => !removed.has(image.sourceNodeId));
+        const prune = (images, keepSnapshots = false) => {
+            const next = images.filter((image) => !removed.has(image.sourceNodeId) || keepSnapshots && hasKeyedCanvasSnapshot(image));
             changed ||= next.length !== images.length;
             return next;
         };
         const prunePlan = (plan) => {
-            if (Array.isArray(plan?.referenceImages)) plan.referenceImages = prune(plan.referenceImages);
+            if (Array.isArray(plan?.referenceImages)) plan.referenceImages = prune(plan.referenceImages, true);
         };
-        referenceImages = prune(referenceImages);
+        referenceImages = prune(referenceImages, true);
         draft.referenceImages = prune(draft.referenceImages);
         for (const message of [...messages, ...archivedMessages]) {
-            if (Array.isArray(message.referenceImages)) message.referenceImages = prune(message.referenceImages);
+            if (Array.isArray(message.referenceImages)) message.referenceImages = prune(message.referenceImages, true);
             if (Array.isArray(message.contextImages)) message.contextImages = prune(message.contextImages);
             prunePlan(message.promptPlan);
         }

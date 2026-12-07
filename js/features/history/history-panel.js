@@ -95,7 +95,7 @@ export function createHistoryPanelApi({
         const list = documentRef.getElementById('history-list');
         const countBadge = documentRef.getElementById('history-total-count');
         if (list) list.replaceChildren();
-        if (countBadge) countBadge.textContent = '';
+        if (countBadge) countBadge.textContent = totalCount ? `共 ${totalCount} 条` : '';
     }
 
     function ensureSidebarObserver() {
@@ -181,18 +181,27 @@ export function createHistoryPanelApi({
         const token = ++renderToken;
         const list = documentRef.getElementById('history-list');
         const countBadge = documentRef.getElementById('history-total-count');
-        const { items, count: totalCount } = getHistoryPage
+        let page = getHistoryPage
             ? await getHistoryPage({ limit: SIDEBAR_LIMIT })
             : await Promise.all([
                 getHistoryMetadata({ limit: SIDEBAR_LIMIT, preserveCursorOrder: true }),
                 getHistoryCount()
             ]).then(([items, count]) => ({ items, count }));
+        const totalCount = page.count;
+        const items = [...page.items];
+        let offset = 0;
+        while (token === renderToken && items.length < SIDEBAR_LIMIT
+            && Number.isSafeInteger(page.nextOffset) && page.nextOffset > offset) {
+            offset = page.nextOffset;
+            page = await getHistoryPage({ offset, limit: SIDEBAR_LIMIT - items.length });
+            items.push(...page.items);
+        }
         if (token !== renderToken) return;
         if (!list) return;
         state.historyVisibleItems = items;
 
         if (!items.length) {
-            list.innerHTML = '<div class="history-empty">暂无历史记录</div>';
+            list.innerHTML = totalCount ? '<div class="history-empty">历史文件暂时无法读取</div>' : '<div class="history-empty">暂无历史记录</div>';
             if (countBadge) countBadge.textContent = '';
             return;
         }
@@ -200,7 +209,7 @@ export function createHistoryPanelApi({
         if (countBadge) countBadge.textContent = `共 ${totalCount} 条`;
 
         const displayItems = items;
-        const hasMore = totalCount > SIDEBAR_LIMIT;
+        const hasMore = page.nextOffset === undefined ? totalCount > SIDEBAR_LIMIT : page.nextOffset > offset;
         const itemsById = new Map(displayItems.map((item) => [item.id, item]));
 
         let html = displayItems.map((item) => buildHistoryCardMarkup({

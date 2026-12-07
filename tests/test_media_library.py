@@ -311,6 +311,48 @@ class MediaLibraryTests(unittest.TestCase):
             else:
                 self.assertEqual(path.read_bytes(), b'BBB')
 
+    @unittest.skipUnless(os.name == 'posix', 'requires POSIX rename with an open writable descriptor')
+    def test_posix_delete_preserves_preopened_writer_and_excludes_recovery_from_history(self):
+        with tempfile.TemporaryDirectory() as root:
+            library = MediaLibrary(self.make_store(root))
+            item = library.save({'mimeType': 'image/png'}, b'AAA')
+            path = Path(item['directory'], item['relativePath'])
+            with path.open('r+b', buffering=0) as writer:
+                self.assertTrue(library.delete(item['id'], item['fileVersion']))
+                writer.write(b'BBB')
+            self.assertFalse(path.exists())
+            recovered, = path.parent.glob('.cainflow-delete-*/' + path.name)
+            self.assertEqual(recovered.read_bytes(), b'BBB')
+            self.assertEqual(library.list(), [])
+
+    def test_note_and_thumbnail_reject_a_new_version_registered_before_update(self):
+        for action in ('note', 'thumbnail'):
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as root:
+                library = MediaLibrary(self.make_store(root))
+                concurrent = MediaLibrary(library.storage)
+                item = library.save({'mimeType': 'image/png'}, b'AAA')
+                path = Path(item['directory'], item['relativePath'])
+                current_row = library._current_row
+
+                def register_replacement(*args, **kwargs):
+                    row = current_row(*args, **kwargs)
+                    before = path.stat()
+                    path.write_bytes(b'BBB')
+                    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+                    newer = concurrent.get(item['id'], verify=True)
+                    self.assertNotEqual(newer['fileVersion'], item['fileVersion'])
+                    return row
+
+                with patch.object(library, '_current_row', side_effect=register_replacement):
+                    with self.assertRaisesRegex(ValueError, '文件已变化'):
+                        if action == 'note':
+                            library.set_note(item['id'], '旧图', item['fileVersion'])
+                        else:
+                            library.update_thumbnail(item['id'], 'data:image/png;base64,QUFB', item['fileVersion'])
+                current = concurrent.get(item['id'])
+                self.assertFalse(current.get('note'))
+                self.assertFalse(current.get('thumb'))
+
     def test_stale_note_and_thumbnail_operations_verify_original_digest(self):
         thumb = 'data:image/png;base64,QUFB'
         for action in ('note', 'read_thumbnail', 'update_thumbnail'):

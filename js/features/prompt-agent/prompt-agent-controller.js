@@ -1,3 +1,4 @@
+import { hasKeyedCanvasSnapshot } from './prompt-agent-result-reference.js';
 import { historyReference } from '../history/history-reference.js';
 import { imageVariantId } from '../execution/seedream.js';
 import { bindTaskToReply, confirmTaskParameters, CreativeTaskConfirmationRequired, isCreativeTaskConfirmation } from './prompt-agent-task.js';
@@ -887,7 +888,9 @@ export function createPromptAgentController({
         referenceImages.forEach((reference, index) => {
             const item = documentRef.createElement('span');
             item.className = 'prompt-agent-reference';
-            if (reference.sourceNodeId) item.dataset.sourceNodeId = reference.sourceNodeId;
+            if (reference.sourceNodeId && (snapshot || removable || !hasKeyedCanvasSnapshot(reference))) {
+                item.dataset.sourceNodeId = reference.sourceNodeId;
+            }
             const image = documentRef.createElement('img');
             image.src = reference.dataUrl || reference.previewUrl || '';
             image.alt = reference.mentionToken ? `${reference.mentionToken}：${reference.name || '图片'}`
@@ -1940,7 +1943,7 @@ export function createPromptAgentController({
             preparePlan,
             removeNodeReferences(removed) {
                 if (!Array.isArray(plan.referenceImages)) return;
-                const next = plan.referenceImages.filter((image) => !removed.has(image.sourceNodeId));
+                const next = plan.referenceImages.filter((image) => !removed.has(image.sourceNodeId) || hasKeyedCanvasSnapshot(image));
                 if (next.length === plan.referenceImages.length) return;
                 plan.referenceImages = next;
                 planElement.textContent = formatPlan(plan); planElement.appendChild(sizeStatus);

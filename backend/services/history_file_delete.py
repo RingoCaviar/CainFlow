@@ -3,6 +3,9 @@ import os
 import tempfile
 
 
+RECOVERY_DIR_PREFIX = '.cainflow-delete-'
+
+
 if os.name == 'nt':
     import ctypes
     import msvcrt
@@ -40,7 +43,7 @@ def _delete_windows(path, verify):
 def _delete_posix(path, verify):
     # POSIX unlink takes a name. Claim the entry with one atomic rename before
     # inspecting it, so a replacement at the public name is never unlinked.
-    directory = tempfile.mkdtemp(prefix='.cainflow-delete-', dir=os.path.dirname(path))
+    directory = tempfile.mkdtemp(prefix=RECOVERY_DIR_PREFIX, dir=os.path.dirname(path))
     claimed = os.path.join(directory, os.path.basename(path))
     try:
         os.rename(path, claimed)
@@ -48,7 +51,8 @@ def _delete_posix(path, verify):
             fd = os.open(claimed, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd, 'rb') as source:
                 verify(source)
-            os.unlink(claimed)
+            # A writer opened before the rename may still be saving this inode.
+            # Retain its directory entry for manual recovery, including later writes.
         except BaseException:
             # Never overwrite a concurrently created entry. Keep both originals
             # and report the recovery location when the public name is occupied.
