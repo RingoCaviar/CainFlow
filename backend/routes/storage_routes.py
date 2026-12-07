@@ -127,7 +127,7 @@ def handle_get(handler):
             if path.endswith('/content'):
                 _write_original_file(handler, scope, version)
                 return True
-            result = (file_imports().info(*scope) if path.endswith('/info') else
+            result = (file_imports().info(*scope, version=version) if path.endswith('/info') else
                       {'text': file_imports().read_value(*scope, 'text', version)})
         except FileImportError as error:
             write_json(handler, {'error': str(error), 'code': error.code}, status=409 if error.code == 'changed' else 404,

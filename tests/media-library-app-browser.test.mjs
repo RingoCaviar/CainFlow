@@ -74,6 +74,7 @@ test('history drop writes only to the canvas view where the drop started', { tim
             await app.evaluate("window.originalMarker = document.getElementById('marker-A'); dropHistoryCard(true)");
             await app.waitFor("typeof releaseHistoryRead === 'function'");
             await app.evaluate("document.getElementById('btn-close-history').click(); document.getElementById('btn-toggle-workflow').click()");
+            await app.waitFor("document.getElementById('history-total-count').textContent === ''");
             await switchTo('B');
             if (rebuild) {
                 await app.evaluate("document.querySelector('.workflow-item[data-name=A] .workflow-item-more').click(); document.getElementById('menu-close-workflow').click()");

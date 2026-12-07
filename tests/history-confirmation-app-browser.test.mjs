@@ -41,6 +41,49 @@ test('history batch button toggles selection and toolbar fits narrow sidebars', 
     });
 });
 
+test('history deletion explains file recovery for single, selected and all entries in each view', { timeout: 30000 }, async () => {
+    await withAppBrowser(session, async app => {
+        await writeFile(join(app.server.dataDir, 'exports', 'original.png'), await readFile(new URL('./fixtures/reference-red.png', import.meta.url)));
+        const click = selector => app.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+        const verify = (message, scope) => {
+            assert.match(message, scope);
+            assert.match(message, /Windows 会删除本地文件/);
+            assert.match(message, /macOS 和 Linux.*原目录旁.*cainflow-delete-.*隐藏文件夹.*恢复.*手动清理.*释放空间/);
+        };
+        const checkAction = async (button, scope, native = false) => {
+            await click(button);
+            if (native) {
+                await app.waitFor('window.deletePrompts.length > 0');
+                verify(await app.evaluate('window.deletePrompts.shift()'), scope);
+            } else {
+                await app.waitFor("!!document.querySelector('#app-action-dialog:not(.hidden)')");
+                verify(await app.evaluate("document.getElementById('app-action-dialog').textContent"), scope);
+                await click('#app-action-dialog [data-dialog-style-1-action=cancel]');
+            }
+        };
+        await click('#btn-history');
+        await app.waitFor("!!document.querySelector('#history-list .history-card')");
+        await checkAction('#history-list .delete-btn', /这项媒体/);
+        await click('#history-list .history-card');
+        await app.waitFor("!!document.querySelector('#history-preview-modal:not(.hidden)')");
+        await checkAction('#btn-delete-preview', /这张图片/);
+        await click('#btn-close-preview');
+        await click('#btn-history-batch');
+        await click('#btn-batch-select-all');
+        await app.waitFor("document.getElementById('selected-count').textContent === '1'");
+        await checkAction('#btn-batch-delete', /选中的 1 项/, true);
+        await click('#btn-batch-cancel');
+        await checkAction('#btn-clear-history', /全部图片和视频/, true);
+        await click('#btn-expand-history');
+        await app.waitFor("!!document.querySelector('#history-fullscreen-list .history-card')");
+        await checkAction('#history-fullscreen-list .delete-btn', /这项媒体/, true);
+        await click('#btn-history-fullscreen-batch');
+        await click('#btn-history-fullscreen-select-all');
+        await checkAction('#btn-history-fullscreen-delete', /选中的 1 项/, true);
+        await checkAction('#btn-history-fullscreen-clear', /全部图片和视频/, true);
+    }, { initScript: 'window.deletePrompts = []; window.confirm = message => { deletePrompts.push(message); return false; };' });
+});
+
 test('history deletion preserves the file on cancel and deletes it once after confirmation', { timeout: 30000 }, async () => {
     await withAppBrowser(session, async app => {
         const directory = join(app.server.dataDir, 'exports');
@@ -63,7 +106,14 @@ test('history deletion preserves the file on cancel and deletes it once after co
         await app.evaluate("const button = document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]'); button.click(); button.click()");
         await app.waitFor("document.querySelectorAll('#history-list .history-card').length === 0");
         assert.equal(await app.evaluate('deletions'), 1);
-        assert.deepEqual(await readdir(directory), []);
+        const remaining = await readdir(directory);
+        if (process.platform === 'win32') assert.deepEqual(remaining, []);
+        else {
+            assert.equal(remaining.length, 1);
+            assert.match(remaining[0], /^\.cainflow-delete-/);
+            assert.deepEqual(await readFile(join(directory, remaining[0], 'delete-me.png')),
+                await readFile(new URL('./fixtures/reference-red.png', import.meta.url)));
+        }
     });
 });
 

@@ -47,6 +47,39 @@ test('a direct batch edge cannot stand in for the selected second original', () 
     assert.equal(imported.steps.find(step => step.id === 'original').assetKey, 'media:B');
 });
 
+test('a selected batch member cannot be substituted through an image processor', () => {
+    const context = graph({ nodes: [{ id: 'gen', type: 'ImageGenerate', mediaAssetKeys: ['media:A', 'media:C'] }] });
+    const reference = { sourceNodeId: 'gen', sourceImageIndex: 1, referenceId: 'canvas:gen:1:media:B' };
+    const selected = { imageId: 'picked', origins: ['本轮附件'], reference };
+    const plan = { version: 1, steps: [{ id: 'resize', type: 'ImageResize' },
+        { id: 'hero', type: 'ImageGenerate', parameters: { prompt: '海报' } }],
+        connections: [{ from: { ref: 'gen', port: 'image' }, to: { ref: 'resize', port: 'image' } },
+            { from: { ref: 'resize', port: 'image' }, to: { ref: 'hero', port: 'referenceImages' } }] };
+    const options = { images: [selected], referencePolicy: { intent: 'edit' } };
+    assert.throws(() => normalizeCanvasPlan(plan, context, options), /单独导入/);
+    assert.equal(normalizeCanvasPlan(plan, context).connections[0].from.ref, 'gen');
+    plan.steps.unshift({ id: 'original', type: 'ImageImport', imageId: 'picked' });
+    plan.connections[0].from.ref = 'original';
+    assert.equal(normalizeCanvasPlan(plan, context, options).steps[0].assetKey, 'media:B');
+});
+
+test('retained import edges validate legacy explicit keys and snapshots', () => {
+    const context = graph({ connections: [{ from: { nodeId: 'source', port: 'image' }, to: { nodeId: 'target', port: 'referenceImages' } }] });
+    let version = 'A';
+    context.resolveSceneReferenceId = ref => [ref.assetKey, ref.dataUrl, ref.referenceId].some(value =>
+        value === 'media:' + version || value === 'snapshot:' + version || value === 'current:' + version) ? 'current:' + version : null;
+    const convert = image => promptPlanToCanvas({ prompt: '海报', targetNodeId: 'target', referenceImages: [{ sourceNodeId: 'source', ...image }] }, context);
+    assert.throws(() => convert({ sourceImageIndex: 0 }), /重新选择/);
+    for (const image of [{ referenceId: 'canvas:source:0:media:A' }, { dataUrl: 'snapshot:A' }]) {
+        version = 'A';
+        const plan = convert(image);
+        version = 'B';
+        assert.throws(() => assertCanvasPlanCurrent(plan, context), /重新选择/);
+        assert.throws(() => convert(image), /重新选择/);
+        assertCanvasPlanCurrent(convert({ ...image, targetPort: 'referenceImages' }), context);
+    }
+});
+
 test('a named upstream file present only in the catalog stays a positional edge', () => {
     const context = graph();
     let version = 'A';
@@ -123,6 +156,11 @@ test('reopening a legacy plan freezes its selected second result and retains oth
     assert.deepEqual(keyedPlan.connections.map(link => link.from.ref), ['other', 'reference_1']);
     const ordinary = promptPlanToCanvas({ ...draft, referenceImages: [{ sourceNodeId: 'gen', targetPort: 'referenceImages' }] }, context);
     assert.deepEqual(ordinary.connections, []);
+    const newTarget = promptPlanToCanvas({ prompt: '海报', referenceImages: [
+        { ...keyedDraft.referenceImages[0], targetPort: 'referenceImages' }
+    ] }, context);
+    assert.deepEqual(newTarget.connections.map(link => link.from.ref), ['gen']);
+    assert.ok(!newTarget.steps.some(step => step.type === 'ImageImport'));
     const upstream = promptPlanToCanvas({ ...draft, referenceImages: [{ ...keyedDraft.referenceImages[0],
         targetPort: 'referenceImages' }] }, context);
     assert.deepEqual(upstream.connections, []);

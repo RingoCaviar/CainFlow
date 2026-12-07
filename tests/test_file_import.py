@@ -49,6 +49,18 @@ class FileImportTests(unittest.TestCase):
                     self.assertEqual(sum(reads), 17 * STREAM_BLOCK_SIZE)
 
 
+    def test_pinned_info_rechecks_bytes_even_with_cached_unchanged_stat(self):
+        with tempfile.TemporaryDirectory() as folder, patch('backend.services.file_import.file_change_time', return_value=1):
+            registry = FileImports(Path(folder, 'state'))
+            path = Path(folder, 'image.png')
+            path.write_bytes(b'old')
+            ref = registry.register('w', 'image', path)
+            before = path.stat()
+            path.write_bytes(b'new')
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            with self.assertRaisesRegex(FileImportError, '变更'):
+                registry.info('w', 'image', ref['id'], version=ref['version'])
+
     def test_range_crosses_verification_blocks_in_large_file_manifest(self):
         # Lower the proof count to exercise the large-file path with a small fixture.
         with tempfile.TemporaryDirectory() as folder, patch('backend.services.file_import._MAX_BLOCKS_PER_FILE', 2):

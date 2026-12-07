@@ -1,3 +1,4 @@
+import { historyDeleteEffect } from '../history/history-delete-progress.js';
 import { confirmAction } from '../ui/app-dialogs.js';
 /**
  * Handles general settings rendering, notification sound, image save warnings, and cache usage.
@@ -263,7 +264,8 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
             maxSide: '阈值按边长换算为总像素上限，仅在自动缩放开启时生效。',
             globalSaveDir: [
                 '生成的图片和视频自动保存到此目录。',
-                '历史记录读取此目录及子文件夹中的全部图片和视频；从历史删除也会删除本地文件。',
+                '历史记录读取此目录及子文件夹中的全部图片和视频。',
+                historyDeleteEffect,
                 '切换目录不移动文件；切回原目录即可再次浏览。'
             ].join('\n'),
             promptFilename: '开启后，自动保存的生成结果使用提示词摘要加唯一编号命名。',

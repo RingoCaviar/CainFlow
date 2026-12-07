@@ -1,3 +1,4 @@
+import { historyDeleteConfirmation } from './history-delete-progress.js';
 import { startHistoryImageDrag } from './history-reference.js';
 import { confirmAction } from '../ui/app-dialogs.js';
 import { buildHistoryCardMarkup, needsHistoryVideoThumbnail } from './history-utils.js';
@@ -95,7 +96,7 @@ export function createHistoryPanelApi({
         const list = documentRef.getElementById('history-list');
         const countBadge = documentRef.getElementById('history-total-count');
         if (list) list.replaceChildren();
-        if (countBadge) countBadge.textContent = totalCount ? `共 ${totalCount} 条` : '';
+        if (countBadge) countBadge.textContent = '';
     }
 
     function ensureSidebarObserver() {
@@ -147,7 +148,7 @@ export function createHistoryPanelApi({
             const deleteButton = event.target.closest('.delete-btn');
             if (deleteButton) {
                 event.stopPropagation();
-                if (!await confirmAction({ documentRef, title: '删除媒体', message: '删除这项媒体及对应的本地文件，此操作无法撤销。', confirmLabel: '删除文件', danger: true })) return;
+                if (!await confirmAction({ documentRef, title: '删除媒体', message: historyDeleteConfirmation('这项媒体'), confirmLabel: '删除文件', danger: true })) return;
                 try { await deleteHistoryEntry(Number(deleteButton.dataset.id), itemsById.get(Number(deleteButton.dataset.id))); }
                 catch { /* Storage adapter reports the failed deletion. */ }
                 renderHistoryList();
@@ -202,7 +203,7 @@ export function createHistoryPanelApi({
 
         if (!items.length) {
             list.innerHTML = totalCount ? '<div class="history-empty">历史文件暂时无法读取</div>' : '<div class="history-empty">暂无历史记录</div>';
-            if (countBadge) countBadge.textContent = '';
+            if (countBadge) countBadge.textContent = totalCount ? `共 ${totalCount} 条` : '';
             return;
         }
 

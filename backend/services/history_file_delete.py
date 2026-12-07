@@ -46,7 +46,15 @@ def _delete_posix(path, verify):
     directory = tempfile.mkdtemp(prefix=RECOVERY_DIR_PREFIX, dir=os.path.dirname(path))
     claimed = os.path.join(directory, os.path.basename(path))
     try:
-        os.rename(path, claimed)
+        # rename cannot replace a regular file with a directory. A directory
+        # substituted at the public path stays there, including its children.
+        with open(claimed, 'xb'):
+            pass
+        try:
+            os.rename(path, claimed)
+        except OSError:
+            os.unlink(claimed)
+            raise
         try:
             fd = os.open(claimed, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd, 'rb') as source:

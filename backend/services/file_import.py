@@ -271,9 +271,12 @@ class FileImports:
                 raise FileImportError('原文件已变更，请重新运行。', 'changed')
             yield source, self._info(path, snapshot, current)
 
-    def info(self, workflow, node, reference):
-        with self.open_content(workflow, node, reference) as (_, info):
-            return info
+    def info(self, workflow, node, reference, version=None):
+        with self._open_source(workflow, node, reference) as (path, source, snapshot):
+            current = file_import_version(source, snapshot, refresh=bool(version))
+            if version and (current != version or not os.path.samestat(snapshot, path.stat())):
+                raise FileImportError('原文件已变更，请重新运行。', 'changed')
+            return self._info(path, snapshot, current)
 
     def read_value(self, workflow, node, reference, kind, version=None):
         if kind in ('original', 'file', 'video'):

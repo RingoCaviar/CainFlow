@@ -289,10 +289,13 @@ function bindSceneReference(reference, context, bindings, direct = false) {
     if (direct && needsSingleImageImport(context.nodes.find(node => node.id === reference.sourceNodeId), reference)) {
         fail('请用所选图片的 imageId 单独导入原图后连接。');
     }
-    const legacySnapshot = !reference.referenceId && reference.dataUrl && context.nodes.some(node =>
-        node.id === reference.sourceNodeId && node.type === 'ImageImport');
-    if (reference.runId || !reference.referenceId?.startsWith('[') && !legacySnapshot) return;
-    const referenceId = context.resolveSceneReferenceId?.(reference);
+    const imported = context.nodes.some(node => node.id === reference.sourceNodeId && node.type === 'ImageImport');
+    const legacyKey = imported && reference.referenceId?.startsWith('canvas:') && recordedReferenceAssetKey(reference);
+    const legacySelection = imported && !reference.referenceId && (reference.dataUrl || reference.assetKey
+        || Number.isInteger(reference.sourceImageIndex));
+    if (reference.runId || !reference.referenceId?.startsWith('[') && !legacySelection && !legacyKey) return;
+    const referenceId = context.resolveSceneReferenceId?.(legacyKey
+        ? { ...reference, referenceId: undefined, assetKey: legacyKey } : reference);
     if (!referenceId) fail('方案参考图已变化或无法确认原图，请重新选择。');
     bindings.push({ sourceNodeId: reference.sourceNodeId, sourceImageIndex: reference.sourceImageIndex ?? 0, referenceId,
         ...(direct ? { singleOutput: true } : {}) });
@@ -552,10 +555,26 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
     const identity = ref => steps.find(step => step.id === ref)?.nodeId || (ids.has(ref) ? `new:${ref}` : ref);
     const projectedLinks = projectPlanConnections({ steps, connections, disconnects, deletes, exactDisconnectAuthorization }, context.connections, identity);
     const generators = new Set(steps.filter(step => step.type === 'ImageGenerate').map(step => identity(step.id)));
+    const imageParents = new Map();
+    for (const link of projectedLinks) {
+        const from = link.from.nodeId;
+        const inputs = imageParents.get(link.to.nodeId) || [];
+        if ((link.type || portType(from, link.from.port, 'outputs')) !== 'image') continue;
+        inputs.push(from);
+        imageParents.set(link.to.nodeId, inputs);
+    }
+    const pending = projectedLinks.filter(link => generators.has(link.to.nodeId) && isReferencePort(link.to.port))
+        .map(link => link.from.nodeId);
+    const inputSources = new Set();
+    while (pending.length) {
+        const source = pending.pop();
+        if (inputSources.has(source)) continue;
+        inputSources.add(source);
+        pending.push(...(imageParents.get(source) || []));
+    }
     for (const { reference } of selectedImages) {
-        const direct = projectedLinks.some(link => generators.has(link.to.nodeId) && isReferencePort(link.to.port)
-            && link.from.nodeId === reference.sourceNodeId);
-        if (!direct) continue;
+        if (reference.targetPort || reference.images || reference.mentionMode === 'upstream'
+            || !inputSources.has(reference.sourceNodeId)) continue;
         if (context.nodes.some(node => node.id === reference.sourceNodeId && node.type === 'ImageGenerate')) {
             fail('请用所选图片的 imageId 单独导入原图后连接，不能用生成节点的整批输出代替。');
         }
@@ -778,16 +797,18 @@ export function promptPlanToCanvas(prompt, context, { message = '' } = {}) {
             && (image.referenceId?.startsWith('canvas:') || !image.referenceId && !image.assetKeys && !image.imageCount
                 && (image.assetKey || Number.isInteger(image.sourceImageIndex)));
         if (keepConnections && !snapshot && !legacySelection) {
-            if (image.referenceId && existingReferences.some(link => link.from.nodeId === image.sourceNodeId)) {
+            const explicitlySelected = !positional && (image.referenceId || image.dataUrl || image.assetKey || Number.isInteger(image.sourceImageIndex));
+            if (explicitlySelected && existingReferences.some(link => link.from.nodeId === image.sourceNodeId)) {
                 bindSceneReference(image, context, sceneReferences, true);
-                if (!positional && source?.type === 'ImageGenerate' && (source.assets.length !== 1
+                if (source?.type === 'ImageGenerate' && (source.assets.length !== 1
                     || source.assets[0] !== recordedReferenceAssetKey(image))) {
                     fail('请将选中的生成原图单独导入后重新选择。');
                 }
             }
             continue;
         }
-        const key = snapshot ? recordedReferenceAssetKey(image) : planReferenceAssetKey(image, source);
+        let key;
+        if (!positional) key = snapshot ? recordedReferenceAssetKey(image) : planReferenceAssetKey(image, source);
         let ref = source?.id;
         if (snapshot || key && (image.runId || !source || source.type !== 'ImageImport' || needsSingleImageImport(source, image) || source.assets[0] !== key)) {
             ref = `reference_${index + 1}`;
@@ -796,7 +817,7 @@ export function promptPlanToCanvas(prompt, context, { message = '' } = {}) {
             if (source && !snapshot && !image.runId) dependencies.push(source.id);
         } else if (source) dependencies.push(source.id);
         else throw new Error('方案参考图已失效，请重新选择原图');
-        bindSceneReference(image, context, sceneReferences, ref === source?.id);
+        if (!positional) bindSceneReference(image, context, sceneReferences, ref === source?.id);
         const link = { from: { ref, port: image.sourcePort || 'image' }, to: { ref: 'generate', port: 'referenceImages' }, type: 'image', order: index };
         if (keepConnections) {
             const edge = existingReferences.find(edge => edge.from.nodeId === image.sourceNodeId && edge.from.port === link.from.port);

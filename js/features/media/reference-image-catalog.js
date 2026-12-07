@@ -7,7 +7,7 @@ import { getNodeDefinitionPorts, getNodeDefinition } from '../../nodes/registry.
 import { getCanonicalImageList } from '../execution/execution-data-utils.js';
 import { getImageDescription } from '../execution/reference-image-description.js';
 import { createCanvasImageSourceId, getImageFingerprint } from './reference-image-identity.js';
-import { isOriginalFileImport, isOriginalFileUrl, originalFileValue, readOriginalImageDataUrl } from '../workflow/file-import.js';
+import { isOriginalFileImport, isOriginalFileUrl, originalFileValue, readFileImportInfo, readOriginalImageDataUrl } from '../workflow/file-import.js';
 
 const isRemote = value => typeof value === 'string' && /^https?:\/\//i.test(value);
 const isImage = value => typeof value === 'string' && (/^data:image\//i.test(value) || isRemote(value));
@@ -209,9 +209,16 @@ export function createReferenceImageCatalog({
             const revision = current.node.originalSourceVersion;
             const workflow = imageState.activeWorkflowId;
             const bytes = await readOriginalImageDataUrl(current.image);
-            const after = getCurrentOutput();
-            return after?.node === current.node && after.image === current.image && revision === current.node.originalSourceVersion
-                && workflow === imageState.activeWorkflowId ? bytes : '';
+            const stillSelected = () => {
+                const after = getCurrentOutput();
+                return after?.node === current.node && after.image === current.image && revision === current.node.originalSourceVersion
+                    && workflow === imageState.activeWorkflowId;
+            };
+            if (!stillSelected()) return '';
+            const query = new URLSearchParams(current.image.split('?')[1]);
+            const version = query.get('v');
+            const info = await readFileImportInfo(query.get('workflowId'), sourceNodeId, { id: query.get('referenceId') }, version);
+            return info.version === version && stillSelected() ? bytes : '';
         }
         if (assetKey) {
             const value = legacyAssetIndex === undefined ? await getImageAsset(assetKey) : (await getImageAssetList(assetKey))[legacyAssetIndex];

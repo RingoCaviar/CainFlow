@@ -122,7 +122,7 @@ class MediaLibrary:
                         with open(path, 'rb') as file:
                             if hashlib.sha256(file.read()).hexdigest() != digest:
                                 raise ValueError('已保存文件发生变化')
-                        return self._item(self._refresh_image(db, row))
+                        return self._item(self._refresh_media(db, row))
                     root = row['root']
                     filename = row['path']
                 else:
@@ -165,7 +165,7 @@ class MediaLibrary:
             with self._db() as db:
                 db.execute("UPDATE files SET status='ready',size=?,mtime=? WHERE id=?", (info.st_size, info.st_mtime_ns, identifier))
                 row = db.execute('SELECT * FROM files WHERE id=?', (identifier,)).fetchone()
-                row = self._refresh_image(db, row)
+                row = self._refresh_media(db, row)
             item = self._item(row)
             rollback.pop_all()
             return item
@@ -190,15 +190,11 @@ class MediaLibrary:
     @staticmethod
     def _version(row, metadata=None):
         version = f"{row['size']}:{row['mtime']}"
-        if row['mime'].startswith('image/'):
-            data = metadata if metadata is not None else json.loads(row['metadata'])
-            identity = f"{data['_imageFileId']}:{data['_imageDigest']}".encode('ascii')
-            return f'{version}:{hashlib.sha256(identity).hexdigest()}'
-        return version
+        data = metadata if metadata is not None else json.loads(row['metadata'])
+        identity = f"{data['_imageFileId']}:{data['_imageDigest']}".encode('ascii')
+        return f'{version}:{hashlib.sha256(identity).hexdigest()}'
 
-    def _refresh_image(self, db, row, *, verify=False):
-        if not row['mime'].startswith('image/'):
-            return row
+    def _refresh_media(self, db, row, *, verify=False):
         path = self._path(row)
         metadata = json.loads(row['metadata'])
         with open(path, 'rb') as file:
@@ -223,10 +219,18 @@ class MediaLibrary:
             same_stat = (row['size'], row['mtime']) == (info.st_size, info.st_mtime_ns)
             metadata = {'timestamp': metadata['timestamp']} if same_stat and metadata.get('timestamp') else {}
         metadata.update(_imageDigest=digest, _imageStamp=stamp, _imageFileId=file_id)
-        db.execute('UPDATE files SET metadata=?, size=?, mtime=?, digest=? WHERE id=?',
-                   (json.dumps(metadata, ensure_ascii=False), info.st_size, info.st_mtime_ns,
-                    None if changed else row['digest'], row['id']))
-        return db.execute('SELECT * FROM files WHERE id=?', (row['id'],)).fetchone()
+        updated = db.execute("UPDATE files SET metadata=?, size=?, mtime=?, digest=? "
+                             "WHERE id=? AND status='ready' AND metadata=? AND size=? AND mtime=?",
+                             (json.dumps(metadata, ensure_ascii=False), info.st_size, info.st_mtime_ns,
+                              None if changed else row['digest'], row['id'], row['metadata'], row['size'], row['mtime']))
+        latest = db.execute("SELECT * FROM files WHERE id=? AND status='ready'", (row['id'],)).fetchone()
+        if latest is None:
+            raise FileNotFoundError(path)
+        if not updated.rowcount:
+            # The UPDATE has acquired the SQLite write lock. Recompute with the
+            # concurrent writer's note/thumbnail and current file identity.
+            return self._refresh_media(db, latest, verify=verify)
+        return latest
 
     def _item(self, row, thumbnail_urls=False):
         metadata = json.loads(row['metadata'])
@@ -317,7 +321,7 @@ class MediaLibrary:
             items = []
             for identifier in ids:
                 try:
-                    items.append(self._item(self._refresh_image(db, rows[identifier]), thumbnail_urls))
+                    items.append(self._item(self._refresh_media(db, rows[identifier]), thumbnail_urls))
                 except (OSError, ValueError):
                     continue  # An unavailable original must not hide other entries.
             end = offset + len(ids)
@@ -331,7 +335,7 @@ class MediaLibrary:
                 return None
             try:
                 self._path(row)
-                return self._refresh_image(db, row, verify=verify)
+                return self._refresh_media(db, row, verify=verify)
             except FileNotFoundError:
                 return None
 
@@ -459,7 +463,7 @@ class MediaLibrary:
                 if (not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400
                         or (info.st_size, info.st_mtime_ns) != (row['size'], row['mtime'])):
                     raise ValueError('文件已变化，请刷新历史后重新确认删除')
-                if row['mime'].startswith('image/') and (_file_id(info) != metadata['_imageFileId']
+                if (_file_id(info) != metadata['_imageFileId']
                         or hashlib.file_digest(file, 'sha256').hexdigest() != metadata['_imageDigest']):
                     raise ValueError('文件已变化，请刷新历史后重新确认删除')
 

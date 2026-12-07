@@ -81,8 +81,8 @@ export async function readFileImportText(workflowId, nodeId, fileImport, version
     return result.text;
 }
 
-export async function readFileImportInfo(workflowId, nodeId, fileImport) {
-    return (await fileImportResponse(fileImportUrl('info', workflowId, nodeId, fileImport))).json();
+export async function readFileImportInfo(workflowId, nodeId, fileImport, version) {
+    return (await fileImportResponse(fileImportUrl('info', workflowId, nodeId, fileImport, version))).json();
 }
 
 export async function readOriginalImageDataUrl(url) {

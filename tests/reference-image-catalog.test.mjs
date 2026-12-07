@@ -93,7 +93,8 @@ test('both original readers reject a rebound file while its previous preview is 
 test('both original readers discard in-flight bytes from a replaced same-ID node and allow a later read', async t => {
     const { node, state, canvasRead, agentRead } = originalReaders();
     const pending = [];
-    t.mock.method(globalThis, 'fetch', () => new Promise(resolve => pending.push(() => resolve(new Response('image')))));
+    t.mock.method(globalThis, 'fetch', url => url.includes('/info?') ? Promise.resolve(Response.json({ version: '1' }))
+        : new Promise(resolve => pending.push(() => resolve(new Response('image')))));
     const previous = globalThis.FileReader;
     t.after(() => { if (previous) globalThis.FileReader = previous; else delete globalThis.FileReader; });
     globalThis.FileReader = class { readAsDataURL() { this.result = red; this.onload(); } };
@@ -110,6 +111,25 @@ test('both original readers discard in-flight bytes from a replaced same-ID node
     state.nodes.get(node.id).fileImport = { ...node.fileImport, id: 'b'.repeat(32) };
     pending.splice(0).forEach(resolve => resolve());
     await Promise.all([rebound[0].then(value => assert.equal(value, '')), assert.rejects(rebound[1], /重新选择/)]);
+});
+
+test('canvas and Agent recheck the original file after decoding and before the preview watcher refreshes', async t => {
+    const { canvasRead, agentRead } = originalReaders();
+    let current;
+    const versions = [];
+    t.mock.method(globalThis, 'fetch', async url => {
+        if (url.includes('/content?')) return new Response('old pixels');
+        versions.push(new URLSearchParams(url.split('?')[1]).get('v'));
+        return Response.json({ version: current });
+    });
+    const previous = globalThis.FileReader;
+    t.after(() => { if (previous) globalThis.FileReader = previous; else delete globalThis.FileReader; });
+    globalThis.FileReader = class { readAsDataURL() { current = '2'; this.result = red; this.onload(); } };
+    current = '1';
+    assert.equal(await canvasRead(), '');
+    current = '1';
+    await assert.rejects(agentRead(), /重新选择/);
+    assert.deepEqual(versions, ['1', '1']);
 });
 
 test('connected originals and generated images share chat reference numbers in live and saved workflows', async () => {

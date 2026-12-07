@@ -1,5 +1,5 @@
 import { startHistoryImageDrag } from './history-reference.js';
-import { deleteHistoryWithProgress } from './history-delete-progress.js';
+import { deleteHistoryWithProgress, historyDeleteConfirmation } from './history-delete-progress.js';
 import {
     buildHistoryCardMarkup,
     escapeHistoryHtml,
@@ -385,7 +385,7 @@ export function createHistoryFullscreenApi({
             if (deleteButton) {
                 event.stopPropagation();
                 const id = Number(deleteButton.dataset.id);
-                if (!confirmRef('确定要删除这项媒体及对应的本地文件吗？此操作无法撤销。')) return;
+                if (!confirmRef(historyDeleteConfirmation('这项媒体'))) return;
                 try { await deleteHistoryEntry(id, viewState.itemMap.get(id)); } catch { await refresh(); return; }
                 await refresh();
                 return;
@@ -571,7 +571,7 @@ export function createHistoryFullscreenApi({
             showToast('请先选择要删除的历史记录', 'warn');
             return;
         }
-        if (!confirmRef(`确定要删除选中的 ${state.selectedHistoryIds.size} 项媒体及对应的本地文件吗？此操作无法撤销。`)) return;
+        if (!confirmRef(historyDeleteConfirmation(`选中的 ${state.selectedHistoryIds.size} 项媒体`))) return;
         if (await deleteHistoryItems(viewState.items.filter(item => state.selectedHistoryIds.has(item.id))) === false) { await refresh(); return; }
         state.selectedHistoryIds.clear();
         await refresh();
@@ -585,7 +585,7 @@ export function createHistoryFullscreenApi({
 
     async function handleClearHistory() {
         const entries = await getHistoryMetadata({ throwOnError: true });
-        if (!confirmRef('确定要删除当前保存目录及子文件夹中的全部图片和视频吗？对应本地文件也会删除，此操作无法撤销。')) return;
+        if (!confirmRef(historyDeleteConfirmation('当前保存目录及子文件夹中的全部图片和视频'))) return;
         try { await deleteHistoryWithProgress(entries, entry => clearHistory([entry]), documentRef); } catch { await refresh(); return; }
         await refresh();
         showToast('历史记录已清空', 'info');

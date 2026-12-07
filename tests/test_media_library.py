@@ -38,13 +38,13 @@ class MediaLibraryTests(unittest.TestCase):
                 (folder / name).write_bytes(b'image')
             os.utime(folder / 'healthy.png', (1, 1))
             library = MediaLibrary(store)
-            refresh = library._refresh_image
+            refresh = library._refresh_media
             for error in (PermissionError('busy'), ValueError('changed during read')):
                 def refresh_available(db, row):
                     if row['path'] == 'busy.png':
                         raise error
                     return refresh(db, row)
-                with self.subTest(error=error), patch.object(library, '_refresh_image', refresh_available):
+                with self.subTest(error=error), patch.object(library, '_refresh_media', refresh_available):
                     self.assertEqual([item['relativePath'] for item in library.list()], ['healthy.png'])
                     first = library.list_page(limit=1)
                     self.assertEqual((first['items'], first['nextOffset']), ([], 1))
@@ -250,6 +250,23 @@ class MediaLibraryTests(unittest.TestCase):
                 library.read(item['id'], item['fileVersion'])
             self.assertEqual(b'new reference image', library.read(item['id'], current['fileVersion'])[1])
 
+    def test_stale_video_confirmation_preserves_same_name_replacement(self):
+        with tempfile.TemporaryDirectory() as root:
+            library = MediaLibrary(self.make_store(root))
+            old = library.save({'mimeType': 'video/mp4'}, b'AAA')
+            path = Path(old['directory'], old['relativePath'])
+            before = path.stat()
+            incoming = path.with_suffix('.new')
+            incoming.write_bytes(b'BBB')
+            os.utime(incoming, ns=(before.st_atime_ns, before.st_mtime_ns))
+            os.replace(incoming, path)
+            with self.assertRaisesRegex(ValueError, '文件已变化'):
+                library.delete(old['id'], old['fileVersion'])
+            self.assertEqual(path.read_bytes(), b'BBB')
+            new = library.list()[0]
+            self.assertNotEqual(new['fileVersion'], old['fileVersion'])
+            self.assertTrue(library.delete(new['id'], new['fileVersion']))
+
     def test_stale_history_delete_rechecks_bytes_even_when_change_stamp_collides(self):
         for read_first in (False, True):
             with self.subTest(read_first=read_first), tempfile.TemporaryDirectory() as root, patch(
@@ -324,6 +341,47 @@ class MediaLibraryTests(unittest.TestCase):
             recovered, = path.parent.glob('.cainflow-delete-*/' + path.name)
             self.assertEqual(recovered.read_bytes(), b'BBB')
             self.assertEqual(library.list(), [])
+
+    @unittest.skipUnless(os.name == 'posix', 'requires POSIX rename semantics')
+    def test_delete_does_not_move_concurrently_substituted_directory(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root, 'history.png')
+            path.write_bytes(b'old')
+            rename = os.rename
+
+            def replace_before_claim(source, destination):
+                path.unlink()
+                path.mkdir()
+                (path / 'user-data').write_bytes(b'keep')
+                rename(source, destination)
+
+            with patch('backend.services.history_file_delete.os.rename', side_effect=replace_before_claim):
+                with self.assertRaises(OSError):
+                    delete_verified_file(str(path), lambda _: self.fail('directory must never be claimed'))
+            self.assertEqual((path / 'user-data').read_bytes(), b'keep')
+            self.assertEqual(list(Path(root).iterdir()), [path])
+
+    def test_fingerprint_refresh_keeps_concurrently_saved_note_and_thumbnail(self):
+        with tempfile.TemporaryDirectory() as root:
+            library = MediaLibrary(self.make_store(root))
+            other = MediaLibrary(library.storage)
+            item = library.save({'mimeType': 'image/png'}, b'AAA')
+            thumb = 'data:image/png;base64,QUFB'
+            pending = True
+
+            def refresh_stamp(*_):
+                nonlocal pending
+                if pending:
+                    pending = False
+                    other.set_note(item['id'], '保留', item['fileVersion'])
+                    other.update_thumbnail(item['id'], thumb, item['fileVersion'])
+                return 'new stamp'
+
+            with patch('backend.services.media_library._change_stamp', side_effect=refresh_stamp):
+                refreshed = library.get(item['id'], verify=True)
+                self.assertEqual(refreshed['note'], '保留')
+                self.assertEqual(refreshed['thumb'], thumb)
+                self.assertEqual(other.get(item['id'])['note'], '保留')
 
     def test_note_and_thumbnail_reject_a_new_version_registered_before_update(self):
         for action in ('note', 'thumbnail'):
