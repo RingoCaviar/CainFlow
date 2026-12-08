@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { withAppBrowser, delay, waitForAutosave, reloadAppBrowser as reloadApp } from './helpers/app-browser.mjs';
+import { withAppBrowser, delay, expectToastDuring, waitForAutosave, reloadAppBrowser as reloadApp } from './helpers/app-browser.mjs';
 import { parseColor, composite, contrastRatio } from './helpers/browser-theme-fixture.mjs';
 
 const selectNodeMention = id => `(async()=>{
@@ -720,14 +720,25 @@ test('old workflow completes source review, ordered generation through Agent, un
         assert.deepEqual(await evaluate("imageRequests.find(r=>r.contents).contents.flatMap(c=>c.parts).filter(p=>p.inlineData).map(p=>p.inlineData.data)"),[...referenceImages.slice(3),...referenceImages.slice(0,3)].map(image=>image.split(',')[1]));
         assert.equal(await evaluate('imageRequests.filter(r=>!r.messages).length'),6,'only five source generations and one explicit target generation');
         assert.equal(await evaluate("document.querySelectorAll('#reference-target-reference-sources .image-reference-group').length"),2);
-        await evaluate("document.querySelector('[id=\"'+[...document.querySelectorAll('#nodes-layer .node-generate')].at(-1).id+'-image-results\"] [data-result-action=reference]').click()");
+        await evaluate(`(() => {
+            const target = [...document.querySelectorAll('#nodes-layer .node-generate')].at(-1);
+            const results = document.getElementById(target.id + '-image-results');
+            window.referenceHandoffButton = results.querySelector('[data-result-action=reference]');
+            window.referenceHandoffButton.click();
+        })()`);
         await waitFor("document.querySelectorAll('#prompt-agent-references img').length===1 && !document.querySelector('#prompt-agent-references .is-loading')");
+        await waitFor("!window.referenceHandoffButton.hasAttribute('aria-busy')");
         assert.equal(await evaluate("document.querySelector('#prompt-agent-references img').src"),'data:image/png;base64,'+png);
         const importId=await evaluate("document.querySelector('#nodes-layer .node-import').id");
-        await evaluate("document.getElementById('canvas-container').dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true,cancelable:true}))");
-        await waitFor(`!document.getElementById('${importId}') && [...document.querySelectorAll('.toast')].some(t=>t.textContent.includes('已撤回上一步操作'))`);
-        await evaluate("document.getElementById('canvas-container').dispatchEvent(new KeyboardEvent('keydown',{key:'y',ctrlKey:true,bubbles:true,cancelable:true}))");
-        await waitFor(`Boolean(document.getElementById('${importId}')) && [...document.querySelectorAll('.toast')].some(t=>t.textContent.includes('已重做上一步操作'))`);
+        const canvasShortcut = key => evaluate(`(() => {
+            const canvas = document.getElementById('canvas-container');
+            canvas.focus();
+            canvas.dispatchEvent(new KeyboardEvent('keydown', {key: ${JSON.stringify(key)}, ctrlKey: true, bubbles: true, cancelable: true}));
+        })()`);
+        await expectToastDuring(app, '已撤回上一步操作', () => canvasShortcut('z'));
+        await waitFor(`!document.getElementById('${importId}')`);
+        await expectToastDuring(app, '已重做上一步操作', () => canvasShortcut('y'));
+        await waitFor(`Boolean(document.getElementById('${importId}'))`);
         await delay(1000);await reloadApp(app);
         await waitFor("document.querySelector('#source-a-image-results .image-node-result-count')?.textContent.endsWith('/ 3')");
         assert.deepEqual(await evaluate("[...document.querySelectorAll('#reference-target-reference-sources .image-reference-group')].map(el=>el.getAttribute('aria-label').split(' · ')[0])"),['乙','甲']);
