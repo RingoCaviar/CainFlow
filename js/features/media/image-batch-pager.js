@@ -43,3 +43,12 @@ export function updateImageBatchPager(row, index, count, { wrap = false } = {}) 
         counter.setAttribute('aria-label', `查看整批 ${count} 张图片，当前第 ${index + 1} 张`);
     }
 }
+
+export function focusCurrentBatchThumbnail(grid) {
+    const item = grid?.querySelector('[aria-pressed="true"]');
+    if (!item) return;
+    item.focus({ preventScroll: true });
+    // Use grid-local offsets: the canvas can be zoomed and must stay in place.
+    grid.scrollLeft = Math.min(item.offsetLeft, Math.max(grid.scrollLeft, item.offsetLeft + item.offsetWidth - grid.clientWidth));
+    grid.scrollTop = Math.min(item.offsetTop, Math.max(grid.scrollTop, item.offsetTop + item.offsetHeight - grid.clientHeight));
+}

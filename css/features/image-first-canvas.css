@@ -1874,7 +1874,6 @@ html:root #canvas-container .node.node-generate.image-first-card > .node-body { 
 html:root #canvas-container .node.node-media-aspect { min-height: 0 !important; }
 html:root #canvas-container .node.node-media-aspect > .node-body { width: 100%; height: auto; min-height: 0; max-height: none; flex: 0 0 auto; }
 html:root #canvas-container .node.node-media-aspect :is(.image-node-results, .image-node-result-media, .image-import-upload-section, .image-import-url-section, .image-resize-preview-frame, .image-merge-panel, .camera-control-compact) { width: 100%; min-width: 0; box-sizing: border-box; flex: 0 0 auto; height: auto; min-height: 0; }
-html:root #canvas-container .node.node-media-aspect .image-node-result-media:has(> .image-batch-pager) { min-height: 56px; justify-content: center; }
 html:root #canvas-container .node.node-media-aspect .node-media-aspect-surface {
     flex: 0 0 auto;
     width: 100% !important;

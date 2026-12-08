@@ -1,9 +1,10 @@
 import { createSeedreamLayerView } from './seedream-layer-view.js';
 import { getCanonicalImageList, getCanonicalImageIndex } from '../features/execution/execution-data-utils.js';
 import { getImageOutputAssets, projectImageOutput } from './image-output-projection.js';
+import { syncNodeMediaAspect } from './node-media-aspect.js';
 import { getSurfaceCoordinator } from '../features/ui/surface-coordinator.js';
 import { createPreviewPriority } from '../features/media/media-preview-cache.js';
-import { createImageBatchPager, updateImageBatchPager } from '../features/media/image-batch-pager.js';
+import { createImageBatchPager, focusCurrentBatchThumbnail, updateImageBatchPager } from '../features/media/image-batch-pager.js';
 
 export function createImageNodeResults({ state, documentRef, createActions = () => null, extractResultImage, readAsset = async () => '',
     readSourceImages = async () => [], createThumbnail = async source => source, rememberThumbnail = () => {},
@@ -310,7 +311,7 @@ export function createImageNodeResults({ state, documentRef, createActions = () 
                 if (view.galleryOpen) hideGallery();
                 else {
                     showGallery();
-                    if (event.detail === 0) view.grid.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+                    if (event.detail === 0) focusCurrentBatchThumbnail(view.grid);
                 }
             });
             close.addEventListener('click', event => { event.stopPropagation(); hideGallery(); status.focus({ preventScroll: true }); });
@@ -320,6 +321,8 @@ export function createImageNodeResults({ state, documentRef, createActions = () 
         view.layerView = createSeedreamLayerView({ documentRef, metadata: layerMetadata, index, readOriginalAt, choose, showToast,
             extract: extractResultImage && ((slot, name) => extractResultImage(nodeId, assets[slot], name, slot)) });
         if (view.layerView) host.append(view.layerView.trigger);
+        // Keep the controls over the previous image bounds until the new thumbnail decodes.
+        if (sameBatch && previous.index !== index && !missing) syncNodeMediaAspect(node);
         onLayout(nodeId);
     }
     return { render };

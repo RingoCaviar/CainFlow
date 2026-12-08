@@ -1,4 +1,5 @@
 const notifiedMissingSets = new Map();
+const placeholderBindings = new WeakMap();
 
 function redactedAssetIdentity(assetKey) {
     const value = String(assetKey || '');
@@ -56,14 +57,23 @@ export async function projectMissingMediaAssets({
 
 export function renderMissingMediaPlaceholders(node, container, documentRef = document, onAction = () => {}) {
     if (!container) return;
-    container.querySelectorAll?.('.missing-media-asset-placeholder').forEach((element) => element.remove());
+    const previous = new Map();
+    container.querySelectorAll?.('.missing-media-asset-placeholder').forEach(element => previous.set(Number(element.dataset.position), element));
     const missingItems = node?.data?.mediaIntegrity?.missingItems || [];
     const activePosition = Number.isInteger(node?.imagePreviewIndex) ? node.imagePreviewIndex : 0;
     if (missingItems.some((item) => item.position === activePosition)) {
         container.querySelector?.('.preview-placeholder')?.remove();
     }
     for (const item of missingItems) {
+        const existing = previous.get(item.position);
+        const binding = placeholderBindings.get(existing);
+        if (binding?.node === node && binding.assetKey === item.assetKey && binding.onAction === onAction) {
+            existing.hidden = item.position !== activePosition;
+            previous.delete(item.position);
+            continue;
+        }
         const placeholder = documentRef.createElement('div');
+        placeholderBindings.set(placeholder, { node, assetKey: item.assetKey, onAction });
         placeholder.className = 'missing-media-asset-placeholder';
         placeholder.dataset.position = String(item.position);
         placeholder.dataset.mediaType = item.mediaType;
@@ -100,6 +110,7 @@ export function renderMissingMediaPlaceholders(node, container, documentRef = do
         placeholder.appendChild(batchRemove);
         container.appendChild(placeholder);
     }
+    for (const element of previous.values()) element.remove();
 }
 
 export function resetMissingMediaNotifications() {

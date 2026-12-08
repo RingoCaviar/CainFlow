@@ -455,7 +455,7 @@
     "tests/image-paste-global-interactions.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
     "tests/image-node-results-preview.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
     "tests/image-batch-pager-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes", "ui", "theme"], "sources": ["js/features/media/image-batch-pager.js", "js/features/media/display-image-renderer.js", "js/nodes/image-node-results.js", "js/nodes/image-preview-batch-navigation.js", "js/nodes/node-view-factory.js", "css/features/image-result-actions.css", "css/features/image-first-canvas.css"]},
-    "tests/image-preview-batch-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "sources": ["js/features/media/image-batch-pager.js", "js/features/media/display-image-renderer.js", "js/features/media/display-image-memory-manager.js", "js/nodes/image-preview-batch-navigation.js"]},
+    "tests/image-preview-batch-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "sources": ["js/features/media/image-batch-pager.js", "js/features/media/display-image-renderer.js", "js/features/media/display-image-memory-manager.js", "js/features/media/media-controller.js", "js/features/media/missing-media-integrity.js", "js/nodes/image-preview-batch-navigation.js"]},
     "tests/image-preview-retained-media.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
     "tests/image-preview-retention-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"]},
     "tests/image-processing-parameter-state.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},

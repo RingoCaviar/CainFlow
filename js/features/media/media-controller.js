@@ -354,7 +354,7 @@ export function createMediaControllerApi({
         getActiveWorkflowId,
         showToast,
         onMediaIntegrityChanged,
-        onMissingMediaAction
+        onMissingMediaAction: handlePreviewMissingMediaAction
     });
 
     function hasIncomingImageConnection(nodeId) {
@@ -768,6 +768,27 @@ export function createMediaControllerApi({
         }
     }
 
+    async function handlePreviewMissingMediaAction(request) {
+        const result = await onMissingMediaAction(request);
+        const { node } = request;
+        if (result?.status !== 'committed' || node.type !== 'ImagePreview' || getNodeById(node.id) !== node || isNodeRunning(node.id)) return result;
+
+        // A recovered file can have the same key. Discard the old slot and any compacted inline list.
+        const count = getNodeMediaAssetKeys(node).length;
+        storedPreviewSlots.delete(node);
+        previewSlotReads.delete(node);
+        clearCanonicalImageOutput(node, { preservePreviewIndex: true, preserveAssetKey: count > 0, clearPromptList: false });
+        node.data.imageCount = count;
+        if (count) {
+            node.data.imageAssetReady = true;
+            await selectStoredPreviewSlot(node, node.imagePreviewIndex || 0);
+        } else {
+            renderImagePreviewImage(node.id, []);
+        }
+        scheduleSave();
+        return result;
+    }
+
     function renderImagePreviewImage(nodeId, images, emptyMessage = '无输入图片', selectedSlot = null) {
         const node = getNodeById(nodeId);
         if (!isBatchPreviewNode(node)) return;
@@ -811,7 +832,7 @@ export function createMediaControllerApi({
         }
 
         const rendered = renderDisplayImagePreview(previewContainer, node, hasUnknownPositions ? [] : images, {
-            totalCount: getStoredImageCount(node),
+            totalCount: Math.max(getStoredImageCount(node), assets.length),
             selectedSlot,
             altPrefix: '预览',
             placeholderClass: 'preview-placeholder',
@@ -819,6 +840,7 @@ export function createMediaControllerApi({
             cursor: 'pointer',
             placeholderWithIcon: true
         });
+        renderMissingMediaPlaceholders(node, previewContainer, documentRef, handlePreviewMissingMediaAction);
         if (node.type === 'ImagePreview') {
             const image = previewContainer.querySelector('.image-preview-viewport > img, :scope > img');
             if (image) image.style.transform = `scale(${node.previewZoom || 1})`;
@@ -3297,6 +3319,7 @@ export function createMediaControllerApi({
         });
         previewContainer.addEventListener('click', (e) => {
             e.stopPropagation();
+            if (e.target.closest('.missing-media-asset-placeholder')) return;
             const navButton = e.target.closest('.image-save-preview-nav');
             if (navButton) {
                 void stepImagePreviewNodeByDelta(id, Number(navButton.dataset.direction));

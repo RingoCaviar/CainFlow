@@ -1,7 +1,7 @@
 import { getCanonicalImageList } from '../features/execution/execution-data-utils.js';
 import { projectImageOutput } from './image-output-projection.js';
 import { getSurfaceCoordinator } from '../features/ui/surface-coordinator.js';
-import { updateImageBatchPager } from '../features/media/image-batch-pager.js';
+import { focusCurrentBatchThumbnail, updateImageBatchPager } from '../features/media/image-batch-pager.js';
 
 // This view retains only thumbnails. Original reads and the authoritative
 // browsing index remain with the media controller and its existing consumer.
@@ -202,7 +202,7 @@ export function createImagePreviewBatchNavigation({ state, documentRef, windowRe
                     render(node, previewContainer);
                     const current = views.get(node);
                     show(current);
-                    if (event.detail === 0) current?.grid.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+                    if (event.detail === 0) focusCurrentBatchThumbnail(current?.grid);
                 }
             };
             counter.addEventListener('pointerdown', stop); counter.addEventListener('mousedown', stop); counter.addEventListener('click', toggle);

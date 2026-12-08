@@ -65,6 +65,7 @@
     container: image-pager / size;
     display: grid;
     grid-template-columns: 1fr auto auto;
+    grid-template-rows: minmax(0, 1fr);
     align-items: center;
     column-gap: 12px;
     padding-right: 16px;
@@ -114,7 +115,7 @@
 .image-batch-pager > button:focus-visible { outline: 2px solid white; outline-offset: -3px; }
 .image-batch-pager > button:disabled { opacity: .45; cursor: default; }
 @media (hover: hover) and (pointer: fine) {
-    .image-node-result-media:not(:hover):not(:has(:focus-visible)) > .image-batch-pager > .image-save-preview-nav {
+    .image-node-result-media:not(:hover, :focus-visible):not(:has(:focus-visible)) > .image-batch-pager > .image-save-preview-nav {
         opacity: 0;
         pointer-events: none;
     }
@@ -123,26 +124,43 @@
     .image-batch-pager > .image-save-preview-nav { transition: opacity 120ms ease-out; }
 }
 @media (hover: none), (pointer: coarse) {
-    .image-batch-pager > button::after { content: ''; position: absolute; inset: -6px; }
-    .image-batch-pager > .image-node-result-count::after { inset: -10px -3px; }
+    .image-batch-pager > button::after {
+        content: '';
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: max(100%, 44px);
+        height: max(100%, 44px);
+        transform: translate(-50%, -50%);
+    }
 }
 /* A panorama has room beside the page number even when it has little room above it. */
 @container image-pager (max-height: 128px) {
-    .image-batch-pager > .image-save-preview-next { position: static; grid-area: 1 / 2; transform: none; }
+    .image-batch-pager > .image-save-preview-next { position: relative; inset: auto; grid-area: 1 / 2; transform: none; }
     .image-batch-pager > .image-node-result-count { position: relative; inset: auto; grid-area: 1 / 3; align-self: end; margin-bottom: 10px; }
+}
+@container image-pager (height < 44px) {
+    .image-batch-pager > .image-save-preview-nav { height: clamp(14px, 100cqh, 32px); }
+    .image-batch-pager > .image-save-preview-nav svg { height: min(17px, 100cqh); }
+    .image-batch-pager > .image-node-result-count { height: clamp(15px, 100cqh, 24px); margin-bottom: 0; }
 }
 /* The page number remains the toggle while the thumbnail grid is open. */
 .image-batch-pager:has([aria-expanded="true"]) { z-index: 5; }
 .image-batch-pager:has([aria-expanded="true"]) > .image-save-preview-nav { visibility: hidden; }
-.image-node-result-media:has(> .image-batch-pager) > .image-node-result-batch { container: image-batch-gallery / size; }
+.image-node-result-media:has(> .image-batch-pager) > .image-node-result-batch {
+    container: image-batch-gallery / size;
+    top: auto;
+    height: max(100%, 64px);
+}
 .image-node-result-media { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 100px; }
+.image-node-result-media > .missing-media-asset-placeholder { z-index: 1; }
 .node.image-first-card .image-node-result-media { flex: 1 1 auto; height: 0; min-height: 80px; }
 .node.image-first-card .image-node-result-media > .image-node-result-preview { min-height: 0; }
 .image-node-result-batch { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; min-height: 0; padding: 7px; border: 1px solid var(--border-color); border-radius: 7px; background: var(--bg-node, var(--panel-bg)); box-sizing: border-box; }
 .image-node-result-batch[hidden] { display: none; }
 .image-node-result-batch-heading { display: flex; align-items: center; justify-content: space-between; gap: 5px; flex: 0 0 auto; padding-bottom: 5px; color: var(--text-secondary); font-size: 12px; }
 .image-node-result-batch-heading button { border: 0; border-radius: 4px; background: var(--bg-input); color: var(--text-primary); font: inherit; cursor: pointer; }
-.image-node-result-batch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)); gap: 5px; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.image-node-result-batch-grid { position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)); gap: 5px; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .image-node-result-thumbnail { position: relative; display: grid; place-items: center; min-width: 0; min-height: 64px; padding: 0; aspect-ratio: 1; overflow: hidden; border: 1px solid var(--border-color); border-radius: 5px; background: var(--bg-input); color: var(--text-secondary); cursor: pointer; }
 .image-node-result-thumbnail img { width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; }
 .image-node-result-thumbnail[aria-pressed="true"] { border: 2px solid var(--accent-primary); }

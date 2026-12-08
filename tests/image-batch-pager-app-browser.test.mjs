@@ -31,6 +31,16 @@ async function moveTo(app, selector) {
     await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
 }
 
+function panorama(height, color) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="${height}"><rect width="100%" height="100%" fill="${color}"/></svg>`;
+    return 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');
+}
+
+async function tap(app, point) {
+    await app.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: point.x, y: point.y }] });
+    await app.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
 test('both pagers use the photo edges and leave the center interactive across themes and widths', { timeout: 60000 }, async () => {
     await withAppBrowser(session, async app => {
         await ready(app);
@@ -115,6 +125,7 @@ test('keyboard selection restores the corner button and preview zoom leaves the 
             assert.ok(await app.evaluate(`document.activeElement.matches('${count(id)}')`));
         }
         await app.evaluate("document.getElementById('preview-preview').focus()");
+        await app.waitFor("document.getElementById('preview-preview').matches(':focus-visible') && [...document.querySelectorAll('#preview .image-save-preview-nav')].every(el => getComputedStyle(el).opacity === '1')");
         await key(app, 'Enter');
         await app.waitFor("document.activeElement.id === 'preview-zoom-in' && document.getElementById('image-parameter-panel').contains(document.activeElement)");
         await key(app, 'Enter');
@@ -135,10 +146,6 @@ test('touch users can page on the photo and use the viewing tools in its editor'
         await app.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
         await ready(app);
         assert.ok(await app.evaluate("matchMedia('(hover: none)').matches"));
-        const tap = async point => {
-            await app.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: point.x, y: point.y }] });
-            await app.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-        };
         for (const selector of [next('preview'), count('preview')]) {
             await app.waitFor(shown(selector));
             const point = await app.evaluate(`(() => {
@@ -147,7 +154,7 @@ test('touch users can page on the photo and use the viewing tools in its editor'
                 return { x, y, hit: button.contains(document.elementFromPoint(x, y)) };
             })()`);
             assert.ok(point.hit, 'the touch target extends beyond the visible control');
-            await tap(point);
+            await tap(app, point);
             if (selector === next('preview')) await app.waitFor(pageIs('preview', 2));
             else await app.waitFor(`document.querySelector('${count('preview')}').getAttribute('aria-expanded') === 'true'`);
         }
@@ -155,21 +162,18 @@ test('touch users can page on the photo and use the viewing tools in its editor'
             const r = document.querySelector('${selector}').getBoundingClientRect();
             return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
         })()`);
-        await tap(await center(count('preview')));
-        await tap(await center('#preview .image-preview-viewport'));
+        await tap(app, await center(count('preview')));
+        await tap(app, await center('#preview .image-preview-viewport'));
         await app.waitFor("document.querySelector('#image-parameter-panel #preview-zoom-in')?.checkVisibility() && !document.getElementById('image-parameter-panel').getAnimations().length");
         const zoom = await center('#preview-zoom-in');
         assert.ok(zoom.width >= 44 && zoom.height >= 44, `zoom touch target is ${zoom.width} × ${zoom.height}`);
-        await tap(zoom);
+        await tap(app, zoom);
         await app.waitFor("document.querySelector('#preview .image-preview-viewport > img').style.transform === 'scale(1.25)'");
     });
 });
 
 test('panoramas keep the page number clear of the next arrow and the gallery usable at the same card height', async () => {
-    const images = [180, 60].map(height => {
-        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="${height}"><rect width="100%" height="100%" fill="steelblue"/></svg>`;
-        return 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');
-    });
+    const images = [panorama(180, 'steelblue'), panorama(60, 'tan')];
     const nodes = session.nodes.map(node => ({ ...node, images, imageCount: images.length }));
     await withAppBrowser({ ...session, nodes }, async app => {
         await ready(app);
@@ -179,11 +183,13 @@ test('panoramas keep the page number clear of the next arrow and the gallery usa
                 document.querySelector('#${id} .node-media-aspect-surface').getBoundingClientRect().height < 20`);
             const geometry = await app.evaluate(`(() => {
                 const rect = s => document.querySelector(s).getBoundingClientRect();
-                const button = rect('${next(id)}'), counter = rect('${count(id)}'), media = rect('#${id} .image-node-result-media');
-                return { separate: button.right + 8 <= counter.left, inside: button.top >= media.top && counter.bottom <= media.bottom,
+                const button = rect('${next(id)}'), counter = rect('${count(id)}'), photo = rect('#${id} .node-media-aspect-surface');
+                return { separate: button.right + 8 <= counter.left, inside: button.top >= photo.top - 1 && counter.bottom <= photo.bottom + 1,
+                    flush: Math.abs(rect('#${id}').bottom - photo.bottom) < 3,
                     cardHeight: document.getElementById('${id}').offsetHeight };
             })()`);
             assert.ok(geometry.separate && geometry.inside, id);
+            assert.ok(geometry.flush, `${id} ends at the actual panorama`);
             await nativeClick(app, count(id));
             const slot = `#${id} [${slotAttribute}="0"]`;
             assert.ok(await app.evaluate(`document.querySelector('${slot}').getBoundingClientRect().height >= 24`));
@@ -191,6 +197,74 @@ test('panoramas keep the page number clear of the next arrow and the gallery usa
             await nativeClick(app, slot);
             await app.waitFor(`document.querySelector('${count(id)}').textContent === '1 / 2'`);
             await nativeClick(app, count(id));
+        }
+    });
+});
+
+test('touching a short photo, its arrows and its page count hits four distinct targets', async () => {
+    const images = [panorama(400, 'teal'), panorama(400, 'sienna'), panorama(60, 'gray')];
+    const nodes = session.nodes.map((node, index) => ({ ...node, images, imagePreviewIndex: 1, y: 185 + index * 285 }));
+    await withAppBrowser({ ...session, nodes }, async app => {
+        await app.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 860, deviceScaleFactor: 1, mobile: true });
+        await app.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+        await ready(app);
+        const hitPoint = async selector => {
+            const point = await app.evaluate(`(() => {
+                const el = document.querySelector('${selector}'), r = el.getBoundingClientRect();
+                const x = r.left + r.width / 2, y = r.top + r.height / 2;
+                const target = document.elementFromPoint(x, y);
+                return { x, y, hit: el.contains(target), target: target?.outerHTML.slice(0, 160) };
+            })()`);
+            assert.ok(point.hit, `${selector} at (${point.x}, ${point.y}) hit ${point.target}`);
+            return point;
+        };
+        for (const id of ['gen', 'preview']) {
+            await app.waitFor(pageIs(id, 2));
+            await hitPoint(`#${id} .node-media-aspect-surface`);
+            await tap(app, await hitPoint(count(id)));
+            await app.waitFor(`document.querySelector('${count(id)}').getAttribute('aria-expanded') === 'true' && ${pageIs(id, 2)}`);
+            await tap(app, await hitPoint(count(id)));
+            await tap(app, await hitPoint(`${pager(id)} [data-direction="-1"]`));
+            await app.waitFor(pageIs(id, 1));
+            await tap(app, await hitPoint(next(id)));
+            await app.waitFor(pageIs(id, 2));
+            await tap(app, await hitPoint(next(id)));
+            await app.waitFor(`document.querySelector('#${id} .node-media-aspect-surface').getBoundingClientRect().height < 20 && ${pageIs(id, 3)}`);
+            await hitPoint(`#${id} .node-media-aspect-surface`);
+            await tap(app, await hitPoint(count(id)));
+            await app.waitFor(`document.querySelector('${count(id)}').getAttribute('aria-expanded') === 'true' && ${pageIs(id, 3)}`);
+            await tap(app, await hitPoint(count(id)));
+        }
+    });
+});
+
+test('keyboard opening reveals the current thumbnail in long vertical and horizontal batches without moving the canvas', async () => {
+    const nodes = session.nodes.map((node, index) => ({
+        ...node, y: 185 + index * 285, imageCount: 32, imagePreviewIndex: 31,
+        images: Array.from({ length: 32 }, (_, slot) => panorama(index ? 260 : 900, `hsl(${slot * 8} 32% 50%)`))
+    }));
+    await withAppBrowser({ ...session, nodes, connections: [] }, async app => {
+        await ready(app);
+        for (const id of ['gen', 'preview']) {
+            await app.waitFor(`document.querySelector('${count(id)}')?.textContent === '32 / 32'`);
+            const position = () => app.evaluate(`(() => {
+                const card = document.getElementById('${id}').getBoundingClientRect();
+                return [card.x, card.y, scrollX, scrollY];
+            })()`);
+            const before = await position();
+            await app.evaluate(`document.querySelector('${count(id)}').focus({ preventScroll: true })`);
+            await key(app, 'Enter');
+            const visibility = await app.evaluate(`(() => {
+                const grid = document.querySelector('#${id} .image-node-result-batch-grid'), b = grid.getBoundingClientRect();
+                const current = grid.querySelector('[aria-pressed="true"]'), r = current.getBoundingClientRect();
+                return { focused: document.activeElement === current, inView: r.left >= b.left - 1 && r.right <= b.right + 1
+                    && r.top >= b.top - 1 && r.bottom <= b.bottom + 1, top: grid.scrollTop, left: grid.scrollLeft };
+            })()`);
+            assert.ok(visibility.focused && visibility.inView, JSON.stringify(visibility));
+            assert.ok(id === 'gen' ? visibility.top > 0 : visibility.left > 0);
+            assert.deepEqual(await position(), before);
+            await key(app, 'Escape');
+            assert.ok(await app.evaluate(`document.activeElement.matches('${count(id)}')`));
         }
     });
 });

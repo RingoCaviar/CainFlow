@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { readFile, unlink } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/app-browser.mjs';
+import { fileURLToPath } from 'node:url';
+import { expectToastDuring, withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/app-browser.mjs';
+import { nativeClick } from './helpers/image-first-integrated-fixture.mjs';
 
 const originals = await Promise.all(['red', 'blue', 'green'].map(async color =>
     'data:image/png;base64,' + (await readFile(new URL(`./fixtures/reference-${color}.png`, import.meta.url))).toString('base64')));
@@ -53,6 +55,20 @@ async function run(app) {
 async function openBatch(app) {
     await app.evaluate("document.querySelector('#batch-preview-preview .image-save-preview-counter').click()");
     await app.waitFor("document.querySelectorAll('#batch-preview-preview [data-preview-batch-index]').length===3 && !document.querySelector('#batch-preview-preview .image-node-result-batch').hidden");
+}
+
+async function releasePreviewOriginals(app) {
+    const released = await app.evaluate(`(async () => {
+        const { mediaControllerApi } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
+        await mediaControllerApi.getNodeFullscreenImageContext('batch-preview');
+        return mediaControllerApi.releaseNodeImageData('batch-preview');
+    })()`);
+    assert.ok(released, 'evict inline originals before discovering missing assets');
+}
+
+async function removeStoredOriginal(app, index) {
+    const digest = createHash('sha256').update(Buffer.from(originals[index].split(',')[1], 'base64')).digest('hex');
+    await unlink(join(app.server.dataDir, 'assets', digest.slice(0, 2), digest + '.png'));
 }
 
 test('a preview can browse its complete batch with thumbnails and original aspect ratios while preserving the whole output and saved position', { timeout: 45000 }, async () => {
@@ -105,14 +121,99 @@ test('a preview can browse its complete batch with thumbnails and original aspec
     });
 });
 
+test('a soft-released preview can recover a missing slot and still browse the rest of its batch', { timeout: 45000 }, async () => {
+    await withAppBrowser(configuration, async app => {
+        await controlled(app);
+        await run(app);
+        await waitForAutosave(app);
+        const keys = (await saved(app)).nodes.find(node => node.id === 'batch-preview').mediaAssetKeys;
+        await releasePreviewOriginals(app);
+        await removeStoredOriginal(app, 1);
+
+        const frame = '#batch-preview-preview';
+        const missing = frame + ' .missing-media-asset-placeholder[data-position="1"]';
+        const next = frame + ' .image-save-preview-next';
+        const previous = frame + ' .image-save-preview-prev';
+        await nativeClick(app, next);
+        await app.waitFor(`document.querySelector('${missing}')?.checkVisibility()`);
+        assert.match(await app.evaluate(`document.querySelector('${missing} span').textContent`), /第 2 项本地媒体缺失/);
+        assert.deepEqual(await app.evaluate(`Array.from(document.querySelectorAll('${missing} button'), button => button.textContent)`),
+            ['远程恢复', '本地恢复', '替换', '移除引用', '移除已选']);
+        await nativeClick(app, missing + ' [data-action="remote-recover"]');
+        await app.waitFor("document.getElementById('app-action-dialog')?.checkVisibility()");
+        await app.evaluate("document.querySelector('#app-action-dialog [data-dialog-style-1-action=cancel]').click()");
+        await nativeClick(app, missing + ' input[type=checkbox]');
+        assert.equal(await app.evaluate(`document.querySelector('${missing} input').checked`), true);
+
+        await nativeClick(app, next);
+        await app.waitFor(`document.querySelector('${frame} .image-node-result-count').textContent === '3 / 3' && document.querySelector('${frame} .image-preview-viewport > img')?.naturalWidth > 1`);
+        assert.equal(await app.evaluate(`document.querySelector('${missing}')?.checkVisibility()`), false);
+
+        await nativeClick(app, previous);
+        await app.waitFor(`document.querySelector('${missing}')?.checkVisibility()`);
+        assert.equal(await app.evaluate(`document.querySelector('${missing} input').checked`), true, 'a missing item stays selected while browsing the batch');
+        await app.send('Page.setInterceptFileChooserDialog', { enabled: true });
+        let chooser;
+        const unsubscribe = app.onProtocolEvent(({ method, params }) => {
+            if (method === 'Page.fileChooserOpened') chooser = params;
+        });
+        try {
+            await nativeClick(app, missing + ' [data-action="local-recover"]');
+            await app.waitFor(() => chooser?.backendNodeId);
+            await app.send('DOM.setFileInputFiles', {
+                backendNodeId: chooser.backendNodeId,
+                files: [fileURLToPath(new URL('./fixtures/reference-blue.png', import.meta.url))]
+            });
+        } finally {
+            unsubscribe();
+            await app.send('Page.setInterceptFileChooserDialog', { enabled: false });
+        }
+        await app.waitFor("document.getElementById('app-action-dialog')?.checkVisibility()");
+        await expectToastDuring(app, '媒体操作已提交', () => nativeClick(app, '#app-action-dialog [data-dialog-style-1-action=confirm]'));
+        await app.waitFor(`!document.querySelector('${missing}') && document.querySelector('${frame} .image-preview-viewport > img')?.naturalWidth > 1`);
+        assert.ok(await app.evaluate(`document.querySelector('${frame} .image-preview-viewport > img').dataset.originalSrc === ${JSON.stringify(originals[1])}`), 'recovery shows the original immediately at the same position');
+        assert.deepEqual((await saved(app)).nodes.find(node => node.id === 'batch-preview').mediaAssetKeys, keys);
+        assert.equal(await app.evaluate('previewBatchRequests.length'), 3, 'recovering the original file does not run the generator again');
+    });
+});
+
+test('removing selected missing preview slots preserves the remaining original and removes its pager', { timeout: 45000 }, async () => {
+    await withAppBrowser(configuration, async app => {
+        await controlled(app);
+        await run(app);
+        await waitForAutosave(app);
+        const keys = (await saved(app)).nodes.find(node => node.id === 'batch-preview').mediaAssetKeys;
+        await releasePreviewOriginals(app);
+        await Promise.all([removeStoredOriginal(app, 1), removeStoredOriginal(app, 2)]);
+        const frame = '#batch-preview-preview';
+        for (const slot of [1, 2]) {
+            await nativeClick(app, frame + ' .image-save-preview-next');
+            const row = frame + ` .missing-media-asset-placeholder[data-position="${slot}"]`;
+            await app.waitFor(`document.querySelector('${row}')?.checkVisibility()`);
+            await nativeClick(app, row + ' input[type=checkbox]');
+        }
+        assert.equal(await app.evaluate(`document.querySelectorAll('${frame} .missing-media-asset-select:checked').length`), 2);
+        await nativeClick(app, frame + ' .missing-media-asset-placeholder:not([hidden]) button:last-child');
+        await app.waitFor("document.getElementById('app-action-dialog')?.checkVisibility()");
+        await expectToastDuring(app, '媒体操作已提交', () => nativeClick(app, '#app-action-dialog [data-dialog-style-1-action=confirm]'));
+        await app.waitFor(`!document.querySelector('${frame} .image-batch-pager') && document.querySelector('${frame} .image-preview-viewport > img')?.naturalWidth > 1`);
+        await waitForAutosave(app);
+        const preview = (await saved(app)).nodes.find(node => node.id === 'batch-preview');
+        assert.deepEqual(preview.mediaAssetKeys, [keys[0]]);
+        assert.equal(preview.imageCount, 1);
+        await reloadAppBrowser(app);
+        await app.waitFor(`!document.querySelector('${frame} .image-batch-pager') && document.querySelector('${frame} .image-preview-viewport > img')?.naturalWidth > 1`);
+        assert.ok(await app.evaluate(`document.querySelector('${frame} .image-preview-viewport > img').dataset.originalSrc === ${JSON.stringify(originals[0])}`), 'the remaining photo is the original first item');
+    });
+});
+
 test('a preview retains a missing first batch position and selects the second original without shifting or recovering media', { timeout: 45000 }, async () => {
     await withAppBrowser(configuration, async app => {
         await controlled(app); await run(app);
         const before = await saved(app);
         const sourceKeys = before.nodes.find(node => node.id === 'batch-source').mediaAssetKeys;
         const previewKeys = before.nodes.find(node => node.id === 'batch-preview').mediaAssetKeys;
-        const digest = createHash('sha256').update(Buffer.from(originals[0].split(',')[1], 'base64')).digest('hex');
-        await unlink(join(app.server.dataDir, 'assets', digest.slice(0, 2), digest + '.png'));
+        await removeStoredOriginal(app, 0);
         await reloadAppBrowser(app);
         assert.equal(await app.evaluate("Boolean(document.querySelector('#batch-preview-preview .image-preview-viewport > img'))"), false, 'a missing first original stays a placeholder instead of displaying the second image');
         await openBatch(app);
