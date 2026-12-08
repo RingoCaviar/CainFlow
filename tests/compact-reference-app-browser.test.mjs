@@ -56,14 +56,27 @@ test('reference gallery uses a paged thumbnail strip with overlay numbers and pr
         const layout = await app.evaluate("(()=>{const gallery=document.querySelector('#target-reference-sources .image-reference-grid'),rows=[...gallery.querySelectorAll('.image-reference-group')],tiles=[...gallery.querySelectorAll('.image-reference-thumbnail')];return {tops:tiles.map(tile=>tile.getBoundingClientRect().top),height:gallery.clientHeight,overflow:gallery.scrollWidth>gallery.clientWidth+1,slots:rows.map(row=>row.querySelectorAll('[data-source-image-index]').length),nodeHeight:document.getElementById('target').offsetHeight}})()");
         assert.ok(layout.tops.every(top => top === layout.tops[0]), 'all thumbnails stay on a single compact row');
         assert.ok(await app.evaluate("(()=>{const refs=document.querySelector('#image-parameter-panel .image-parameter-references'),prompt=document.getElementById('target-prompt');return refs.getBoundingClientRect().top>=prompt.getBoundingClientRect().bottom&&!refs.querySelector('.node-section-label')&&!refs.closest('.image-parameter-settings-popup')&&!document.querySelector('.image-parameter-settings-popup:popover-open')})()"), 'references are visible below the prompt without opening More or adding a heading');
-        assert.equal(await app.evaluate("[...document.querySelectorAll('#target-reference-sources .image-reference-thumbnail')].every(tile=>{const r=tile.getBoundingClientRect(),n=tile.querySelector('.image-reference-number').getBoundingClientRect();return r.width>=48&&r.height===48&&n.right<r.right&&n.bottom<r.bottom&&n.top>r.top+r.height/2})"), true, 'every desktop thumbnail is 48px tall and its number floats inside the lower-right corner');
+        const tilesFit = await app.evaluate(`[...document.querySelectorAll('#target-reference-sources .image-reference-thumbnail')].every(tile => {
+            const number = tile.querySelector('.image-reference-number').getBoundingClientRect();
+            const box = tile.getBoundingClientRect();
+            return tile.offsetWidth === 48 && tile.offsetHeight === 48 && getComputedStyle(tile.querySelector('img')).objectFit === 'contain'
+                && number.right < box.right && number.bottom < box.bottom && number.top > box.top + box.height / 2;
+        })`);
+        assert.ok(tilesFit, '48px square thumbnails preserve the full image and keep the number in the lower-right corner');
+        await app.waitFor("[...document.querySelectorAll('#target-reference-sources .image-reference-thumbnail')].every(tile => tile.querySelector('img')?.naturalWidth && !tile.querySelector('.image-reference-placeholder'))");
         assert.equal(await app.evaluate("document.querySelectorAll('#target-reference-sources .image-reference-heading, #target-reference-sources .image-reference-tools, #target-reference-sources .image-reference-source-name').length"), 0, 'source names and toolbars do not take visible space');
         assert.ok(layout.height <= 68);
-        assert.equal(layout.overflow, true);
+        assert.equal(layout.overflow, false, 'all eight references fit in the default width');
+        const resize = width => app.send('Emulation.setDeviceMetricsOverride', { width, height: 820, deviceScaleFactor: 1, mobile: false });
+        const paging = "document.querySelector('#target-reference-sources .image-reference-paging')";
+        await resize(440);
+        await app.waitFor(`!${paging}.hidden`);
         await app.evaluate("document.querySelector('#target-reference-sources .image-reference-paging button:last-child').click()");
         await app.waitFor("document.querySelector('#target-reference-sources .image-reference-grid').scrollLeft > 0 && document.querySelector('#target-reference-sources .image-reference-paging button:first-child').disabled === false");
         await app.evaluate("document.querySelector('#target-reference-sources .image-reference-paging button:first-child').click()");
         await app.waitFor("document.querySelector('#target-reference-sources .image-reference-grid').scrollLeft === 0");
+        await resize(1100);
+        await app.waitFor(`${paging}.hidden`);
         assert.deepEqual(layout.slots, [1, 1, 6]);
         const panelWidth = () => app.evaluate("document.getElementById('image-parameter-panel').offsetWidth");
         assert.equal(await panelWidth(), 512);
@@ -130,6 +143,8 @@ test('thumbnail hover actions and native drag reorder or disconnect a whole sour
     await withAppBrowser(session, async app => {
         await populateSources(app);
         await openReferences(app);
+        await app.send('Emulation.setDeviceMetricsOverride', { width: 440, height: 820, deviceScaleFactor: 1, mobile: false });
+        await app.waitFor("!document.querySelector('#target-reference-sources .image-reference-paging').hidden");
         const point = selector => app.evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
         const click = async position => {
             await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...position });
@@ -243,6 +258,8 @@ test('commerce, chat and video reference galleries edit their own sources withou
             if (target !== 'video-target') await openParameters(app, target);
             await waitForOrder(app, target, ['red', 'blue']);
             assert.ok(await app.evaluate(`document.querySelector('${gallery(target)}')?.checkVisibility()`));
+            assert.ok(await app.evaluate(`[...document.querySelectorAll('${gallery(target)} .image-reference-thumbnail')].every(tile =>
+                tile.offsetWidth === tile.offsetHeight && getComputedStyle(tile.querySelector('img')).objectFit === 'contain')`), target);
             assert.deepEqual(await app.evaluate(`Array.from(document.querySelectorAll('${gallery(target)} [data-reference-number]'), item => item.dataset.referenceNumber)`), ['1', '2']);
         }
 

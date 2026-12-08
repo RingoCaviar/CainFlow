@@ -124,7 +124,9 @@ export function createImageReferenceOverview({ state, documentRef, getCachedOutp
             }
             const update = () => {
                 if (!gallery.clientWidth) return;
-                nav.hidden = gallery.scrollWidth <= gallery.clientWidth + 1;
+                // Test the space available without arrows so a wider panel can reclaim it.
+                const pagingWidth = nav.hidden ? 0 : nav.offsetWidth + parseFloat(getComputedStyle(strip).columnGap);
+                nav.hidden = gallery.scrollWidth <= gallery.clientWidth + pagingWidth + 1;
                 previous.disabled = gallery.scrollLeft <= 1;
                 next.disabled = gallery.scrollLeft + gallery.clientWidth >= gallery.scrollWidth - 1;
             };
@@ -312,6 +314,8 @@ export function createImageReferenceOverview({ state, documentRef, getCachedOutp
                 preview.title = `${label}\n拖动排序；Alt+←/→调整来源顺序；Delete断开来源；Alt+Enter定位来源`;
                 preview.innerHTML = '<svg class="image-reference-placeholder" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 6-6 5 5 3-3 4 4"/></svg>';
                 const image = documentRef.createElement('img'); image.alt = ''; image.loading = 'lazy'; image.decoding = 'async'; image.draggable = false;
+                image.addEventListener('load', () => preview.querySelector('.image-reference-placeholder')?.remove(), { once: true });
+                image.addEventListener('error', () => image.remove(), { once: true });
                 const thumbnail = missing || group.running || empty ? '' : /^data:image\//i.test(original || '') ? original : (group.count === 1 ? group.thumbnail : '');
                 if (localOriginal && !missing && !group.running) {
                     image.src = original;

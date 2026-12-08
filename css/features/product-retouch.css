@@ -219,7 +219,7 @@ html:root #canvas-container .node.node-product-retouch.node-media-aspect { borde
 }
 
 .product-retouch-source-preview { cursor: zoom-in; }
-.product-retouch-source-preview img { width: 100%; height: 100%; object-fit: cover; }
+.product-retouch-source-preview img { width: 100%; height: 100%; object-fit: contain; }
 .product-retouch-source-copy { display: grid; gap: 3px; min-width: 0; }
 .product-retouch-source-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .product-retouch-source-copy span { color: var(--text-secondary); overflow-wrap: anywhere; }

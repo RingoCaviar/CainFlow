@@ -2534,7 +2534,6 @@ html:root #image-parameter-panel :is(.node-chat-question-source, .node-chat-opti
     scroll-padding-inline: 4px;
 }
 .image-parameter-references .image-reference-item { flex: 0 0 52px; width: 52px; height: 52px; }
-.image-parameter-references .image-reference-thumbnail img { object-fit: contain; }
 .image-parameter-references .image-reference-grid:focus-visible,
 .image-parameter-panel .image-parameter-references button:focus-visible { outline-offset: -2px; }
 .image-parameter-references .image-reference-group.is-drop-target .image-reference-item {
@@ -2609,8 +2608,7 @@ html:root #image-parameter-panel :is(.node-chat-question-source, .node-chat-opti
 .image-reference-caption { flex: none; font-size: 13px; color: var(--text-secondary); }
 .image-reference-caption small { display: block; font-size: 11px; font-variant-numeric: tabular-nums; }
 .image-reference-strip .image-reference-grid { flex: 1; scrollbar-width: none; }
-.image-reference-strip .image-reference-item { flex: 0 0 calc((100% - 24px)/4); width: auto; max-width: 104px; height: 48px; }
-.image-reference-strip .image-reference-thumbnail img { object-fit: cover; }
+.image-reference-strip .image-reference-item { flex: none; width: 48px; height: 48px; }
 .image-reference-paging { display: flex; gap: 2px; }
 .image-reference-paging[hidden] { display: none; }
 .image-reference-paging button {
