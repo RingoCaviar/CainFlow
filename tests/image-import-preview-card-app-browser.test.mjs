@@ -83,12 +83,13 @@ test('image import keeps its original upload and URL previews on a compact card 
     });
 });
 
-test('preview keeps its original local controls on the card and updates from its single universal input through the shared editor', { timeout: 45000 }, async () => {
+test('preview groups its dimensions and viewing tools with its input in the shared editor', { timeout: 45000 }, async () => {
     await withAppBrowser(session, async app => {
         await upload(app);
         await open(app, 'preview-card');
         assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#preview-card .node-port[data-direction=input]')].filter(port=>port.getClientRects().length).map(port=>({port:port.dataset.port,type:port.dataset.type}))"), [{ port: 'auto', type: 'any' }]);
-        assert.equal(await app.evaluate("document.getElementById('preview-card').contains(document.getElementById('preview-card-controls'))"), true);
+        assert.ok(await app.evaluate("document.getElementById('image-parameter-panel').contains(document.getElementById('preview-card-controls'))"));
+        assert.ok(await app.evaluate("document.getElementById('preview-card-controls').contains(document.getElementById('preview-card-res'))"));
         assert.equal(await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=generate]').textContent"), '更新预览');
         await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=generate]').click()");
         await app.waitFor("!!document.querySelector('#preview-card-preview img') && getComputedStyle(document.getElementById('preview-card-controls')).display!=='none'");

@@ -1,0 +1,196 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { withAppBrowser } from './helpers/app-browser.mjs';
+import { configuration, key, nativeClick, originals } from './helpers/image-first-integrated-fixture.mjs';
+
+const batch = { images: originals, imageCount: originals.length, imagePreviewIndex: 0, width: 300, userResized: true };
+const session = {
+    ...configuration, toolbarPinned: true, canvas: { x: 0, y: 0, zoom: 1 },
+    nodes: [
+        { ...batch, id: 'gen', type: 'ImageGenerate', x: 30, y: 90, apiConfigId: 'image', providerId: 'p', prompt: '拍摄说明' },
+        { ...batch, id: 'preview', type: 'ImagePreview', x: 30, y: 400 }
+    ],
+    connections: [{ id: 'gen-preview', from: { nodeId: 'gen', port: 'image' }, to: { nodeId: 'preview', port: 'image' }, type: 'image' }]
+};
+const pager = id => `#${id} .image-batch-pager`;
+const count = id => `${pager(id)} .image-node-result-count`;
+const next = id => `${pager(id)} [data-direction="1"]`;
+const pageIs = (id, page) => `document.querySelector('${count(id)}')?.textContent === '${page} / 3'`;
+const shown = selector => `getComputedStyle(document.querySelector('${selector}')).opacity === '1'`;
+
+async function ready(app) {
+    await app.evaluate("document.querySelectorAll('.notice-close').forEach(button => button.click())");
+    await app.waitFor("['gen','preview'].every(id => document.querySelector('#' + id + ' .node-media-aspect-surface img')?.naturalWidth > 1)");
+}
+
+async function moveTo(app, selector) {
+    const point = await app.evaluate(`(() => {
+        const r = document.querySelector('${selector}').getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+}
+
+test('both pagers use the photo edges and leave the center interactive across themes and widths', { timeout: 60000 }, async () => {
+    await withAppBrowser(session, async app => {
+        await ready(app);
+        const themes = await app.evaluate("Array.from(document.querySelectorAll('.theme-menu-item[data-theme-id]'), item => item.dataset.themeId)");
+        assert.equal(themes.length, 7);
+        for (const width of [1100, 390]) {
+            await app.send('Emulation.setDeviceMetricsOverride', { width, height: 820, deviceScaleFactor: 1, mobile: false });
+            for (const theme of themes) {
+                await app.evaluate(`document.querySelector('.theme-menu-item[data-theme-id="${theme}"]').click()`);
+                const cards = await app.evaluate(`['gen','preview'].map(id => {
+                    const card = document.getElementById(id);
+                    const photo = card.querySelector('.node-media-aspect-surface');
+                    const r = photo.getBoundingClientRect();
+                    const overlay = card.querySelector('.image-batch-pager');
+                    const [left, counter, right] = Array.from(overlay.children, el => el.getBoundingClientRect());
+                    const centerY = r.top + r.height / 2;
+                    return {
+                        centered: [left, right].every(rect => Math.abs(rect.top + rect.height / 2 - centerY) < 1),
+                        leftInset: Math.round(left.left - r.left), rightInset: Math.round(r.right - right.right),
+                        bottomInset: Math.round(r.bottom - counter.bottom), counterInset: Math.round(r.right - counter.right),
+                        compact: counter.width <= 48 && counter.height <= 26,
+                        hiddenArrows: [overlay.firstElementChild, overlay.lastElementChild].every(
+                            el => getComputedStyle(el).opacity === '0' && getComputedStyle(el).pointerEvents === 'none'),
+                        interactivePhoto: photo.contains(document.elementFromPoint(r.left + r.width / 2, centerY)),
+                        color: getComputedStyle(overlay.children[1]).color
+                    };
+                })`);
+                assert.deepEqual(cards[0], cards[1], `${theme} at ${width}px`);
+                const card = cards[0];
+                assert.ok(card.centered && card.compact && card.hiddenArrows && card.interactivePhoto);
+                for (const inset of [card.leftInset, card.rightInset, card.bottomInset, card.counterInset]) {
+                    assert.ok(inset >= 8 && inset <= 20);
+                }
+                assert.ok(await app.evaluate(`(() => {
+                    const preview = document.getElementById('preview');
+                    const photo = preview.querySelector('.image-preview-viewport').getBoundingClientRect();
+                    return Math.abs(preview.getBoundingClientRect().bottom - photo.bottom) < 3
+                        && !preview.querySelector('.image-first-summary, .image-preview-tools, .image-resolution-badge');
+                })()`), `${theme} at ${width}px keeps the preview card flush with the photo`);
+            }
+        }
+    });
+});
+
+test('hover reveals only that photo’s arrows and the corner button toggles its gallery at the same position', async () => {
+    await withAppBrowser(session, async app => {
+        await ready(app);
+        for (const id of ['gen', 'preview']) {
+            await moveTo(app, `#${id} .node-media-aspect-surface`);
+            await app.waitFor(shown(next(id)));
+            const other = id === 'gen' ? 'preview' : 'gen';
+            await app.waitFor(`getComputedStyle(document.querySelector('${next(other)}')).opacity === '0'`);
+            await nativeClick(app, next(id));
+            await app.waitFor(pageIs(id, 2));
+            assert.ok(await app.evaluate(pageIs(other, id === 'gen' ? 1 : 2)));
+            await nativeClick(app, count(id));
+            await app.waitFor(`document.querySelector('${count(id)}').getAttribute('aria-expanded') === 'true'`);
+            assert.equal(await app.evaluate(`getComputedStyle(document.querySelector('${next(id)}')).visibility`), 'hidden');
+            await nativeClick(app, count(id));
+            await app.waitFor(`document.querySelector('${count(id)}').getAttribute('aria-expanded') === 'false'`);
+        }
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 3, y: 3 });
+        await app.waitFor(`getComputedStyle(document.querySelector('${next('preview')}')).opacity === '0'`);
+    });
+});
+
+test('keyboard selection restores the corner button and preview zoom leaves the controls over the viewport', async () => {
+    await withAppBrowser(session, async app => {
+        await ready(app);
+        for (const [id, attribute, index] of [['gen', 'data-result-index', 2], ['preview', 'data-preview-batch-index', 1]]) {
+            await app.evaluate(`document.querySelector('${count(id)}').focus()`);
+            await key(app, 'Tab');
+            await app.waitFor(shown(next(id)));
+            assert.ok(await app.evaluate(`document.activeElement.matches('${next(id)}')`));
+            await key(app, 'Tab', 'Tab', 8);
+            await key(app, 'Enter');
+            await app.waitFor(`document.activeElement.matches('#${id} [${attribute}="0"]')`);
+            for (let step = 0; step < index; step++) await key(app, 'Tab');
+            await key(app, 'Enter');
+            await app.waitFor(pageIs(id, index + 1));
+            await key(app, 'Escape');
+            assert.ok(await app.evaluate(`document.activeElement.matches('${count(id)}')`));
+        }
+        await app.evaluate("document.getElementById('preview-preview').focus()");
+        await key(app, 'Enter');
+        await app.waitFor("document.activeElement.id === 'preview-zoom-in' && document.getElementById('image-parameter-panel').contains(document.activeElement)");
+        await key(app, 'Enter');
+        assert.ok(await app.evaluate(`(() => {
+            const viewport = document.querySelector('#preview .image-preview-viewport');
+            const counter = document.querySelector('${count('preview')}').getBoundingClientRect();
+            const box = viewport.getBoundingClientRect();
+            return viewport.querySelector('img').style.transform === 'scale(1.25)' &&
+                getComputedStyle(viewport).overflow === 'hidden' &&
+                Math.abs(box.right - counter.right - 16) <= 1 && Math.abs(box.bottom - counter.bottom - 10) <= 1;
+        })()`));
+    });
+});
+
+test('touch users can page on the photo and use the viewing tools in its editor', async () => {
+    await withAppBrowser(session, async app => {
+        await app.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 820, deviceScaleFactor: 1, mobile: true });
+        await app.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+        await ready(app);
+        assert.ok(await app.evaluate("matchMedia('(hover: none)').matches"));
+        const tap = async point => {
+            await app.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: point.x, y: point.y }] });
+            await app.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        };
+        for (const selector of [next('preview'), count('preview')]) {
+            await app.waitFor(shown(selector));
+            const point = await app.evaluate(`(() => {
+                const button = document.querySelector('${selector}'), r = button.getBoundingClientRect();
+                const x = r.left + r.width / 2, y = r.top - 3;
+                return { x, y, hit: button.contains(document.elementFromPoint(x, y)) };
+            })()`);
+            assert.ok(point.hit, 'the touch target extends beyond the visible control');
+            await tap(point);
+            if (selector === next('preview')) await app.waitFor(pageIs('preview', 2));
+            else await app.waitFor(`document.querySelector('${count('preview')}').getAttribute('aria-expanded') === 'true'`);
+        }
+        const center = selector => app.evaluate(`(() => {
+            const r = document.querySelector('${selector}').getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
+        })()`);
+        await tap(await center(count('preview')));
+        await tap(await center('#preview .image-preview-viewport'));
+        await app.waitFor("document.querySelector('#image-parameter-panel #preview-zoom-in')?.checkVisibility() && !document.getElementById('image-parameter-panel').getAnimations().length");
+        const zoom = await center('#preview-zoom-in');
+        assert.ok(zoom.width >= 44 && zoom.height >= 44, `zoom touch target is ${zoom.width} × ${zoom.height}`);
+        await tap(zoom);
+        await app.waitFor("document.querySelector('#preview .image-preview-viewport > img').style.transform === 'scale(1.25)'");
+    });
+});
+
+test('panoramas keep the page number clear of the next arrow and the gallery usable at the same card height', async () => {
+    const images = [180, 60].map(height => {
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="${height}"><rect width="100%" height="100%" fill="steelblue"/></svg>`;
+        return 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');
+    });
+    const nodes = session.nodes.map(node => ({ ...node, images, imageCount: images.length }));
+    await withAppBrowser({ ...session, nodes }, async app => {
+        await ready(app);
+        for (const [id, slotAttribute] of [['gen', 'data-result-index'], ['preview', 'data-preview-batch-index']]) {
+            await nativeClick(app, next(id));
+            await app.waitFor(`document.querySelector('${count(id)}').textContent === '2 / 2' &&
+                document.querySelector('#${id} .node-media-aspect-surface').getBoundingClientRect().height < 20`);
+            const geometry = await app.evaluate(`(() => {
+                const rect = s => document.querySelector(s).getBoundingClientRect();
+                const button = rect('${next(id)}'), counter = rect('${count(id)}'), media = rect('#${id} .image-node-result-media');
+                return { separate: button.right + 8 <= counter.left, inside: button.top >= media.top && counter.bottom <= media.bottom,
+                    cardHeight: document.getElementById('${id}').offsetHeight };
+            })()`);
+            assert.ok(geometry.separate && geometry.inside, id);
+            await nativeClick(app, count(id));
+            const slot = `#${id} [${slotAttribute}="0"]`;
+            assert.ok(await app.evaluate(`document.querySelector('${slot}').getBoundingClientRect().height >= 24`));
+            assert.equal(await app.evaluate(`document.getElementById('${id}').offsetHeight`), geometry.cardHeight);
+            await nativeClick(app, slot);
+            await app.waitFor(`document.querySelector('${count(id)}').textContent === '1 / 2'`);
+            await nativeClick(app, count(id));
+        }
+    });
+});

@@ -367,12 +367,6 @@
     background: var(--bg-input);
 }
 
-.node-preview .image-resolution-badge,
-.node-preview .preview-controls {
-    min-width: 0;
-    flex: 0 0 auto;
-}
-
 .node-image-resize .node-header-color {
     background: linear-gradient(90deg, var(--accent-purple), var(--accent-cyan));
 }

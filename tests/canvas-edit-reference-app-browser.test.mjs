@@ -446,7 +446,7 @@ test('preserving deletion rejects expansion beyond reference capacity without re
         for (const [index,id] of ['a','b'].entries()) {
             await app.evaluate(`(async()=>{const transfer=new DataTransfer();transfer.items.add(new File([await(await fetch('data:image/png;base64,${referencePixels[index]}')).blob()],'source.png',{type:'image/png'}));const input=document.getElementById('${id}-file');input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}))})()`);
         }
-        await app.waitFor(`document.querySelector('#old-preview img')?.naturalWidth>0&&document.querySelector('#old-preview .image-save-preview-counter')?.textContent.endsWith('/${retainedCount}')`);
+        await app.waitFor(`document.querySelector('#old-preview img')?.naturalWidth>0&&document.querySelector('#old-preview .image-save-preview-counter')?.textContent.endsWith('/ ${retainedCount}')`);
         await app.evaluate("document.querySelector('#old-preview .image-save-preview-counter').click()");
         await app.waitFor(`document.querySelectorAll('#old-preview [data-preview-batch-index]').length===${retainedCount}`);
         await saved(app,"s=>['a','b'].every(id=>s.nodes.find(node=>node.id===id)?.mediaAssetKeys?.length===1)");

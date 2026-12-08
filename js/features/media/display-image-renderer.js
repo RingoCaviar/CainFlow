@@ -4,6 +4,7 @@
 import { normalizeImageList } from '../execution/execution-data-utils.js';
 import { isOriginalFileUrl } from '../workflow/file-import.js';
 import { createPreviewPriority, TRANSPARENT_PREVIEW_PIXEL } from './media-preview-cache.js';
+import { createImageBatchPager, createImagePageStep, updateImageBatchPager } from './image-batch-pager.js';
 
 function defaultIsInlineImageData(value) {
     return typeof value === 'string' && /^data:image\//i.test(value);
@@ -325,27 +326,24 @@ export function createDisplayImageRenderer({
         updatePreviewPlaceholder(placeholder, message, { resetReleasedState: true });
     }
 
-    function createPreviewNavButton(direction) {
-        const button = documentRef.createElement('button');
-        button.type = 'button';
-        button.className = `image-save-preview-nav ${direction < 0 ? 'image-save-preview-prev' : 'image-save-preview-next'}`;
-        button.dataset.direction = String(direction);
-        button.title = direction < 0 ? '上一张' : '下一张';
-        button.setAttribute('aria-label', direction < 0 ? '上一张' : '下一张');
-
-        const svg = createSvgElement('svg');
-        svg.setAttribute('width', '14');
-        svg.setAttribute('height', '14');
-        svg.setAttribute('viewBox', '0 0 24 24');
-        svg.setAttribute('fill', 'none');
-        svg.setAttribute('stroke', 'currentColor');
-        svg.setAttribute('stroke-width', '2.4');
-
-        const polyline = createSvgElement('polyline');
-        polyline.setAttribute('points', direction < 0 ? '15 18 9 12 15 6' : '9 18 15 12 9 6');
-        svg.appendChild(polyline);
-        button.appendChild(svg);
-        return button;
+    function updatePreviewNavigation(container, index, total) {
+        if (total <= 1) {
+            removeElements(container, '.image-batch-pager, .image-save-preview-nav, .image-save-preview-counter');
+            return;
+        }
+        if (container.classList.contains('image-node-result-media')) {
+            const pager = ensureElement(container, '.image-batch-pager', () => createImageBatchPager(documentRef));
+            updateImageBatchPager(pager, index, total, { wrap: true });
+            return;
+        }
+        ensureElement(container, '.image-save-preview-prev', () => createImagePageStep(documentRef, -1));
+        ensureElement(container, '.image-save-preview-next', () => createImagePageStep(documentRef, 1));
+        const counter = ensureElement(container, '.image-save-preview-counter', () => {
+            const element = documentRef.createElement('div');
+            element.className = 'image-save-preview-counter';
+            return element;
+        });
+        counter.textContent = `${index + 1}/${total}`;
     }
 
     function renderReusableMultiImagePreview(container, image, index, total, {
@@ -358,39 +356,28 @@ export function createDisplayImageRenderer({
         if (!container) return;
 
         const hasImage = typeof image === 'string' && image.trim();
-        const hasMultiple = total > 1;
-        container.classList.toggle('has-multiple-images', hasMultiple);
+        const viewport = container.querySelector('.image-preview-viewport') || container;
+        container.classList.toggle('has-multiple-images', total > 1);
+        updatePreviewNavigation(container, index, total);
 
         if (!hasImage) {
-            removeElements(container, 'img, .image-save-preview-nav, .image-save-preview-counter');
-            const placeholder = ensureElement(container, `.${placeholderClass}`, () => createPreviewPlaceholder(placeholderClass, emptyMessage, { withIcon: placeholderWithIcon }));
+            removeElements(viewport, ':scope > img');
+            const placeholder = ensureElement(viewport, `.${placeholderClass}`, () => createPreviewPlaceholder(placeholderClass, emptyMessage, { withIcon: placeholderWithIcon }));
             updatePlaceholderText(placeholder, emptyMessage);
             return;
         }
 
-        removeElements(container, `.${placeholderClass}`);
-        const img = ensureElement(container, 'img', () => documentRef.createElement('img'));
+        removeElements(viewport, `.${placeholderClass}`);
+        const img = ensureElement(viewport, ':scope > img', () => documentRef.createElement('img'));
         setImageElementSource(img, image, `${altPrefix} ${index + 1}/${total}`, {
             cursor,
             preferImmediateSrc: false
         });
-
-        if (hasMultiple) {
-            ensureElement(container, '.image-save-preview-prev', () => createPreviewNavButton(-1));
-            ensureElement(container, '.image-save-preview-next', () => createPreviewNavButton(1));
-            const counter = ensureElement(container, '.image-save-preview-counter', () => {
-                const el = documentRef.createElement('div');
-                el.className = 'image-save-preview-counter';
-                return el;
-            });
-            counter.textContent = `${index + 1}/${total}`;
-        } else {
-            removeElements(container, '.image-save-preview-nav, .image-save-preview-counter');
-        }
     }
 
     function renderDisplayImagePreview(container, node, images, {
         totalCount = 0,
+        selectedSlot = null,
         altPrefix,
         placeholderClass,
         emptyMessage,
@@ -426,7 +413,8 @@ export function createDisplayImageRenderer({
         const presentIndex = index - Array.from(missingPositions)
             .filter((position) => position < index)
             .length;
-        const image = missingPositions.has(index) ? '' : (imageList[presentIndex] || '');
+        const source = selectedSlot?.index === index ? selectedSlot.image : imageList[presentIndex];
+        const image = missingPositions.has(index) ? '' : (source || '');
         renderReusableMultiImagePreview(container, image, index, safeTotal, {
             altPrefix,
             placeholderClass,
@@ -434,16 +422,6 @@ export function createDisplayImageRenderer({
             cursor,
             placeholderWithIcon
         });
-        if (!image && missingPositions.has(index) && safeTotal > 1) {
-            ensureElement(container, '.image-save-preview-prev', () => createPreviewNavButton(-1));
-            ensureElement(container, '.image-save-preview-next', () => createPreviewNavButton(1));
-            const counter = ensureElement(container, '.image-save-preview-counter', () => {
-                const element = documentRef.createElement('div');
-                element.className = 'image-save-preview-counter';
-                return element;
-            });
-            counter.textContent = `${index + 1}/${safeTotal}`;
-        }
         return { imageList, totalCount: safeTotal, index, image };
     }
 
@@ -492,7 +470,7 @@ export function createDisplayImageRenderer({
     }
 
     return {
-        createPreviewNavButton,
+        updatePreviewNavigation,
         createPreviewPlaceholder,
         ensureElement,
         removeElements,

@@ -3,6 +3,7 @@ import { getCanonicalImageList, getCanonicalImageIndex } from '../features/execu
 import { getImageOutputAssets, projectImageOutput } from './image-output-projection.js';
 import { getSurfaceCoordinator } from '../features/ui/surface-coordinator.js';
 import { createPreviewPriority } from '../features/media/media-preview-cache.js';
+import { createImageBatchPager, updateImageBatchPager } from '../features/media/image-batch-pager.js';
 
 export function createImageNodeResults({ state, documentRef, createActions = () => null, extractResultImage, readAsset = async () => '',
     readSourceImages = async () => [], createThumbnail = async source => source, rememberThumbnail = () => {},
@@ -78,6 +79,7 @@ export function createImageNodeResults({ state, documentRef, createActions = () 
             && previous.lastFailure === lastFailure && previous.layerMetadata === layerMetadata && previous.thumbnail === thumbnail && same(previous.images, images) && same(previous.assets, assets)) return;
         const galleryOpen = sameBatch && previous.galleryOpen;
         const scrollTop = previous?.grid?.scrollTop || 0;
+        const scrollLeft = sameBatch ? previous.grid?.scrollLeft || 0 : 0;
         previous?.dispose?.();
         const menuId = `image-node-batch-${nodeId}`;
         const view = { node, images, assets, layerMetadata, lastFailure, count, index, thumbnail, missing, missingSlots, galleryOpen,
@@ -223,87 +225,97 @@ export function createImageNodeResults({ state, documentRef, createActions = () 
             node.imagePreviewIndex = Math.max(0, Math.min(count - 1, next));
             delete node.data.imagePreviewThumbnail;
             render(nodeId); scheduleSave();
-            if (focusSelector) host.querySelector(focusSelector)?.focus({ preventScroll: true });
+            if (focusSelector) {
+                const target = host.querySelector(focusSelector);
+                (target?.disabled ? host.querySelector('.image-node-result-count') : target)?.focus({ preventScroll: true });
+            }
         };
-        const navigation = documentRef.createElement('div'); navigation.className = 'image-node-result-navigation';
-        for (const direction of [-1, 1]) {
-            const control = documentRef.createElement('button'); control.type = 'button'; control.textContent = direction < 0 ? '上一张' : '下一张';
-            control.dataset.resultStep = String(direction); control.dataset.nodeReadAction = 'true';
-            control.disabled = direction < 0 ? index === 0 : index === count - 1;
-            control.addEventListener('click', event => {
-                event.stopPropagation();
-                void choose(index + direction, `[data-result-step="${direction}"]`);
-            });
-            navigation.append(control);
-        }
-        const status = documentRef.createElement('button'); status.type = 'button'; status.className = 'image-node-result-count';
-        status.textContent = `${index + 1} / ${count}`; status.dataset.nodeReadAction = 'true';
-        status.setAttribute('aria-label', `查看整批 ${count} 张结果，当前第 ${index + 1} 张`);
-        status.setAttribute('aria-expanded', String(!!galleryOpen)); status.setAttribute('aria-controls', `${nodeId}-result-batch`);
-        navigation.insertBefore(status, navigation.lastElementChild);
-        if (count > 1) host.append(navigation);
         const member = node.data?.seedreamResults?.[index];
         if (member?.group && member.z_index == null) {
             const group = member.group;
             const stateLabel = group.failure ? '中断' : !group.completed ? '接收中' : group.errors.length ? '部分失败' : '完成';
             host.append(groupDetails(group, member, `第 ${group.requestIndex + 1} 次请求 · 成员 ${member.image_index + 1} · ${stateLabel}`));
         }
-        const gallery = documentRef.createElement('section'); gallery.id = `${nodeId}-result-batch`;
-        gallery.className = 'image-node-result-batch'; gallery.hidden = !galleryOpen;
-        gallery.setAttribute('aria-label', '整批生成结果');
-        const heading = documentRef.createElement('div'); heading.className = 'image-node-result-batch-heading';
-        const title = documentRef.createElement('span'); title.textContent = `完整输出 ${count} 张`;
-        const close = documentRef.createElement('button'); close.type = 'button'; close.textContent = '×';
-        close.setAttribute('aria-label', '关闭整批导航'); close.dataset.nodeReadAction = 'true';
-        heading.append(title, close); gallery.append(heading); media.append(gallery);
-        function hideGallery() {
-            view.galleryOpen = false; gallery.hidden = true; status.setAttribute('aria-expanded', 'false');
-            delete gallery.dataset.surfaceMenuOpen;
-            view.thumbnailObserver?.disconnect(); surfaces?.forgetPopover(menuId);
-        }
-        function showGallery({ restoring = false } = {}) {
-            view.galleryOpen = true; gallery.hidden = false; status.setAttribute('aria-expanded', 'true');
-            if (!restoring) gallery.dataset.surfaceMenuOpen = '';
-            if (!view.grid) {
-                const grid = documentRef.createElement('div'); grid.className = 'image-node-result-batch-grid';
-                view.grid = grid;
-                for (let slot = 0; slot < count; slot += 1) {
-                    const item = documentRef.createElement('button'); item.type = 'button'; item.dataset.resultIndex = String(slot);
-                    item.dataset.nodeReadAction = 'true'; item.className = 'image-node-result-thumbnail';
-                    item.setAttribute('aria-label', `查看第 ${slot + 1} 张生成结果`); item.setAttribute('aria-pressed', String(slot === index));
-                    const number = documentRef.createElement('span'); number.className = 'image-node-result-thumbnail-number'; number.textContent = String(slot + 1);
-                    const stateLabel = documentRef.createElement('span'); stateLabel.className = 'image-node-result-thumbnail-state'; stateLabel.textContent = missingSlots.has(slot) ? '原图缺失' : '载入预览…';
-                    item.append(number, stateLabel);
-                    item.classList.toggle('is-missing', missingSlots.has(slot));
-                    item.addEventListener('click', event => { event.stopPropagation(); void choose(slot, `[data-result-index="${slot}"]`); });
-                    grid.append(item);
-                }
-                gallery.append(grid); grid.scrollTop = scrollTop;
-            }
-            const loadItem = item => {
-                const slot = Number(item.dataset.resultIndex);
-                void loadThumbnail(slot).then(result => {
-                    if (views.get(host) !== view || !item.isConnected) return;
-                    const thumbnailImage = documentRef.createElement('img'); thumbnailImage.alt = ''; thumbnailImage.decoding = 'async'; thumbnailImage.src = result.thumbnail;
-                    item.querySelector('img')?.remove(); item.prepend(thumbnailImage);
-                    item.querySelector('.image-node-result-thumbnail-state').textContent = '';
-                }).catch(() => {
-                    if (views.get(host) !== view || !item.isConnected) return;
-                    missingSlots.add(slot); item.classList.add('is-missing'); item.querySelector('.image-node-result-thumbnail-state').textContent = '原图缺失';
+        if (count > 1) {
+            const navigation = createImageBatchPager(documentRef);
+            updateImageBatchPager(navigation, index, count);
+            const [previousPage, status, nextPage] = navigation.children;
+            for (const control of [previousPage, nextPage]) {
+                control.dataset.nodeReadAction = 'true';
+                const direction = Number(control.dataset.direction);
+                control.addEventListener('click', event => {
+                    event.stopPropagation();
+                    void choose(index + direction, `.image-batch-pager [data-direction="${direction}"]`);
                 });
-            };
-            view.thumbnailObserver?.disconnect();
-            if (Observer) {
-                view.thumbnailObserver = new Observer(entries => {
-                    for (const entry of entries) if (entry.isIntersecting) { view.thumbnailObserver.unobserve(entry.target); loadItem(entry.target); }
-                }, { root: view.grid, rootMargin: '32px' });
-                view.grid.querySelectorAll('[data-result-index]').forEach(item => view.thumbnailObserver.observe(item));
-            } else view.grid.querySelectorAll('[data-result-index]').forEach(loadItem);
-            surfaces?.openPopover(menuId, { element: host, trigger: status, close: hideGallery });
+            }
+            status.setAttribute('aria-expanded', String(!!galleryOpen)); status.setAttribute('aria-controls', `${nodeId}-result-batch`);
+            media.append(navigation);
+            const gallery = documentRef.createElement('section'); gallery.id = `${nodeId}-result-batch`;
+            gallery.className = 'image-node-result-batch'; gallery.hidden = !galleryOpen;
+            gallery.setAttribute('aria-label', '整批生成结果');
+            const heading = documentRef.createElement('div'); heading.className = 'image-node-result-batch-heading';
+            const title = documentRef.createElement('span'); title.textContent = `完整输出 ${count} 张`;
+            const close = documentRef.createElement('button'); close.type = 'button'; close.textContent = '×';
+            close.setAttribute('aria-label', '关闭整批导航'); close.dataset.nodeReadAction = 'true';
+            heading.append(title, close); gallery.append(heading); media.append(gallery);
+            function hideGallery() {
+                view.galleryOpen = false; gallery.hidden = true; status.setAttribute('aria-expanded', 'false');
+                delete gallery.dataset.surfaceMenuOpen;
+                view.thumbnailObserver?.disconnect(); surfaces?.forgetPopover(menuId);
+            }
+            function showGallery({ restoring = false } = {}) {
+                view.galleryOpen = true; gallery.hidden = false; status.setAttribute('aria-expanded', 'true');
+                if (!restoring) gallery.dataset.surfaceMenuOpen = '';
+                if (!view.grid) {
+                    const grid = documentRef.createElement('div'); grid.className = 'image-node-result-batch-grid';
+                    view.grid = grid;
+                    for (let slot = 0; slot < count; slot += 1) {
+                        const item = documentRef.createElement('button'); item.type = 'button'; item.dataset.resultIndex = String(slot);
+                        item.dataset.nodeReadAction = 'true'; item.className = 'image-node-result-thumbnail';
+                        item.setAttribute('aria-label', `查看第 ${slot + 1} 张生成结果`); item.setAttribute('aria-pressed', String(slot === index));
+                        const number = documentRef.createElement('span'); number.className = 'image-node-result-thumbnail-number'; number.textContent = String(slot + 1);
+                        const stateLabel = documentRef.createElement('span'); stateLabel.className = 'image-node-result-thumbnail-state'; stateLabel.textContent = missingSlots.has(slot) ? '原图缺失' : '载入预览…';
+                        item.append(number, stateLabel);
+                        item.classList.toggle('is-missing', missingSlots.has(slot));
+                        item.addEventListener('click', event => { event.stopPropagation(); void choose(slot, `[data-result-index="${slot}"]`); });
+                        grid.append(item);
+                    }
+                    gallery.append(grid);
+                    grid.scrollTop = scrollTop;
+                    grid.scrollLeft = scrollLeft;
+                }
+                const loadItem = item => {
+                    const slot = Number(item.dataset.resultIndex);
+                    void loadThumbnail(slot).then(result => {
+                        if (views.get(host) !== view || !item.isConnected) return;
+                        const thumbnailImage = documentRef.createElement('img'); thumbnailImage.alt = ''; thumbnailImage.decoding = 'async'; thumbnailImage.src = result.thumbnail;
+                        item.querySelector('img')?.remove(); item.prepend(thumbnailImage);
+                        item.querySelector('.image-node-result-thumbnail-state').textContent = '';
+                    }).catch(() => {
+                        if (views.get(host) !== view || !item.isConnected) return;
+                        missingSlots.add(slot); item.classList.add('is-missing'); item.querySelector('.image-node-result-thumbnail-state').textContent = '原图缺失';
+                    });
+                };
+                view.thumbnailObserver?.disconnect();
+                if (Observer) {
+                    view.thumbnailObserver = new Observer(entries => {
+                        for (const entry of entries) if (entry.isIntersecting) { view.thumbnailObserver.unobserve(entry.target); loadItem(entry.target); }
+                    }, { root: view.grid, rootMargin: '32px' });
+                    view.grid.querySelectorAll('[data-result-index]').forEach(item => view.thumbnailObserver.observe(item));
+                } else view.grid.querySelectorAll('[data-result-index]').forEach(loadItem);
+                surfaces?.openPopover(menuId, { element: host, trigger: status, close: hideGallery });
+            }
+            status.addEventListener('click', event => {
+                event.stopPropagation();
+                if (view.galleryOpen) hideGallery();
+                else {
+                    showGallery();
+                    if (event.detail === 0) view.grid.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+                }
+            });
+            close.addEventListener('click', event => { event.stopPropagation(); hideGallery(); status.focus({ preventScroll: true }); });
+            if (galleryOpen) showGallery({ restoring: true });
         }
-        status.addEventListener('click', event => { event.stopPropagation(); if (view.galleryOpen) hideGallery(); else showGallery(); });
-        close.addEventListener('click', event => { event.stopPropagation(); hideGallery(); status.focus({ preventScroll: true }); });
-        if (galleryOpen) showGallery({ restoring: true });
         if (actions) host.append(actions.element);
         view.layerView = createSeedreamLayerView({ documentRef, metadata: layerMetadata, index, readOriginalAt, choose, showToast,
             extract: extractResultImage && ((slot, name) => extractResultImage(nodeId, assets[slot], name, slot)) });

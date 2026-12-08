@@ -49,6 +49,7 @@ test('portrait media stays complete and substantial in image-bearing nodes', () 
     for (const measurement of measurements) {
         assert.equal(measurement.objectFit, 'contain', `${measurement.kind} should show the complete portrait at ${measurement.zoom} zoom`);
         assert.ok(measurement.visibleWidthRatio >= MIN_VISIBLE_PORTRAIT_WIDTH_RATIO, `${measurement.kind} portrait should not collapse into a thin strip at ${measurement.zoom} zoom`);
+        assert.equal(measurement.mediaInsideNode, true, `${measurement.kind} preview should remain inside the node`);
         assert.equal(measurement.controlsInsideNode, true, `${measurement.kind} controls should remain inside the node`);
     }
 });

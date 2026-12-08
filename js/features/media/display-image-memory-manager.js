@@ -45,7 +45,7 @@ export function createDisplayImageMemoryManager({
     removeElements = null,
     createPreviewPlaceholder = null,
     updatePreviewPlaceholder = null,
-    createPreviewNavButton = null,
+    updatePreviewNavigation = null,
     documentRef = document,
     windowRef = window,
     canvasContainer = null,
@@ -325,6 +325,7 @@ export function createDisplayImageMemoryManager({
         const config = getManagedPreviewContainerConfig(node);
         if (!config) return '';
         if (node.type === 'ImageCompare') return `#${config.containerId} .image-compare-img`;
+        if (node.type === 'ImagePreview') return `#${config.containerId} .image-preview-viewport > img`;
         return `#${config.containerId} img`;
     }
 
@@ -531,8 +532,10 @@ export function createDisplayImageMemoryManager({
             container.classList.remove('has-image');
         }
         container.classList.toggle('has-multiple-images', isDisplayImageNode(node) && count > 1);
-        removeElements(container, config.removeSelector);
-        const placeholder = ensureElement(container, `.${config.placeholderClass}`, () => (
+        const viewport = container.querySelector('.image-preview-viewport') || container;
+        if (viewport !== container) container.querySelector('.image-preview-batch-navigation')?.remove();
+        removeElements(viewport, config.removeSelector);
+        const placeholder = ensureElement(viewport, `.${config.placeholderClass}`, () => (
             createPreviewPlaceholder(config.placeholderClass, message, {
                 icon: 'cache',
                 modifierClass: 'preview-placeholder-memory-released',
@@ -544,19 +547,12 @@ export function createDisplayImageMemoryManager({
             modifierClass: 'preview-placeholder-memory-released',
             detailText: '原图仍保存在本地缓存中，需要查看时会自动恢复'
         });
-        if (isDisplayImageNode(node) && count > 1 && createPreviewNavButton) {
-            ensureElement(container, '.image-save-preview-prev', () => createPreviewNavButton(-1));
-            ensureElement(container, '.image-save-preview-next', () => createPreviewNavButton(1));
-            const counter = ensureElement(container, '.image-save-preview-counter', () => {
-                const el = documentRef.createElement('div');
-                el.className = 'image-save-preview-counter';
-                return el;
-            });
+        if (isDisplayImageNode(node)) {
             const index = Math.max(0, Math.min(count - 1, Number.isFinite(node.imagePreviewIndex) ? node.imagePreviewIndex : 0));
-            counter.textContent = `${index + 1}/${count}`;
+            updatePreviewNavigation?.(container, index, count);
         }
         if (node.type === 'ImagePreview') {
-            const controls = documentRef.getElementById(`${node.id}-controls`);
+            const controls = node.parameterRoot?.querySelector?.('.image-preview-tools') || documentRef.getElementById(`${node.id}-controls`);
             if (controls && count > 0) controls.style.display = 'flex';
         } else if (node.type === 'ImageSave') {
             const manualSaveBtn = documentRef.getElementById(`${node.id}-manual-save`);
@@ -658,7 +654,7 @@ export function createDisplayImageMemoryManager({
         if (images.length === 0) return false;
         node.data.imageAssetReady = true;
         node.data.imageHydratedAt = Date.now();
-        if (node.type === 'ImagePreview' || node.type === 'ImageGenerate') {
+        if (node.type === 'ImagePreview') {
             renderImagePreviewImage(node.id, images);
         } else if (node.type === 'ImageSave') {
             renderImageSavePreview(node.id, images);

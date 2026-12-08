@@ -99,8 +99,7 @@
 
 .image-node-assistant,
 .image-reference-sources button,
-.image-node-run-actions .save-btn-secondary,
-.image-node-result-navigation button {
+.image-node-run-actions .save-btn-secondary {
     min-height: 28px;
     padding: 5px 8px;
     border: 1px solid var(--node-control-border);

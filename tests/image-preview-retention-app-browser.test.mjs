@@ -21,10 +21,10 @@ async function upload(app) {
 }
 
 async function assertPreviewLayout(app) {
-    const layout = await app.evaluate("(()=>{const node=document.getElementById('retained-preview'),surface=node.querySelector('.node-media-aspect-surface'),controls=document.getElementById('retained-preview-controls');return {width:node.offsetWidth,mediaWidth:surface.offsetWidth,mediaHeight:surface.offsetHeight,controlsBottom:controls.getBoundingClientRect().bottom,nodeBottom:node.getBoundingClientRect().bottom}})()");
+    const layout = await app.evaluate("(()=>{const node=document.getElementById('retained-preview'),surface=node.querySelector('.node-media-aspect-surface');return {width:node.offsetWidth,mediaWidth:surface.offsetWidth,mediaHeight:surface.offsetHeight,belowPhoto:node.getBoundingClientRect().bottom-surface.getBoundingClientRect().bottom}})()");
     assert.equal(layout.width, 310, 'natural media height does not change the chosen width');
     assert.ok(Math.abs(layout.mediaWidth-layout.mediaHeight)<=2, 'the original square image determines the preview aspect');
-    assert.ok(layout.controlsBottom<=layout.nodeBottom-4, 'controls remain above the bottom resize handle');
+    assert.ok(Math.abs(layout.belowPhoto)<3, 'retained and current images end at the card edge');
 }
 
 const previewOwners = app => app.evaluate("(async()=>{const saved=(await fetch('/api/storage/documents/session').then(r=>r.json())).value;const owners=(await fetch('/api/storage/media-owners?workflowId='+encodeURIComponent(saved.activeWorkflowId)).then(r=>r.json())).owners;return owners.filter(owner=>owner.ownerId==='retained-preview').map(({ownerType,ownerId,assetKeys,tombstoned})=>({ownerType,ownerId,assetKeys,tombstoned}))})()");
@@ -34,8 +34,9 @@ test('disconnecting a preview retains the readable current-session image and zoo
         const { evaluate, waitFor } = app;
         await upload(app);
         const beforeOwners = await previewOwners(app);
-        await evaluate("document.getElementById('retained-preview-zoom-in').click();document.getElementById('retained-preview').click()");
+        await evaluate("document.getElementById('retained-preview').click()");
         await waitFor("document.getElementById('image-parameter-panel')?.dataset.nodeId==='retained-preview'");
+        await evaluate("document.getElementById('retained-preview-zoom-in').click()");
         await evaluate("(()=>{const toggle=document.querySelector('#image-parameter-panel [data-parameter-group-toggle=input]');if(toggle && toggle.getAttribute('aria-expanded')!=='true')toggle.click();document.querySelector('#image-parameter-panel [data-input-action=disconnect]').click()})()");
         await waitFor("document.getElementById('retained-preview').dataset.previewInputState==='stale'");
         assert.equal(await evaluate("document.querySelector('#retained-preview-preview img').naturalWidth"), 1);
@@ -58,6 +59,7 @@ test('an old preview retains its chosen width, natural aspect and zoom preferenc
     await withAppBrowser(session, async app => {
         const { evaluate, waitFor } = app;
         await upload(app);
+        await evaluate("document.getElementById('retained-preview').click()");
         await evaluate("document.getElementById('retained-preview-zoom-in').click()");
         await waitFor("(async()=>{const saved=(await fetch('/api/storage/documents/session').then(r=>r.json())).value;return saved?.nodes?.find(n=>n.id==='retained-preview')?.previewZoom===1.25})()");
         await reloadAppBrowser(app);

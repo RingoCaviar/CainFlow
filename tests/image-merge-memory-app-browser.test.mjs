@@ -40,6 +40,14 @@ test('the public Merge media view restores one current original, releases it off
         assert.deepEqual(await app.evaluate('mergeReads'), ['media:slot-17', 'media:slot-19']);
         assert.equal(await app.evaluate('mergeMemoryContract.node.data.mediaAssetKeys.length'), 64);
         assert.equal(await app.evaluate('mergeMemoryContract.node.imagePreviewIndex'), 19);
+        await app.evaluate("document.querySelector('#memory-merge-merge-preview .image-save-preview-counter').click()");
+        await app.waitFor("document.querySelector('#memory-merge-merge-preview [data-preview-batch-index] img')?.naturalWidth>0");
+        assert.equal(await app.evaluate(`(() => {
+            const frame = document.getElementById('memory-merge-merge-preview');
+            const thumbnail = frame.querySelector('[data-preview-batch-index] img');
+            mergeMemoryContract.api.renderImageMergePreview(mergeMemoryContract.node.id, []);
+            return frame.contains(thumbnail) && !frame.querySelector(':scope > img');
+        })()`), true, 'refreshing a missing main image preserves loaded gallery thumbnails');
         const context = await app.evaluate('mergeMemoryContract.api.getNodeFullscreenImageContext(mergeMemoryContract.node.id)');
         assert.equal(context.images.length, 64); assert.equal(context.images[19], ''); assert.equal(context.images[20], original);
         assert.equal(context.index, 19, 'an explicit complete-original request preserves the missing current position');

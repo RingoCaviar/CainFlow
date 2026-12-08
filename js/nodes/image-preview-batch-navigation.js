@@ -1,6 +1,7 @@
 import { getCanonicalImageList } from '../features/execution/execution-data-utils.js';
 import { projectImageOutput } from './image-output-projection.js';
 import { getSurfaceCoordinator } from '../features/ui/surface-coordinator.js';
+import { updateImageBatchPager } from '../features/media/image-batch-pager.js';
 
 // This view retains only thumbnails. Original reads and the authoritative
 // browsing index remain with the media controller and its existing consumer.
@@ -47,6 +48,7 @@ export function createImagePreviewBatchNavigation({ state, documentRef, windowRe
     }
     function dispose(view) {
         view.disposed = true;
+        view.container._cleanupFns = view.container._cleanupFns.filter(cleanup => cleanup !== view.cleanup);
         hide(view);
         view.unbindCounter?.();
         view.gallery.remove();
@@ -61,8 +63,12 @@ export function createImagePreviewBatchNavigation({ state, documentRef, windowRe
     }
     function updateSelection(view) {
         const index = Math.max(0, Math.min(view.batch.count - 1, parseInt(view.node.imagePreviewIndex, 10) || 0));
-        view.counter.textContent = `${index + 1}/${view.batch.count}`;
-        view.counter.setAttribute('aria-label', `查看整批 ${view.batch.count} 张图片，当前第 ${index + 1} 张`);
+        if (view.counter.parentElement.classList.contains('image-batch-pager')) {
+            updateImageBatchPager(view.counter.parentElement, index, view.batch.count, { wrap: true });
+        } else {
+            view.counter.textContent = `${index + 1}/${view.batch.count}`;
+            view.counter.setAttribute('aria-label', `查看整批 ${view.batch.count} 张图片，当前第 ${index + 1} 张`);
+        }
         view.grid.querySelectorAll('[data-preview-batch-index]').forEach(item => {
             item.setAttribute('aria-pressed', String(Number(item.dataset.previewBatchIndex) === index));
         });
@@ -122,7 +128,8 @@ export function createImagePreviewBatchNavigation({ state, documentRef, windowRe
             const viewport = view.grid.getBoundingClientRect();
             if (viewport.width > 0 && viewport.height > 0) view.grid.querySelectorAll('[data-preview-batch-index]').forEach(item => {
                 const rect = item.getBoundingClientRect();
-                if (rect.bottom >= viewport.top && rect.top <= viewport.bottom) loadItem(view, item);
+                if (rect.bottom >= viewport.top && rect.top <= viewport.bottom &&
+                    rect.right >= viewport.left && rect.left <= viewport.right) loadItem(view, item);
             });
         }
         surfaces?.openPopover(view.popoverId, { element: view.gallery, trigger: view.counter, close: () => hide(view) });
@@ -141,6 +148,8 @@ export function createImagePreviewBatchNavigation({ state, documentRef, windowRe
         const grid = documentRef.createElement('div'); grid.className = 'image-node-result-batch-grid'; gallery.append(grid);
         const view = { node, container, batch, gallery, grid, popoverId, open: false,
             missing: new Set(batch.missingPositions), thumbnails: new Map(), requests: new Map() };
+        view.cleanup = () => destroy(node);
+        (container._cleanupFns ||= []).push(view.cleanup);
         const stop = event => event.stopPropagation();
         gallery.addEventListener('pointerdown', stop);
         gallery.addEventListener('mousedown', stop);
@@ -189,14 +198,19 @@ export function createImagePreviewBatchNavigation({ state, documentRef, windowRe
             const toggle = event => {
                 event.stopPropagation();
                 if (view.open) hide(view);
-                else { render(node, previewContainer); show(views.get(node)); }
+                else {
+                    render(node, previewContainer);
+                    const current = views.get(node);
+                    show(current);
+                    if (event.detail === 0) current?.grid.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+                }
             };
             counter.addEventListener('pointerdown', stop); counter.addEventListener('mousedown', stop); counter.addEventListener('click', toggle);
             view.unbindCounter = () => {
                 counter.removeEventListener('pointerdown', stop); counter.removeEventListener('mousedown', stop); counter.removeEventListener('click', toggle);
             };
         }
-        previewContainer.append(view.gallery);
+        if (view.gallery.parentElement !== previewContainer) previewContainer.append(view.gallery);
         updateSelection(view);
         if (view.open) show(view);
     }

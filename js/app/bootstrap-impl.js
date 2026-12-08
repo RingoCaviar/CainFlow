@@ -2125,7 +2125,6 @@ function getExecutionCoreApi() {
             autoSaveToDir,
             restoreImageResizePreview,
             restoreColorResetPreview,
-            renderImagePreviewImage: (nodeId, images, emptyMessage) => mediaControllerApi.renderImagePreviewImage(nodeId, images, emptyMessage),
             releaseNodeImageData: (nodeId, options) => mediaControllerApi.releaseNodeImageData(nodeId, options),
             refreshDependentImageResizePreviews,
             syncImagePreviewNode: (nodeId, imageValue) => mediaControllerApi.syncImagePreviewNode(nodeId, imageValue),

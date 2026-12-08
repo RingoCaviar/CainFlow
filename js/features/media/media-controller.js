@@ -137,7 +137,7 @@ export function createMediaControllerApi({
     let fitRequestFrame = null;
     let imagePreviewBatchNavigation = null;
     const previewSlotReads = new WeakMap();
-    const mergePreviewSlots = new WeakMap();
+    const storedPreviewSlots = new WeakMap();
 
     function queryNodeControl(root, selector) {
         const local = root?.querySelector?.(selector);
@@ -212,8 +212,8 @@ export function createMediaControllerApi({
             createThumbnail: source => previewCache.createDisplayMipmap(source, 96),
             onSelect: async (node, index) => {
                 if (getNodeById(node.id) !== node || isNodeRunning(node.id)) return;
-                if (node.type === 'ImageMerge' && getNodeMediaAssetKeys(node).length) {
-                    await selectMergePreviewSlot(node, index);
+                if (shouldReadPreviewSlot(node)) {
+                    await selectStoredPreviewSlot(node, index);
                     scheduleSave();
                     return;
                 }
@@ -244,7 +244,7 @@ export function createMediaControllerApi({
         normalizeImages: normalizeImageList
     });
     const {
-        createPreviewNavButton,
+        updatePreviewNavigation,
         createPreviewPlaceholder,
         ensureElement,
         removeElements,
@@ -333,13 +333,13 @@ export function createMediaControllerApi({
         renderColorResetResult,
         renderImageComparePreview,
         restoreImageMergePreview: async node => {
-            const slot = await readCurrentMergePreview(node);
+            const slot = await readCurrentPreviewSlot(node);
             if (!slot) return false;
             renderImagePreviewImage(node.id, []);
             return true;
         },
         releaseImageMergePreview: node => {
-            mergePreviewSlots.delete(node);
+            storedPreviewSlots.delete(node);
             imagePreviewBatchNavigation?.destroy(node);
         },
         showResolutionBadge,
@@ -347,7 +347,7 @@ export function createMediaControllerApi({
         removeElements,
         createPreviewPlaceholder,
         updatePreviewPlaceholder,
-        createPreviewNavButton,
+        updatePreviewNavigation,
         documentRef,
         windowRef,
         canvasContainer,
@@ -691,15 +691,15 @@ export function createMediaControllerApi({
         if (node.el?.dataset) node.el.dataset.previewInputState = inputState;
         const preview = getNodeElement(node.id, 'preview');
         if (!preview) return;
-        let status = node.el?.querySelector?.('.image-preview-input-status');
+        let status = preview.querySelector('.image-preview-input-status');
         if (!status) {
             status = documentRef.createElement('div');
             status.className = 'image-preview-input-status';
             status.setAttribute('role', 'status');
-            preview.after(status);
+            preview.append(status);
         }
-        status.hidden = inputState === 'current';
-        status.textContent = inputState === 'stale' ? '未更新 · 当前无输入' : inputState === 'empty' ? '当前无输入' : '';
+        status.hidden = inputState !== 'stale';
+        status.textContent = inputState === 'stale' ? '未更新 · 当前无输入' : '';
     }
 
     async function readPreviewSlots(node, assets) {
@@ -719,16 +719,21 @@ export function createMediaControllerApi({
         return items;
     }
 
-    async function readCurrentMergePreview(node) {
+    function shouldReadPreviewSlot(node) {
+        if (!isBatchPreviewNode(node) || !getNodeMediaAssetKeys(node).length) return false;
+        return node.type === 'ImageMerge' || (!node.data?.imageMemoryReleased && !getStoredImagePreviewList(node).length);
+    }
+
+    async function readCurrentPreviewSlot(node) {
         const assets = getNodeMediaAssetKeys(node), signature = assets.join('|');
         const index = Math.max(0, Math.min(assets.length - 1, node.imagePreviewIndex || 0));
-        const cached = mergePreviewSlots.get(node);
+        const cached = storedPreviewSlots.get(node);
         if (cached?.signature === signature && cached.index === index) return cached.promise;
         if (!assets[index]) return null;
         const workflowId = getActiveWorkflowId();
         const slot = { signature, index, image: '', complete: false };
-        mergePreviewSlots.set(node, slot);
-        const current = () => mergePreviewSlots.get(node) === slot && getNodeById(node.id) === node
+        storedPreviewSlots.set(node, slot);
+        const current = () => storedPreviewSlots.get(node) === slot && getNodeById(node.id) === node
             && getActiveWorkflowId() === workflowId && getNodeMediaAssetKeys(node).join('|') === signature;
         slot.promise = (async () => {
             const image = await getImageAsset(assets[index]);
@@ -742,48 +747,54 @@ export function createMediaControllerApi({
             else delete node.data.mediaIntegrity;
             if (previous !== JSON.stringify(node.data.mediaIntegrity)) onMediaIntegrityChanged();
             return slot;
-        })().finally(() => { if (mergePreviewSlots.get(node) === slot && !slot.complete) mergePreviewSlots.delete(node); });
+        })().finally(() => { if (storedPreviewSlots.get(node) === slot && !slot.complete) storedPreviewSlots.delete(node); });
         return slot.promise;
     }
 
-    async function selectMergePreviewSlot(node, index) {
+    async function selectStoredPreviewSlot(node, index) {
         if (getNodeById(node.id) !== node || isNodeRunning(node.id)) return;
         node.imagePreviewIndex = Math.max(0, Math.min(getNodeMediaAssetKeys(node).length - 1, index));
         node.previewZoom = 1;
-        const slot = await readCurrentMergePreview(node);
-        if (!slot || getNodeById(node.id) !== node || isNodeRunning(node.id)) return;
+        const slot = await readCurrentPreviewSlot(node);
+        if (!slot || storedPreviewSlots.get(node) !== slot || slot.index !== node.imagePreviewIndex
+            || getNodeById(node.id) !== node || isNodeRunning(node.id)) return;
         delete node.data.imageMemoryReleased;
-        renderImagePreviewImage(node.id, getCanonicalImageList(node));
+        if (node.type === 'ImagePreview') {
+            // Browse a soft-released batch without hydrating the node's full output.
+            storedPreviewSlots.delete(node);
+            renderImagePreviewImage(node.id, [], undefined, slot);
+        } else {
+            renderImagePreviewImage(node.id, getCanonicalImageList(node));
+        }
     }
 
-    function renderImagePreviewImage(nodeId, images, emptyMessage = '无输入图片') {
+    function renderImagePreviewImage(nodeId, images, emptyMessage = '无输入图片', selectedSlot = null) {
         const node = getNodeById(nodeId);
-        const previewContainer = getNodeElement(nodeId, node?.type === 'ImageMerge' ? 'merge-preview' : 'preview');
-        if (node?.type === 'ImageGenerate') return;
+        if (!isBatchPreviewNode(node)) return;
+        const previewContainer = getNodeElement(nodeId, node.type === 'ImageMerge' ? 'merge-preview' : 'preview');
         if (!previewContainer) return;
-        previewContainer.querySelector('.image-preview-batch-navigation')?.remove();
 
-        const assets = isBatchPreviewNode(node) ? getNodeMediaAssetKeys(node) : [];
-        if (node.type === 'ImageMerge' && assets.length > normalizeImageList(images).length + (node.data?.mediaIntegrity?.missingItems?.length || 0)) {
+        const assets = getNodeMediaAssetKeys(node);
+        const imageCount = normalizeImageList(images).length;
+        if (node.type === 'ImageMerge' && assets.length > imageCount + (node.data?.mediaIntegrity?.missingItems?.length || 0)) {
             const index = Math.max(0, Math.min(assets.length - 1, node.imagePreviewIndex || 0));
             node.imagePreviewIndex = index;
-            const cached = mergePreviewSlots.get(node);
+            const cached = storedPreviewSlots.get(node);
             const slot = cached?.signature === assets.join('|') && cached.index === index ? cached : null;
             if (!slot && !node.data.imageMemoryReleased) {
-                void readCurrentMergePreview(node).then(loaded => { if (loaded) renderImagePreviewImage(nodeId, []); }).catch(error => console.warn('Restore Merge preview failed:', error));
+                void readCurrentPreviewSlot(node).then(loaded => { if (loaded) renderImagePreviewImage(nodeId, []); }).catch(error => console.warn('Restore Merge preview failed:', error));
             } else if (!slot) scheduleDisplayImageMemorySweep();
             renderReusableMultiImagePreview(previewContainer, slot?.image || '', index, assets.length, {
                 altPrefix: '预览', placeholderClass: 'preview-placeholder', cursor: 'pointer',
                 emptyMessage: slot?.complete ? '当前原图缺失，引用位置已保留' : node.data.imageMemoryReleased ? '已释放内存，移入视野或点击恢复预览' : '载入当前预览…'
             });
-            for (const direction of [-1, 1]) if (assets.length > 1) ensureElement(previewContainer, direction < 0 ? '.image-save-preview-prev' : '.image-save-preview-next', () => createPreviewNavButton(direction));
             getPreviewBatchNavigation().render(node, previewContainer);
             renderMissingMediaPlaceholders(node, previewContainer, documentRef, onMissingMediaAction);
             setImageMergeInputState(node, node.data.mediaIntegrity?.missingItems?.length ? 'stale' : node.mergeInputState || 'current', node.data.mediaIntegrity?.missingItems?.length ? '来源原图缺失，缺失位置已保留，预览未更新' : node.mergeMessage || '');
             if (slot?.image) void showResolutionBadge(nodeId, slot.image);
             return;
         }
-        const hasUnknownPositions = assets.length > normalizeImageList(images).length
+        const hasUnknownPositions = !selectedSlot && assets.length > imageCount
             && !node.data?.mediaIntegrity?.missingItems?.length;
         if (hasUnknownPositions && !previewSlotReads.has(node)) {
             const read = readPreviewSlots(node, assets);
@@ -801,31 +812,22 @@ export function createMediaControllerApi({
 
         const rendered = renderDisplayImagePreview(previewContainer, node, hasUnknownPositions ? [] : images, {
             totalCount: getStoredImageCount(node),
+            selectedSlot,
             altPrefix: '预览',
             placeholderClass: 'preview-placeholder',
             emptyMessage,
             cursor: 'pointer',
             placeholderWithIcon: true
         });
-        if (node?.type === 'ImagePreview') {
-            const image = previewContainer.querySelector('img');
+        if (node.type === 'ImagePreview') {
+            const image = previewContainer.querySelector('.image-preview-viewport > img, :scope > img');
             if (image) image.style.transform = `scale(${node.previewZoom || 1})`;
+            setImagePreviewInputState(node, node.previewInputState || (rendered.image || imageCount ? 'current' : 'empty'));
+        } else {
+            setImageMergeInputState(node, node.mergeInputState || (rendered.totalCount ? 'current' : 'empty'), node.mergeMessage || '');
         }
-        setImagePreviewInputState(node, node?.previewInputState || (normalizeImageList(images).length ? 'current' : 'empty'));
-        if (node?.type === 'ImageMerge') setImageMergeInputState(node, node.mergeInputState || (rendered.totalCount ? 'current' : 'empty'), node.mergeMessage || '');
-        if (isBatchPreviewNode(node) && node.el) {
-            const batchNavigation = getPreviewBatchNavigation();
-            batchNavigation.render(node, previewContainer);
-            if (!node.imagePreviewBatchCleanupBound) {
-                node.imagePreviewBatchCleanupBound = true;
-                (node.el._cleanupFns ||= []).push(() => batchNavigation.destroy(node));
-            }
-        }
+        if (node.el) getPreviewBatchNavigation().render(node, previewContainer);
         void showResolutionBadge(nodeId, rendered.image);
-        if (node?.type === 'ImageGenerate') {
-            if (rendered.image) void cacheNodePreviewThumbnail(node, rendered.image);
-            else clearNodePreviewThumbnail(node);
-        }
     }
 
     function getSavePreviewElements(nodeId) {
@@ -1010,7 +1012,7 @@ export function createMediaControllerApi({
         if (!Array.isArray(context.images) || context.images.length === 0) {
             return false;
         }
-        if (isBatchPreviewNode(context.node) || context.node?.type === 'ImageGenerate') {
+        if (isBatchPreviewNode(context.node)) {
             renderImagePreviewImage(nodeId, context.images);
         } else if (context.node?.type === 'ImageSave') {
             renderImageSavePreview(nodeId, context.images);
@@ -1041,7 +1043,7 @@ export function createMediaControllerApi({
         return true;
     }
 
-    function bindPreviewKeyboardNavigation(container, getImages, getIndex, onChange, { preserveSlots = false } = {}) {
+    function bindPreviewKeyboardNavigation(container, getImages, getIndex, onChange) {
         if (!container || container.dataset.previewKeyboardBound === '1') return;
         container.dataset.previewKeyboardBound = '1';
         container.tabIndex = 0;
@@ -1049,19 +1051,18 @@ export function createMediaControllerApi({
         const handleStep = (delta, event) => {
             event.preventDefault();
             event.stopPropagation();
-            Promise.resolve(getImages()).then((value) => {
-                const images = preserveSlots && Array.isArray(value) ? value : normalizeImageList(value);
+            Promise.resolve(getImages()).then(images => {
                 if (images.length <= 1) return;
                 const currentIndex = Math.max(0, Math.min(images.length - 1, getIndex(images)));
                 const nextIndex = (currentIndex + delta + images.length) % images.length;
-                return onChange(nextIndex, images, event);
+                return onChange(nextIndex, images);
             }).catch((error) => {
                 console.warn('Preview keyboard navigation failed:', error);
             });
         };
 
         container.addEventListener('pointerdown', event => {
-            if (event.target?.closest?.('video, .image-save-preview-tools')) return;
+            if (event.target?.closest?.('button, video, .image-save-preview-tools')) return;
             container.focus({ preventScroll: true });
         });
         container.addEventListener('keydown', (event) => {
@@ -1077,9 +1078,9 @@ export function createMediaControllerApi({
 
     async function stepImagePreviewNodeByDelta(nodeId, delta) {
         const node = getNodeById(nodeId);
-        if (node?.type === 'ImageMerge' && getNodeMediaAssetKeys(node).length) {
+        if (shouldReadPreviewSlot(node)) {
             const count = getNodeMediaAssetKeys(node).length;
-            await selectMergePreviewSlot(node, ((node.imagePreviewIndex || 0) + delta + count) % count);
+            await selectStoredPreviewSlot(node, ((node.imagePreviewIndex || 0) + delta + count) % count);
             schedulePreviewIndexSave(nodeId);
             return count > 1;
         }
@@ -1089,11 +1090,9 @@ export function createMediaControllerApi({
         const currentIndex = getImagePreviewIndex(node, slots);
         const nextIndex = (currentIndex + delta + slots.length) % slots.length;
         node.imagePreviewIndex = nextIndex;
-        node.previewZoom = 1;
-        renderImagePreviewImage(nodeId, images);
-        const image = slots[nextIndex];
-        if (image) {
-            await showResolutionBadge(nodeId, image);
+        if (isBatchPreviewNode(node)) {
+            node.previewZoom = 1;
+            renderImagePreviewImage(nodeId, images);
         }
         schedulePreviewIndexSave(nodeId);
         return true;
@@ -1107,7 +1106,6 @@ export function createMediaControllerApi({
         const currentIndex = getImageSavePreviewIndex(node, slots);
         node.imagePreviewIndex = (currentIndex + delta + slots.length) % slots.length;
         renderImageSavePreview(nodeId, images);
-        await showResolutionBadge(nodeId, slots[node.imagePreviewIndex]);
         schedulePreviewIndexSave(nodeId);
         return true;
     }
@@ -3063,16 +3061,13 @@ export function createMediaControllerApi({
                 return getNodeById(id) === boundNode ? getPreviewSlotImages(boundNode, images) : [];
             },
             (images) => getImageSavePreviewIndex(boundNode, images),
-            (nextIndex, images, event) => {
-                event?.stopPropagation();
+            (nextIndex, images) => {
                 const node = getNodeById(id);
                 if (!node || node !== boundNode) return;
                 node.imagePreviewIndex = nextIndex;
                 renderImageSavePreview(id, images);
-                void showResolutionBadge(id, images[nextIndex]);
                 scheduleSave();
-            },
-            { preserveSlots: true }
+            }
         );
 
         previewContainer.addEventListener('pointerdown', (e) => {
@@ -3144,7 +3139,7 @@ export function createMediaControllerApi({
             renderImageSavePreview(id, getStoredImageSaveList(node));
             const rerender = () => { if (getNodeById(id) === node) renderImageSavePreview(id, getStoredImageSaveList(node)); };
             node.onImageSaveRendered = rerender;
-            (el._cleanupFns ||= []).push(() => { if (node.onImageSaveRendered === rerender) delete node.onImageSaveRendered; imagePreviewBatchNavigation?.destroy(node); });
+            (el._cleanupFns ||= []).push(() => { if (node.onImageSaveRendered === rerender) delete node.onImageSaveRendered; });
         }
     }
 
@@ -3210,11 +3205,6 @@ export function createMediaControllerApi({
         const fullscreenBtn = queryNodeControl(el, `#${id}-fullscreen`);
         if (!previewContainer) return;
 
-        const stepPreview = async (delta, event) => {
-            event?.stopPropagation();
-            await stepImagePreviewNodeByDelta(id, delta);
-        };
-
         const openPreviewImage = async () => {
             const node = getNodeById(id);
             const missing = (node?.data?.mediaIntegrity?.missingItems || []).some(item => Number(item.position) === node.imagePreviewIndex);
@@ -3235,66 +3225,58 @@ export function createMediaControllerApi({
             previewContainer,
             async () => {
                 const node = getNodeById(id);
-                if (node?.type === 'ImageMerge' && getNodeMediaAssetKeys(node).length) return Array(getNodeMediaAssetKeys(node).length).fill('');
+                if (shouldReadPreviewSlot(node)) return Array(getNodeMediaAssetKeys(node).length).fill('');
                 const images = await getStoredImagePreviewListAsync(node);
                 return getNodeById(id) === node ? getPreviewSlotImages(node, images) : [];
             },
             (images) => getImagePreviewIndex(getNodeById(id), images),
-            (nextIndex, images, event) => {
-                event?.stopPropagation();
+            (nextIndex, images) => {
                 const node = getNodeById(id);
                 if (!node) return;
-                if (node.type === 'ImageMerge' && getNodeMediaAssetKeys(node).length) {
-                    void selectMergePreviewSlot(node, nextIndex); scheduleSave(); return;
+                if (shouldReadPreviewSlot(node)) {
+                    void selectStoredPreviewSlot(node, nextIndex); scheduleSave(); return;
                 }
                 node.imagePreviewIndex = nextIndex;
                 node.previewZoom = 1;
                 renderImagePreviewImage(id, images);
-                const image = images[nextIndex];
-                if (image) {
-                    const syncPreview = async () => {
-                        await showResolutionBadge(id, image);
-                    };
-                    void syncPreview();
-                }
                 scheduleSave();
-            },
-            { preserveSlots: true }
+            }
         );
 
-        if (nodeType === 'ImageMerge') {
+        if (nodeType === 'ImageMerge' || nodeType === 'ImagePreview') {
             previewContainer.setAttribute('role', 'group');
-            previewContainer.setAttribute('aria-label', '多图合一预览，按 Enter 或空格打开节点参数');
+            const label = nodeType === 'ImageMerge' ? '多图合一预览' : '图片预览';
+            previewContainer.setAttribute('aria-label', `${label}，按 Enter 或空格打开节点参数`);
             previewContainer.setAttribute('aria-keyshortcuts', 'Enter Space');
             previewContainer.addEventListener('keydown', event => {
                 if (event.target !== previewContainer || !['Enter', ' '].includes(event.key) || hasBlockingImmersiveOverlay()) return;
-                const select = getNodeById(id)?.onImageFirstSelect;
-                if (!select) return;
+                const node = getNodeById(id);
+                if (!node?.onImageFirstSelect) return;
                 event.preventDefault();
                 event.stopPropagation();
-                if (!event.repeat) select();
+                if (event.repeat) return;
+                node.onImageFirstSelect();
+                if (nodeType === 'ImagePreview') {
+                    const zoom = node.parameterRoot.querySelector('.image-preview-tools button:enabled');
+                    const target = zoom?.checkVisibility() ? zoom : node.parameterRoot.closest('.image-parameter-panel');
+                    target?.focus({ preventScroll: true });
+                }
             });
         }
 
         previewContainer.addEventListener('click', event => {
             const counter = event.target.closest('.image-save-preview-counter');
             const node = getNodeById(id);
-            if (!counter || counter.tagName === 'BUTTON' || !node?.parameterRoot) return;
+            if (!counter || counter.hasAttribute('aria-controls') || !node?.parameterRoot) return;
             event.preventDefault(); event.stopImmediatePropagation();
             getPreviewBatchNavigation().render(node, previewContainer);
-            previewContainer.querySelector('.image-save-preview-counter')?.click();
+            previewContainer.querySelector('button.image-save-preview-counter[aria-controls]')?.click();
         }, true);
 
         previewContainer.addEventListener('pointerdown', (e) => {
             if (e.target.closest('.image-save-preview-nav')) {
                 e.stopPropagation();
             }
-        });
-
-        previewContainer.addEventListener('click', (e) => {
-            const navButton = e.target.closest('.image-save-preview-nav');
-            if (!navButton) return;
-            void stepPreview(parseInt(navButton.dataset.direction || '0', 10) || 0, e);
         });
 
         zoomInBtn?.addEventListener('click', (e) => {
@@ -3309,15 +3291,19 @@ export function createMediaControllerApi({
             e.stopPropagation();
             const node = getNodeById(id);
             if (node) node.previewZoom = 1;
-            const img = previewContainer.querySelector(':scope > img');
+            const img = previewContainer.querySelector(':scope > img, .image-preview-viewport > img');
             if (img) img.style.transform = 'scale(1)';
             scheduleSave();
         });
         previewContainer.addEventListener('click', (e) => {
             e.stopPropagation();
+            const navButton = e.target.closest('.image-save-preview-nav');
+            if (navButton) {
+                void stepImagePreviewNodeByDelta(id, Number(navButton.dataset.direction));
+                return;
+            }
             const node = getNodeById(id);
             if (state.justDragged || node?.imageFirstMediaDragged) return;
-            if (e.target.closest('.image-save-preview-nav')) return;
             if (node?.parameterRoot && e.detail < 2) { node.onImageFirstSelect?.(); return; }
             void openPreviewImage();
         });
@@ -3333,8 +3319,7 @@ export function createMediaControllerApi({
             node.onImagePreviewRendered = refreshPresentation;
             (el._cleanupFns ||= []).push(() => {
                 if (node.onImagePreviewRendered === refreshPresentation) delete node.onImagePreviewRendered;
-                imagePreviewBatchNavigation?.destroy(node);
-                mergePreviewSlots.delete(node);
+                storedPreviewSlots.delete(node);
             });
             if (getStoredImageCount(node) > 0) refreshPresentation();
         }
@@ -3941,7 +3926,7 @@ export function createMediaControllerApi({
     function adjustPreviewZoom(nodeId, factor) {
         const node = getNodeById(nodeId);
         if (!node) return;
-        const img = getNodeElement(nodeId, 'preview')?.querySelector(':scope > img');
+        const img = getNodeElement(nodeId, 'preview')?.querySelector(':scope > img, .image-preview-viewport > img');
         if (!img) return;
         node.previewZoom = Math.max(0.2, Math.min(10, (node.previewZoom || 1) * factor));
         img.style.transform = `scale(${node.previewZoom})`;
@@ -4079,7 +4064,7 @@ export function createMediaControllerApi({
         const flushNodePreviewState = () => {
             if (!nodeId || !context.node || !previewIndexDirty) return;
             context.node.imagePreviewIndex = currentIndex;
-            if (isBatchPreviewNode(context.node) || context.node.type === 'ImageGenerate') {
+            if (isBatchPreviewNode(context.node)) {
                 context.node.previewZoom = 1;
                 renderImagePreviewImage(nodeId, images);
             } else if (context.node.type === 'ImageSave') {

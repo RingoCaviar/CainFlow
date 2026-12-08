@@ -59,7 +59,7 @@ test('loaded image cards follow natural aspect at fixed node width, including ba
             await app.waitFor(`!!document.querySelector('#${node.id}.node-media-aspect .node-media-aspect-surface')`);
             proportional(await metrics(app, node.id));
         }
-        await app.evaluate("document.querySelector('#aspect-1 [data-result-step=\"-1\"]').click()");
+        await app.evaluate("document.querySelector('#aspect-1 .image-batch-pager [data-direction=\"-1\"]').click()");
         await app.waitFor("document.querySelector('#aspect-1 .node-media-aspect-surface')?.style.getPropertyValue('--node-media-aspect')==='64 / 32'");
         const before = await metrics(app, 'aspect-1'); proportional(before);
         await resize(app, 'bottom', [0, 40]);
@@ -69,7 +69,7 @@ test('loaded image cards follow natural aspect at fixed node width, including ba
         const [first, second] = await resize(app, 'bottom-right', [60, -26], [60, -34], [0, 0]);
         assert.ok(first > second && first - second <= 8, `an 8px pointer move changes width smoothly: ${first} → ${second}`);
         proportional(await metrics(app, 'aspect-1'), 400);
-        await app.evaluate("document.querySelector('#aspect-1 [data-result-step=\"1\"]').click()");
+        await app.evaluate("document.querySelector('#aspect-1 .image-batch-pager [data-direction=\"1\"]').click()");
         await app.waitFor("document.querySelector('#aspect-1 .node-media-aspect-surface')?.style.getPropertyValue('--node-media-aspect')==='32 / 64'");
         const portrait = await metrics(app, 'aspect-1'); proportional(portrait, 400);
         assert.ok(portrait.height > before.height * 2, JSON.stringify({ before, portrait }));

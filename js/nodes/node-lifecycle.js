@@ -2081,7 +2081,7 @@ export function createNodeLifecycleApi({
                             const previewImages = getCanonicalImageList(nodeData, { includeResizePreview: false });
                             renderImagePreviewImage(id, previewImages.length > 0 ? previewImages : data);
                         }
-                        const controls = el.querySelector(`#${id}-controls`);
+                        const controls = nodeData.parameterRoot?.querySelector('.image-preview-tools') || el.querySelector(`#${id}-controls`);
                         if (controls) controls.style.display = 'flex';
                         updateResolutionBadgeSoon(id, data);
                         onConnectionsChanged();

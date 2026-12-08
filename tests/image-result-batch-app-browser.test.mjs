@@ -74,7 +74,7 @@ test('the whole result batch is navigable without changing card height or downst
         await select(app, 'sink'); await select(app, 'note', true);
         await app.evaluate("window.batchDownstreamFinished=false;new MutationObserver(records=>{if(records.some(record=>Array.from(record.addedNodes).some(node=>node.textContent?.includes('工作流运行完成'))))window.batchDownstreamFinished=true}).observe(document.getElementById('toast-container'),{childList:true,subtree:true});document.getElementById('sink').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:700,clientY:240}));document.getElementById('context-menu-run-selected').click()");
         await app.waitFor('window.batchDownstreamFinished===true');
-        assert.equal(await app.evaluate("document.querySelector('#sink-preview .image-save-preview-counter').textContent.endsWith('/12')"), true);
+        assert.equal(await app.evaluate("document.querySelector('#sink-preview .image-save-preview-counter').textContent.endsWith('/ 12')"), true);
         assert.equal(await app.evaluate('resultBatchRequests.length'), 12, 'browsing and downstream execution do not regenerate the source');
         assert.deepEqual((await saved(app)).nodes.find(node => node.id === 'source').mediaAssetKeys, before.mediaAssetKeys);
     });
@@ -103,17 +103,27 @@ test('whole-batch navigation retains a missing first slot and opens the second o
 });
 
 
-test('single result omits navigation and a later batch restores it', { timeout: 30000 }, async () => {
+test('batch navigation is created and released when the result count changes', { timeout: 30000 }, async () => {
     await withAppBrowser({ ...configuration, nodes: [
         { id: 'source', type: 'ImageGenerate', x: 80, y: 90, apiConfigId: 'image', providerId: 'p', prompt: 'navigation visibility', generationCount: 1 }
     ], connections: [] }, async app => {
         await controlled(app); await run(app, 1);
-        assert.equal(await app.evaluate("document.querySelector('#source-image-results .image-node-result-navigation')===null"), true);
-        await app.evaluate("document.getElementById('source').click();const input=document.getElementById('source-generation-count');input.value='2';input.dispatchEvent(new Event('change',{bubbles:true}))");
+        const batchControls = "document.getElementById('source-image-results').querySelectorAll('.image-batch-pager, .image-node-result-batch').length";
+        const setCount = count => app.evaluate(`(() => {
+            const input = document.getElementById('source-generation-count');
+            input.value = '${count}';
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        assert.equal(await app.evaluate(batchControls), 0);
+        await app.evaluate("document.getElementById('source').click()");
+        await setCount(2);
         await run(app, 2);
-        assert.ok(await app.evaluate("document.querySelector('#source-image-results .image-node-result-navigation').checkVisibility()"));
-        await app.evaluate("document.querySelector('#source-image-results [data-result-step=\"-1\"]').click()");
+        assert.ok(await app.evaluate("document.querySelector('#source-image-results .image-batch-pager').checkVisibility()"));
+        await app.evaluate("document.querySelector('#source-image-results .image-batch-pager [data-direction=\"-1\"]').click()");
         await app.waitFor("document.querySelector('#source-image-results .image-node-result-count').textContent==='1 / 2'");
         assert.equal((await saved(app)).nodes.find(node => node.id === 'source').mediaAssetKeys.length, 2);
+        await setCount(1);
+        await run(app, 1);
+        assert.equal(await app.evaluate(batchControls), 0, 'returning to a single result releases both batch controls');
     });
 });

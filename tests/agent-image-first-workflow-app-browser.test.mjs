@@ -295,7 +295,7 @@ test('two result slots with identical original bytes stage separately while repe
         await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
         await click(app, '#duplicate-source-image-results [data-result-action=reference]');
         await app.waitFor("document.querySelectorAll('#prompt-agent-references img').length===1&&!document.querySelector('#prompt-agent-references .is-loading')");
-        await app.evaluate("document.querySelector('#duplicate-source-image-results [data-result-step=\"-1\"]').click()");
+        await app.evaluate("document.querySelector('#duplicate-source-image-results .image-batch-pager [data-direction=\"-1\"]').click()");
         await app.waitFor("document.querySelector('#duplicate-source-image-results .image-node-result-count').textContent==='1 / 2'");
         await click(app, '#duplicate-source-image-results [data-result-action=reference]');
         await app.waitFor("document.querySelectorAll('#prompt-agent-references img').length===2&&!document.querySelector('#prompt-agent-references .is-loading')");

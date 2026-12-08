@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile, unlink } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/app-browser.mjs';
 
 const originals = await Promise.all(['red', 'blue', 'green'].map(async color =>
     'data:image/png;base64,' + (await readFile(new URL(`./fixtures/reference-${color}.png`, import.meta.url))).toString('base64')));
@@ -47,7 +47,7 @@ async function run(app) {
     await app.evaluate(runWorkflowShortcut);
     await app.waitFor("fetch('/api/storage/documents/session').then(response=>response.json()).then(document=>document.value?.nodes.find(node=>node.id==='batch-source')?.mediaAssetKeys?.length===3)");
     await app.waitFor("fetch('/api/storage/documents/session').then(response=>response.json()).then(document=>document.value?.nodes.find(node=>node.id==='batch-preview')?.mediaAssetKeys?.length===3)");
-    await app.waitFor("document.querySelector('#batch-preview-preview .image-save-preview-counter')?.textContent.endsWith('/3')");
+    await app.waitFor("document.querySelector('#batch-preview-preview .image-save-preview-counter')?.textContent.endsWith('/ 3')");
     await app.waitFor("document.getElementById('btn-stop').disabled");
 }
 async function openBatch(app) {
@@ -58,6 +58,8 @@ async function openBatch(app) {
 test('a preview can browse its complete batch with thumbnails and original aspect ratios while preserving the whole output and saved position', { timeout: 45000 }, async () => {
     await withAppBrowser(configuration, async app => {
         await controlled(app); await run(app);
+        await assertOriginalAspect(app);
+        await waitForAutosave(app);
         const before = await saved(app);
         const beforeOwners = await previewOwners(app);
         assert.equal(await app.evaluate("document.querySelector('#batch-preview-preview .image-save-preview-counter').tagName"), 'BUTTON');
@@ -65,13 +67,19 @@ test('a preview can browse its complete batch with thumbnails and original aspec
         assert.deepEqual(await app.evaluate("Array.from(document.querySelectorAll('#batch-preview-preview [data-preview-batch-index]')).map(item=>Number(item.dataset.previewBatchIndex))"), [0, 1, 2]);
         await app.waitFor("[...document.querySelectorAll('#batch-preview-preview [data-preview-batch-index] img')].length===3 && [...document.querySelectorAll('#batch-preview-preview [data-preview-batch-index] img')].every(image=>image.naturalWidth>0)");
         assert.ok(await app.evaluate("[...document.querySelectorAll('#batch-preview-preview [data-preview-batch-index] img')].every(image=>image.naturalWidth<=480 && image.naturalHeight<=480)"));
+        // Exercise the same selection after the canvas has evicted its in-memory originals.
+        await app.evaluate(`(async () => {
+            const { mediaControllerApi } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
+            await mediaControllerApi.releaseNodeImageData('batch-preview');
+        })()`);
         await app.evaluate("document.querySelector('#batch-preview-preview [data-preview-batch-index=\"2\"]').click()");
-        await app.waitFor("document.querySelector('#batch-preview-preview .image-save-preview-counter').textContent==='3/3'");
+        await app.waitFor("document.querySelector('#batch-preview-preview .image-save-preview-counter').textContent==='3 / 3'");
+        await app.waitFor(`document.querySelector('#batch-preview .image-preview-viewport > img')?.dataset.originalSrc === ${JSON.stringify(originals[2])}`);
         await app.waitFor("fetch('/api/storage/documents/session').then(response=>response.json()).then(document=>document.value.nodes.find(node=>node.id==='batch-preview')?.imagePreviewIndex===2)");
         const selected = (await saved(app)).nodes.find(node => node.id === 'batch-preview');
         assert.deepEqual({ ...selected, imagePreviewIndex: before.nodes.find(node => node.id === 'batch-preview').imagePreviewIndex }, before.nodes.find(node => node.id === 'batch-preview'), 'selecting a batch item only changes the stored browsing index');
         await app.evaluate("document.querySelector('#batch-preview-preview [data-preview-batch-index=\"0\"]').click()");
-        await app.waitFor("document.querySelector('#batch-preview-preview .image-save-preview-counter').textContent==='1/3'");
+        await app.waitFor("document.querySelector('#batch-preview-preview .image-save-preview-counter').textContent==='1 / 3'");
         await app.waitFor("fetch('/api/storage/documents/session').then(response=>response.json()).then(document=>document.value.nodes.find(node=>node.id==='batch-preview')?.imagePreviewIndex===0)");
         await assertOriginalAspect(app);
         assert.equal(await app.evaluate("Boolean(document.querySelector('.fullscreen-overlay'))"), false);
@@ -85,11 +93,11 @@ test('a preview can browse its complete batch with thumbnails and original aspec
         assert.equal(await app.evaluate("document.activeElement===document.querySelector('#batch-preview-preview .image-save-preview-counter')"), true);
 
         await app.evaluate("document.getElementById('batch-output').dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0,clientX:900,clientY:230}));document.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,button:0,clientX:900,clientY:230}));document.getElementById('batch-output').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:900,clientY:230}));document.getElementById('context-menu-run-selected').click()");
-        await app.waitFor("document.querySelector('#batch-output-preview .image-save-preview-counter')?.textContent.endsWith('/3')");
+        await app.waitFor("document.querySelector('#batch-output-preview .image-save-preview-counter')?.textContent.endsWith('/ 3')");
         assert.equal(await app.evaluate('previewBatchRequests.length'), 3, 'browsing and running the downstream preview reuse the full source batch');
 
         await reloadAppBrowser(app);
-        await app.waitFor("document.querySelector('#batch-preview-preview .image-save-preview-counter')?.textContent==='1/3'");
+        await app.waitFor("document.querySelector('#batch-preview-preview .image-save-preview-counter')?.textContent==='1 / 3'");
         await assertOriginalAspect(app);
         await app.evaluate("document.getElementById('batch-preview-fullscreen').click()");
         await app.waitFor("Boolean(document.querySelector('.fullscreen-overlay img'))");
@@ -106,13 +114,13 @@ test('a preview retains a missing first batch position and selects the second or
         const digest = createHash('sha256').update(Buffer.from(originals[0].split(',')[1], 'base64')).digest('hex');
         await unlink(join(app.server.dataDir, 'assets', digest.slice(0, 2), digest + '.png'));
         await reloadAppBrowser(app);
-        assert.equal(await app.evaluate("Boolean(document.querySelector('#batch-preview-preview > img'))"), false, 'a missing first original stays a placeholder instead of displaying the second image');
+        assert.equal(await app.evaluate("Boolean(document.querySelector('#batch-preview-preview .image-preview-viewport > img'))"), false, 'a missing first original stays a placeholder instead of displaying the second image');
         await openBatch(app);
         assert.deepEqual(await app.evaluate("Array.from(document.querySelectorAll('#batch-preview-preview [data-preview-batch-index]')).map(item=>Number(item.dataset.previewBatchIndex))"), [0, 1, 2]);
         await app.waitFor("document.querySelector('#batch-preview-preview [data-preview-batch-index=\"0\"]').textContent.includes('原图缺失')");
         await app.waitFor("document.querySelector('#batch-preview-preview [data-preview-batch-index=\"1\"] img')?.naturalWidth>0");
         await app.evaluate("document.querySelector('#batch-preview-preview [data-preview-batch-index=\"1\"]').click()");
-        await app.waitFor("document.querySelector('#batch-preview-preview .image-save-preview-counter').textContent==='2/3'");
+        await app.waitFor("document.querySelector('#batch-preview-preview .image-save-preview-counter').textContent==='2 / 3'");
         await app.waitFor("fetch('/api/storage/documents/session').then(response=>response.json()).then(document=>document.value.nodes.find(node=>node.id==='batch-preview')?.imagePreviewIndex===1)");
         await assertOriginalAspect(app);
         await app.evaluate("document.querySelector('#batch-preview-preview [aria-label=\"关闭整批导航\"]').click()");
@@ -125,7 +133,7 @@ test('a preview retains a missing first batch position and selects the second or
         assert.deepEqual(after.nodes.find(node => node.id === 'batch-preview').mediaAssetKeys, previewKeys);
         assert.equal(await app.evaluate('previewBatchRequests.length'), 0, 'a missing original is never regenerated or recovered while browsing');
         await reloadAppBrowser(app);
-        await app.waitFor("document.querySelector('#batch-preview-preview .image-save-preview-counter')?.textContent==='2/3'");
+        await app.waitFor("document.querySelector('#batch-preview-preview .image-save-preview-counter')?.textContent==='2 / 3'");
         await app.evaluate("document.getElementById('batch-preview-fullscreen').click()");
         await app.waitFor("Boolean(document.querySelector('.fullscreen-overlay img'))");
         assert.equal(await app.evaluate(`document.querySelector('.fullscreen-overlay img').src===${JSON.stringify(originals[1])}`), true, 'reopening retains the selected durable position');
@@ -185,6 +193,7 @@ test('the public batch navigation reads visible thumbnails only and discards rea
         await app.waitFor('previewBatchContract.readRequests.length>previewBatchContract.readCountBeforeReopen');
         await app.waitFor("document.querySelectorAll('#public-preview-batch [data-preview-batch-index] img').length===2");
         assert.deepEqual(await app.evaluate('previewBatchContract.thumbnailSources.slice(-2).sort()'), ['first', 'other'], 'reopening a legacy batch reads its current original instead of retaining the previous source');
-        await app.evaluate('previewBatchContract.navigation.destroy(previewBatchContract.node)');
+        await app.evaluate("(async()=>{const {cleanupElementResources}=await import('/js/core/common-utils.js');cleanupElementResources(previewBatchContract.host)})()");
+        assert.equal(await app.evaluate("document.querySelector('#public-preview-batch .image-node-result-batch')"), null, 'disposing the preview also closes its open gallery');
     });
 });

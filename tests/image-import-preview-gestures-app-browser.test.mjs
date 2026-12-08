@@ -137,10 +137,12 @@ test('import and preview picture gestures distinguish node dragging, parameter s
         }
         await closeParameters(app);
         await app.evaluate("document.querySelector('[data-nav=fit]').click()");
-        assert.ok(await app.evaluate("(()=>{const node=document.getElementById('preview').getBoundingClientRect(),controls=document.getElementById('preview-controls').getBoundingClientRect();return controls.bottom<=node.bottom-4})()"), 'aspect-sized preview contains its controls above the bottom resize handle');
+        assert.ok(await app.evaluate("!document.getElementById('preview-controls').checkVisibility()"), 'viewing tools are tucked away when the editor is closed');
+        await click(app, '#preview-preview');
+        await app.waitFor("document.querySelector('#image-parameter-panel #preview-zoom-in')?.checkVisibility()");
         await click(app, '#preview-zoom-in');
         assert.equal(await app.evaluate("document.querySelector('#preview-preview img').style.transform"), 'scale(1.25)');
-        assert.equal(await app.evaluate("document.getElementById('image-parameter-panel').hidden"), true);
+        assert.equal(await app.evaluate("document.getElementById('image-parameter-panel').dataset.nodeId"), 'preview');
         assert.equal(await app.evaluate("Boolean(document.querySelector('.fullscreen-overlay'))"), false);
         await click(app, '#preview-zoom-reset');
         assert.equal(await app.evaluate("document.querySelector('#preview-preview img').style.transform"), 'scale(1)');

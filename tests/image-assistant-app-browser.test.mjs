@@ -391,7 +391,7 @@ test('node result actions stage the selected original without rewiring or shrink
         await waitFor("Boolean(document.querySelector('#source-a-image-results .image-result-actions'))");
         assert.equal(await evaluate("document.querySelector('#source-a-image-results [data-result-action=reference]').textContent"), '交给助手');
         assert.equal(await evaluate("document.querySelectorAll('#source-a-image-results [data-result-action=edit]').length"), 0);
-        await evaluate("document.querySelector('#source-a-image-results [data-result-step=\"-1\"]').click()");
+        await evaluate("document.querySelector('#source-a-image-results .image-batch-pager [data-direction=\"-1\"]').click()");
         await waitFor("document.querySelector('#source-a-image-results .image-node-result-count').textContent==='2 / 3'");
         await waitFor("document.querySelector('#source-a-image-results .image-node-result-preview img')?.naturalWidth>0");
         assert.notEqual(await evaluate("document.querySelector('#source-a-image-results .image-node-result-preview img').src"), referenceImages[1], 'display thumbnail is distinct from the original');
@@ -411,7 +411,7 @@ test('node result actions stage the selected original without rewiring or shrink
         assert.equal(await evaluate("document.getElementById('prompt-agent-input').value"), '');
         assert.equal(await evaluate("document.querySelectorAll('#reference-target-reference-sources .image-reference-group').length"), 2);
         assert.equal(await evaluate('imageRequests.length'), 5);
-        await evaluate("document.querySelector('#source-a-image-results [data-result-step=\"1\"]').click()");
+        await evaluate("document.querySelector('#source-a-image-results .image-batch-pager [data-direction=\"1\"]').click()");
         await waitFor("document.querySelector('#source-a-image-results .image-node-result-count').textContent==='3 / 3'");
         assert.equal(await evaluate("document.querySelector('#prompt-agent-references img').src"), referenceImages[1], 'staged image never follows the latest viewed result');
         await evaluate("document.querySelector('#prompt-agent-references button[aria-label^=移除]').click()");
@@ -800,10 +800,10 @@ test('missing first asset never shifts later originals in node and reference pre
         for(let attempt=0;attempt<2;attempt++){
             const current=await evaluate("document.querySelector('#source-a-image-results .image-node-result-count').textContent");
             if(current==='3 / 3') break;
-            await evaluate("document.querySelector('#source-a-image-results [data-result-step=\"1\"]').click()");
+            await evaluate("document.querySelector('#source-a-image-results .image-batch-pager [data-direction=\"1\"]').click()");
             await waitFor(`document.querySelector('#source-a-image-results .image-node-result-count').textContent!==${JSON.stringify(current)}`);
         }
-        await evaluate("document.querySelector('#source-a-image-results [data-result-step=\"-1\"]').click()");
+        await evaluate("document.querySelector('#source-a-image-results .image-batch-pager [data-direction=\"-1\"]').click()");
         await waitFor("document.querySelector('#source-a-image-results .image-node-result-count').textContent==='2 / 3'");
         await evaluate("document.querySelector('#source-a-image-results [data-result-action=preview]').click()");
         await waitFor("Boolean(document.querySelector('.fullscreen-overlay img'))");

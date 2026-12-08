@@ -8,7 +8,7 @@ import { REFERENCE_IMAGES_PORT } from '../../nodes/reference-image-ports.js';
 import { createImageInputDetail } from './image-input-detail.js';
 import { hasDedicatedInputPort } from '../../nodes/universal-input-policy.js';
 import { isImageFirstCardNode } from '../../nodes/image-first-presentation.js';
-import { getCanonicalImageList, getCanonicalImageIndex, getPrimaryTextInput } from '../execution/execution-data-utils.js';
+import { getCanonicalImageList, getPrimaryTextInput } from '../execution/execution-data-utils.js';
 import { projectImageOutput } from '../../nodes/image-output-projection.js';
 import { normalizeCameraState } from '../camera/camera-prompt-utils.js';
 import { getSurfaceCoordinator } from './surface-coordinator.js';
@@ -417,21 +417,16 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             }
             setText(view.model, mode === 'url' ? 'URL 来源' : '本地素材');
         } else if (node.type === 'ImagePreview') {
-            const { count } = projectImageOutput(node, getCanonicalImageList(node));
-            const index = getCanonicalImageIndex(node, new Array(count));
-            setText(view.model, `${nodeLabels[node.type]}${count ? ` · ${index + 1} / ${count}` : ''}`);
-            let inputCount = 0, hasSource = false, hasEnabledSource = false;
+            let hasSource = false, hasEnabledSource = false;
             for (const edge of state.connections) {
-                if (edge.to.nodeId !== node.id) continue;
-                inputCount++;
-                if (hasEnabledSource || edge.to.port !== 'image') continue;
+                if (edge.to.nodeId !== node.id || edge.to.port !== 'image') continue;
                 const source = state.nodes.get(edge.from.nodeId);
                 if (source) {
                     hasSource = true;
                     hasEnabledSource = source.enabled !== false;
+                    if (hasEnabledSource) break;
                 }
             }
-            setText(view.references, `输入 ${inputCount}`);
             refreshMediaEmptyContent(node, view, name, hasEnabledSource ? '等待上游图片'
                 : hasSource ? '启用上游节点以更新预览' : '从上游图片节点拖线连接');
         } else if (node.type === 'ImageMerge' && current === node) {
@@ -866,7 +861,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const sections = [], observed = [];
         let summary = null, model = null, inputs = null, references = null, urlFields = null, cameraOpen = null, cameraPrompt = null, selectFile = null, uploadCopy = null, originalFileActions = null;
         let promptDisclosure = null;
-        if (node.type !== 'ImageMerge') {
+        if (node.type !== 'ImageMerge' && node.type !== 'ImagePreview') {
             summary = documentRef.createElement('div'); summary.className = 'image-first-summary';
             model = documentRef.createElement('span'); summary.append(model);
         }
@@ -897,6 +892,10 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             form.append(source);
             observed.push(body.querySelector(`[id="${node.id}-upload-section"]`), urlSection);
         } else {
+            if (node.type === 'ImagePreview') {
+                const tools = body.querySelector('.image-preview-tools');
+                if (tools) form.append(tools);
+            }
             if (node.type === 'CameraControl') {
                 cameraOpen = body.querySelector(`[id="${node.id}-camera-open"]`);
                 body.querySelector('.camera-control-note')?.remove();

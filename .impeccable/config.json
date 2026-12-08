@@ -323,6 +323,15 @@
         ],
         "createdAt": "2026-12-06T13:24:41.954Z",
         "reason": "Agent: integration fixture loads production theme CSS to verify the Agent across themes. Its inline styles only size the panel and hide test output."
+      },
+      {
+        "rule": "ai-color-palette",
+        "value": "*",
+        "files": [
+          "tests/fixtures/media-node-layout.html"
+        ],
+        "createdAt": "2026-12-08T06:55:27.300Z",
+        "reason": "Codex 核对了浏览器截图：蓝灰色竖图用于测量导入、预览和保存节点在两档缩放下的边界，页面没有紫色渐变。"
       }
     ]
   }

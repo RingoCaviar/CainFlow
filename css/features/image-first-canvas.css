@@ -460,8 +460,6 @@ html:root #canvas-container .node-chat.image-first-card .is-empty .chat-response
 .node.image-first-card .image-result-actions > [data-result-action="preview"] { display: none; }
 .node.image-first-card:not(.selected) .image-result-actions { display: none; }
 .node.image-first-card:not(.selected) .image-result-actions > button:not([data-result-action="preview"]) { display: none; }
-.node.image-first-card .image-node-result-navigation { min-height: 28px; gap: 5px; }
-.node.image-first-card .image-node-result-navigation button { padding: 3px 5px; }
 
 .node.image-first-card .image-first-summary {
     display: flex;
@@ -1553,6 +1551,7 @@ html:root #canvas-container .node.image-first-media > .node-body {
     box-sizing: border-box;
     background: var(--node-control-surface);
 }
+.node-preview .image-node-result-media:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
 .node.image-first-media :is(.file-drop-zone, .preview-container) img {
     width: 100%;
     height: 100%;
@@ -1563,7 +1562,20 @@ html:root #canvas-container .node.image-first-media > .node-body {
 .node.image-first-media .select-file-btn { flex: 0 0 auto; min-height: 30px; margin: 0; }
 .node.image-first-media .preview-controls { position: relative; inset: auto; z-index: auto; flex: 0 0 auto; min-height: 28px; margin: 0; }
 .node.image-first-media .image-first-summary { flex: 0 0 auto; }
-.node.image-first-media .image-preview-input-status { flex: 0 0 auto; margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.image-node-result-media > .image-preview-input-status {
+    position: absolute;
+    top: 8px;
+    left: 10px;
+    z-index: 1;
+    max-width: calc(100% - 20px);
+    padding: 3px 7px;
+    border-radius: 5px;
+    background: rgb(30 32 36 / 84%);
+    color: white;
+    font-size: 13px;
+    line-height: 1.4;
+    pointer-events: none;
+}
 .node.image-first-media .save-preview-container { flex: 1 1 auto; width: 100%; height: 0; min-height: 100px; max-height: none; box-sizing: border-box; border-color: var(--node-control-border); background: var(--node-control-surface); }
 .node.image-first-media :is(.image-save-image-pane, .image-save-video-pane) { position: absolute; inset: 0; }
 .node.image-first-media :is(.image-save-image-pane, .image-save-video-pane)[hidden] { display: none; }
@@ -1862,6 +1874,7 @@ html:root #canvas-container .node.node-generate.image-first-card > .node-body { 
 html:root #canvas-container .node.node-media-aspect { min-height: 0 !important; }
 html:root #canvas-container .node.node-media-aspect > .node-body { width: 100%; height: auto; min-height: 0; max-height: none; flex: 0 0 auto; }
 html:root #canvas-container .node.node-media-aspect :is(.image-node-results, .image-node-result-media, .image-import-upload-section, .image-import-url-section, .image-resize-preview-frame, .image-merge-panel, .camera-control-compact) { width: 100%; min-width: 0; box-sizing: border-box; flex: 0 0 auto; height: auto; min-height: 0; }
+html:root #canvas-container .node.node-media-aspect .image-node-result-media:has(> .image-batch-pager) { min-height: 56px; justify-content: center; }
 html:root #canvas-container .node.node-media-aspect .node-media-aspect-surface {
     flex: 0 0 auto;
     width: 100% !important;
@@ -2146,13 +2159,39 @@ html:root #canvas-container .node.image-first-card :is(.image-node-result-previe
     font-size: 12px;
 }
 .image-parameter-panel[data-node-type="ImageImport"][data-import-mode="url"] .image-import-source-settings > .select-file-btn { display: none; }
-.image-parameter-panel[data-node-type="ImageImport"] .image-resolution-badge {
+.image-parameter-panel[data-node-type="ImageImport"] .image-resolution-badge,
+.image-first-parameter-content .image-preview-tools .image-resolution-badge {
     margin: 0;
     padding: 0;
     border: 0;
     background: transparent;
     color: var(--text-secondary);
     text-align: left;
+}
+.image-first-parameter-content .image-preview-tools {
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+}
+.image-preview-tools .image-resolution-badge { font-size: 13px; }
+.image-preview-tool-actions { display: flex; gap: 2px; margin-inline-start: auto; }
+.image-preview-tool-actions .preview-ctrl-btn {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+}
+.image-preview-tool-actions .preview-ctrl-btn:hover:enabled {
+    background: var(--node-control-surface, var(--bg-input));
+    color: var(--text-primary);
+}
+.image-preview-tool-actions .preview-ctrl-btn:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
+@media (pointer: coarse) {
+    .image-preview-tool-actions .preview-ctrl-btn { width: 44px; height: 44px; }
 }
 
 /* The compact import editor starts with its controls, with no title strip. */

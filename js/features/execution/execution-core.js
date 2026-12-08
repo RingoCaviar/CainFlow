@@ -174,7 +174,6 @@ export function createExecutionCoreApi({
     autoSaveToDir,
     restoreImageResizePreview,
     restoreColorResetPreview = () => {},
-    renderImagePreviewImage = () => {},
     releaseNodeImageData = async () => false,
     refreshDependentImageResizePreviews,
     syncImagePreviewNode = async () => {},

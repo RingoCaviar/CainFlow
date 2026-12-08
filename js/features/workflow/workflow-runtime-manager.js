@@ -1566,7 +1566,6 @@ export function createWorkflowRuntimeManager({
             if (!node) return;
             const previewContainer = doc.getElementById(`${nodeId}-preview`);
             if (!previewContainer) return;
-            previewContainer.querySelector('.image-preview-batch-navigation')?.remove();
             const projection = projectImageOutput(node, images);
             renderDisplayImagePreview(previewContainer, node, projection.images, {
                 totalCount: getRuntimeDisplayImageCount(node),
@@ -1576,7 +1575,7 @@ export function createWorkflowRuntimeManager({
                 cursor: 'pointer',
                 placeholderWithIcon: true
             });
-            const image = previewContainer.querySelector('img');
+            const image = previewContainer.querySelector('.image-preview-viewport > img, :scope > img');
             if (image) image.style.transform = `scale(${node.previewZoom || 1})`;
             node.onImagePreviewRendered?.();
         };
@@ -2009,7 +2008,6 @@ export function createWorkflowRuntimeManager({
             autoSaveToDir: runtimeAutoSaveToDir,
             restoreImageResizePreview: runtimeMediaApi.restoreImageResizePreview,
             restoreColorResetPreview: runtimeMediaApi.restoreColorResetPreview,
-            renderImagePreviewImage: runtimeMediaApi.renderImagePreviewImage,
             refreshDependentImageResizePreviews: async () => syncRuntimeWorkflowSnapshot(context, { dirty: true }),
             syncImagePreviewNode: runtimeMediaApi.syncImagePreviewNode,
             syncImageSaveNode: runtimeMediaApi.syncImageSaveNode,
