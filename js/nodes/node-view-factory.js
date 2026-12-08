@@ -505,12 +505,12 @@ function renderImageGenerateBody(id, restoreData, models, providers) {
     return `
         ${renderNodeFormField({
             label: '提示词',
+            inputId: `${id}-prompt`,
             fieldId: `${id}-prompt-field`,
             fieldClass: 'image-node-prompt-field',
             content: `<div class="image-prompt-source hidden" id="${id}-prompt-source" aria-live="polite">
-                <div class="image-prompt-source-label"></div>
-                <details><summary>查看上游已有文本</summary><pre class="image-prompt-source-preview"></pre></details>
-            </div><textarea class="image-generate-prompt" id="${id}-prompt" placeholder="描述你想生成的图片..." rows="2"${getTextareaHeightStyle(rd, 'prompt')}>${escapeHtml(rd.prompt || '')}</textarea>
+                <details><summary class="image-prompt-source-label"></summary><pre class="image-prompt-source-preview"></pre></details>
+            </div><textarea class="image-generate-prompt" id="${id}-prompt" aria-label="提示词" placeholder="描述你想生成的图片..." rows="2"${getTextareaHeightStyle(rd, 'prompt')}>${escapeHtml(rd.prompt || '')}</textarea>
             <div class="image-prompt-actions"><button type="button" class="image-node-assistant" id="${id}-assistant">让助手优化</button></div>`
         })}
 

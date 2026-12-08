@@ -449,6 +449,7 @@
     "tests/image-merge-memory-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"]},
     "tests/image-merge-memory-budget.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
     "tests/image-painter-output.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
+    "tests/image-prompt-source-layout-app-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "ui", "theme"], "sources": ["js/nodes/node-dom-bindings.js", "js/nodes/node-view-factory.js", "js/features/ui/image-first-canvas.js", "css/features/image-first-canvas.css", "css/features/node-canvas-theme-skin.css"]},
     "tests/image-parameter-compact-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "sources": ["js/features/ui/image-input-detail.js", "js/nodes/node-dom-bindings.js", "js/nodes/node-lifecycle.js", "js/nodes/node-view-factory.js", "css/components/form-controls.css", "css/features/image-first-canvas.css"]},
     "tests/image-parameter-overflow-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "sources": ["css/components/node-parameter-controls.css", "css/components/form-controls.css", "css/features/image-first-canvas.css", "js/features/ui/image-first-canvas.js", "js/nodes/image-parameter-controls.js", "js/nodes/node-dom-bindings.js", "js/nodes/node-view-factory.js"]},
     "tests/image-paste-global-interactions.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},

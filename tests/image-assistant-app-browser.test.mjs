@@ -227,7 +227,18 @@ test('connected prompt shows its existing source while keeping the inactive loca
         assert.ok(await evaluate("document.getElementById('prompt-image-prompt').checkVisibility()"), 'inactive local draft can be expanded');
         assert.equal(await evaluate("document.getElementById('prompt-image-prompt').readOnly"), true);
         assert.match(await evaluate("document.getElementById('prompt-image-prompt-source').textContent"), /上游 A/);
+        await evaluate("document.querySelector('#prompt-image-prompt-source summary').focus()");
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+        assert.equal(await evaluate("document.querySelector('#prompt-image-prompt-source details').open"), false);
+        await change(evaluate, 'upstream-text', '上游 A 编辑中');
+        assert.equal(await evaluate("document.querySelector('#prompt-image-prompt-source details').open"), false);
+        await change(evaluate, 'upstream-text', '');
+        assert.match(await evaluate("document.querySelector('#prompt-image-prompt-source summary').textContent"), /暂无输出/);
+        assert.equal(await evaluate("document.getElementById('prompt-image-prompt').readOnly"), false);
+        assert.equal(await evaluate("document.getElementById('prompt-image-prompt').value"), '本地 B');
         await change(evaluate, 'upstream-text', '上游 A 更新');
+        assert.equal(await evaluate("document.querySelector('#prompt-image-prompt-source details').open"), true);
         assert.match(await evaluate("document.getElementById('prompt-image-prompt-source').textContent"), /上游 A 更新/);
         await evaluate(runWorkflowShortcut);
         await waitFor('imageRequests.length===1');

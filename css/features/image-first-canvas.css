@@ -186,6 +186,7 @@
 
 .image-parameter-panel .image-node-prompt-field { position: relative; gap: 0; }
 .image-parameter-panel .image-node-prompt-field > label { display: block; margin-bottom: 6px; color: var(--text-primary); font-weight: 500; }
+.image-node-prompt-field > label[hidden] { display: none; }
 
 .image-parameter-panel .image-node-prompt-field textarea {
     width: 100%;
@@ -222,8 +223,7 @@
     color: var(--text-primary);
 }
 
-.image-parameter-panel .image-prompt-source { margin-bottom: 0; padding: 6px 8px; }
-.image-parameter-panel .image-prompt-source-preview { max-height: 140px; margin: 4px 0 0; }
+.image-parameter-panel .image-prompt-source:not(.is-active) { margin-bottom: 6px; }
 .image-parameter-panel .node-parameter-grid { align-items: start; }
 .image-parameter-panel .node-advanced-parameters { flex: 0 0 auto; }
 

@@ -1161,9 +1161,6 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const promptField = form.querySelector('.image-node-prompt-field');
         const promptActions = promptField?.querySelector('.image-prompt-actions');
         promptActions?.remove();
-        const promptLabel = promptField?.querySelector('label');
-        if (promptLabel) promptLabel.htmlFor = nodeId + '-prompt';
-        promptField?.querySelector('textarea')?.setAttribute('aria-label', '提示词');
         const moreEntry = groupButtons.get('more');
         moreEntry.className = 'image-parameter-more-entry';
         moreEntry.setAttribute('aria-label', '更多设置');

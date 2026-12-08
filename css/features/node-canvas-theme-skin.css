@@ -16,22 +16,22 @@
 }
 
 .image-prompt-source {
-    padding: 8px 10px;
-    border-left: 3px solid var(--accent-primary);
     color: var(--text-secondary);
-    background: var(--node-control-surface);
-    font-size: 12px;
+    font-size: 13px;
     line-height: 1.5;
 }
 
-.image-prompt-source summary { cursor: pointer; }
+.image-prompt-source summary { padding-block: 3px; font-weight: 600; overflow-wrap: anywhere; cursor: pointer; }
 .image-prompt-source-preview {
-    max-height: 160px;
+    max-height: 9.3em;
+    margin: 5px 0 0;
     overflow: auto;
+    overscroll-behavior: contain;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     font: inherit;
 }
+.image-prompt-source.is-active .image-prompt-source-preview { color: var(--text-primary); font-size: 15px; line-height: 1.55; }
 
 .image-prompt-source summary:focus-visible {
     outline: 2px solid var(--accent-primary);

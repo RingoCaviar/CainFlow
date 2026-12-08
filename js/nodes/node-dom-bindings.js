@@ -6,6 +6,7 @@ import { createThinkingControl } from '../features/execution/thinking-control.js
 import { bindTextNodeReader } from './text-node-reader.js';
 import { bindTextNodeTools } from './text-node-tools.js';
 import { createImageReferenceOverview } from './image-reference-overview.js';
+import { getNodeDefinition } from './registry.js';
 import { createImageNodeResults } from './image-node-results.js';
 import { renderImageNodeRunState } from './image-node-run-state.js';
 import { bindNodeMediaAspect } from './node-media-aspect.js';
@@ -388,21 +389,30 @@ export function createNodeDomBindingsApi({
         const source = state.nodes.get(connection?.from.nodeId);
         const text = source ? getPrimaryTextInput(getCachedOutputValue(source, connection.from.port)) : '';
         const active = Boolean(text?.trim());
-        const sourceName = source?.customTitle || source?.el?.querySelector('.node-title')?.textContent || source?.type || '来源节点';
-        const label = connection ? `${sourceName} · ${active ? '使用上游已有文本，本地草稿当前不参与' : '尚无有效文本；执行时按原规则解析，本地草稿保留'}` : '';
-        const previous = sourceView?.textContent || '';
+        const sourceName = source?.customTitle || source?.el?.dataset?.nodeTitle || getNodeDefinition(source?.type)?.title || '来源节点';
+        const label = connection ? `上游文本 · ${sourceName}${active ? '' : '（暂无输出）'}` : '';
+        let sourceChanged = false;
         field.classList.remove('hidden');
         field.removeAttribute('aria-hidden');
         if (input) input.readOnly = active;
         const fieldLabel = field.querySelector(':scope > label');
-        if (fieldLabel) fieldLabel.textContent = active ? '本地草稿（当前不参与）' : '提示词';
+        if (fieldLabel) fieldLabel.hidden = active;
         if (sourceView) {
             sourceView.classList.toggle('hidden', !connection);
-            sourceView.querySelector('.image-prompt-source-label').textContent = label;
-            sourceView.querySelector('.image-prompt-source-preview').textContent = text || '来源尚无已有输出；此预览不是后续执行的最终请求快照。';
+            const heading = sourceView.querySelector('summary');
+            const preview = sourceView.querySelector('.image-prompt-source-preview');
+            const message = active ? text : '来源节点尚无文本输出。本地草稿已保留，运行时将重新读取上游。';
+            if (heading.textContent !== label) {
+                heading.textContent = label;
+                sourceChanged = true;
+            }
+            if (preview.textContent !== message) {
+                preview.textContent = message;
+                sourceChanged = true;
+            }
         }
         const layoutChanged = syncImageLocalDraft(field, input, sourceView, active);
-        return layoutChanged || previous !== (sourceView?.textContent || '');
+        return layoutChanged || sourceChanged;
     }
 
     function syncDependentPromptSources(sourceNodeId) {
