@@ -338,19 +338,20 @@ export function createNodeDomBindingsApi({
         ));
     }
 
-    function syncImageLocalDraft(field, input, sourceView, active) {
+    function syncImageLocalDraft(field, input, sourceView, active, sourcePort) {
         let layout = imagePromptSourceLayouts.get(field);
         if (!layout) {
-            layout = { active: false, draft: null };
+            layout = { shownSource: null, draft: null };
             imagePromptSourceLayouts.set(field, layout);
         }
         let changed = false;
         if (sourceView) {
             sourceView.classList.toggle('is-active', active);
-            // Only the first effective value opens the upstream preview. A
-            // manual collapse survives subsequent updates from that source.
-            const preview = sourceView.querySelector('details');
-            if (active && !layout.active && preview) preview.open = true;
+            // A temporarily empty output still belongs to the same source.
+            if (layout.shownSource?.nodeId !== sourcePort?.nodeId || layout.shownSource?.port !== sourcePort?.port) {
+                layout.shownSource = active ? { nodeId: sourcePort.nodeId, port: sourcePort.port } : null;
+                if (active) sourceView.querySelector('details').open = true;
+            }
         }
         if (active && input?.parentNode === field) {
             if (!layout.draft) {
@@ -375,7 +376,6 @@ export function createNodeDomBindingsApi({
             layout.draft.remove();
             changed = true;
         }
-        layout.active = active;
         return changed;
     }
 
@@ -411,7 +411,7 @@ export function createNodeDomBindingsApi({
                 sourceChanged = true;
             }
         }
-        const layoutChanged = syncImageLocalDraft(field, input, sourceView, active);
+        const layoutChanged = syncImageLocalDraft(field, input, sourceView, active, connection?.from);
         return layoutChanged || sourceChanged;
     }
 

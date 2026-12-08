@@ -414,7 +414,7 @@
     "tests/history-image-clipboard.test.mjs": {"tier": "fast", "groups": ["media", "history", "nodes"]},
     "tests/history-preview-controls-browser.test.mjs": {"tier": "browser", "groups": ["media", "history"], "sources": ["js/app/bootstrap/history-bootstrap.js", "js/app/bootstrap-impl.js"]},
     "tests/history-video-thumbnail-hydration.test.mjs": {"tier": "fast", "groups": ["media", "history", "nodes"]},
-    "tests/image-assistant-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes", "agent"], "sources": ["js/nodes/image-node-results.js"]},
+    "tests/image-assistant-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes", "agent"], "sources": ["js/nodes/image-node-results.js", "js/nodes/node-dom-bindings.js"]},
     "tests/image-assistant-performance-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"]},
     "tests/image-async-resume-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "sources": ["js/features/execution/async-media-execution.js"]},
     "tests/image-clipboard.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},

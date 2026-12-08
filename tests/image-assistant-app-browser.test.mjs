@@ -217,12 +217,15 @@ test('advanced settings retain values and each node expansion across save and re
 
 test('connected prompt shows its existing source while keeping the inactive local draft for disconnect', { timeout: 30000 }, async () => {
     await withAppBrowser({ ...session, nodes: [
-        { id: 'upstream', type: 'Text', x: 0, y: 100, text: '上游 A' },
+        { id: 'upstream', type: 'Text', x: 0, y: 100, text: '' },
         { id: 'prompt-image', type: 'ImageGenerate', x: 400, y: 100, apiConfigId: 'image', providerId: 'p', prompt: '本地 B' }
     ], connections: [{ id: 'prompt-edge', from: { nodeId: 'upstream', port: 'text' }, to: { nodeId: 'prompt-image', port: 'prompt' }, type: 'text' }] }, async app => {
         const { evaluate, waitFor, send } = app;
         await controlImages(app);
         await openImageParameters(app, 'prompt-image');
+        assert.equal(await evaluate("document.querySelector('#prompt-image-prompt-source details').open"), false);
+        await change(evaluate, 'upstream-text', '上游 A');
+        assert.equal(await evaluate("document.querySelector('#prompt-image-prompt-source details').open"), true, 'the first effective text opens the source');
         await evaluate("document.querySelector('.image-local-prompt-draft > summary').click()");
         assert.ok(await evaluate("document.getElementById('prompt-image-prompt').checkVisibility()"), 'inactive local draft can be expanded');
         assert.equal(await evaluate("document.getElementById('prompt-image-prompt').readOnly"), true);
@@ -238,7 +241,7 @@ test('connected prompt shows its existing source while keeping the inactive loca
         assert.equal(await evaluate("document.getElementById('prompt-image-prompt').readOnly"), false);
         assert.equal(await evaluate("document.getElementById('prompt-image-prompt').value"), '本地 B');
         await change(evaluate, 'upstream-text', '上游 A 更新');
-        assert.equal(await evaluate("document.querySelector('#prompt-image-prompt-source details').open"), true);
+        assert.equal(await evaluate("document.querySelector('#prompt-image-prompt-source details').open"), false, 'clearing and retyping in the same source preserves the manual collapse');
         assert.match(await evaluate("document.getElementById('prompt-image-prompt-source').textContent"), /上游 A 更新/);
         await evaluate(runWorkflowShortcut);
         await waitFor('imageRequests.length===1');
