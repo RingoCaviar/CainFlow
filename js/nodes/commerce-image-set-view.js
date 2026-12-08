@@ -63,7 +63,7 @@ function setAttributeIfChanged(element, name, value) {
     if (element.getAttribute(name) !== value) element.setAttribute(name, value);
 }
 
-export function createCommerceImageSetView({ node, state, documentRef, run, cancel, removeScene, onChange, openResultPreview,
+export function createCommerceImageSetView({ node, state, documentRef, run, cancel, removeScene, onChange, onDisclosureChange, openResultPreview,
     openShotError, bindReferencePrompt, readReferenceAsset, referenceImageCatalog, pickCommerceStyleReference, openModelSettings, focusReferenceSource, connectReference, showReferenceDetails, productReferences }) {
     const card = node.el.querySelector('.commerce-image-set-card');
     const cover = card.querySelector('img');
@@ -82,17 +82,14 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
         </summary>
         <div class="commerce-image-set-configuration-body">
         <section class="commerce-image-set-goods node-parameter-section" aria-label="商品资料">
-        <details class="commerce-image-set-product" open>
-            <summary><strong>产品信息</strong><span class="commerce-image-set-section-summary" data-commerce-product-summary hidden></span></summary>
+        <button type="button" class="commerce-image-set-analyze" data-commerce-action="analyze" aria-describedby="${panelId}-product-hint">
+            <svg class="commerce-image-set-analyze-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3M7 12h10"/><path d="M10 8h4m-4 8h4"/></svg>
+            <span class="commerce-image-set-analyze-spinner functional-animation" aria-hidden="true"></span>
+            <span class="commerce-image-set-analyze-label">分析产品</span>
+        </button>
+        <details class="commerce-image-set-product">
+            <summary><strong>产品信息</strong><span class="commerce-product-optional">可选</span><span class="commerce-image-set-section-summary" data-commerce-product-summary hidden></span></summary>
             <div class="commerce-image-set-product-body">
-                <div class="commerce-image-set-product-header">
-                    <p class="commerce-image-set-product-hint" id="${panelId}-product-hint" role="status"></p>
-                    <button type="button" class="commerce-image-set-analyze" data-commerce-action="analyze" aria-describedby="${panelId}-product-hint">
-                        <svg class="commerce-image-set-analyze-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3M7 12h10"/><path d="M10 8h4m-4 8h4"/></svg>
-                        <span class="commerce-image-set-analyze-spinner functional-animation" aria-hidden="true"></span>
-                        <span class="commerce-image-set-analyze-label">分析产品</span>
-                    </button>
-                </div>
                 <div class="commerce-image-set-product-fields">
                     <label>产品名称<input type="text" data-commerce-product-field="name" maxlength="${COMMERCE_PRODUCT_INFO_LIMITS.name}" placeholder="填写名称或由 AI 识别"></label>
                     <label>核心卖点<textarea data-commerce-product-field="sellingPoints" data-commerce-selling-points rows="2" maxlength="${(COMMERCE_PRODUCT_INFO_LIMITS.sellingPoint + 1) * COMMERCE_PRODUCT_INFO_LIMITS.sellingPoints - 1}" placeholder="每行一条，最多 ${COMMERCE_PRODUCT_INFO_LIMITS.sellingPoints} 条"></textarea></label>
@@ -107,6 +104,7 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
                 </details>
             </div>
         </details>
+        <p class="commerce-image-set-product-hint" data-commerce-product-status id="${panelId}-product-hint" role="status" hidden></p>
     </section>
     <details class="commerce-image-set-setup" open>
         <summary><strong>套图设置</strong><span class="commerce-image-set-section-summary"></span></summary>
@@ -219,7 +217,7 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
     const configurationSummary = configuration.querySelector('[data-commerce-configuration-summary]');
     const productHeading = productSettings.querySelector('summary');
     const productSummary = productHeading.querySelector('[data-commerce-product-summary]');
-    const productHint = productSettings.querySelector('.commerce-image-set-product-hint');
+    const productHint = element.querySelector('[data-commerce-product-status]');
     const productMore = element.querySelector('.commerce-image-set-product-more');
     const productExtra = productMore.querySelector('.commerce-image-set-product-extra');
     const analyzeButton = element.querySelector('[data-commerce-action="analyze"]');
@@ -268,6 +266,15 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
     const fillScope = batchScope.querySelector('[data-commerce-run-summary="fill"]');
     const defaultPlatformId = Object.keys(COMMERCE_IMAGE_SET_PRESETS)[0];
     const config = () => (node.data.commerceImageSet ??= { platformId: defaultPlatformId, selectedShotIds: [] });
+    const restoredProduct = getCommerceProductInfo(config());
+    productSettings.open = node.data.commerceProductInfoOpen ?? Boolean(restoredProduct.name || restoredProduct.sellingPoints.length
+        || restoredProduct.audience || restoredProduct.useCases || restoredProduct.details);
+    productHeading.addEventListener('click', event => {
+        event.preventDefault();
+        productSettings.open = !productSettings.open;
+        node.data.commerceProductInfoOpen = productSettings.open;
+        onDisclosureChange?.();
+    });
     const designReferences = createCommerceShotReferenceControls({ documentRef, node, getSettings: config,
         pickReference: pickCommerceStyleReference, catalog: referenceImageCatalog, openPreview: openResultPreview,
         onChange: change => { onChange(change); refresh(); } });
@@ -836,9 +843,8 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
                 configuration.open = false;
             }
             if (plan?.sourceKey) {
-                for (const disclosure of [productSettings, artDirection]) {
-                    if (!disclosure.contains(documentRef.activeElement)) disclosure.open = false;
-                }
+                if (!artDirection.contains(documentRef.activeElement)) artDirection.open = false;
+                if (node.data.commerceProductInfoOpen === undefined && !productSettings.contains(documentRef.activeElement)) productSettings.open = false;
             }
         }
         const multipleCandidates = candidateCount > 1 && selectedShots.some(shot => shot.source === 'generate');
@@ -930,8 +936,8 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
         productExtra.hidden = !filledDetails;
         if (filledDetails && productExtra.textContent !== `${filledDetails} 项已填`) productExtra.textContent = `${filledDetails} 项已填`;
         const analyzing = pendingAction?.action === 'analyze';
-        const analyzeHint = productMessage || '可选填，AI 会在规划时补全。';
-        if (productHint.textContent !== analyzeHint) productHint.textContent = analyzeHint;
+        productHint.hidden = !productMessage;
+        if (productHint.textContent !== productMessage) productHint.textContent = productMessage;
         analyzeButton.disabled = locked || !!referenceIssue || !planner.ready;
         analyzeButton.setAttribute('aria-busy', String(analyzing));
         analyzeButton.title = referenceIssue || (!planner.ready ? '请先选择支持图片输入的规划模型和供应商。' : '');

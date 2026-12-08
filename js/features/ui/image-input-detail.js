@@ -64,6 +64,12 @@ export function createImageInputDetail({ state, node, documentRef, updateInputCo
         if (edgeId !== undefined) control.dataset.inputEdgeId = edgeId;
         return control;
     }
+    const swapButton = node.type === 'ImageCompare' ? button('交换 A/B', 'swap') : null;
+    if (swapButton) {
+        swapButton.className = 'save-btn-secondary parameter-leading-action';
+        swapButton.addEventListener('click', () => { void swap(); });
+        swapButton.title = '图片依次分配到空闲的 A、B 输入口';
+    }
     function sourceMore(title) {
         const more = documentRef.createElement('details'); more.className = 'image-source-more image-input-more';
         const trigger = documentRef.createElement('summary'); trigger.className = 'image-source-more-trigger';
@@ -187,30 +193,27 @@ export function createImageInputDetail({ state, node, documentRef, updateInputCo
             hint.textContent = '按槽位顺序合并各来源的完整批次。';
             element.append(heading, hint);
         }
-        if (node.type === 'ImageCompare') {
-            const actions = documentRef.createElement('div'); actions.className = 'image-input-compare-actions';
-            const description = documentRef.createElement('span'); description.className = 'image-input-empty'; description.textContent = 'A 可选 · B 为必需输入';
-            const onlyA = edges.some(edge => edge.to.port === 'imageA') && !edges.some(edge => edge.to.port === 'imageB');
-            const swapButton = button(onlyA ? '将此图用作 B' : '交换 A/B', 'swap');
-            swapButton.disabled = pending || running || editing || !swapInputConnections
-                || !edges.some(edge => ['imageA', 'imageB'].includes(edge.to.port))
+        if (swapButton) {
+            const hasA = edges.some(edge => edge.to.port === 'imageA');
+            const hasB = edges.some(edge => edge.to.port === 'imageB');
+            swapButton.hidden = !hasA && !hasB;
+            swapButton.textContent = hasA && !hasB ? '将此图用作 B' : '交换 A/B';
+            swapButton.disabled = pending || running || editing || !swapInputConnections || (!hasA && !hasB)
                 || descriptions.some(({ source }) => state.runningNodeIds?.has(source?.id) || ['waiting', 'running'].includes(source?.runStatus));
-            swapButton.addEventListener('click', () => { void swap(); });
-            actions.append(description, swapButton); element.append(actions);
         }
         if (statusMessage) {
             const status = documentRef.createElement('p'); status.className = 'image-input-feedback';
             status.setAttribute('role', 'status'); status.textContent = statusMessage; element.append(status);
         }
         if (!edges.length) {
+            if (swapButton || node.type === 'ImagePreview') return;
             const empty = documentRef.createElement('p'); empty.className = 'image-input-empty';
             empty.textContent = node.type === 'ImageGenerate'
                 ? '将图片、文本、视角或参数接到输入口，自动识别用途。'
-                : node.type === 'ImageCompare' ? '将图片接到输入口，依次分配空闲 A、B。'
-                    : node.type === 'ImageSave' ? '将图片或视频接到输入口，分别保留图片和视频用途。'
-                        : node.type === 'CameraControl' ? '将图片接到输入口，用作视角编辑的参考。'
-                            : isMerge ? '将上游图片节点连到输入口，即可合并各来源的完整批次。'
-                                : '将图片接到输入口，保留来源的完整批次。';
+                : node.type === 'ImageSave' ? '将图片或视频接到输入口，分别保留图片和视频用途。'
+                    : node.type === 'CameraControl' ? '将图片接到输入口，用作视角编辑的参考。'
+                        : isMerge ? '将上游图片节点连到输入口，即可合并各来源的完整批次。'
+                            : '将图片接到输入口，保留来源的完整批次。';
             element.append(empty); return;
         }
         const roles = getUniversalInputRoles(node, state, edges);
@@ -329,5 +332,5 @@ export function createImageInputDetail({ state, node, documentRef, updateInputCo
         });
     }
     element.addEventListener('input', event => event.stopPropagation());
-    return { element, refresh };
+    return { element, refresh, swapButton };
 }

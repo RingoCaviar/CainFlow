@@ -260,8 +260,9 @@ test('parameter overlay follows a held canvas pan and clamps before release with
             const edge = await snapshot();
             assert.ok(Math.abs(edge.nodeTop - before.nodeTop - (edgePoint.y - start.y)) < 2,
                 'the final held input moved the node by the expected distance');
-            assert.ok(edge.left >= 0 && edge.right <= edge.width && Math.abs(edge.bottom - (edge.navigationTop - 8)) < 2,
-                `overlay clamps above canvas navigation while the middle button remains held: ${JSON.stringify(edge)}`);
+            assert.ok(edge.left >= 0 && edge.right <= edge.width && edge.bottom <= edge.navigationTop - 7
+                && edge.bottom <= edge.nodeTop - 11,
+                `held pan keeps both the selected card and the canvas navigation clear: ${JSON.stringify(edge)}`);
             await app.evaluate("document.querySelector('#image-parameter-panel .image-parameter-footer').style.paddingBottom='56px'");
             await app.waitFor(`(() => {
                 const rect = document.getElementById('image-parameter-panel').getBoundingClientRect();

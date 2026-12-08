@@ -31,7 +31,7 @@ const emptyPreviewMessages = new Set(['无输入图片', '无输入视频', '运
 /** A single editor presentation; the workflow and its original controls remain authoritative. */
 export function createImageFirstCanvas({ state, selectionApi, documentRef, windowRef, storage,
     getCachedOutputValue = () => undefined,
-    openKeyboardConnection, runCurrentNode, waitForNodeRun, cancelCommerceImageSet, removeCommerceScene, fitNode, onSettingsChanged = () => {}, bindPorts = () => {}, updateInputConnection, swapInputConnections, moveMergeInputConnection,
+    openKeyboardConnection, runCurrentNode, waitForNodeRun, cancelCommerceImageSet, removeCommerceScene, fitNode, savePresentation, onSettingsChanged = () => {}, bindPorts = () => {}, updateInputConnection, swapInputConnections, moveMergeInputConnection,
     panelManager = null, openModelSettings = () => {}, openResultPreview = () => {}, focusReferenceSource = () => {},
     openShotError = () => {}, openNodeFailureLog = () => false, openNodeRunError = null, openReferencePreview = null, bindReferencePrompt = null,
     uploadRetouchReference, referenceImageCatalog, pickCommerceStyleReference, onNativeClipboardWrite, readReferenceAsset }) {
@@ -167,6 +167,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             section.hidden = section.dataset.parameterGroup !== view.group && !(view.settingsPopup && view.group === 'more' && section.dataset.parameterGroup === 'advanced');
             if (section.tagName === 'DETAILS') section.open = !section.hidden;
         }
+        if (view.inputToggle || view.resetToolbar) refreshNode(node.id);
         view.form.querySelectorAll('[data-parameter-group-toggle]').forEach(button => {
             button.setAttribute('aria-expanded', String(button.dataset.parameterGroupToggle === view.group));
         });
@@ -462,6 +463,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             setText(view.model, `俯仰 ${settings.pitch}° · 偏航 ${settings.yaw}°${message ? ` · ${message}` : ''}`);
             setText(view.cameraPrompt, node.data?.cameraPrompt || node.data?.text || '');
         }
+        if (view.balanceStatus) view.balanceStatus.hidden = view.balanceStatus.textContent.trim() === '原始设置';
         view.inputs?.refresh();
         if (current === node) {
             panel.dataset.importMode = node.type === 'ImageImport'
@@ -474,6 +476,13 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                 .map(edge => state.nodes.get(edge.from.nodeId)).filter(Boolean) : [];
             const missingInput = !!requiredInput && !sources.length;
             const disabledSource = sources.length > 0 && sources.every(source => source.enabled === false);
+            const compactInput = missingInput && (node.type === 'ImagePreview' || node.type === 'ImageCompare' && !view.inputs.element.childElementCount);
+            panel.dataset.compactInput = String(compactInput);
+            if (view.inputToggle) {
+                view.inputToggle.setAttribute('aria-expanded', String(view.group === 'input'));
+                setText(view.inputToggle, view.group === 'input' ? '返回缩放设置' : sources.length ? `输入 · ${sources.length}` : '输入');
+            }
+            if (view.resetToolbar) view.resetToolbar.hidden = view.group !== 'settings';
             connectInput.hidden = !missingInput;
             if (missingInput) {
                 Object.assign(connectInput.dataset, { nodeId: node.id, port: requiredInput, type: 'image', direction: 'input' });
@@ -547,10 +556,11 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                 || (node.type === 'CameraControl' && (node.isClone || view.cameraOpen?.disabled));
             const inputHint = disabledSource ? '启用上游节点后可更新。'
                 : missingInput && node.type === 'ImagePreview' && node.previewInputState === 'stale' ? '保留上次预览，连接图片后可更新。'
-                : missingInput ? (node.type === 'ImageCompare' ? '需要 B 图才能更新对比。' : '先连接上游图片。') : '';
+                : compactInput ? (node.type === 'ImageCompare' ? 'B 图必需，A 图可选' : '预览来源的完整批次')
+                : missingInput ? (node.type === 'ImageCompare' ? '' : '先连接上游图片。') : '';
             setText(feedback, inputHint || chatHint || (node.type === 'ImageImport' ? '可从卡片导入，也可切换到 URL 输入图片链接。'
                 : node.type === 'ImagePreview' ? (node.previewInputState === 'stale' ? '未更新 · 当前无输入' : node.previewInputState === 'empty' ? '当前无输入' : '预览当前连接的图片')
-                    : node.type === 'ImageCompare' ? node.el.querySelector('.image-compare-container')?.dataset.compareMessage || 'B 为必需输入；A 可选，移动指针调整分界。'
+                    : node.type === 'ImageCompare' ? (missingInput ? '' : node.el.querySelector('.image-compare-container')?.dataset.compareMessage || 'B 为必需输入；A 可选，移动指针调整分界。')
                     : node.type === 'ImageMerge' ? mergeFeedback
                     : node.type === 'ImageSave' ? node.el.querySelector('.save-preview-container')?.dataset.saveMessage || '修改文件名后，使用卡片上的保存按钮保存媒体。'
                     : node.type === 'CameraControl' ? '在独立编辑器调整相机；参数即时保存，输出为相机提示词。'
@@ -593,7 +603,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             view.countField.hidden = false;
         }
         if (view.footerTools) {
-            footer.insertBefore(view.footerTools, generate);
+            footer.insertBefore(view.footerTools, view.footerTools.classList.contains('parameter-leading-action') ? connectInput : generate);
         }
         footer.insertBefore(countSlot, generate);
         panel.dataset.nodeType = node.type;
@@ -802,6 +812,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             attributes: true, childList: true, subtree: true,
             ...(node.type === 'ImageCompare' ? { attributeFilter: ['src', 'data-compare-state', 'data-compare-message'] } : {})
         });
+        if (view.balanceStatus) observer.observe(view.balanceStatus, { childList: true, characterData: true, subtree: true });
         observer.observe(node.el, { attributes: true, attributeOldValue: true, attributeFilter: ['style','class','data-node-title'] });
         view.observer = observer;
         views.set(node, view); store.append(form);
@@ -938,7 +949,8 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             const actions = body.querySelector('.save-btn-group');
             if (actions) form.append(actions);
         }
-        registerView(node, { form, fragment: documentRef.createDocumentFragment(), sections, model, references, inputs, urlFields, cameraOpen, cameraPrompt, selectFile, uploadCopy, originalFileActions,
+        if (inputs?.swapButton) form.append(inputs.swapButton);
+        registerView(node, { form, fragment: documentRef.createDocumentFragment(), sections, model, references, inputs, footerTools: inputs?.swapButton, urlFields, cameraOpen, cameraPrompt, selectFile, uploadCopy, originalFileActions,
             group: node.type !== 'ImageImport' ? 'input' : null }, observed);
     }
     function installProcessing(node) {
@@ -953,10 +965,9 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             ? Array.from(controls.querySelectorAll(':scope > .image-resize-preview-frame, :scope > .image-resize-meta'))
             : Array.from(controls.querySelectorAll(':scope > .color-reset-preview, :scope > .image-resolution-badge'));
         body.append(...surfaces);
-        if (node.type === 'ColorReset') {
-            const reset = controls.querySelector('.color-reset-toolbar');
-            if (reset) controls.append(reset);
-        }
+        const balanceStatus = controls.querySelector('.color-reset-white-balance-status');
+        const resetToolbar = controls.querySelector('.color-reset-toolbar');
+        if (resetToolbar) resetToolbar.classList.add('parameter-leading-action');
         controls.dataset.parameterGroup = 'settings';
         form.append(controls);
         installUniversalInput(node);
@@ -964,19 +975,30 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         inputs.element.dataset.parameterGroup = 'input'; inputs.element.hidden = true;
         form.append(inputs.element);
         const bar = documentRef.createElement('div'); bar.className = 'image-parameter-setting-bar';
-        for (const [name, label] of [['settings', node.type === 'ImageResize' ? '缩放设置' : '颜色设置'], ['input', '输入']]) {
+        let inputToggle;
+        const groups = node.type === 'ImageResize' ? [['input', '输入']] : [['settings', '颜色设置'], ['input', '输入']];
+        for (const [name, label] of groups) {
             const button = documentRef.createElement('button'); button.type = 'button'; button.textContent = label;
             button.dataset.nodeReadAction = 'true'; button.dataset.parameterGroupToggle = name; button.setAttribute('aria-expanded', String(name === 'settings'));
-            button.addEventListener('click', () => setGroup(node, name)); bar.append(button);
+            if (node.type === 'ImageResize') {
+                inputToggle = button;
+                button.className = 'parameter-leading-action save-btn-secondary';
+                button.addEventListener('click', () => setGroup(node, views.get(node).group === 'input' ? 'settings' : 'input'));
+            } else {
+                button.addEventListener('click', () => setGroup(node, name));
+                bar.append(button);
+            }
         }
-        form.prepend(bar);
+        if (inputToggle) form.append(inputToggle);
+        else form.prepend(bar);
+        if (resetToolbar) form.append(resetToolbar);
         const summary = documentRef.createElement('div'); summary.className = 'image-first-summary';
         const model = documentRef.createElement('span'), references = documentRef.createElement('button');
         references.type = 'button'; references.addEventListener('click', () => select(node, 'input'));
         summary.append(model, references); body.append(summary);
         node.el.classList.add('image-first-media', 'image-first-processing');
         registerView(node, { form, fragment: documentRef.createDocumentFragment(), sections: [controls, inputs.element],
-            model, references, inputs, group: 'settings' }, surfaces);
+            model, references, inputs, inputToggle, resetToolbar, balanceStatus, footerTools: inputToggle || resetToolbar, group: 'settings' }, surfaces);
     }
     function installCommerce(node) {
         const form = documentRef.createElement('div');
@@ -1002,6 +1024,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         referenceDetails.append(referenceSummary, inputs.element);
         references.append(referenceDetails);
         const commerce = createCommerceImageSetView({
+            onDisclosureChange: savePresentation,
             node, state, documentRef, openResultPreview, openShotError, bindReferencePrompt, readReferenceAsset, referenceImageCatalog, pickCommerceStyleReference,
             openModelSettings, focusReferenceSource, productReferences: references,
             connectReference: () => node.el.querySelector('.universal-input')?.click(),

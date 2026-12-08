@@ -761,14 +761,6 @@ html:root #canvas-container .node.node-commerce-image-set.node-media-aspect.runn
 }
 .commerce-image-set-product-body,
 .commerce-image-set-art-direction-fields { display: grid; gap: 8px; min-width: 0; }
-.commerce-image-set-product-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 6px 8px;
-}
-.commerce-image-set-product-header p { flex: 1 1 130px; min-width: 0; }
 .commerce-image-set-analyze {
     position: relative;
     display: inline-flex;
@@ -1623,7 +1615,6 @@ html:root #canvas-container .node.image-first-media > .node-body {
 }
 .node.image-first-media .image-compare-advanced-btn { margin-inline-start: auto; }
 .node.node-image-compare .image-first-summary { padding: 0 8px 4px; }
-.image-input-compare-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 .image-input-feedback { margin: 0; color: var(--accent-warning, var(--text-secondary)); font-size: 12px; overflow-wrap: anywhere; }
 .node.image-first-media .image-merge-panel { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .image-merge-preview:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
@@ -1942,10 +1933,6 @@ html:root #canvas-container .node.node-import .is-tall-import-preview img { obje
     gap: 6px 8px;
 }
 .image-parameter-panel:is([data-node-type="ImagePreview"], [data-node-type="ImageCompare"]) .image-input-source { justify-content: flex-start; }
-.image-parameter-panel[data-node-type="ImageCompare"] .image-input-detail:has(.image-input-row) .image-input-compare-actions {
-    padding-bottom: 6px;
-    border-bottom: 1px solid var(--node-section-divider);
-}
 
 .image-parameter-panel[data-node-type="ImageMerge"] .image-parameter-scroll { padding: 10px 12px; }
 .image-parameter-panel[data-node-type="ImageMerge"]:not(.is-expanded) .image-parameter-resize { top: 8px; bottom: 8px; }
@@ -2424,6 +2411,7 @@ html:root #canvas-container .node.node-text .text-node-editor:not(:focus) { scro
     align-items: center;
     gap: 6px;
     padding: 6px 12px;
+    padding-inline-end: calc(12px + var(--chat-scrollbar-width, 0px));
 }
 .image-parameter-panel[data-node-type="TextChat"] { container: image-parameter / inline-size; }
 .image-parameter-panel[data-node-type="TextChat"] .image-parameter-footer > .save-btn { min-height: 32px; padding-block: 4px; }
@@ -2681,3 +2669,20 @@ html:root #image-parameter-panel :is(.node-chat-question-source, .node-chat-opti
 #image-parameter-panel[data-node-type="ImageGenerate"] .image-parameter-settings-section:has(.image-parameter-output-options .node-field:not(.hidden,[hidden])) + .image-parameter-settings-section {
     padding-block-start: 12px;
 }
+
+/* Keep secondary input and reset actions at the leading edge of the action row. */
+.image-parameter-footer > .parameter-leading-action {
+    flex: 0 0 auto;
+    margin-inline-end: auto;
+}
+.image-parameter-footer > .parameter-leading-action[hidden],
+.image-parameter-panel .color-reset-white-balance-status[hidden],
+.image-parameter-panel[data-compact-input="true"] .image-parameter-scroll { display: none; }
+.image-parameter-panel[data-compact-input="true"] .image-parameter-footer { border-block-start: 0; }
+.commerce-image-set-settings .commerce-image-set-goods { display: grid; grid-template-columns: minmax(0, 1fr); }
+.commerce-image-set-goods > .commerce-image-set-references { grid-area: 1 / 1; }
+.commerce-image-set-goods > .commerce-image-set-product,
+.commerce-image-set-goods > .commerce-image-set-analyze { grid-area: 2 / 1; }
+.commerce-image-set-goods > .commerce-image-set-analyze { justify-self: end; align-self: start; z-index: 1; }
+.commerce-image-set-product > summary { padding-inline-end: 90px; }
+.commerce-product-optional { color: var(--text-secondary); font-size: 12px; font-weight: 400; }

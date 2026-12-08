@@ -1597,6 +1597,7 @@ export function createNodeLifecycleApi({
         const imagePromptMentions = normalizePromptImageMentions(effectiveRestoreData?.imagePromptMentions);
         if (imagePromptMentions.length) nodeData.data.imagePromptMentions = imagePromptMentions;
         if (normalizedType === 'ECommerceImageSet') {
+            if (typeof effectiveRestoreData?.commerceProductInfoOpen === 'boolean') nodeData.data.commerceProductInfoOpen = effectiveRestoreData.commerceProductInfoOpen;
             nodeData.data.commerceImageSet = normalizeCommerceImageSetState(effectiveRestoreData?.commerceImageSet);
         }
         if (normalizedType === 'ProductRetouch') {

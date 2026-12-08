@@ -577,22 +577,39 @@ async function editorMeasurements(app, id) {
     return app.evaluate(`(()=>{const panel=document.getElementById('image-parameter-panel');return {panels:document.querySelectorAll('.image-parameter-panel:not([hidden])').length,width:panel.getBoundingClientRect().width,font:getComputedStyle(document.getElementById('${id}-prompt')).fontSize,ownsPrompt:panel.contains(document.getElementById('${id}-prompt'))}})()`);
 }
 
-test('ordinary parameters follow below their node and stop at the bottom instead of flipping above it', { timeout: 30000 }, async () => {
-    const nodes = [-100, 500, 700].map((y,index)=>({ ...session.nodes[0], id:`anchor-${index}`, x:80, y }));
-    await withAppBrowser({ ...session, nodes }, async app => {
-        const measure = () => app.evaluate("(()=>{const p=document.getElementById('image-parameter-panel'),r=p.getBoundingClientRect(),n=document.getElementById(p.dataset.nodeId).getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:r.height,nodeBottom:n.bottom,viewport:innerHeight}})()");
-        await openNode(app, 'anchor-0');
-        await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-        const free = await measure();
-        assert.ok(Math.abs(free.top-free.nodeBottom-12)<=1, 'available space places the editor directly below the node');
-        await openNode(app, 'anchor-1');
-        const edge = await measure();
-        await openNode(app, 'anchor-2');
-        const lower = await measure();
-        assert.ok(Math.abs(edge.height-lower.height)<=1 && Math.abs(edge.top-lower.top)<=1,
-            'moving the target farther down keeps the same lower-bound position instead of flipping above it');
-        assert.ok(lower.top>=12 && lower.bottom<=lower.viewport-12);
-    });
+test('ordinary parameters use free space around the selected card without moving the canvas', { timeout: 40000 }, async () => {
+    for (const [side, width, height, x, y, zoom] of [
+        ['below', 1120, 720, 60, 95, 1], ['right', 1120, 720, 60, 398, 1],
+        ['left', 1120, 720, 940, 505, 0.8], ['above', 390, 720, 62, 398, 1],
+        ['below', 740, 520, 40, 40, 1], ['right', 740, 520, 40, 120, 1], ['above', 390, 620, 52, 330, 1]
+    ]) {
+        const nodes = [{ id: 'anchor', type: 'ImageResize', x, y, width: 280, height: 260, userResized: true }];
+        await withAppBrowser({ autoCheckUpdatesOnLoad: false, toolbarPinned: true, canvas: { x: 0, y: 0, zoom }, nodes, connections: [] }, async app => {
+            await app.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+            await app.evaluate("document.querySelectorAll('.notice-close').forEach(button => button.click())");
+            const box = () => app.evaluate("document.getElementById('anchor').getBoundingClientRect().toJSON()");
+            const initial = await box();
+            await nativeClick(app, '#anchor .image-resize-preview');
+            await app.waitFor("document.getElementById('image-parameter-panel').dataset.nodeId === 'anchor'");
+            await app.evaluate("Promise.all(document.getElementById('image-parameter-panel').getAnimations().map(a => a.finished.catch(() => {})))");
+            const { panel, footprint, canConnect } = await app.evaluate(`(() => {
+                const editor = document.getElementById('image-parameter-panel'), node = document.getElementById('anchor');
+                const parts = [node, ...node.querySelectorAll('.node-header, .port-dot, .image-result-actions')]
+                    .map(part => part.getBoundingClientRect()).filter(rect => rect.width && rect.height);
+                const button = editor.querySelector('[data-parameter-action=connect-input]'), r = button.getBoundingClientRect();
+                return { panel: editor.getBoundingClientRect().toJSON(), canConnect: button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),
+                    footprint: { left: Math.min(...parts.map(r => r.left)), right: Math.max(...parts.map(r => r.right)),
+                        top: Math.min(...parts.map(r => r.top)), bottom: Math.max(...parts.map(r => r.bottom)) } };
+            })()`);
+            const card = await box();
+            assert.deepEqual(card, initial, 'opening an editor keeps the card at the same screen coordinates');
+            const gap = { below: panel.top - footprint.bottom, above: footprint.top - panel.bottom,
+                left: footprint.left - panel.right, right: panel.left - footprint.right };
+            assert.ok(gap[side] >= 11, `${side} at ${width}px / ${zoom}: ${JSON.stringify({ gap, card, panel })}`);
+            assert.ok(panel.left >= 11 && panel.right <= width - 11 && panel.top >= 11 && panel.bottom <= height - 11);
+            assert.ok(canConnect, 'the connection action stays reachable');
+        });
+    }
 });
 
 test('titleless parameter editor keeps execution reachable while long content scrolls in compact windows', { timeout: 30000 }, async () => {

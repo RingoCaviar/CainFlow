@@ -498,9 +498,9 @@ test('compact editors retain nine node forms, original controls, prompt drafts a
                 assert.ok(await app.evaluate("document.querySelector('.image-resize-size-settings .image-resize-dimensions-section').checkVisibility() && !document.querySelector('.image-resize-scale-section').checkVisibility()"), 'switching size mode replaces its fields in the same group');
             }
             if (type === 'ColorReset') {
-                assert.deepEqual(await app.evaluate("[...document.querySelector('.color-reset-panel').children].map(el=>el.matches('section')?el.querySelector('h3 > span').textContent:el.querySelector('button').textContent.trim())"), ['白平衡校正', '色彩调整', '全部重置']);
+                assert.deepEqual(await app.evaluate("[...document.querySelector('.color-reset-panel').children].map(el=>el.matches('section')?el.querySelector('h3 > span').textContent:el.querySelector('button').textContent.trim())"), ['白平衡校正', '色彩调整']);
                 assert.ok(await app.evaluate(`(() => {
-                    const button = document.querySelector('.color-reset-reset-all');
+                    const button = document.querySelector('#image-parameter-panel footer .color-reset-reset-all');
                     const range = document.createRange();
                     range.selectNode([...button.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim()));
                     const text = [...range.getClientRects()].filter(rect => rect.width > 0);

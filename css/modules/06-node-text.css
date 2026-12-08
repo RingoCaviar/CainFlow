@@ -355,3 +355,6 @@
     overflow-wrap: break-word;
     user-select: text !important;
 }
+
+.node-text-split .node-field[hidden], .text-split-merged-hint[hidden] { display: none; }
+.text-split-merged-hint { margin-inline-start: auto; font-size: 12px; color: var(--text-secondary); }

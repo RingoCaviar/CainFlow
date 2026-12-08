@@ -51,20 +51,26 @@ const node = (id, type, data = {}) => ({ id, type, x: 120, y: 80, ...data });
 const edge = (id, from, to, port) => ({ id, type: 'image', from: { nodeId: from, port: 'image' }, to: { nodeId: to, port } });
 
 test('short windows keep a live color result beside the usable adjustments', async () => {
-    const nodes = [node('color', 'ColorReset', { x: 145, y: 90 }), node('source', 'ImageImport', { x: 920 })];
+    const nodes = [node('color', 'ColorReset', { x: 40, y: 40 }), node('source', 'ImageImport', { x: 920 })];
     await withAppBrowser({ ...configuration, nodes, connections: [edge('input', 'source', 'color', 'image')] }, async app => {
         await upload(app);
         await openParameters(app, 'color');
         await app.waitFor("document.querySelector('#color-color-preview img')?.naturalWidth > 0");
-        for (const [width, height] of [[1024, 600], [740, 520]]) {
+        for (const [width, height, mirrored, saturation] of [[1024, 600, false, -80], [740, 520, false, -30], [390, 400, true, 25]]) {
             await app.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
             const mirror = "document.querySelector('.parameter-color-preview')";
-            await app.waitFor(mirror + ".checkVisibility() && " + mirror + ".naturalWidth > 0");
-            const oldSrc = await app.evaluate(mirror + ".src");
-            await app.evaluate("(()=>{const r=document.getElementById('color-saturation');r.value=" + (width === 1024 ? -80 : -30) + ";r.dispatchEvent(new Event('input',{bubbles:true}));r.dispatchEvent(new Event('change',{bubbles:true}))})()");
-            await app.waitFor(mirror + ".src !== " + JSON.stringify(oldSrc) + " && " + mirror + ".src === document.querySelector('#color-color-preview img').src");
-            assert.ok(await app.evaluate(mirror + ".getBoundingClientRect().height >= 60"));
+            const preview = mirrored ? mirror : "document.querySelector('#color-color-preview img')";
+            await app.waitFor(`${mirror}.checkVisibility() === ${mirrored} && ${preview}.naturalWidth > 0`);
+            const oldSrc = await app.evaluate(preview + ".src");
+            await app.evaluate("(()=>{const r=document.getElementById('color-saturation');r.value=" + saturation + ";r.dispatchEvent(new Event('input',{bubbles:true}));r.dispatchEvent(new Event('change',{bubbles:true}))})()");
+            await app.waitFor(`${preview}.src !== ${JSON.stringify(oldSrc)} && ${preview}.src === document.querySelector('#color-color-preview img').src`);
+            assert.ok(await app.evaluate(`(() => {
+                const image = ${preview}, r = image.getBoundingClientRect();
+                const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                return r.height >= 60 && (image.parentElement === hit || image === hit);
+            })()`), 'the live result can be seen and reached');
         }
+        await app.evaluate("document.getElementById('color-white-balance-picker').scrollIntoView({block: 'nearest'})");
         await nativeClick(app, '#color-white-balance-picker');
         await nativeClick(app, '.parameter-color-preview');
         await app.waitFor("['applied', 'invalid-sample'].includes(document.getElementById('color-white-balance-status').dataset.status) || document.getElementById('color-white-balance').value === 'custom'");
@@ -191,4 +197,38 @@ test('legacy workflow offers explicit keep and remove actions', async () => {
             await app.waitFor("Boolean(document.getElementById('legacy'))==="+keep);
         },{preserveRetiredSaveNodes:false});
     }
+});
+
+test('compact panels retain their actions across input, settings and output modes', async () => {
+    const nodes = [node('source', 'ImageImport'), node('resize', 'ImageResize'), node('color', 'ColorReset'),
+        node('split', 'TextSplit', {x:680,y:60}), node('compare', 'ImageCompare'), node('preview', 'ImagePreview')];
+    const panel = '#image-parameter-panel';
+    await withAppBrowser({ ...configuration, nodes, connections: [edge('r', 'source', 'resize', 'image'), edge('c', 'source', 'color', 'image')] }, async app => {
+        await upload(app);
+        for (const id of ['preview', 'compare']) {
+            await openParameters(app, id);
+            await app.waitFor("document.querySelector('#image-parameter-panel').offsetWidth === 320");
+            assert.ok(await app.evaluate("document.querySelector('#image-parameter-panel').offsetHeight < 65"));
+            assert.ok(await app.evaluate("document.querySelector('#image-parameter-panel footer [data-parameter-action=connect-input]').checkVisibility()"));
+        }
+        await openParameters(app, 'resize');
+        const input = panel + ' footer [data-parameter-group-toggle=input]';
+        await nativeClick(app, input);
+        await app.waitFor("document.querySelector('#image-parameter-panel .image-input-row').checkVisibility()");
+        await nativeClick(app, input);
+        assert.ok(await app.evaluate("document.querySelector('#image-parameter-panel .image-resize-scale-section').checkVisibility()"));
+        await openParameters(app, 'color');
+        const saturation = "document.getElementById('color-saturation')";
+        await app.evaluate(saturation + ".value=20;" + saturation + ".dispatchEvent(new Event('input',{bubbles:true}))");
+        await nativeClick(app, panel + ' footer .color-reset-reset-all');
+        await app.waitFor(saturation + ".value==='0'");
+        await app.waitFor("!document.getElementById('color-white-balance-status').checkVisibility()");
+        await app.evaluate("document.getElementById('split').click()");
+        const toggle = "#split label:has(> #split-merge-output-enabled)";
+        await app.evaluate("document.getElementById('split-merge-output-enabled').closest('label').scrollIntoView({block:'center'})");
+        await nativeClick(app, toggle);
+        assert.ok(await app.evaluate("document.querySelector('#split .text-split-merged-hint').checkVisibility() && !document.getElementById('split-output-count').checkVisibility()"));
+        await nativeClick(app, toggle);
+        assert.ok(await app.evaluate("document.getElementById('split-output-count').checkVisibility() && !document.getElementById('split-output-count').disabled"));
+    });
 });

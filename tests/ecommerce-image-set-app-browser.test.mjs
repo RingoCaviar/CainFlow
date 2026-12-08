@@ -1386,6 +1386,8 @@ test('commerce copy language persists and unlimited multiline copy reaches gener
 test('commerce product textareas adapt to six rows and retain a manually enlarged field while editing', { timeout: 30000 }, async () => {
     await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes: [{ id: 'commerce', type: 'ECommerceImageSet', x: 440, y: 100 }], connections: [] }, async app => {
         await openParameters(app, 'commerce');
+        assert.equal(await app.evaluate("document.querySelector('.commerce-image-set-product').open"), false);
+        await nativeClick(app, '.commerce-image-set-product > summary');
         await app.evaluate("document.querySelector('.commerce-image-set-product-more').open=true");
         const edit = (field, value) => app.evaluate(`(() => {
             const input = document.querySelector(${JSON.stringify(commerceProductField(field))});
@@ -1497,6 +1499,7 @@ test('commerce analysis saves editable fields and rejects a response for a repla
         for (const field of ['audience', 'useCases', 'details']) {
             assert.equal(await app.evaluate(commerceProductValue(field)), inferred[field]);
         }
+        if (!await app.evaluate("document.querySelector('.commerce-image-set-product').open")) await nativeClick(app, '.commerce-image-set-product > summary');
         await app.evaluate("document.querySelector('.commerce-image-set-product-more').open=true;new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
         assertProductFieldRows(await measureProductField(app, 'details'), 4, 'analysis fills the field and sizes it to the new text');
         assert.equal(await app.evaluate("document.querySelectorAll('[data-commerce-shot-id]').length"), 0);
@@ -2582,4 +2585,29 @@ test('commerce finalized shots survive a whole-set redo and saved candidates res
         await app.evaluate(`${query(footerCancel)}.click(); window.releaseCandidateStorage()`);
         await app.waitFor(`${saved}.then(node=>node.commerceImageSet.results.find(row=>row.shotId==='feature')?.assetKey===${JSON.stringify(initial)})`);
     }, { initScript });
+});
+
+test('the narrow commerce dock preserves a product draft and its disclosure across reloads', async () => {
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes: [{ id:'commerce', type:'ECommerceImageSet', x:60, y:80 }], connections:[] }, async app => {
+        await app.send('Emulation.setDeviceMetricsOverride', {width:390,height:740,deviceScaleFactor:1,mobile:false});
+        const summary = '#image-parameter-panel .commerce-image-set-product > summary';
+        const visible = () => app.evaluate("document.querySelector('#image-parameter-panel [data-commerce-product-field=name]').checkVisibility()");
+        const restored = opened => app.waitFor("fetch('/api/storage/documents/session').then(r=>r.json()).then(d=>d.value.nodes.find(n=>n.id==='commerce')?.commerceProductInfoOpen === "+opened+")");
+        await openParameters(app, 'commerce');
+        assert.equal(await visible(), false);
+        assert.ok(await app.evaluate(`(()=>{const h=document.querySelector('${summary}').getBoundingClientRect(), b=document.querySelector('#image-parameter-panel [data-commerce-action=analyze]').getBoundingClientRect();return b.width>0 && Math.abs(b.top-h.top)<2 && b.right<=innerWidth})()`));
+        await nativeClick(app, summary);
+        await app.evaluate("const field=document.querySelector('#image-parameter-panel [data-commerce-product-field=name]');field.value='磨砂杯';field.dispatchEvent(new Event('input',{bubbles:true}))");
+        await restored(true);
+        await reloadAppBrowser(app);
+        await openParameters(app, 'commerce');
+        assert.equal(await visible(), true);
+        assert.equal(await app.evaluate(commerceProductValue('name')), '磨砂杯');
+        await nativeClick(app, summary);
+        await restored(false);
+        await reloadAppBrowser(app);
+        await openParameters(app, 'commerce');
+        assert.equal(await visible(), false);
+        assert.equal(await app.evaluate(commerceProductValue('name')), '磨砂杯');
+    });
 });

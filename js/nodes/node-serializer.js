@@ -77,6 +77,7 @@ export function createNodeSerializer({ state, documentRef }) {
                 serialized.imageDescriptions = Array.from(node.data.imageDescriptions, value => String(value || '').trim().slice(0, 2000));
             }
             if (node.type === 'ECommerceImageSet') {
+                if (typeof node.data?.commerceProductInfoOpen === 'boolean') serialized.commerceProductInfoOpen = node.data.commerceProductInfoOpen;
                 serialized.commerceImageSet = normalizeCommerceImageSetState(node.data?.commerceImageSet);
             }
             if (node.type === 'ProductRetouch') {

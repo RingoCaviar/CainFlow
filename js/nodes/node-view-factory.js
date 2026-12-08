@@ -1243,12 +1243,13 @@ ${escapeHtml(delimiter)}</textarea>
             <h3 class="node-parameter-heading" id="${id}-split-output-heading">输出方式</h3>
             <div class="node-field node-field-row">
                 <label for="${id}-merge-output-enabled">多合一输出</label>
+                <span class="text-split-merged-hint" ${mergeOutputEnabled ? '' : 'hidden'}>全部片段从一个端口输出</span>
                 <label class="toggle-switch">
                     <input type="checkbox" id="${id}-merge-output-enabled" ${mergeOutputEnabled ? 'checked' : ''} />
                     <span class="toggle-slider"></span>
                 </label>
             </div>
-            <div class="node-field">
+            <div class="node-field" ${mergeOutputEnabled ? 'hidden' : ''}>
                 <label for="${id}-output-count">输出数量</label>
                 <div class="text-split-output-count-control">
                     <button type="button" class="text-split-output-count-btn" data-target="${id}" data-delta="-1" title="减少输出数量" ${mergeOutputEnabled ? 'disabled' : ''}>-</button>

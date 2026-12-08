@@ -42,15 +42,17 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         TextChat: 'cainflow_chat_parameter_width',
         ImageGenerate: 'cainflow_image_generate_parameter_width',
         ImageImport: 'cainflow_image_import_parameter_width',
+        compactInput: 'cainflow_compact_input_parameter_width',
         ordinary: 'cainflow_ordinary_parameter_width'
     };
     const widths = {
         TextChat: readWidth(widthKeys.TextChat) ?? legacyWidth ?? 560,
         ImageGenerate: readWidth(widthKeys.ImageGenerate) ?? legacyWidth ?? 512,
         ImageImport: readWidth(widthKeys.ImageImport) ?? 280,
+        compactInput: readWidth(widthKeys.compactInput) ?? 320,
         ordinary: readWidth(widthKeys.ordinary) ?? legacyWidth ?? 440
     };
-    const widthGroup = () => Object.hasOwn(widthKeys, editor.current?.type) ? editor.current.type : 'ordinary';
+    const widthGroup = () => panel.dataset.compactInput === 'true' ? 'compactInput' : Object.hasOwn(widthKeys, editor.current?.type) ? editor.current.type : 'ordinary';
     const dockWidthPreferences = new Map();
     for (const [type, key] of dockWidthKeys) {
         const width = Number(storage?.getItem(key));
@@ -122,11 +124,17 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         }
         let right = Math.min(windowRef.innerWidth - 12, (canvas?.right || windowRef.innerWidth) - 12);
         const agentPanel = agent;
+        let agentEdge;
         if (agentPanel?.classList.contains('active') && !agentPanel.hidden) {
-            const besideAgent = Math.min(right, agentPanel.getBoundingClientRect().left - 12);
+            const agentLeft = agentPanel.getBoundingClientRect().left;
+            const besideAgent = Math.min(right, agentLeft - 12);
             // Narrow windows overlap; a visible edge lets either editor be clicked
             // to the front without squeezing its controls into a strip.
-            right = besideAgent - left >= 280 ? besideAgent : windowRef.innerWidth - 12;
+            if (besideAgent - left >= 280) right = besideAgent;
+            else {
+                right = windowRef.innerWidth - 12;
+                agentEdge = agentLeft - 44;
+            }
         }
         // Keep the screen-space editor usable when sidebars or a scrolled
         // layout leave less canvas visible than its minimum control width.
@@ -157,7 +165,8 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             if (composer && composer.right > left && composer.left < right) bottom = Math.min(bottom, composer.top - 8);
         }
         bottom = Math.max(top + 1, bottom);
-        return { left, right, bottom, width: right - left, height: Math.max(1, bottom - top), top };
+        const maxPanelLeft = clamp(agentEdge ?? right, left, right);
+        return { left, right, bottom, width: right - left, height: Math.max(1, bottom - top), top, maxPanelLeft };
     };
     function updateMode() {
         const docked = isDocked();
@@ -234,6 +243,10 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             return;
         }
         positionPanel(rememberPanLayout);
+        if (editor.current?.type === 'TextChat' && !panel.hidden) {
+            // Match the prompt's usable right edge when the body has a vertical scrollbar.
+            footer.style.setProperty('--chat-scrollbar-width', `${scroll.offsetWidth - scroll.clientWidth}px`);
+        }
         if (editor.current?.type === 'ColorReset' || !colorPreview.hidden) syncColorPreview();
         positionSettingsPopup();
     }
@@ -277,14 +290,25 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         popup.style.top = `${Math.max(12, bottom - popup.offsetHeight)}px`;
         return 'above';
     }
-    function anchorGeometry(rect, bounds, preferredTop) {
-        return [rect.left, rect.top, rect.width, rect.height, bounds.left, bounds.top, bounds.right, bounds.bottom, preferredTop];
+    function readCardFootprint(element, rect) {
+        const footprint = { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+        for (const part of element.querySelectorAll(':scope > .node-header, .image-result-actions, .node-run-cancel-btn, .node-port .port-dot')) {
+            const box = part.getBoundingClientRect();
+            if (!box.width || !box.height) continue;
+            footprint.left = Math.min(footprint.left, box.left);
+            footprint.right = Math.max(footprint.right, box.right);
+            footprint.top = Math.min(footprint.top, box.top);
+            footprint.bottom = Math.max(footprint.bottom, box.bottom);
+        }
+        return footprint;
     }
-    function ordinaryPanelLeft(rect, bounds, width) {
-        return clamp(rect.left + rect.width / 2 - width / 2, bounds.left, Math.max(bounds.left, bounds.right - width));
+    function anchorGeometry(rect, footprint, bounds, width, dx = 0, dy = 0) {
+        return [rect.left + dx, rect.top + dy, rect.width, rect.height, footprint.left + dx, footprint.right + dx,
+            footprint.top + dy, footprint.bottom + dy, bounds.left, bounds.top, bounds.right, bounds.bottom, bounds.maxPanelLeft, width];
     }
     function readNeighborPortRects() {
         const rectangles = [];
+        if (!canvasContainer) return rectangles;
         for (const dot of canvasContainer.querySelectorAll('.node-port .port-dot')) {
             if (editor.current.el.contains(dot)) continue;
             const rect = dot.getBoundingClientRect();
@@ -316,13 +340,64 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         if (canMoveLeft && (!canMoveRight || left - leftward <= rightward - left)) return leftward;
         return canMoveRight ? rightward : left;
     }
-    function placeOrdinaryPanel({ left, preferredTop, bounds, width, height, geometry, hasCancel, ports, offsetX = 0, offsetY = 0 }) {
-        // Follow below the card and stay at the bottom boundary instead of flipping above it.
-        const top = clamp(preferredTop, bounds.top, Math.max(bounds.top, bounds.bottom - height));
-        left = avoidNeighborPorts(left, top, width, height, bounds, ports, offsetX, offsetY);
+    function placeOrdinaryPanel({ rect, footprint, bounds, preferredWidth, height, minHeight, fallbackHeight, ports }, dx = 0, dy = 0) {
+        const gap = 12;
+        const below = Math.max(bounds.top, footprint.bottom + dy + gap);
+        const above = Math.min(bounds.bottom, footprint.top + dy - gap);
+        const rightEdge = Math.max(bounds.left, footprint.right + dx + gap);
+        const leftEdge = Math.min(bounds.right, footprint.left + dx - gap);
+        const belowRoom = bounds.bottom - below, aboveRoom = above - bounds.top;
+        const rightRoom = rightEdge <= bounds.maxPanelLeft ? bounds.right - rightEdge : 0;
+        const leftRoom = leftEdge - bounds.left;
+        const sideRoom = Math.max(rightRoom, leftRoom);
+        const verticalRoom = Math.max(aboveRoom, belowRoom);
+        // If neither orientation fits in full, keep the larger proportion of the editor.
+        const compactSideFitsBetter = sideRoom >= Math.min(280, bounds.width)
+            && (verticalRoom < minHeight || sideRoom / preferredWidth > verticalRoom / height);
+        let width = preferredWidth, top, maxHeight;
+        let horizontalBounds = bounds;
+        let left = clamp(rect.left + dx + rect.width / 2 - width / 2, bounds.left, bounds.right - width);
+        if (belowRoom >= height) {
+            top = below;
+            maxHeight = belowRoom;
+        } else if (sideRoom >= width || compactSideFitsBetter) {
+            width = Math.min(width, sideRoom);
+            const onRight = rightRoom >= leftRoom;
+            left = onRight ? rightEdge : leftEdge - width;
+            horizontalBounds = onRight ? { left, right: bounds.right } : { left: bounds.left, right: leftEdge };
+            // A narrower editor may wrap to more lines. Give it the full vertical space.
+            top = width < preferredWidth ? bounds.top : clamp(rect.top + dy, bounds.top, bounds.bottom - height);
+            maxHeight = bounds.bottom - top;
+        } else if (verticalRoom >= minHeight) {
+            if (aboveRoom > belowRoom) {
+                top = above - Math.min(height, aboveRoom);
+                maxHeight = above - top;
+            } else {
+                top = below;
+                maxHeight = belowRoom;
+            }
+        } else {
+            // The card fills every usable opening. Keep the footer and some editable content
+            // visible at the corner with the least overlap, leaving the canvas transform alone.
+            maxHeight = fallbackHeight;
+            top = belowRoom >= aboveRoom ? bounds.bottom - maxHeight : bounds.top;
+            left = rightRoom >= leftRoom ? bounds.right - width : bounds.left;
+            horizontalBounds = null;
+        }
+        left = Math.min(left, bounds.maxPanelLeft);
+        if (horizontalBounds) {
+            const portCheckHeight = width < preferredWidth ? maxHeight : Math.min(height, maxHeight);
+            const right = Math.min(horizontalBounds.right, bounds.maxPanelLeft + width);
+            left = avoidNeighborPorts(left, top, width, portCheckHeight, { left: horizontalBounds.left, right }, ports, dx, dy);
+        }
+        if (panel.style.width !== `${width}px`) panel.style.width = `${width}px`;
+        if (panel.style.maxHeight !== `${maxHeight}px`) panel.style.maxHeight = `${maxHeight}px`;
         if (panel.style.left !== `${left}px`) panel.style.left = `${left}px`;
         if (panel.style.top !== `${top}px`) panel.style.top = `${top}px`;
-        ordinaryAnchor = { node: editor.current, geometry, hasCancel, left, top, maxHeight: bounds.height };
+        const widthValue = String(Math.round(width));
+        if (widthHandle.getAttribute('aria-valuenow') !== widthValue) widthHandle.setAttribute('aria-valuenow', widthValue);
+        ordinaryAnchor = { node: editor.current, geometry: anchorGeometry(rect, footprint, bounds, preferredWidth, dx, dy),
+            left, top, width, maxHeight };
     }
     function positionPanel(rememberPanLayout) {
         if (panel.hidden || !editor.current?.el?.isConnected) return;
@@ -374,42 +449,42 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         const width = Math.min(Math.max(desiredWidth, Math.min(280, bounds.width)), bounds.width);
         panel.style.width = `${width}px`;
         panel.style.height = '';
-        const floatingBottoms = ['.image-result-actions', '.node-run-cancel-btn']
-            .map(selector => editor.current.el.querySelector(selector)).filter(element => element?.getClientRects().length)
-            .map(element => element.getBoundingClientRect().bottom + 12);
-        const preferredTop = Math.max(rect.bottom + 12, ...floatingBottoms);
-        const hasCancel = !!editor.current.el.querySelector('.node-run-cancel-btn')?.getClientRects().length;
+        const footprint = readCardFootprint(editor.current.el, rect);
         // Ordinary edits keep controls under the pointer. Explicit disclosure
         // changes release this anchor so the new content can use the viewport.
-        const geometry = anchorGeometry(rect, bounds, preferredTop);
+        const geometry = anchorGeometry(rect, footprint, bounds, width);
         // A measured rectangle may round a translated edge to a slightly different subpixel.
         const importUrlFits = editor.current.type !== 'ImageImport' || panel.dataset.importMode !== 'url'
-            || (ordinaryAnchor && ordinaryAnchor.top + panel.offsetHeight <= bounds.bottom + 1);
-        if (preserveOrdinaryAnchor && importUrlFits && ordinaryAnchor?.node === editor.current && ordinaryAnchor.hasCancel === hasCancel &&
+            || (ordinaryAnchor && panel.offsetHeight <= ordinaryAnchor.maxHeight + 1);
+        if (preserveOrdinaryAnchor && importUrlFits && ordinaryAnchor?.node === editor.current &&
             geometry.every((value, index) => Math.abs(value - ordinaryAnchor.geometry[index]) < 0.02)) {
-            panel.style.left = `${clamp(ordinaryAnchor.left, bounds.left, Math.max(bounds.left, bounds.right - width))}px`;
+            panel.style.width = `${ordinaryAnchor.width}px`;
+            panel.style.left = `${ordinaryAnchor.left}px`;
             panel.style.top = `${ordinaryAnchor.top}px`;
-            panel.style.maxHeight = `${Math.max(1, Math.min(ordinaryAnchor.maxHeight, bounds.bottom - ordinaryAnchor.top))}px`;
-            widthHandle.setAttribute('aria-valuenow', String(Math.round(width)));
+            panel.style.maxHeight = `${ordinaryAnchor.maxHeight}px`;
+            widthHandle.setAttribute('aria-valuenow', String(Math.round(ordinaryAnchor.width)));
             sizePrompt();
             scroll.scrollTop = scrollTop;
             return;
         }
         preserveOrdinaryAnchor = false;
-        const left = ordinaryPanelLeft(rect, bounds, width);
-        panel.style.left = `${left}px`;
-        panel.style.top = `${preferredTop}px`;
-        widthHandle.setAttribute('aria-valuenow', String(Math.round(width)));
         sizePrompt();
         // The entrance tilts the surface. Anchor to its resting layout box.
         const height = panel.offsetHeight;
-        const ports = readNeighborPortRects();
-        placeOrdinaryPanel({ left, preferredTop, bounds, width, height, geometry, hasCancel, ports });
+        // Keep one field and the footer in a free strip. When overlap is unavoidable,
+        // leave several lines available for editing the prompt or scrolling the form.
+        const fixedHeight = height - scroll.clientHeight;
+        const minHeight = Math.min(height, fixedHeight + 64);
+        // Original-file URL replacement has its apply action inside the scroll area.
+        const fallbackHeight = panel.dataset.importMode === 'url' ? height : Math.min(height, fixedHeight + 140);
+        const placement = { rect, footprint, bounds, preferredWidth: width, height, minHeight, fallbackHeight, ports: readNeighborPortRects() };
+        placeOrdinaryPanel(placement);
+        if (ordinaryAnchor.width < width) sizePrompt();
         // Some locate actions scroll the viewport natively. That offset can also
         // clamp as the transform changes, so keep measuring while it is nonzero.
         if (rememberPanLayout && state.canvas && !canvasContainer?.scrollLeft && !canvasContainer?.scrollTop) {
             const { x, y, zoom } = state.canvas;
-            panLayout = { node: editor.current, rect, bounds, preferredTop, hasCancel, width, height, ports, x, y, zoom };
+            panLayout = { node: editor.current, ...placement, x, y, zoom };
         }
         // Measuring at the viewport limit can temporarily remove overflow and
         // clamp the browser's scroll offset. Restore it after final layout.
@@ -433,13 +508,9 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             position({ rememberPanLayout: canReuseLayout });
             return;
         }
-        const { rect, bounds, width, height, hasCancel, ports } = panLayout;
         const offsetX = x - panLayout.x, offsetY = y - panLayout.y;
-        const translated = { left: rect.left + offsetX, top: rect.top + offsetY, width: rect.width, height: rect.height };
-        const preferredTop = panLayout.preferredTop + offsetY;
         if (x !== panLayout.x || y !== panLayout.y) preserveOrdinaryAnchor = false;
-        placeOrdinaryPanel({ left: ordinaryPanelLeft(translated, bounds, width), preferredTop, bounds, width, height,
-            geometry: anchorGeometry(translated, bounds, preferredTop), hasCancel, ports, offsetX, offsetY });
+        placeOrdinaryPanel(panLayout, offsetX, offsetY);
     }
     expandButton.addEventListener('click', () => {
         if (expandButton.disabled) return;

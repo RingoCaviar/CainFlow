@@ -569,6 +569,8 @@ export function createNodeDomBindingsApi({
             outputCountInput.value = '0';
         }
         outputCountInput.disabled = mergeOutputEnabled;
+        outputCountInput.closest('.node-field').hidden = mergeOutputEnabled;
+        outputCountInput.closest('section').querySelector('.text-split-merged-hint').hidden = !mergeOutputEnabled;
         const container = outputCountInput.closest('.text-split-output-count-control');
         container?.querySelectorAll('.text-split-output-count-btn').forEach((button) => {
             button.disabled = mergeOutputEnabled;

@@ -897,6 +897,7 @@ registry.imageFirstCanvasApi = createImageFirstCanvas({
     updateInputConnection: (id, change) => connectionsApi.updateInputConnection(id, change),
     swapInputConnections: id => connectionsApi.swapInputConnections(id),
     moveMergeInputConnection: (id, direction) => connectionsApi.moveMergeInputConnection(id, direction),
+    savePresentation: scheduleSave,
     onSettingsChanged: (id, change) => {
         const node = state.nodes.get(id);
         const workflowId = workflowManagerApi.getActiveWorkflowId();
