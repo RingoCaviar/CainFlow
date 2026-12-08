@@ -164,6 +164,7 @@ export function createImageInputDetail({ state, node, documentRef, updateInputCo
     }
     function refresh(force = false) {
         const edges = state.connections.filter(edge => edge.to.nodeId === node.id);
+        if (swapButton && !edges.length) statusMessage = '';
         if (isMerge) edges.sort((left, right) => (
             (Number(left.to.port.match(/^image_(\d+)$/)?.[1]) || Infinity)
             - (Number(right.to.port.match(/^image_(\d+)$/)?.[1]) || Infinity)

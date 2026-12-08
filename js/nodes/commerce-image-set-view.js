@@ -292,7 +292,7 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
     let productMessage = '';
     let choicePlatform = '';
     let activeShotId = '';
-    let planSourceKey = null;
+    let planSourceKey;
     let closeExportDialog = null;
     let closeCandidateDialog = null;
     let detailDialog = null;
@@ -832,6 +832,7 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
         configurationToggle.hidden = !plan?.sourceKey;
         if (configurationToggle.hidden) configuration.open = true;
         if ((plan?.sourceKey ?? null) !== planSourceKey) {
+            const initialRefresh = planSourceKey === undefined;
             planSourceKey = plan?.sourceKey ?? null;
             activeShotId = '';
             shotNotices.clear();
@@ -844,7 +845,7 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
             }
             if (plan?.sourceKey) {
                 if (!artDirection.contains(documentRef.activeElement)) artDirection.open = false;
-                if (node.data.commerceProductInfoOpen === undefined && !productSettings.contains(documentRef.activeElement)) productSettings.open = false;
+                if (!initialRefresh && node.data.commerceProductInfoOpen === undefined && !productSettings.contains(documentRef.activeElement)) productSettings.open = false;
             }
         }
         const multipleCandidates = candidateCount > 1 && selectedShots.some(shot => shot.source === 'generate');

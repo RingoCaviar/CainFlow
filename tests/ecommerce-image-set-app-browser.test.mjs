@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
 import { uploadImageOriginal } from './helpers/image-upload.mjs';
-import { key, nativeClick as clickVisibleControl, openParameters } from './helpers/image-first-integrated-fixture.mjs';
+import { key, nativeClick as clickVisibleControl, openParameters, originals } from './helpers/image-first-integrated-fixture.mjs';
 import { commerceImageSetSourceKey, normalizeCommerceImageSetPlan } from '../js/features/ecommerce-image-set/commerce-image-set-plan.js';
 
 const commerceProductField = field => `#image-parameter-panel [data-commerce-product-field=${field}]`;
@@ -2609,5 +2609,24 @@ test('the narrow commerce dock preserves a product draft and its disclosure acro
         await openParameters(app, 'commerce');
         assert.equal(await visible(), false);
         assert.equal(await app.evaluate(commerceProductValue('name')), '磨砂杯');
+    });
+});
+
+test('restoring a planned legacy commerce draft keeps its product fields open inside configuration', async () => {
+    const settings = { platformId: 'amazon', mainImageMode: 'original', selectedShotIds: ['main'],
+        productInfo: { name: '旧版商品草稿' } };
+    const plan = normalizeCommerceImageSetPlan({ sellingPoints: [], shots: [{ id: 'main' }] },
+        settings.platformId, settings.selectedShotIds, settings);
+    plan.sourceKey = await commerceImageSetSourceKey({ settings, references: [originals[0]] });
+    const node = { id: 'commerce', type: 'ECommerceImageSet', x: 60, y: 80, commerceImageSet: { ...settings, plan } };
+    const source = { id: 'product', type: 'ImageImport', x: 460, y: 80 };
+    const edge = { id: 'ref', from: { nodeId: source.id, port: 'image' }, to: { nodeId: node.id, port: 'referenceImages' }, type: 'image' };
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes: [node, source], connections: [edge] }, async app => {
+        await uploadImageOriginal(app, source.id, originals[0]);
+        await openParameters(app, 'commerce');
+        assert.equal(await app.evaluate(`document.querySelector('${configuration}').open`), false);
+        await openConfiguration(app);
+        assert.equal(await app.evaluate(commerceProductValue('name')), settings.productInfo.name);
+        assert.ok(await app.evaluate(`document.querySelector('${commerceProductField('name')}').checkVisibility()`));
     });
 });

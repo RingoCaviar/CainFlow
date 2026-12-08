@@ -218,7 +218,7 @@ html:root #canvas-container .node.node-product-retouch.node-media-aspect { borde
     color: var(--text-secondary);
 }
 
-.product-retouch-source-preview { cursor: zoom-in; }
+.product-retouch-source-preview { grid-template: minmax(0, 1fr) / minmax(0, 1fr); cursor: zoom-in; }
 .product-retouch-source-preview img { width: 100%; height: 100%; object-fit: contain; }
 .product-retouch-source-copy { display: grid; gap: 3px; min-width: 0; }
 .product-retouch-source-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }

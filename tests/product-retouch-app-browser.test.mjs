@@ -999,3 +999,38 @@ test('product retouch analyzes and edits the same original in one run and preser
         await app.waitFor("document.querySelectorAll('#nodes-layer .node-product-retouch').length === 3");
     }, { initScript });
 });
+
+test('the retouch dock contains the complete portrait reference inside its square preview', async () => {
+    const node = { id: 'retouch', type: 'ProductRetouch', x: 150, y: 100 };
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes: [node], connections: [] }, async app => {
+        await openParameters(app, node.id);
+        await app.evaluate(`(async () => {
+            const portrait = document.createElement('canvas');
+            portrait.width = 100;
+            portrait.height = 300;
+            portrait.getContext('2d').fillRect(0, 0, 100, 300);
+            const files = new DataTransfer();
+            files.items.add(new File([await new Promise(resolve => portrait.toBlob(resolve))], 'portrait.png', { type: 'image/png' }));
+            const input = document.querySelector('${panel} [data-retouch-upload]');
+            input.files = files.files;
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        const preview = `${panel} .product-retouch-source-preview`;
+        await app.waitFor(`document.querySelector('${preview} img')?.naturalHeight === 300`);
+        const readGeometry = () => app.evaluate(`(() => {
+            const button = document.querySelector('${preview}'), image = button.querySelector('img');
+            return { frame: [button.clientWidth, button.clientHeight], image: [image.offsetWidth, image.offsetHeight],
+                fit: getComputedStyle(image).objectFit };
+        })()`);
+        const normal = await readGeometry();
+        await resizeViewport(app, 390, 740);
+        await app.waitFor(`${widthOfDock} <= 250`);
+        const compact = await readGeometry();
+        assert.ok(compact.frame[0] < normal.frame[0], 'the narrow dock uses its smaller preview');
+        for (const { frame, image, fit } of [normal, compact]) {
+            assert.ok(frame[0] > 0 && frame[0] === frame[1]);
+            assert.deepEqual(image, frame, 'the image box fits inside the clipping boundary');
+            assert.equal(fit, 'contain');
+        }
+    });
+});

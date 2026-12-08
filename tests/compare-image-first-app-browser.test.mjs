@@ -154,6 +154,27 @@ test('the universal compare input fills A then B, refuses a full target and expl
     });
 });
 
+test('a failed compare swap followed by disconnecting every source restores the compact empty panel', async () => {
+    const sources = ['first', 'second'];
+    const nodes = sources.map((id, index) => ({ id, type: 'ImageImport', x: 20, y: 40 + index * 300 }));
+    nodes.push({ id: 'compare', type: 'ImageCompare', x: 520, y: 90 });
+    const connections = sources.map(id => edge(id + '-edge', id, 'imageA'));
+    await withAppBrowser({ ...configuration, nodes, connections }, async app => {
+        await openInputs(app);
+        const panel = '#image-parameter-panel';
+        await app.evaluate(`document.querySelector('${panel} [data-input-action=swap]').click()`);
+        await app.waitFor(`document.querySelector('${panel} .image-input-feedback')?.textContent.includes('冲突')`);
+        for (const { id } of connections) {
+            const row = `${panel} [data-input-connection-id="${id}"]`;
+            await app.evaluate(`document.querySelector('${row} [data-input-action=disconnect]').click()`);
+            await app.waitFor(`!document.querySelector('${row}')`);
+        }
+        assert.equal(await app.evaluate(`document.querySelector('${panel}').dataset.compactInput`), 'true');
+        assert.ok(await app.evaluate(`document.querySelector('${panel}').innerText.includes('B 图必需，A 图可选')`));
+        assert.equal(await app.evaluate(`document.querySelector('${panel} .image-input-feedback')`), null);
+    });
+});
+
 test('real A/B swap preserves full source batches and connection metadata with one undo and redo and no generation', { timeout: 60000 }, async () => {
     const connections = [
         edge('preserved-a', 'source-a', 'imageA', { order: 4, extension: { token: 'keep A' } }),

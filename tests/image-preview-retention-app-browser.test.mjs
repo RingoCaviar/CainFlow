@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { nativeClick } from './helpers/image-first-integrated-fixture.mjs';
 
 const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=';
 const session = {
@@ -49,7 +50,11 @@ test('disconnecting a preview retains the readable current-session image and zoo
         assert.deepEqual(await previewOwners(app), beforeOwners, 'disconnecting a preview preserves the existing ownership contract without adding an owner');
         assert.equal(saved.preview.width, 310);
         await assertPreviewLayout(app);
-        await evaluate("document.getElementById('retained-preview-fullscreen').click()");
+        const controls = '#image-parameter-panel #retained-preview-controls';
+        assert.ok(await evaluate(`document.querySelector('${controls}').checkVisibility()`), 'retained results keep their preview tools');
+        await nativeClick(app, '#retained-preview-zoom-out');
+        await waitFor("document.querySelector('#retained-preview-preview img').style.transform === 'scale(1)'");
+        await nativeClick(app, '#retained-preview-fullscreen');
         await waitFor("Boolean(document.querySelector('.fullscreen-overlay img'))");
         assert.equal(await evaluate("document.querySelector('.fullscreen-overlay img').src"), image, 'the retained preview opens its original without new generation');
     });

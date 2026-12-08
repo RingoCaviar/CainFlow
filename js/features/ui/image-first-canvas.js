@@ -9,6 +9,7 @@ import { createImageInputDetail } from './image-input-detail.js';
 import { hasDedicatedInputPort } from '../../nodes/universal-input-policy.js';
 import { isImageFirstCardNode } from '../../nodes/image-first-presentation.js';
 import { getCanonicalImageList, getPrimaryTextInput } from '../execution/execution-data-utils.js';
+import { resolveImagePreviewInputState } from '../media/image-display-input-state.js';
 import { projectImageOutput } from '../../nodes/image-output-projection.js';
 import { normalizeCameraState } from '../camera/camera-prompt-utils.js';
 import { getSurfaceCoordinator } from './surface-coordinator.js';
@@ -472,11 +473,15 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             const running = state.runningNodeIds?.has(node.id) || ['waiting', 'running'].includes(node.runStatus) || node.el.classList.contains('running');
             const isChat = node.type === 'TextChat';
             const requiredInput = { ImageCompare: 'imageB', ImageResize: 'image', ColorReset: 'image', ImagePreview: 'image' }[node.type];
-            const sources = requiredInput ? state.connections.filter(edge => edge.to.nodeId === node.id && edge.to.port === requiredInput)
-                .map(edge => state.nodes.get(edge.from.nodeId)).filter(Boolean) : [];
+            const incoming = requiredInput ? state.connections.filter(edge => edge.to.nodeId === node.id) : [];
+            const sources = incoming.filter(edge => edge.to.port === requiredInput)
+                .map(edge => state.nodes.get(edge.from.nodeId)).filter(Boolean);
             const missingInput = !!requiredInput && !sources.length;
             const disabledSource = sources.length > 0 && sources.every(source => source.enabled === false);
-            const compactInput = missingInput && (node.type === 'ImagePreview' || node.type === 'ImageCompare' && !view.inputs.element.childElementCount);
+            const compactInput = missingInput && (
+                (node.type === 'ImagePreview' && resolveImagePreviewInputState(node, []) === 'empty')
+                || (node.type === 'ImageCompare' && !incoming.some(edge => edge.to.port === 'imageA' || edge.to.port === 'imageB'))
+            );
             panel.dataset.compactInput = String(compactInput);
             if (view.inputToggle) {
                 view.inputToggle.setAttribute('aria-expanded', String(view.group === 'input'));
