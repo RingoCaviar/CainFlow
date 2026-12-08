@@ -68,7 +68,6 @@ export function createImageInputDetail({ state, node, documentRef, updateInputCo
     if (swapButton) {
         swapButton.className = 'save-btn-secondary parameter-leading-action';
         swapButton.addEventListener('click', () => { void swap(); });
-        swapButton.title = '图片依次分配到空闲的 A、B 输入口';
     }
     function sourceMore(title) {
         const more = documentRef.createElement('details'); more.className = 'image-source-more image-input-more';
@@ -199,6 +198,9 @@ export function createImageInputDetail({ state, node, documentRef, updateInputCo
             const hasB = edges.some(edge => edge.to.port === 'imageB');
             swapButton.hidden = !hasA && !hasB;
             swapButton.textContent = hasA && !hasB ? '将此图用作 B' : '交换 A/B';
+            swapButton.title = hasA && hasB ? '交换 A 图和 B 图的输入位置'
+                : hasA ? '将 A 图移到 B 输入口'
+                : hasB ? '将 B 图移到 A 输入口' : '';
             swapButton.disabled = pending || running || editing || !swapInputConnections || (!hasA && !hasB)
                 || descriptions.some(({ source }) => state.runningNodeIds?.has(source?.id) || ['waiting', 'running'].includes(source?.runStatus));
         }

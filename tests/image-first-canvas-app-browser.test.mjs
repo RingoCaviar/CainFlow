@@ -577,6 +577,30 @@ async function editorMeasurements(app, id) {
     return app.evaluate(`(()=>{const panel=document.getElementById('image-parameter-panel');return {panels:document.querySelectorAll('.image-parameter-panel:not([hidden])').length,width:panel.getBoundingClientRect().width,font:getComputedStyle(document.getElementById('${id}-prompt')).fontSize,ownsPrompt:panel.contains(document.getElementById('${id}-prompt'))}})()`);
 }
 
+test('corner placement keeps neighboring output ports reachable when the selected card fills the canvas', async () => {
+    const anchor = { id: 'anchor', type: 'ImageResize', x: 60, y: 65, width: 740, height: 500, userResized: true };
+    const right = { id: 'right', type: 'ImageImport', x: 665, y: 90, width: 180, height: 180, userResized: true };
+    const left = { ...right, id: 'left', x: -153 };
+    const bottomRight = { ...right, id: 'bottom-right', y: 365 };
+    const bottomLeft = { ...left, id: 'bottom-left', y: 365 };
+    for (const neighbors of [[right], [right, left], [right, left, bottomRight, bottomLeft]]) {
+        await withAppBrowser({ autoCheckUpdatesOnLoad: false, toolbarPinned: true, canvas: { x: 0, y: 0, zoom: 1 },
+            nodes: [anchor, ...neighbors], connections: [] }, async app => {
+            await app.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 600, deviceScaleFactor: 1, mobile: false });
+            const portIsReachable = id => app.evaluate(`(() => {
+                const dot = document.querySelector('#${id} .node-port.output .port-dot');
+                const r = dot.getBoundingClientRect();
+                return dot.contains(document.elementFromPoint(r.x + r.width * 0.65, r.y + r.height / 2));
+            })()`);
+            for (const { id } of neighbors) assert.ok(await portIsReachable(id), id + ' is reachable before opening');
+            await nativeClick(app, '#anchor .image-resize-preview');
+            await app.waitFor("document.getElementById('image-parameter-panel').dataset.nodeId === 'anchor'");
+            await app.evaluate("Promise.all(document.getElementById('image-parameter-panel').getAnimations().map(animation => animation.finished))");
+            for (const { id } of neighbors) assert.ok(await portIsReachable(id), id + ' remains reachable beside the panel');
+        });
+    }
+});
+
 test('ordinary parameters use free space around the selected card without moving the canvas', { timeout: 40000 }, async () => {
     for (const [side, width, height, x, y, zoom] of [
         ['below', 1120, 720, 60, 95, 1], ['right', 1120, 720, 60, 398, 1],

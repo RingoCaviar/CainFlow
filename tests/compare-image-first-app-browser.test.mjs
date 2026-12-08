@@ -154,6 +154,19 @@ test('the universal compare input fills A then B, refuses a full target and expl
     });
 });
 
+test('the compare tooltip follows a single image as it moves between A and B', async () => {
+    const nodes = [{ id: 'source', type: 'ImageImport', x: 20, y: 40 }, { id: 'compare', type: 'ImageCompare', x: 520, y: 90 }];
+    await withAppBrowser({ ...configuration, nodes, connections: [edge('single', 'source', 'imageA')] }, async app => {
+        await openInputs(app);
+        const button = "document.querySelector('#image-parameter-panel [data-input-action=swap]')";
+        for (const [hint, port] of [['将 A 图移到 B 输入口', 'imageB'], ['将 B 图移到 A 输入口', 'imageA']]) {
+            assert.equal(await app.evaluate(button + '.title'), hint);
+            await app.evaluate(button + '.click()');
+            await app.waitFor(`fetch('/api/storage/documents/session').then(r => r.json()).then(d => d.value.connections.find(edge => edge.id === 'single')?.to.port === '${port}')`);
+        }
+    });
+});
+
 test('a failed compare swap followed by disconnecting every source restores the compact empty panel', async () => {
     const sources = ['first', 'second'];
     const nodes = sources.map((id, index) => ({ id, type: 'ImageImport', x: 20, y: 40 + index * 300 }));
@@ -210,6 +223,7 @@ test('real A/B swap preserves full source batches and connection metadata with o
         assert.notEqual(split.imageBClip, 'none');
         assert.deepEqual([split.leftLabel, split.rightLabel], ['"A"', '"B"']);
         await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await point(app, '#image-parameter-panel [data-input-action=swap]') });
+        assert.equal(await app.evaluate("document.querySelector('#image-parameter-panel [data-input-action=swap]').title"), '交换 A 图和 B 图的输入位置');
         assert.deepEqual(await compareOverlay(app), split, 'moving from the selected preview to its parameters keeps both sides and the divider in place');
         await app.evaluate("document.querySelector('#image-parameter-panel [data-input-action=swap]').click()");
         const swapped = connections.map(connection => ({ ...connection, to: { ...connection.to, port: connection.to.port === 'imageA' ? 'imageB' : 'imageA' } }));

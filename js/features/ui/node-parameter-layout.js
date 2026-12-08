@@ -316,7 +316,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         }
         return rectangles;
     }
-    function avoidNeighborPorts(left, top, width, height, bounds, ports, offsetX, offsetY) {
+    function blockedLeftRanges(top, width, height, ports, offsetX, offsetY) {
         const gap = 4;
         const blocked = [];
         for (const rect of ports) {
@@ -324,6 +324,9 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             // The panel's left edge cannot start in this range without covering the port.
             blocked.push([rect.left + offsetX - width - gap, rect.right + offsetX + gap]);
         }
+        return blocked;
+    }
+    function avoidNeighborPorts(left, width, bounds, blocked) {
         if (!blocked.some(([start, end]) => left > start && left < end)) return left;
 
         blocked.sort(([a], [b]) => a - b);
@@ -339,6 +342,28 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         const canMoveRight = rightward <= bounds.right - width;
         if (canMoveLeft && (!canMoveRight || left - leftward <= rightward - left)) return leftward;
         return canMoveRight ? rightward : left;
+    }
+    function chooseFallbackPosition(columns, rows, width, height, ports, dx, dy) {
+        let best;
+        let fewest = Infinity;
+        const horizontal = { left: Math.min(...columns), right: Math.max(...columns) + width };
+        for (const top of rows) {
+            const blocked = blockedLeftRanges(top, width, height, ports, dx, dy);
+            for (const left of columns) {
+                const covered = blocked.reduce((count, [start, end]) => count + Number(left > start && left < end), 0);
+                if (!covered) return { left, top };
+                if (covered < fewest) { best = { left, top }; fewest = covered; }
+            }
+            // Prefer a clear corner on the next row to a clear position between corners.
+            if (fewest > 0) {
+                const shifted = avoidNeighborPorts(columns[0], width, horizontal, blocked);
+                if (shifted !== columns[0]) {
+                    best = { left: shifted, top };
+                    fewest = 0;
+                }
+            }
+        }
+        return best;
     }
     function placeOrdinaryPanel({ rect, footprint, bounds, preferredWidth, height, minHeight, fallbackHeight, ports }, dx = 0, dy = 0) {
         const gap = 12;
@@ -380,15 +405,19 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             // The card fills every usable opening. Keep the footer and some editable content
             // visible at the corner with the least overlap, leaving the canvas transform alone.
             maxHeight = fallbackHeight;
-            top = belowRoom >= aboveRoom ? bounds.bottom - maxHeight : bounds.top;
-            left = rightRoom >= leftRoom ? bounds.right - width : bounds.left;
+            const right = Math.min(bounds.right - width, bounds.maxPanelLeft);
+            const bottom = bounds.bottom - maxHeight;
+            const columns = rightRoom >= leftRoom ? [right, bounds.left] : [bounds.left, right];
+            const rows = belowRoom >= aboveRoom ? [bottom, bounds.top] : [bounds.top, bottom];
+            ({ left, top } = chooseFallbackPosition(columns, rows, width, maxHeight, ports, dx, dy));
             horizontalBounds = null;
         }
         left = Math.min(left, bounds.maxPanelLeft);
         if (horizontalBounds) {
             const portCheckHeight = width < preferredWidth ? maxHeight : Math.min(height, maxHeight);
             const right = Math.min(horizontalBounds.right, bounds.maxPanelLeft + width);
-            left = avoidNeighborPorts(left, top, width, portCheckHeight, { left: horizontalBounds.left, right }, ports, dx, dy);
+            const blocked = blockedLeftRanges(top, width, portCheckHeight, ports, dx, dy);
+            left = avoidNeighborPorts(left, width, { left: horizontalBounds.left, right }, blocked);
         }
         if (panel.style.width !== `${width}px`) panel.style.width = `${width}px`;
         if (panel.style.maxHeight !== `${maxHeight}px`) panel.style.maxHeight = `${maxHeight}px`;
