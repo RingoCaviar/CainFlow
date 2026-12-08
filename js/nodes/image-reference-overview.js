@@ -102,7 +102,7 @@ export function createImageReferenceOverview({ state, documentRef, getCachedOutp
         gallery.setAttribute('aria-label', `${capacity || '参考图'}，拖动缩略图调整来源顺序，图片较多时可滚动`);
         if (capacity) gallery.title = capacity;
         gallery.tabIndex = 0;
-        let galleryObserver;
+        let galleryObserver, updatePaging;
         if (target.type === 'ImageGenerate') {
             const strip = documentRef.createElement('div');
             strip.className = 'image-reference-strip';
@@ -122,7 +122,7 @@ export function createImageReferenceOverview({ state, documentRef, getCachedOutp
                 control.textContent = '';
                 nav.append(control);
             }
-            const update = () => {
+            updatePaging = () => {
                 if (!gallery.clientWidth) return;
                 // Test the space available without arrows so a wider panel can reclaim it.
                 const pagingWidth = nav.hidden ? 0 : nav.offsetWidth + parseFloat(getComputedStyle(strip).columnGap);
@@ -133,9 +133,9 @@ export function createImageReferenceOverview({ state, documentRef, getCachedOutp
             nav.hidden = true;
             strip.append(caption, gallery, nav);
             container.append(strip);
-            gallery.addEventListener('scroll', update, { passive: true });
+            gallery.addEventListener('scroll', updatePaging, { passive: true });
             if (documentRef.defaultView?.ResizeObserver) {
-                galleryObserver = new documentRef.defaultView.ResizeObserver(update);
+                galleryObserver = new documentRef.defaultView.ResizeObserver(updatePaging);
                 galleryObserver.observe(gallery);
             }
         } else container.append(gallery);
@@ -342,6 +342,8 @@ export function createImageReferenceOverview({ state, documentRef, getCachedOutp
             row.append(strip);
             gallery.append(row);
         }
+        // Restore scroll and keyboard focus against the final width, including the paging buttons.
+        updatePaging?.();
         gallery.scrollTop = scrollTop;
         gallery.scrollLeft = scrollLeft;
         onLayout(nodeId);
