@@ -215,7 +215,7 @@ test('parameter overlay follows a held canvas pan and clamps before release with
             panPrompt.value='retained draft';panPrompt.focus();panPrompt.setSelectionRange(2,5);`);
         const before = await snapshot();
         await app.evaluate(`(() => {
-            const layoutElements = '#gesture-image, #gesture-image .image-result-actions, #gesture-image .node-run-cancel-btn,' +
+            const layoutElements = '.node-port .port-dot, #gesture-image, #gesture-image .image-result-actions, #gesture-image .node-run-cancel-btn,' +
                 '#canvas-container, #canvas-navigation, #workflow-sidebar, #prompt-agent-panel, #prompt-agent-form,' +
                 '#image-parameter-panel, #image-parameter-panel .image-parameter-footer, #gesture-image-prompt';
             let reads = null;
@@ -239,6 +239,7 @@ test('parameter overlay follows a held canvas pan and clamps before release with
             type, x, y, button: type === 'mouseMoved' ? 'none' : 'middle',
             buttons: type === 'mouseReleased' ? 0 : 4, clickCount: 1
         });
+        let held;
         await pan('mousePressed', start.x, start.y);
         try {
             await pan('mouseMoved', start.x + 60, start.y + 40);
@@ -268,14 +269,22 @@ test('parameter overlay follows a held canvas pan and clamps before release with
                 const rect = document.getElementById('image-parameter-panel').getBoundingClientRect();
                 return rect.height > ${edge.panelHeight + 20} && rect.top < ${edge.top - 20};
             })()`);
-            const grown = await snapshot();
-            assert.ok(Math.abs(grown.bottom - edge.bottom) < 2,
+            held = await snapshot();
+            assert.ok(Math.abs(held.bottom - edge.bottom) < 2,
                 'a taller overlay recomputes its clamp while the middle button remains held');
             assert.deepEqual(await app.evaluate(`({same:panPrompt===document.getElementById('gesture-image-prompt'),
                 value:panPrompt.value,start:panPrompt.selectionStart,end:panPrompt.selectionEnd})`),
                 { same: true, value: 'retained draft', start: 2, end: 5 });
         } finally {
             await pan('mouseReleased', edgePoint.x, edgePoint.y);
+        }
+        await app.evaluate(`new Promise(resolve => {
+            window.dispatchEvent(new Event('resize'));
+            requestAnimationFrame(() => requestAnimationFrame(resolve));
+        })`);
+        const settled = await snapshot();
+        for (const side of ['left', 'right', 'top', 'bottom']) {
+            assert.ok(Math.abs(settled[side] - held[side]) < 1, `remeasuring after release moved the ${side} edge`);
         }
     });
 });

@@ -1,3 +1,5 @@
+import { createOrdinaryPanelPlacement } from './ordinary-panel-placement.js';
+
 const dockWidthKeys = new Map([
     ['ECommerceImageSet', 'cainflow_ecommerce_image_set_dock_width'],
     ['ProductRetouch', 'cainflow_product_retouch_dock_width']
@@ -62,10 +64,8 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
     const currentWidthPreference = () => widths[widthGroup()];
     const persistWidthPreference = group => storage?.setItem(widthKeys[group], String(Math.round(widths[group])));
     let positionFrame = null, gesture = null, expanded = false, expandedRect = null;
-    let ordinaryAnchor = null;
-    let panLayout = null;
+    const ordinary = createOrdinaryPanelPlacement();
     let workflowSidebarMoving = false;
-    let preserveOrdinaryAnchor = false;
     const expandButton = panel.querySelector('[data-parameter-action="expand"]');
     const dragHandle = panel.querySelector('.image-parameter-drag-handle');
     const widthHandle = panel.querySelector('[data-parameter-resize="width"]');
@@ -236,7 +236,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         if (!url && colorPreview.hasAttribute('src')) colorPreview.removeAttribute('src');
     }
     function position({ rememberPanLayout = false } = {}) {
-        panLayout = null;
+        ordinary.measurementsChanged();
         // Keep the action under the pointer until the native button press ends.
         if (generate.matches(':active')) {
             schedulePosition();
@@ -302,10 +302,6 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         }
         return footprint;
     }
-    function anchorGeometry(rect, footprint, bounds, width, dx = 0, dy = 0) {
-        return [rect.left + dx, rect.top + dy, rect.width, rect.height, footprint.left + dx, footprint.right + dx,
-            footprint.top + dy, footprint.bottom + dy, bounds.left, bounds.top, bounds.right, bounds.bottom, bounds.maxPanelLeft, width];
-    }
     function readNeighborPortRects() {
         const rectangles = [];
         if (!canvasContainer) return rectangles;
@@ -316,117 +312,13 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         }
         return rectangles;
     }
-    function blockedLeftRanges(top, width, height, ports, offsetX, offsetY) {
-        const gap = 4;
-        const blocked = [];
-        for (const rect of ports) {
-            if (rect.bottom + offsetY + gap <= top || rect.top + offsetY - gap >= top + height) continue;
-            // The panel's left edge cannot start in this range without covering the port.
-            blocked.push([rect.left + offsetX - width - gap, rect.right + offsetX + gap]);
-        }
-        return blocked;
-    }
-    function avoidNeighborPorts(left, width, bounds, blocked) {
-        if (!blocked.some(([start, end]) => left > start && left < end)) return left;
-
-        blocked.sort(([a], [b]) => a - b);
-        let rightward = left;
-        for (const [start, end] of blocked) {
-            if (rightward > start && rightward < end) rightward = end;
-        }
-        let leftward = left;
-        for (const [start, end] of blocked.reverse()) {
-            if (leftward > start && leftward < end) leftward = start;
-        }
-        const canMoveLeft = leftward >= bounds.left;
-        const canMoveRight = rightward <= bounds.right - width;
-        if (canMoveLeft && (!canMoveRight || left - leftward <= rightward - left)) return leftward;
-        return canMoveRight ? rightward : left;
-    }
-    function chooseFallbackPosition(columns, rows, width, height, ports, dx, dy) {
-        let best;
-        let fewest = Infinity;
-        const horizontal = { left: Math.min(...columns), right: Math.max(...columns) + width };
-        for (const top of rows) {
-            const blocked = blockedLeftRanges(top, width, height, ports, dx, dy);
-            for (const left of columns) {
-                const covered = blocked.reduce((count, [start, end]) => count + Number(left > start && left < end), 0);
-                if (!covered) return { left, top };
-                if (covered < fewest) { best = { left, top }; fewest = covered; }
-            }
-            // Prefer a clear corner on the next row to a clear position between corners.
-            if (fewest > 0) {
-                const shifted = avoidNeighborPorts(columns[0], width, horizontal, blocked);
-                if (shifted !== columns[0]) {
-                    best = { left: shifted, top };
-                    fewest = 0;
-                }
-            }
-        }
-        return best;
-    }
-    function placeOrdinaryPanel({ rect, footprint, bounds, preferredWidth, height, minHeight, fallbackHeight, ports }, dx = 0, dy = 0) {
-        const gap = 12;
-        const below = Math.max(bounds.top, footprint.bottom + dy + gap);
-        const above = Math.min(bounds.bottom, footprint.top + dy - gap);
-        const rightEdge = Math.max(bounds.left, footprint.right + dx + gap);
-        const leftEdge = Math.min(bounds.right, footprint.left + dx - gap);
-        const belowRoom = bounds.bottom - below, aboveRoom = above - bounds.top;
-        const rightRoom = rightEdge <= bounds.maxPanelLeft ? bounds.right - rightEdge : 0;
-        const leftRoom = leftEdge - bounds.left;
-        const sideRoom = Math.max(rightRoom, leftRoom);
-        const verticalRoom = Math.max(aboveRoom, belowRoom);
-        // If neither orientation fits in full, keep the larger proportion of the editor.
-        const compactSideFitsBetter = sideRoom >= Math.min(280, bounds.width)
-            && (verticalRoom < minHeight || sideRoom / preferredWidth > verticalRoom / height);
-        let width = preferredWidth, top, maxHeight;
-        let horizontalBounds = bounds;
-        let left = clamp(rect.left + dx + rect.width / 2 - width / 2, bounds.left, bounds.right - width);
-        if (belowRoom >= height) {
-            top = below;
-            maxHeight = belowRoom;
-        } else if (sideRoom >= width || compactSideFitsBetter) {
-            width = Math.min(width, sideRoom);
-            const onRight = rightRoom >= leftRoom;
-            left = onRight ? rightEdge : leftEdge - width;
-            horizontalBounds = onRight ? { left, right: bounds.right } : { left: bounds.left, right: leftEdge };
-            // A narrower editor may wrap to more lines. Give it the full vertical space.
-            top = width < preferredWidth ? bounds.top : clamp(rect.top + dy, bounds.top, bounds.bottom - height);
-            maxHeight = bounds.bottom - top;
-        } else if (verticalRoom >= minHeight) {
-            if (aboveRoom > belowRoom) {
-                top = above - Math.min(height, aboveRoom);
-                maxHeight = above - top;
-            } else {
-                top = below;
-                maxHeight = belowRoom;
-            }
-        } else {
-            // The card fills every usable opening. Keep the footer and some editable content
-            // visible at the corner with the least overlap, leaving the canvas transform alone.
-            maxHeight = fallbackHeight;
-            const right = Math.min(bounds.right - width, bounds.maxPanelLeft);
-            const bottom = bounds.bottom - maxHeight;
-            const columns = rightRoom >= leftRoom ? [right, bounds.left] : [bounds.left, right];
-            const rows = belowRoom >= aboveRoom ? [bottom, bounds.top] : [bounds.top, bottom];
-            ({ left, top } = chooseFallbackPosition(columns, rows, width, maxHeight, ports, dx, dy));
-            horizontalBounds = null;
-        }
-        left = Math.min(left, bounds.maxPanelLeft);
-        if (horizontalBounds) {
-            const portCheckHeight = width < preferredWidth ? maxHeight : Math.min(height, maxHeight);
-            const right = Math.min(horizontalBounds.right, bounds.maxPanelLeft + width);
-            const blocked = blockedLeftRanges(top, width, portCheckHeight, ports, dx, dy);
-            left = avoidNeighborPorts(left, width, { left: horizontalBounds.left, right }, blocked);
-        }
+    function applyOrdinaryPlacement({ width, maxHeight, left, top }) {
         if (panel.style.width !== `${width}px`) panel.style.width = `${width}px`;
         if (panel.style.maxHeight !== `${maxHeight}px`) panel.style.maxHeight = `${maxHeight}px`;
         if (panel.style.left !== `${left}px`) panel.style.left = `${left}px`;
         if (panel.style.top !== `${top}px`) panel.style.top = `${top}px`;
         const widthValue = String(Math.round(width));
         if (widthHandle.getAttribute('aria-valuenow') !== widthValue) widthHandle.setAttribute('aria-valuenow', widthValue);
-        ordinaryAnchor = { node: editor.current, geometry: anchorGeometry(rect, footprint, bounds, preferredWidth, dx, dy),
-            left, top, width, maxHeight };
     }
     function positionPanel(rememberPanLayout) {
         if (panel.hidden || !editor.current?.el?.isConnected) return;
@@ -454,7 +346,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         panel.style.maxHeight = `${bounds.height}px`;
         panel.style.minWidth = `${Math.min(280, bounds.width)}px`;
         if (expanded) {
-            ordinaryAnchor = null;
+            ordinary.editorChanged();
             if (!expandedRect) {
                 const width = Math.min(860, bounds.width);
                 const height = Math.min(680, bounds.height, Math.max(160, windowRef.innerHeight - bounds.top * 2));
@@ -479,57 +371,35 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         panel.style.width = `${width}px`;
         panel.style.height = '';
         const footprint = readCardFootprint(editor.current.el, rect);
-        // Ordinary edits keep controls under the pointer. Explicit disclosure
-        // changes release this anchor so the new content can use the viewport.
-        const geometry = anchorGeometry(rect, footprint, bounds, width);
-        // A measured rectangle may round a translated edge to a slightly different subpixel.
-        const importUrlFits = editor.current.type !== 'ImageImport' || panel.dataset.importMode !== 'url'
-            || (ordinaryAnchor && panel.offsetHeight <= ordinaryAnchor.maxHeight + 1);
-        if (preserveOrdinaryAnchor && importUrlFits && ordinaryAnchor?.node === editor.current &&
-            geometry.every((value, index) => Math.abs(value - ordinaryAnchor.geometry[index]) < 0.02)) {
-            panel.style.width = `${ordinaryAnchor.width}px`;
-            panel.style.left = `${ordinaryAnchor.left}px`;
-            panel.style.top = `${ordinaryAnchor.top}px`;
-            panel.style.maxHeight = `${ordinaryAnchor.maxHeight}px`;
-            widthHandle.setAttribute('aria-valuenow', String(Math.round(ordinaryAnchor.width)));
+        const frame = { rect, footprint, bounds, preferredWidth: width };
+        const requiredHeight = editor.current.type === 'ImageImport' && panel.dataset.importMode === 'url' ? panel.offsetHeight : 0;
+        // Native viewport scrolling can clamp as the canvas transform changes.
+        const canvas = rememberPanLayout && !canvasContainer?.scrollLeft && !canvasContainer?.scrollTop ? state.canvas : null;
+        const placement = ordinary.position(editor.current, frame, requiredHeight, () => {
             sizePrompt();
-            scroll.scrollTop = scrollTop;
-            return;
-        }
-        preserveOrdinaryAnchor = false;
+            const height = panel.offsetHeight;
+            const fixedHeight = height - scroll.clientHeight;
+            // Keep a field and footer usable. URL replacement needs its apply action inside the scroll area.
+            const minHeight = Math.min(height, fixedHeight + 64);
+            const fallbackHeight = panel.dataset.importMode === 'url' ? height : Math.min(height, fixedHeight + 140);
+            return { height, minHeight, fallbackHeight, ports: readNeighborPortRects() };
+        }, canvas);
+        applyOrdinaryPlacement(placement);
         sizePrompt();
-        // The entrance tilts the surface. Anchor to its resting layout box.
-        const height = panel.offsetHeight;
-        // Keep one field and the footer in a free strip. When overlap is unavoidable,
-        // leave several lines available for editing the prompt or scrolling the form.
-        const fixedHeight = height - scroll.clientHeight;
-        const minHeight = Math.min(height, fixedHeight + 64);
-        // Original-file URL replacement has its apply action inside the scroll area.
-        const fallbackHeight = panel.dataset.importMode === 'url' ? height : Math.min(height, fixedHeight + 140);
-        const placement = { rect, footprint, bounds, preferredWidth: width, height, minHeight, fallbackHeight, ports: readNeighborPortRects() };
-        placeOrdinaryPanel(placement);
-        if (ordinaryAnchor.width < width) sizePrompt();
-        // Some locate actions scroll the viewport natively. That offset can also
-        // clamp as the transform changes, so keep measuring while it is nonzero.
-        if (rememberPanLayout && state.canvas && !canvasContainer?.scrollLeft && !canvasContainer?.scrollTop) {
-            const { x, y, zoom } = state.canvas;
-            panLayout = { node: editor.current, ...placement, x, y, zoom };
-        }
         // Measuring at the viewport limit can temporarily remove overflow and
         // clamp the browser's scroll offset. Restore it after final layout.
         scroll.scrollTop = scrollTop;
     }
     function schedulePosition() {
-        panLayout = null;
+        ordinary.measurementsChanged();
         if (positionFrame !== null || panel.hidden) return;
         positionFrame = windowRef.requestAnimationFrame(() => { positionFrame = null; position(); });
     }
     function positionDuringCanvasPan() {
         if (expanded || panel.hidden || isDocked() || !editor.current?.el?.isConnected) return;
-        const { x, y, zoom } = state.canvas || {};
         const canReuseLayout = editor.current.type !== 'ColorReset' && !workflowSidebarMoving && !views.get(editor.current)?.settingsPopup?.matches(':popover-open');
-        if (!canReuseLayout || panLayout?.node !== editor.current || panLayout.zoom !== zoom ||
-            ![x, y, zoom].every(Number.isFinite)) {
+        const placement = canReuseLayout && ordinary.panTo(editor.current, state.canvas);
+        if (!placement) {
             if (positionFrame !== null) {
                 windowRef.cancelAnimationFrame(positionFrame);
                 positionFrame = null;
@@ -537,9 +407,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             position({ rememberPanLayout: canReuseLayout });
             return;
         }
-        const offsetX = x - panLayout.x, offsetY = y - panLayout.y;
-        if (x !== panLayout.x || y !== panLayout.y) preserveOrdinaryAnchor = false;
-        placeOrdinaryPanel(panLayout, offsetX, offsetY);
+        applyOrdinaryPlacement(placement);
     }
     expandButton.addEventListener('click', () => {
         if (expandButton.disabled) return;
@@ -589,7 +457,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         panel.addEventListener(type, event => {
             // Freeze only while editing. Execution/result layout must finish
             // settling before it becomes the anchor for the next edit.
-            preserveOrdinaryAnchor = !event.target.closest('[data-parameter-action], [data-parameter-resize], [data-image-batch-retry], [data-image-batch-toggle]');
+            ordinary.interactionChanged(!event.target.closest('[data-parameter-action], [data-parameter-resize], [data-image-batch-retry], [data-image-batch-toggle]'));
         }, true);
     }
     function finishGesture(cancelled = false) {
@@ -709,7 +577,10 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         setWidthHandleHidden: hidden => { widthHandle.hidden = hidden; },
         cancelGesture: () => finishGesture(true),
         closeLayout() { finishGesture(true); expanded = false; expandedRect = null; colorPreview.hidden = true; colorPreview.removeAttribute('src'); },
-        releaseAnchor() { preserveOrdinaryAnchor = false; },
-        resetAnchor() { ordinaryAnchor = null; panLayout = null; preserveOrdinaryAnchor = false; }
+        editorChanged: ordinary.editorChanged,
+        formToggled(target) {
+            if (target.matches('details')) ordinary.disclosureChanged();
+            schedulePosition();
+        }
     };
 }

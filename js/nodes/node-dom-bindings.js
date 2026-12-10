@@ -6,7 +6,7 @@ import { createThinkingControl } from '../features/execution/thinking-control.js
 import { bindTextNodeReader } from './text-node-reader.js';
 import { bindTextNodeTools } from './text-node-tools.js';
 import { createImageReferenceOverview } from './image-reference-overview.js';
-import { getNodeDefinition } from './registry.js';
+import { readImagePromptSource, renderImagePromptSource } from './image-prompt-source.js';
 import { createImageNodeResults } from './image-node-results.js';
 import { renderImageNodeRunState } from './image-node-run-state.js';
 import { bindNodeMediaAspect } from './node-media-aspect.js';
@@ -52,7 +52,7 @@ import {
     resolveGenerationInputProjection
 } from './generation-input-projection.js';
 import { activateProtocolVariantDraft, getProtocolVariantDraftKey, saveProtocolVariantDraft } from './protocol-variant-drafts.js';
-import { getPrimaryImageImportMediaAssetReference, getPrimaryTextInput } from '../features/execution/execution-data-utils.js';
+import { getPrimaryImageImportMediaAssetReference } from '../features/execution/execution-data-utils.js';
 import { getSurfaceCoordinator } from '../features/ui/surface-coordinator.js';
 import { getImageEditGuideLabel, isUniversalInputNode } from './universal-input-policy.js';
 import { readImageSaveFilename } from './image-save-settings.js';
@@ -134,7 +134,6 @@ export function createNodeDomBindingsApi({
     const NODE_RESIZABLE_MEDIA_SELECTOR = '.file-drop-zone, .preview-container, .save-preview-container, .image-compare-container';
     const ZOOM_SETTLE_GUARD_MS = 220;
     const pendingConnectedInputLayoutFrames = new Map();
-    const imagePromptSourceLayouts = new WeakMap();
     const referencePromptBindings = new WeakMap();
 
     function bindReferencePrompt(node, input) {
@@ -338,81 +337,10 @@ export function createNodeDomBindingsApi({
         ));
     }
 
-    function syncImageLocalDraft(field, input, sourceView, active, sourcePort) {
-        let layout = imagePromptSourceLayouts.get(field);
-        if (!layout) {
-            layout = { shownSource: null, draft: null };
-            imagePromptSourceLayouts.set(field, layout);
-        }
-        let changed = false;
-        if (sourceView) {
-            sourceView.classList.toggle('is-active', active);
-            // A temporarily empty output still belongs to the same source.
-            if (layout.shownSource?.nodeId !== sourcePort?.nodeId || layout.shownSource?.port !== sourcePort?.port) {
-                layout.shownSource = active ? { nodeId: sourcePort.nodeId, port: sourcePort.port } : null;
-                if (active) sourceView.querySelector('details').open = true;
-            }
-        }
-        if (active && input?.parentNode === field) {
-            if (!layout.draft) {
-                layout.draft = documentRef.createElement('details');
-                layout.draft.className = 'image-local-prompt-draft';
-                const summary = documentRef.createElement('summary');
-                summary.className = 'image-local-prompt-draft-summary';
-                summary.textContent = '本地草稿 · 未参与';
-                layout.draft.append(summary);
-            }
-            const actions = field.querySelector(':scope > .image-prompt-actions');
-            field.insertBefore(layout.draft, input);
-            // Keep the original controls and listeners, never copy upstream
-            // text into the independent local draft or wrap its source view.
-            layout.draft.append(input);
-            if (actions) layout.draft.append(actions);
-            changed = true;
-        } else if (!active && layout.draft?.parentNode === field) {
-            for (const control of Array.from(layout.draft.children).slice(1)) {
-                field.insertBefore(control, layout.draft);
-            }
-            layout.draft.remove();
-            changed = true;
-        }
-        return changed;
-    }
-
     function syncImagePromptSource(nodeId) {
         const node = state.nodes.get(nodeId);
         const field = node?.el ? queryNodeControl(node.el, `#${nodeId}-prompt-field`) : null;
-        if (!field) return false;
-        const input = field.querySelector('textarea.image-generate-prompt');
-        const sourceView = field.querySelector('.image-prompt-source');
-        const connection = state.connections.filter(c => c.to.nodeId === nodeId && c.to.port === 'prompt').at(-1);
-        const source = state.nodes.get(connection?.from.nodeId);
-        const text = source ? getPrimaryTextInput(getCachedOutputValue(source, connection.from.port)) : '';
-        const active = Boolean(text?.trim());
-        const sourceName = source?.customTitle || source?.el?.dataset?.nodeTitle || getNodeDefinition(source?.type)?.title || '来源节点';
-        const label = connection ? `上游文本 · ${sourceName}${active ? '' : '（暂无输出）'}` : '';
-        let sourceChanged = false;
-        field.classList.remove('hidden');
-        field.removeAttribute('aria-hidden');
-        if (input) input.readOnly = active;
-        const fieldLabel = field.querySelector(':scope > label');
-        if (fieldLabel) fieldLabel.hidden = active;
-        if (sourceView) {
-            sourceView.classList.toggle('hidden', !connection);
-            const heading = sourceView.querySelector('summary');
-            const preview = sourceView.querySelector('.image-prompt-source-preview');
-            const message = active ? text : '来源节点尚无文本输出。本地草稿已保留，运行时将重新读取上游。';
-            if (heading.textContent !== label) {
-                heading.textContent = label;
-                sourceChanged = true;
-            }
-            if (preview.textContent !== message) {
-                preview.textContent = message;
-                sourceChanged = true;
-            }
-        }
-        const layoutChanged = syncImageLocalDraft(field, input, sourceView, active, connection?.from);
-        return layoutChanged || sourceChanged;
+        return field ? renderImagePromptSource(field, readImagePromptSource(state, nodeId, getCachedOutputValue)) : false;
     }
 
     function syncDependentPromptSources(sourceNodeId) {

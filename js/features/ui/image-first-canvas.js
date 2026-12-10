@@ -1,3 +1,4 @@
+import { focusImagePromptSource, readImagePromptSource } from '../../nodes/image-prompt-source.js';
 import { setNodeMovableControlRoots } from '../../nodes/node-controls.js';
 import { createNodeParameterLayout } from './node-parameter-layout.js';
 import { bindParameterEntrance } from './node-parameter-motion.js';
@@ -107,7 +108,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
     }
 
     function park() {
-        layout.resetAnchor();
+        layout.editorChanged();
         if (header.parentNode !== panel) panel.prepend(header);
         if (current?.parameterRoot) {
             const currentView = views.get(current);
@@ -235,12 +236,11 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         select(node);
         if (action === 'model') {
             if (!configuration.hidden) configureModel.click();
-        } else {
-            const input = documentRef.getElementById(`${node.id}-${action === 'url' ? 'url-input' : 'prompt'}`);
-            const focusTarget = action === 'prompt' && input?.readOnly
-                ? view.form.querySelector('.image-prompt-source summary')
-                : input;
-            focusTarget?.focus();
+        } else if (action === 'prompt') {
+            const source = readImagePromptSource(state, node.id, getCachedOutputValue);
+            focusImagePromptSource(view.form.querySelector('.image-node-prompt-field'), source);
+        } else if (action === 'url') {
+            documentRef.getElementById(`${node.id}-url-input`)?.focus();
         }
     }
     function updateEmptyContent(element, node, view, name, message, action = '', actionText = '') {
@@ -336,7 +336,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const issue = getNodeModelConfigurationIssue({ state, node, documentRef });
         if (issue) {
             updateEmptyContent(view.placeholder, node, view, name, issue.message, 'model', '配置生图模型');
-        } else if (view.form.querySelector('.image-prompt-source.is-active')) {
+        } else if (readImagePromptSource(state, node.id, getCachedOutputValue).active) {
             updateEmptyContent(view.placeholder, node, view, name, '使用上游已有提示词');
         } else if (!String(settings.prompt || '').trim()) {
             updateEmptyContent(view.placeholder, node, view, name, '', 'prompt', '填写提示词');
@@ -833,10 +833,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         form.addEventListener('change', updateFromForm);
         form.addEventListener('toggle', event => {
             if (current !== node) return;
-            // Explicit disclosure changes need a fresh content-height measurement.
-            // Keep the editing anchor only for ordinary inputs, not collapsed geometry.
-            if (event.target.matches('details')) layout.releaseAnchor();
-            schedulePosition();
+            layout.formToggled(event.target);
         }, true);
         form.addEventListener('pointerup', () => { if (current === node) schedulePosition(); });
         let resizePress = false;
