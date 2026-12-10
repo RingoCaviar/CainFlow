@@ -776,7 +776,8 @@ export function promptPlanToCanvas(prompt, context, { message = '' } = {}) {
     const connections = [], dependencies = target ? [target.id] : [];
     const existingReferences = target ? context.connections.filter(link => link.to.nodeId === target.id && isReferencePort(link.to.port)) : [];
     existingReferences.forEach(link => dependencies.push(link.from.nodeId));
-    if (target && prompt.preserveReferenceSnapshot && !referenceInputChange) {
+    const retainReferenceSnapshot = target && prompt.preserveReferenceSnapshot && !referenceInputChange;
+    if (retainReferenceSnapshot) {
         const actual = referenceManifest(context.nodes, context.connections, [target.id])[0].inputs
             .flatMap(input => input.assets.map((assetKey, index) => [input.nodeId, input.port, index, assetKey]));
         const expected = (prompt.referenceImages || []).map(image => [image.sourceNodeId, image.sourcePort || 'image',
@@ -786,7 +787,9 @@ export function promptPlanToCanvas(prompt, context, { message = '' } = {}) {
 
     const sceneReferences = [];
     const keepConnections = existingReferences.length && !referenceInputChange;
-    const references = prompt.referenceImages || [];
+    // The complete ordered snapshot above already matches the target's live connections.
+    // Only newly selected images need binding or importing as individual references.
+    const references = retainReferenceSnapshot ? [] : prompt.referenceImages || [];
     const referenceSnapshots = {};
     const replacements = new Map();
     for (const [index, image] of references.entries()) {

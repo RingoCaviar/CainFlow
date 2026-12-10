@@ -547,7 +547,7 @@
     "tests/prompt-agent-cache-usage.test.mjs": {"tier": "fast", "groups": ["agent", "media"]},
     "tests/prompt-agent-canvas-app-browser.test.mjs": {"tier": "browser", "groups": ["agent", "canvas"], "sources": ["js/features/prompt-agent/prompt-agent-canvas-ui.js", "js/features/prompt-agent/prompt-agent-canvas-adapter.js"]},
     "tests/prompt-agent-canvas-batch.test.mjs": {"tier": "fast", "groups": ["agent", "canvas"]},
-    "tests/prompt-agent-canvas-plan.test.mjs": {"tier": "browser", "groups": ["agent", "canvas"], "sources": ["js/features/prompt-agent/prompt-agent-result-reference.js"]},
+    "tests/prompt-agent-canvas-plan.test.mjs": {"tier": "browser", "groups": ["agent", "canvas"], "sources": ["js/features/prompt-agent/prompt-agent-result-reference.js", "js/features/prompt-agent/prompt-agent-canvas-plan.js"]},
     "tests/prompt-agent-commands-browser.test.mjs": {"tier": "browser", "groups": ["agent"]},
     "tests/prompt-agent-compact-browser.test.mjs": {"tier": "browser", "groups": ["agent"]},
     "tests/prompt-agent-compact-controls-app-browser.test.mjs": {"tier": "browser", "groups": ["agent", "conversation", "theme"], "sources": ["css/prompt-agent.css", "js/features/prompt-agent/prompt-agent-controller.js", "js/features/prompt-agent/prompt-agent-model-menu.js", "js/features/ui/surface-coordinator.js"]},

@@ -828,6 +828,24 @@ test('prompt-only snapshot cannot be silently rebound to changed current source 
     assert.throws(()=>promptPlanToCanvas({targetNodeId:'target',prompt:'new',preserveReferenceSnapshot:true,referenceImages:[{sourceNodeId:'source',sourcePort:'image',sourceImageIndex:0,assetKey:'media:old'}]},context),/参考图|原图/);
 });
 
+test('a prompt-only continuation retains a matching generated batch in its original order', () => {
+    const keys = ['media:first', 'media:second'];
+    const context = graph({ nodes: [
+        { id: 'source', type: 'ImageGenerate', mediaAssetKeys: keys },
+        { id: 'target', type: 'ImageGenerate' }
+    ], connections: [{ from: { nodeId: 'source', port: 'image' }, to: { nodeId: 'target', port: 'referenceImages' }, order: 0 }] });
+    const referenceImages = keys.map((assetKey, sourceImageIndex) => ({
+        sourceNodeId: 'source', sourcePort: 'image', sourceImageIndex, assetKey,
+        referenceId: `plan:previous:source:${sourceImageIndex}:${assetKey}`
+    }));
+    const prompt = { targetNodeId: 'target', prompt: 'new', preserveReferenceSnapshot: true, referenceImages };
+    const plan = promptPlanToCanvas(prompt, context);
+    assert.deepEqual(plan.steps.map(step => step.nodeId), ['target']);
+    assert.deepEqual(plan.connections, []);
+    assert.deepEqual(plan.disconnects, []);
+    assert.throws(() => promptPlanToCanvas({ ...prompt, referenceImages: [...referenceImages].reverse() }, context), /输入顺序已变化/);
+});
+
 
 test('deleted plan-created nodes can be rebuilt without accepting other dependency changes', () => {
     const nodes = [

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 import { readFile } from 'node:fs/promises';
 import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/app-browser.mjs';
 import { uploadImageOriginal } from './helpers/image-upload.mjs';
@@ -94,12 +95,12 @@ const outputIsBlue = selector => `(() => {
 })()`;
 
 async function sampleRenderedImageColors(app, selector) {
+    await app.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     const points = await app.evaluate(`(() => {
         const image = document.querySelector(${JSON.stringify(selector)});
         const { x, y, width, height } = image.getBoundingClientRect();
         return [0.25, 0.75].map(position => [Math.round(x + width * position), Math.round(y + height * 0.45)]);
     })()`);
-    await app.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     const { data } = await app.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
     return app.evaluate(`(async () => {
         const snapshot = await (await fetch('data:image/png;base64,${data}')).blob();
@@ -111,6 +112,11 @@ async function sampleRenderedImageColors(app, selector) {
             return [...context.getImageData(index, 0, 1, 1).data].slice(0, 3);
         });
     })()`);
+}
+
+async function waitForRecoveredSplitColors(app) {
+    // The split layout is restored before the compositor paints both recovered images.
+    await app.waitFor(async () => isDeepStrictEqual(await sampleRenderedImageColors(app, compareStage), [red, blue]));
 }
 
 function assertRenderedColor(pixels, color) {
@@ -944,7 +950,7 @@ test('product retouch analyzes and edits the same original in one run and preser
         await app.send('Network.setBlockedURLs', { urls: [] });
         await nativeClick(app, `${panel} [data-retouch-retry-original]`);
         await app.waitFor(`document.querySelector('${compareStage}').dataset.comparison === 'split'`);
-        assert.deepEqual(await sampleRenderedImageColors(app, compareStage), [red, blue]);
+        await waitForRecoveredSplitColors(app);
         await openComparison(app);
         assert.deepEqual(await comparisonImageColors(app, 'original'), [red, red]);
         await closeComparison(app);
@@ -960,7 +966,7 @@ test('product retouch analyzes and edits the same original in one run and preser
         await app.send('Network.setBlockedURLs', { urls: [] });
         await nativeClick(app, retryResult);
         await app.waitFor(`${comparisonMode} === 'split'`);
-        assert.deepEqual(await sampleRenderedImageColors(app, compareStage), [red, blue]);
+        await waitForRecoveredSplitColors(app);
 
         await app.evaluate('window.wideRetouch = true; window.emptyAnalysis = true');
         await nativeClick(app, `${panel} [data-retouch-action=run]`);
