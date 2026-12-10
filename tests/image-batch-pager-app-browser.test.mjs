@@ -7,8 +7,8 @@ const batch = { images: originals, imageCount: originals.length, imagePreviewInd
 const session = {
     ...configuration, toolbarPinned: true, canvas: { x: 0, y: 0, zoom: 1 },
     nodes: [
-        { ...batch, id: 'gen', type: 'ImageGenerate', x: 30, y: 90, apiConfigId: 'image', providerId: 'p', prompt: '拍摄说明' },
-        { ...batch, id: 'preview', type: 'ImagePreview', x: 30, y: 400 }
+        { ...batch, id: 'gen', type: 'ImageGenerate', x: 30, y: 90, apiConfigId: 'image', providerId: 'p', prompt: '拍摄说明', customTitle: '山湖初稿' },
+        { ...batch, id: 'preview', type: 'ImagePreview', x: 30, y: 400, customTitle: '交付前检查' }
     ],
     connections: [{ id: 'gen-preview', from: { nodeId: 'gen', port: 'image' }, to: { nodeId: 'preview', port: 'image' }, type: 'image' }]
 };
@@ -88,9 +88,19 @@ test('both pagers use the photo edges and leave the center interactive across th
 test('hover reveals only that photo’s arrows and the corner button toggles its gallery at the same position', async () => {
     await withAppBrowser(session, async app => {
         await ready(app);
+        const { nodes } = await app.send('Accessibility.getFullAXTree');
+        const names = nodes.filter(node => node.role?.value === 'group').map(node => node.name?.value);
+        assert.ok(names.includes('生图 · 山湖初稿') && names.includes('预览 · 交付前检查'));
         for (const id of ['gen', 'preview']) {
             await moveTo(app, `#${id} .node-media-aspect-surface`);
             await app.waitFor(shown(next(id)));
+            assert.ok(await app.evaluate(`(() => {
+                const card = document.getElementById('${id}');
+                const name = document.getElementById(card.getAttribute('aria-labelledby'));
+                return name.checkVisibility() && name.textContent === '${id === 'gen' ? '生图 · 山湖初稿' : '预览 · 交付前检查'}'
+                    && name.getBoundingClientRect().bottom <= card.getBoundingClientRect().top + 1
+                    && !card.querySelector('.node-header').checkVisibility();
+            })()`));
             const other = id === 'gen' ? 'preview' : 'gen';
             await app.waitFor(`getComputedStyle(document.querySelector('${next(other)}')).opacity === '0'`);
             await nativeClick(app, next(id));
@@ -104,6 +114,15 @@ test('hover reveals only that photo’s arrows and the corner button toggles its
         }
         await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 3, y: 3 });
         await app.waitFor(`getComputedStyle(document.querySelector('${next('preview')}')).opacity === '0'`);
+        assert.ok(await app.evaluate("[...document.querySelectorAll('.image-first-card-name')].every(name => !name.checkVisibility())"));
+        await app.evaluate(`(() => {
+            const card = document.getElementById('preview');
+            card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 450 }));
+            document.getElementById('context-menu-rename-node').click();
+            document.getElementById('node-rename-input').value = '';
+            document.getElementById('btn-confirm-node-rename').click();
+        })()`);
+        await app.waitFor("document.getElementById('preview-card-name').textContent === '图片预览'");
     });
 });
 
@@ -115,6 +134,7 @@ test('keyboard selection restores the corner button and preview zoom leaves the 
             await key(app, 'Tab');
             await app.waitFor(shown(next(id)));
             assert.ok(await app.evaluate(`document.activeElement.matches('${next(id)}')`));
+            assert.ok(await app.evaluate(`document.querySelector('#${id} .image-first-card-name').checkVisibility()`));
             await key(app, 'Tab', 'Tab', 8);
             await key(app, 'Enter');
             await app.waitFor(`document.activeElement.matches('#${id} [${attribute}="0"]')`);

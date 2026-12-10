@@ -259,7 +259,7 @@ html:root #canvas-container .node.image-first-card {
     min-height: 0;
 }
 
-html:root #canvas-container .node:is(.image-first-card, .node-text) > .node-header {
+html:root #canvas-container .node:is(.image-first-card, .node-text) > :is(.node-header, .image-first-card-name) {
     position: absolute;
     inset: auto 0 100%;
     display: none;
@@ -275,6 +275,18 @@ html:root #canvas-container .node:is(.image-first-card, .node-text) > .node-head
 }
 
 html:root #canvas-container .node:is(.image-first-card, .node-text).selected > .node-header { display: flex; }
+.node > .image-first-card-name {
+    color: var(--text-primary);
+    font: 600 14px/24px var(--font);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+}
+html:root #canvas-container .image-first-card:not(.selected):is(:focus-visible, :has(:focus-visible)) > .image-first-card-name { display: block; }
+@media (hover: hover) {
+    html:root #canvas-container .image-first-card:not(.selected):hover > .image-first-card-name { display: block; }
+}
 .node:is(.image-first-card, .node-text) > .node-header .node-header-color { display: none; }
 .node:is(.image-first-card, .node-text) > .node-header .header-right { flex-shrink: 0; }
 .node:is(.image-first-card, .node-text) > .node-header .header-right button { opacity: .8; }
@@ -1653,6 +1665,7 @@ html:root #canvas-container .node.image-first-media > .node-body {
     box-shadow: none;
 }
 .node.image-first-processing .image-resize-meta { flex: 0 0 auto; margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.node.image-first-processing .image-resize-meta:empty { display: none; }
 .node.image-first-processing :is(.image-resize-preview, .color-reset-preview) { border-color: var(--node-control-border); border-radius: 7px; background: var(--node-control-surface); }
 .image-parameter-panel :is(.image-resize-panel, .color-reset-panel) { min-width: 0; padding: 0; }
 .image-parameter-panel .image-resize-mode-shell { margin: 0; }

@@ -232,11 +232,11 @@ test('all grouped menus enter in both panel sizes and both kinds of field picker
         const emulate = value => app.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
         await emulate('no-preference');
         const shortcut = await app.evaluate(`(() => {
-            document.querySelector('#sample-ImageResize .image-first-summary button').click();
+            document.querySelector('#sample-ColorReset .image-first-summary button').click();
             const p = document.querySelector('#image-parameter-panel');
             return [p.dataset.nodeType, p.getAnimations().map(a => a.id), p.querySelector('[data-parameter-group=input]').hidden];
         })()`);
-        assert.deepEqual(shortcut, ['ImageResize', ['node-parameter-entrance'], false], 'direct group shortcut');
+        assert.deepEqual(shortcut, ['ColorReset', ['node-parameter-entrance'], false], 'direct group shortcut');
         for (const type of ['ImageGenerate', 'TextChat']) {
             await openParameters(app, id(type));
             const groups = await app.evaluate("[...document.querySelectorAll('#image-parameter-panel [data-parameter-group-toggle]')].map(b => b.dataset.parameterGroupToggle)");

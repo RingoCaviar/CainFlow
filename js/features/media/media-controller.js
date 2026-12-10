@@ -189,7 +189,7 @@ export function createMediaControllerApi({
             preview.dataset.processingMessage = text;
         }
         const label = getProcessingNodeElement(node.id, node.type === 'ImageResize' ? 'resize-size-label' : 'white-balance-status');
-        if (label) { label.textContent = text; label.dataset.status = 'stale'; }
+        if (label && (retained || node.type !== 'ImageResize')) { label.textContent = text; label.dataset.status = 'stale'; }
         if (!retained) {
             if (node.type === 'ImageResize') renderImageResizeEmptyState(node.id, text);
             else renderColorResetEmptyState(node.id, text);
@@ -1403,10 +1403,8 @@ export function createMediaControllerApi({
         const preview = getProcessingNodeElement(nodeId, `resize-preview`);
         const sizeLabel = getProcessingNodeElement(nodeId, `resize-size-label`);
         const bytesLabel = getProcessingNodeElement(nodeId, `resize-bytes-label`);
-        if (preview) {
-            preview.innerHTML = `<div class="preview-placeholder"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>${message}</div>`;
-        }
-        if (sizeLabel) sizeLabel.textContent = message;
+        if (preview) preview.replaceChildren(createPreviewPlaceholder('preview-placeholder', message));
+        if (sizeLabel) sizeLabel.textContent = '';
         if (bytesLabel) bytesLabel.textContent = '';
         requestNodeFit(nodeId);
     }
@@ -1433,6 +1431,7 @@ export function createMediaControllerApi({
             clearNodePreviewThumbnail(nodeId);
         }
         if (sizeLabel) {
+            delete sizeLabel.dataset.status;
             sizeLabel.textContent = sizeText;
         }
         if (bytesLabel) {
@@ -2414,7 +2413,9 @@ export function createMediaControllerApi({
 
         const sizeLabel = getProcessingNodeElement(nodeId, `resize-size-label`);
         const bytesLabel = getProcessingNodeElement(nodeId, `resize-bytes-label`);
-        if (sizeLabel) sizeLabel.textContent = '正在计算预览...';
+        const placeholder = getProcessingNodeElement(nodeId, 'resize-preview')?.querySelector('.preview-placeholder');
+        if (placeholder) updatePreviewPlaceholder(placeholder, '正在计算预览...', { resetReleasedState: true });
+        else if (sizeLabel) sizeLabel.textContent = '正在计算预览...';
         if (bytesLabel) bytesLabel.textContent = '';
 
         try {

@@ -35,7 +35,7 @@ import { getImageAspectSelectState, normalizeImageSizeControls, resolveImageRequ
 import { getOpenAiImageCapabilities } from '../features/execution/openai-image-capabilities.js';
 import { getImageGenerateExtraProtocol, isOpenAiImageOutputFieldActive, OPENAI_GIF_FRAME_FIELDS, supportsImageWebSearch, syncImageParameterControls } from './image-parameter-controls.js';
 import { collectConnectionSnapshotsForNodes } from '../canvas/connection-copy-utils.js';
-import { splitTextForTextSplitNode } from '../core/common-utils.js';
+import { normalizeTextSplitDelimiter, splitTextForTextSplitNode } from '../core/common-utils.js';
 import { getProtocol } from '../features/execution/protocols/index.js';
 import { TtapiProtocol } from '../features/execution/protocols/ttapi.js';
 import { TtapiOpenaiProtocol } from '../features/execution/protocols/ttapi-openai.js';
@@ -1511,6 +1511,18 @@ export function createNodeDomBindingsApi({
         const splitState = getTextSplitUiState(id);
         if (!node || !splitState) return;
 
+        const separator = normalizeTextSplitDelimiter(splitState.delimiter);
+        const presetValue = separator === '\n' ? 'line' : separator === '\n\n' ? 'paragraph' : 'custom';
+        const preset = documentRef.getElementById(`${id}-delimiter-preset`);
+        // Let a custom separator span multiple keystrokes, even when its prefix is a preset.
+        if (preset && !(preset.value === 'custom' && documentRef.activeElement?.id === `${id}-delimiter`)) {
+            if (preset.value !== presetValue) {
+                preset.value = presetValue;
+                const wrapper = preset.nextElementSibling;
+                if (wrapper?.matches('.node-select')) renderCustomSelectOptions(preset, wrapper);
+            }
+            node.el.querySelector('.text-split-delimiter-field').hidden = presetValue !== 'custom';
+        }
         if (outputCountInput) outputCountInput.value = String(splitState.outputCount);
         syncTextSplitOutputCountControlState(id, splitState.mergeOutputEnabled);
 
@@ -1534,8 +1546,8 @@ export function createNodeDomBindingsApi({
 
         const summary = documentRef.getElementById(`${id}-split-summary`);
         if (summary) {
-            const delimiterText = splitState.delimiter
-                ? splitState.delimiter === '\n' ? '按行拆分' : splitState.delimiter === '\n\n' ? '按空行拆分' : `按 ${JSON.stringify(splitState.delimiter)} 分割`
+            const delimiterText = separator
+                ? presetValue === 'line' ? '按行拆分' : presetValue === 'paragraph' ? '按空行拆分' : `按 ${JSON.stringify(splitState.delimiter)} 分割`
                 : '未设置分隔字符串，整段作为一个输出';
             const emptyLineText = splitState.removeEmptyLines ? '，已删除空行' : '';
             const outputText = splitState.outputCount === 0
@@ -1548,11 +1560,13 @@ export function createNodeDomBindingsApi({
         const preview = documentRef.getElementById(`${id}-split-preview`);
         if (preview) {
             preview.closest('.text-split-preview-field')?.classList.toggle('hidden', !splitState.previewEnabled);
+            // HTML consumes the first newline after <pre>. Keep literal leading newlines in the fragment.
             preview.innerHTML = splitState.parts.length > 0
                 ? splitState.parts.map((part, index) => `
                     <div class="text-split-preview-item">
                         <div class="text-split-preview-label">片段 ${index + 1}</div>
-                        <pre class="text-split-preview-text">${escapeHtml(part)}</pre>
+                        <pre class="text-split-preview-text">
+${escapeHtml(part)}</pre>
                     </div>
                 `).join('')
                 : '<div class="text-split-preview-empty">运行后显示分割结果</div>';
@@ -3545,12 +3559,10 @@ export function createNodeDomBindingsApi({
             });
             const preset = documentRef.getElementById(`${id}-delimiter-preset`);
             const delimiter = documentRef.getElementById(`${id}-delimiter`);
-            const syncPreset = () => {
-                preset.value = delimiter.value === '\n' ? 'line' : delimiter.value === '\n\n' ? 'paragraph' : 'custom';
-            };
-            syncPreset();
-            delimiter.addEventListener('input', syncPreset);
+            const customField = delimiter.closest('.text-split-delimiter-field');
+            delimiter.addEventListener('blur', () => syncTextSplitNodeData(id, { refreshPorts: false }));
             preset.addEventListener('change', () => {
+                customField.hidden = preset.value !== 'custom';
                 if (preset.value === 'custom') {
                     delimiter.focus();
                     delimiter.select();

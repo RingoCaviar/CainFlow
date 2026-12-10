@@ -365,7 +365,12 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         }
         const name = node.el.dataset.nodeTitle || node.customTitle || nodeLabels[node.type];
         if (view.chatEmptyTitle) setText(view.chatEmptyTitle, name);
-        if (node.type !== 'ImagePreview') refreshMediaEmptyContent(node, view, name);
+        if (view.cardName) {
+            const kind = node.type === 'ImageGenerate' ? '生图' : '预览';
+            const hasDistinctName = name !== nodeLabels[node.type] && name !== kind && !name.startsWith(kind + ' · ');
+            setText(view.cardName, hasDistinctName ? `${kind} · ${name}` : name);
+        }
+        if (node.type !== 'ImagePreview' && node.type !== 'ImageResize') refreshMediaEmptyContent(node, view, name);
         if (node.type === 'ImageGenerate') {
             const settings = readImageGenerationSettings(node, documentRef);
             refreshGenerationEmptyContent(node, view, name, settings);
@@ -418,7 +423,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                 }
             }
             setText(view.model, mode === 'url' ? 'URL 来源' : '本地素材');
-        } else if (node.type === 'ImagePreview') {
+        } else if (node.type === 'ImagePreview' || node.type === 'ImageResize') {
             let hasSource = false, hasEnabledSource = false;
             for (const edge of state.connections) {
                 if (edge.to.nodeId !== node.id || edge.to.port !== 'image') continue;
@@ -429,7 +434,8 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                     if (hasEnabledSource) break;
                 }
             }
-            refreshMediaEmptyContent(node, view, name, hasEnabledSource ? '等待上游图片'
+            const waitingMessage = node.type === 'ImageResize' ? '已连接，等待图片' : '等待上游图片';
+            refreshMediaEmptyContent(node, view, name, hasEnabledSource ? waitingMessage
                 : hasSource ? '启用上游节点以更新预览' : '从上游图片节点拖线连接');
         } else if (node.type === 'ImageMerge' && current === node) {
             const { count } = projectImageOutput(node, getCanonicalImageList(node));
@@ -443,7 +449,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             if (mergeMessage && mergeMessage !== '等待图片输入') mergeFeedback = mergeMessage;
             else if (count && mergeState === 'current') mergeFeedback = `输出 ${count} 张`;
             else if (mergeSourceCount) mergeFeedback = mergeHasEnabledSource ? '等待来源输出' : '没有可用的图片来源';
-        } else if (node.type === 'ImageResize' || node.type === 'ColorReset') {
+        } else if (node.type === 'ColorReset') {
             const message = node.el.querySelector('.preview-container')?.dataset.processingMessage;
             setText(view.model, `${nodeLabels[node.type]}${message ? ` · ${message}` : ''}`);
             setText(view.references, `输入 ${state.connections.filter(edge => edge.to.nodeId === node.id).length}`);
@@ -780,6 +786,15 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         setNodeMovableControlRoots(node, view.countField, view.footerTools, view.batch?.element);
         node.el.classList.add('image-first-card');
         node.el.dataset.imageFirst = 'true';
+        if (node.type === 'ImageGenerate' || node.type === 'ImagePreview') {
+            const cardName = documentRef.createElement('span');
+            cardName.className = 'image-first-card-name';
+            cardName.id = `${node.id}-card-name`;
+            node.el.append(cardName);
+            node.el.setAttribute('role', 'group');
+            node.el.setAttribute('aria-labelledby', cardName.id);
+            view.cardName = cardName;
+        }
         if (node.type === 'ImageImport') {
             node.el.tabIndex = 0;
             node.el.setAttribute('role', 'group');
@@ -994,10 +1009,13 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         if (inputToggle) form.append(inputToggle);
         else form.prepend(bar);
         if (resetToolbar) form.append(resetToolbar);
-        const summary = documentRef.createElement('div'); summary.className = 'image-first-summary';
-        const model = documentRef.createElement('span'), references = documentRef.createElement('button');
-        references.type = 'button'; references.addEventListener('click', () => select(node, 'input'));
-        summary.append(model, references); body.append(summary);
+        let model, references;
+        if (node.type === 'ColorReset') {
+            const summary = documentRef.createElement('div'); summary.className = 'image-first-summary';
+            model = documentRef.createElement('span'); references = documentRef.createElement('button');
+            references.type = 'button'; references.addEventListener('click', () => select(node, 'input'));
+            summary.append(model, references); body.append(summary);
+        }
         node.el.classList.add('image-first-media', 'image-first-processing');
         registerView(node, { form, fragment: documentRef.createDocumentFragment(), sections: [controls, inputs.element],
             model, references, inputs, inputToggle, resetToolbar, balanceStatus, footerTools: inputToggle || resetToolbar, group: 'settings' }, surfaces);

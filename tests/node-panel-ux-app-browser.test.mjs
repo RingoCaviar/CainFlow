@@ -22,26 +22,59 @@ test('removing a parameter leaves other rows and their sources intact', async ()
     });
 });
 
-test('literal blank-line delimiter keeps the same fragments and ports after reopening', async () => {
+test('split presets, custom editing and restored fragments agree with the visible and accessible selection', async () => {
     const nodes = [{ id: 'split', type: 'TextSplit', x: 80, y: 80, text: '甲\n乙\n\n丙', delimiter: '/', outputCount: 0, previewEnabled: true }];
     await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes, connections: [] }, async app => {
+        const menu = '#split-delimiter-preset + .node-select';
+        const choose = async value => {
+            await nativeClick(app, menu + ' .node-select-trigger');
+            await nativeClick(app, menu + ' [data-value="' + value + '"]');
+        };
+        const read = () => app.evaluate(`(() => {
+            const node = document.getElementById('split');
+            const trigger = node.querySelector('.node-select-trigger');
+            const delimiter = document.getElementById('split-delimiter');
+            return {
+                label: trigger.querySelector('.node-select-trigger-label').textContent,
+                accessible: trigger.getAttribute('aria-label'),
+                selected: node.querySelector('[role=menuitemradio][aria-checked=true]').dataset.value,
+                customVisible: delimiter.checkVisibility(), delimiter: delimiter.value,
+                ports: [...node.querySelectorAll('.node-port.output')].map(port => port.dataset.port),
+                parts: [...node.querySelectorAll('.text-split-preview-text')].map(part => part.textContent),
+                summary: document.getElementById('split-split-summary').textContent
+            };
+        })()`);
+        assert.equal((await read()).label, '自定义');
         await app.evaluate("const field = document.querySelector('#split-delimiter');field.focus();field.select()");
-        await app.send('Input.insertText', { text: '\n\n' });
+        await app.send('Input.insertText', { text: '\n' });
+        assert.equal(await app.evaluate("document.activeElement.id"), 'split-delimiter');
+        await app.send('Input.insertText', { text: '\n' });
         await app.evaluate("document.querySelector('#split-delimiter').blur()");
-        const read = () => app.evaluate("({ delimiter:document.querySelector('#split-delimiter').value, ports:[...document.querySelectorAll('#split .node-port.output')].map(p=>p.dataset.port), preview:document.querySelector('#split-split-preview').innerText })");
         const before = await read();
-        assert.equal(before.delimiter, '\n\n');
-        assert.equal(before.ports.length, 2);
+        assert.deepEqual(before, { label: '按空行', accessible: '分隔方式：按空行', selected: 'paragraph',
+            customVisible: false, delimiter: '\n\n', ports: ['part_1', 'part_2'], parts: ['甲\n乙', '丙'],
+            summary: '按空行拆分，自动生成 2 个输出端口' });
         await reloadAppBrowser(app);
         assert.deepEqual(await read(), before);
-        const choose = value => app.evaluate(`(() => {const p=document.querySelector('#split-delimiter-preset');p.value='${value}';p.dispatchEvent(new Event('change',{bubbles:true}))})()`);
-        assert.equal(await app.evaluate("document.querySelector('#split-delimiter-preset').value"), 'paragraph');
         await choose('line');
-        assert.equal((await read()).ports.length, 4);
+        const lines = await read();
+        assert.deepEqual([lines.label, lines.selected, lines.customVisible, lines.parts, lines.ports.length],
+            ['按行', 'line', false, ['甲', '乙', '', '丙'], 4]);
         await choose('custom');
         assert.equal(await app.evaluate("document.activeElement.id"), 'split-delimiter');
+        await app.send('Input.insertText', { text: '乙' });
+        assert.deepEqual((await read()).parts, ['甲\n', '\n\n丙']);
+        await reloadAppBrowser(app);
+        assert.deepEqual([(await read()).customVisible, (await read()).selected], [true, 'custom']);
         await choose('paragraph');
         assert.deepEqual(await read(), before);
+        await app.evaluate(`(() => {
+            document.getElementById('canvas-container').dispatchEvent(new MouseEvent('contextmenu', {
+                bubbles: true, cancelable: true, clientX: 600, clientY: 160
+            }));
+            document.querySelector('#context-menu-text-nodes [data-type=TextSplit]').click();
+        })()`);
+        await app.waitFor("document.querySelector('.node-text-split:not(#split) .node-select-trigger')?.getAttribute('aria-label') === '分隔方式：按空行'");
     });
 });
 
@@ -105,7 +138,8 @@ test('empty processing nodes offer an input and comparison can promote a single 
 });
 
 test('video opens its run preview and compact inline forms can edit at 100% and return', async () => {
-    const nodes = [node('video', 'VideoGenerate', { apiConfigId:'video', providerId:'p' }), node('split','TextSplit'),node('params','CustomParams')];
+    const nodes = [node('video', 'VideoGenerate', { apiConfigId:'video', providerId:'p' }),
+        node('split','TextSplit'), node('split-custom','TextSplit', { delimiter: '|' }), node('params','CustomParams')];
     await withAppBrowser({ ...configuration, nodes, connections: [] }, async app => {
         await app.send('Emulation.setDeviceMetricsOverride', { width:740, height:520, deviceScaleFactor:1, mobile:false });
         await app.evaluate("document.querySelector('#video [data-video-run-scope]').click()");
@@ -117,7 +151,7 @@ test('video opens its run preview and compact inline forms can edit at 100% and 
         await app.waitFor("!document.querySelector('#canvas-run-scope').matches(':popover-open')");
         await app.evaluate("document.querySelector('[data-zoom=\"0.5\"]').click()");
         const edit = "document.querySelector('.canvas-inline-edit-size')";
-        for(const id of ['video','split','params']){
+        for(const id of ['video','split','split-custom','params']){
             await app.evaluate("(()=>{const h=document.querySelector('#"+id+" .node-header');h.dispatchEvent(new MouseEvent('mousedown',{button:0,bubbles:true}));document.dispatchEvent(new MouseEvent('mouseup',{button:0,bubbles:true}))})()");
             await app.waitFor(edit + ".checkVisibility()");
             const initial = await readViewport(app);
@@ -126,6 +160,8 @@ test('video opens its run preview and compact inline forms can edit at 100% and 
             assert.equal((await readViewport(app)).zoom,1);
             assert.equal(await app.evaluate(edit + ".textContent"),'返回原视野');
             assert.equal(await app.evaluate("document.activeElement.closest('.node')?.id"), id);
+            if (id === 'split') assert.equal(await app.evaluate("document.activeElement.getAttribute('aria-label')"), '分隔方式：按空行');
+            if (id === 'split-custom') assert.equal(await app.evaluate("document.activeElement.id"), 'split-custom-delimiter');
             await app.evaluate(edit + ".click()");
             assert.deepEqual(await readViewport(app),initial);
         }

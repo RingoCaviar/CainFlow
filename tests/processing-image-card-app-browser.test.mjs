@@ -38,6 +38,8 @@ async function clickImage(app, selector, count = 1) {
 test('resize and color cards preserve their original image surfaces and complete controls in one screen-space editor', { timeout: 45000 }, async () => {
     await withAppBrowser(session, async app => {
         assert.equal(await app.evaluate("document.getElementById('resize-card').classList.contains('image-first-card')"), true);
+        assert.deepEqual(await app.evaluate("document.querySelector('#resize-card > .node-body').innerText.trim().split(/\\n+/)"),
+            ['缩放图片', '从上游图片节点拖线连接']);
         const initial = await layout(app);
         assert.deepEqual(initial, [{ id: 'resize-card', x: '80px', y: '40px', width: 330, height: 520 },
             { id: 'color-card', x: '530px', y: '40px', width: 340, height: 350 }]);
@@ -95,8 +97,12 @@ test('processing pictures select parameters on one click, open originals on doub
         { id: 'resize-card', type: 'ImageResize', x: 350, y: 40, width: 300, height: 350, userResized: true },
         { id: 'color-card', type: 'ColorReset', x: 750, y: 40, width: 300, height: 350, userResized: true }
     ], connections: ['resize-card', 'color-card'].map(id => ({ id: `import-${id}`, from: { nodeId: 'processing-import', port: 'image' }, to: { nodeId: id, port: 'image' }, type: 'image' })) }, async app => {
+        await app.waitFor("document.querySelector('#resize-card .image-first-empty-detail')?.textContent === '已连接，等待图片'");
+        assert.deepEqual(await app.evaluate("document.querySelector('#resize-card > .node-body').innerText.trim().split(/\\n+/)"),
+            ['缩放图片', '已连接，等待图片']);
         await app.evaluate(`(async()=>{const canvas=document.createElement('canvas');canvas.width=96;canvas.height=64;const context=canvas.getContext('2d');context.fillStyle='rgb(180,150,120)';context.fillRect(0,0,96,64);const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png')),files=new DataTransfer();files.items.add(new File([blob],'neutral-reference.png',{type:'image/png'}));const input=document.getElementById('processing-import-file');input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
         await app.waitFor("document.querySelector('#resize-card-resize-preview img')?.naturalWidth>0 && document.querySelector('#color-card-color-preview img')?.naturalWidth>0");
+        assert.match(await app.evaluate("document.querySelector('#resize-card > .node-body').innerText"), /96 × 64 → 96 × 64/);
         for (const [id, surface] of [['resize-card', '#resize-card-resize-preview img'], ['color-card', '#color-card-color-preview img']]) {
             await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]').click()");
             await clickImage(app, surface);

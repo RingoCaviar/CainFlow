@@ -142,6 +142,10 @@ test('resize and color consume the primary original once while the generated sou
             await app.evaluate("(()=>{const toggle=document.querySelector('#image-parameter-panel [data-parameter-group-toggle=input]');if(toggle.getAttribute('aria-expanded')!=='true')toggle.click();document.querySelector('#image-parameter-panel [data-input-action=disconnect]').click()})()");
             await app.waitFor(`document.getElementById('${id}-${surface}').dataset.processingState==='stale'`);
             await app.waitFor(`document.getElementById('${id}').innerText.includes('预览未更新')`);
+            if (id === 'resize') {
+                const status = await app.evaluate("document.querySelector('#resize > .node-body').innerText");
+                assert.equal(status.match(/预览未更新/g)?.length, 1);
+            }
             assert.ok(await app.evaluate(`document.querySelector('#${id}-${surface} img')?.naturalWidth>0`), 'disconnecting a processing input retains its readable previous result');
             assert.equal((await assetImage(app, id)).key, retained.key);
             await app.waitFor(`fetch('/api/storage/documents/session').then(response=>response.json()).then(document=>!document.value?.connections.some(connection=>connection.to.nodeId===${JSON.stringify(id)}))`);

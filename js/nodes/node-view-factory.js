@@ -1104,8 +1104,8 @@ function renderImageResizeBody(id, restoreData) {
                 </div>
             </div>
 
-            <div class="image-resize-meta image-resize-meta-primary" id="${id}-resize-size-label">${rd.originalWidth && rd.originalHeight && rd.outputWidth && rd.outputHeight ? `${rd.originalWidth} × ${rd.originalHeight} → ${rd.outputWidth} × ${rd.outputHeight}` : '等待上游图片'}</div>
-            <div class="image-resize-meta image-resize-meta-secondary" id="${id}-resize-bytes-label">${rd.estimatedBytes ? `预计大小 ${(rd.estimatedBytes / 1024).toFixed(1)} KB` : ''}</div>
+            <div class="image-resize-meta image-resize-meta-primary" id="${id}-resize-size-label">${hasPreview && rd.originalWidth && rd.originalHeight && rd.outputWidth && rd.outputHeight ? `${rd.originalWidth} × ${rd.originalHeight} → ${rd.outputWidth} × ${rd.outputHeight}` : ''}</div>
+            <div class="image-resize-meta image-resize-meta-secondary" id="${id}-resize-bytes-label">${hasPreview && rd.estimatedBytes ? `预计大小 ${(rd.estimatedBytes / 1024).toFixed(1)} KB` : ''}</div>
         </div>
     `;
 }
@@ -1224,9 +1224,11 @@ function renderTextSplitBody(id, restoreData) {
     return `
         <section class="node-parameter-section" aria-labelledby="${id}-split-rule-heading">
             <h3 class="node-parameter-heading" id="${id}-split-rule-heading">拆分规则</h3>
-            <div class="node-field node-field-expand text-split-delimiter-field">
+            <div class="node-field">
                 <label for="${id}-delimiter-preset">分隔方式</label>
                 <select id="${id}-delimiter-preset"><option value="line">按行</option><option value="paragraph">按空行</option><option value="custom">自定义</option></select>
+            </div>
+            <div class="node-field text-split-delimiter-field" hidden>
                 <label for="${id}-delimiter">分隔字符串</label>
                 <textarea id="${id}-delimiter" class="text-split-delimiter" placeholder="输入用于分割文本的字符串" rows="2"${getTextareaHeightStyle(rd, 'delimiter')}>
 ${escapeHtml(delimiter)}</textarea>

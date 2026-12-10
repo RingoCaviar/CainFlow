@@ -228,12 +228,8 @@
     overflow-y: auto;
 }
 
-.node-text-split .text-split-delimiter-field {
-    flex: 0 0 auto;
-    min-height: 72px;
-}
+.node-text-split .text-split-delimiter-field[hidden] { display: none; }
 
-.node-text-split .text-split-delimiter-field,
 .node-text-split .text-split-preview-field {
     display: flex;
     flex-direction: column;
