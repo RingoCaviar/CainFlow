@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { withAppBrowser, delay } from './helpers/app-browser.mjs';
 import { parseColor, composite, contrastRatio } from './helpers/browser-theme-fixture.mjs';
 
-const themes = ['dark', 'pro', 'paper', 'light', 'glass-light', 'glass-dark', 'pink'];
+import { themes } from './helpers/theme-audit-fixture.mjs';
+
 const session = { autoCheckUpdatesOnLoad: false, models: [{ id: 'chat', modelId: 'test', name: '受控对话', protocol: 'openai', taskType: 'chat', providerIds: ['p'] }], providers: [{ id: 'p', name: 'Controlled', endpoint: 'https://controlled.test/v1', apikey: 'test' }] };
 async function capture(send, name) {
     if (!process.env.CAINFLOW_QA_SCREENSHOT_DIR) return;

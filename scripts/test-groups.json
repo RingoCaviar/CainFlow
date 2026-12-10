@@ -17,6 +17,9 @@
     "tooling"
   ],
   "rules": [
+    {"pattern": "^css/themes(?:/[^/]+)?\\.css$", "tests": ["tests/theme-color-audit-browser.test.mjs", "tests/theme-live-color-audit-browser.test.mjs", "tests/menu-dialog-theme-visual.test.mjs", "tests/settings-theme-visual.test.mjs", "tests/prompt-agent-result-preview-theme-browser.test.mjs", "tests/prompt-agent-compact-controls-app-browser.test.mjs", "tests/node-parameter-style-matrix-browser.test.mjs", "tests/image-prompt-source-layout-theme-browser.test.mjs"]},
+    {"pattern": "^tests/visual-baselines/menu-dialog-theme-surface/", "tests": ["tests/menu-dialog-theme-visual.test.mjs"]},
+    {"pattern": "^tests/visual-baselines/settings-theme-surface/", "tests": ["tests/settings-theme-visual.test.mjs"]},
     {
       "pattern": "^scripts/(test-(plan\\.mjs|groups\\.json)|run-(tests|browser-tests)\\.mjs|check-(daily|full)\\.ps1)$|^tests/(.*\\.test\\.mjs|.*test_[^/]+\\.py)$",
       "tests": ["tests/test-plan.test.mjs"]
@@ -39,7 +42,7 @@
     },
     {
       "pattern": "^js/app/bootstrap/settings-bootstrap\\.js$|^css/features/settings(-theme-skin)?\\.css$|^css/modules/12-settings-config\\.css$",
-      "tests": ["tests/settings-automation-browser.test.mjs", "tests/settings-theme-surface-browser.test.mjs"]
+      "tests": ["tests/settings-automation-browser.test.mjs", "tests/settings-theme-surface-browser.test.mjs", "tests/settings-theme-visual.test.mjs"]
     },
     {
       "pattern": "^js/features/settings/(canvas-mcp-settings|general-settings|settings-context)\\.js$",
@@ -452,6 +455,7 @@
     "tests/image-merge-memory-budget.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
     "tests/image-painter-output.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
     "tests/image-prompt-source-layout-app-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "ui", "theme"], "sources": ["js/nodes/image-prompt-source.js", "js/nodes/node-dom-bindings.js", "js/nodes/node-view-factory.js", "js/features/ui/image-first-canvas.js", "css/features/image-first-canvas.css", "css/features/node-canvas-theme-skin.css"]},
+    "tests/image-prompt-source-layout-theme-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "ui", "theme"], "sources": ["js/nodes/image-prompt-source.js", "js/nodes/node-dom-bindings.js", "js/nodes/node-view-factory.js", "js/features/ui/image-first-canvas.js", "css/features/image-first-canvas.css", "css/features/node-canvas-theme-skin.css"], "full": false, "reason": "七主题与双宽度的来源提示面板；默认保留来源绑定和草稿交互。"},
     "tests/image-parameter-compact-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "sources": ["js/features/ui/image-input-detail.js", "js/nodes/node-dom-bindings.js", "js/nodes/node-lifecycle.js", "js/nodes/node-view-factory.js", "css/components/form-controls.css", "css/features/image-first-canvas.css"]},
     "tests/image-parameter-overflow-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "sources": ["css/components/node-parameter-controls.css", "css/components/form-controls.css", "css/features/image-first-canvas.css", "js/features/ui/image-first-canvas.js", "js/features/ui/node-parameter-layout.js", "js/nodes/image-parameter-controls.js", "js/nodes/node-dom-bindings.js", "js/nodes/node-view-factory.js"]},
     "tests/image-paste-global-interactions.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
@@ -469,6 +473,7 @@
     "tests/image-save-webview.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
     "tests/image-universal-input-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes", "canvas"]},
     "tests/node-parameter-style-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "ui", "theme"], "sources": ["js/nodes/node-controls.js", "js/features/settings/general-settings.js", "js/features/ui/node-parameter-motion.js", "js/features/ui/image-first-canvas.js", "js/features/ui/node-parameter-layout.js", "css/components/node-parameter-controls.css", "css/components/form-controls.css", "css/features/image-first-canvas.css", "js/nodes/node-dom-bindings.js", "js/nodes/registry.js"]},
+    "tests/node-parameter-style-matrix-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "ui", "theme"], "sources": ["js/nodes/node-controls.js", "js/features/settings/general-settings.js", "js/features/ui/node-parameter-motion.js", "js/features/ui/image-first-canvas.js", "js/features/ui/node-parameter-layout.js", "css/components/node-parameter-controls.css", "css/components/form-controls.css", "css/features/image-first-canvas.css", "js/nodes/node-dom-bindings.js", "js/nodes/registry.js"], "full": false, "reason": "七主题跨布局外观与双尺寸菜单动画；默认保留浮层、停靠、内嵌和键盘实操。"},
     "tests/node-panel-ux-app-browser.test.mjs": {
       "tier": "browser",
       "groups": ["nodes", "canvas", "ui"],
@@ -631,6 +636,7 @@
     "tests/settings-card-title-selection.test.mjs": {"tier": "fast", "groups": ["settings", "canvas"]},
     "tests/settings-close-coordinator.test.mjs": {"tier": "fast", "groups": ["settings"]},
     "tests/settings-theme-surface-browser.test.mjs": {"tier": "browser", "groups": ["settings", "ui", "theme"], "sources": ["css/components/form-controls.css"]},
+    "tests/settings-theme-visual.test.mjs": {"tier": "browser", "groups": ["settings", "ui", "theme"], "sources": ["css/components/form-controls.css"], "full": false, "reason": "设置页七主题截图专项；默认保留语义状态和表面可读性。"},
     "tests/seven-theme-port-status-contract.test.mjs": {"tier": "browser", "groups": ["theme"]},
     "tests/start-cainflow-bat.test.mjs": {"tier": "fast", "groups": ["desktop", "tooling"], "sources": ["scripts/smoke-test-cainflow.ps1"]},
     "tests/startup-recovery-browser.test.mjs": {"tier": "browser", "groups": ["workflow"], "sources": ["css/components/dialog-style-1.css"]},
@@ -670,7 +676,7 @@
     "tests/text-chat-compact-browser.test.mjs": {"tier": "browser", "groups": ["conversation", "nodes"]},
     "tests/text-chat-options-browser.test.mjs": {"tier": "browser", "groups": ["conversation", "nodes"]},
     "tests/text-chat-reference-images-batching.test.mjs": {"tier": "fast", "groups": ["conversation", "media", "nodes"]},
-    "tests/theme-color-audit-browser.test.mjs": {"tier": "browser", "groups": ["theme", "agent"], "sources": ["js/features/prompt-agent/prompt-agent-canvas-ui.js", "js/features/ui/image-mention-picker.js", "css/features/image-mention-picker.css", "css/features/panels.css", "css/layout/workbench.css", "css/modules/13-drawers-history-log.css", "js/features/history/history-panel.js"]},
+    "tests/theme-color-audit-browser.test.mjs": {"tier": "browser", "groups": ["theme", "agent"], "sources": ["css/prompt-agent.css", "css/protocol-developer-panel.css", "css/features/image-mention-picker.css"]},
     "tests/theme-live-color-audit-browser.test.mjs": {"tier": "browser", "groups": ["theme", "agent"], "sources": ["js/features/prompt-agent/prompt-agent-canvas-ui.js", "js/features/ui/image-mention-picker.js", "css/features/image-mention-picker.css", "css/features/panels.css", "css/layout/workbench.css", "css/modules/13-drawers-history-log.css", "js/features/history/history-panel.js"], "full": false, "reason": "七主题实时切换的组件对比度专项；默认保留调色板和主操作按钮对比度。"},
     "tests/thinking-config.test.mjs": {"tier": "fast", "groups": ["protocol", "settings"], "sources": ["js/features/execution/openai-chat-capabilities.js"]},
     "tests/thinking-controls-browser.test.mjs": {"tier": "browser", "groups": ["protocol", "settings", "agent"], "sources": ["js/features/execution/thinking-control.js"]},

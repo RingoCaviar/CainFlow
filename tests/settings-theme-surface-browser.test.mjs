@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { composite, contrastRatio, parseColor, renderComputedFixture, verifyScreenshotMatrix } from './helpers/browser-theme-fixture.mjs';
+import { composite, contrastRatio, parseColor, renderComputedFixture } from './helpers/browser-theme-fixture.mjs';
 
 const fixturePath = new URL('./fixtures/settings-theme-surface.html', import.meta.url);
-const themeIds = ['dark', 'pro', 'paper', 'light', 'glass-light', 'glass-dark', 'pink'];
 
 function opaquePageBackground(measurement) {
     const browserCanvas = [255, 255, 255, 1];
@@ -227,15 +226,6 @@ test('settings tabs stay flat while names expose an edit cue without resting bor
         assert.equal(measurement.actual.cardNameFocusTopBorder, measurement.actual.cardNameFocusBottomBorder, 'focus covers the complete input boundary');
         assert.equal(measurement.actual.cardNameFocusOutline, 'solid', 'focused names expose a clear outline');
     }
-});
-
-test('seven-theme settings state matrix produces distinct browser screenshots', () => {
-    verifyScreenshotMatrix({
-        fixtureUrl: fixturePath,
-        baselineDirectoryUrl: new URL('./visual-baselines/settings-theme-surface/', import.meta.url),
-        profilePrefix: 'cainflow-settings-screenshots-',
-        themeIds,
-    });
 });
 
 test('settings visual treatment remains flat while preserving semantic emphasis', () => {

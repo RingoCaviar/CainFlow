@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseColor, contrastRatio, renderComputedFixture } from './helpers/browser-theme-fixture.mjs';
 
-const themes = ['dark', 'pro', 'paper', 'light', 'glass-light', 'glass-dark', 'pink'];
+import { themes } from './helpers/theme-audit-fixture.mjs';
+
 test('feature colors cannot reintroduce missing palette names or leak protocol button colors', () => {
     for(const file of ['css/prompt-agent.css','css/protocol-developer-panel.css','css/features/image-mention-picker.css']) {
         const css=readFileSync(new URL(`../${file}`,import.meta.url),'utf8');

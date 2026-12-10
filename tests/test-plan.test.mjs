@@ -151,6 +151,23 @@ test('repository inventory is exhaustive and full commands schedule each include
     assert.ok(browserCommands[0].args.join(' ').length < 2000, 'file lists travel through stdin rather than the Windows command line');
 });
 
+test('theme and winter matrices follow their source changes and explicit full groups', () => {
+    const manifest = loadManifest(root);
+    const defaults = selectTests(manifest, { mode: 'full' }).phases.browser;
+    for (const [group, path, representative, matrix] of [
+        ['theme', 'css/themes/pink.css', 'node-parameter-style-browser', 'node-parameter-style-matrix-browser'],
+        ['theme', 'css/themes/pink.css', 'theme-color-audit-browser', 'theme-live-color-audit-browser'],
+        ['theme', 'tests/visual-baselines/settings-theme-surface/dark.png', 'settings-theme-surface-browser', 'settings-theme-visual'],
+        ['ui', 'js/features/ui/winter-snow.js', 'winter-snow-browser', 'winter-snow-effects-browser']
+    ]) {
+        const file = 'tests/' + matrix + '.test.mjs';
+        assert.ok(defaults.includes('tests/' + representative + '.test.mjs'));
+        assert.ok(!defaults.includes(file), file);
+        assert.ok(selectTests(manifest, { mode: 'full', groups: [group] }).phases.browser.includes(file), file);
+        assert.ok(selectTests(manifest, { changed: [path] }).phases.browser.includes(file), path);
+    }
+});
+
 test('real impact rules focus update safety, settings CSS and shared changes', () => {
     const manifest = loadManifest(root);
     const update = selectTests(manifest, { changed: ['js/features/update/update-manager.js'] });
@@ -181,7 +198,7 @@ test('literal references select related tests across module boundaries', () => {
     for (const [source, testFile] of [
         ['js/features/ui/image-first-canvas.js', 'image-first-mutation-budget-app-browser.test.mjs'],
         ['js/features/settings/general-settings.js', 'cache-usage-media-distribution.test.mjs'],
-        ['js/features/prompt-agent/prompt-agent-canvas-ui.js', 'theme-color-audit-browser.test.mjs'],
+        ['js/features/prompt-agent/prompt-agent-canvas-ui.js', 'theme-live-color-audit-browser.test.mjs'],
         ['backend/services/database_compaction.py', 'test_database_compaction.py'],
     ]) {
         const plan = selectTests(manifest, { changed: [source] });

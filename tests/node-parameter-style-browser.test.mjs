@@ -1,19 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NODE_CONFIGS } from '../js/nodes/registry.js';
 import { isImageFirstCardNode } from '../js/nodes/image-first-presentation.js';
 import { reloadAppBrowser, withAppBrowser } from './helpers/app-browser.mjs';
-import { configuration, openParameters, key } from './helpers/image-first-integrated-fixture.mjs';
-
-const types = Object.keys(NODE_CONFIGS);
-const id = type => 'sample-' + type;
-const nodes = types.map(type => ({
-    id: id(type), type, x: 130, y: 64,
-    params: [{ key: 'seed', value: '42' }],
-    text: '示例文本', prompt: '保留色调', providerId: 'p',
-    apiConfigId: type === 'TextChat' ? 'chat' : type === 'VideoGenerate' ? 'video' : 'image'
-}));
-const session = { ...configuration, nodes, connections: [], autoCheckUpdatesOnLoad: false };
+import { openParameters, key } from './helpers/image-first-integrated-fixture.mjs';
+import { checkSelectorStyles, id, nodes, session, types } from './helpers/node-parameter-style-fixture.mjs';
 
 test('every registered node uses the shared parameter surface at its normal entry point', { timeout: 45000 }, async () => {
     await withAppBrowser(session, async app => {
@@ -90,38 +80,7 @@ test('floating, docked and inline editors restore the original disabled state of
     });
 });
 
-test('inline, floating and docked selectors share seven theme palettes, sizing and keyboard operation', { timeout: 45000 }, async () => {
-    await withAppBrowser(session, async app => {
-        await app.evaluate(`document.head.appendChild(document.createElement('style')).textContent = '*, *::before, *::after { transition-duration: 0s !important; }'`);
-        const look = selector => app.evaluate(`(() => {
-            const e = document.querySelector(${JSON.stringify(selector)}), s = getComputedStyle(e);
-            return [s.backgroundColor, s.color, s.borderRadius, s.height, s.fontSize, s.fontWeight];
-        })()`);
-        const video = '#sample-VideoGenerate-apiconfig + .node-select .node-select-trigger';
-        const chat = '#sample-TextChat-apiconfig + .node-select .node-select-trigger';
-        const retouch = '#image-parameter-panel select[data-retouch-field=lighting]';
-        const colors = new Set();
-        const themes = await app.evaluate("Array.from(document.querySelectorAll('.theme-menu-item[data-theme-id]'), item => item.dataset.themeId)");
-        assert.ok(themes.length >= 7);
-        for (const theme of themes) {
-            await app.evaluate(`document.querySelector('.theme-menu-item[data-theme-id="${theme}"]').click()`);
-            await openParameters(app, id('TextChat'), 'model');
-            const expected = await look(chat);
-            colors.add(expected[0]);
-            assert.equal(expected[2], '6px', theme);
-            assert.equal(expected[3], '32px', theme);
-            assert.deepEqual(await look(video), expected, theme + ' inline');
-            await openParameters(app, id('ProductRetouch'));
-            assert.deepEqual(await look(retouch), expected, theme + ' dock');
-        }
-        assert.ok(colors.size >= 5);
-        await app.evaluate(`document.getElementById('sample-VideoGenerate').click(); const b=document.querySelector('${video}'); for(const d of b.closest('.node-body').querySelectorAll('details')) if(d.contains(b))d.open=true; b.focus()`);
-        await key(app, 'ArrowDown');
-        assert.ok(await app.evaluate("document.activeElement.matches('.node-select-panel:popover-open [role=menuitemradio]')"));
-        await key(app, 'Escape');
-        assert.ok(await app.evaluate(`document.activeElement === document.querySelector('${video}')`));
-    });
-});
+test('inline, floating and docked selectors share sizing and keyboard operation', () => checkSelectorStyles(false));
 
 test('the shared floating panel hinges once, yields to interaction and respects reduced motion', async t => {
     const samples = nodes.filter(node => ['ImageGenerate', 'TextChat', 'ProductRetouch'].includes(node.type));
@@ -224,72 +183,5 @@ test('canvas settings show the live system preference and remember the panel ove
         await app.evaluate("document.getElementById('setting-global-animation-enabled').click()");
         await key(app, 'Escape');
         assert.equal(await plays(), false, 'the app master switch still wins');
-    });
-});
-
-test('all grouped menus enter in both panel sizes and both kinds of field picker follow motion preferences', async () => {
-    await withAppBrowser(session, async app => {
-        const emulate = value => app.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
-        await emulate('no-preference');
-        const shortcut = await app.evaluate(`(() => {
-            document.querySelector('#sample-ColorReset .image-first-summary button').click();
-            const p = document.querySelector('#image-parameter-panel');
-            return [p.dataset.nodeType, p.getAnimations().map(a => a.id), p.querySelector('[data-parameter-group=input]').hidden];
-        })()`);
-        assert.deepEqual(shortcut, ['ColorReset', ['node-parameter-entrance'], false], 'direct group shortcut');
-        for (const type of ['ImageGenerate', 'TextChat']) {
-            await openParameters(app, id(type));
-            const groups = await app.evaluate("[...document.querySelectorAll('#image-parameter-panel [data-parameter-group-toggle]')].map(b => b.dataset.parameterGroupToggle)");
-            assert.deepEqual([...groups].sort(), type === 'ImageGenerate' ? ['model', 'more', 'size'] : ['answer', 'model']);
-            for (const size of ['normal', 'expanded']) {
-                await app.evaluate(`(() => { const p = document.querySelector('#image-parameter-panel'); if (p.dataset.mode !== '${size}') p.querySelector('[data-parameter-action=expand]').click(); })()`);
-                for (const group of groups) {
-                    const result = await app.evaluate(`(() => {
-                        const p = document.querySelector('#image-parameter-panel');
-                        p.querySelector('[data-parameter-group-toggle="${group}"]').click();
-                        const menu = p.querySelector('.image-parameter-settings-popup:popover-open');
-                        return [p.dataset.mode, menu?.getAnimations().map(a => [a.id, a.effect.getTiming().duration])];
-                    })()`);
-                    assert.deepEqual(result, [size, [['node-parameter-menu-entrance', 140]]], type + ' ' + group);
-                    await key(app, 'Escape');
-                }
-            }
-            await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]').click()");
-        }
-        const space = { key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 };
-        const escape = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 };
-        for (const [preference, duration] of [['no-preference', '0.14s'], ['reduce', '0s']]) {
-            await emulate(preference);
-            const disclosure = await app.evaluate(`(() => {
-                const d = document.querySelector('#sample-VideoGenerate .node-video-advanced');
-                document.querySelector('#sample-VideoGenerate').click();
-                d.open = false;
-                getComputedStyle(d, '::details-content').opacity;
-                d.querySelector('summary').click();
-                const s = getComputedStyle(d, '::details-content');
-                return [d.open, s.transitionProperty, s.transitionDuration];
-            })()`);
-            assert.deepEqual(disclosure, [true, 'opacity', duration], 'inline advanced settings');
-            await openParameters(app, id('TextChat'), 'model');
-            const custom = await app.evaluate(`(() => {
-                document.querySelector('#sample-TextChat-apiconfig + .node-select .node-select-trigger').click();
-                const list = document.querySelector('.node-select-panel:popover-open');
-                return [getComputedStyle(list).animationName, getComputedStyle(list).animationDuration, list.dataset.placement];
-            })()`);
-            assert.deepEqual(custom.slice(0, 2), ['surface-menu-hinge', duration]);
-            assert.ok(['above', 'below'].includes(custom[2]));
-            await key(app, 'Escape');
-            await key(app, 'Escape');
-            await openParameters(app, id('ECommerceImageSet'));
-            const field = "document.querySelector('#image-parameter-panel [data-commerce-field=platformId]')";
-            await app.evaluate(field + '.focus()');
-            await app.send('Input.dispatchKeyEvent', { type: 'keyDown', ...space, text: ' ' });
-            await app.send('Input.dispatchKeyEvent', { type: 'keyUp', ...space });
-            await app.waitFor(field + ".matches(':open')");
-            assert.deepEqual(await app.evaluate(`(() => { const s = getComputedStyle(${field}, '::picker(select)'); return [s.animationName, s.animationDuration]; })()`),
-                ['surface-menu-hinge', duration], 'docked picker');
-            await app.send('Input.dispatchKeyEvent', { type: 'keyDown', ...escape });
-            await app.send('Input.dispatchKeyEvent', { type: 'keyUp', ...escape });
-        }
     });
 });
