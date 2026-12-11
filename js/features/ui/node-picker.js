@@ -2,6 +2,7 @@ import { listNodeDefinitions } from '../../nodes/registry.js';
 import { getSurfaceCoordinator } from './surface-coordinator.js';
 
 const pickerSurface = 'canvas-node-picker';
+const commonStartTypes = ['ImageGenerate', 'ImageImport', 'Text'];
 
 /** The catalog and drag-to-create share presentation while keeping their own creation paths. */
 export function createNodePicker({
@@ -111,11 +112,22 @@ export function createNodePicker({
             }
             list.append(group);
         }
-        const recent = !compatible && !query
-            ? recentTypes.map(type => definitions.find(node => node.type === type))
-            : [];
-        append(recent, '最近使用');
-        append(results.filter(node => !recent.includes(node)), recent.length ? '其他节点' : '');
+        if (!compatible && !query) {
+            const remaining = new Map(results.map(node => [node.type, node]));
+            for (const [title, types] of [['最近使用', recentTypes], ['常用节点', commonStartTypes]]) {
+                const group = [];
+                for (const type of types) {
+                    if (remaining.has(type)) {
+                        group.push(remaining.get(type));
+                        remaining.delete(type);
+                    }
+                }
+                append(group, title);
+            }
+            append([...remaining.values()], '其他节点');
+        } else {
+            append(results);
+        }
         if (!results.length) {
             const empty = documentRef.createElement('p');
             empty.setAttribute('role', 'status');

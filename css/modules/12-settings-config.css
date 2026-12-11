@@ -81,6 +81,14 @@
     gap: 10px;
 }
 
+.api-config-empty {
+    margin: 0;
+    padding-block: 8px;
+    color: var(--text-secondary);
+    font-size: 13px;
+    line-height: 1.6;
+}
+
 .config-modal-panel {
     width: 560px;
     height: auto;

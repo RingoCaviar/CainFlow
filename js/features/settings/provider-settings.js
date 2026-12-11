@@ -202,7 +202,7 @@ export function createProviderSettings({ ctx, store, dialogs, getDeps }) {
         providersList.innerHTML = '';
         const visibleProviders = getVisibleSettingsProviders();
         if (visibleProviders.length === 0) {
-            providersList.innerHTML = '<div style="color:var(--text-secondary);text-align:center;padding:20px;font-size:12px;">暂无供应商配置</div>';
+            providersList.innerHTML = '<p class="api-config-empty">先添加供应商，再填写它的 API 地址和密钥。</p>';
             return;
         }
 

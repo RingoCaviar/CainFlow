@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runUiFixture} from './helpers/ui-browser-fixture.mjs';
+import {withAppBrowser} from './helpers/app-browser.mjs';
+
+test('first node catalog prioritizes creative starting points and opens the chosen node', async () => {
+    await withAppBrowser({nodes: [], connections: [], autoCheckUpdatesOnLoad: false}, async app => {
+        await app.evaluate("document.getElementById('canvas-add-first-node').click()");
+        const types = await app.evaluate("Array.from(document.querySelectorAll('.node-picker-result'), button => button.dataset.type)");
+        assert.deepEqual(types.slice(0, 3), ['ImageGenerate', 'ImageImport', 'Text']);
+        assert.equal(new Set(types).size, types.length);
+        await app.evaluate("document.querySelector('.node-picker-result[data-type=ImageGenerate]').click()");
+        await app.waitFor("document.querySelector('#nodes-layer .node')");
+    });
+});
 
 test('node picker searches, adds at the requested location, tracks successes and supports keyboard close',async()=>{
     const result=await runUiFixture('tests/fixtures/node-picker.html');

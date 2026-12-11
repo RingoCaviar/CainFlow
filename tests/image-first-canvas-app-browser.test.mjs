@@ -551,7 +551,7 @@ test('an already open submenu follows viewport constraints when the window shrin
 test('generation keeps prompt above one footer row and reuses settings through a dismissible submenu', { timeout: 30000 }, async () => {
     await withAppBrowser(session, async app => {
         await openNode(app, 'editor-first');
-        assert.ok(await app.evaluate("document.querySelector('#editor-first-prompt-field>label')?.control===document.getElementById('editor-first-prompt')&&!document.getElementById('editor-first-assistant')"));
+        assert.equal(await app.evaluate("document.querySelector('#editor-first-prompt-field > label, #editor-first-assistant')"), null);
         assert.equal(await app.evaluate("document.getElementById('editor-first-prompt').getAttribute('aria-label')"), '提示词');
         const controls = await app.evaluate("(()=>{const f=document.querySelector('.image-parameter-footer'),m=f.querySelector('.image-parameter-model-entry').getBoundingClientRect(),g=f.querySelector('[data-parameter-action=generate]').getBoundingClientRect(),s=f.querySelector('.image-parameter-settings-entry').getBoundingClientRect();return {aligned:Math.abs(m.top-g.top)<2&&Math.abs(s.top-g.top)<2,width:m.width,ordered:s.right<m.left&&m.right<g.left}})()");
         assert.ok(controls.aligned&&controls.ordered, 'footer controls stay aligned and ordered');

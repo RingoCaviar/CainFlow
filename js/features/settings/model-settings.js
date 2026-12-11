@@ -555,9 +555,16 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
     }
 
     function renderModels() {
+        const hasProvider = state.providers.length > 0;
+        documentRef.getElementById('btn-add-model')?.classList.toggle('hidden', !hasProvider);
         modelsList.innerHTML = '';
         if (state.models.length === 0) {
-            modelsList.innerHTML = '<div style="color:var(--text-secondary);text-align:center;padding:20px;font-size:12px;">暂无模型配置</div>';
+            const hint = documentRef.createElement('p');
+            hint.className = 'api-config-empty';
+            hint.textContent = hasProvider
+                ? '点击供应商旁的「获取模型列表」选择模型，或手动添加模型 ID。'
+                : '添加供应商后，即可获取或手动添加模型。';
+            modelsList.append(hint);
             return;
         }
 

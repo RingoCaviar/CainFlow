@@ -381,13 +381,21 @@ test('missing image model offers configuration before generation can clear resul
     });
 });
 
-test('model settings omit the guide and require a provider before adding a model', { timeout: 45000 }, async () => {
+test('model setup from the empty canvas reveals catalog and manual entry after adding a provider', { timeout: 45000 }, async () => {
     await withAppBrowser(emptySession, async app => {
-        await app.evaluate("document.getElementById('btn-settings').click();document.getElementById('btn-add-model').click()");
+        await app.evaluate("document.getElementById('canvas-configure-models').click()");
+        await app.waitFor("document.getElementById('btn-add-provider').checkVisibility()");
+        assert.match(await app.evaluate("document.getElementById('providers-list').innerText"), /先添加供应商/);
+        assert.equal(await app.evaluate("document.getElementById('btn-add-model').checkVisibility()"), false);
         assert.equal(await app.evaluate("document.querySelectorAll('.model-config-card').length"), 0);
-        assert.equal(await app.evaluate("document.activeElement.id"), 'btn-add-provider');
         assert.equal(await app.evaluate("document.querySelector('#settings-api-guide, #btn-check-model-config, #settings-api-status')"), null);
         assert.equal(await app.evaluate("Boolean(document.getElementById('btn-api-settings-help'))"), true);
+        await app.evaluate("document.getElementById('btn-add-provider').click()");
+        assert.equal(await app.evaluate("document.querySelector('.card-btn-fetch-models').checkVisibility()"), true);
+        assert.equal(await app.evaluate("document.getElementById('btn-add-model').checkVisibility()"), true);
+        assert.match(await app.evaluate("document.getElementById('models-list').innerText"), /获取模型列表.*手动添加/);
+        await app.evaluate("document.getElementById('btn-add-model').click()");
+        assert.equal(await app.evaluate("document.querySelector('#models-list [data-field=modelId]').checkVisibility()"), true);
     });
 });
 

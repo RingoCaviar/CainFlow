@@ -504,8 +504,6 @@ function renderImageGenerateBody(id, restoreData, models, providers) {
 
     return `
         ${renderNodeFormField({
-            label: '提示词',
-            inputId: `${id}-prompt`,
             fieldId: `${id}-prompt-field`,
             fieldClass: 'image-node-prompt-field',
             content: `<div class="image-prompt-source hidden" id="${id}-prompt-source" aria-live="polite">
