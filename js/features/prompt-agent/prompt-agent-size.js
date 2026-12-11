@@ -1,4 +1,4 @@
-import { seedreamModels, validateSeedreamSize } from '../execution/seedream.js';
+import { getSeedreamProfile, validateSeedreamSize } from '../execution/seedream.js';
 import { getImageResolutionOptionsForProtocol, getImageAspectOptionsForProtocol, getLegacyOpenAiImageSizeSelection, OPENAI_IMAGE_DIMENSION_LIMITS, usesOpenAiImageSize, validateOpenAiImageSize, resolveImageRequestSize } from '../execution/image-generation-size.js';
 import { getGoogleImageCapabilities } from '../execution/google-image-capabilities.js';
 
@@ -13,10 +13,12 @@ export function sizeFields(value = {}) {
 }
 export function sizeCapabilities(protocol, modelId) {
     const resolutions = getImageResolutionOptionsForProtocol(protocol, modelId);
+    const seedreamProfile = protocol === 'seedream' ? getSeedreamProfile(modelId) : null;
     return { resolutions, aspects: getImageAspectOptionsForProtocol(protocol, modelId),
         automaticLocksAspect: usesOpenAiImageSize(protocol),
         ...(resolutions.some(option => option.value === 'custom') ? { customDimensions: protocol === 'seedream'
-            ? { minPixels: 921600, maxPixels: seedreamModels[modelId]?.maxPixels, maxAspectRatio: 16 } : OPENAI_IMAGE_DIMENSION_LIMITS } : {}) };
+            ? (seedreamProfile ? { minPixels: 921600, maxPixels: seedreamProfile.maxPixels, maxAspectRatio: 16 } : {})
+            : OPENAI_IMAGE_DIMENSION_LIMITS } : {}) };
 }
 
 export function replaceAgentSizeFields(parameters, size) {
@@ -64,8 +66,9 @@ function seedreamDimensionsForAspect(width, height, pixels, modelId) {
     let a = width, b = height;
     while (b) [a, b] = [b, a % b];
     const w = width / a, h = height / a;
-    const min = Math.ceil(Math.sqrt(921600 / (w * h)));
-    const max = Math.floor(Math.sqrt(seedreamModels[modelId]?.maxPixels / (w * h)));
+    const profile = getSeedreamProfile(modelId);
+    const min = profile ? Math.ceil(Math.sqrt(921600 / (w * h))) : 1;
+    const max = profile ? Math.floor(Math.sqrt(profile.maxPixels / (w * h))) : Infinity;
     const scale = Math.max(min, Math.min(max, Math.round(Math.sqrt(pixels / (w * h)))));
     return validateSeedreamSize(w * scale, h * scale, modelId).valid ? { width: w * scale, height: h * scale } : null;
 }

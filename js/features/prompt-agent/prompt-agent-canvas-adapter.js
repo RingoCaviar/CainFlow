@@ -9,8 +9,9 @@ import { replaceAgentSizeFields, resolveDraftImageSize, sizeFields } from './pro
 import { imageParameterCapabilities } from './prompt-agent-model.js';
 import { getPromptAgentControl, resolveAgentParameterPatch } from './prompt-agent-parameters.js';
 import { getEffectiveProtocol } from '../execution/provider-request-utils.js';
+import { ARK_VIDEO_PROTOCOL_ID } from '../execution/protocols/video-protocol-compiler.js';
 import { resolveThinking } from '../execution/thinking-config.js';
-import { createCanvasContext, canvasBaseline, cloneCanvasValue, canvasPlanExecutionNodeIds } from './prompt-agent-canvas-context.js';
+import { createCanvasContext, canvasBaseline, cloneCanvasValue, canvasPlanExecutionNodeIds, projectArkVideoCanvasParameters } from './prompt-agent-canvas-context.js';
 import { assertCanvasPlanCurrent, assertCanvasPlanPromptInputs, canvasPlanDynamicPorts, canvasPlanPatchPositions,
     describeCanvasPlan, isCanvasGraphOnlyStep, validateCanvasPlanGraph } from './prompt-agent-canvas-plan.js';
 import { getAvailablePromptAgentImageModels } from './prompt-agent-node-adapter.js';
@@ -22,7 +23,7 @@ import { updateCommerceImageSetCopyLanguage, updateCommerceProductInfoField } fr
 
 const controlFields = { text: 'text', filename: 'filename', resizeMode: 'resize-mode', scalePercent: 'scale-percent',
     targetWidth: 'target-width', targetHeight: 'target-height', keepAspect: 'keep-aspect', quality: 'quality',
-    prompt: 'prompt', sysprompt: 'sysprompt', fixed: 'fixed', aspect: 'aspect', generationCount: 'generation-count',
+    prompt: 'prompt', arkParams: 'ark-params', sysprompt: 'sysprompt', fixed: 'fixed', aspect: 'aspect', generationCount: 'generation-count',
     whiteBalanceMode: 'white-balance', temperature: 'temperature', tint: 'tint', vibrance: 'vibrance',
     saturation: 'saturation', previewEnabled: 'preview-enabled' };
 const generationFields = { aspect: 'aspectRatio', generationCount: 'count', resolution: 'resolution', customWidth: 'customWidth', customHeight: 'customHeight', quality: 'quality', moderation: 'moderation', background: 'background', search: 'search', protocolParams: 'protocolParams' };
@@ -46,14 +47,24 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
     renameNode, setNodesEnabled }) {
     const activePlans = new Map();
     const executionConfigs = new Map();
+    const arkVideo = node => node?.type === 'VideoGenerate' && node.generationInputProjection?.protocolId === ARK_VIDEO_PROTOCOL_ID;
+    function parameterControl(node, field) {
+        const nativeVideoField = arkVideo(node) && ({ prompt: 'param-prompt', aspect: 'param-ratio' })[field];
+        const controlId = nativeVideoField || controlFields[field];
+        return documentRef && getPromptAgentControl(documentRef, node, `${node?.id}-${controlId}`);
+    }
     const context = (mentionedIds = [], { includeSelection = true, selectedIds } = {}) => ({
         resolveSceneReferenceId: nodeAdapter?.resolveSceneReferenceId,
         ...createCanvasContext({ workflowId: getWorkflowId(),
-            nodes: serializeNodes().map(node => node.fileImport ? { ...node, fileImportStatus: state.nodes.get(node.id)?.fileImportStatus } : node),
+            nodes: serializeNodes().map(node => {
+                const live = state.nodes?.get(node.id);
+                if (arkVideo(live)) return projectArkVideoCanvasParameters(node);
+                return node.fileImport ? { ...node, fileImportStatus: live?.fileImportStatus } : node;
+            }),
             connections: state.connections,
             selectedIds: selectedIds ?? (includeSelection ? [...state.selectedNodes] : []), mentionedIds, runningIds: [...(state.runningNodeIds || [])],
             getGenerationContext: id => nodeAdapter?.getContext(id),
-            getVideoAspects: id => Array.from((documentRef ? getPromptAgentControl(documentRef, state.nodes.get(id), `${id}-aspect`) : null)?.options || [])
+            getVideoAspects: id => Array.from(parameterControl(state.nodes?.get(id), 'aspect')?.options || [])
                 .filter(option => !option.disabled && !option.hidden).map(option => option.value) })
     });
     function prepare(plan) {
@@ -103,7 +114,8 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
                 for (const [key, value] of Object.entries(sizeFields(defaults))) {
                     if (sources[key] === '方案建议') { parameters[key] = value; sources[key] = '面板默认'; }
                 }
-                const size = resolveDraftImageSize({ protocol: getEffectiveProtocol(config.model, config.provider), modelId: imageVariantId(config.model),
+                const protocol = getEffectiveProtocol(config.model, config.provider);
+                const size = resolveDraftImageSize({ protocol, modelId: imageVariantId(config.model, protocol),
                     current, defaults, parameters, sizeIntent: step.sizeIntent, answer: step.sizeAnswer, sources });
                 if (step.sizeIntent) for (const key of Object.keys(size.patch)) {
                     if (!Object.hasOwn(step.sizeAnswer || {}, key) && sources[key] !== '本轮设置') sources[key] = step.sizeIntent.referenceSize ? '参考图比例' : 'Agent 设置';
@@ -382,7 +394,7 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
                             if (step.nodeId) state.nodes.get(nodeId).data.inputCount = value;
                             continue;
                         }
-                        const control = getPromptAgentControl(documentRef, state.nodes.get(nodeId), `${nodeId}-${controlFields[field]}`);
+                        const control = parameterControl(state.nodes.get(nodeId), field);
                         // A Text card stays read-only until direct keyboard editing begins.
                         if (!control || control.disabled || field !== 'text' && control.readOnly) throw new Error(`节点当前不可编辑参数 ${field}`);
                         if (control.options && ![...control.options].some(option => option.value === String(value) && !option.disabled)) throw new Error(`参数 ${field} 的值不受支持`);

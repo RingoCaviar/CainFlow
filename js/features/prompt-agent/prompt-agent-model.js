@@ -208,7 +208,7 @@ export function imageParameterCapabilities(model, provider) {
         parameters.search = { type: 'boolean' };
     }
 
-    const protocolParameters = getImageGenerateExtraProtocol(getProtocol(protocol), imageVariantId(model))?.parameters || {};
+    const protocolParameters = getImageGenerateExtraProtocol(getProtocol(protocol), imageVariantId(model, protocol))?.parameters || {};
     const properties = Object.fromEntries(Object.values(protocolParameters).flatMap(parameter => {
         if (parameter.id !== 'systemPrompt' && !(imageRequestProtocolFields[protocol] || []).includes(parameter.id)) return [];
         const integer = (protocol === 'openai' && OPENAI_GIF_FRAME_FIELDS.includes(parameter.id))
@@ -798,7 +798,8 @@ export async function createPromptAgentModelReply({
         }
         if (search) reply.search = search;
         else if (cited.length) reply.search = normalizeAgentSearch({ sources: sources.filter(source => cited.includes(source.id)), notice: '引用此前检索来源，本轮未重新联网。' });
-        const inputTokens = model.protocol === 'google' ? response.payload?.usageMetadata?.promptTokenCount : response.payload?.usage?.prompt_tokens;
+        const inputTokens = plan.protocol === 'google' ? response.payload?.usageMetadata?.promptTokenCount
+            : response.payload?.usage?.input_tokens ?? response.payload?.usage?.prompt_tokens;
         if (Number.isSafeInteger(inputTokens) && inputTokens > 0) {
             const measurement = await measureRequest(request);
             assertActive();

@@ -1,7 +1,7 @@
 import { imageVariantId } from '../execution/seedream.js';
 import { getNodeDefinition } from '../../nodes/registry.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
-import { createCanvasContext } from '../prompt-agent/prompt-agent-canvas-context.js';
+import { createCanvasContext, projectArkVideoCanvasParameters } from '../prompt-agent/prompt-agent-canvas-context.js';
 import { createPrepareApplyPrompt, isPromptLibraryWrite, validatePromptLibraryWrite } from '../prompt-agent/prompt-agent-apply-library-prompt.js';
 import { getAvailablePromptAgentImageModels } from '../prompt-agent/prompt-agent-node-adapter.js';
 import { imageParameterCapabilities } from '../prompt-agent/prompt-agent-model.js';
@@ -9,7 +9,9 @@ import { resolveAgentParameterPatch } from '../prompt-agent/prompt-agent-paramet
 import { resolveDraftImageSize } from '../prompt-agent/prompt-agent-size.js';
 import { validateCanvasPlanGraph } from '../prompt-agent/prompt-agent-canvas-plan.js';
 import { getImageAspectOptionsForProtocol, getImageResolutionOptionsForProtocol } from '../execution/image-generation-size.js';
-import { getEffectiveProtocol, getModelProviders } from '../execution/provider-request-utils.js';
+import { getEffectiveProtocol, getModelProviders, getResolvedProviderForModel } from '../execution/provider-request-utils.js';
+import { getProtocol } from '../execution/protocols/index.js';
+import { ARK_VIDEO_PROTOCOL_ID } from '../execution/protocols/video-protocol-compiler.js';
 import { normalizeVisualStyle } from '../visual-style/visual-style.js';
 import { normalizeCommerceImageSetState, updateCommerceImageSetCopyLanguage, updateCommerceProductInfoField } from '../ecommerce-image-set/commerce-image-set-plan.js';
 import { createCanvasMcpActions } from './canvas-mcp-actions.js';
@@ -28,8 +30,8 @@ function configuredImages(models, providers) {
                     id: provider.id, name: provider.name, maxReferences,
                     parameters: {
                         ...parameters, generationCount: count,
-                        aspect: { type: 'string', enum: getImageAspectOptionsForProtocol(protocol, imageVariantId(model)).map(option => option.value) },
-                        resolution: { type: 'string', enum: getImageResolutionOptionsForProtocol(protocol, imageVariantId(model)).map(option => option.value) }
+                        aspect: { type: 'string', enum: getImageAspectOptionsForProtocol(protocol, imageVariantId(model, protocol)).map(option => option.value) },
+                        resolution: { type: 'string', enum: getImageResolutionOptionsForProtocol(protocol, imageVariantId(model, protocol)).map(option => option.value) }
                     }
                 };
             })
@@ -68,8 +70,9 @@ function applyImageParameters(node, parameters, plan, step, models, providers) {
     const size = Object.fromEntries(Object.entries({ aspectRatio: aspect, resolution, customWidth, customHeight })
         .filter(([, value]) => value !== undefined));
     if (Object.keys(size).length) {
+        const protocol = getEffectiveProtocol(model, provider);
         const { patch } = resolveDraftImageSize({
-            protocol: getEffectiveProtocol(model, provider), modelId: imageVariantId(model),
+            protocol, modelId: imageVariantId(model, protocol),
             current: { ...current, aspectRatio: current.aspect }, parameters: size,
             sources: Object.fromEntries(Object.keys(size).map(key => [key, '本轮设置']))
         });
@@ -83,11 +86,24 @@ function applyImageParameters(node, parameters, plan, step, models, providers) {
 export function createSavedCanvasDocument({ document = { nodes: [], connections: [] }, revision, models = [], providers = [],
     runningIds = [], rpc }) {
     let updatedDocument = null;
+    function arkVideo(node) {
+        if (node?.type !== 'VideoGenerate') return false;
+        const model = models.find(item => item.id === (node.apiConfigId ?? node.data?.apiConfigId));
+        const provider = model && getResolvedProviderForModel(model, providers, node.providerId ?? node.data?.providerId);
+        return Boolean(model && getEffectiveProtocol(model, provider) === ARK_VIDEO_PROTOCOL_ID);
+    }
     const context = () => createCanvasContext({
         workflowId: document.workflowId,
-        nodes: document.nodes.map(node => ({ ...node.data, ...node })),
+        nodes: document.nodes.map(node => {
+            const snapshot = { ...node.data, ...node };
+            return arkVideo(node) ? projectArkVideoCanvasParameters(snapshot) : snapshot;
+        }),
         connections: document.connections,
         runningIds,
+        getVideoAspects(id) {
+            if (!arkVideo(document.nodes.find(item => item.id === id))) return null;
+            return getProtocol(ARK_VIDEO_PROTOCOL_ID)?.parameters?.ratio?.options?.filter(option => !option.disabled).map(option => option.value);
+        },
         getGenerationContext(id) {
             const node = document.nodes.find(item => item.id === id);
             const model = models.find(item => item.id === (node.apiConfigId ?? node.data?.apiConfigId));
@@ -97,8 +113,8 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
             return {
                 parameterSchema: {
                     ...imageParameterCapabilities(model, provider).parameters,
-                    aspectRatio: { enum: getImageAspectOptionsForProtocol(protocol, imageVariantId(model)).map(option => option.value) },
-                    resolution: { enum: getImageResolutionOptionsForProtocol(protocol, imageVariantId(model)).map(option => option.value) }
+                    aspectRatio: { enum: getImageAspectOptionsForProtocol(protocol, imageVariantId(model, protocol)).map(option => option.value) },
+                    resolution: { enum: getImageResolutionOptionsForProtocol(protocol, imageVariantId(model, protocol)).map(option => option.value) }
                 },
                 parameters: { protocolParams: node.protocolParams ?? node.data?.protocolParams }
             };
@@ -152,6 +168,11 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
                     }
                 } else {
                     Object.assign(node, parameters);
+                    if (arkVideo(node) && (parameters.prompt !== undefined || parameters.aspect !== undefined)) {
+                        node.protocolParams = { ...(node.protocolParams ?? node.data?.protocolParams),
+                            ...(parameters.prompt === undefined ? {} : { prompt: parameters.prompt }),
+                            ...(parameters.aspect === undefined ? {} : { ratio: parameters.aspect }) };
+                    }
                 }
                 if (step.patch) {
                     const { title, ...patch } = step.patch;

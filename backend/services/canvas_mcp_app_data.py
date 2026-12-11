@@ -29,6 +29,7 @@ _IMAGE_TYPES = frozenset(mime for mime in MIME_EXTENSIONS if mime.startswith('im
 _GENERATED_MEDIA_TYPES = {'ImageGenerate': 'image/', 'VideoGenerate': 'video/'}
 _HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9a-zA-Z-]+")
 _CONTROL = re.compile(r'[\x00-\x1f\x7f]')
+_ARK_HOST = re.compile(r'ark\.[a-z0-9-]+\.volces\.com', re.IGNORECASE)
 _TRANSPORT_HEADERS = frozenset({
     'host', 'connection', 'content-length', 'cookie', 'set-cookie', 'origin', 'referer',
     'proxy-authorization', 'proxy-connection', 'transfer-encoding', 'te', 'trailer',
@@ -322,10 +323,14 @@ def get_runtime_configuration():
     return options
 
 
-def _provider_origin(url):
+def _provider_origin(url, *, configured=False):
     if not isinstance(url, str) or not url or _CONTROL.search(url):
         return None
     try:
+        if configured and '://' not in url:
+            ark_url = f'https://{url.strip()}'
+            if _ARK_HOST.fullmatch(urlsplit(ark_url).hostname or ''):
+                url = ark_url
         parts = urlsplit(url)
         if (parts.scheme not in ('http', 'https') or not parts.hostname or parts.username is not None
                 or parts.password is not None):
@@ -349,10 +354,14 @@ class _ProviderRedirectHandler(HTTPRedirectHandler):
 def request_provider(args, providers):
     url, method, supplied_headers = args.get('url'), args.get('method'), args.get('headers', {})
     origin = _provider_origin(url)
-    if origin is None or origin not in {_provider_origin(item.get('endpoint')) for item in providers if isinstance(item, dict)}:
+    configured_origins = {_provider_origin(item.get('endpoint'), configured=True) for item in providers if isinstance(item, dict)}
+    if origin is None or origin not in configured_origins:
         raise CanvasMcpError(403, 'The network target is outside the saved provider origins.', 'provider_target_rejected')
     if method not in ('GET', 'POST') or not isinstance(supplied_headers, dict) or len(supplied_headers) > 32:
         raise CanvasMcpError(400, 'The provider request is invalid.', 'invalid_arguments')
+    timeout_seconds = args.get('timeoutSeconds', 300)
+    if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 1800:
+        raise CanvasMcpError(400, 'The provider request timeout is invalid.', 'invalid_arguments')
     headers = {}
     for name, value in supplied_headers.items():
         if (not isinstance(name, str) or not _HEADER_NAME.fullmatch(name) or not isinstance(value, str)
@@ -382,7 +391,7 @@ def request_provider(args, providers):
     opener.add_handler(_ProviderRedirectHandler())
     try:
         try:
-            response = opener.open(Request(url, data=body, headers=headers, method=method), timeout=300)
+            response = opener.open(Request(url, data=body, headers=headers, method=method), timeout=timeout_seconds)
         except HTTPError as error:
             response = error
         response_headers = {name: value for name, value in response.headers.items()

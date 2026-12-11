@@ -91,13 +91,13 @@ function providerBodyStream(streamId, signal) {
     });
 }
 
-async function requestProvider({ url, method, headers, body, signal }) {
+async function requestProvider({ url, method, headers, body, signal, timeoutSeconds }) {
     signal?.throwIfAborted();
     const request = new Request(url, { method, headers, body });
     const encoded = request.body ? Buffer.from(await request.arrayBuffer()).toString('base64') : null;
     signal?.throwIfAborted();
     let onAbort;
-    const requestResult = rpc('requestProvider', { url, method: request.method, headers: Object.fromEntries(request.headers), body: encoded });
+    const requestResult = rpc('requestProvider', { url, method: request.method, headers: Object.fromEntries(request.headers), body: encoded, timeoutSeconds });
     const cancelled = new Promise((_, reject) => {
         onAbort = () => reject(signal.reason);
         signal?.addEventListener('abort', onAbort, { once: true });

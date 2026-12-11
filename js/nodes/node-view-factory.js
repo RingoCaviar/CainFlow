@@ -252,7 +252,7 @@ function renderApiConfigOptions(models, providers, selectedId, taskType) {
     const filteredModels = getModelsForTask(models, taskType);
     const hasSelectedModel = filteredModels.some((model) => model.id === selectedId);
     const missingSelectedOption = selectedId && !hasSelectedModel
-        ? `<option value="${selectedId}" selected>缺失模型：${selectedId}</option>`
+        ? `<option value="${escapeHtml(selectedId)}" selected>缺失模型：${escapeHtml(selectedId)}</option>`
         : '';
     if (filteredModels.length === 0) {
         return missingSelectedOption || '<option value="">-- 暂无可用模型 --</option>';
@@ -260,7 +260,7 @@ function renderApiConfigOptions(models, providers, selectedId, taskType) {
 
     return missingSelectedOption + filteredModels.map((model) => {
         const selected = selectedId === model.id ? 'selected' : '';
-        return `<option value="${model.id}" ${selected}>${model.name || model.modelId || model.id}</option>`;
+        return `<option value="${escapeHtml(model.id)}" ${selected}>${escapeHtml(model.name || model.modelId || model.id)}</option>`;
     }).join('');
 }
 
@@ -482,7 +482,7 @@ function renderImageGenerateBody(id, restoreData, models, providers) {
     const selectedProvider = getResolvedProviderForModel(selectedModel, providers, selectedProviderId);
     const protocol = getEffectiveProtocol(selectedModel, selectedProvider);
     const isNewApiAsyncImage = !!selectedModel && protocol === 'newapi-image-async';
-    const modelId = imageVariantId(selectedModel);
+    const modelId = imageVariantId(selectedModel, protocol);
     const imageParameters = selectedModel ? getImageParameterValues(protocol, modelId) : {};
     const customResolutionMatch = String(rd.customResolution || '').match(/^(\d{2,5})x(\d{2,5})$/i);
     const sizeControls = normalizeImageSizeControls({
@@ -644,7 +644,7 @@ function renderVideoGenerateBody(id, restoreData, models, providers) {
         .join('');
     const selectedProvider = getResolvedProviderForModel(selectedModel, providers, selectedProviderId);
     const protocol = getEffectiveProtocol(selectedModel, selectedProvider);
-    const declaredProtocol = getProtocol(getGenerationInputProtocolId(selectedModel));
+    const declaredProtocol = getProtocol(getGenerationInputProtocolId(selectedModel, selectedProvider));
     const protocolCard = describeVideoProtocolCard(declaredProtocol, selectedModel?.modelId);
     const protocolMeta = getVideoProtocolOptionMeta(protocol);
     const doubaoRatioOptions = DOUBAO_VIDEO_RATIO_OPTIONS;
@@ -1356,6 +1356,28 @@ function renderCustomParamsBody(id, restoreData = {}) {
     `;
 }
 
+function renderArkInferenceBody(id, rd, { models, providers }) {
+    const model = getSelectedModelForTask(models, rd.apiConfigId, 'inference');
+    const providerId = getResolvedProviderIdForModel(model, providers, rd.providerId);
+    const providerOptions = getModelProviders(model, providers).map(provider =>
+        `<option value="${escapeHtml(provider.id)}" ${providerId === provider.id ? 'selected' : ''}>${escapeHtml(provider.name || provider.id)}</option>`
+    ).join('');
+    return `
+        ${renderNodeModelSettings(id, renderApiConfigOptions(models, providers, rd.apiConfigId, 'inference'), providerOptions)}
+        <div class="node-field node-form-field">
+            <label for="${id}-prompt">文本输入</label>
+            <textarea id="${id}-prompt" rows="3">${escapeHtml(rd.prompt || '')}</textarea>
+        </div>
+        <div class="node-field node-form-field">
+            <label for="${id}-ark-params">请求参数（JSON）</label>
+            <textarea id="${id}-ark-params" rows="3" placeholder="{}" spellcheck="false">${escapeHtml(rd.arkParams || '')}</textarea>
+        </div>
+        <div class="node-field node-form-field">
+            <label for="${id}-ark-result">JSON 结果</label>
+            <textarea id="${id}-ark-result" rows="4" readonly spellcheck="false">${escapeHtml(rd.lastText || '')}</textarea>
+        </div>`;
+}
+
 function renderNodeBody(type, id, restoreData, state) {
     if (type === 'VisualStyle') return renderVisualStyleBody(id, restoreData, state);
     if (type === 'ImageImport') return renderImageImportBody(id, restoreData);
@@ -1367,6 +1389,7 @@ function renderNodeBody(type, id, restoreData, state) {
     if (type === 'VideoGenerate') return renderVideoGenerateBody(id, restoreData, state.models, state.providers);
     if (type === 'CameraControl') return renderCameraControlBody(id, restoreData);
     if (type === 'TextChat') return renderTextChatBody(id, restoreData, state.models, state.providers);
+    if (type === 'ArkInference') return renderArkInferenceBody(id, restoreData || {}, state);
     if (type === 'ImagePreview') return renderImagePreviewBody(id, restoreData);
     if (type === 'ImageMerge') return renderImageMergeBody(id);
     if (type === 'ImageCompare') return renderImageCompareBody(id);

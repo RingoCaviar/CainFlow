@@ -7,6 +7,58 @@ import { createPromptAgentCanvasAdapter } from '../js/features/prompt-agent/prom
 import { projectPlanConnections } from '../js/features/prompt-agent/prompt-agent-reference-inputs.js';
 import { normalizeCanvasPlan } from '../js/features/prompt-agent/prompt-agent-canvas-plan.js';
 import '../js/features/execution/protocols/openai.js';
+import '../js/features/execution/protocols/ark-video.js';
+
+test('Agent and saved Canvas MCP expose Ark inference fields and validate the same JSON parameters', async () => {
+    const workflowId = 'ark-workflow';
+    const nodes = [{ id: 'ark', type: 'ArkInference', prompt: '向量输入', arkParams: '{}', apiConfigId: 'embedding' }];
+    const agent = createPromptAgentCanvasAdapter({
+        state: { nodes: new Map(nodes.map(node => [node.id, node])), connections: [], selectedNodes: new Set(), models: [], providers: [] },
+        serializeNodes: () => nodes, getWorkflowId: () => workflowId
+    });
+    const { dispatch } = createSavedCanvasDocument({ document: { workflowId, nodes, connections: [] }, revision: 'r1' });
+    const scope = { workflowId, revision: 'r1' };
+    const context = agent.context(['ark']);
+    const { result } = await dispatch('read_canvas', scope);
+    assert.deepEqual(result.nodes[0].parameters, context.nodes[0].parameters);
+    assert.deepEqual(context.nodes[0].parameters, { prompt: '向量输入', arkParams: '{}' });
+    const plan = arkParams => ({ version: 1, steps: [{ id: 'params', nodeId: 'ark', type: 'ArkInference', execute: false,
+        parameters: { arkParams } }] });
+    assert.throws(() => normalizeCanvasPlan(plan('[]'), context, { mentionedIds: ['ark'] }), /有效的 JSON 对象/);
+    await assert.rejects(dispatch('edit_canvas', { ...scope, plan: plan('[]') }), { code: 'invalid_arguments' });
+    const changed = await dispatch('edit_canvas', { ...scope, plan: plan('{"dimensions":2}') });
+    assert.equal(changed.document.nodes[0].arkParams, '{"dimensions":2}');
+});
+
+test('Agent and saved Canvas MCP use the Ark video prompt and ratio instead of stale legacy values', async () => {
+    const workflowId = 'ark-video-workflow';
+    const node = { id: 'video', type: 'VideoGenerate', apiConfigId: 'video-model', providerId: 'ark',
+        prompt: '旧提示词', aspect: '16:9', protocolParams: { prompt: '方舟提示词', ratio: '3:4', referenceVideoUrls: 'https://private.test/video' } };
+    const models = [{ id: 'video-model', taskType: 'video', protocol: 'doubao-video', modelId: 'ep-private', providerIds: ['ark'] }];
+    const providers = [{ id: 'ark', endpoint: 'https://ark.cn-beijing.volces.com/api/v3', apikey: 'hidden-key' }];
+    const live = { ...node, generationInputProjection: { protocolId: 'ark-video' } };
+    const agent = createPromptAgentCanvasAdapter({
+        state: { nodes: new Map([[node.id, live]]), connections: [], selectedNodes: new Set(), models, providers },
+        documentRef: { getElementById: id => id === 'video-param-ratio' ? { options: [{ value: '3:4' }, { value: 'adaptive' }] } : null },
+        serializeNodes: () => [node], getWorkflowId: () => workflowId
+    });
+    const scope = { workflowId, revision: 'r1' };
+    const saved = createSavedCanvasDocument({ document: { workflowId, nodes: [node], connections: [] }, revision: 'r1', models, providers });
+    const context = agent.context(['video']);
+    const initial = (await saved.dispatch('read_canvas', scope)).result.nodes[0];
+    assert.deepEqual(initial.parameters, { prompt: '方舟提示词', aspect: '3:4' });
+    assert.deepEqual(context.nodes[0].parameters, initial.parameters);
+    assert.ok(initial.parameterOptions.aspect.includes('adaptive'));
+    assert.ok(context.nodes[0].parameterOptions.aspect.includes('adaptive'));
+    assert.doesNotMatch(JSON.stringify(initial), /hidden-key|private\.test/);
+
+    const plan = { version: 1, steps: [{ id: 'edit', nodeId: node.id, type: node.type, execute: false,
+        parameters: { prompt: '更新后', aspect: 'adaptive' } }] };
+    assert.doesNotThrow(() => normalizeCanvasPlan(plan, context, { mentionedIds: [node.id] }));
+    const result = await saved.dispatch('edit_canvas', { ...scope, plan });
+    assert.deepEqual(result.document.nodes[0].protocolParams,
+        { prompt: '更新后', ratio: 'adaptive', referenceVideoUrls: 'https://private.test/video' });
+});
 
 test('Agent and saved Canvas MCP expose file metadata but can only bind files through the desktop', async () => {
     const document = { workflowId: 'files-workflow', connections: [], nodes: [

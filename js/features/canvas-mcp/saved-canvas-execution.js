@@ -19,11 +19,13 @@ import { createFileImportRunReader, fileImportOutput, findImageFileSource, getFi
 import { FILE_ATTACHMENTS_PORT } from '../execution/model-file-attachments.js';
 import { migrateLegacyWorkflowData } from '../persistence/legacy-node-migration.js';
 import { normalizeVisualStyle } from '../visual-style/visual-style.js';
+import { executeArkInference } from '../execution/ark-inference.js';
+import { getResolvedProviderForModel, normalizeModelTaskType } from '../execution/provider-request-utils.js';
 import { generateSavedImages, generateSavedVideos, runSavedConversation, savedExecutionError } from './saved-canvas-provider-execution.js';
 
 export const SAVED_EXECUTABLE_TYPES = Object.freeze([
     'Text', 'TextMerge', 'TextSplit', 'CustomParams', 'TextChat', 'ImageImport', 'ImagePreview', 'ImageMerge',
-    'ImageCompare', 'VisualStyle', 'CameraControl', 'ImageGenerate', 'VideoGenerate'
+    'ImageCompare', 'VisualStyle', 'CameraControl', 'ImageGenerate', 'VideoGenerate', 'ArkInference'
 ]);
 
 const imageData = /^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/i;
@@ -198,7 +200,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             if (port === 'text' && node.data.mergeOutputEnabled) return parts;
             if (/^part_\d+$/.test(port)) return parts[Number(port.slice(5)) - 1];
         }
-        if (port === 'text' && node.type === 'TextChat') return node.data.lastText || undefined;
+        if (port === 'text' && ['TextChat', 'ArkInference'].includes(node.type)) return node.data.lastText || undefined;
         if (port === 'text') return node.data.texts?.length ? node.data.texts : node.data.text || node.data.cameraPrompt;
         return undefined;
     }
@@ -293,6 +295,22 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 const lastText = texts.at(-1);
                 writeNode(node, { lastText, lastResponse: escapeHtml(lastText).replace(/\n/g, '<br>'), isSucceeded: true });
                 return { text: texts };
+            }
+            case 'ArkInference': {
+                const model = state.models.find(item => item.id === node.data.apiConfigId && normalizeModelTaskType(item.taskType, item) === 'inference');
+                const provider = model && getResolvedProviderForModel(model, state.providers, node.data.providerId);
+                const payload = await executeArkInference({
+                    model, provider, signal: nodeSignal,
+                    requestProvider: model?.protocol === 'ark-audio'
+                        ? request => requestProvider({ ...request, timeoutSeconds: 1800 })
+                        : requestProvider,
+                    input: getPrimaryTextInput(inputs.prompt) || node.data.prompt,
+                    params: inputs.params ?? node.data.arkParams
+                });
+                nodeSignal?.throwIfAborted();
+                const text = JSON.stringify(payload, null, 2);
+                writeNode(node, { lastText: text, isSucceeded: true });
+                return { text };
             }
             case 'ImageImport': {
                 const images = await savedImages(node);

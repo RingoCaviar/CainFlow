@@ -231,7 +231,7 @@ test('dragging an image output onto blank canvas creates a node with an immediat
     });
 });
 
-const allTypes = ['ImageImport', 'ImageCompare', 'ImageMerge', 'ImageResize', 'ColorReset', 'ImageGenerate', 'ECommerceImageSet', 'ProductRetouch', 'VideoGenerate', 'CameraControl', 'CustomParams', 'TextChat', 'Text', 'TextMerge', 'TextSplit', 'ImagePreview', 'VisualStyle'];
+const allTypes = ['ImageImport', 'ImageCompare', 'ImageMerge', 'ImageResize', 'ColorReset', 'ImageGenerate', 'ECommerceImageSet', 'ProductRetouch', 'VideoGenerate', 'CameraControl', 'CustomParams', 'TextChat', 'ArkInference', 'Text', 'TextMerge', 'TextSplit', 'ImagePreview', 'VisualStyle'];
 
 test('an original image can be wired through the canvas universal image input', { timeout: 30000 }, async () => {
     await withAppBrowser({ ...session, nodes: [
@@ -263,12 +263,12 @@ test('a connection created under a hovered node loses emphasis when the pointer 
 
 const inputCandidates = {
     image: ['ImageCompare', 'ImageMerge', 'ImageResize', 'ColorReset', 'ImageGenerate', 'ECommerceImageSet', 'ProductRetouch', 'VideoGenerate', 'CameraControl', 'TextChat', 'ImagePreview', 'VisualStyle'],
-    text: ['ImageGenerate', 'VideoGenerate', 'TextChat', 'Text', 'TextMerge', 'TextSplit'],
-    params: ['ImageGenerate', 'VideoGenerate', 'TextChat'], video: [], style: ['ImageGenerate', 'ECommerceImageSet']
+    text: ['ImageGenerate', 'VideoGenerate', 'TextChat', 'ArkInference', 'Text', 'TextMerge', 'TextSplit'],
+    params: ['ImageGenerate', 'VideoGenerate', 'TextChat', 'ArkInference'], video: [], style: ['ImageGenerate', 'ECommerceImageSet']
 };
 const outputCandidates = {
     image: ['ImageImport', 'ImageCompare', 'ImageMerge', 'ImageResize', 'ColorReset', 'ImageGenerate', 'ECommerceImageSet', 'ProductRetouch', 'ImagePreview'],
-    text: ['CameraControl', 'TextChat', 'Text', 'TextMerge', 'TextSplit'],
+    text: ['CameraControl', 'TextChat', 'ArkInference', 'Text', 'TextMerge', 'TextSplit'],
     params: ['CustomParams'], video: ['VideoGenerate'], style: ['VisualStyle'], file: [], any: allTypes
 };
 const retained = [

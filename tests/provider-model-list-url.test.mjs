@@ -3,6 +3,26 @@ import test from 'node:test';
 
 import { createModelSettings } from '../js/features/settings/model-settings.js';
 import { createProviderSettings } from '../js/features/settings/provider-settings.js';
+import { createFetchedModelConfig } from '../js/features/execution/model-compatibility-format.js';
+
+test('Ark discovery uses v3 and maps opaque IDs from the advertised model domains', async () => {
+    const provider = { id: 'ark', type: 'google', endpoint: 'https://ark.cn-beijing.volces.com/api/v3/responses', apikey: 'test-key' };
+    const data = [
+        { id: 'a', domain: 'VLM' }, { id: 'b', domain: 'ImageGeneration' }, { id: 'c', domain: 'VideoGeneration' },
+        { id: 'd', domain: '3DGeneration' }, { id: 'e', domain: 'Audio' }, { id: 'f', domain: 'Embedding' },
+        { id: 'models/g', domain: 'Embedding', modalities: { input_modalities: ['text', 'image'] } }
+    ];
+    const { requests, dialog } = await fetchCatalog(provider, () => ({ data }));
+    assert.deepEqual(requests.map(request => request.url), ['https://ark.cn-beijing.volces.com/api/v3/models']);
+    assert.deepEqual(dialog.models.map(fetchedModel => {
+        const { modelId, taskType, protocol } = createFetchedModelConfig({ provider, fetchedModel, taskType: fetchedModel.taskType });
+        return [modelId, taskType, protocol];
+    }), [
+        ['a', 'chat', 'ark-responses'], ['b', 'image', 'seedream'], ['c', 'video', 'ark-video'],
+        ['d', 'inference', 'ark-3d'], ['e', 'inference', 'ark-audio'],
+        ['f', 'inference', 'ark-text-embedding'], ['models/g', 'inference', 'ark-multimodal-embedding']
+    ]);
+});
 
 async function fetchCatalog(provider, routes) {
     const state = { providers: [provider], models: [], proxy: { enabled: false } };

@@ -1,6 +1,7 @@
 import { isMultiConnectionInput } from '../../nodes/reference-image-ports.js';
 import { hasKeyedCanvasSnapshot, recordedReferenceAssetKey } from './prompt-agent-result-reference.js';
 import { FILE_ATTACHMENTS_PORT } from '../execution/model-file-attachments.js';
+import { parseArkInferenceParams } from '../execution/ark-inference.js';
 import { agentNodeDefinition as getNodeDefinition, isReferencePort, normalizePlanInputs, assertReferenceInputsPreserved, referenceManifest, projectPlanConnections, matchesDisconnectPort, isAuthorizedExactDisconnect } from './prompt-agent-reference-inputs.js';
 import { CANVAS_CREATABLE_TYPES, CANVAS_FIELDS, CANVAS_NODE_PATCH_FIELDS, CANVAS_SCALAR_RULES, CANVAS_TYPES,
     canvasBaseline, cloneCanvasValue, canvasPlanExecutionNodeIds } from './prompt-agent-canvas-context.js';
@@ -445,6 +446,7 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
             if (typeof value === 'string' && value.length > (step.type === 'VisualStyle' ? (key === 'description' ? 20000 : 2000) : 25000)) fail(`参数 ${key} 过长`);
         }
         if (parameters.inputCount !== undefined && (!Number.isInteger(parameters.inputCount) || parameters.inputCount < 1 || parameters.inputCount > 20)) fail('合并输入数量必须在 1 至 20 之间');
+        if (step.type === 'ArkInference' && parameters.arkParams !== undefined) parseArkInferenceParams(parameters.arkParams);
         if (step.type === 'ImageGenerate' && !existing && (execute || Object.keys(parameters).length) && !String(parameters.prompt || '').trim()
             && ![true, 'true'].includes(parameters.protocolParams?.layer_decomposition)) fail('新建生图步骤缺少提示词');
         if (step.type === 'ImageImport' && !existing && !(step.execute === false && !step.assetKey && !step.imageId) && !/^media:/.test(step.assetKey || '')) fail('图片导入必须引用已登记的本地原图资产');

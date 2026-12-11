@@ -49,10 +49,11 @@ export function createAgentSizeSettings({ documentRef, parent, popoverId, getMod
         const model = getModel();
         let value = getValue(model?.id) || {};
         const protocol = getEffectiveProtocol(model || {}, getProvider(model));
-        const capabilities = sizeCapabilities(protocol, imageVariantId(model));
+        const modelId = imageVariantId(model, protocol);
+        const capabilities = sizeCapabilities(protocol, modelId);
         let message = !model ? '请先选择生图模型。' : '';
         if (model && Object.keys(value).length) {
-            try { value = resolveAgentSize({ protocol, modelId: imageVariantId(model), parameters: value }).patch; }
+            try { value = resolveAgentSize({ protocol, modelId, parameters: value }).patch; }
             catch (error) { message = error.message; }
         }
         displayedValue = value;

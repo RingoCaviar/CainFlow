@@ -32,7 +32,8 @@ import { imageVariantId, seedreamResultMetadata } from './seedream.js';
 import { buildImageRequestPrompt, createImageRequestPlan } from './image-request-plan.js';
 import { resolveCommerceImageGenerationSettings } from './commerce-run-preflight.js';
 import { getOpenAiImageCapabilities } from './openai-image-capabilities.js';
-import { createChatRequestPlan, executeChatRequestPlan, readChatResponseText, requestChatCompletion, resolveChatRequestTarget } from './chat-request-plan.js';
+import { createChatRequestPlan, executeChatRequestPlan, isArkChatProtocol, readChatResponseText, requestChatCompletion, resolveChatRequestTarget } from './chat-request-plan.js';
+import { createArkInferenceRequestPlan, executeArkInference } from './ark-inference.js';
 import {
     appendReferenceImages,
     clearCanonicalImageOutput,
@@ -50,9 +51,9 @@ import { isMultiConnectionInput, MAX_REFERENCE_IMAGE_COUNT, orderInputConnection
 import { appendReferenceDescriptions } from './reference-image-description.js';
 import { escapeHtml, splitTextForTextSplitNode } from '../../core/common-utils.js';
 import { generateCameraPrompt } from '../camera/camera-prompt-utils.js';
-import { createAsyncMediaExecutionApi } from './async-media-execution.js';
+import { createAsyncMediaExecutionApi, getNodeRunTimeoutSeconds } from './async-media-execution.js';
 import { getProtocolSnapshot } from './protocols/index.js';
-import { compileVideoProtocol, redactProtocolPreview } from './protocols/video-protocol-compiler.js';
+import { compileVideoProtocol, isDeclaredVideoProtocol, redactProtocolPreview } from './protocols/video-protocol-compiler.js';
 import { rememberWorkflowMediaOperation } from '../media/workflow-media-operation.js';
 import { getCommerceOutputAssetKey, orderCommerceOutputRows } from '../ecommerce-image-set/commerce-detail-page.js';
 import { buildCommerceShotReferenceInstructions, commerceConnectedStyleRevision, hasCommerceStyleReferenceChange,
@@ -609,7 +610,7 @@ export function createExecutionCoreApi({
                     applyUserFacingError(err, classifyProviderError(response.status, text, context));
                     throw err;
                 }
-                return consumeSeedreamResults(response, body, { ...request, signal, modelId: imageVariantId(modelCfg),
+                return consumeSeedreamResults(response, body, { ...request, signal, modelId: imageVariantId(modelCfg, protocol),
                     onFailure(report) {
                         if (!prepared && !singleRetry) {
                             node.data.seedreamLastFailure = report;
@@ -1531,7 +1532,7 @@ export function createExecutionCoreApi({
     }
 
     function assertImageInputCompatibility(node, inputs, settings) {
-        const reason = validateUniversalImageInputs({ state, node: { ...node, apiConfigId: settings.apiConfigId }, inputs });
+        const reason = validateUniversalImageInputs({ state, node: { ...node, apiConfigId: settings.apiConfigId, providerId: settings.providerId }, inputs });
         if (reason) throw new Error(reason);
     }
 
@@ -1588,10 +1589,11 @@ export function createExecutionCoreApi({
     function renderVideoGenerateRequestPreview(node, inputs, prompt, { modelCfg, apiCfg, protocol, declaredProtocol }) {
         const { id } = node;
         const protocolParams = node.data?.protocolParams || {};
-        const declaredPlan = Object.keys(declaredProtocol?.variants || {}).length > 0
+        const declaredPlan = isDeclaredVideoProtocol(declaredProtocol)
             ? compileVideoProtocol({
                 protocol: declaredProtocol,
                 endpoint: apiCfg.endpoint,
+                autoComplete: apiCfg.autoComplete,
                 modelId: modelCfg.modelId,
                 parameters: { ...protocolParams, prompt },
                 inputs,
@@ -1717,7 +1719,24 @@ export function createExecutionCoreApi({
         if (node.type === 'ImageGenerate') return buildImageGenerateRequestPreview(node, inputs, deferredOriginalPorts);
         if (node.type === 'VideoGenerate') return buildVideoGenerateRequestPreview(node, inputs);
         if (node.type === 'TextChat') return buildTextChatRequestPreview(node, inputs);
+        if (node.type === 'ArkInference') {
+            const options = getArkInferenceOptions(node, inputs);
+            const { operation, url, method, requestBody } = createArkInferenceRequestPlan(options);
+            return { nodeId, nodeType: node.type, protocol: operation.id, url: sanitizeRequestUrl(url), method,
+                contentType: 'application/json', model: options.model.modelId, provider: options.provider.name, requestBody };
+        }
         throw new Error('该节点没有可预览的 API 请求体');
+    }
+
+    function getArkInferenceOptions(node, inputs) {
+        const value = suffix => documentRef.getElementById(`${node.id}-${suffix}`)?.value;
+        const model = state.models.find(item => item.id === (value('apiconfig') ?? node.apiConfigId ?? node.data?.apiConfigId));
+        const provider = model && getResolvedProviderForModel(model, state.providers, value('provider') ?? node.providerId ?? node.data?.providerId);
+        return {
+            model, provider,
+            input: getPrimaryTextInput(inputs.prompt) || (value('prompt') ?? node.data?.prompt),
+            params: inputs.params ?? value('ark-params') ?? node.data?.arkParams
+        };
     }
 
     function isInlineImageData(value) {
@@ -2618,7 +2637,7 @@ export function createExecutionCoreApi({
                 const [prompt] = resolved.prompts;
 
                 if (!apiCfg.apikey) throw new Error('API 提供商密钥未配置');
-                if (!prompt && !isSeedreamLayerMode(modelCfg.protocol, settings.protocolParams)) throw new Error('请输入提示词');
+                if (!prompt && !isSeedreamLayerMode(getEffectiveProtocol(modelCfg, apiCfg), settings.protocolParams)) throw new Error('请输入提示词');
 
                 const requestPlan = createImageRequestPlan({ model: modelCfg, provider: apiCfg, settings, prompt, inputs,
                     thinking: node.data?.thinking, referenceFirst: prepared?.referenceFirst });
@@ -3096,9 +3115,10 @@ export function createExecutionCoreApi({
             const linkedFile = hasOriginalFileInput(node, state);
             const diagnosticHeaders = linkedFile ? { 'X-Cainflow-Private-Input': '1' } : {};
             const responseArea = documentRef.getElementById(`${id}-response`);
+            const requestProtocol = getEffectiveProtocol(modelCfg, apiCfg);
 
             if (!apiCfg.apikey) throw new Error('API 提供商密钥未配置');
-            if (!prompt) throw new Error('请输入提问内容');
+            if (!prompt && !isArkChatProtocol(requestProtocol)) throw new Error('请输入提问内容');
 
             showToast(`正在调用 ${modelCfg.name}...`, 'info', 5000);
             responseArea.innerHTML = '<div class="chat-response-placeholder">正在生成回复...</div>';
@@ -3107,7 +3127,6 @@ export function createExecutionCoreApi({
             try {
                 let jsonResponse = null;
                 let responseText = '';
-                const requestProtocol = getEffectiveProtocol(modelCfg, apiCfg);
                 const attachments = await prepareModelFileAttachments(inputs[FILE_ATTACHMENTS_PORT], {
                     task: 'chat'
                 }, { signal });
@@ -3246,6 +3265,25 @@ export function createExecutionCoreApi({
                 throw err;
             }
         },
+        ArkInference: async (node, inputs, signal) => {
+            const options = getArkInferenceOptions(node, inputs);
+            const { url } = createArkInferenceRequestPlan(options);
+            const proxyTimeout = String(getNodeRunTimeoutSeconds(node, state));
+            const payload = await runTrackedProviderRequest(node, options.provider, options.model, sanitizeRequestUrl(url),
+                () => executeArkInference({ ...options, signal, requestProvider: request => fetchRef('/proxy', {
+                    method: request.method,
+                    headers: getProxyHeaders(request.url, request.method, { ...request.headers, 'x-proxy-timeout': proxyTimeout }),
+                    body: request.body,
+                    signal: request.signal
+                }) }));
+            signal?.throwIfAborted();
+            const text = JSON.stringify(payload, null, 2);
+            node.data.text = text;
+            const result = documentRef.getElementById(`${node.id}-ark-result`);
+            if (result) result.value = text;
+            return { text };
+        },
+
         CustomParams: async (node, inputs) => {
             return { params: getCustomParamsFromNode(node, hasOriginalFileInput(node, state) ? inputs : undefined) };
         },

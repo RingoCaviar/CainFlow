@@ -451,7 +451,9 @@ export function createPromptAgentController({
 
     function imageSizeCapabilities() {
         const model = getSelectedImageModel();
-        return model ? sizeCapabilities(getEffectiveProtocol(model, selectedProvider(model, 'image')), imageVariantId(model)) : null;
+        if (!model) return null;
+        const protocol = getEffectiveProtocol(model, selectedProvider(model, 'image'));
+        return sizeCapabilities(protocol, imageVariantId(model, protocol));
     }
     function selectedImageParameterCapabilities() {
         const model = getSelectedImageModel();
@@ -1885,8 +1887,9 @@ export function createPromptAgentController({
         const revision = workflowRevision;
         const resolvePlanSize = (model) => {
             const context = nodeAdapter?.getContext?.(plan.targetNodeId);
-            const sameModel = !context?.model || context.model.modelId === model.modelId && context.model.protocol === model.protocol;
-            return resolveDraftImageSize({ protocol: getEffectiveProtocol(model, selectedProvider(model, 'image')), modelId: imageVariantId(model),
+            const protocol = getEffectiveProtocol(model, selectedProvider(model, 'image'));
+            const sameModel = !context?.model || context.model.modelId === model.modelId && context.model.protocol === protocol;
+            return resolveDraftImageSize({ protocol, modelId: imageVariantId(model, protocol),
                 current: sameModel ? context?.parameters : {}, defaults: conversationStore.getSize(model.id), parameters: plan.parameters,
                 sizeIntent: plan.sizeIntent, answer: plan.sizeAnswer, sources: plan.parameterSources });
         };

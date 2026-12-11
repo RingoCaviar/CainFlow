@@ -2,8 +2,28 @@
  * 维护模型兼容格式的统一注册表，作为设置页、节点 UI 与执行层的单一来源。
  */
 import { getAllProtocols, getProtocol } from './protocols/index.js';
+import { ARK_INFERENCE_OPERATIONS } from './ark-inference.js';
 
 const MODEL_PROTOCOLS = Object.freeze({
+    ...Object.fromEntries(Object.entries(ARK_INFERENCE_OPERATIONS).map(([id, operation]) => [id, {
+        id, label: operation.label, defaultTaskTypes: ['inference'], helpText: operation.helpText
+    }])),
+    'ark-chat': Object.freeze({
+        id: 'ark-chat', label: '火山方舟 Chat Completions', defaultTaskTypes: ['chat'],
+        helpText: '调用方舟 /api/v3/chat/completions。可使用模型 ID、推理接入点 ID 或供应商配置的别名。'
+    }),
+    'ark-responses': Object.freeze({
+        id: 'ark-responses', label: '火山方舟 Responses', defaultTaskTypes: ['chat'],
+        helpText: '调用方舟 /api/v3/responses。按模型能力接收文本、图片、视频、音频和文件。'
+    }),
+    'ark-video': Object.freeze({
+        id: 'ark-video', label: '火山方舟视频生成', defaultTaskTypes: ['video'],
+        helpText: '在方舟 /api/v3/contents/generations/tasks 提交视频生成任务并查询结果。'
+    }),
+    seedream: Object.freeze({
+        id: 'seedream', label: '火山方舟 Seedream', defaultTaskTypes: ['image'],
+        helpText: '调用方舟 /api/v3/images/generations。可使用任意模型 ID，已知版本用于预填参数。'
+    }),
     google: Object.freeze({
         id: 'google',
         label: 'Google / Gemini',

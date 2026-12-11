@@ -46,9 +46,7 @@ const STANDARD_PROTOCOL_FIELDS = new Set([
 export function getImageGenerateExtraProtocol(protocol, modelId, drafts = {}) {
     if (!protocol?.parameters) return null;
     if (protocol.id === 'seedream') {
-        const resolved = resolveDeclarativeProtocolVariant(protocol, modelId);
-        if (!resolved.matched) return null;
-        protocol = resolved.configuration;
+        protocol = resolveDeclarativeProtocolVariant(protocol, modelId).configuration;
     }
     const capabilities = protocol.id === 'openai' ? getOpenAiImageCapabilities(modelId) : null;
     const outputFormats = capabilities?.outputFormats || [];

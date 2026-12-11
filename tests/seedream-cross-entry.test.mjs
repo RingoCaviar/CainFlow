@@ -49,11 +49,12 @@ const versions = [
     ['doubao-seedream-5-0-flash-260915', { layer_decomposition: 'true' },
         { layer_decomposition: 'true', text_recognition: 'true' }],
     ['doubao-seedream-5-5-261028', { layer_decomposition: 'true', layer_max_images: 4, text_recognition: 'true' },
-        { layer_decomposition: 'false', text_recognition: 'true' }]
+        { layer_decomposition: 'false', text_recognition: 'true' }],
+    ['', { watermark: 'false', response_format: 'b64_json' }, { response_format: 'invalid' }]
 ];
 
 for (const [version, legal, invalid] of versions) {
-    test(`Agent and saved MCP enforce the same Seedream options on ${version}`, async () => {
+    test(`Agent and saved MCP enforce the same Seedream options on ${version || 'an unbound endpoint'}`, async () => {
         const model = { id: 'm', modelId: 'ep-private', seedreamModelId: version, taskType: 'image',
             protocol: 'seedream', providerIds: [provider.id] };
         const scope = { workflowId: 'authorized', revision: 'stored-1' };

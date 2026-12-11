@@ -1,9 +1,11 @@
-import { imageVariantId, seedreamModels } from './seedream.js';
+import { getSeedreamProfile, imageVariantId } from './seedream.js';
+import { normalizeProviderEndpointUrl, resolveArkProviderUrl } from './ark-provider-url.js';
 import { normalizeThinkingConfig } from './thinking-config.js';
 /**
  * 统一封装供应商请求协议、模型能力与图片响应解析逻辑。
  */
 import {
+    getModelProtocolConfig,
     getVideoProtocolOptionMeta as getRegisteredVideoProtocolOptionMeta,
     getProtocolSelectOptions,
     isKnownModelProtocol
@@ -13,7 +15,8 @@ import { getPrimaryImageInput, normalizeImageList } from './execution-data-utils
 import { fileAttachmentError, googleFileAttachmentParts } from './model-file-attachments.js';
 import { getOpenAiImageCapabilities, OPENAI_GIF_FRAME_PARAMETERS } from './openai-image-capabilities.js';
 import { getGoogleImageCapabilities } from './google-image-capabilities.js';
-import { requireModelCompatibilityFormat } from './model-compatibility-format.js';
+import { getArkModelProtocol, requireModelCompatibilityFormat } from './model-compatibility-format.js';
+import { getArkInferenceOperation } from './ark-inference.js';
 import {
     OPENAI_IMAGE_RESOLUTION_OPTIONS,
     getImageAspectOptionsForProtocol,
@@ -22,6 +25,8 @@ import {
     resolveImageRequestSize,
     validateOpenAiImageSize
 } from './image-generation-size.js';
+
+export { normalizeProviderEndpointUrl } from './ark-provider-url.js';
 
 export {
     GOOGLE_IMAGE_RESOLUTION_OPTIONS,
@@ -173,7 +178,9 @@ export function getModelOptionLabel(model = {}, providers = null) {
 }
 
 export function normalizeModelTaskType(taskType, model = {}) {
-    if (taskType === 'image' || taskType === 'chat' || taskType === 'video') return taskType;
+    if (['image', 'chat', 'video', 'inference'].includes(taskType)) return taskType;
+    const protocolTasks = getModelProtocolConfig(model?.protocol)?.defaultTaskTypes;
+    if (protocolTasks?.length === 1) return protocolTasks[0];
 
     const fingerprint = `${model?.name || ''} ${model?.modelId || ''}`.toLowerCase();
     if (
@@ -236,7 +243,8 @@ export function normalizeModelProtocol(protocol, model = {}, provider = null) {
     if (isKnownModelProtocol(savedProtocol)) {
         return savedProtocol;
     }
-    return getProtocolValue(savedProtocol)
+    return getArkModelProtocol(provider, normalizeModelTaskType(model?.taskType, model))
+        || getProtocolValue(savedProtocol)
         || getProtocolValue(provider?.type)
         || inferProtocolFromEndpoint(provider?.endpoint)
         || getFingerprintProtocol(model)
@@ -244,27 +252,30 @@ export function normalizeModelProtocol(protocol, model = {}, provider = null) {
 }
 
 export function getEffectiveProtocol(modelCfg = {}, apiCfg = null) {
-    return normalizeModelProtocol(modelCfg?.protocol, modelCfg, apiCfg);
+    const taskType = normalizeModelTaskType(modelCfg?.taskType, modelCfg);
+    return getArkModelProtocol(apiCfg, taskType, modelCfg?.protocol) || normalizeModelProtocol(modelCfg?.protocol, modelCfg, apiCfg);
 }
 
-export function getGenerationInputProtocolId(modelCfg = {}) {
-    return normalizeModelProtocol(modelCfg?.protocol, modelCfg, null);
+export function getGenerationInputProtocolId(modelCfg = {}, apiCfg = null) {
+    return getEffectiveProtocol(modelCfg, apiCfg);
 }
 
 export function getImageResolutionOptionsForModel(model = {}, providers = null, preferredProviderId = '') {
     const provider = getResolvedProviderForModel(model, providers, preferredProviderId);
     const protocol = getEffectiveProtocol(model, provider);
-    return getImageResolutionOptionsForProtocol(protocol, imageVariantId(model));
+    return getImageResolutionOptionsForProtocol(protocol, imageVariantId(model, protocol));
 }
 
 export function getImageAspectOptionsForModel(model = {}, providers = null, preferredProviderId = '') {
     const provider = getResolvedProviderForModel(model, providers, preferredProviderId);
-    return getImageAspectOptionsForProtocol(getEffectiveProtocol(model, provider), imageVariantId(model));
+    const protocol = getEffectiveProtocol(model, provider);
+    return getImageAspectOptionsForProtocol(protocol, imageVariantId(model, protocol));
 }
 
 export function normalizeImageResolutionForModel(resolution, model = {}, providers = null, preferredProviderId = '') {
     const provider = getResolvedProviderForModel(model, providers, preferredProviderId);
-    return normalizeImageSizeControls({ resolution }, getEffectiveProtocol(model, provider), imageVariantId(model)).resolution;
+    const protocol = getEffectiveProtocol(model, provider);
+    return normalizeImageSizeControls({ resolution }, protocol, imageVariantId(model, protocol)).resolution;
 }
 
 function isOpenAiImageResolutionOptionValid(option) {
@@ -282,16 +293,18 @@ export function validateOpenAiImageResolutionOptions(options = OPENAI_IMAGE_RESO
 export function normalizeModelConfig(model = {}, index = 0, providers = null) {
     const providerIds = getModelProviderIds(model);
     const provider = getResolvedProviderForModel({ ...model, providerIds }, providers);
+    const protocol = normalizeModelProtocol(model?.protocol, model, provider);
+    const taskType = normalizeModelTaskType(model?.taskType, model);
     return {
         id: String(model?.id || `mod_import_${index + 1}`),
         name: typeof model?.name === 'string' && model.name.trim() ? model.name.trim() : `导入模型 ${index + 1}`,
         modelId: typeof model?.modelId === 'string' ? model.modelId : '',
         providerIds,
-        ...(model?.protocol === 'seedream' && typeof model.seedreamModelId === 'string' ? { seedreamModelId: model.seedreamModelId } : {}),
+        ...(taskType === 'image' && typeof model.seedreamModelId === 'string' ? { seedreamModelId: model.seedreamModelId } : {}),
         ...(normalizeThinkingConfig(model?.thinking) ? { thinking: normalizeThinkingConfig(model.thinking) } : {}),
         providerId: providerIds[0] || '',
-        taskType: normalizeModelTaskType(model?.taskType, model),
-        protocol: normalizeModelProtocol(model?.protocol, model, provider),
+        taskType,
+        protocol: taskType === 'image' && model.protocol === 'openai' ? 'openai' : protocol,
         ...(['none', 'web', 'images'].includes(model?.agentSearch) ? { agentSearch: model.agentSearch }
             : model?.agentSearch !== undefined ? { agentSearch: 'none' } : {}),
         ...(Number.isSafeInteger(model?.autoCompactTokenLimit) && model.autoCompactTokenLimit > 0
@@ -301,14 +314,6 @@ export function normalizeModelConfig(model = {}, index = 0, providers = null) {
 
 export function getModelsForTask(models = [], taskType) {
     return models.filter((model) => normalizeModelTaskType(model?.taskType, model) === taskType);
-}
-
-export function normalizeProviderEndpointUrl(endpoint) {
-    const raw = String(endpoint || '').trim();
-    if (!raw) return '';
-    if (raw.includes('://')) return raw;
-    const arkHost = /^ark\.[a-z0-9-]+\.volces\.com(?=[:/?#]|$)/i.test(raw);
-    return `${arkHost ? 'https' : 'http'}://${raw}`;
 }
 
 function getBaseEndpoint(endpoint) {
@@ -392,7 +397,19 @@ function hasOpenAiReferenceImages(inputs = {}) {
 }
 
 export function resolveProviderUrl(apiCfg, modelCfg, taskType, options = {}) {
-    requireModelCompatibilityFormat(modelCfg);
+    const protocol = requireModelCompatibilityFormat({ ...modelCfg, taskType }, apiCfg);
+    const arkOperation = getArkInferenceOperation(protocol);
+    if (arkOperation) return resolveArkProviderUrl(apiCfg, arkOperation.path, { taskId: options.taskId });
+    if (protocol === 'ark-chat') return resolveArkProviderUrl(apiCfg, '/chat/completions');
+    if (protocol === 'ark-responses') return resolveArkProviderUrl(apiCfg, '/responses');
+    if (protocol === 'ark-video') {
+        return resolveArkProviderUrl(apiCfg, '/contents/generations/tasks', {
+            taskId: options.action === 'query' ? options.videoId || options.taskId : undefined
+        });
+    }
+    if (taskType === 'image' && protocol === 'seedream' && modelCfg.protocol === 'openai') {
+        return resolveArkProviderUrl({ ...apiCfg, autoComplete: true }, '/images/generations');
+    }
     if (apiCfg?.autoComplete === false) {
         const endpoint = normalizeProviderEndpointUrl(apiCfg?.endpoint);
         const protocol = getEffectiveProtocol(modelCfg, apiCfg);
@@ -424,7 +441,6 @@ export function resolveProviderUrl(apiCfg, modelCfg, taskType, options = {}) {
         return endpoint;
     }
 
-    const protocol = getEffectiveProtocol(modelCfg, apiCfg);
     const base = normalizeAutoCompleteBase(apiCfg?.endpoint, protocol);
     if (protocol === 'google') {
         return `${base}/v1beta/models/${encodeURIComponent(modelCfg.modelId)}:generateContent?key=${apiCfg.apikey}`;
@@ -432,8 +448,7 @@ export function resolveProviderUrl(apiCfg, modelCfg, taskType, options = {}) {
 
     if (taskType === 'image') {
         if (protocol === 'seedream') {
-            const root = normalizeProviderEndpointUrl(apiCfg.endpoint).replace(/\/+$/, '').replace(/\/api\/v3(?:\/images\/generations)?$/i, '');
-            return `${root}/api/v3/images/generations`;
+            return resolveArkProviderUrl(apiCfg, '/images/generations');
         }
         if (protocol === 'ttapi') {
             return `${normalizeTtapiBase(base)}/gemini/image/generate`;
@@ -1301,8 +1316,10 @@ export function extractImageResult(apiCfg, result, modelCfg = null, requestedOut
     const base64Data = firstImage.b64_json || firstImage.b64Json || '';
     if (base64Data) {
         const formats = ['png', 'jpeg', 'webp', 'gif', 'svg'];
-        const outputFormat = [protocol === 'seedream' ? firstImage.output_format : undefined, result.output_format, requestedOutputFormat,
-            protocol === 'seedream' ? seedreamModels[imageVariantId(modelCfg)]?.defaultFormat : undefined].find(format => formats.includes(format)) || 'png';
+        const seedream = protocol === 'seedream';
+        const formatFromBytes = seedream && (base64Data.startsWith('/9j/') ? 'jpeg' : base64Data.startsWith('iVBORw0KGgo') ? 'png' : '');
+        const outputFormat = [seedream ? firstImage.output_format : undefined, result.output_format, requestedOutputFormat,
+            formatFromBytes, seedream ? getSeedreamProfile(imageVariantId(modelCfg, protocol))?.defaultFormat : undefined].find(format => formats.includes(format)) || 'png';
         const mimeType = outputFormat === 'svg' ? 'image/svg+xml' : `image/${outputFormat}`;
         return { dataUrl: `data:${mimeType};base64,${base64Data}` };
     }

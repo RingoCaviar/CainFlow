@@ -1,4 +1,4 @@
-import { imageVariantId, seedreamModels } from '../features/execution/seedream.js';
+import { getSeedreamProfile, imageVariantId } from '../features/execution/seedream.js';
 import { normalizeImageList } from '../features/execution/execution-data-utils.js';
 import { isOriginalFileImport, isOriginalFileUrl } from '../features/workflow/file-import.js';
 import { getImageOutputAssets } from './image-output-projection.js';
@@ -280,14 +280,16 @@ export function createImageReferenceOverview({ state, documentRef, getCachedOutp
                         render(nodeId);
                         const complete = images.every(Boolean);
                         const selected = state.models?.find(model => model.id === (target.apiConfigId || target.data?.apiConfigId));
-                        const version = seedreamModels[imageVariantId(selected)];
-                        const canAnnotate = target.type === 'ImageGenerate' && selected?.protocol === 'seedream' && version && version.label !== '4.0';
+                        const selectedProfile = () => resolveImageGenerationInputContract(state, target).protocolId === 'seedream'
+                            ? getSeedreamProfile(imageVariantId(selected, 'seedream')) : undefined;
+                        const version = target.type === 'ImageGenerate' ? selectedProfile() : undefined;
+                        const canAnnotate = version && version.label !== '4.0';
                         const reference = canAnnotate ? {
                             target, source: group.source, connection: group.connection, count: group.count,
                             isCurrent: () => getWorkflowId() === workflowId && state.nodes.get(nodeId) === target &&
                                 state.nodes.get(group.source.id) === group.source && state.connections.includes(group.connection) &&
                                 !state.runningNodeIds?.has(nodeId) && !state.runningNodeIds?.has(group.source.id) &&
-                                (target.apiConfigId || target.data?.apiConfigId) === selected.id && seedreamModels[imageVariantId(selected)] === version &&
+                                (target.apiConfigId || target.data?.apiConfigId) === selected.id && selectedProfile() === version &&
                                 sameList(group.assets, assetsOf(group.source)) &&
                                 (group.assets.length > 0 || sameList(group.images, normalizeImageList(getPreviewOutput(group.source, group.connection.from.port))))
                         } : undefined;

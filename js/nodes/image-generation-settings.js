@@ -1,13 +1,13 @@
 import { getProtocolVariantDraftKey } from './protocol-variant-drafts.js';
 
 // Both node bindings and the global model settings refresh these controls.
-export function imageSizeControlsForVariant(node, select, model, modelId, controls) {
+export function imageSizeControlsForVariant(node, select, protocol, modelId, controls) {
     if (!node?.data || !select.dataset) return controls;
-    const key = getProtocolVariantDraftKey(model?.protocol, modelId);
+    const key = getProtocolVariantDraftKey(protocol, modelId);
     const previous = select.dataset.sizeVariant || node.data.protocolVariantKey;
     select.dataset.sizeVariant = key || '';
     if (!key || !previous || previous === key ||
-        (model?.protocol !== 'seedream' && !previous.startsWith('seedream:'))) return controls;
+        (protocol !== 'seedream' && !previous.startsWith('seedream:'))) return controls;
     const drafts = node.data.imageSizeDrafts ||= {};
     drafts[previous] = { ...controls };
     return drafts[key] || controls;

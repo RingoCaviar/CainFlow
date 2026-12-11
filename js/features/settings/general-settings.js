@@ -588,14 +588,14 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
                     <div class="general-settings-field-divider" aria-hidden="true"></div>
                     <div class="card-field">
                         <div class="general-settings-control-row">
-                            ${dialogs.renderGeneralSettingsHelpLabel('视频生成超时', '视频创建与轮询使用此独立阈值。视频工作流不会使用图片请求超时。', { emphasis: true, controlId: 'setting-video-timeout-enabled' })}
+                            ${dialogs.renderGeneralSettingsHelpLabel('视频与方舟生成超时', '适用于视频生成，以及方舟的音频与 3D 生成。', { emphasis: true, controlId: 'setting-video-timeout-enabled' })}
                             <label class="toggle-switch">
                                 <input type="checkbox" id="setting-video-timeout-enabled" ${state.videoRequestTimeoutEnabled ? 'checked' : ''}>
                                 <span class="toggle-slider"></span>
                             </label>
                         </div>
                         <div class="general-settings-inline-input" style="display:flex; align-items:center; gap:8px; opacity:${state.videoRequestTimeoutEnabled ? '1' : '0.55'};">
-                            <input type="number" id="setting-video-timeout-minutes" aria-label="视频生成超时分钟数" value="${Math.max(1, Math.ceil((state.videoRequestTimeoutSeconds || 1800) / 60))}" min="1" step="1" ${state.videoRequestTimeoutEnabled ? '' : 'disabled'} style="flex:1" />
+                            <input type="number" id="setting-video-timeout-minutes" aria-label="视频与方舟生成超时分钟数" value="${Math.max(1, Math.ceil((state.videoRequestTimeoutSeconds || 1800) / 60))}" min="1" step="1" ${state.videoRequestTimeoutEnabled ? '' : 'disabled'} style="flex:1" />
                             <span style="font-size:11px; color:var(--text-dim); min-width:20px;">分钟</span>
                         </div>
                     </div>

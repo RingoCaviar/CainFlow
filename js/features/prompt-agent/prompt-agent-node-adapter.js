@@ -4,6 +4,7 @@ import { replaceAgentSizeFields, resolveAgentSize, sizeFields } from './prompt-a
 import { resolveAgentProvider } from './prompt-agent-provider.js';
 import { getEffectiveProtocol, getGenerationInputProtocolId, getModelProviders, getModelsForTask, getResolvedProviderForModel } from '../execution/provider-request-utils.js';
 import { getModelProtocolConfig } from '../execution/model-protocol-registry.js';
+import { getArkModelProtocol } from '../execution/model-compatibility-format.js';
 import { normalizeImageSizeControls } from '../execution/image-generation-size.js';
 import { validateSeedreamParameterPatch, normalizePromptAgentParameters, readPromptAgentParameterSchema, getPromptAgentControl, openAiImageParameterFormats, supportsOpenAiTransparentFormat }
     from './prompt-agent-parameters.js';
@@ -20,8 +21,8 @@ import { getImageDescription, setImageDescription } from '../execution/reference
 export function getAvailablePromptAgentImageModels(models = [], providers = []) {
     return getModelsForTask(models, 'image').filter((model) =>
         model?.id && String(model.modelId || '').trim()
-        && getModelProtocolConfig(model.protocol)?.defaultTaskTypes.includes('image')
-        && getModelProviders(model, providers).some((provider) => String(provider.endpoint || '').trim())
+        && getModelProviders(model, providers).some(provider => String(provider.endpoint || '').trim()
+            && getModelProtocolConfig(getArkModelProtocol(provider, 'image', model.protocol) || model.protocol)?.defaultTaskTypes.includes('image'))
     );
 }
 
@@ -190,11 +191,12 @@ export function createPromptAgentNodeAdapter({
         const modelId = readValue(node, 'apiconfig', node.apiConfigId || '');
         const model = state.models?.find((candidate) => candidate.id === modelId);
         const provider = getResolvedProviderForModel(model, state.providers, readValue(node, 'provider', node.providerId || ''));
+        const protocol = getEffectiveProtocol(model, provider);
         const output = getReferenceImageDescriptor(state, { from: { nodeId: node.id, port: 'image' }, to: { port: '' } });
         const localPrompt = readValue(node, 'prompt', node.data?.prompt ?? '');
         const promptSource = getPromptSource(node);
         const parameterSchema = readPromptAgentParameterSchema(documentRef, node.id, node,
-            { canChangeOpenAiOutputFormat: getEffectiveProtocol(model, provider) === 'openai', seedream: getEffectiveProtocol(model, provider) === 'seedream' });
+            { canChangeOpenAiOutputFormat: protocol === 'openai', seedream: protocol === 'seedream' });
         if (parameterSchema.protocolParams?.properties.systemPrompt) {
             protocolParams.systemPrompt = readValue(node, 'param-systemPrompt', protocolParams.systemPrompt ?? '');
         }
@@ -205,7 +207,7 @@ export function createPromptAgentNodeAdapter({
             promptSource,
             negativePrompt: readValue(node, 'param-negative_prompt', protocolParams.negative_prompt || node.data?.promptAgentNegativePrompt || ''),
             parameterSchema,
-            model: model ? { modelId: model.modelId, protocol: model.protocol } : null,
+            model: model ? { modelId: model.modelId, protocol } : null,
             parameters: {
                 aspectRatio: readValue(node, 'aspect', node.data?.aspect || ''),
                 resolution: readValue(node, 'resolution', node.data?.resolution || ''),
@@ -281,7 +283,8 @@ export function createPromptAgentNodeAdapter({
         const node = plan.targetNodeId ? state?.nodes?.get(plan.targetNodeId) : null;
         if (node?.type === 'ImageGenerate') preflightPromptChange(node, plan);
         const selectedModel = state?.models?.find(candidate => candidate.id === modelId);
-        const layerMode = isSeedreamLayerMode(selectedModel?.protocol, { ...node?.data?.protocolParams, ...plan.parameters?.protocolParams });
+        const selectedProvider = getResolvedProviderForModel(selectedModel, state?.providers, providerId);
+        const layerMode = isSeedreamLayerMode(getEffectiveProtocol(selectedModel, selectedProvider), { ...node?.data?.protocolParams, ...plan.parameters?.protocolParams });
         if ((!node || plan.prompt !== undefined) && !(layerMode && (plan.prompt == null || typeof plan.prompt === 'string'))
             && (typeof plan.prompt !== 'string' || !plan.prompt.trim())) {
             throw new Error('方案缺少可用的提示词，请先整理生图方案。');
@@ -298,10 +301,11 @@ export function createPromptAgentNodeAdapter({
             .find((candidate) => candidate.id === modelId);
         if (!model) throw new Error('所选生图模型已不可用，请在 Agent 面板重新选择或检查模型与 Provider 配置。');
         const provider = resolveAgentProvider(model, state?.providers || [], providerId);
+        const protocol = getEffectiveProtocol(model, provider);
         if (Object.keys(sizeFields(plan.parameters)).length) {
             const current = node && readValue(node, 'apiconfig', node.apiConfigId || '') === model.id
                 ? getContext(node.id)?.parameters : {};
-            resolveAgentSize({ protocol: getEffectiveProtocol(model, provider), modelId: imageVariantId(model), current, parameters: plan.parameters });
+            resolveAgentSize({ protocol, modelId: imageVariantId(model, protocol), current, parameters: plan.parameters });
         }
         if (node) {
             configureTarget(node, model, provider);
@@ -337,7 +341,7 @@ export function createPromptAgentNodeAdapter({
             let input = plan.parameters || {};
             const changesLayerMode = protocol === 'seedream' && Object.hasOwn(input.protocolParams || {}, 'layer_decomposition');
             if (Object.keys(sizeFields(input)).length || changesLayerMode) {
-                const size = resolveAgentSize({ protocol, modelId: imageVariantId(sizeModel), current: sizeContext?.parameters, parameters: input });
+                const size = resolveAgentSize({ protocol, modelId: imageVariantId(sizeModel, protocol), current: sizeContext?.parameters, parameters: input });
                 input = replaceAgentSizeFields(input, size.patch);
             }
             let schema = changesLayerMode ? readPromptAgentParameterSchema(documentRef, node.id, node, { seedream: true,
@@ -446,7 +450,7 @@ export function createPromptAgentNodeAdapter({
                 aspect: sizePlan.aspectRatio ?? readValue(node, 'aspect', node.data?.aspect || ''),
                 customWidth: sizePlan.customWidth ?? readValue(node, 'custom-resolution-width', node.data?.customWidth || ''),
                 customHeight: sizePlan.customHeight ?? readValue(node, 'custom-resolution-height', node.data?.customHeight || '')
-            }, protocol, imageVariantId(sizeModel));
+            }, protocol, imageVariantId(sizeModel, protocol));
             Object.assign(node.data, controls);
             writeValue(node, 'resolution', controls.resolution);
             writeValue(node, 'aspect', controls.aspect);

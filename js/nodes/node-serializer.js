@@ -245,6 +245,15 @@ export function createNodeSerializer({ state, documentRef }) {
                 }
             }
 
+            if (node.type === 'ArkInference') {
+                serialized.apiConfigId = documentRef.getElementById(`${id}-apiconfig`)?.value ?? node.apiConfigId ?? '';
+                serialized.providerId = documentRef.getElementById(`${id}-provider`)?.value ?? node.providerId ?? '';
+                serialized.prompt = documentRef.getElementById(`${id}-prompt`)?.value ?? node.data?.prompt ?? '';
+                serialized.arkParams = documentRef.getElementById(`${id}-ark-params`)?.value ?? node.data?.arkParams ?? '';
+                serialized.lastText = node.data?.text || '';
+                serialized.isSucceeded = node.isSucceeded === true;
+            }
+
             if (node.type === 'ImageSave') {
                 if (node.autoAddedForGeneration === true) serialized.autoAddedForGeneration = true;
                 serialized.filename = readImageSaveFilename(node);

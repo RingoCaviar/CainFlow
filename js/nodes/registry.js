@@ -14,6 +14,7 @@ import { colorResetNode } from './types/color-reset.js';
 import { imagePreviewNode } from './types/image-preview.js';
 import { imageSaveNode } from './types/image-save.js';
 import { textChatNode } from './types/text-chat.js';
+import { arkInferenceNode } from './types/ark-inference.js';
 import { textMergeNode } from './types/text-merge.js';
 import { textNode } from './types/text.js';
 import { normalizeImportNodeType } from '../features/workflow/file-import.js';
@@ -43,6 +44,7 @@ const nodeDefinitions = [
     cameraControlNode,
     customParamsNode,
     textChatNode,
+    arkInferenceNode,
     textNode,
     textMergeNode,
     textSplitNode,

@@ -81,6 +81,28 @@ test('OpenAI and Google expose actual input usage without counting generated out
     }
 });
 
+test('Agent uses the configured Ark Responses model and retains its reported input usage', async () => {
+    const arkProvider = { ...provider, endpoint: 'https://ark.cn-beijing.volces.com/api/v3' };
+    const arkModel = { ...model, modelId: 'ep-agent-model', protocol: 'ark-responses' };
+    assert.deepEqual(getAvailablePromptAgentModels([arkModel], [arkProvider]), [arkModel]);
+
+    const reply = await createPromptAgentModelReply({ model: arkModel, providers: [arkProvider], providerId: arkProvider.id, message: '你好',
+        getHeaders: plan => ({ 'x-target-url': plan.url }),
+        fetchRef: async (_, options) => {
+            const headers = new Headers(options.headers);
+            assert.equal(headers.get('x-target-url'), `${arkProvider.endpoint}/responses`);
+            assert.equal(headers.get('authorization'), `Bearer ${arkProvider.apikey}`);
+            assert.equal(JSON.parse(options.body).model, arkModel.modelId);
+            return Response.json({
+                output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ intent: 'chat', message: '你好' }) }] }],
+                usage: { input_tokens: 4321, total_tokens: 8888 }
+            });
+        }
+    });
+    assert.equal(reply.message, '你好');
+    assert.equal(reply.tokenObservation.inputTokens, 4321);
+});
+
 test('explicit compaction sends the checkpoint and exact latest draft with historical image ordinals but no archived dialogue', async () => {
     const store = createPromptAgentConversationStore();
     const images = [

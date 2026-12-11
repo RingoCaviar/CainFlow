@@ -8,7 +8,8 @@ import {
 const MODEL_NODE_TASK_TYPES = {
     ImageGenerate: 'image',
     VideoGenerate: 'video',
-    TextChat: 'chat'
+    TextChat: 'chat',
+    ArkInference: 'inference'
 };
 
 function getModelNodeTaskType(node = {}) {

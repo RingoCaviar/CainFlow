@@ -86,14 +86,15 @@ test('Seedream sends ordered references and explicit false on the same Ark JSON 
     });
 });
 
-test('dedicated Seedream endpoints expose the selected version to canvas automation and keep their wire model ID', async () => {
+test('a legacy OpenAI model on official Ark exposes its selected Seedream profile and sends the endpoint ID', async () => {
     const { imageParameterCapabilities } = await import('../js/features/prompt-agent/prompt-agent-model.js');
     const { api, node, requests, state, elements } = createImageRequestHarness({
-        protocol: 'seedream', modelId: 'ep-test', provider: { endpoint: 'https://ark.example.test' }
+        protocol: 'openai', modelId: 'ep-test', provider: {
+            endpoint: 'ark.cn-beijing.volces.com/api/v3/images/edits', autoComplete: false
+        }
     });
     await (await import('../js/features/execution/protocols/index.js')).loadBuiltInProtocols();
     state.models[0].seedreamModelId = 'doubao-seedream-4-0-260415';
-    state.providers[0].endpoint = 'ark.cn-beijing.volces.com';
     const projection = imageParameterCapabilities(state.models[0], state.providers[0]);
     assert.equal(projection.maxReferences, 14);
     assert.deepEqual(projection.parameters.protocolParams.properties.optimize_prompt_mode.enum, ['', 'standard', 'fast']);
@@ -105,6 +106,21 @@ test('dedicated Seedream endpoints expose the selected version to canvas automat
     assert.equal(body.model, 'ep-test');
     assert.equal(body.size, '4K');
     assert.ok(!Object.hasOwn(body, 'image'));
+});
+
+test('restoring an OpenAI image config preserves its Seedream profile and routes each bound provider independently', async () => {
+    const { normalizeModelConfig, resolveProviderUrl } = await import('../js/features/execution/provider-request-utils.js');
+    const ark = { id: 'ark', endpoint: 'ark.cn-beijing.volces.com' };
+    const relay = { id: 'relay', endpoint: 'https://my.example.test/v1' };
+    const options = { inputs: { referenceImages: ['https://img.example.test/reference.png'] } };
+    for (const providerIds of [[ark.id, relay.id], [relay.id, ark.id]]) {
+        const model = normalizeModelConfig({ id: 'm', modelId: 'opaque-id', protocol: 'openai', taskType: 'image',
+            providerIds, seedreamModelId: 'doubao-seedream-5-0-pro-260628' }, 0, [ark, relay]);
+        assert.equal(model.protocol, 'openai');
+        assert.equal(model.seedreamModelId, 'doubao-seedream-5-0-pro-260628');
+        assert.equal(resolveProviderUrl(ark, model, 'image', options), 'https://ark.cn-beijing.volces.com/api/v3/images/generations');
+        assert.equal(resolveProviderUrl(relay, model, 'image', options), 'https://my.example.test/v1/images/edits');
+    }
 });
 
 test('Seedream enforces both generations of reference limits and rejects malformed image data before sending', async () => {
@@ -189,13 +205,48 @@ test('Seedream preview uses the same ordered body as execution and excludes cred
     assert.ok(!JSON.stringify(preview).includes('local-preview-secret'));
 });
 
-test('Seedream blocks incompatible protocol overrides and unbound endpoints before sending', async t => {
+test('Seedream sends model and endpoint IDs without a matching capability profile', async () => {
+    const { imageParameterCapabilities } = await import('../js/features/prompt-agent/prompt-agent-model.js');
+    const { getModelConfigurationIssue } = await import('../js/features/execution/model-configuration-readiness.js');
+    const { loadBuiltInProtocols } = await import('../js/features/execution/protocols/index.js');
+    await loadBuiltInProtocols();
+
+    for (const modelId of ['doubao-seedream-5-0-260128', 'ep-no-version', 'custom-image-alias', 'constructor', 'ep-legacy-openai']) {
+        const { node, api, requests, elements, state } = createImageRequestHarness({ modelId,
+            protocol: modelId === 'ep-legacy-openai' ? 'openai' : modelId === 'constructor' ? '' : 'seedream',
+            provider: { endpoint: 'ark.cn-beijing.volces.com/api/v3' },
+            protocolParams: { response_format: 'b64_json', watermark: 'false' } });
+        const [model] = state.models;
+        const [provider] = state.providers;
+        const configurationIssue = getModelConfigurationIssue({ model, providers: [provider], taskType: 'image' });
+        const projection = imageParameterCapabilities(model, provider);
+        elements.get('image-generate-resolution').value = '3K';
+        const references = Array.from({ length: 15 }, (_, index) => `https://img.example.test/reference-${index}.png`);
+
+        await api.nodeHandlers.ImageGenerate(node, { referenceImages: references }, new AbortController().signal);
+
+        assert.equal(configurationIssue, null);
+        assert.equal(projection.maxReferences, undefined);
+        assert.deepEqual(projection.parameters.protocolParams.properties.response_format.enum, ['', 'url', 'b64_json']);
+        assert.equal(requests.length, 1);
+        assert.deepEqual(await requests[0].json(), { model: modelId, size: '3K', image: references,
+            prompt: '保留主体并改变背景', response_format: 'b64_json', watermark: false });
+    }
+});
+
+test('Seedream preserves an image MIME from Base64 when an unbound endpoint omits format metadata', async () => {
+    const { extractImageResult } = await import('../js/features/execution/provider-request-utils.js');
+    const provider = { endpoint: 'https://ark.cn-beijing.volces.com/api/v3' };
+    const model = { modelId: 'ep-no-version', protocol: 'seedream', taskType: 'image' };
+    const result = { data: [{ b64_json: '/9j/4AAQSkZJRg==' }] };
+    assert.deepEqual(extractImageResult(provider, result, model), { dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==' });
+});
+
+test('Seedream blocks incompatible protocol overrides before sending', async t => {
     const { setProtocolOverride, clearProtocolOverride } = await import('../js/features/execution/protocols/index.js');
-    const { node, api, requests, elements, state } = createImageRequestHarness({ modelId: 'ep-no-version', protocol: 'seedream' });
+    const { node, api, requests, elements } = createImageRequestHarness({ modelId: 'ep-no-version', protocol: 'seedream' });
     elements.get('image-generate-resolution').value = '';
     const run = () => api.nodeHandlers.ImageGenerate(node, {}, new AbortController().signal);
-    await assert.rejects(run(), /版本/);
-    state.models[0].seedreamModelId = 'doubao-seedream-4-0-260415';
     t.after(() => clearProtocolOverride('seedream'));
     setProtocolOverride('seedream', { protocolId: 'seedream', baseSchemaVersion: 99, revision: 1,
         config: { id: 'seedream', label: '未来配置' } });

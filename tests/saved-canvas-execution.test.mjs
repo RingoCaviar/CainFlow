@@ -8,10 +8,33 @@ import '../js/features/execution/protocols/openai.js';
 import '../js/features/execution/protocols/google.js';
 import '../js/features/execution/protocols/newapi-image-async.js';
 import '../js/features/execution/protocols/api6789-seedance.js';
+import '../js/features/execution/protocols/ark-video.js';
 
 const document = (nodes, connections = []) => ({ workflowId: 'saved-workflow', nodes, connections });
 const wire = (source, from, target, to, type = 'text', order = 0) => ({
     id: `${source}:${from}:${target}:${to}`, from: { nodeId: source, port: from }, to: { nodeId: target, port: to }, type, order
+});
+
+test('saved Ark inference sends the selected endpoint and passes the JSON result to a downstream text node', async () => {
+    const saved = document([
+        { id: 'embed', type: 'ArkInference', apiConfigId: 'm', prompt: '风景', arkParams: '{"dimensions":2}' },
+        { id: 'output', type: 'Text' }
+    ], [wire('embed', 'text', 'output', 'text')]);
+    const payload = { data: [{ embedding: [0.25, -0.5] }] };
+    const requests = [];
+    const result = await executeSavedWorkflow({ document: saved, targetNodeId: 'output',
+        models: [{ id: 'm', modelId: 'ep-opaque-embedding', taskType: 'inference', protocol: 'ark-text-embedding', providerIds: ['p'] }],
+        providers: [{ id: 'p', endpoint: 'https://ark.cn-beijing.volces.com/api/v3', apikey: 'test' }],
+        requestProvider: async ({ url, body }) => {
+            requests.push({ url, body: JSON.parse(body) });
+            return Response.json(payload);
+        }
+    });
+    assert.equal(result.outcome, 'completed', JSON.stringify(result.nodeResults));
+    assert.deepEqual(requests, [{ url: 'https://ark.cn-beijing.volces.com/api/v3/embeddings',
+        body: { model: 'ep-opaque-embedding', input: ['风景'], dimensions: 2 } }]);
+    assert.deepEqual(JSON.parse(result.document.nodes[0].lastText), payload);
+    assert.deepEqual(JSON.parse(result.document.nodes[1].text), payload);
 });
 
 test('saved Seedream workflow downloads a URL result and preserves provider metadata for downstream preview', async () => {
@@ -19,13 +42,13 @@ test('saved Seedream workflow downloads a URL result and preserves provider meta
     const saved = document([{ id: 'generate', type: 'ImageGenerate', apiConfigId: 'm', prompt: '画花' },
         { id: 'preview', type: 'ImagePreview' }], [wire('generate', 'image', 'preview', 'image', 'image')]);
     const result = await executeSavedWorkflow({ document: saved, nodeIds: ['generate', 'preview'],
-        models: [{ id: 'm', modelId: 'doubao-seedream-4-0-20260415', taskType: 'image', protocol: 'seedream', providerIds: ['p'] }],
-        providers: [{ id: 'p', endpoint: 'https://ark.example.test', apikey: 'test' }],
+        models: [{ id: 'm', modelId: 'ep-user-image', taskType: 'image', protocol: 'openai', providerIds: ['p'] }],
+        providers: [{ id: 'p', endpoint: 'https://ark.cn-beijing.volces.com', apikey: 'test' }],
         saveMedia: async data => { assert.equal(data, 'data:image/png;base64,' + png.toString('base64')); return 'media:red'; },
         async requestProvider({ url, method, body }) {
             if (method === 'GET') return new Response(png, { headers: { 'Content-Type': 'image/png' } });
-            assert.equal(url, 'https://ark.example.test/api/v3/images/generations');
-            assert.equal(JSON.parse(body).model, 'doubao-seedream-4-0-20260415');
+            assert.equal(url, 'https://ark.cn-beijing.volces.com/api/v3/images/generations');
+            assert.equal(JSON.parse(body).model, 'ep-user-image');
             return Response.json({ model: 'model-result', usage: { generated_images: 1 }, data: [{ url: 'https://images.example.test/temp.png' }] },
                 { headers: { 'x-request-id': 'saved-test' } });
         }
@@ -235,6 +258,27 @@ test('saved conversation exposes plain reply text and encodes the restored edito
     assert.equal(run.outcome, 'completed', JSON.stringify(run.nodeResults.map(result => result.failureCategory)));
     assert.deepEqual(run.nodeResults[0].texts, ['<b>Literal reply</b>\nNext line']);
     assert.equal(run.document.nodes[0].lastResponse, '&lt;b&gt;Literal reply&lt;/b&gt;<br>Next line');
+});
+
+test('saved Ark Responses transcribes native audio input without a text prompt', async () => {
+    const input = [{ role: 'user', content: [{ type: 'input_audio', file_id: 'file-opaque' }] }];
+    const saved = document([
+        { id: 'params', type: 'CustomParams', params: [{ key: 'input', value: JSON.stringify(input) }] },
+        { id: 'chat', type: 'TextChat', apiConfigId: 'chat-model', providerId: 'provider' }
+    ], [wire('params', 'params', 'chat', 'params', 'params')]);
+    const run = await executeSavedWorkflow({ document: saved, targetNodeId: 'chat',
+        models: [{ id: 'chat-model', modelId: 'ep-opaque-asr', protocol: 'ark-responses', providerIds: ['provider'] }],
+        providers: [{ id: 'provider', endpoint: 'ark.cn-beijing.volces.com/api/v3', apikey: 'test' }],
+        async requestProvider({ url, headers, body }) {
+            assert.equal(url, 'https://ark.cn-beijing.volces.com/api/v3/responses');
+            assert.equal(new Headers(headers).get('authorization'), 'Bearer test');
+            assert.equal(JSON.parse(body).model, 'ep-opaque-asr');
+            assert.deepEqual(JSON.parse(body).input, input);
+            return Response.json({ output: [{ type: 'transcription', transcription: [{ type: 'transcription_text', text: '你好。' }] }] });
+        }
+    });
+    assert.equal(run.outcome, 'completed');
+    assert.deepEqual(run.nodeResults.find(result => result.nodeId === 'chat').texts, ['你好。']);
 });
 
 test('a saved workflow reads an original Markdown file into the conversation prompt', async () => {
@@ -548,6 +592,39 @@ test('saved video generation uses the registered declarative protocol and stores
     assert.equal(failed.outcome, 'failed');
     assert.equal(failed.nodeResults[0].failureCategory, 'history_save_failed');
     assert.deepEqual(failed.document.nodes[0], saved.nodes[0]);
+});
+
+test('saved Ark video accepts reference media without prompt and downloads the task content video URL', async () => {
+    const model = { id: 'video-model', modelId: 'ep-private-video', taskType: 'video', protocol: 'ark-video', providerIds: ['provider'] };
+    const referenceUrl = 'https://controlled.test/reference.mp4';
+    const outputUrl = 'https://controlled.test/output.mp4';
+    const createUrl = 'https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks';
+    const saved = document([{ id: 'video', type: 'VideoGenerate', apiConfigId: model.id, providerId: 'provider',
+        data: { protocolParams: { referenceVideoUrls: referenceUrl } } }]);
+    const calls = [];
+    const run = await executeSavedWorkflow({ document: saved, nodeIds: ['video'], models: [model],
+        providers: [{ id: 'provider', endpoint: 'https://ark.cn-beijing.volces.com/api/v3', apikey: 'test' }],
+        async requestProvider({ method, url, headers, body }) {
+            calls.push([method, url]);
+            if (method === 'POST') {
+                assert.equal(headers.Authorization, 'Bearer test');
+                assert.deepEqual(JSON.parse(body), { model: model.modelId, content: [
+                    { type: 'video_url', video_url: { url: referenceUrl }, role: 'reference_video' }
+                ] });
+                return Response.json({ id: 'task-example' });
+            }
+            if (url.endsWith('/task-example')) {
+                assert.equal(headers.Authorization, 'Bearer test');
+                return Response.json({ status: 'succeeded', content: { video_url: outputUrl } });
+            }
+            assert.equal(headers.Authorization, undefined);
+            return new Response('video payload', { headers: { 'Content-Type': 'video/mp4' } });
+        },
+        async saveMedia() { return 'media:ark-video'; }
+    });
+    assert.equal(run.outcome, 'completed', JSON.stringify(run.nodeResults));
+    assert.deepEqual(calls, [['POST', createUrl], ['GET', `${createUrl}/task-example`], ['GET', outputUrl]]);
+    assert.equal(run.document.nodes[0].data.videoAssetKey, 'media:ark-video');
 });
 
 test('saved downstream preview checks commerce reference identity before reading the adopted result', async () => {

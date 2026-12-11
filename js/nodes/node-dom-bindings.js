@@ -41,6 +41,7 @@ import { TtapiProtocol } from '../features/execution/protocols/ttapi.js';
 import { TtapiOpenaiProtocol } from '../features/execution/protocols/ttapi-openai.js';
 import { getProtocolParameterValues, renderProtocolParameters } from './protocol-ui-renderer.js';
 import { resolveProtocolVariant } from '../features/execution/protocols/protocol-variant-resolver.js';
+import { ARK_VIDEO_PROTOCOL_ID } from '../features/execution/protocols/video-protocol-compiler.js';
 import { resolveDeclarativeProtocolVariant } from '../features/execution/protocols/declarative-protocol-schema.js';
 import { bindProtocolNumberStepControls } from './protocol-event-binder.js';
 import { bindMouseNodeRunCancelHold } from './node-run-cancel-hold.js';
@@ -1665,7 +1666,7 @@ ${escapeHtml(part)}</pre>
         const provider = getResolvedProviderForModel(model, state.providers, providerId);
         const protocolId = getEffectiveProtocol(model, provider);
         const drafts = state.nodes.get(id)?.data?.protocolParams;
-        return getImageGenerateExtraProtocol(getProtocol(protocolId) || builtInImageProtocols.get(protocolId), imageVariantId(model), drafts);
+        return getImageGenerateExtraProtocol(getProtocol(protocolId) || builtInImageProtocols.get(protocolId), imageVariantId(model, protocolId), drafts);
     }
 
     function syncImageGenerateProtocolParams(id) {
@@ -1719,9 +1720,12 @@ ${escapeHtml(part)}</pre>
         const node = state.nodes.get(id);
         if (!container || !node) return;
         const selected = state.models.find(model => model.id === documentRef.getElementById(`${id}-apiconfig`)?.value);
-        const key = getProtocolVariantDraftKey(selected?.protocol, imageVariantId(selected));
+        const providerId = documentRef.getElementById(`${id}-provider`)?.value || node.providerId;
+        const provider = getResolvedProviderForModel(selected, state.providers, providerId);
+        const protocol = getEffectiveProtocol(selected, provider);
+        const key = getProtocolVariantDraftKey(protocol, imageVariantId(selected, protocol));
         const oldKey = container.dataset.imageDraftKey || node.data.protocolVariantKey;
-        if (key && oldKey !== key && (selected?.protocol === 'seedream' || node.data.protocolVariantKey)) {
+        if (key && oldKey !== key && (protocol === 'seedream' || node.data.protocolVariantKey)) {
             const drafts = { ...node.data.protocolVariantDrafts };
             if (oldKey) drafts[oldKey] = { ...node.data.protocolParams };
             node.data.protocolParams = { ...(drafts[key] || (!oldKey ? node.data.protocolParams : {})) };
@@ -1787,7 +1791,9 @@ ${escapeHtml(part)}</pre>
         const modelSelect = documentRef.getElementById(`${id}-apiconfig`);
         if (!modelSelect) return null;
         const model = state.models.find((candidate) => candidate.id === modelSelect.value) || null;
-        const protocolId = getGenerationInputProtocolId(model);
+        const providerId = documentRef.getElementById(`${id}-provider`)?.value || '';
+        const provider = getResolvedProviderForModel(model, state.providers, providerId);
+        const protocolId = getGenerationInputProtocolId(model, provider);
         const protocol = getProtocol(protocolId) || null;
         if (!protocol) return null;
         const resolved = resolveDeclarativeProtocolVariant(protocol, model?.modelId);
@@ -1849,7 +1855,7 @@ ${escapeHtml(part)}</pre>
         const hasVariants = Object.keys(selectedProtocol?.variants || {}).length > 0;
         const resolvedVariant = resolveProtocolVariant(selectedProtocol, model?.modelId);
         const hasVariant = Boolean(resolvedVariant.variant);
-        const protocolError = hasVariants && !hasVariant
+        const protocolError = hasVariants && !hasVariant && selectedProtocol.id !== ARK_VIDEO_PROTOCOL_ID
             ? '当前协议未配置此模型变体；请更换模型或在协议编辑器中补齐变体。'
             : selectedProtocol && Object.keys(selectedProtocol.parameters || {}).length === 0
                 ? '当前协议未声明可编辑视频参数；请在协议编辑器中补齐后重试。'
@@ -1865,6 +1871,13 @@ ${escapeHtml(part)}</pre>
         const activeVariantId = resolvedVariant.variant ? resolvedVariant.variantId : model?.modelId;
         const draftKey = getProtocolVariantDraftKey(selectedProtocol?.id, activeVariantId);
         if (draftKey && node.data.protocolVariantKey !== draftKey) {
+            const legacyKey = getProtocolVariantDraftKey('doubao-video', activeVariantId);
+            if (selectedProtocol.id === ARK_VIDEO_PROTOCOL_ID && !node.data.protocolVariantDrafts?.[draftKey]
+                && (!node.data.protocolVariantKey || node.data.protocolVariantKey === legacyKey)) {
+                const prior = node.data.protocolParams || {};
+                node.data.protocolVariantDrafts = { ...node.data.protocolVariantDrafts,
+                    [draftKey]: { ...prior, ratio: prior.ratio ?? prior.aspect_ratio } };
+            }
             node.data = activateProtocolVariantDraft(node.data, {
                 protocolId: selectedProtocol.id,
                 modelId: activeVariantId,
@@ -1912,7 +1925,7 @@ ${escapeHtml(part)}</pre>
             return input ? input.checked === true : fallback;
         };
 
-        if (type === 'ImageGenerate' || type === 'VideoGenerate' || type === 'TextChat') {
+        if (['ImageGenerate', 'VideoGenerate', 'TextChat', 'ArkInference'].includes(type)) {
             node.apiConfigId = readValue('apiconfig', node.apiConfigId || 'default');
             node.providerId = readValue('provider', node.providerId || '');
             node.data.apiConfigId = node.apiConfigId;
@@ -1920,6 +1933,7 @@ ${escapeHtml(part)}</pre>
             node.data.prompt = readValue('prompt', node.data.prompt || '');
             node.data.search = readChecked('search', node.data.search === true);
         }
+        if (type === 'ArkInference') node.data.arkParams = readValue('ark-params', node.data.arkParams || '');
 
         if (type === 'ImageGenerate') {
             node.data.aspect = readValue('aspect', node.data.aspect || '');
@@ -2026,13 +2040,14 @@ ${escapeHtml(part)}</pre>
         const { model, providerId: selectedProviderId } = syncNodeProviderOptions(id, 'ImageGenerate');
         const provider = getResolvedProviderForModel(model, state.providers, selectedProviderId);
         const protocol = getEffectiveProtocol(model, provider);
-        const sizeDraft = imageSizeControlsForVariant(state.nodes.get(id), resolutionSelect, model, imageVariantId(model), {
+        const variantId = imageVariantId(model, protocol);
+        const sizeDraft = imageSizeControlsForVariant(state.nodes.get(id), resolutionSelect, protocol, variantId, {
             resolution: resolutionSelect.value,
             aspect: aspectSelect.value,
             customWidth: documentRef.getElementById(`${id}-custom-resolution-width`)?.value,
             customHeight: documentRef.getElementById(`${id}-custom-resolution-height`)?.value
         });
-        const controls = normalizeImageSizeControls(sizeDraft, protocol, imageVariantId(model));
+        const controls = normalizeImageSizeControls(sizeDraft, protocol, variantId);
         const options = getImageResolutionOptionsForModel(model, state.providers, selectedProviderId);
         resolutionSelect.innerHTML = options
             .map((option) => `<option value="${option.value}">${option.label}</option>`)
@@ -2166,7 +2181,7 @@ ${escapeHtml(part)}</pre>
         if (!output) return;
         try {
             output.textContent = resolveImageRequestSize({
-                protocol, modelId: imageVariantId(model), resolution, aspect,
+                protocol, modelId: imageVariantId(model, protocol), resolution, aspect,
                 customWidth: documentRef.getElementById(`${id}-custom-resolution-width`)?.value || '',
                 customHeight: documentRef.getElementById(`${id}-custom-resolution-height`)?.value || ''
             }).display;
@@ -2191,7 +2206,8 @@ ${escapeHtml(part)}</pre>
         }
 
         const model = state.models.find(item => item.id === documentRef.getElementById(`${id}-apiconfig`)?.value);
-        const result = validateModelImageSize(model, widthInput.value, heightInput.value);
+        const provider = getResolvedProviderForModel(model, state.providers, documentRef.getElementById(`${id}-provider`)?.value);
+        const result = validateModelImageSize(model, widthInput.value, heightInput.value, getEffectiveProtocol(model, provider));
         const isValid = result.valid;
         hint.textContent = isValid ? '' : result.errors.join(' ');
         hint.style.display = isValid ? 'none' : 'block';
@@ -3452,6 +3468,15 @@ ${escapeHtml(part)}</pre>
             setupCameraControlNode?.(id, el);
             persistNodeModelSelection(id, type);
             fitNodeToContent(id);
+        }
+        else if (type === 'ArkInference') {
+            const sync = () => {
+                syncNodeProviderOptions(id, type);
+                syncNodeFormData(id, type);
+            };
+            queryNodeControl(el, `#${id}-apiconfig`)?.addEventListener('change', sync);
+            queryNodeControl(el, `#${id}-provider`)?.addEventListener('change', sync);
+            sync();
         }
         else if (type === 'TextChat') {
             syncNodeProviderOptions(id, type);

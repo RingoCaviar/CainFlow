@@ -1,4 +1,5 @@
 import { resolveDeclarativeProtocolVariant } from '../features/execution/protocols/declarative-protocol-schema.js';
+import { ARK_VIDEO_PROTOCOL_ID } from '../features/execution/protocols/video-protocol-compiler.js';
 
 /**
  * Resolves the input contract for a protocol-driven generation card.
@@ -51,7 +52,7 @@ export function resolveGenerationInputProjection({ protocol, modelId, taskType }
     }
 
     const { hasVariants, variant, configuration } = getVariant(protocol, modelId);
-    if (hasVariants && !variant) {
+    if (hasVariants && !variant && protocol.id !== ARK_VIDEO_PROTOCOL_ID) {
         return {
             protocolId: protocol.id || '', modelId: modelId || '', ports: [], promptPortIds: ['prompt'],
             isDeclared: true, isIncomplete: false, isUnmatched: true,

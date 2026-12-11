@@ -16,8 +16,11 @@ import {
     deleteProtocol as removeProtocol
 } from '../execution/protocols/index.js';
 import { wrapConfigProtocol } from '../execution/protocols/request-builder.js';
+import { resolveArkProviderUrl } from '../execution/ark-provider-url.js';
 import {
+    ARK_VIDEO_PROTOCOL_ID,
     compileVideoProtocol,
+    isDeclaredVideoProtocol,
     migrateProtocolConfiguration,
     redactProtocolPreview,
     validateVideoProtocolConfiguration
@@ -1493,7 +1496,7 @@ export function createProtocolDeveloperPanel({ documentRef, showToast, refreshIm
         const endpoint = await promptInput({ documentRef, title: '测试协议连通性', message: '输入要测试的供应商基础地址（不会创建任务）', confirmLabel: '下一步' });
         if (!endpoint) return;
         let requestPath = data.createPath || data.urlTemplate;
-        if (data.variants && Object.keys(data.variants).length > 0) {
+        if (data.id !== ARK_VIDEO_PROTOCOL_ID && Object.keys(data.variants || {}).length > 0) {
             const modelId = await promptInput({ documentRef, title: '选择测试模型', message: '输入要测试的精确模型 ID（仅选择其创建路径）', value: Object.keys(data.variants)[0], confirmLabel: '下一步' });
             if (!modelId) return;
             const variant = data.variants[modelId];
@@ -1503,7 +1506,9 @@ export function createProtocolDeveloperPanel({ documentRef, showToast, refreshIm
             }
             requestPath = variant.createPath || requestPath;
         }
-        const targetUrl = String(requestPath || '').replace('{{endpoint}}', endpoint.replace(/\/+$/, ''));
+        const targetUrl = data.id === ARK_VIDEO_PROTOCOL_ID
+            ? resolveArkProviderUrl({ endpoint }, requestPath)
+            : String(requestPath || '').replace('{{endpoint}}', endpoint.replace(/\/+$/, ''));
         if (!/^https?:\/\//i.test(targetUrl)) {
             showToast('请求路径模板必须生成 http 或 https 地址', 'error');
             return;
@@ -2017,8 +2022,8 @@ export function createProtocolDeveloperPanel({ documentRef, showToast, refreshIm
                 inputs: {}
             };
 
-            if (tempProtocol.variants && Object.keys(tempProtocol.variants).length > 0) {
-                const modelId = Object.keys(tempProtocol.variants)[0];
+            if (isDeclaredVideoProtocol(tempProtocol)) {
+                const modelId = Object.keys(tempProtocol.variants || {})[0] || mockModelConfig.modelId;
                 const plan = compileVideoProtocol({
                     protocol: tempProtocol,
                     endpoint: mockApiConfig.endpoint,

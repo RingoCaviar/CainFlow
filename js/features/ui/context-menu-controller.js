@@ -82,7 +82,7 @@ export function createContextMenuControllerApi({
     const nodePicker = createNodePicker({ canvasContainer, viewportApi, addNode, showToast, panel: connectionCreatePopup, documentRef });
     const referenceImageNodeTypes = new Set(['ImageGenerate', 'VideoGenerate', 'TextChat']);
     const imageCopyNodeTypes = new Set(['ImageImport', 'ImageGenerate', 'ImagePreview', 'ImageSave', 'ImageResize', 'ImageCompare', 'ColorReset', 'CameraControl']);
-    const requestPreviewNodeTypes = new Set(['ImageGenerate', 'VideoGenerate', 'TextChat']);
+    const requestPreviewNodeTypes = new Set(['ImageGenerate', 'VideoGenerate', 'TextChat', 'ArkInference']);
     const defaultReferenceImageCount = 5;
     const maxReferenceImageCount = 64;
     const defaultCloneNodeCount = 1;

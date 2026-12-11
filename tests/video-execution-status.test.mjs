@@ -33,6 +33,16 @@ test('each node uses its own timeout category instead of inheriting a workflow-w
     assert.equal(getNodeRunTimeoutSeconds({ type: 'VideoGenerate' }, settings), 1800);
 });
 
+test('Ark audio and 3D use the media generation timeout and text embeddings use the ordinary request timeout', () => {
+    const settings = { requestTimeoutEnabled: true, requestTimeoutSeconds: 60,
+        videoRequestTimeoutEnabled: true, videoRequestTimeoutSeconds: 1200,
+        models: [{ id: 'audio', protocol: 'ark-audio' }, { id: 'scene', protocol: 'ark-3d' }, { id: 'text', protocol: 'ark-text-embedding' }] };
+    for (const model of ['audio', 'scene']) {
+        assert.equal(getNodeRunTimeoutSeconds({ type: 'ArkInference', data: { apiConfigId: model } }, settings), 1200);
+    }
+    assert.equal(getNodeRunTimeoutSeconds({ type: 'ArkInference', apiConfigId: 'text' }, settings), 60);
+});
+
 test('video polling budget deducts time already spent creating the video task', () => {
     assert.deepEqual(
         getVideoPollingBudget({

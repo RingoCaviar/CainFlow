@@ -22,6 +22,7 @@ import { getImageAspectSelectState, normalizeImageSizeControls, resolveImageRequ
 import { getOpenAiImageCapabilities } from '../execution/openai-image-capabilities.js';
 import { supportsImageWebSearch, syncImageParameterControls } from '../../nodes/image-parameter-controls.js';
 import {
+    getModelProtocolConfig,
     getModelProtocolHelpText,
     getProtocolSelectOptions,
     isKnownModelProtocol
@@ -30,12 +31,15 @@ import {
     addFetchedModelToCollection,
     createFetchedModelConfig,
     findFetchedModelConfig,
+    getArkCatalogProtocol,
+    getArkModelProtocol,
     getModelCompatibilityFormatLabel,
     inferModelCompatibilityFormat
 } from '../execution/model-compatibility-format.js';
 import { bindSettingsCardOrder, reorderItemsById, toggleOrderedId } from './settings-card-order.js';
 import { bindCardToggleGestureGuard } from './card-toggle-gesture.js';
 import { getModelConfigurationIssue } from '../execution/model-configuration-readiness.js';
+import { isArkProviderEndpoint, resolveArkProviderUrl } from '../execution/ark-provider-url.js';
 
 const MAX_MODEL_CATALOG_PAGES = 20;
 
@@ -127,6 +131,9 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
     }
 
     function getProviderModelListUrl(provider, protocol) {
+        if (isArkProviderEndpoint(provider?.endpoint)) {
+            return resolveArkProviderUrl({ ...provider, autoComplete: true }, '/models');
+        }
         const endpoint = normalizeProviderEndpointUrl(provider?.endpoint);
         if (!endpoint) return '';
         let url;
@@ -180,7 +187,11 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
         return String(rawId || '').replace(/^models\//, '').trim();
     }
 
-    function inferFetchedModelTaskType(modelId, sourceModel = {}) {
+    function inferFetchedModelTaskType(modelId, sourceModel = {}, provider) {
+        if (isArkProviderEndpoint(provider?.endpoint)) {
+            const protocol = getArkCatalogProtocol(sourceModel);
+            if (protocol) return getModelProtocolConfig(protocol)?.defaultTaskTypes[0] || 'chat';
+        }
         const tags = Array.isArray(sourceModel.tags) ? sourceModel.tags.join(' ') : '';
         const fingerprint = `${modelId} ${sourceModel.displayName || ''} ${sourceModel.name || ''} ${sourceModel.supplier || ''} ${tags}`.toLowerCase();
         if (
@@ -217,11 +228,12 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
     function getFetchedModelTaskTypeLabel(taskType) {
         if (taskType === 'image') return '生图';
         if (taskType === 'video') return '视频';
+        if (taskType === 'inference') return '方舟推理';
         return '对话';
     }
 
     function inferFetchedModelProtocol(provider, fetchedModel = {}) {
-        return inferModelCompatibilityFormat(fetchedModel);
+        return inferModelCompatibilityFormat(fetchedModel, provider);
     }
 
     function normalizeFetchedModelName(modelId, sourceModel = {}) {
@@ -246,7 +258,8 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
         });
     }
 
-    function parseFetchedModels(payload, protocol) {
+    function parseFetchedModels(payload, protocol, provider) {
+        const ark = isArkProviderEndpoint(provider?.endpoint);
         const collections = protocol === 'google'
             ? [payload?.models, payload?.data]
             : [payload?.data, payload?.models];
@@ -257,13 +270,13 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
             .map((entry) => {
                 const item = typeof entry === 'string' ? { id: entry } : entry;
                 const rawId = protocol === 'google' ? (item?.name || item?.id) : (item?.id || item?.name);
-                const modelId = normalizeFetchedModelId(rawId);
+                const modelId = ark ? String(rawId || '').trim() : normalizeFetchedModelId(rawId);
                 if (!modelId || seen.has(modelId)) return null;
                 seen.add(modelId);
                 return {
                     id: modelId,
                     name: normalizeFetchedModelName(modelId, item),
-                    taskType: inferFetchedModelTaskType(modelId, item),
+                    taskType: inferFetchedModelTaskType(modelId, item, provider),
                     raw: item
                 };
             })
@@ -335,7 +348,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
                     provider,
                     `获取模型列表超时（${constants.MODEL_FETCH_CLIENT_TIMEOUT_SECONDS} 秒）。请检查供应商地址、密钥或代理设置`
                 );
-                pages.push(parseFetchedModels(payload, protocol));
+                pages.push(parseFetchedModels(payload, protocol, provider));
                 const token = protocol === 'google' ? payload?.nextPageToken : '';
                 if (typeof token !== 'string' || !token) return { models: mergeFetchedModels(...pages) };
                 if (seenTokens.has(token)) break;
@@ -373,6 +386,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
         const newModel = createFetchedModelConfig({
             generatedId: newModelId,
             providerId: provider.id,
+            provider,
             fetchedModel,
             taskType
         });
@@ -426,7 +440,8 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
 
         const requestId = store.activeModelFetchRequestId + 1;
         store.activeModelFetchRequestId = requestId;
-        const protocol = providerSettings.getModelFetchProtocol(provider);
+        const ark = isArkProviderEndpoint(provider.endpoint);
+        const protocol = ark ? 'openai' : providerSettings.getModelFetchProtocol(provider);
         const url = getProviderModelListUrl(provider, protocol);
         const isCurrent = () => requestId === store.activeModelFetchRequestId && modelFetchDialogState.providerId === providerId;
         if (modelFetchDialogState.providerId !== providerId) modelFetchDialogState.query = '';
@@ -454,7 +469,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
             if (protocol === 'google' && provider.apikey) {
                 catalogs.push(fetchProviderModelPages(url, 'google', provider, isCurrent));
             }
-            if (shouldFetchVectorEnginePricing(provider, protocol)) {
+            if (!ark && shouldFetchVectorEnginePricing(provider, protocol)) {
                 catalogs.push(fetchVectorEnginePricingModels(provider, protocol)
                     .then(models => ({ models }), error => ({ models: [], error })));
             }
@@ -511,9 +526,9 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
     }
 
     function getModelRequestPreview(model) {
-        if (!isKnownModelProtocol(model?.protocol)) return '请先手动选择兼容格式';
         const provider = providerSettings.getResolvedModelProvider(model);
         if (!provider) return '请先绑定供应商';
+        if (!isKnownModelProtocol(model?.protocol) && !getArkModelProtocol(provider, model.taskType)) return '请先手动选择兼容格式';
 
         const base = (provider.endpoint || '').replace(/\/+$/, '');
         if (!base) return '请先填写供应商 API 地址';
@@ -533,8 +548,8 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
     }
 
     function getModelProtocolHelp(model) {
-        if (!isKnownModelProtocol(model?.protocol)) return '兼容格式为必填项；选择前该模型无法使用。';
         const provider = providerSettings.getResolvedModelProvider(model);
+        if (!isKnownModelProtocol(model?.protocol) && !getArkModelProtocol(provider, model.taskType)) return '请选择兼容格式。';
         const protocol = getEffectiveProtocol(model, provider);
         return getModelProtocolHelpText(protocol, '当前兼容格式说明暂未配置。');
     }
@@ -581,12 +596,12 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
             const taskType = normalizeModelTaskType(mod.taskType, mod);
             const configurationIssue = getModelConfigurationIssue({ model: mod, providers: state.providers, taskType });
             const provider = providerSettings.getResolvedModelProvider(mod);
-            const protocol = isKnownModelProtocol(mod.protocol) ? mod.protocol : '';
+            const protocol = getArkModelProtocol(provider, taskType, mod.protocol) || (isKnownModelProtocol(mod.protocol) ? mod.protocol : '');
             const replacement = seedreamReplacements.get(mod.modelId);
-            const seedreamControl = protocol === 'seedream' && /^ep-/.test(mod.modelId)
-                ? `<div class="card-field"><label for="${controlId}-seedream-version">接入点底层模型</label>
+            const seedreamControl = protocol === 'seedream' && !Object.hasOwn(seedreamModels, mod.modelId) && !replacement
+                ? `<div class="card-field"><label for="${controlId}-seedream-version">Seedream 参数预设（可选）</label>
                     <select class="ui-select" id="${controlId}-seedream-version" data-id="${mod.id}" data-field="seedreamModelId">
-                    <option value="">请选择模型版本</option>${Object.entries(seedreamModels).map(([value, profile]) =>
+                    <option value="">通用参数</option>${Object.entries(seedreamModels).map(([value, profile]) =>
                         `<option value="${value}" ${value === mod.seedreamModelId ? 'selected' : ''}>Seedream ${profile.label} · ${value}</option>`).join('')}</select></div>`
                 : replacement ? `<div class="card-field"><span>${dialogs.escapeHtml(mod.modelId)} → ${replacement}。目标支持最多 ${seedreamModels[replacement].maxReferences} 张参考图、${seedreamModels[replacement].sizes.join(' / ')}；${seedreamModels[replacement].label === '4.0' ? '支持组图和流式，输出 JPEG' : '支持拆层和 PNG/JPEG，单图同步返回'}。原连线保留，运行前重新校验。</span>
                     <button type="button" data-seedream-migrate="${dialogs.escapeHtml(mod.id)}">使用替代模型</button></div>` : '';
@@ -639,6 +654,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
                                 <option value="chat" ${taskType === 'chat' ? 'selected' : ''}>对话</option>
                                 <option value="image" ${taskType === 'image' ? 'selected' : ''}>生图</option>
                                 <option value="video" ${taskType === 'video' ? 'selected' : ''}>视频</option>
+                                <option value="inference" ${taskType === 'inference' ? 'selected' : ''}>方舟推理</option>
                             </select>
                         </div>
                         <div class="card-field">
@@ -697,6 +713,9 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
                     : field === 'protocol'
                         ? normalizeModelProtocol(event.target.value, mod, provider)
                         : event.target.value;
+                if (field === 'taskType' && !getModelProtocolConfig(mod.protocol)?.defaultTaskTypes.includes(mod.taskType)) {
+                    mod.protocol = getArkModelProtocol(provider, mod.taskType);
+                }
                 if (field === 'name') {
                     const toggle = event.target.closest('.model-config-card')?.querySelector('.card-btn-disclosure');
                     const action = store.modelCollapseState.get(id) !== false ? '展开' : '收起';
@@ -799,13 +818,14 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
             providerSelect.value = normalizedProviderId;
         }
         const protocol = getEffectiveProtocol(model, provider);
-        const sizeDraft = imageSizeControlsForVariant(state.nodes.get(id), resolutionSelect, model, imageVariantId(model), {
+        const variantId = imageVariantId(model, protocol);
+        const sizeDraft = imageSizeControlsForVariant(state.nodes.get(id), resolutionSelect, protocol, variantId, {
             resolution: resolutionSelect.value,
             aspect: aspectSelect.value,
             customWidth: documentRef.getElementById(`${id}-custom-resolution-width`)?.value,
             customHeight: documentRef.getElementById(`${id}-custom-resolution-height`)?.value
         });
-        const controls = normalizeImageSizeControls(sizeDraft, protocol, imageVariantId(model));
+        const controls = normalizeImageSizeControls(sizeDraft, protocol, variantId);
         resolutionSelect.innerHTML = getImageResolutionOptionsForModel(model, state.providers, normalizedProviderId)
             .map((option) => `<option value="${option.value}">${option.label}</option>`)
             .join('');
@@ -841,7 +861,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
         const requestedResolution = documentRef.getElementById(`${id}-requested-resolution`);
         if (requestedResolution) {
             try {
-                requestedResolution.textContent = resolveImageRequestSize({ protocol, modelId: imageVariantId(model), ...controls }).display;
+                requestedResolution.textContent = resolveImageRequestSize({ protocol, modelId: variantId, ...controls }).display;
             } catch {
                 requestedResolution.textContent = '请输入有效的宽度和高度';
             }
@@ -849,7 +869,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
         const hint = documentRef.getElementById(`${id}-custom-resolution-hint`);
         if (widthInput && heightInput && hint) {
             const validation = resolutionSelect.value === 'custom'
-                ? validateModelImageSize(model, widthInput.value, heightInput.value)
+                ? validateModelImageSize(model, widthInput.value, heightInput.value, protocol)
                 : { valid: true, errors: [] };
             hint.textContent = validation.valid ? '' : validation.errors.join(' ');
             hint.style.display = validation.valid ? 'none' : 'block';
@@ -861,7 +881,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
 
     function updateAllNodeModelDropdowns() {
         for (const [id, node] of state.nodes) {
-            if (node.type === 'ImageGenerate' || node.type === 'VideoGenerate' || node.type === 'TextChat') {
+            if (['ImageGenerate', 'VideoGenerate', 'TextChat', 'ArkInference'].includes(node.type)) {
                 const modelSelect = documentRef.getElementById(`${id}-apiconfig`);
                 const providerSelect = documentRef.getElementById(`${id}-provider`);
                 const providerField = documentRef.getElementById(`${id}-provider-field`);
@@ -871,7 +891,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
                 const currentProviderId = providerSelect?.value || node.providerId || '';
                 const taskType = node.type === 'ImageGenerate'
                     ? 'image'
-                    : (node.type === 'VideoGenerate' ? 'video' : 'chat');
+                    : ({ VideoGenerate: 'video', TextChat: 'chat', ArkInference: 'inference' }[node.type]);
                 const models = getModelsForTask(state.models, taskType);
                 if (models.length === 0) {
                     modelSelect.innerHTML = '<option value="">-- 暂无可用模型 --</option>';
@@ -913,7 +933,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
                     syncImageGenerateResolutionOptions(id);
                     fitNodeToContent(id, { allowShrink: true, preserveCurrentWidth: true, reason: 'element-resize' });
                 }
-                if (node.type === 'VideoGenerate' || node.type === 'TextChat') {
+                if (['VideoGenerate', 'TextChat', 'ArkInference'].includes(node.type)) {
                     providerSelect?.dispatchEvent(new windowRef.Event('change', { bubbles: true }));
                 }
             }

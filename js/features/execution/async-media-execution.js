@@ -21,7 +21,7 @@ import {
     resolveProviderUrl
 } from './provider-request-utils.js';
 import { getProtocolSnapshot } from './protocols/index.js';
-import { compileVideoProtocol } from './protocols/video-protocol-compiler.js';
+import { ARK_VIDEO_PROTOCOL_ID, compileVideoProtocol, isDeclaredVideoProtocol } from './protocols/video-protocol-compiler.js';
 import { buildMultipartFormData } from './protocols/multipart-transport-adapter.js';
 import { getPrimaryTextInput } from './execution-data-utils.js';
 import { escapeHtml } from '../../core/common-utils.js';
@@ -35,6 +35,11 @@ export function getVideoRequestTimeoutSeconds(state = {}) {
 
 export function getNodeRunTimeoutSeconds(node = {}, state = {}) {
     if (node.type === 'VideoGenerate') return getVideoRequestTimeoutSeconds(state);
+    if (node.type === 'ArkInference') {
+        const modelId = node.apiConfigId || node.data?.apiConfigId;
+        const model = state.models?.find((item) => item.id === modelId);
+        if (model?.protocol === 'ark-audio' || model?.protocol === 'ark-3d') return getVideoRequestTimeoutSeconds(state);
+    }
     if (state.requestTimeoutEnabled !== true) return 0;
     const configuredSeconds = parseInt(state.requestTimeoutSeconds, 10);
     return Number.isFinite(configuredSeconds) && configuredSeconds >= 1 ? configuredSeconds : 60;
@@ -359,16 +364,18 @@ export function createAsyncMediaExecutionApi({
         return buildMultipartFormData(protocolPlan.create.fields);
     }
 
-    function compileDeclaredVideoPlan(apiCfg, modelCfg, protocol, parameters = {}, inputs = {}) {
+    function compileDeclaredVideoPlan(apiCfg, modelCfg, protocol, parameters = {}, inputs = {}, queryOnly = false) {
         const declarativeProtocol = getProtocolSnapshot(protocol);
-        if (!declarativeProtocol?.variants || Object.keys(declarativeProtocol.variants).length === 0) return null;
+        if (!isDeclaredVideoProtocol(declarativeProtocol)) return null;
         return compileVideoProtocol({
             protocol: declarativeProtocol,
             endpoint: apiCfg.endpoint,
+            autoComplete: apiCfg.autoComplete,
             modelId: modelCfg.modelId,
             parameters,
             inputs,
-            apiKey: apiCfg.apikey
+            apiKey: apiCfg.apikey,
+            queryOnly
         });
     }
 
@@ -506,8 +513,13 @@ export function createAsyncMediaExecutionApi({
 
             const completedStatuses = protocolPlan?.asyncTask?.completedStatuses || ['completed', 'succeeded', 'success'];
             const failedStatuses = protocolPlan?.asyncTask?.failedStatuses || ['failed', 'error', 'cancelled', 'canceled'];
+            if (failedStatuses.includes(status)) {
+                const detail = protocol === ARK_VIDEO_PROTOCOL_ID ? String(result?.error?.message || '').trim() : '';
+                throw new Error(`视频生成失败，当前状态：${status}${detail ? `。${detail}` : ''}`);
+            }
             if (completedStatuses.includes(status) || extracted.url) {
                 let finalUrl = extracted.url;
+                if (protocol === ARK_VIDEO_PROTOCOL_ID && !finalUrl) throw new Error('方舟视频任务已完成，但未返回视频下载链接。');
                 if (finalUrl) {
                     addLog('info', `视频结果链接: ${modelCfg.name} (${attempt}/${maxAttempts})`, `已识别为${videoUrlMeta.label}`, {
                         videoId,
@@ -541,10 +553,6 @@ export function createAsyncMediaExecutionApi({
                     prompt,
                     statusUpdateTime: String(result?.status_update_time || result?.data?.status_update_time || '').trim()
                 };
-            }
-
-            if (failedStatuses.includes(status)) {
-                throw new Error(`视频生成失败，当前状态：${status || 'unknown'}`);
             }
 
             await waitForPollInterval(intervalMs, signal);
@@ -1057,7 +1065,7 @@ export function createAsyncMediaExecutionApi({
         const protocolPlan = compileDeclaredVideoPlan(apiCfg, modelCfg, protocol, {
             ...(node.data?.protocolParams || {}),
             ...(prompt ? { prompt } : {})
-        });
+        }, {}, true);
         const responseArea = documentRef.getElementById(`${nodeId}-response`);
         const downloadBtn = documentRef.getElementById(`${nodeId}-download-video`);
         const resumeBtn = documentRef.getElementById(`${nodeId}-resume-video`);
@@ -1158,7 +1166,7 @@ export function createAsyncMediaExecutionApi({
         const prompt = String(sourceNode.data?.prompt || sourceNode.data?.protocolParams?.prompt || '').trim();
         const protocolPlan = compileDeclaredVideoPlan(apiCfg, modelCfg, protocol, {
             ...(sourceNode.data?.protocolParams || {}), ...(prompt ? { prompt } : {})
-        });
+        }, {}, true);
         const node = { ...sourceNode, data: { ...sourceNode.data } };
         const result = await pollVideoGeneration({
             node, apiCfg, modelCfg, protocol, videoId, signal, prompt, protocolPlan, projectUpdates: false
@@ -1211,7 +1219,7 @@ export function createAsyncMediaExecutionApi({
         const normalizedModelId = String(modelCfg.modelId || '').toLowerCase();
 
         if (!apiCfg.apikey) throw new Error('API 提供商密钥未配置');
-        if (!prompt.trim()) throw new Error('请输入提示词');
+        if (!prompt.trim() && protocol !== ARK_VIDEO_PROTOCOL_ID) throw new Error('请输入提示词');
         if (protocol === 'doubao-video') {
             const durationValue = parseInt(doubaoDuration, 10);
             const minDuration = normalizedModelId.includes('seedance-1-5-pro') ? 4 : 2;

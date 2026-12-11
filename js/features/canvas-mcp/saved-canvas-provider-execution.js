@@ -9,14 +9,14 @@ import { buildOpenAiImageEditFormData } from '../execution/openai-image-edit-for
 import {
     buildDoubaoVideoRequest, buildOpenAiVideoRequest, buildUnifiedVideoRequest,
     extractAsyncImageResult, extractAsyncImageStatus, extractAsyncImageTaskId, extractImageResult, getEffectiveProtocol,
-    extractVideoResult, extractVideoStatus, extractVideoTaskId, getOpenAiImageContents, getResolvedProviderForModel, resolveProviderUrl
+    extractVideoResult, extractVideoStatus, extractVideoTaskId, getOpenAiImageContents, getResolvedProviderForModel, normalizeModelTaskType, resolveProviderUrl
 } from '../execution/provider-request-utils.js';
-import { createChatRequestPlan, requestChatCompletion } from '../execution/chat-request-plan.js';
+import { createChatRequestPlan, isArkChatProtocol, requestChatCompletion } from '../execution/chat-request-plan.js';
 import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileRejection, prepareModelFileAttachments } from '../execution/model-file-attachments.js';
 import { appendReferenceDescriptions } from '../execution/reference-image-description.js';
 import { getProtocolSnapshot } from '../execution/protocols/index.js';
 import { buildMultipartFormData } from '../execution/protocols/multipart-transport-adapter.js';
-import { compileVideoProtocol } from '../execution/protocols/video-protocol-compiler.js';
+import { compileVideoProtocol, isDeclaredVideoProtocol } from '../execution/protocols/video-protocol-compiler.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
 import { validateUniversalImageInputs } from '../../nodes/universal-input-policy.js';
 import { resolveVideoExecutionInputRecord } from '../../nodes/video-execution-input-record.js';
@@ -37,7 +37,7 @@ function providerFailure(status) {
 }
 
 function modelConfiguration(state, node, taskType) {
-    const model = state.models.find(item => item.id === node.data.apiConfigId && (item.taskType || 'chat') === taskType);
+    const model = state.models.find(item => item.id === node.data.apiConfigId && normalizeModelTaskType(item.taskType, item) === taskType);
     const provider = model && getResolvedProviderForModel(model, state.providers, node.data.providerId);
     if (!provider?.endpoint || !provider?.apikey) throw savedExecutionError('provider_model_mismatch');
     const protocol = getEffectiveProtocol(model, provider);
@@ -103,7 +103,7 @@ export async function generateSavedImages(node, inputs, { state, signal, request
     const resolved = await resolveMentions(node, inputs, [promptText], { signal });
     const [prompt] = resolved.prompts;
     inputs = resolved.inputs;
-    if (!prompt && !isSeedreamLayerMode(model.protocol, settings.protocolParams)) throw savedExecutionError('input');
+    if (!prompt && !isSeedreamLayerMode(getEffectiveProtocol(model, provider), settings.protocolParams)) throw savedExecutionError('input');
     if (validateUniversalImageInputs({ state, node, inputs })) throw savedExecutionError('input');
     const requestPlan = createImageRequestPlan({ model, provider, settings, prompt, inputs, thinking: node.data.thinking });
     const { protocol, asyncImage, edit, url } = requestPlan;
@@ -120,7 +120,7 @@ export async function generateSavedImages(node, inputs, { state, signal, request
         if (protocol === 'seedream' && isSeedreamMultiResult(body)) {
             const group = groupRun.beginRequest();
             const history = { prompt, model: model.name || model.modelId };
-            await consumeSeedreamResults(response, body, { requestIndex: group.requestIndex, signal, modelId: imageVariantId(model),
+            await consumeSeedreamResults(response, body, { requestIndex: group.requestIndex, signal, modelId: imageVariantId(model, protocol),
                 onUpdate: members => group.onUpdate(members.map(member => ({ ...member, history }))),
                 async resolveImage(item) {
                     const result = extractImageResult(provider, { data: [item] }, model, body.layer_decomposition && item.z_index > 0 ? 'png' : body.output_format);
@@ -150,7 +150,7 @@ export async function runSavedConversation(node, inputs, { state, signal, reques
     const resolved = await resolveMentions(node, inputs, [promptText, node.data.sysprompt || ''], { signal });
     const [prompt, systemPrompt] = resolved.prompts;
     inputs = resolved.inputs;
-    if (!String(prompt).trim()) throw savedExecutionError('input');
+    if (!String(prompt).trim() && !isArkChatProtocol(protocol)) throw savedExecutionError('input');
     const attachments = await prepareModelFileAttachments(inputs[FILE_ATTACHMENTS_PORT], {
         task: 'chat'
     }, { signal, read: readAttachment });
@@ -182,8 +182,8 @@ async function resolveVideoRequest(node, inputs, { state, model, provider, proto
     const [userPrompt, systemPrompt] = resolved.prompts;
     const prompt = [systemPrompt, userPrompt].filter(Boolean).join('\n');
     const videoInputs = resolved.inputs;
-    if (Object.keys(declared.variants || {}).length) {
-        const plan = compileVideoProtocol({ protocol: declared, endpoint: provider.endpoint, modelId: model.modelId,
+    if (isDeclaredVideoProtocol(declared)) {
+        const plan = compileVideoProtocol({ protocol: declared, endpoint: provider.endpoint, autoComplete: provider.autoComplete, modelId: model.modelId,
             parameters: { ...protocolParams, prompt }, inputs: videoInputs, apiKey: provider.apikey });
         const body = plan.create.encoding === 'multipart' ? buildMultipartFormData(plan.create.fields) : JSON.stringify(plan.create.body);
         return { plan, prompt, request: { ...plan.create, body } };

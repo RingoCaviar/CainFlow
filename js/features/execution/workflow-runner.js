@@ -16,7 +16,6 @@ import { readImageSaveFilename } from '../../nodes/image-save-settings.js';
 import { readColorResetConfig } from '../media/color-reset-config.js';
 import { projectImageOutput, readPrimaryImageOutput } from '../../nodes/image-output-projection.js';
 import { validateUniversalImageInputs } from '../../nodes/universal-input-policy.js';
-import { getResolvedProviderForModel } from './provider-request-utils.js';
 import { getNodeRunTimeoutSeconds } from './async-media-execution.js';
 import {
     appendReferenceImages,
@@ -37,7 +36,7 @@ import {
 import { escapeHtml } from '../../core/common-utils.js';
 import { isMultiConnectionInput, MAX_REFERENCE_IMAGE_COUNT, orderInputConnections } from '../../nodes/reference-image-ports.js';
 import { getProtocolSnapshot } from './protocols/index.js';
-import { getGenerationInputProtocolId } from './provider-request-utils.js';
+import { getGenerationInputProtocolId, getResolvedProviderForModel } from './provider-request-utils.js';
 import { resolveVideoExecutionInputRecord } from '../../nodes/video-execution-input-record.js';
 import { getNodeImageResultPersistence, IMAGE_RESULT_PERSISTENCE } from '../../nodes/registry.js';
 import { appendReferenceDescriptions } from './reference-image-description.js';
@@ -1400,8 +1399,10 @@ export function createWorkflowRunnerApi({
 
     function prepareVideoExecutionInput(node, inputs, connections = []) {
         const model = getSelectedNodeModel(node);
+        const providerId = documentRef.getElementById(`${node.id}-provider`)?.value || node.providerId || '';
+        const provider = getResolvedProviderForModel(model, state.providers, providerId);
         const record = resolveVideoExecutionInputRecord({
-            protocol: getProtocolSnapshot(getGenerationInputProtocolId(model)),
+            protocol: getProtocolSnapshot(getGenerationInputProtocolId(model, provider)),
             modelId: model?.modelId,
             inputs,
             connections,
@@ -1410,7 +1411,7 @@ export function createWorkflowRunnerApi({
             controls: getCurrentVideoControls(node),
             selection: {
                 modelConfigId: model?.id || '',
-                providerId: documentRef.getElementById(`${node.id}-provider`)?.value || node.providerId || ''
+                providerId
             }
         });
         const framePositions = videoFrameBatchPositions.get(inputs);
@@ -2057,7 +2058,8 @@ export function createWorkflowRunnerApi({
         if (node.type === 'ImageGenerate') {
             const settings = readImageGenerationSettings(node, documentRef);
             const model = state.models?.find(candidate => candidate.id === settings.apiConfigId);
-            if (model?.protocol === 'seedream' && isSeedreamMultiResult(settings.protocolParams)) {
+            const provider = getResolvedProviderForModel(model, state.providers, settings.providerId);
+            if (getGenerationInputProtocolId(model, provider) === 'seedream' && isSeedreamMultiResult(settings.protocolParams)) {
                 delete node.data.concurrentRequestStatus;
                 prepareApiNodeGenerationProgress(node, batches.length);
                 const seedreamRun = {};
@@ -2675,7 +2677,7 @@ export function createWorkflowRunnerApi({
             for (const id of plan.nodeIds) {
                 const node = state.nodes.get(id);
                 if (!node) continue;
-                if (node.type === 'ImageGenerate' || node.type === 'VideoGenerate' || node.type === 'TextChat') {
+                if (['ImageGenerate', 'VideoGenerate', 'TextChat', 'ArkInference'].includes(node.type)) {
                     const configSelect = documentRef.getElementById(`${id}-apiconfig`);
                     if (configSelect) {
                         const modelCfg = state.models.find((model) => model.id === configSelect.value);

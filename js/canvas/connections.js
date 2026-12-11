@@ -18,7 +18,7 @@ import {
     getProjectedInputConnectionPolicy,
     resolveGenerationInputProjection
 } from '../nodes/generation-input-projection.js';
-import { getGenerationInputProtocolId, getModelsForTask } from '../features/execution/provider-request-utils.js';
+import { getGenerationInputProtocolId, getModelsForTask, getResolvedProviderForModel } from '../features/execution/provider-request-utils.js';
 import { getProtocol } from '../features/execution/protocols/index.js';
 import { getUniversalInputRoles, hasDedicatedInputPort, isUniversalInputNode, resolveUniversalInput, planCompareInputSwap, planMoveMergeInput } from '../nodes/universal-input-policy.js';
 import { getSurfaceCoordinator } from '../features/ui/surface-coordinator.js';
@@ -985,8 +985,9 @@ export function createConnectionsApi({
             const models = getModelsForTask(state.models || [], 'video');
             const selectedId = state.nodeDefaults?.VideoGenerate?.apiConfigId;
             const model = selectedId ? models.find((entry) => entry.id === selectedId) : models[0];
+            const provider = getResolvedProviderForModel(model, state.providers, state.nodeDefaults?.VideoGenerate?.providerId);
             const projection = resolveGenerationInputProjection({
-                protocol: getProtocol(getGenerationInputProtocolId(model)), modelId: model?.modelId, taskType: 'video'
+                protocol: getProtocol(getGenerationInputProtocolId(model, provider)), modelId: model?.modelId, taskType: 'video'
             });
             effectiveDefinition = { ...effectiveDefinition, inputs: effectiveDefinition.inputs.filter((port) => (
                 getProjectedInputConnectionPolicy(projection, port.name).supported

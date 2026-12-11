@@ -12,6 +12,8 @@ import { registerProtocol } from '../js/features/execution/protocols/index.js';
 import { requireModelCompatibilityFormat } from '../js/features/execution/model-compatibility-format.js';
 import { RelayVideoProtocol } from '../js/features/execution/protocols/api6789-video.js';
 import { Api6789SeedanceProtocol } from '../js/features/execution/protocols/api6789-seedance.js';
+import { ArkVideoProtocol } from '../js/features/execution/protocols/ark-video.js';
+import { getProjectedInputConnectionPolicy, resolveGenerationInputProjection } from '../js/nodes/generation-input-projection.js';
 import { buildMultipartFormData } from '../js/features/execution/protocols/multipart-transport-adapter.js';
 import { createProxyHeadersGetter } from '../js/services/api-client.js';
 
@@ -54,6 +56,50 @@ test('compiles an exact video variant into JSON creation and query plans', () =>
     assert.deepEqual(plan.create.headers, { Authorization: 'Bearer secret', 'Content-Type': 'application/json' });
     assert.equal(plan.queryUrl('task-42'), 'https://relay.example/v1/videos/task-42');
     assert.deepEqual(plan.asyncTask.completedStatuses, ['completed']);
+});
+
+test('compiles a direct Ark video task for model and endpoint IDs without a declared variant', () => {
+    const projection = resolveGenerationInputProjection({ protocol: ArkVideoProtocol, modelId: 'ep-custom-model', taskType: 'video' });
+    assert.deepEqual(getProjectedInputConnectionPolicy(projection, 'referenceImages'), { supported: true, multiple: true, maxCount: 30 });
+    const resolution = ArkVideoProtocol.parameters.resolution.options.find(option => option.label === '4K');
+    for (const modelId of ['doubao-seedance-2-5-260628', 'ep-custom-model', 'unknown.Video.Model/V3']) {
+        const plan = compileVideoProtocol({
+            protocol: ArkVideoProtocol,
+            endpoint: 'https://ark.cn-beijing.volces.com/api/v3/chat/completions',
+            modelId,
+            parameters: { prompt: 'A quiet lake', duration: '-1', resolution: resolution.value, generate_audio: 'false', referenceVideoUrls: 'https://example.test/motion.mp4\nasset://video' },
+            inputs: { referenceImages: ['https://example.test/scene.png'],
+                params: { content: [{ type: 'audio_url', audio_url: { url: 'asset://audio' }, role: 'reference_audio' }], service_tier: 'default' } },
+            apiKey: 'secret'
+        });
+        assert.equal(plan.create.url, 'https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks');
+        assert.deepEqual(plan.create.body, {
+            model: modelId, duration: -1, resolution: '4k', generate_audio: false, service_tier: 'default',
+            content: [
+                { type: 'text', text: 'A quiet lake' },
+                { type: 'image_url', image_url: { url: 'https://example.test/scene.png' }, role: 'reference_image' },
+                { type: 'video_url', video_url: { url: 'https://example.test/motion.mp4' }, role: 'reference_video' },
+                { type: 'video_url', video_url: { url: 'asset://video' }, role: 'reference_video' },
+                { type: 'audio_url', audio_url: { url: 'asset://audio' }, role: 'reference_audio' }
+            ]
+        });
+        assert.deepEqual(plan.create.headers, { Authorization: 'Bearer secret', 'Content-Type': 'application/json' });
+        assert.equal(plan.queryUrl('task/42'), 'https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks/task%2F42');
+        assert.equal(plan.parseResultUrl({ status: 'succeeded', content: { video_url: 'https://example.test/output.mov' } }), 'https://example.test/output.mov');
+        assert.deepEqual(plan.asyncTask.failedStatuses, ['failed', 'cancelled', 'expired']);
+    }
+});
+
+test('direct Ark video accepts frame inputs alone and keeps the task query usable for recovery', () => {
+    const base = { protocol: ArkVideoProtocol, endpoint: 'https://ark.cn-beijing.volces.com', modelId: 'ep-example' };
+    assert.equal(validateVideoProtocolConfiguration(ArkVideoProtocol), true);
+    const plan = compileVideoProtocol({ ...base, inputs: { image_1: 'data:image/png;base64,aGVsbG8=' } });
+    assert.deepEqual(plan.create.body, { model: 'ep-example', content: [
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,aGVsbG8=' }, role: 'first_frame' }
+    ] });
+    const recovery = compileVideoProtocol({ ...base, queryOnly: true });
+    assert.match(recovery.queryUrl('task-a'), /\/api\/v3\/contents\/generations\/tasks\/task-a$/);
+    assert.throws(() => compileVideoProtocol(base), /提示词或.*素材/);
 });
 
 test('rejects unmatched variants and invalid parameter values before requests are created', () => {

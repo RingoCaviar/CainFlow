@@ -18,6 +18,7 @@ const colorAdjustment = { type: 'integer', min: -100, max: 100 };
 export const CANVAS_SCALAR_RULES = Object.freeze({
     VisualStyle: { styleDetailLevel: { enum: Object.keys(VISUAL_STYLE_DETAIL_LEVELS) }, preset: { enum: Object.keys(VISUAL_STYLE_PRESETS) }, ...Object.fromEntries(Object.keys(VISUAL_STYLE_FIELDS).map(key => [key, { type: 'string' }])) },
     TextChat: { prompt: { type: 'string' }, sysprompt: { type: 'string' }, fixed: { type: 'boolean' } },
+    ArkInference: { prompt: { type: 'string' }, arkParams: { type: 'string' } },
     VideoGenerate: { prompt: { type: 'string' }, aspect: { enum: DOUBAO_VIDEO_RATIO_OPTIONS.map(option => option.value) },
         generationCount: { type: 'integer', min: 1 } },
     ColorReset: { whiteBalanceMode: { enum: ['original', 'auto'] }, temperature: colorAdjustment, tint: colorAdjustment,
@@ -39,6 +40,11 @@ export const CANVAS_NODE_PATCH_FIELDS = Object.freeze(['title', 'x', 'y', 'enabl
 export const cloneCanvasValue = value => JSON.parse(JSON.stringify(value));
 const isParameterValue = value => ['string', 'number', 'boolean'].includes(typeof value);
 const generationAliases = { aspect: 'aspectRatio', generationCount: 'count' };
+
+export function projectArkVideoCanvasParameters(node) {
+    const { prompt, ratio } = node.protocolParams ?? node.data?.protocolParams ?? {};
+    return { ...node, prompt: prompt ?? node.prompt, aspect: ratio ?? node.aspect };
+}
 
 // Explicit field projection: never serialize providers, arbitrary node data or URLs.
 export function projectCanvasNode(node, running = false) {

@@ -660,11 +660,11 @@ test('controlled model can read canvas details then return a validated plan with
 });
 
 test('canvas vision reports per-image availability and stops on cancellation', async () => {
-    const model = { id: 'chat', modelId: 'test', protocol: 'openai', providerIds: ['p'], autoCompactTokenLimit: 100000 };
+    const model = { id: 'chat', modelId: 'test', protocol: 'openai', providerIds: ['p'] };
     const pixels = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=';
     const requests = [], assets = [];
     const run = (getCanvasImage, { signal, imageInput = true, mixed = false } = {}) => createPromptAgentModelReply({
-        model: { ...model, capabilities: { imageInput } }, signal, getCanvasImage,
+        model: { ...model, capabilities: { imageInput } }, signal, getCanvasImage, autoCompactTokenLimit: 100000,
         canvasContext: mixed ? graph({ nodes: [{ id: 'source', type: 'ImageImport', mediaAssetKeys: ['media:source', 'media:missing'] }] }) : graph(),
         providerId: 'p', providers: [{ id: 'p', endpoint: 'https://example.test/v1', apikey: 'controlled-key' }],
         fetchRef: async (_url, options) => {
@@ -708,7 +708,7 @@ test('canvas vision cannot read commerce output from different reference origina
     const images = [];
     const requests = [];
     await createPromptAgentModelReply({
-        model: { id: 'chat', modelId: 'test', protocol: 'openai', providerIds: ['p'], autoCompactTokenLimit: 100000 },
+        model: { id: 'chat', modelId: 'test', protocol: 'openai', providerIds: ['p'] }, autoCompactTokenLimit: 100000,
         canvasContext: context, providerId: 'p',
         providers: [{ id: 'p', endpoint: 'https://example.test/v1', apikey: 'controlled-key' }],
         getCanvasImage: async key => { images.push(key); return null; },

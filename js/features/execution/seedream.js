@@ -22,17 +22,28 @@ export const seedreamReplacements = new Map([
         'doubao-seedream-5-0-lite-260128', 'doubao-seedream-5-0-260128'].map(id => [id, modelPro])
 ]);
 
-export function imageVariantId(model) {
-    if (model?.protocol === 'seedream' && /^ep-/.test(model.modelId)) return model.seedreamModelId || '';
-    return model?.modelId;
+export function imageVariantId(model, protocol = model?.protocol) {
+    const modelId = model?.modelId;
+    if (model?.seedreamModelId && protocol === 'seedream' && !getSeedreamProfile(modelId)) {
+        return model.seedreamModelId;
+    }
+    return modelId;
+}
+
+export function getSeedreamProfile(modelId) {
+    return Object.hasOwn(seedreamModels, modelId) ? seedreamModels[modelId] : undefined;
 }
 
 export function validateSeedreamSize(width, height, modelId) {
     const w = Number(width), h = Number(height);
-    const maxPixels = seedreamModels[modelId]?.maxPixels;
-    const valid = Number.isSafeInteger(w) && Number.isSafeInteger(h) && w > 0 && h > 0
-        && w * h >= 921600 && w * h <= maxPixels && Math.max(w, h) <= 16 * Math.min(w, h);
-    return { valid, width: w, height: h, errors: valid ? [] : [`宽高须为正整数，总像素范围 921600–${maxPixels ?? '未知'}，最大宽高比为 16:1。`] };
+    const profile = getSeedreamProfile(modelId);
+    const errors = [];
+    if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w <= 0 || h <= 0) {
+        errors.push('宽高须为正整数。');
+    } else if (profile && (w * h < 921600 || w * h > profile.maxPixels || Math.max(w, h) > 16 * Math.min(w, h))) {
+        errors.push(`总像素范围 921600–${profile.maxPixels}，最大宽高比为 16:1。`);
+    }
+    return { valid: !errors.length, width: w, height: h, errors };
 }
 
 export function seedreamParameters(profile) {
@@ -40,14 +51,18 @@ export function seedreamParameters(profile) {
         return { id, label, exposed: true, taskTypes: ['image'], uiControl: 'select', dataType: 'string',
             options: [{ value: '', label: '默认' }, ...values.map(value => ({ value, label: value }))] };
     }
-    return {
+    const parameters = {
         referenceImages: { id: 'referenceImages', label: '参考图', exposed: true, inputPort: true,
-            portType: 'image', portOnly: true, portCount: profile.maxReferences },
+            portType: 'image', portOnly: true, ...(profile ? { portCount: profile.maxReferences } : {}) },
+        response_format: select('response_format', '返回格式', ['url', 'b64_json']),
+        watermark: select('watermark', '水印', ['true', 'false'])
+    };
+    if (!profile) return parameters;
+    return {
+        ...parameters,
         ...seedreamEditingParameters(profile),
         ...seedreamGroupParameters(profile),
         ...seedreamLayerParameters(profile),
-        response_format: select('response_format', '返回格式', ['url', 'b64_json']),
-        watermark: select('watermark', '水印', ['true', 'false']),
         optimize_prompt_mode: select('optimize_prompt_mode', '提示词优化', profile.fast ? ['standard', 'fast'] : ['standard']),
         ...(profile !== four ? {
             output_format: select('output_format', '图片格式', ['png', 'jpeg']),
@@ -89,10 +104,10 @@ function referenceDimensions(image, type, encoded) {
     return dimensions.width != null && dimensions.height != null ? dimensions : null;
 }
 
-export function buildSeedreamRequest({ model, prompt, resolution, images, parameters, values = {} }) {
+export function buildSeedreamRequest({ model, variantId, prompt, resolution, images, parameters, values = {} }) {
     const body = { model: model.modelId, prompt };
     if (resolution) body.size = resolution;
-    const limit = parameters.referenceImages?.portCount ?? 0;
+    const limit = parameters.referenceImages ? (parameters.referenceImages.portCount ?? Infinity) : 0;
     if (images.length > limit) throw new Error(`当前模型最多接收 ${limit} 张参考图。`);
     for (const [index, image] of images.entries()) {
         if (/^https?:\/\//i.test(image)) {
@@ -137,11 +152,12 @@ export function buildSeedreamRequest({ model, prompt, resolution, images, parame
         if (key === 'optimize_prompt_mode') body.optimize_prompt_options = { mode: value };
         else body[key] = key === 'watermark' ? String(value) === 'true' : value;
     }
-    const profile = seedreamModels[imageVariantId(model)];
-    // Only active fields from the resolved variant participate in encoding.
-    const active = Object.fromEntries(Object.entries(values).filter(([key]) => Object.hasOwn(parameters, key)));
-    applySeedreamLayers(body, active, profile, images);
-    if (!body.layer_decomposition) applySeedreamEditing(body, active, profile, images);
-    applySeedreamGroups(body, active, profile, images);
+    const profile = getSeedreamProfile(variantId);
+    if (profile) {
+        const active = Object.fromEntries(Object.entries(values).filter(([key]) => Object.hasOwn(parameters, key)));
+        applySeedreamLayers(body, active, profile, images);
+        if (!body.layer_decomposition) applySeedreamEditing(body, active, profile, images);
+        applySeedreamGroups(body, active, profile, images);
+    }
     return body;
 }

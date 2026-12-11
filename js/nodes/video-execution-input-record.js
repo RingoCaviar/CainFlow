@@ -3,6 +3,7 @@ import {
     resolveGenerationInputProjection,
     validateProjectedInputConnections
 } from './generation-input-projection.js';
+import { ARK_VIDEO_PROTOCOL_ID } from '../features/execution/protocols/video-protocol-compiler.js';
 
 function copyAndFreeze(value) {
     if (!value || typeof value !== 'object') return value;
@@ -44,7 +45,7 @@ export function resolveVideoExecutionInputRecord({ protocol, modelId, taskType =
     const connectedPromptValue = [...promptPortIds].map((portId) => inputs[portId]).find(hasValue);
     const connectedPrompt = hasValue(connectedPromptValue);
     const normalizedPrompt = String(prompt || '').trim();
-    if (!connectedPrompt && !normalizedPrompt) {
+    if (!connectedPrompt && !normalizedPrompt && protocol?.id !== ARK_VIDEO_PROTOCOL_ID) {
         diagnostics.push(diagnostic('missing-prompt'));
     }
     const imagePorts = new Set((currentProjection?.ports || []).filter((port) => port.type === 'image').map((port) => port.id));

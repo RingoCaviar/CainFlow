@@ -408,6 +408,13 @@ export function serializeRuntimeNode(node, doc) {
             serialized.lastText = node.data?.text || '';
         }
     }
+    if (node.type === 'ArkInference') {
+        serialized.apiConfigId = readElementControlValue(doc, `${node.id}-apiconfig`, node.apiConfigId || '');
+        serialized.providerId = readElementControlValue(doc, `${node.id}-provider`, node.providerId || '');
+        serialized.prompt = readElementControlValue(doc, `${node.id}-prompt`, node.data?.prompt || '');
+        serialized.arkParams = readElementControlValue(doc, `${node.id}-ark-params`, node.data?.arkParams || '');
+        serialized.lastText = node.data?.text || '';
+    }
     if (node.type === 'ImageSave') {
         serialized.filename = readImageSaveFilename(node);
         if (Number.isInteger(node.videoPreviewIndex ?? node.data?.videoPreviewIndex)) serialized.videoPreviewIndex = node.videoPreviewIndex ?? node.data.videoPreviewIndex;
@@ -1161,6 +1168,10 @@ export function createWorkflowRuntimeManager({
             syncVisibleGenerationProgress(node, runtimeNode);
         } else if (runtimeNode.type === 'TextChat') {
             syncVisibleTextChatNode(runtimeNode, node);
+        } else if (runtimeNode.type === 'ArkInference') {
+            node.data.text = runtimeNode.data?.text || '';
+            const result = documentRef.getElementById(`${node.id}-ark-result`);
+            if (result) result.value = node.data.text;
         } else if (runtimeNode.type === 'VideoGenerate') {
             syncVisibleVideoGenerateNode(runtimeNode, node);
         } else if (runtimeNode.type === 'Text') {

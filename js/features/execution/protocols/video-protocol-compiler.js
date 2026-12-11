@@ -14,14 +14,20 @@ import {
     resolveTransportAdapter,
     validateTransportAdapterConfiguration
 } from './transport-adapter-registry.js';
+import { resolveArkProviderUrl } from '../ark-provider-url.js';
 
 export const VIDEO_PROTOCOL_SCHEMA_VERSION = DECLARATIVE_PROTOCOL_SCHEMA_VERSION;
+export const ARK_VIDEO_PROTOCOL_ID = 'ark-video';
+
+export function isDeclaredVideoProtocol(protocol) {
+    return protocol?.id === ARK_VIDEO_PROTOCOL_ID || Object.keys(protocol?.variants || {}).length > 0;
+}
 
 const SECRET_HEADER_NAMES = new Set([
     'authorization', 'apikey', 'api-key', 'api_key', 'x-api-key', 'tt-api-key'
 ]);
 const SECRET_FIELD_PATTERN = /(authorization|api[-_]?key|access[-_]?key|token|secret|password|credential|cookie|signature|private[-_]?key)/i;
-const MEDIA_FIELD_PATTERN = /(image|video|media|file|blob|base64|dataurl|data_url|mask|reference)/i;
+const MEDIA_FIELD_PATTERN = /(image|video|audio|media|file|blob|base64|dataurl|data_url|mask|reference)/i;
 
 function clone(value) {
     return cloneDeclarativeProtocolValue(value);
@@ -166,6 +172,40 @@ function compileMediaFields(variant = {}, inputs = {}) {
     return { images, fields: images.map((image) => [field, image]) };
 }
 
+function compileArkVideoBody(requestBody, inputs, definitions, queryOnly) {
+    const { model, prompt = '', referenceVideoUrls = '', referenceAudioUrls = '', ...options } = requestBody;
+    const custom = inputs.params && typeof inputs.params === 'object' && !Array.isArray(inputs.params) ? inputs.params : {};
+    const { content: extraContent = [], model: _model, ...customOptions } = custom;
+    if (!Array.isArray(extraContent)) throw new Error('方舟视频的自定义 content 必须是数组。');
+
+    const text = String(prompt).trim();
+    const content = text ? [{ type: 'text', text }] : [];
+    const addMedia = (type, role, values) => {
+        for (const value of Array.isArray(values) ? values : [values]) {
+            if (typeof value !== 'string' || !value.trim()) continue;
+            content.push({ type, [type]: { url: value.trim() }, role });
+        }
+    };
+    for (const [key, definition] of Object.entries(definitions)) {
+        if (definition.portType !== 'image' || !definition.mediaRole) continue;
+        const values = inputs[key];
+        if (definition.mediaRole === 'reference_image') {
+            const references = [values, inputs.image, ...Object.entries(inputs)
+                .filter(([inputId]) => /^image_\d+$/.test(inputId) && !definitions[inputId]?.mediaRole)
+                .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
+                .map(([, value]) => value)].flat();
+            addMedia('image_url', definition.mediaRole, references);
+        } else {
+            addMedia('image_url', definition.mediaRole, Array.isArray(values) ? values[0] : values);
+        }
+    }
+    addMedia('video_url', 'reference_video', String(referenceVideoUrls).split(/\r?\n/));
+    addMedia('audio_url', 'reference_audio', String(referenceAudioUrls).split(/\r?\n/));
+    content.push(...extraContent);
+    if (!content.length && !queryOnly) throw new Error('方舟视频需要输入提示词或参考素材。');
+    return { ...options, ...customOptions, model, content };
+}
+
 export function migrateProtocolConfiguration(rawProtocol = {}) {
     const protocol = normalizeDeclarativeProtocolConfiguration(rawProtocol);
     const version = Number(protocol.schemaVersion || 0);
@@ -210,14 +250,16 @@ export function validateVideoProtocolConfiguration(rawProtocol = {}) {
         throw new Error('视频协议必须声明 id 和 video taskType');
     }
     const variants = Object.entries(protocol.variants || {});
-    if (variants.length === 0) throw new Error('声明式视频协议必须配置至少一个精确模型变体');
+    const usesArkFormat = protocol.id === ARK_VIDEO_PROTOCOL_ID;
+    if (variants.length === 0 && !usesArkFormat) throw new Error('声明式视频协议必须配置至少一个精确模型变体');
     if (protocol.variantIdCaseInsensitive === true) {
         const normalizedIds = variants.map(([modelId]) => modelId.toLowerCase());
         if (new Set(normalizedIds).size !== normalizedIds.length) {
             throw new Error('大小写不敏感的视频协议不能声明仅大小写不同的模型变体');
         }
     }
-    for (const [modelId, variant] of variants) {
+    const declarations = usesArkFormat ? [['默认', protocol], ...variants] : variants;
+    for (const [modelId, variant] of declarations) {
         const resolvedVariant = resolveDeclarativeProtocolVariant(protocol, modelId);
         const effectiveVariant = resolvedVariant.configuration || variant;
         const prefix = `变体 “${modelId}”`;
@@ -291,18 +333,22 @@ export function importVideoProtocolConfiguration(json) {
     return migrated;
 }
 
-export function compileVideoProtocol({ protocol: rawProtocol, endpoint, modelId, parameters = {}, inputs = {}, apiKey = '' } = {}) {
+export function compileVideoProtocol({ protocol: rawProtocol, endpoint, autoComplete, modelId, parameters = {}, inputs = {}, apiKey = '', queryOnly = false } = {}) {
     const protocol = migrateProtocolConfiguration(rawProtocol);
     if (protocol.readOnly) throw new Error(protocol.executionBlockedReason);
     const resolved = resolveDeclarativeProtocolVariant(protocol, modelId);
-    const { variantId, variant, configuration: effectiveVariant } = resolved;
-    if (!variant) throw new Error(`协议 “${protocol.label || protocol.id || '当前协议'}” 未配置模型 “${modelId}” 的变体`);
+    const { variant, configuration: effectiveVariant } = resolved;
+    const usesArkFormat = protocol.id === ARK_VIDEO_PROTOCOL_ID;
+    if (!variant && !usesArkFormat) throw new Error(`协议 “${protocol.label || protocol.id || '当前协议'}” 未配置模型 “${modelId}” 的变体`);
+    const variantId = usesArkFormat ? String(modelId || '').trim() : resolved.variantId;
+    if (!variantId) throw new Error('请填写视频模型 ID 或推理接入点 ID。');
     const transportAdapter = validateTransportAdapterConfiguration(protocol, effectiveVariant);
 
     const definitions = effectiveVariant.parameters || {};
-    const requestBody = { model: variantId };
+    let requestBody = { model: variantId };
     const effectiveParameters = { ...parameters };
-    Object.entries(definitions).forEach(([paramId, definition]) => {
+    const requestDefinitions = usesArkFormat && queryOnly ? [] : Object.entries(definitions);
+    requestDefinitions.forEach(([paramId, definition]) => {
         if (definition.portOnly === true || paramId === 'referenceImages') return;
         const value = parameters[paramId] === undefined ? definition.defaultValue : parameters[paramId];
         validateParameter(paramId, definition, value);
@@ -313,7 +359,8 @@ export function compileVideoProtocol({ protocol: rawProtocol, endpoint, modelId,
         requestBody[definition.requestField || paramId] = convertedValue;
     });
 
-    const media = compileMediaFields(effectiveVariant, inputs);
+    if (usesArkFormat) requestBody = compileArkVideoBody(requestBody, inputs, definitions, queryOnly);
+    const media = usesArkFormat ? { images: [], fields: [] } : compileMediaFields(effectiveVariant, inputs);
     const encoding = (media.images.length > 0 && effectiveVariant.requestEncodingWhenReferenceImages)
         || transportAdapter.encoding || effectiveVariant.requestEncoding || 'json';
     if (encoding === 'json') {
@@ -334,8 +381,9 @@ export function compileVideoProtocol({ protocol: rawProtocol, endpoint, modelId,
     if (authentication.location === 'body' && apiKey) {
         throw new Error('异步视频协议暂不支持将 API Key 放在请求体中；请使用请求头或查询参数。');
     }
+    const provider = { endpoint, autoComplete };
     const authenticatedCreate = applyAuthentication({
-        url: buildUrl(endpoint, effectiveVariant.createPath, { modelId: variantId }),
+        url: usesArkFormat ? resolveArkProviderUrl(provider, effectiveVariant.createPath) : buildUrl(endpoint, effectiveVariant.createPath, { modelId: variantId }),
         body: requestBody,
         authentication,
         apiKey
@@ -359,7 +407,13 @@ export function compileVideoProtocol({ protocol: rawProtocol, endpoint, modelId,
         },
         asyncTask: clone(asyncTask),
         queryUrl(taskId) {
-            const queryUrl = buildUrl(endpoint, effectiveVariant.queryPath, { taskId, modelId: variantId });
+            let queryUrl;
+            if (!usesArkFormat) queryUrl = buildUrl(endpoint, effectiveVariant.queryPath, { taskId, modelId: variantId });
+            else if (autoComplete === false) queryUrl = resolveArkProviderUrl(provider, effectiveVariant.createPath, { taskId });
+            else {
+                const template = String(effectiveVariant.queryPath).replace(/\/\{\{taskId\}\}$/, '');
+                queryUrl = resolveArkProviderUrl(provider, template, { taskId });
+            }
             return applyAuthentication({ url: queryUrl, body: {}, authentication, apiKey }).url;
         },
         parseTaskId(response) {
@@ -400,7 +454,7 @@ function redactPreviewValue(value, fieldName = '', authentication = {}) {
     if (value && typeof value === 'object') {
         return Object.fromEntries(Object.entries(value).map(([key, item]) => [
             key,
-            redactPreviewValue(item, key, authentication)
+            redactPreviewValue(item, key === 'url' && MEDIA_FIELD_PATTERN.test(fieldName) ? fieldName : key, authentication)
         ]));
     }
     return value;

@@ -3,9 +3,28 @@ import assert from 'node:assert/strict';
 import { getModelConfigurationIssue, getNodeModelConfigurationIssue } from '../js/features/execution/model-configuration-readiness.js';
 import { resolveWorkflowExecutionPlan } from '../js/features/execution/workflow-execution-plan.js';
 import { createWorkflowRunnerApi } from '../js/features/execution/workflow-runner.js';
+import { resolveWorkflowModelReferences } from '../js/features/persistence/workflow-model-resolver.js';
+import '../js/features/execution/protocols/seedream.js';
 
 const provider = { id: 'p', endpoint: 'http://127.0.0.1:8000/v1', apikey: '' };
 const model = { id: 'image', modelId: 'local-image', protocol: 'openai', taskType: 'image', providerIds: ['p'] };
+
+test('Seedream preflight accepts model IDs, aliases and inference endpoints without a known preset', () => {
+    for (const modelId of ['doubao-seedream-5-0-260128', 'ep-20261211-custom', 'custom-image-alias']) {
+        assert.equal(getModelConfigurationIssue({
+            model: { ...model, taskType: undefined, protocol: 'seedream', modelId }, providers: [provider], taskType: 'image'
+        }), null, modelId);
+    }
+});
+
+test('imported Ark inference nodes remap opaque IDs to their configured inference model', () => {
+    const node = { id: 'n', type: 'ArkInference', apiConfigId: 'ep-reused', providerId: 'p' };
+    const inference = { ...model, id: 'embedding', modelId: 'ep-reused', protocol: 'ark-text-embedding', taskType: 'inference' };
+    const state = { models: [{ ...model, modelId: 'ep-reused' }, inference], providers: [provider] };
+    const resolved = resolveWorkflowModelReferences({ nodes: [node] }, state);
+    assert.equal(resolved.nodes[0].apiConfigId, 'embedding');
+    assert.equal(getNodeModelConfigurationIssue({ state, node: resolved.nodes[0] }), null);
+});
 
 test('configuration checks identify a repairable field without requiring credentials for local providers', () => {
     assert.equal(getModelConfigurationIssue({ model, providers: [provider], taskType: 'image' }), null);

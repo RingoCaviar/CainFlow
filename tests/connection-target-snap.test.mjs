@@ -82,8 +82,8 @@ function harness(ports = [
 test('every registered output offers the expected creation targets and concrete input endpoints', () => {
     const targets = {
         image: ['ImageCompare', 'ImageMerge', 'ImageResize', 'ColorReset', 'ImageGenerate', 'ECommerceImageSet', 'ProductRetouch', 'VideoGenerate', 'CameraControl', 'TextChat', 'ImagePreview', 'VisualStyle'],
-        text: ['ImageGenerate', 'VideoGenerate', 'TextChat', 'Text', 'TextMerge', 'TextSplit'],
-        params: ['ImageGenerate', 'VideoGenerate', 'TextChat'],
+        text: ['ImageGenerate', 'VideoGenerate', 'TextChat', 'ArkInference', 'Text', 'TextMerge', 'TextSplit'],
+        params: ['ImageGenerate', 'VideoGenerate', 'TextChat', 'ArkInference'],
         style: ['ImageGenerate', 'ECommerceImageSet'],
         video: []
     };

@@ -24,11 +24,13 @@ test('a dedicated Seedream model generates from the canvas and retains its image
     await withAppBrowser({
         models: [{ id: 'image', name: '方舟', modelId: 'ep-canvas', seedreamModelId: 'doubao-seedream-5-5-261028',
             protocol: 'seedream', taskType: 'image', providerIds: ['p'] },
+            { id: 'legacy', name: '方舟 5.0', modelId: 'doubao-seedream-5-0-260128', protocol: 'seedream', taskType: 'image', providerIds: ['p'] },
             { id: 'four', name: '方舟 4.0', modelId: 'doubao-seedream-4-0-260415', protocol: 'seedream', taskType: 'image', providerIds: ['p'] }],
         providers: [{ id: 'p', name: '模拟方舟', endpoint: `http://127.0.0.1:${ark.address().port}/api/v3`, apikey: 'test' }],
         nodes: [{ id: 'source', type: 'ImageGenerate', apiConfigId: 'image', providerId: 'p', x: 80, y: 90,
             prompt: '画一朵花', resolution: '1.5K', protocolParams: { watermark: 'false' } },
-            { id: 'edit', type: 'ImageGenerate', apiConfigId: 'image', providerId: 'p', x: 560, y: 90, prompt: '改为蓝色' }],
+            { id: 'edit', type: 'ImageGenerate', apiConfigId: 'legacy', providerId: 'p', x: 560, y: 90,
+                prompt: '改为蓝色', resolution: '3K', protocolParams: { response_format: 'b64_json' } }],
         connections: [{ id: 'reuse', from: { nodeId: 'source', port: 'image' },
             to: { nodeId: 'edit', port: 'referenceImages' }, type: 'image', order: 0 }]
     }, async app => {
@@ -54,6 +56,9 @@ test('a dedicated Seedream model generates from the canvas and retains its image
         await app.waitFor("fetch('/api/storage/documents/session').then(r => r.json()).then(doc => doc.value.nodes.find(n => n.id === 'edit')?.mediaAssetKeys?.length === 1)");
         assert.equal(requests.length, 2);
         assert.equal(requests[1].body.image, 'data:image/png;base64,' + png);
+        assert.equal(requests[1].body.model, 'doubao-seedream-5-0-260128');
+        assert.equal(requests[1].body.size, '3K');
+        assert.equal(requests[1].body.response_format, 'b64_json');
         const [{ path, method, authorization, body }] = requests;
         assert.equal(path, '/api/v3/images/generations');
         assert.equal(method, 'POST');

@@ -48,7 +48,7 @@ export function createImageRequestPlan({ model, provider, settings, prompt, inpu
     const thinkingOptions = { model, provider, task: 'image', protocol };
     // Validate before reading attachments or replacing any previous result.
     resolveThinking(thinkingOptions, thinking);
-    const variantId = imageVariantId(model);
+    const variantId = imageVariantId(model, protocol);
     const { aspect, resolution } = resolveImageRequestSize({ ...settings, modelId: variantId, protocol });
     const url = resolveProviderUrl(provider, model, 'image', { inputs, action: asyncImage ? 'create' : undefined });
     const edit = protocol === 'openai' && /\/images\/edits\/?(?:$|[?#])/i.test(url);
@@ -64,8 +64,7 @@ export function createImageRequestPlan({ model, provider, settings, prompt, inpu
         const snapshot = getProtocolSnapshot(protocol);
         if (snapshot?.executionBlockedReason) throw new Error(snapshot.executionBlockedReason);
         const resolved = resolveDeclarativeProtocolVariant(snapshot, variantId);
-        if (!resolved.matched) throw new Error('请在模型设置选择支持的 Seedream 版本，专属接入点需要绑定底层版本。');
-        seedreamBody = buildSeedreamRequest({ model, prompt, resolution, images: getOpenAiReferenceImages(inputs),
+        seedreamBody = buildSeedreamRequest({ model, variantId, prompt, resolution, images: getOpenAiReferenceImages(inputs),
             parameters: resolved.configuration.parameters, values: protocolParams });
     }
 

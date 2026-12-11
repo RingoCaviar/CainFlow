@@ -1,6 +1,7 @@
 import { getOpenAIChatCapabilities } from './openai-chat-capabilities.js';
 import { applyThinking, THINKING_PROFILES } from './thinking-config.js';
 import { resolveProviderUrl } from './provider-request-utils.js';
+import { getArkModelProtocol } from './model-compatibility-format.js';
 import { checkModelFileAttachments, fileAttachmentError, googleFileAttachmentParts, modelFileMime, previewFileAttachments } from './model-file-attachments.js';
 
 export class ChatRequestPlanError extends Error {
@@ -22,26 +23,37 @@ function normalizeMessages(messages) {
 
 function normalizeMedia(media) {
     if (!Array.isArray(media)) return [];
-    return media.map((item) => ({ type: String(item?.type || ''), url: String(item?.url || '') }))
-        .filter((item) => item.type || item.url);
+    return media.map((item) => ({ type: String(item?.type || ''), url: String(item?.url || ''), fileId: String(item?.fileId || '') }))
+        .filter((item) => item.type || item.url || item.fileId);
 }
 
 function validateMedia(media, protocol, capabilities) {
     for (const item of media) {
-        if (item.type !== 'image') {
+        if (item.type !== 'image' && !(capabilities.ark && ['audio', 'video'].includes(item.type))) {
             throw new ChatRequestPlanError('unsupported_media', `不支持的对话附件类型：${item.type || 'unknown'}`, { mediaType: item.type || 'unknown' });
         }
-        if (capabilities?.imageInput === false) {
+        if (item.type === 'image' && capabilities?.imageInput === false) {
             throw new ChatRequestPlanError('unsupported_media', '当前模型不支持图片输入', { mediaType: 'image' });
         }
         if (protocol === 'google' && !/^data:image\/.+;base64,/i.test(item.url)) {
             throw new ChatRequestPlanError('unsupported_media_source', 'Google 对话协议仅支持可内联的图片附件', { mediaType: 'image', source: item.url });
         }
+        if (capabilities.ark && !item.url && !item.fileId) {
+            throw new ChatRequestPlanError('unsupported_media_source', '方舟媒体附件需要资源地址或文件 ID', { mediaType: item.type });
+        }
     }
 }
 
+export function isArkChatProtocol(protocol) {
+    return protocol === 'ark-chat' || protocol === 'ark-responses';
+}
+
 export function resolveChatRequestTarget({ provider, model, protocol, attachments = [] }) {
-    const url = resolveProviderUrl(provider, model, 'chat');
+    const arkProtocol = getArkModelProtocol(provider, 'chat', protocol) || protocol;
+    const url = resolveProviderUrl(provider, { ...model, protocol: arkProtocol }, 'chat');
+    if (isArkChatProtocol(arkProtocol)) {
+        return { protocol: arkProtocol === 'ark-responses' ? 'responses' : 'openai', url, ark: true };
+    }
     const target = URL.canParse(url) ? new URL(url) : null;
     if (protocol === 'openai' && target?.origin === 'https://api.openai.com') {
         const explicitResponses = /^\/v1\/responses\/?$/.test(target.pathname);
@@ -57,7 +69,24 @@ export function resolveChatRequestTarget({ provider, model, protocol, attachment
     return { protocol: protocol === 'google' ? 'google' : 'openai', url };
 }
 
-function buildOpenAiBody({ model, messages, systemPrompt, media, attachments, systemRole = 'system' }) {
+const arkAudioFormats = { mpeg: 'mp3', 'x-wav': 'wav', mp4: 'm4a', 'x-m4a': 'm4a', 'x-aac': 'aac' };
+
+function arkMediaPart({ type, url, fileId }, responses = false) {
+    if (responses) {
+        const source = fileId ? { file_id: fileId } : { [`${type}_url`]: url };
+        return { type: `input_${type}`, ...source, ...(type === 'image' ? { detail: 'auto' } : {}) };
+    }
+    const field = type === 'audio' ? 'input_audio' : `${type}_url`;
+    const inlineAudio = !fileId && type === 'audio' && /^data:audio\/([^;,]+);base64,([\s\S]+)$/i.exec(url);
+    if (inlineAudio) {
+        const [, subtype, data] = inlineAudio;
+        const lowerSubtype = subtype.toLowerCase();
+        return { type: field, [field]: { data, format: arkAudioFormats[lowerSubtype] || lowerSubtype } };
+    }
+    return { type: field, [field]: fileId ? { file_id: fileId } : { url } };
+}
+
+function buildOpenAiBody({ model, messages, systemPrompt, media, attachments, ark, systemRole = 'system' }) {
     const requestMessages = [];
     const lastUserIndex = messages.map((item) => item.role).lastIndexOf('user');
     if (systemPrompt) requestMessages.push({ role: systemRole, content: systemPrompt });
@@ -67,10 +96,12 @@ function buildOpenAiBody({ model, messages, systemPrompt, media, attachments, sy
             role: message.role,
             content: attachHere
                 ? [
-                    { type: 'text', text: message.content },
-                    ...media.map((item) => ({ type: 'image_url', image_url: { url: item.url } })),
+                    ...(message.content ? [{ type: 'text', text: message.content }] : []),
+                    ...media.map(item => ark ? arkMediaPart(item) : { type: 'image_url', image_url: { url: item.url } }),
                     ...attachments.map(({ name, mimeType, data }) => {
                         const url = `data:${mimeType};base64,${data}`;
+                        const type = mimeType.split('/')[0];
+                        if (ark && ['audio', 'video'].includes(type)) return arkMediaPart({ type, url });
                         return mimeType.startsWith('image/') ? { type: 'image_url', image_url: { url } }
                             : { type: 'file', file: { filename: name, file_data: url } };
                     })
@@ -81,16 +112,18 @@ function buildOpenAiBody({ model, messages, systemPrompt, media, attachments, sy
     return { model: model.modelId, messages: requestMessages };
 }
 
-function buildOpenAiResponsesBody({ model, messages, systemPrompt, media, attachments }) {
+function buildOpenAiResponsesBody({ model, messages, systemPrompt, media, attachments, ark }) {
     const lastUserIndex = messages.map(item => item.role).lastIndexOf('user');
     const imagePart = image_url => ({ type: 'input_image', image_url, detail: 'auto' });
     const input = messages.map((message, index) => index === lastUserIndex ? {
         role: 'user',
         content: [
-            { type: 'input_text', text: message.content },
-            ...media.map(item => imagePart(item.url)),
+            ...(message.content ? [{ type: 'input_text', text: message.content }] : []),
+            ...media.map(item => ark ? arkMediaPart(item, true) : imagePart(item.url)),
             ...attachments.map(({ name, mimeType, data }) => {
                 const fileData = `data:${mimeType};base64,${data}`;
+                const type = mimeType.split('/')[0];
+                if (ark && ['audio', 'video'].includes(type)) return arkMediaPart({ type, url: fileData }, true);
                 return mimeType.startsWith('image/') ? imagePart(fileData)
                     : { type: 'input_file', filename: name, file_data: fileData };
             })
@@ -200,16 +233,24 @@ export function createChatRequestPlan({
     thinking
 }) {
     if (!provider || !model) throw new ChatRequestPlanError('invalid_configuration', '缺少对话模型或 Provider 配置');
-    const { protocol: effectiveProtocol, url } = resolveChatRequestTarget({ provider, model, protocol, attachments });
+    const { protocol: effectiveProtocol, url, ark } = resolveChatRequestTarget({ provider, model, protocol, attachments });
     const official = protocol === 'openai' ? getOpenAIChatCapabilities({ model, provider, protocol }) : null;
     if (official?.chatCompletions === false && effectiveProtocol !== 'responses') {
         throw new ChatRequestPlanError('unsupported_model', `${model.modelId} 仅支持 Responses API，请选择支持 Chat Completions 的对话模型。`);
     }
     const normalizedMessages = normalizeMessages(messages);
-    if (normalizedMessages.length === 0) throw new ChatRequestPlanError('empty_messages', '请输入提问内容');
     const normalizedMedia = normalizeMedia(media);
+    const hasArkAttachments = ark && (normalizedMedia.length > 0 || attachments.length > 0);
+    const nativeInput = ark && customParams?.[effectiveProtocol === 'responses' ? 'input' : 'messages'];
+    const hasNativeInput = Array.isArray(nativeInput) ? nativeInput.length > 0 : typeof nativeInput === 'string' && !!nativeInput.trim();
+    if (!normalizedMessages.length && !hasArkAttachments && !hasNativeInput) {
+        throw Object.assign(new ChatRequestPlanError('empty_messages', '请输入提问内容'), { failureCategory: 'input' });
+    }
+    if (hasArkAttachments && !normalizedMessages.some(message => message.role === 'user')) {
+        normalizedMessages.push({ role: 'user', content: '' });
+    }
     validateMedia(normalizedMedia, effectiveProtocol, {
-        imageInput: capabilities.imageInput !== false && official?.imageInput !== false
+        imageInput: capabilities.imageInput !== false && official?.imageInput !== false, ark
     });
     checkModelFileAttachments(attachments, { task: 'chat', protocol: effectiveProtocol, imageInput: capabilities.imageInput !== false && official?.imageInput !== false });
     const messageFields = effectiveProtocol === 'responses' ? ['input', 'messages'] : [effectiveProtocol === 'google' ? 'contents' : 'messages'];
@@ -217,7 +258,7 @@ export function createChatRequestPlan({
     if (attachments.length && messageField) {
         throw fileAttachmentError(`自定义 ${messageField} 会覆盖已连接的文件附件，请移除该参数。`);
     }
-    const bodyOptions = { model, messages: normalizedMessages, systemPrompt, media: normalizedMedia, attachments, searchEnabled, systemRole: official?.systemRole };
+    const bodyOptions = { model, messages: normalizedMessages, systemPrompt, media: normalizedMedia, attachments, ark, searchEnabled, systemRole: official?.systemRole };
     const baseBody = effectiveProtocol === 'google' ? buildGoogleBody(bodyOptions)
         : effectiveProtocol === 'responses' ? buildOpenAiResponsesBody(bodyOptions) : buildOpenAiBody(bodyOptions);
     const requestBody = { ...baseBody, ...(customParams && typeof customParams === 'object' ? customParams : {}) };
@@ -228,6 +269,11 @@ export function createChatRequestPlan({
         requestBody.model = baseBody.model;
         migrateOpenAIChatParams(requestBody);
     }
+    if (ark) {
+        requestBody.model = model.modelId;
+        requestBody.stream = false;
+        delete requestBody.stream_options;
+    }
     const thinkingProvider = effectiveProtocol === 'responses' ? { ...provider, responsesEndpoint: url } : provider;
     applyThinking(requestBody, { model, provider: thinkingProvider, task: 'chat', protocol: effectiveProtocol === 'responses' ? effectiveProtocol : protocol }, thinking);
     if (official) applyOpenAIChatLimits(requestBody, official, effectiveProtocol);
@@ -237,7 +283,8 @@ export function createChatRequestPlan({
         url,
         requestBody,
         provider,
-        model
+        model,
+        ...(ark ? { ark: true } : {})
     };
     plan.preview = {
         protocol: effectiveProtocol,
@@ -255,6 +302,10 @@ export function executeChatRequestPlan(plan, { fetchRef = fetch, headers = {}, s
     if (!plan?.requestBody || !plan?.url) {
         throw new ChatRequestPlanError('invalid_plan', '对话请求计划不完整');
     }
+    if (plan.ark && plan.provider?.apikey) {
+        headers = new Headers(headers);
+        if (!headers.has('Authorization')) headers.set('Authorization', `Bearer ${plan.provider.apikey}`);
+    }
     return fetchRef('/proxy', {
         method: plan.method || 'POST',
         headers,
@@ -265,9 +316,12 @@ export function executeChatRequestPlan(plan, { fetchRef = fetch, headers = {}, s
 
 export function readChatResponseText(payload, protocol) {
     if (protocol === 'responses') {
-        return (payload.output || []).filter(item => item.type === 'message')
+        const output = payload.output || [];
+        return output.filter(item => item.type === 'message')
             .flatMap(item => item.content || []).filter(part => part.type === 'output_text').map(part => part.text || '').join('')
-            || payload.output_text || '';
+            || payload.output_text
+            || output.filter(item => item.type === 'transcription').flatMap(item => item.transcription || [])
+                .filter(part => part.type === 'transcription_text').map(part => part.text || '').join('\n');
     }
     const content = protocol === 'google'
         ? payload.candidates?.[0]?.content?.parts?.filter(part => !part.thought).map(part => part.text || '').join('')

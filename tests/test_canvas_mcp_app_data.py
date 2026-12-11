@@ -7,7 +7,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from backend.services import canvas_mcp_app_data
 from backend.services.canvas_mcp_bridge import CanvasMcpError
@@ -241,3 +241,37 @@ class CanvasMcpProviderTests(unittest.TestCase):
                 canvas_mcp_app_data.request_provider({**request, 'url': other_origin + '/unconfigured'}, providers[:1])
             self.assertEqual('provider_target_rejected', direct.exception.code)
             self.assertEqual([], other.requests)
+
+    def test_schemeless_ark_provider_resolves_to_its_exact_https_origin(self):
+        providers = [{'endpoint': 'ark.cn-beijing.volces.com/api/v3'}]
+        original = 'https://ark.cn-beijing.volces.com/api/v3/responses'
+        request = {'url': original, 'method': 'POST', 'headers': {}}
+        with patch.object(canvas_mcp_app_data, '_session', return_value={}), patch.object(
+            canvas_mcp_app_data, 'build_upstream_opener', side_effect=RuntimeError('prepared upstream request')
+        ) as opener:
+            with self.assertRaisesRegex(RuntimeError, 'prepared upstream request'):
+                canvas_mcp_app_data.request_provider(request, providers)
+            opener.assert_called_once()
+            for url in (original.replace('https:', 'http:'), original.replace('cn-beijing', 'cn-shanghai')):
+                with self.subTest(url=url), self.assertRaises(CanvasMcpError) as rejection:
+                    canvas_mcp_app_data.request_provider({**request, 'url': url}, providers)
+                self.assertEqual('provider_target_rejected', rejection.exception.code)
+            opener.assert_called_once()
+
+    def test_provider_request_uses_bounded_timeout_with_existing_default(self):
+        url = 'https://ark.cn-beijing.volces.com/api/v3/contents/generations'
+        providers = [{'endpoint': 'https://ark.cn-beijing.volces.com/api/v3'}]
+        request = {'url': url, 'method': 'POST'}
+        opener = Mock()
+        opener.open.side_effect = RuntimeError('prepared upstream request')
+        with patch.object(canvas_mcp_app_data, '_session', return_value={}), patch.object(
+            canvas_mcp_app_data, 'build_upstream_opener', return_value=(opener, None)
+        ):
+            for options, timeout in (({}, 300), ({'timeoutSeconds': 1800}, 1800)):
+                with self.subTest(options=options), self.assertRaisesRegex(RuntimeError, 'prepared upstream request'):
+                    canvas_mcp_app_data.request_provider({**request, **options}, providers)
+                self.assertEqual(timeout, opener.open.call_args.kwargs['timeout'])
+            with self.assertRaises(CanvasMcpError) as rejection:
+                canvas_mcp_app_data.request_provider({**request, 'timeoutSeconds': 1801}, providers)
+            self.assertEqual('invalid_arguments', rejection.exception.code)
+            self.assertEqual(2, opener.open.call_count)

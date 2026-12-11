@@ -211,3 +211,86 @@ test('executes the exact planned body through the shared proxy transport', async
     assert.deepEqual(JSON.parse(observed.options.body), plan.requestBody);
     assert.equal(observed.options.method, plan.method);
 });
+
+test('Ark Chat transports inline audio, video and PDF using each native content type', async () => {
+    const arkProvider = { endpoint: 'ark.cn-beijing.volces.com/api/v3', apikey: 'ark-test-key' };
+    const model = { modelId: 'ep-opaque-customer-endpoint', protocol: 'ark-chat' };
+    const plan = createChatRequestPlan({
+        provider: arkProvider, model, messages: [{ role: 'user', content: '解读附件' }],
+        media: [
+            { type: 'video', url: 'https://media.test/scene.mp4' },
+            { type: 'audio', url: 'data:audio/mpeg;base64,MP3DATA' }
+        ],
+        attachments: [
+            { name: 'sample.wav', mimeType: 'audio/wav', size: 4, data: 'WAVE' },
+            { name: 'report.pdf', mimeType: 'application/pdf', size: 4, data: 'PDFDATA' }
+        ],
+        customParams: { stream: true, model: 'other-model' }
+    });
+    assert.equal(plan.url, 'https://ark.cn-beijing.volces.com/api/v3/chat/completions');
+    assert.equal(plan.requestBody.model, model.modelId);
+    assert.equal(plan.requestBody.stream, false);
+    assert.deepEqual(plan.requestBody.messages[0].content, [
+        { type: 'text', text: '解读附件' },
+        { type: 'video_url', video_url: { url: 'https://media.test/scene.mp4' } },
+        { type: 'input_audio', input_audio: { data: 'MP3DATA', format: 'mp3' } },
+        { type: 'input_audio', input_audio: { data: 'WAVE', format: 'wav' } },
+        { type: 'file', file: { filename: 'report.pdf', file_data: 'data:application/pdf;base64,PDFDATA' } }
+    ]);
+    assert.doesNotMatch(JSON.stringify(plan.preview), /WAVE|PDFDATA/);
+    const reply = await requestChatCompletion(plan, { fetchRef: async (_, options) => {
+        assert.equal(new Headers(options.headers).get('Authorization'), 'Bearer ark-test-key');
+        return Response.json({ choices: [{ message: { content: '回复' } }] });
+    } });
+    assert.equal(reply.text, '回复');
+});
+
+test('Ark Responses sends multi-modal attachments, an opaque model ID and reads output text', async () => {
+    const arkProvider = { endpoint: 'https://ark.cn-shanghai.volces.com/api/v3/chat/completions', apikey: 'ark-test-key' };
+    const model = { modelId: 'family-not-seen-by-client', protocol: 'ark-responses' };
+    const plan = createChatRequestPlan({
+        provider: arkProvider, model, messages: [{ role: 'user', content: '研究媒体' }],
+        media: [{ type: 'audio', fileId: 'file-opaque' }, { type: 'video', url: 'https://media.test/scene.mp4' }],
+        attachments: [{ name: 'sample.mp3', mimeType: 'audio/mpeg', data: 'MP3DATA' }],
+        customParams: { reasoning: { effort: 'minimal' }, max_output_tokens: 200 }
+    });
+    assert.equal(plan.url, 'https://ark.cn-shanghai.volces.com/api/v3/responses');
+    assert.equal(plan.requestBody.model, model.modelId);
+    assert.deepEqual(plan.requestBody.reasoning, { effort: 'minimal' });
+    assert.equal(plan.requestBody.max_output_tokens, 200);
+    assert.deepEqual(plan.requestBody.input[0].content, [
+        { type: 'input_text', text: '研究媒体' },
+        { type: 'input_audio', file_id: 'file-opaque' },
+        { type: 'input_video', video_url: 'https://media.test/scene.mp4' },
+        { type: 'input_audio', audio_url: 'data:audio/mpeg;base64,MP3DATA' }
+    ]);
+    const reply = await requestChatCompletion(plan, { fetchRef: async (_, options) => {
+        assert.equal(new Headers(options.headers).get('Authorization'), 'Bearer ark-test-key');
+        return Response.json({ output: [{ type: 'message', content: [{ type: 'output_text', text: '回复' }] }] });
+    } });
+    assert.equal(reply.text, '回复');
+    const transcript = await requestChatCompletion(plan, { fetchRef: async () => Response.json({ output: [
+        { type: 'transcription', transcription: [{ type: 'transcription_text', text: '第一句。' }, { type: 'transcription_text', text: '第二句。' }] }
+    ] }) });
+    assert.equal(transcript.text, '第一句。\n第二句。');
+});
+
+test('Ark Chat and Responses accept media and native message payloads without a placeholder prompt', () => {
+    const arkProvider = { endpoint: 'https://ark.cn-beijing.volces.com/api/v3', apikey: 'ark-test-key' };
+    const media = [{ type: 'audio', url: 'https://media.test/voice.mp3' }];
+    const chatModel = { modelId: 'custom-chat', protocol: 'ark-chat' };
+    const responsesModel = { modelId: 'custom-responses', protocol: 'ark-responses' };
+    const chat = createChatRequestPlan({ provider: arkProvider, model: chatModel, media });
+    assert.deepEqual(chat.requestBody.messages, [{ role: 'user', content: [
+        { type: 'input_audio', input_audio: { url: media[0].url } }
+    ] }]);
+
+    const input = [{ role: 'user', content: [{ type: 'input_audio', file_id: 'file-opaque' }] }];
+    const responses = createChatRequestPlan({ provider: arkProvider, model: responsesModel, customParams: { input } });
+    assert.deepEqual(responses.requestBody.input, input);
+
+    assert.throws(() => createChatRequestPlan({ provider: arkProvider, model: responsesModel, customParams: { input: [] } }), { code: 'empty_messages' });
+    assert.throws(() => createChatRequestPlan({ provider, model: openAiModel, customParams: { messages: input } }), { code: 'empty_messages' });
+    assert.throws(() => createChatRequestPlan({ provider: arkProvider, model: responsesModel, customParams: { input },
+        attachments: [{ name: 'report.pdf', mimeType: 'application/pdf', data: 'PDFDATA' }] }), { fileImportFailure: true });
+});

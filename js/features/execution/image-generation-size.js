@@ -1,6 +1,6 @@
 /** 图片生成节点的分辨率档位、比例与请求尺寸共用同一份映射。 */
 import { getGoogleImageCapabilities } from './google-image-capabilities.js';
-import { seedreamModels, validateSeedreamSize, imageVariantId } from './seedream.js';
+import { getSeedreamProfile, validateSeedreamSize, imageVariantId } from './seedream.js';
 import { getOpenAiImageCapabilities } from './openai-image-capabilities.js';
 
 export const GOOGLE_IMAGE_RESOLUTION_OPTIONS = [
@@ -72,9 +72,13 @@ export function usesOpenAiImageSize(protocol) {
 }
 
 export function getImageResolutionOptionsForProtocol(protocol, modelId) {
-    if (protocol === 'seedream') return [{ value: '', label: '默认' },
-        ...(seedreamModels[modelId]?.label.startsWith('5.') ? [{ value: 'auto', label: '自动（拆层）' }] : []), ...(seedreamModels[modelId]?.sizes || [])
-        .map(value => ({ value, label: value })), { value: 'custom', label: '自定义' }];
+    if (protocol === 'seedream') {
+        const profile = getSeedreamProfile(modelId);
+        const sizes = profile?.sizes || ['1K', '1.5K', '2K', '3K', '4K'];
+        return [{ value: '', label: '默认' },
+            ...(profile?.label.startsWith('5.') ? [{ value: 'auto', label: '自动（拆层）' }] : []),
+            ...sizes.map(value => ({ value, label: value })), { value: 'custom', label: '自定义' }];
+    }
     if (protocol === 'newapi-image-async') return NEWAPI_ASYNC_IMAGE_RESOLUTION_OPTIONS;
     const imageSizes = protocol === 'google' ? getGoogleImageCapabilities(modelId)?.imageSizes : undefined;
     if (imageSizes) {
@@ -167,8 +171,8 @@ export const OPENAI_IMAGE_DIMENSION_LIMITS = {
     maxPixels: 8294400
 };
 
-export function validateModelImageSize(model, width, height) {
-    return model?.protocol === 'seedream' ? validateSeedreamSize(width, height, imageVariantId(model)) : validateOpenAiImageSize(width, height);
+export function validateModelImageSize(model, width, height, protocol = model?.protocol) {
+    return protocol === 'seedream' ? validateSeedreamSize(width, height, imageVariantId(model, protocol)) : validateOpenAiImageSize(width, height);
 }
 
 export function validateOpenAiImageSize(widthValue, heightValue) {
@@ -191,18 +195,17 @@ export function validateOpenAiImageSize(widthValue, heightValue) {
 
 export function resolveImageRequestSize({ protocol = '', modelId, resolution = '', aspect = '', customWidth = '', customHeight = '', protocolParams } = {}) {
     if (protocol === 'seedream') {
-        const profile = seedreamModels[modelId];
-        if (!profile) throw new Error('请在模型设置选择有效的 Seedream 底层模型版本。');
+        const profile = getSeedreamProfile(modelId);
         let size = resolution;
-        if (profile.label.startsWith('5.') && [true, 'true'].includes(protocolParams?.layer_decomposition)) {
+        if (profile?.label.startsWith('5.') && [true, 'true'].includes(protocolParams?.layer_decomposition)) {
             if (size && !['auto', ...profile.sizes].includes(size)) throw new Error('图层拆分仅支持 auto、1K、1.5K、2K 尺寸档位。');
             return { aspect: '', resolution: size, display: size || '自动（根据输入图）' };
         }
         if (size === 'custom') {
             const check = validateSeedreamSize(customWidth, customHeight, modelId);
             if (!check.valid) throw new Error(check.errors[0]);
-            size = `${customWidth}x${customHeight}`;
-        } else if (size && !profile.sizes.includes(size)) throw new Error('分辨率不适用于所选 Seedream 版本。');
+            size = `${check.width}x${check.height}`;
+        } else if (size && profile && !profile.sizes.includes(size)) throw new Error('分辨率不适用于所选 Seedream 版本。');
         return { aspect: '', resolution: size, display: size || '模型默认' };
     }
     if (usesOpenAiImageSize(protocol)) {
