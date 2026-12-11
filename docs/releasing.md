@@ -28,5 +28,6 @@
 日常修改按 [测试分层](testing.md) 执行 `scripts/check-daily.ps1`。发布前使用 `scripts/validate-release-readiness.ps1 -TagName <tag> -NoPause`。涉及更新器时，在保留上一个发布标签的检出中运行 `tests.test_update_restart`。Windows 将 `CAINFLOW_TEST_UPGRADE_ZIP` 指向本次构建的 ZIP 后，该测试会运行 v4.3.4 替换助手并等待新版桌面就绪。用上个版本的更新器读取本次实际 ZIP，在独立安装目录完成退出替换和重启，核对旧工作流、数据库和导出原图。上个版本无法自动更新的安装位置，应在该标签的升级说明中给出手动替换步骤。该入口复用 `scripts/check-full.ps1` 执行清单中的发布回归，并检查更新说明、回归工作流与 Media asset 安全门禁。涉及专项场景的发布补跑相关专项测试。
 
 1. 完成代码复核与发布门禁，更新 `js/core/constants.js` 中的版本号，并编写对应版本说明。
-2. 按 `AGENTS.md` 的要求提交中文提交信息及本地 Issue ID，然后推送提交与版本标签。手动触发发布工作流时，也要填写已有对应说明文件的标签名。
-3. 等待 `.github/workflows/release.yml` 成功，检查 GitHub Release 的正文、目标提交、平台包和下载文件名。发布后的文字修正应同步修改说明文件及 GitHub Release。
+2. 按 `AGENTS.md` 的要求使用中文提交信息并附本地 Issue ID。在发布提交上创建版本标签，用 `git push origin refs/tags/<tag>` 推送该标签。标签推送触发 `.github/workflows/release.yml`，由 GitHub Actions 编译、打包并发布 GitHub Release。
+3. 等待该标签的发布工作流完成，核对构建提交和 Release 的实际附件。按本次实际交付内容定稿中文 Release 说明，用 🚀 更新内容、💡 升级说明、📦 下载、🔗 完整变更组织正文，并在下载区列出已上传的平台包。
+4. 发布后补写或修订正文时，同步更新 `docs/releases/<tag>.md`，运行说明校验，再用 `gh release edit <tag> --notes-file docs/releases/<tag>.md` 更新线上正文。重新读取 Release，确认正文、下载文件名和比较链接正确。
