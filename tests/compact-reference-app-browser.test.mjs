@@ -168,9 +168,14 @@ test('thumbnail hover actions and native drag reorder or disconnect a whole sour
                 await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', clickCount: 1 });
                 await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: start.x - 12, y: start.y, button: 'left', buttons: 1 });
                 await app.waitFor(() => Boolean(dragData));
-                for (const type of ['dragEnter', 'dragOver']) await app.send('Input.dispatchDragEvent', { type, ...end, data: dragData });
+                await app.send('Input.dispatchDragEvent', { type: 'dragEnter', ...end, data: dragData });
+                // Crossing a child under the pointer can deliver another dragenter before the first dragover.
+                await app.waitFor(async () => {
+                    await app.send('Input.dispatchDragEvent', { type: 'dragOver', ...end, data: dragData });
+                    return app.evaluate(`document.querySelector(${JSON.stringify(toSelector)}).closest('.image-reference-group').classList.contains('is-drop-target')`);
+                });
                 assert.equal(await app.evaluate("document.querySelector('#target-reference-sources .is-drop-target')?.dataset.dropSide"), side, 'the insertion marker matches the actual whole-source destination');
-            assert.equal(await app.evaluate("[...document.querySelectorAll('#target-reference-sources .is-drop-target .image-reference-item')].filter(item=>getComputedStyle(item,'::after').content!=='none').length"), 1, 'only the destination boundary is marked');
+                assert.equal(await app.evaluate("[...document.querySelectorAll('#target-reference-sources .is-drop-target .image-reference-item')].filter(item=>getComputedStyle(item,'::after').content!=='none').length"), 1, 'only the destination boundary is marked');
                 await app.send('Input.dispatchDragEvent', { type: 'drop', ...end, data: dragData });
                 await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', clickCount: 1 });
             } finally { unsubscribe(); await app.send('Input.setInterceptDrags', { enabled: false }); }
