@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createConnectionsApi } from '../js/canvas/connections.js';
+import { listNodeDefinitions } from '../js/nodes/registry.js';
 import '../js/features/execution/protocols/api6789-video.js';
 import '../js/features/execution/protocols/veo-unified.js';
+import '../js/features/execution/protocols/openai.js';
 
 function classList() {
     const values = new Set();
@@ -76,6 +78,36 @@ function harness(ports = [
         nodeId: 'source', portName: 'out', dataType: 'image', isOutput: true
     } };
 }
+
+test('every registered output offers the expected creation targets and concrete input endpoints', () => {
+    const targets = {
+        image: ['ImageCompare', 'ImageMerge', 'ImageResize', 'ColorReset', 'ImageGenerate', 'ECommerceImageSet', 'ProductRetouch', 'VideoGenerate', 'CameraControl', 'TextChat', 'ImagePreview', 'VisualStyle'],
+        text: ['ImageGenerate', 'VideoGenerate', 'TextChat', 'Text', 'TextMerge', 'TextSplit'],
+        params: ['ImageGenerate', 'VideoGenerate', 'TextChat'],
+        style: ['ImageGenerate', 'ECommerceImageSet'],
+        video: []
+    };
+    const { api, state } = harness();
+    state.models = [
+        { id: 'video', modelId: 'veo-3', protocol: 'veo-unified', taskType: 'video' },
+        { id: 'image', modelId: 'gpt-image-1', protocol: 'openai', taskType: 'image' }
+    ];
+    for (const definition of listNodeDefinitions()) {
+        state.nodes.set('source', { id: 'source', type: definition.type, data: {} });
+        for (const output of definition.outputs) {
+            const candidates = api.getCompatibleNodeTypeCandidates({
+                nodeId: 'source', portName: output.name, dataType: output.type, isOutput: true
+            });
+            assert.deepEqual(candidates.map(c => c.type).sort(), [...targets[output.type]].sort(), definition.type);
+            for (const candidate of candidates) {
+                assert.equal(candidate.matchDirection, 'input');
+                assert.ok(candidate.matchPortName);
+                assert.notEqual(candidate.matchPortName, 'auto');
+                assert.equal(candidate.destinationPort, candidate.matchPortName);
+            }
+        }
+    }
+});
 
 test('snaps to the closest usable port within a fixed screen radius', () => {
     const { api, source } = harness();

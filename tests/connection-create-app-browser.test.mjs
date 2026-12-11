@@ -316,10 +316,12 @@ for (const type of allTypes) for (const direction of ['input', 'output']) {
                     assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer > .node').length"), 4);
                     continue;
                 }
-                for (const [index, candidate] of expected.entries()) {
+                // Exercise one real creation per rendered port. The menu assertion
+                // below still checks every compatible candidate for that port.
+                for (const candidate of expected.slice(0, 1)) {
                     t.diagnostic(`${type}.${port.name} ${direction}: create ${candidate}`);
                     await dragFromPort(app, selector, { x: direction === 'output' ? 620 : 200, y: 240 });
-                    if (index === 0) assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#connection-create-popup [data-popup-node-type]')].map(p=>p.dataset.popupNodeType).sort()"), [...expected].sort(), `${type}.${port.name} menu matches compatible node types`);
+                    assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#connection-create-popup [data-popup-node-type]')].map(p=>p.dataset.popupNodeType).sort()"), [...expected].sort(), `${type}.${port.name} menu matches compatible node types`);
                     await click(app, `#connection-create-popup [data-popup-node-type="${candidate}"]`);
                     await app.waitFor("document.querySelectorAll('#nodes-layer > .node').length===5");
                     const id = await app.evaluate("[...document.querySelectorAll('#nodes-layer > .node')].find(n=>!['source','old-a','old-b','old-target'].includes(n.id)).id");

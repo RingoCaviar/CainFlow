@@ -118,13 +118,17 @@ test('processing pictures select parameters on one click, open originals on doub
         await app.evaluate("document.getElementById('color-card-white-balance-picker').click()");
         await app.waitFor("document.getElementById('color-card-color-preview').classList.contains('is-picking')");
         await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]').click()");
-        const before = await layout(app);
         const refreshSource = options => app.evaluate(`import('/js/app/bootstrap.js').then(m => m.bootstrapCainFlowApp())
             .then(({ mediaControllerApi }) => mediaControllerApi.refreshDependentImageResizePreviews('processing-import', ${JSON.stringify(options)}))`);
         await refreshSource({});
         assert.equal(await app.evaluate("document.getElementById('color-card-white-balance-picker').getAttribute('aria-pressed')"), 'true',
             'refreshing the same input keeps the eyedropper armed');
         assert.equal(await app.evaluate("document.getElementById('color-card-white-balance-status').dataset.status"), 'picking');
+        // Refresh replaces the previews. Measure the cards after those images
+        // have decoded so the comparison covers only the sampling gesture.
+        await app.evaluate(`Promise.all(['#resize-card-resize-preview img', '#color-card-color-preview img']
+            .map(selector => document.querySelector(selector).decode()))`);
+        const before = await layout(app);
         await clickImage(app, '#color-card-color-preview img');
         await app.waitFor("document.getElementById('color-card-white-balance').value === 'custom'");
         await clickImage(app, '#color-card-color-preview img', 2);

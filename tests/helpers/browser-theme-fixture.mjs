@@ -91,9 +91,10 @@ export async function startCainflowServer({ session = null, repoDirectory = repo
     try {
         await startProcess();
         if (session) {
+            const value = typeof session === 'function' ? await session(baseUrl) : session;
             const response = await fetch(`${baseUrl}/api/storage/documents/session`, {
                 method: 'PUT', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ value: session })
+                body: JSON.stringify({ value })
             });
             if (!response.ok) throw new Error(`CainFlow session seed failed: HTTP ${response.status}`);
         }

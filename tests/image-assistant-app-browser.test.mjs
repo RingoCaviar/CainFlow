@@ -53,8 +53,8 @@ function referenceSession({ empty = false, targetModelId = 'image' } = {}) {
         connections: sources.map((source,order)=>({ id: 'edge-'+source.id, from: { nodeId: source.id, port: 'image' }, to: { nodeId: 'reference-target', port: 'referenceImages' }, type: 'image', order })) };
 }
 
-async function controlImages(app) {
-    await app.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.imageRequests=[];const nativeFetch=window.fetch;window.fetch=async(url,options={})=>{
+function withControlledImages(session, task) {
+    const initScript = `window.imageRequests=[];const nativeFetch=window.fetch;window.fetch=async(url,options={})=>{
         if(String(url)==='/proxy') { const body=JSON.parse(options.body);
             if(!body.messages && !body.contents && typeof body.prompt!=='string') return nativeFetch(url,options);
             imageRequests.push(body);
@@ -76,8 +76,32 @@ async function controlImages(app) {
             const image=window.sameReferencePixels?'${referenceImages[0]}':results[(imageRequests.filter(r=>r.prompt===body.prompt).length-1)%results.length];
             return new Response(JSON.stringify({data:[{b64_json:image.split(',')[1]}]}),{headers:{'Content-Type':'application/json'}});
         } return nativeFetch(url,options);
-    };` });
-    await reloadApp(app);
+    };`;
+    return withAppBrowser(session, task, { initScript });
+}
+
+function withSavedReferenceSources(session, task) {
+    return withControlledImages(async baseUrl => {
+        const keys = await Promise.all(referenceImages.map(async (image, index) => {
+            const response = await fetch(`${baseUrl}/api/storage/media-assets`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'image/png',
+                    'X-CainFlow-Media-Owner-Type': 'test-fixture',
+                    'X-CainFlow-Media-Owner-Id': 'source-original-' + index
+                },
+                body: Buffer.from(image.split(',')[1], 'base64')
+            });
+            assert.equal(response.ok, true, 'seed original ' + index + ': HTTP ' + response.status);
+            return (await response.json()).asset.asset_key;
+        }));
+        const nodes = session.nodes.map(node => {
+            if (!['source-a', 'source-b'].includes(node.id)) return node;
+            const mediaAssetKeys = node.id === 'source-a' ? keys.slice(0, 3) : keys.slice(3);
+            return { ...node, mediaAssetKeys, imageCount: mediaAssetKeys.length, imagePreviewIndex: 0 };
+        });
+        return { ...session, nodes };
+    }, task);
 }
 
 async function openImageParameters(app, id) {
@@ -102,7 +126,6 @@ async function change(evaluate, id, value) {
 }
 
 async function generateReferenceSources(app, { samePixels = false, cleanupBeforeHistoryCommit = false } = {}) {
-    await controlImages(app);
     if (samePixels) await app.evaluate('window.sameReferencePixels=true');
     if (cleanupBeforeHistoryCommit) await app.evaluate(`(() => {
         const fetchControlled = window.fetch;
@@ -138,9 +161,8 @@ async function generateReferenceSources(app, { samePixels = false, cleanupBefore
 
 test('content-first image card keeps common parameters aligned with the real request and reload', { timeout: 60000 }, async () => {
     const customSizeSession = { ...session, models: session.models.map(model => model.id === 'image' ? { ...model, modelId: 'gpt-image-2' } : model) };
-    await withAppBrowser(customSizeSession, async app => {
+    await withControlledImages(customSizeSession, async app => {
         const { evaluate, waitFor, send } = app;
-        await controlImages(app);
         const id = await createImage(app);
         assert.ok(await evaluate(`document.getElementById('image-parameter-panel').contains(document.getElementById('${id}-prompt'))`), 'prompt is edited in the independent lower panel');
         await change(evaluate, `${id}-prompt`, 'a quiet poster');
@@ -184,10 +206,9 @@ test('old image nodes retain coordinates and width while short prompts use two l
 });
 
 test('advanced settings retain values and each node expansion across save and reload', { timeout: 30000 }, async () => {
-    await withAppBrowser({ ...session, nodes: ['one','two'].map((id,index)=>({ id, type: 'ImageGenerate', x: index*500, y: 100,
+    await withControlledImages({ ...session, nodes: ['one','two'].map((id,index)=>({ id, type: 'ImageGenerate', x: index*500, y: 100,
         apiConfigId: 'image', providerId: 'p', prompt: id })), connections: [] }, async app => {
         const { evaluate, waitFor, send } = app;
-        await controlImages(app);
         assert.equal(await evaluate("document.getElementById('one-advanced-parameters').open"), false);
         await evaluate("document.querySelector('#one-advanced-parameters > summary').click()");
         await change(evaluate, 'one-background', 'transparent');
@@ -216,12 +237,11 @@ test('advanced settings retain values and each node expansion across save and re
 });
 
 test('connected prompt shows its existing source while keeping the inactive local draft for disconnect', { timeout: 30000 }, async () => {
-    await withAppBrowser({ ...session, nodes: [
+    await withControlledImages({ ...session, nodes: [
         { id: 'upstream', type: 'Text', x: 0, y: 100, text: '' },
         { id: 'prompt-image', type: 'ImageGenerate', x: 400, y: 100, apiConfigId: 'image', providerId: 'p', prompt: '本地 B' }
     ], connections: [{ id: 'prompt-edge', from: { nodeId: 'upstream', port: 'text' }, to: { nodeId: 'prompt-image', port: 'prompt' }, type: 'text' }] }, async app => {
         const { evaluate, waitFor, send } = app;
-        await controlImages(app);
         await openImageParameters(app, 'prompt-image');
         assert.equal(await evaluate("document.querySelector('#prompt-image-prompt-source details').open"), false);
         await change(evaluate, 'upstream-text', '上游 A');
@@ -261,7 +281,7 @@ test('connected prompt shows its existing source while keeping the inactive loca
 });
 
 test('reference overview retains ordered source batches and empty sources, with original preview', { timeout: 30000 }, async () => {
-    await withAppBrowser(referenceSession({ empty: true }), async app => {
+    await withControlledImages(referenceSession({ empty: true }), async app => {
         const { evaluate, waitFor, send } = app;
         await generateReferenceSources(app);
         await openImageReferences(app);
@@ -287,7 +307,7 @@ test('reference overview retains ordered source batches and empty sources, with 
 });
 
 test('reference source moves survive reload, reach the real request, and disconnect with undo', { timeout: 60000 }, async () => {
-    await withAppBrowser(referenceSession(), async app => {
+    await withSavedReferenceSources(referenceSession(), async app => {
         const { evaluate, waitFor, send } = app;
         const historyAction = async (key, feedback) => {
             await evaluate(`(() => {
@@ -305,7 +325,6 @@ test('reference source moves survive reload, reach the real request, and disconn
             })()`);
             await waitFor('window.referenceHistoryFeedback');
         };
-        await generateReferenceSources(app);
         await openImageReferences(app);
         await change(evaluate, 'reference-target-apiconfig', 'google');
         assert.ok(await evaluate("Boolean(document.querySelector('[data-reference-connection=\"edge-source-b\"] .image-reference-thumbnail'))"), 'source has an accessible move action');
@@ -350,7 +369,7 @@ test('reference source moves survive reload, reach the real request, and disconn
 test('clone parameters remain read-only while reference connections follow canvas permissions', { timeout: 30000 }, async () => {
     const seeded = referenceSession();
     Object.assign(seeded.nodes.at(-1), { isClone: true, cloneSourceId: 'source-a' });
-    await withAppBrowser(seeded, async app => {
+    await withControlledImages(seeded, async app => {
         await generateReferenceSources(app);
         await openImageReferences(app);
         const { evaluate } = app;
@@ -364,10 +383,9 @@ test('clone parameters remain read-only while reference connections follow canva
 });
 
 test('prepared node mention authorizes a previewed plan only after sending and explicit application', { timeout: 30000 }, async () => {
-    await withAppBrowser({ ...session, nodes: [{ id: 'context-one', type: 'ImageGenerate', customTitle: '主图', x: 100, y: 100,
+    await withControlledImages({ ...session, nodes: [{ id: 'context-one', type: 'ImageGenerate', customTitle: '主图', x: 100, y: 100,
         apiConfigId: 'image', providerId: 'p', prompt: 'original local prompt' }], connections: [] }, async app => {
         const { evaluate, waitFor } = app;
-        await controlImages(app);
         await evaluate(`(async()=>{await ${selectNodeMention('context-one')};document.querySelector('#prompt-agent-model + button').click();document.querySelector('#prompt-agent-model-menu [data-model-id=chat][data-provider-id=p]').click()})()`);
         assert.equal(await evaluate('imageRequests.length'), 0);
         await evaluate("document.getElementById('prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))");
@@ -388,7 +406,7 @@ test('prepared node mention authorizes a previewed plan only after sending and e
 });
 
 test('node result actions stage the selected original without rewiring or shrinking its batch', { timeout: 30000 }, async () => {
-    await withAppBrowser(referenceSession(), async app => {
+    await withControlledImages(referenceSession(), async app => {
         const { evaluate, waitFor } = app;
         await generateReferenceSources(app);
         await waitFor("Boolean(document.querySelector('#source-a-image-results .image-result-actions'))");
@@ -428,7 +446,7 @@ test('node result actions stage the selected original without rewiring or shrink
 });
 
 test('history original handoff preserves drafts and applies real reference edges only on confirmation', { timeout: 30000 }, async () => {
-    await withAppBrowser(referenceSession(), async app => {
+    await withControlledImages(referenceSession(), async app => {
         const { evaluate, waitFor } = app;
         await generateReferenceSources(app, { cleanupBeforeHistoryCommit: true });
         assert.deepEqual(await evaluate('window.historyCommitCleanup'), [200]);
@@ -461,9 +479,8 @@ test('history original handoff preserves drafts and applies real reference edges
 });
 
 test('assistant batch result generates with the parameter editor closed, selects one original and retains results on reopen', { timeout: 30000 }, async () => {
-    await withAppBrowser(session, async app => {
+    await withControlledImages(session, async app => {
         const { evaluate, waitFor, send } = app;
-        await controlImages(app);
         await evaluate("window.assistantBatch=true;document.getElementById('btn-prompt-agent').click();document.querySelector('#prompt-agent-model + button').click();document.querySelector('#prompt-agent-model-menu [data-model-id=chat][data-provider-id=p]').click();document.querySelector('#prompt-agent-image-model + button').click();document.querySelector('#prompt-agent-image-model-menu [data-model-id=image][data-provider-id=p]').click()");
         await change(evaluate, 'prompt-agent-input', '生成3张色块海报');
         await evaluate("document.getElementById('prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))");
@@ -510,14 +527,13 @@ test('assistant batch result generates with the parameter editor closed, selects
 });
 
 test('node run-to-here limits the real scope and reports waiting, success, failure and cancellation nearby', { timeout: 60000 }, async () => {
-    await withAppBrowser({ ...session, nodes: ['scope-up','scope-target','scope-down','scope-other'].map((id,index)=>({
+    await withControlledImages({ ...session, nodes: ['scope-up','scope-target','scope-down','scope-other'].map((id,index)=>({
         id, type:'ImageGenerate', x:index*450, y:100, apiConfigId:index===0?'image':'google', providerId:'p', prompt:id
     })), connections: [
         { id:'scope-in', from:{nodeId:'scope-up',port:'image'}, to:{nodeId:'scope-target',port:'referenceImages'}, type:'image', order:0 },
         { id:'scope-out', from:{nodeId:'scope-target',port:'image'}, to:{nodeId:'scope-down',port:'referenceImages'}, type:'image', order:0 }
     ] }, async app => {
         const { evaluate, waitFor } = app;
-        await controlImages(app);
         assert.equal(await evaluate("Boolean(document.getElementById('scope-target-run-to-here') || document.getElementById('scope-target-run-log'))"), false, 'node footer has no run or log buttons');
         await evaluate("window.holdPrompt='scope-up';document.getElementById('scope-target').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:180,clientY:180}));document.getElementById('context-menu-run-to-here').click()");
         await waitFor('imageRequests.length===1');
@@ -569,11 +585,10 @@ test('node run-to-here limits the real scope and reports waiting, success, failu
 });
 
 test('a queued image node clears its old failure while errors outside the new run stay visible', { timeout: 30000 }, async () => {
-    await withAppBrowser({ ...session, nodes: ['queued-source','queued-target','outside-error'].map((id,index)=>({
+    await withControlledImages({ ...session, nodes: ['queued-source','queued-target','outside-error'].map((id,index)=>({
         id, type:'ImageGenerate', x:index*450, y:100, apiConfigId:index===1?'google':'image', providerId:'p', prompt:id
     })), connections: [{id:'queued-reference',from:{nodeId:'queued-source',port:'image'},to:{nodeId:'queued-target',port:'referenceImages'},type:'image',order:0}] }, async app => {
         const { evaluate, waitFor } = app;
-        await controlImages(app);
         const runToHere = id => evaluate(`document.getElementById('${id}').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:180,clientY:180}));document.getElementById('context-menu-run-to-here').click()`);
         await runToHere('queued-target');
         await waitFor("document.getElementById('queued-target-run-status').textContent==='完成' && document.getElementById('btn-stop').disabled");
@@ -604,9 +619,8 @@ test('a queued image node clears its old failure while errors outside the new ru
 });
 
 test('automatic image retry clears the failed attempt before the next response arrives', { timeout: 30000 }, async () => {
-    await withAppBrowser({ ...session, autoRetry:true, maxRetries:1, nodes:[{id:'auto-retry-image',type:'ImageGenerate',x:100,y:100,apiConfigId:'image',providerId:'p',prompt:'automatic retry'}], connections:[] }, async app => {
+    await withControlledImages({ ...session, autoRetry:true, maxRetries:1, nodes:[{id:'auto-retry-image',type:'ImageGenerate',x:100,y:100,apiConfigId:'image',providerId:'p',prompt:'automatic retry'}], connections:[] }, async app => {
         const { evaluate, waitFor } = app;
-        await controlImages(app);
         await evaluate(`window.failImage=true;${runWorkflowShortcut}`);
         await waitFor("document.getElementById('auto-retry-image-run-status').textContent==='失败'");
         assert.match(await evaluate("document.querySelector('[data-node-id=auto-retry-image] .node-failure-summary').textContent"), /受控失败/);
@@ -621,10 +635,9 @@ test('automatic image retry clears the failed attempt before the next response a
 });
 
 test('seven themes and narrow panels keep creation actions legible and keyboard reachable', { timeout: 60000 }, async () => {
-    await withAppBrowser(referenceSession(), async app => {
+    await withSavedReferenceSources(referenceSession(), async app => {
         const { evaluate, waitFor, send } = app;
         await send('Emulation.setDeviceMetricsOverride', {width:1440,height:1200,deviceScaleFactor:1,mobile:false});
-        await generateReferenceSources(app);
         const enter=async()=>{
             await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
             await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
@@ -705,7 +718,7 @@ test('old workflow completes source review, ordered generation through Agent, un
     Object.assign(target,{width:476,textareaHeights:{prompt:241},prompt:'保留的本地稿'});
     seeded.nodes.push({id:'old-text',type:'Text',x:40,y:40,text:'上游已确认描述'});
     seeded.connections.push({id:'old-prompt-link',from:{nodeId:'old-text',port:'text'},to:{nodeId:'reference-target',port:'prompt'},type:'text'});
-    await withAppBrowser(seeded,async app=>{
+    await withControlledImages(seeded,async app=>{
         const {evaluate,waitFor}=app;
         await generateReferenceSources(app);
         assert.match(await evaluate("document.getElementById('reference-target-prompt-source').textContent"),/上游已确认描述/);
@@ -753,9 +766,8 @@ test('old workflow completes source review, ordered generation through Agent, un
 test('unsupported retained thinking remains reachable for explicit reset before running', {timeout:30000}, async()=>{
     const seeded={...session,models:session.models.map(model=>model.id==='google'?{...model,thinking:{profile:'google-image'}}:model),
         nodes:[{id:'thinking-image',type:'ImageGenerate',x:20,y:100,apiConfigId:'google',providerId:'p',prompt:'reset thinking',advancedExpanded:true,thinking:{mode:'level',value:'high'}}],connections:[]};
-    await withAppBrowser(seeded,async app=>{
+    await withControlledImages(seeded,async app=>{
         const {evaluate,waitFor}=app;
-        await controlImages(app);
         await change(evaluate,'thinking-image-apiconfig','image');
         await openImageParameters(app,'thinking-image');
         await evaluate("(()=>{const toggle=document.querySelector('#image-parameter-panel [data-parameter-group-toggle=more]');if(!document.querySelector('#image-parameter-panel .image-parameter-settings-popup').matches(':popover-open')||toggle.getAttribute('aria-expanded')!=='true')toggle.click()})()");
@@ -772,9 +784,8 @@ test('unsupported retained thinking remains reachable for explicit reset before 
 });
 
 test('disabled reference sources stay visible without consuming actual request image numbers', {timeout:30000},async()=>{
-    await withAppBrowser(referenceSession(),async app=>{
+    await withSavedReferenceSources(referenceSession(),async app=>{
         const {evaluate,waitFor}=app;
-        await generateReferenceSources(app);
         await openImageReferences(app);
         await evaluate("document.querySelector('#source-a .node-bypass-btn').click()");
         await waitFor("document.querySelector('#reference-target-reference-sources .image-reference-group')?.dataset.enabled==='false'");
@@ -788,7 +799,7 @@ test('disabled reference sources stay visible without consuming actual request i
 });
 
 test('missing first asset never shifts later originals in node and reference previews', {timeout:30000},async()=>{
-    await withAppBrowser(referenceSession(),async app=>{
+    await withControlledImages(referenceSession(),async app=>{
         const {evaluate,waitFor,send,server}=app;
         await generateReferenceSources(app);
         await openImageReferences(app);
@@ -830,9 +841,8 @@ test('missing first asset never shifts later originals in node and reference pre
 test('assistant optimization sends the mentioned generation target reference originals in connection order', { timeout: 30000 }, async () => {
     const seeded = referenceSession({ targetModelId: 'google' });
     seeded.connections[0].order = 1; seeded.connections[1].order = 0;
-    await withAppBrowser(seeded, async app => {
+    await withSavedReferenceSources(seeded, async app => {
         const { evaluate, waitFor } = app;
-        await generateReferenceSources(app);
         await evaluate(`(async()=>{window.assistantTargetId='reference-target';await ${selectNodeMention('reference-target')};document.querySelector('#prompt-agent-model + button').click();document.querySelector('#prompt-agent-model-menu [data-model-id=chat][data-provider-id=p]').click()})()`);
         await evaluate("document.getElementById('prompt-agent-input').value+=' 优化提示词，然后运行。'");
         await evaluate("document.getElementById('prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))");
@@ -907,8 +917,8 @@ test('reordering a legacy reference batch wider than the gallery keeps its focus
 
 
 test('long generation errors retain compact failure feedback and complete details', {timeout:30000},async()=>{
-    await withAppBrowser({...session,nodes:[{id:'error-wrap',type:'ImageGenerate',x:100,y:100,width:300,apiConfigId:'image',providerId:'p',prompt:'test error'}],connections:[]},async app=>{
-        const {evaluate,waitFor}=app;await controlImages(app);
+    await withControlledImages({...session,nodes:[{id:'error-wrap',type:'ImageGenerate',x:100,y:100,width:300,apiConfigId:'image',providerId:'p',prompt:'test error'}],connections:[]},async app=>{
+        const {evaluate,waitFor}=app;
         const message='参考图请求失败，请检查供应商配置与上传限制。'.repeat(8)+' request_id='+'x'.repeat(120);
         await evaluate(`window.failImage=true;window.failImageMessage=${JSON.stringify(message)};document.getElementById('error-wrap').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:180,clientY:180}));document.getElementById('context-menu-run-to-here').click()`);
         await openImageParameters(app, 'error-wrap');
@@ -936,8 +946,8 @@ test('long generation errors retain compact failure feedback and complete detail
 
 
 test('legacy Agent prompt reply preserves references by default and clears them only on explicit request', {timeout:30000},async()=>{
-    for (const removeReferences of [false,true]) await withAppBrowser(referenceSession(),async app=>{
-        const {evaluate,waitFor}=app;await generateReferenceSources(app);
+    for (const removeReferences of [false,true]) await withSavedReferenceSources(referenceSession(),async app=>{
+        const {evaluate,waitFor}=app;
         await evaluate(`(async()=>{window.assistantLegacy=true;window.assistantTargetId='reference-target';await ${selectNodeMention('reference-target')};document.querySelector('#prompt-agent-model + button').click();document.querySelector('#prompt-agent-model-menu [data-model-id=chat][data-provider-id=p]').click()})()`);
         await change(evaluate,'prompt-agent-input',removeReferences?'@图片生成[reference-target] 创建生图节点副本，不要参考图，画蓝色背景':'@图片生成[reference-target] 创建生图节点副本，把背景改成蓝色');
         await evaluate("document.getElementById('prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))");
@@ -956,8 +966,8 @@ test('legacy Agent prompt reply preserves references by default and clears them 
 test('selected-node copies keep active reference order through apply, regenerate, reopen and stale-plan rejection', {timeout:60000},async()=>{
     const seeded=referenceSession();seeded.nodes[2].customTitle='目标生图';
     seeded.connections[0].order=1;seeded.connections[1].order=0;
-    await withAppBrowser(seeded,async app=>{
-        const {evaluate,waitFor}=app;await generateReferenceSources(app);
+    await withSavedReferenceSources(seeded,async app=>{
+        const {evaluate,waitFor}=app;
         await evaluate("document.getElementById('reference-target').dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0,clientX:500,clientY:120}));document.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,button:0}));document.getElementById('btn-prompt-agent').click();document.querySelector('#prompt-agent-model + button').click();document.querySelector('#prompt-agent-model-menu [data-model-id=chat][data-provider-id=p]').click();window.assistantTargetId='reference-target';window.assistantEvidence='目标生图'");
         assert.equal(await evaluate("document.getElementById('reference-target').classList.contains('selected')"),true);
         await change(evaluate,'prompt-agent-input','请创建目标生图节点副本，优化提示词并保留参考图');
@@ -992,7 +1002,7 @@ test('selected-node copies keep active reference order through apply, regenerate
 });
 
 test('same-pixel references keep all source slots while sharing Agent pixel attachments', {timeout:30000},async()=>{
-    await withAppBrowser(referenceSession({ targetModelId: 'google' }),async app=>{
+    await withControlledImages(referenceSession({ targetModelId: 'google' }),async app=>{
         const {evaluate,waitFor}=app;await generateReferenceSources(app,{samePixels:true});
         await evaluate(`(async()=>{window.assistantTargetId='reference-target';await ${selectNodeMention('reference-target')};document.getElementById('prompt-agent-input').value+=' 优化提示词，然后运行。';document.querySelector('#prompt-agent-model + button').click();document.querySelector('#prompt-agent-model-menu [data-model-id=chat][data-provider-id=p]').click();document.getElementById('prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))})()`);
         await waitFor("Boolean(document.querySelector('.prompt-agent-canvas-plan'))");
@@ -1008,8 +1018,8 @@ test('same-pixel references keep all source slots while sharing Agent pixel atta
 
 
 test('prompt-only followup after applying a plan retains all reference originals', {timeout:45000},async()=>{
-    await withAppBrowser(referenceSession({ targetModelId: 'google' }),async app=>{
-        const {evaluate,waitFor}=app;await generateReferenceSources(app);
+    await withSavedReferenceSources(referenceSession({ targetModelId: 'google' }),async app=>{
+        const {evaluate,waitFor}=app;
         await evaluate(`(async()=>{window.assistantTargetId='reference-target';await ${selectNodeMention('reference-target')};document.querySelector('#prompt-agent-model + button').click();document.querySelector('#prompt-agent-model-menu [data-model-id=chat][data-provider-id=p]').click();document.getElementById('prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))})()`);
         await waitFor("Boolean(document.querySelector('.prompt-agent-canvas-plan'))");
         await evaluate("document.querySelector('#prompt-agent-image-model + button').click();document.querySelector('#prompt-agent-image-model-menu [data-model-id=google][data-provider-id=p]').click();[...document.querySelectorAll('.prompt-agent-canvas-actions button')].find(b=>b.textContent==='仅应用').click()");
@@ -1034,8 +1044,8 @@ test('prompt-only followup after applying a plan retains all reference originals
 
 test('Agent can run with every reference source disabled without disconnecting them', {timeout:30000},async()=>{
     const seeded=referenceSession({ targetModelId: 'google' });seeded.nodes[0].enabled=false;seeded.nodes[1].enabled=false;
-    await withAppBrowser(seeded,async app=>{
-        const {evaluate,waitFor}=app;await controlImages(app);
+    await withControlledImages(seeded,async app=>{
+        const {evaluate,waitFor}=app;
         await evaluate(`(async()=>{window.assistantTargetId='reference-target';await ${selectNodeMention('reference-target')};document.getElementById('prompt-agent-input').value+=' 优化提示词，然后运行。';document.querySelector('#prompt-agent-model + button').click();document.querySelector('#prompt-agent-model-menu [data-model-id=chat][data-provider-id=p]').click();document.getElementById('prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))})()`);
         await waitFor("Boolean(document.querySelector('.prompt-agent-canvas-plan'))");
         await evaluate("[...document.querySelectorAll('.prompt-agent-canvas-actions button')].find(b=>b.textContent==='运行').click()");
@@ -1047,8 +1057,8 @@ test('Agent can run with every reference source disabled without disconnecting t
 
 
 test('partial Agent retries freeze successful upstream originals and full regeneration deliberately refreshes them', {timeout:60000},async()=>{
-    await withAppBrowser({...session,nodes:[],connections:[]},async app=>{
-        const {evaluate,waitFor}=app;await controlImages(app);
+    await withControlledImages({...session,nodes:[],connections:[]},async app=>{
+        const {evaluate,waitFor}=app;
         await evaluate("window.assistantChain=true;window.failChainTarget=true;document.getElementById('btn-prompt-agent').click();document.querySelector('#prompt-agent-model + button').click();document.querySelector('#prompt-agent-model-menu [data-model-id=chat][data-provider-id=p]').click()");
         await change(evaluate,'prompt-agent-input','先生成主体图，再参考主体图生成成品');
         await evaluate("document.getElementById('prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))");
@@ -1076,9 +1086,8 @@ test('partial Agent retries freeze successful upstream originals and full regene
 
 
 test('image-first generation opens one fixed-size editor below the card without changing its graph layout', { timeout: 45000 }, async () => {
-    await withAppBrowser({ ...session, nodes: [{ id: 'first-image', type: 'ImageGenerate', x: 230, y: 100, width: 420,
+    await withControlledImages({ ...session, nodes: [{ id: 'first-image', type: 'ImageGenerate', x: 230, y: 100, width: 420,
         apiConfigId: 'image', providerId: 'p', prompt: 'image-first scene' }], connections: [] }, async app => {
-        await controlImages(app);
         await app.evaluate("document.getElementById('first-image').dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0,clientX:300,clientY:200}));document.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,button:0,clientX:300,clientY:200}))");
         await app.waitFor("document.getElementById('image-parameter-panel')?.hidden===false");
         assert.equal(await app.evaluate("document.getElementById('image-parameter-panel').contains(document.getElementById('first-image-prompt'))"),true);
@@ -1108,7 +1117,7 @@ test('image-first generation opens one fixed-size editor below the card without 
 });
 
 test('one result attachment is not repeated as an automatic context thumbnail', { timeout: 30000 }, async () => {
-    await withAppBrowser(referenceSession(), async app => {
+    await withControlledImages(referenceSession(), async app => {
         const { evaluate, waitFor } = app;
         await generateReferenceSources(app);
         await openImageParameters(app, 'source-a');
