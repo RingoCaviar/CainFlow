@@ -1,3 +1,4 @@
+import { resolveSaveFilename } from '../../core/save-filename.js';
 import { beginCanvasLoad } from '../ui/canvas-load-state.js';
 import { createWorkflowAutosave } from './workflow-autosave.js';
 import { projectFileImportForShare } from './file-import.js';
@@ -1175,7 +1176,10 @@ export function createWorkflowManagerApi({
         const url = URL.createObjectURL(blob);
         const link = documentRef.createElement('a');
         link.href = url;
-        link.download = `${getSafeWorkflowFileName(name)}.json`;
+        link.download = resolveSaveFilename(getSafeWorkflowFileName(name), {
+            mime: 'application/json',
+            fallbackExtension: '.json'
+        });
         link.style.display = 'none';
         documentRef.body?.appendChild(link);
         link.click();
@@ -2917,7 +2921,10 @@ export function createWorkflowManagerApi({
     }
 
     async function exportWorkflowByName(name) {
-        const fileName = `${getSafeWorkflowFileName(name)}.json`;
+        const fileName = resolveSaveFilename(getSafeWorkflowFileName(name), {
+            mime: 'application/json',
+            fallbackExtension: '.json'
+        });
 
         try {
             const tab = getWorkflowTab(name);

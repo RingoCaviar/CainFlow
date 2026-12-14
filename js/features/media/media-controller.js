@@ -1,3 +1,4 @@
+import { getMimeFromDataUri, resolveSaveFilename } from '../../core/save-filename.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 import { downloadPreviewImage } from './preview-image-download.js';
 import { isOriginalFileUrl } from '../workflow/file-import.js';
@@ -3119,9 +3120,14 @@ export function createMediaControllerApi({
                 const imageBases = buildImageSaveFilenameBases_local(id, images, filename);
                 let savedImages = 0, savedVideos = 0;
                 for (const [index, image] of images.entries()) {
-                    if (desktop) { if (await desktop.saveFile(`${imageBases[index]}.png`, 'image/png', image)) savedImages++; continue; }
-                    const blob = dataURLtoBlob(image), url = URL.createObjectURL(new Blob([blob], { type: 'image/png' }));
-                    const link = documentRef.createElement('a'); link.href = url; link.download = `${imageBases[index]}.png`;
+                    const imageName = resolveSaveFilename(imageBases[index], {
+                        source: image,
+                        fallbackExtension: '.png'
+                    });
+                    const dataMime = getMimeFromDataUri(image);
+                    if (desktop) { if (await desktop.saveFile(imageName, dataMime || 'image/png', image)) savedImages++; continue; }
+                    const blob = dataURLtoBlob(image), url = URL.createObjectURL(blob);
+                    const link = documentRef.createElement('a'); link.href = url; link.download = imageName;
                     documentRef.body.appendChild(link); link.click(); savedImages++;
                     windowRef.setTimeout(() => { link.remove(); URL.revokeObjectURL(url); }, 100);
                 }
@@ -3130,7 +3136,11 @@ export function createMediaControllerApi({
                     if (!source) throw new Error('本地视频缺失，请恢复后再保存');
                     const blob = await downloadGeneratedVideo(source);
                     const base = buildVideoSaveFilenameBase_local(id, video, filename || 'video');
-                    const name = `${base}${videos.length > 1 ? `_${index + 1}` : ''}${detectVideoExtensionFromSource(video, blob)}`;
+                    const name = resolveSaveFilename(`${base}${videos.length > 1 ? `_${index + 1}` : ''}`, {
+                        source,
+                        mime: blob?.type,
+                        fallbackExtension: detectVideoExtensionFromSource(video, blob)
+                    });
                     if (desktop) { if (await desktop.saveFile(name, blob.type || 'video/mp4', blob)) savedVideos++; continue; }
                     const url = URL.createObjectURL(blob);
                     const link = documentRef.createElement('a'); link.href = url; link.download = name; link.rel = 'noopener noreferrer';

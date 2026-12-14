@@ -95,3 +95,65 @@ test('large desktop ZIP exports keep the native Base64 payload without the JavaS
         Object.assign(globalThis, previous);
     }
 });
+
+test('desktop saveFile, saveFileToDirectory, and anchor download interception complete missing extensions', async () => {
+    const previous = {
+        pywebview: globalThis.pywebview,
+        __cainflowDesktop: globalThis.__cainflowDesktop,
+        open: globalThis.open,
+        document: globalThis.document
+    };
+    const calls = [];
+    const listeners = {};
+    globalThis.document = {
+        hidden: false,
+        addEventListener(type, fn) {
+            listeners[type] = listeners[type] || [];
+            listeners[type].push(fn);
+        }
+    };
+    globalThis.pywebview = {
+        api: {
+            get_runtime_info: async () => ({ desktop: true }),
+            begin_directory_save: async () => 'dir-token',
+            save_file_to_directory: async (token, name, payload) => {
+                calls.push(['dir', token, name, payload]);
+                return `exports/${name}`;
+            },
+            end_directory_save: async () => {},
+            save_file: async (name, mime, payload) => {
+                calls.push(['save', name, mime, payload]);
+                return `exports/${name}`;
+            }
+        }
+    };
+
+    try {
+        await initializeDesktopBridge();
+        const desktop = globalThis.__cainflowDesktop;
+
+        await desktop.saveFile('workflow_v4.3.5', 'application/json', new Blob(['{}'], { type: 'application/json' }));
+        await desktop.saveFileToDirectory('dir-token', 'poster', 'data:image/webp;base64,AAEC');
+
+        const anchor = {
+            download: '',
+            href: 'data:image/png;base64,iVBORw==',
+            hasAttribute(attr) { return attr === 'download'; }
+        };
+        const event = {
+            target: { closest: (sel) => (sel === 'a' ? anchor : null) },
+            preventDefault() {},
+            stopImmediatePropagation() {}
+        };
+        for (const fn of listeners.click || []) {
+            await fn(event);
+        }
+
+        assert.equal(calls[0][1], 'workflow_v4.3.5.json');
+        assert.equal(calls[1][2], 'poster.webp');
+        assert.equal(calls[2][1], 'CainFlow-export.png');
+        assert.equal(calls[2][2], 'image/png');
+    } finally {
+        Object.assign(globalThis, previous);
+    }
+});

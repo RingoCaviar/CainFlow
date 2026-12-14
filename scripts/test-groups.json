@@ -621,6 +621,7 @@
     "tests/runtime-controller-hard-reload.test.mjs": {"tier": "fast", "groups": ["desktop"]},
     "tests/runtime-retained-media-app-browser.test.mjs": {"tier": "browser", "groups": ["media"]},
     "tests/runtime-retained-media-projection.test.mjs": {"tier": "fast", "groups": ["media"]},
+    "tests/save-filename.test.mjs": {"tier": "fast", "groups": ["media", "desktop"]},
     "tests/save-image-card-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"]},
     "tests/save-image-first-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"]},
     "tests/save-input-settings.test.mjs": {"tier": "fast", "groups": ["settings", "nodes"]},

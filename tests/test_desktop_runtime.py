@@ -154,6 +154,43 @@ class DesktopBridgeTests(unittest.TestCase):
             with open(destination, 'rb') as stream:
                 self.assertEqual(stream.read(), b'cainflow')
 
+    def test_save_file_passes_file_types_and_completes_missing_extension_safely(self):
+        webview = mock.Mock(SAVE_DIALOG=1, FOLDER_DIALOG=2)
+        bridge = DesktopBridge('v-test', webview)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / 'my_poster.png').write_bytes(b'existing')
+            window = mock.Mock()
+            window.create_file_dialog.return_value = (str(root / 'my_poster'),)
+            bridge.attach_window(window)
+
+            result = bridge.save_file('suggested.png', 'image/png', {'encoding': 'base64', 'data': 'bmV3'})
+            self.assertEqual(Path(result), root / 'my_poster (1).png')
+            self.assertEqual((root / 'my_poster.png').read_bytes(), b'existing')
+            self.assertEqual((root / 'my_poster (1).png').read_bytes(), b'new')
+            _, kwargs = window.create_file_dialog.call_args
+            self.assertEqual(kwargs['save_filename'], 'suggested.png')
+            self.assertIn('*.png', kwargs['file_types'][0])
+
+    def test_save_file_respects_explicit_extension_and_handles_numeric_version_stem(self):
+        webview = mock.Mock(SAVE_DIALOG=1, FOLDER_DIALOG=2)
+        bridge = DesktopBridge('v-test', webview)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            window = mock.Mock()
+            bridge.attach_window(window)
+
+            # Explicit different extension from user is respected
+            explicit_dest = str(root / 'custom.jpg')
+            window.create_file_dialog.return_value = (explicit_dest,)
+            self.assertEqual(bridge.save_file('suggested.png', 'image/png', 'abc'), explicit_dest)
+
+            # Numeric version suffix is NOT treated as an extension
+            version_dest = str(root / 'workflow_v4.3.5')
+            window.create_file_dialog.return_value = (version_dest,)
+            saved = bridge.save_file('workflow_v4.3.5', 'application/json', '{}')
+            self.assertEqual(Path(saved), root / 'workflow_v4.3.5.json')
+
     def test_directory_save_picks_once_and_preserves_existing_files(self):
         webview = mock.Mock(SAVE_DIALOG=1, FOLDER_DIALOG=2)
         bridge = DesktopBridge('v-test', webview)

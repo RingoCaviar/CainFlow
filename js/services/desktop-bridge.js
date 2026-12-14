@@ -1,3 +1,5 @@
+import { getMimeFromDataUri, resolveSaveFilename } from '../core/save-filename.js';
+
 let runtimeInfo = null;
 let taskbarFocusHandlersInstalled = false;
 const LARGE_ZIP_BYTES = 4 * 1024 * 1024;
@@ -121,14 +123,17 @@ export async function initializeDesktopBridge() {
             typeof api.save_file_to_directory === 'function' && typeof api.end_directory_save === 'function' ? {
             beginDirectorySave: () => api.begin_directory_save(),
             saveFileToDirectory: async (token, name, source) => {
-                const { payload } = await getSavePayload(source);
-                return api.save_file_to_directory(token, name, payload);
+                const { mime: sourceMime, payload } = await getSavePayload(source);
+                const resolvedName = resolveSaveFilename(name, { source, mime: sourceMime });
+                return api.save_file_to_directory(token, resolvedName, payload);
             },
             endDirectorySave: token => api.end_directory_save(token)
         } : {}),
         saveFile: async (name, mime, source) => {
             const { mime: sourceMime, payload } = await getSavePayload(source);
-            return api.save_file(name, mime || sourceMime || '', payload);
+            const effectiveMime = mime || sourceMime || '';
+            const resolvedName = resolveSaveFilename(name, { source, mime: effectiveMime });
+            return api.save_file(resolvedName, effectiveMime, payload);
         }
     };
     installTaskbarFocusHandlers();
@@ -155,9 +160,14 @@ function installDesktopNavigationHandlers() {
         if (anchor.hasAttribute('download')) {
             event.preventDefault();
             event.stopImmediatePropagation();
-            const name = anchor.download || 'CainFlow-export';
+            const href = anchor.href || '';
+            const inferredMime = getMimeFromDataUri(href);
+            const name = resolveSaveFilename(anchor.download || 'CainFlow-export', {
+                source: href,
+                mime: inferredMime
+            });
             try {
-                await globalThis.__cainflowDesktop.saveFile(name, '', anchor.href);
+                await globalThis.__cainflowDesktop.saveFile(name, inferredMime, href);
             } catch (error) {
                 console.error('Desktop save failed:', error);
             }

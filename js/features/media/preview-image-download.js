@@ -1,9 +1,11 @@
-const extensions = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif', 'image/bmp': 'bmp', 'image/svg+xml': 'svg', 'image/tiff': 'tiff' };
+import {
+    getExtensionFromSource,
+    getPickerTypesForFile,
+    resolveSaveFilename
+} from '../../core/save-filename.js';
 
 export function getImageExtension(source) {
-    const mime = source instanceof Blob ? source.type : /^data:([^;,]+)/i.exec(String(source))?.[1];
-    const extension = extensions[mime] || /\.(png|jpe?g|webp|gif|avif|bmp|svg|tiff?)(?:[?#]|$)/i.exec(String(source))?.[1];
-    return extension ? '.' + extension : '';
+    return getExtensionFromSource(source);
 }
 
 /** Save original bytes; reserve the browser picker during the click's user activation. */
@@ -14,12 +16,18 @@ export async function downloadPreviewImage(source, {
     let writable;
     try {
         if (!source) throw new Error('原图尚未加载，请稍后重试');
-        const base = filename.replace(/\.[a-z0-9]+$/i, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+        const suggestedName = resolveSaveFilename(filename, { source });
         const knownExtension = getImageExtension(source);
         const desktop = windowRef.__cainflowDesktop;
+        const pickerTypes = getPickerTypesForFile(suggestedName, {
+            mime: typeof Blob !== 'undefined' && source instanceof Blob ? source.type : ''
+        });
         // Unknown formats deliberately have no guessed extension: never label JPEG bytes as PNG.
         const handle = !desktop?.saveFile && typeof windowRef.showSaveFilePicker === 'function'
-            ? await windowRef.showSaveFilePicker({ suggestedName: base + knownExtension })
+            ? await windowRef.showSaveFilePicker({
+                suggestedName,
+                ...(pickerTypes ? { types: pickerTypes } : {})
+            })
             : null;
         let blob = source;
         if (!(blob instanceof Blob)) {
@@ -28,7 +36,11 @@ export async function downloadPreviewImage(source, {
             blob = await response.blob();
         }
         if (!blob.type.startsWith('image/')) throw new Error('无法识别原图格式');
-        const name = base + (getImageExtension(blob) || knownExtension);
+        const name = resolveSaveFilename(filename, {
+            source,
+            mime: blob.type,
+            fallbackExtension: knownExtension
+        });
         if (desktop?.saveFile) {
             if (!await desktop.saveFile(name, blob.type, blob)) return 'cancelled';
         } else if (handle) {

@@ -1,3 +1,4 @@
+import { getExplicitExtension, getExtensionFromSource, getMimeForExtension, resolveSaveFilename } from '../../core/save-filename.js';
 import { createZipBlob } from '../../core/zip-archive.js';
 import { getImageExtension } from '../media/preview-image-download.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
@@ -42,18 +43,29 @@ export async function startHistoryDownload(entry, { downloadImage, documentRef, 
         const desktop = windowRef?.__cainflowDesktop;
         if (isVideoEntry(entry)) {
             const blob = entry.videoBlob || entry.video;
+            const videoName = resolveSaveFilename(`cainflow_${entry.id}`, {
+                source: blob instanceof Blob ? blob : entry.videoUrl,
+                mime: entry?.videoMimeType || blob?.type,
+                fallbackExtension: getVideoExtension(entry, blob)
+            });
             if (desktop?.saveFile) {
                 const source = blob instanceof Blob ? blob : entry.videoUrl;
                 if (!source) return false;
-                return Boolean(await desktop.saveFile(`cainflow_${entry.id}${getVideoExtension(entry, blob)}`, blob?.type || 'video/mp4', source));
+                return Boolean(await desktop.saveFile(videoName, blob?.type || entry?.videoMimeType || 'video/mp4', source));
             }
-            if (downloadBlob(blob, `cainflow_${entry.id}${getVideoExtension(entry, blob)}`, documentRef || globalThis.document, windowRef || globalThis.window)) return true;
+            if (downloadBlob(blob, videoName, documentRef || globalThis.document, windowRef || globalThis.window)) return true;
             return !!entry.videoUrl && !!windowRef.open(entry.videoUrl, '_blank', 'noopener,noreferrer');
         }
+        const imageName = resolveSaveFilename(`cainflow_${entry.id}`, {
+            source: entry?.image,
+            fallbackExtension: '.png'
+        });
+        const imageExt = getExplicitExtension(imageName).toLowerCase();
+        const imageMime = getMimeForExtension(imageExt) || 'image/png';
         if (desktop?.saveFile) {
-            return Boolean(entry?.image && await desktop.saveFile(`cainflow_${entry.id}.png`, 'image/png', entry.image));
+            return Boolean(entry?.image && await desktop.saveFile(imageName, imageMime, entry.image));
         }
-        return !!entry?.image && downloadImage(entry.image, `cainflow_${entry.id}.png`) !== false;
+        return !!entry?.image && downloadImage(entry.image, imageName) !== false;
     } catch (error) {
         return false;
     }
@@ -65,10 +77,14 @@ function getBatchFile(entry, id) {
     const source = video ? (blob instanceof Blob ? blob : entry.videoUrl) : entry?.image;
     if (!source) throw new Error('历史原文件无法读取');
 
-    const extension = /\.[a-z0-9]+$/i.exec(entry.relativePath || '')?.[0]
-        || (video ? getVideoExtension(entry, blob) : getImageExtension(source) || '.png');
+    const relativeExt = getExtensionFromSource(entry.relativePath || '');
     const base = 'cainflow_' + String(id).replace(/[^a-z0-9_-]/gi, '_');
-    return { name: base + extension, source };
+    const name = resolveSaveFilename(base, {
+        source: relativeExt ? undefined : source,
+        mime: video ? (entry?.videoMimeType || blob?.type) : '',
+        fallbackExtension: relativeExt || (video ? getVideoExtension(entry, blob) : (getImageExtension(source) || '.png'))
+    });
+    return { name, source };
 }
 
 async function readDownloadBlob(source) {

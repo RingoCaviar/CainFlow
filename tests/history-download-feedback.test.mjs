@@ -224,3 +224,39 @@ test('download feedback stays visible above an open history preview', async () =
 
     assert.match(css, /#history-preview-modal:not\(\.hidden\)\s*~\s*#toast-container\s*\{[\s\S]*?z-index:\s*calc\(var\(--layer-modal\)\s*\+\s*1\)/);
 });
+
+test('preview picker receives types filter and preserves versioned stems and explicit extensions', async () => {
+    const blob = new Blob(['webp'], { type: 'image/webp' });
+    const pickerCalls = [];
+    const windowRef = {
+        showSaveFilePicker: async (opts) => {
+            pickerCalls.push(opts);
+            return { createWritable: async () => ({ write: async () => {}, close: async () => {} }) };
+        }
+    };
+    assert.equal(await downloadPreviewImage(blob, {
+        filename: 'poster_v4.3.5',
+        windowRef,
+        documentRef: {},
+        showToast: () => {}
+    }), 'saved');
+    assert.equal(pickerCalls[0].suggestedName, 'poster_v4.3.5.webp');
+    assert.deepEqual(pickerCalls[0].types, [{ description: 'WebP 图片', accept: { 'image/webp': ['.webp'] } }]);
+});
+
+test('history image download infers real extension instead of hardcoding png', async () => {
+    const downloaded = [];
+    assert.equal(await startHistoryDownload(
+        { id: 21, image: 'data:image/webp;base64,UklGRg==' },
+        { downloadImage: (...args) => { downloaded.push(args); return true; } }
+    ), true);
+    assert.deepEqual(downloaded, [['data:image/webp;base64,UklGRg==', 'cainflow_21.webp']]);
+
+    const saves = [];
+    assert.equal(await startHistoryDownload(
+        { id: 22, image: 'https://cdn.example.com/out/render.jpg?v=1' },
+        { windowRef: { __cainflowDesktop: { saveFile: async (...args) => { saves.push(args); return 'ok'; } } } }
+    ), true);
+    assert.equal(saves[0][0], 'cainflow_22.jpg');
+    assert.equal(saves[0][1], 'image/jpeg');
+});

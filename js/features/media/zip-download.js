@@ -1,3 +1,4 @@
+import { resolveSaveFilename } from '../../core/save-filename.js';
 import { createZipBlobFromSources } from '../../core/zip-archive.js';
 
 async function buildZipArchive(entries, windowRef, signal) {
@@ -35,13 +36,14 @@ async function buildZipArchive(entries, windowRef, signal) {
 
 export async function saveZipArchive(filename, readEntries, { windowRef = window, documentRef = document, signal } = {}) {
     signal?.throwIfAborted();
+    const resolvedFilename = resolveSaveFilename(filename, { mime: 'application/zip', fallbackExtension: '.zip' });
     const desktop = windowRef.__cainflowDesktop;
     let handle;
     if (!desktop?.saveFile && typeof windowRef.showSaveFilePicker === 'function') {
         // The browser picker must open within the export click's user activation.
         try {
             handle = await windowRef.showSaveFilePicker({
-                suggestedName: filename,
+                suggestedName: resolvedFilename,
                 types: [{ description: 'ZIP 压缩包', accept: { 'application/zip': ['.zip'] } }]
             });
         } catch (error) {
@@ -57,7 +59,7 @@ export async function saveZipArchive(filename, readEntries, { windowRef = window
     const archive = await buildZipArchive(entries, windowRef, signal);
     signal?.throwIfAborted();
     if (desktop?.saveFile) {
-        return await desktop.saveFile(filename, archive.type, archive) ? 'saved' : 'cancelled';
+        return await desktop.saveFile(resolvedFilename, archive.type, archive) ? 'saved' : 'cancelled';
     }
     if (handle) {
         const writable = await handle.createWritable();
@@ -75,7 +77,7 @@ export async function saveZipArchive(filename, readEntries, { windowRef = window
     try {
         const link = documentRef.createElement('a');
         link.href = url;
-        link.download = filename;
+        link.download = resolvedFilename;
         documentRef.body.appendChild(link);
         try { link.click(); } finally { link.remove(); }
     } finally {

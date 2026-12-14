@@ -21,6 +21,41 @@ from backend.services.canvas_jumplists import recover_canvas_jumplists
 
 _DOS_DEVICE_NAME = re.compile(r'CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]')
 _LINK_UNAVAILABLE = {errno.EOPNOTSUPP, errno.ENOTSUP, errno.ENOSYS, errno.EPERM}
+_EXPLICIT_EXT_RE = re.compile(r'^(.+)\.([a-z0-9]{1,10})$', re.IGNORECASE)
+_MIME_TO_EXTENSION = {
+    'image/png': '.png',
+    'image/jpeg': '.jpg',
+    'image/jpg': '.jpg',
+    'image/webp': '.webp',
+    'image/gif': '.gif',
+    'image/avif': '.avif',
+    'image/bmp': '.bmp',
+    'image/svg+xml': '.svg',
+    'image/tiff': '.tiff',
+    'image/x-icon': '.ico',
+    'image/vnd.microsoft.icon': '.ico',
+    'video/mp4': '.mp4',
+    'video/webm': '.webm',
+    'video/quicktime': '.mov',
+    'video/x-msvideo': '.avi',
+    'video/x-matroska': '.mkv',
+    'video/ogg': '.ogv',
+    'audio/mpeg': '.mp3',
+    'audio/wav': '.wav',
+    'audio/x-wav': '.wav',
+    'audio/ogg': '.ogg',
+    'audio/aac': '.aac',
+    'audio/flac': '.flac',
+    'audio/webm': '.weba',
+    'application/zip': '.zip',
+    'application/x-zip-compressed': '.zip',
+    'application/json': '.json',
+    'text/json': '.json',
+    'text/plain': '.txt',
+    'text/csv': '.csv',
+    'text/markdown': '.md',
+    'application/pdf': '.pdf',
+}
 
 
 class DesktopBridge:
@@ -118,18 +153,58 @@ class DesktopBridge:
         if not self._window:
             return None
         safe_name = os.path.basename(str(name or 'CainFlow-export'))
+        default_ext = self._resolve_save_extension(safe_name, mime, payload)
+        if default_ext and not self._has_explicit_extension(safe_name):
+            safe_name = self._append_extension(safe_name, default_ext)
+        dialog_kwargs = {'save_filename': safe_name}
+        if default_ext:
+            dialog_kwargs['file_types'] = (
+                f'{default_ext[1:].upper()} 文件 (*{default_ext})',
+                'All files (*.*)',
+            )
         result = self._window.create_file_dialog(
             self._webview.SAVE_DIALOG,
-            save_filename=safe_name
+            **dialog_kwargs,
         )
         if not result:
             return None
         destination = result[0] if isinstance(result, (list, tuple)) else result
+        appended = False
+        if default_ext and not self._has_explicit_extension(os.path.basename(destination)):
+            parent_dir, base_name = os.path.split(destination)
+            destination = os.path.join(parent_dir, self._append_extension(base_name, default_ext))
+            appended = True
         content = self._decode_payload(payload)
         parent = os.path.dirname(os.path.abspath(destination))
         os.makedirs(parent, exist_ok=True)
-        self._write_save_content(destination, content)
-        return destination
+        return self._write_save_content(destination, content, keep_existing=appended)
+
+    @staticmethod
+    def _append_extension(filename, ext, default_stem='CainFlow-export'):
+        return f"{filename.rstrip('.') or default_stem}{ext}"
+
+    @staticmethod
+    def _has_explicit_extension(filename):
+        match = _EXPLICIT_EXT_RE.match(filename.strip())
+        if not match:
+            return False
+        stem, ext = match.group(1), match.group(2)
+        return bool(stem.replace('.', '')) and any(ch.isalpha() for ch in ext)
+
+    @classmethod
+    def _resolve_save_extension(cls, filename, mime='', payload=None):
+        if cls._has_explicit_extension(filename):
+            return f".{_EXPLICIT_EXT_RE.match(filename.strip()).group(2).lower()}"
+        normalized_mime = str(mime or '').split(';')[0].strip().lower()
+        if normalized_mime and normalized_mime != 'application/octet-stream':
+            if normalized_mime in _MIME_TO_EXTENSION:
+                return _MIME_TO_EXTENSION[normalized_mime]
+        if isinstance(payload, str) and payload.startswith('data:'):
+            header = payload[5:].split(',', 1)[0]
+            data_mime = header.split(';', 1)[0].strip().lower()
+            if data_mime in _MIME_TO_EXTENSION:
+                return _MIME_TO_EXTENSION[data_mime]
+        return ''
 
     @staticmethod
     def _write_save_content(destination, content, *, keep_existing=False):
