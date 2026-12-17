@@ -30,22 +30,24 @@ const CONTROL_WHITELIST_BY_TYPE = Object.freeze({
     ImageGenerate: Object.freeze([
         { suffix: 'aspect', label: '画幅比例' },
         { suffix: 'resolution', label: '分辨率' },
-        { suffix: 'custom-width', label: '自定义宽度' },
-        { suffix: 'custom-height', label: '自定义高度' },
+        { suffix: 'custom-resolution-width', label: '自定义宽度' },
+        { suffix: 'custom-resolution-height', label: '自定义高度' },
         { suffix: 'quality', label: '画质' },
         { suffix: 'moderation', label: '审核级别' },
         { suffix: 'background', label: '背景' },
-        { suffix: 'generation-count', label: '生成数量' },
-        { suffix: 'search', label: '联网搜索', kind: 'checkbox' }
+        { suffix: 'generation-count', label: '生成数量' }
     ]),
     VideoGenerate: Object.freeze([
         { suffix: 'aspect', label: '画幅比例' },
         { suffix: 'resolution', label: '分辨率' },
-        { suffix: 'duration', label: '时长' },
+        { suffix: 'doubao-duration', label: '时长' },
         { suffix: 'generation-count', label: '生成数量' },
+        { suffix: 'use-size-param', label: '尺寸参数', kind: 'checkbox' },
         { suffix: 'doubao-camera-fixed', label: '固定镜头', kind: 'checkbox' }
     ]),
-    TextChat: Object.freeze([]),
+    TextChat: Object.freeze([
+        { suffix: 'search', label: '联网搜索', kind: 'checkbox' }
+    ]),
     ArkInference: Object.freeze([
         { suffix: 'ark-params', label: '推理参数' }
     ]),
@@ -53,19 +55,13 @@ const CONTROL_WHITELIST_BY_TYPE = Object.freeze({
         { suffix: 'retouch-notes', label: '精修备注' }
     ]),
     VisualStyle: Object.freeze([
-        { suffix: 'style-detail-level', label: '风格精细度' },
-        { suffix: 'style-preset', label: '风格预设' },
-        { suffix: 'style-description', label: '风格描述' },
-        { suffix: 'style-medium', label: '媒介' },
-        { suffix: 'style-palette', label: '色彩' },
-        { suffix: 'style-lighting', label: '光影' },
-        { suffix: 'style-texture', label: '质感' },
-        { suffix: 'style-background', label: '背景' },
-        { suffix: 'style-composition', label: '构图' },
-        { suffix: 'style-typography', label: '字体排版' },
-        { suffix: 'style-avoid', label: '规避项' }
+        { suffix: 'style-detail', label: '风格精细度' },
+        { suffix: 'style-category', label: '风格分类' },
+        { suffix: 'style-model', label: '提取模型' },
+        { suffix: 'style-provider', label: '提取供应商' }
     ]),
     ColorReset: Object.freeze([
+        { suffix: 'white-balance', label: '白平衡模式' },
         { suffix: 'temperature', label: '色温' },
         { suffix: 'tint', label: '色调' },
         { suffix: 'vibrance', label: '自然饱和度' },
@@ -81,12 +77,14 @@ const CONTROL_WHITELIST_BY_TYPE = Object.freeze({
         { suffix: 'quality', label: '输出质量' }
     ]),
     CameraControl: Object.freeze([
-        { suffix: 'azimuth', label: '水平角度' },
-        { suffix: 'elevation', label: '俯仰角度' },
+        { suffix: 'yaw', label: '水平角度' },
+        { suffix: 'pitch', label: '俯仰角度' },
+        { suffix: 'roll', label: '滚转角度' },
         { suffix: 'distance', label: '景别距离' },
-        { suffix: 'focal-length', label: '焦距' }
+        { suffix: 'fov', label: '焦距视角' }
     ]),
     TextSplit: Object.freeze([
+        { suffix: 'delimiter-preset', label: '分隔符预设' },
         { suffix: 'delimiter', label: '分隔符' },
         { suffix: 'output-count', label: '输出数量' },
         { suffix: 'remove-empty-lines', label: '移除空行', kind: 'checkbox' },
@@ -221,24 +219,23 @@ export function applyNodeParameterStyle(targetNode, style, { state, documentRef 
                 }
                 targetNode.providerId = style.providerId;
             }
-        }
-
-        if (style.thinking !== undefined) {
-            targetNode.data = targetNode.data || {};
-            targetNode.data.thinking = clonePlain(style.thinking);
-        }
-        if (style.protocolVariantKey !== undefined) {
-            targetNode.data = targetNode.data || {};
-            targetNode.data.protocolVariantKey = style.protocolVariantKey;
-        }
-        if (style.protocolParams && typeof style.protocolParams === 'object') {
-            targetNode.data = targetNode.data || {};
-            const existing = targetNode.data.protocolParams || {};
-            const merged = { ...existing };
-            for (const [k, v] of Object.entries(style.protocolParams)) {
-                if (!EXCLUDED_PROTOCOL_PARAM_KEYS.has(k)) merged[k] = clonePlain(v);
+            if (style.thinking !== undefined) {
+                targetNode.data = targetNode.data || {};
+                targetNode.data.thinking = clonePlain(style.thinking);
             }
-            targetNode.data.protocolParams = merged;
+            if (style.protocolVariantKey !== undefined) {
+                targetNode.data = targetNode.data || {};
+                targetNode.data.protocolVariantKey = style.protocolVariantKey;
+            }
+            if (style.protocolParams && typeof style.protocolParams === 'object') {
+                targetNode.data = targetNode.data || {};
+                const existing = targetNode.data.protocolParams || {};
+                const merged = { ...existing };
+                for (const [k, v] of Object.entries(style.protocolParams)) {
+                    if (!EXCLUDED_PROTOCOL_PARAM_KEYS.has(k)) merged[k] = clonePlain(v);
+                }
+                targetNode.data.protocolParams = merged;
+            }
         }
     }
 
@@ -412,7 +409,14 @@ export function createParameterStyleBrushApi({
         if (!brushSession) return false;
         if (event.target?.closest?.('.parameter-brush-mode-notice')) return false;
         if (event.button === 2) {
+            event.preventDefault();
+            event.stopPropagation();
             exitBrushMode();
+            const suppressOnce = (ctxEvent) => {
+                ctxEvent.preventDefault();
+                ctxEvent.stopPropagation();
+            };
+            canvasContainer?.addEventListener('contextmenu', suppressOnce, { capture: true, once: true });
             return true;
         }
         if (event.button !== 0) return false;

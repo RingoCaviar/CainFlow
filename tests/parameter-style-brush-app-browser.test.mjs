@@ -104,5 +104,53 @@ test('continuous parameter brush mode shows floating banner, applies per-click i
         await app.evaluate("document.getElementById('canvas-container').dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))");
         await app.waitFor("document.getElementById('gen_dst2-apiconfig')?.value === 'img-a'");
         assert.equal(await app.evaluate("document.getElementById('gen_dst1-apiconfig')?.value"), 'img-b');
+
+        // Start brush mode again and exit via right-click without opening context menu
+        await app.evaluate(`(() => {
+            const el = document.getElementById('gen_src'), r = el.getBoundingClientRect();
+            el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 20, clientY: r.top + 20 }));
+            document.getElementById('context-menu-start-param-brush').click();
+        })()`);
+        await app.waitFor("Boolean(document.querySelector('.parameter-brush-mode-notice'))");
+        await app.evaluate(`(() => {
+            const canvas = document.getElementById('canvas-container');
+            canvas.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2, clientX: 500, clientY: 600 }));
+            canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 600 }));
+        })()`);
+        await app.waitFor("!document.querySelector('.parameter-brush-mode-notice')");
+        assert.equal(await app.evaluate("document.getElementById('context-menu').classList.contains('hidden')"), true, 'right-click exit must not open context menu');
+    });
+});
+
+test('inline carrier (TextSplit) syncs delimiter & outputCount while preserving text content via Ctrl+K command palette', { timeout: 45000 }, async () => {
+    await withAppBrowser({
+        ...baseSession,
+        nodes: [
+            { id: 'split_src', type: 'TextSplit', x: 60, y: 120, text: '源文本', delimiter: '---', outputCount: 4 },
+            { id: 'split_dst', type: 'TextSplit', x: 460, y: 120, text: '目标保留文本', delimiter: ',', outputCount: 2 }
+        ]
+    }, async app => {
+        // Select split_src and copy parameter style via Ctrl+K
+        await app.evaluate(`(() => {
+            const el = document.getElementById('split_src'), r = el.getBoundingClientRect();
+            el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: r.left + 15, clientY: r.top + 15 }));
+            window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+        })()`);
+        await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'k', code: 'KeyK', modifiers: 2 });
+        await app.waitFor("Boolean(document.querySelector('.command-palette-item[data-command-id=\"ctx:param-style-copy\"]'))");
+        await app.evaluate("document.querySelector('.command-palette-item[data-command-id=\"ctx:param-style-copy\"]').click()");
+
+        // Select split_dst and paste parameter style via Ctrl+K
+        await app.evaluate(`(() => {
+            const el = document.getElementById('split_dst'), r = el.getBoundingClientRect();
+            el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: r.left + 15, clientY: r.top + 15 }));
+            window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+        })()`);
+        await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'k', code: 'KeyK', modifiers: 2 });
+        await app.waitFor("Boolean(document.querySelector('.command-palette-item[data-command-id=\"ctx:param-style-paste\"]'))");
+        await app.evaluate("document.querySelector('.command-palette-item[data-command-id=\"ctx:param-style-paste\"]').click()");
+
+        await app.waitFor("document.getElementById('split_dst-delimiter')?.value === '---' && document.getElementById('split_dst-output-count')?.value === '4'");
+        assert.equal(await app.evaluate("document.getElementById('split_dst')?.textContent?.includes('源文本')"), false, 'source TextSplit text must not overwrite target');
     });
 });

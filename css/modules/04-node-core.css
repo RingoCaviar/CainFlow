@@ -553,7 +553,7 @@ body.is-interacting.is-node-resizing-diagonal #canvas-container * {
 .node.parameter-brush-applied-highlight {
     outline: 2px solid var(--accent-blue);
     outline-offset: 3px;
-    transition: outline-color var(--surface-motion-fast, 160ms) ease;
+    transition: outline-color var(--surface-panel-duration, 160ms) ease;
 }
 
 html.animations-disabled .node.parameter-brush-applied-highlight {
