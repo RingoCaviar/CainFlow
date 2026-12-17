@@ -1,5 +1,6 @@
 import { imageVariantId } from '../execution/seedream.js';
 import { getNodeDefinition } from '../../nodes/registry.js';
+import { applyNodeExecutionModeToObject, NODE_EXECUTION_MODES, normalizeNodeExecutionMode } from '../../nodes/execution-mode.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
 import { createCanvasContext, projectArkVideoCanvasParameters } from '../prompt-agent/prompt-agent-canvas-context.js';
 import { createPrepareApplyPrompt, isPromptLibraryWrite, validatePromptLibraryWrite } from '../prompt-agent/prompt-agent-apply-library-prompt.js';
@@ -178,17 +179,15 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
                     const { title, executionMode, enabled, ...restPatch } = step.patch;
                     Object.assign(node, restPatch);
                     if (title !== undefined) node.customTitle = title;
-                    if (executionMode !== undefined) {
-                        node.executionMode = executionMode;
-                        node.enabled = executionMode !== 'disabled';
-                        if (node.type === 'TextChat') node.fixed = executionMode === 'freeze';
-                    } else if (enabled !== undefined) {
-                        node.enabled = enabled;
-                        if (enabled === false) {
-                            node.executionMode = 'disabled';
-                        } else if (node.executionMode === 'disabled') {
-                            node.executionMode = 'active';
-                        }
+                    if (executionMode !== undefined || enabled !== undefined) {
+                        const prevMode = normalizeNodeExecutionMode(node);
+                        const nextMode = executionMode !== undefined
+                            ? executionMode
+                            : (enabled === false
+                                ? NODE_EXECUTION_MODES.DISABLED
+                                : (prevMode === NODE_EXECUTION_MODES.DISABLED ? NODE_EXECUTION_MODES.ACTIVE : prevMode));
+                        applyNodeExecutionModeToObject(node, nextMode);
+                        if (node.type === 'TextChat') node.fixed = nextMode === NODE_EXECUTION_MODES.FREEZE;
                     }
                 }
                 if (step.assetKey) {

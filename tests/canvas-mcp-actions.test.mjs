@@ -5,7 +5,7 @@ import { createSavedCanvasDocument } from '../js/features/canvas-mcp/saved-canva
 import { createCanvasContext } from '../js/features/prompt-agent/prompt-agent-canvas-context.js';
 import { createPromptAgentCanvasAdapter } from '../js/features/prompt-agent/prompt-agent-canvas-adapter.js';
 import { projectPlanConnections } from '../js/features/prompt-agent/prompt-agent-reference-inputs.js';
-import { normalizeCanvasPlan } from '../js/features/prompt-agent/prompt-agent-canvas-plan.js';
+import { normalizeCanvasPlan, describeCanvasPlan } from '../js/features/prompt-agent/prompt-agent-canvas-plan.js';
 import '../js/features/execution/protocols/openai.js';
 import '../js/features/execution/protocols/ark-video.js';
 
@@ -731,7 +731,7 @@ test('Agent and saved Canvas MCP project executionMode, patch it via step.patch 
     assert.throws(() => normalizeCanvasPlan(staticFreezePlan, agentCtx, { mentionedIds: ['img_src'] }), /不支持结果锁定/);
     await assert.rejects(dispatch('edit_canvas', { ...scope, plan: staticFreezePlan }), /不支持结果锁定/);
 
-    // 4. Rejects execute: true on frozen node
+    // 4. Rejects execute: true on frozen or disabled node
     const execFrozenPlan = {
         version: 1,
         steps: [{ id: 's1', type: 'ImageResize', nodeId: 'resize_ok', execute: true, patch: { executionMode: 'freeze' } }]
@@ -739,7 +739,22 @@ test('Agent and saved Canvas MCP project executionMode, patch it via step.patch 
     assert.throws(() => normalizeCanvasPlan(execFrozenPlan, agentCtx, { mentionedIds: ['resize_ok'] }), /不能直接执行已锁定结果/);
     await assert.rejects(dispatch('edit_canvas', { ...scope, plan: execFrozenPlan }), /不能直接执行已锁定结果/);
 
-    // 5. Valid step.patch sets bypass; rejects new wire from empty bypass chain, allows valid bypass chain
+    const execDisabledPlan = {
+        version: 1,
+        steps: [{ id: 's1', type: 'ImageResize', nodeId: 'resize_ok', execute: true, patch: { executionMode: 'disabled' } }]
+    };
+    assert.throws(() => normalizeCanvasPlan(execDisabledPlan, agentCtx, { mentionedIds: ['resize_ok'] }), /不能执行已停用的节点/);
+    await assert.rejects(dispatch('edit_canvas', { ...scope, plan: execDisabledPlan }), /不能执行已停用的节点/);
+
+    // 4b. Preview describes executionMode changes cleanly
+    const previewPlan = normalizeCanvasPlan({
+        version: 1,
+        steps: [{ id: 's1', type: 'ImageResize', nodeId: 'resize_ok', execute: false, patch: { executionMode: 'bypass' } }]
+    }, agentCtx, { mentionedIds: ['resize_ok'] });
+    const previewText = describeCanvasPlan(previewPlan, agentCtx).join('\n');
+    assert.match(previewText, /执行状态.*正常.*跳过/);
+
+    // 5. Valid step.patch sets bypass; rejects new wire from empty or disabled-upstream bypass chain, allows valid bypass chain
     const patched = await dispatch('edit_canvas', {
         ...scope,
         plan: {
@@ -753,7 +768,16 @@ test('Agent and saved Canvas MCP project executionMode, patch it via step.patch 
     assert.equal(patched.document.nodes.find(n => n.id === 'resize_ok').executionMode, 'bypass');
     assert.equal(patched.document.nodes.find(n => n.id === 'resize_empty').executionMode, 'bypass');
 
-    const { dispatch: dispatch2 } = createSavedCanvasDocument({ document: patched.document, revision: 'r2' });
+    const { dispatch: dispatch2 } = createSavedCanvasDocument({
+        document: {
+            ...patched.document,
+            connections: [
+                ...patched.document.connections,
+                { id: 'c_dis', from: { nodeId: 'disabled_src', port: 'image' }, to: { nodeId: 'resize_empty', port: 'image' }, type: 'image' }
+            ]
+        },
+        revision: 'r2'
+    });
     await assert.rejects(
         dispatch2('edit_canvas', {
             workflowId, revision: 'r2',
@@ -763,7 +787,7 @@ test('Agent and saved Canvas MCP project executionMode, patch it via step.patch 
                 connections: [{ from: { ref: 'resize_empty', port: 'image' }, to: { ref: 'dst', port: 'image' } }]
             }
         }),
-        /直通链缺少有效上游/
+        /直通链缺少有效上游或指向已停用节点/
     );
 
     const wired = await dispatch2('edit_canvas', {
@@ -774,5 +798,5 @@ test('Agent and saved Canvas MCP project executionMode, patch it via step.patch 
             connections: [{ from: { ref: 'resize_ok', port: 'image' }, to: { ref: 'dst', port: 'image' } }]
         }
     });
-    assert.equal(wired.document.connections.length, 2);
+    assert.equal(wired.document.connections.length, 3);
 });
