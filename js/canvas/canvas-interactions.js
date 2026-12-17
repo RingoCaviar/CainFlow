@@ -1465,10 +1465,9 @@ export function createCanvasInteractionsApi({
                         if (candidates.length > 0) {
                             const pos = viewportApi.screenToCanvas(e.clientX, e.clientY);
                             const source = state.connecting;
-                            drawTempConnection(source.startX, source.startY, pos.x, pos.y, source.isOutput);
                             state.connecting = null;
                             clearConnectionTargetFeedback?.();
-                            openConnectionCreatePopup?.({
+                            const opened = openConnectionCreatePopup?.({
                                 source,
                                 candidates,
                                 screenX: e.clientX,
@@ -1479,6 +1478,11 @@ export function createCanvasInteractionsApi({
                                     if (!state.connecting) tempConnection.setAttribute('d', '');
                                 }
                             });
+                            if (opened) {
+                                drawTempConnection(source.startX, source.startY, pos.x, pos.y, source.isOutput);
+                            } else {
+                                tempConnection.setAttribute('d', '');
+                            }
                             finishConnectionDrawInteraction();
                             return;
                         }

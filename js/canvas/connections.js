@@ -1085,7 +1085,7 @@ export function createConnectionsApi({
                         targetNode.el.style.left = `${targetNode.x}px`;
                         targetNode.el.style.top = `${targetNode.y}px`;
                     }
-                    targetNode._portPositionCache = null;
+                    invalidateNodePortCache(nodeId, { markDirty: false });
                 }
             }
             const target = { nodeId, port: currentCandidate.matchPortName,

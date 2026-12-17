@@ -565,6 +565,14 @@ test('drag-to-blank keeps temp wire anchored, cancels batch drag, aligns forward
         assert.equal(await app.evaluate("document.getElementById('temp-connection').getAttribute('d') || ''"), '', 'Escape clears temp wire');
         assert.equal(await app.evaluate("document.activeElement.id"), 'canvas-container', 'Escape restores focus to canvas');
 
+        // 2b. Clicking blank canvas also closes popup and clears temp wire
+        await dragFromPort(app, '#source .node-port[data-direction="output"] .port-dot', { x: 520, y: 180 });
+        assert.ok(await app.evaluate("Boolean(document.getElementById('temp-connection').getAttribute('d'))"), 'temp wire visible before blank-click cancel');
+        await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 500, y: 80, button: 'left', clickCount: 1 });
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 500, y: 80, button: 'left', clickCount: 1 });
+        await app.waitFor("document.getElementById('connection-create-popup').classList.contains('hidden')");
+        assert.equal(await app.evaluate("document.getElementById('temp-connection').getAttribute('d') || ''"), '', 'clicking blank canvas clears temp wire');
+
         // 3. Forward drag aligns new node's target input port near release point (node body to the right)
         const forwardRelease = { x: 520, y: 180 };
         await dragFromPort(app, '#source .node-port[data-direction="output"] .port-dot', forwardRelease);

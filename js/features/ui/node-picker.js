@@ -12,6 +12,7 @@ const COMPATIBLE_RECOMMENDED_TYPES = Object.freeze({
         text: ['ImageGenerate', 'TextChat', 'VideoGenerate', 'TextMerge', 'TextSplit'],
         style: ['ImageGenerate', 'ECommerceImageSet'],
         params: ['ImageGenerate', 'VideoGenerate', 'TextChat', 'ArkInference'],
+        video: ['ImageSave'],
         file: ['TextChat', 'ImageGenerate'],
         any: ['ImageGenerate', 'TextChat', 'Text']
     }),
@@ -42,13 +43,15 @@ export function createNodePicker({
 
     function loadRecentTypes() {
         try {
-            const raw = windowRef?.localStorage?.getItem(RECENT_TYPES_STORAGE_KEY);
+            const storage = windowRef?.localStorage;
+            if (!storage) return null;
+            const raw = storage.getItem(RECENT_TYPES_STORAGE_KEY);
             if (!raw) return [];
             const parsed = JSON.parse(raw);
             if (!Array.isArray(parsed)) return [];
             return parsed.filter(type => typeof type === 'string' && validTypeSet.has(type)).slice(0, MAX_RECENT_TYPES);
         } catch {
-            return [];
+            return null;
         }
     }
 
@@ -60,7 +63,7 @@ export function createNodePicker({
         }
     }
 
-    const recentTypes = loadRecentTypes();
+    const recentTypes = loadRecentTypes() || [];
     let source = null;
     let search, list, heading;
     let buttons = [];
@@ -68,7 +71,7 @@ export function createNodePicker({
 
     function syncRecentTypes() {
         const persisted = loadRecentTypes();
-        if (persisted.length || recentTypes.length) {
+        if (persisted !== null) {
             recentTypes.splice(0, recentTypes.length, ...persisted);
         }
     }

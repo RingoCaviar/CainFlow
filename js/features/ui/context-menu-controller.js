@@ -891,7 +891,7 @@ export function createContextMenuControllerApi({
     }
 
     function openConnectionCreatePopup(popupState) {
-        if (!connectionCreatePopup) return;
+        if (!connectionCreatePopup) return false;
         nodePicker.open({ x: popupState.screenX, y: popupState.screenY }, {
             trigger: canvasContainer,
             candidates: popupState.candidates,
@@ -902,6 +902,7 @@ export function createContextMenuControllerApi({
             onClose: popupState.onClose || null,
             create: (candidate, position) => createNodeFromConnectionCandidate?.(popupState.source, candidate, position.x, position.y)
         });
+        return true;
     }
 
     function isPointInsideRect(clientX, clientY, rect) {
