@@ -19,6 +19,7 @@ const BLOCKING_MODAL_SELECTOR = [
     '.modal.active',
     '.fullscreen-overlay:not(.hidden)',
     '.history-fullscreen-overlay:not(.hidden)',
+    '.history-download-progress[open]',
     '.painter-overlay:not(.hidden)',
     '.image-compare-advanced-overlay:not(.hidden)',
     '.camera-control-editor-overlay:not(.hidden)',
@@ -77,6 +78,7 @@ export function createCommandPalette({
     state,
     canvasContainer,
     viewportApi,
+    getVisibleCenterPoint = null,
     addNode,
     focusCanvasNode,
     zoomToFit,
@@ -146,6 +148,8 @@ export function createCommandPalette({
     }
 
     function hasBlockingModalOpen() {
+        const top = surfaces?.topModal?.();
+        if (top && top !== overlay) return true;
         const candidates = documentRef.querySelectorAll(BLOCKING_MODAL_SELECTOR);
         for (const el of candidates) {
             if (el === overlay) continue;
@@ -160,6 +164,10 @@ export function createCommandPalette({
     }
 
     function getViewportCenterCanvasPoint() {
+        if (typeof getVisibleCenterPoint === 'function') {
+            const point = getVisibleCenterPoint();
+            if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) return point;
+        }
         const rect = canvasContainer?.getBoundingClientRect?.();
         if (!rect) return { x: 200, y: 200 };
         return viewportApi.screenToCanvas(rect.left + rect.width / 2, rect.top + rect.height / 2);
@@ -286,7 +294,7 @@ export function createCommandPalette({
                 title: `适应所选 ${count} 个节点视图`,
                 aliases: ['适应视图', '聚焦所选', 'fit'],
                 shortcut: 'F',
-                run: () => zoomToFit?.()
+                run: () => zoomToFit?.(selectedNodes)
             });
             commands.push({
                 id: 'ctx:delete-batch',
@@ -391,7 +399,7 @@ export function createCommandPalette({
                 aliases: ['适应', '居中', '缩放', 'fit'],
                 shortcut: 'F',
                 common: true,
-                run: () => zoomToFit?.()
+                run: () => zoomToFit?.(Array.from(state.nodes.values()))
             },
             {
                 id: 'action:undo',
@@ -484,11 +492,7 @@ export function createCommandPalette({
 
     function executeItem(item) {
         if (!item) return;
-        if (!item.id.startsWith('node:')) {
-            recordRecent(item.id);
-        } else {
-            recordRecent(item.id);
-        }
+        recordRecent(item.id);
         close({ restoreFocus: false });
         try {
             item.run?.();
@@ -662,12 +666,6 @@ export function createCommandPalette({
         });
         dialog.addEventListener('keydown', (event) => {
             if (event.isComposing || event.keyCode === 229) return;
-            if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
-                event.preventDefault();
-                event.stopPropagation();
-                close({ restoreFocus: true });
-                return;
-            }
             if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();

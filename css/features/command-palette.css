@@ -3,7 +3,7 @@
     align-items: flex-start;
     justify-content: center;
     padding: min(12vh, 88px) 12px 16px;
-    background: var(--modal-backdrop, rgba(0, 0, 0, 0.45));
+    background: var(--overlay-bg, color-mix(in srgb, var(--bg-primary, #000) 52%, transparent));
 }
 
 .command-palette-overlay.hidden {
@@ -15,11 +15,11 @@
     max-height: min(72vh, calc(100vh - 32px));
     display: flex;
     flex-direction: column;
-    background: var(--bg-panel, var(--bg-card));
+    background: var(--bg-secondary, var(--bg-card));
     color: var(--text-primary);
     border: 1px solid var(--border-color);
     border-radius: 12px;
-    box-shadow: var(--shadow-lg, 0 18px 48px rgba(0, 0, 0, 0.35));
+    box-shadow: var(--shadow-dialog, 0 18px 48px color-mix(in srgb, var(--bg-primary, #000) 40%, transparent));
     overflow: hidden;
 }
 
@@ -46,6 +46,12 @@
     color: var(--text-primary);
     font-size: 14px;
     line-height: 1.4;
+}
+
+.command-palette-input:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+    border-radius: 4px;
 }
 
 .command-palette-input::placeholder {
@@ -92,7 +98,8 @@
 .command-palette-item.is-active,
 .command-palette-item:focus-visible {
     background: color-mix(in srgb, var(--accent-blue) 16%, transparent);
-    outline: none;
+    outline: 2px solid var(--accent-blue);
+    outline-offset: -2px;
 }
 
 .command-palette-item-main {
@@ -136,7 +143,7 @@
 
 .command-palette-badge--current {
     background: color-mix(in srgb, var(--accent-green, var(--accent-blue)) 20%, transparent);
-    color: var(--accent-green, var(--accent-blue));
+    color: var(--text-success, var(--accent-green, var(--accent-blue)));
 }
 
 .command-palette-kbd {
@@ -170,11 +177,11 @@
 .node.command-palette-jump-highlight {
     outline: 2px solid var(--accent-blue);
     outline-offset: 3px;
-    transition: outline-color 0.2s ease;
+    transition: outline-color var(--surface-motion-fast, 160ms) ease;
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .node.command-palette-jump-highlight {
+    html:not(.panel-motion-ignore-system) .node.command-palette-jump-highlight {
         transition: none;
     }
 }

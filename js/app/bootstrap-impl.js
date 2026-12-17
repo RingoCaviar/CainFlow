@@ -2645,9 +2645,17 @@ registry.commandPaletteApi = createCommandPalette({
     state,
     canvasContainer,
     viewportApi,
+    getVisibleCenterPoint: () => {
+        const rect = canvasContainer?.getBoundingClientRect?.();
+        if (!rect) return { x: 200, y: 200 };
+        return viewportApi.screenToCanvas(
+            rect.left + visibleCanvasWidth(rect, activeAgentPanelBounds()) / 2,
+            rect.top + rect.height / 2
+        );
+    },
     addNode,
     focusCanvasNode,
-    zoomToFit: () => viewportApi.zoomToFit(),
+    zoomToFit: (targetNodes) => zoomToFit(targetNodes),
     runWorkflow: (runInput) => runWorkflow(runInput),
     stopWorkflow: () => stopWorkflow(),
     undo: () => getSessionManagerApi().undo(),

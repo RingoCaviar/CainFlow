@@ -106,6 +106,13 @@ test('command palette supports selection context convergence, mixed search, node
             assert.equal(afterZoom, 85, 'zoom < 60% should gently raise to 85% on jump');
         }
 
+        // 4b. Global action "适应画布" executes cleanly without error toast
+        await pressCtrlK(app);
+        await app.waitFor("!document.getElementById('command-palette-overlay').classList.contains('hidden')");
+        await app.evaluate("document.querySelector('.command-palette-item[data-command-id=\"action:zoom-fit\"]').click()");
+        await app.waitFor("document.getElementById('command-palette-overlay').classList.contains('hidden')");
+        assert.equal(await app.evaluate("[...document.querySelectorAll('.toast')].some(t => t.textContent.includes('执行命令失败'))"), false, 'zoom-fit must succeed without error');
+
         // 5. Narrow / short viewport keeps palette within viewport with scrollable list
         await app.send('Emulation.setDeviceMetricsOverride', { width: 380, height: 460, deviceScaleFactor: 1, mobile: false });
         await pressCtrlK(app);
