@@ -145,38 +145,49 @@ export function createExecutionVisualsController({
             }
         );
 
-        // 1. Update node external ribbons + birdseye LOD summary cards
+        // 1. Update node external ribbons + birdseye LOD summary cards (skip DOM writes if unchanged)
         for (const [id, node] of state.nodes.entries()) {
             if (!node?.el) continue;
             const visualState = nodeVisualStates.get(id) || NODE_VISUAL_STATES.IDLE;
-            node.el.dataset.visualState = visualState;
+            if (node.el.dataset.visualState !== visualState) {
+                node.el.dataset.visualState = visualState;
+            }
             const { ribbon, lodCard, progressBar } = ensureNodeRibbonAndLod(node, documentRef);
             const meta = RIBBON_META[visualState];
-            if (progressBar) {
-                progressBar.classList.toggle('hidden', visualState !== NODE_VISUAL_STATES.RUNNING);
+            const showProgress = visualState === NODE_VISUAL_STATES.RUNNING;
+            if (progressBar && progressBar.classList.contains('hidden') === showProgress) {
+                progressBar.classList.toggle('hidden', !showProgress);
             }
-            if (!meta) {
-                ribbon.classList.add('hidden');
-                ribbon.textContent = '';
-            } else {
-                const detail = getRibbonDetailText(node, visualState, documentRef);
-                ribbon.classList.remove('hidden');
-                ribbon.dataset.state = visualState;
-                ribbon.innerHTML = `<span class="node-execution-ribbon__icon" aria-hidden="true">${meta.icon}</span>`
-                    + `<span class="node-execution-ribbon__label">${meta.label}</span>`
-                    + (detail ? `<span class="node-execution-ribbon__detail"></span>` : '');
-                if (detail) {
-                    const detailEl = ribbon.querySelector('.node-execution-ribbon__detail');
-                    if (detailEl) detailEl.textContent = detail;
+            const detail = meta ? getRibbonDetailText(node, visualState, documentRef) : '';
+            const ribbonSig = meta ? `${visualState}|${detail}` : 'hidden';
+            if (ribbon.dataset.renderSig !== ribbonSig) {
+                ribbon.dataset.renderSig = ribbonSig;
+                if (!meta) {
+                    ribbon.classList.add('hidden');
+                    ribbon.textContent = '';
+                } else {
+                    ribbon.classList.remove('hidden');
+                    ribbon.dataset.state = visualState;
+                    ribbon.innerHTML = `<span class="node-execution-ribbon__icon" aria-hidden="true">${meta.icon}</span>`
+                        + `<span class="node-execution-ribbon__label">${meta.label}</span>`
+                        + (detail ? `<span class="node-execution-ribbon__detail"></span>` : '');
+                    if (detail) {
+                        const detailEl = ribbon.querySelector('.node-execution-ribbon__detail');
+                        if (detailEl) detailEl.textContent = detail;
+                    }
                 }
             }
             if (lodCard) {
                 const title = node.customTitle || node.defaultTitle || node.type;
-                lodCard.dataset.state = visualState;
-                lodCard.innerHTML = `<span class="node-lod-status-card__icon">${meta ? meta.icon : '○'}</span>`
-                    + `<span class="node-lod-status-card__title"></span>`;
-                const titleEl = lodCard.querySelector('.node-lod-status-card__title');
-                if (titleEl) titleEl.textContent = title;
+                const lodSig = `${visualState}|${title}`;
+                if (lodCard.dataset.renderSig !== lodSig) {
+                    lodCard.dataset.renderSig = lodSig;
+                    lodCard.dataset.state = visualState;
+                    lodCard.innerHTML = `<span class="node-lod-status-card__icon">${meta ? meta.icon : '○'}</span>`
+                        + `<span class="node-lod-status-card__title"></span>`;
+                    const titleEl = lodCard.querySelector('.node-lod-status-card__title');
+                    if (titleEl) titleEl.textContent = title;
+                }
             }
         }
 

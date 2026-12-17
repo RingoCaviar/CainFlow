@@ -1927,8 +1927,8 @@ export function createNodeLifecycleApi({
             nodeData.data.inputCount = Math.max(1, parseInt(effectiveRestoreData?.inputCount || '1', 10) || 1);
         }
         if (nodeData.isSucceeded) el.classList.add('completed');
-        if (normalizedType === 'TextChat') {
-            nodeData.data.fixed = nodeData.executionMode === NODE_EXECUTION_MODES.FREEZE;
+        if (normalizedType === 'TextChat' && nodeData.executionMode === NODE_EXECUTION_MODES.FREEZE) {
+            nodeData.data.fixed = true;
         }
         syncNodeExecutionModeDom(nodeData);
         state.nodes.set(id, nodeData);
@@ -2513,12 +2513,12 @@ export function createNodeLifecycleApi({
                 ? '该节点类型不支持结果锁定'
                 : (isFrozen ? '解除结果锁定 (L)' : (eligibility.ok ? '锁定结果 (L)' : eligibility.reason));
         }
-        if (node.type === 'TextChat') {
+        if (node.type === 'TextChat' && mode === NODE_EXECUTION_MODES.FREEZE) {
             node.data = node.data || {};
-            node.data.fixed = mode === NODE_EXECUTION_MODES.FREEZE;
+            node.data.fixed = true;
             const fixedToggle = documentRef.getElementById(`${node.id}-fixed`);
-            if (fixedToggle && fixedToggle.checked !== node.data.fixed) {
-                fixedToggle.checked = node.data.fixed;
+            if (fixedToggle && !fixedToggle.checked) {
+                fixedToggle.checked = true;
             }
         }
     }

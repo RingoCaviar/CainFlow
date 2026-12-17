@@ -116,15 +116,18 @@
 
 .canvas-lod-birdseye .node-lod-status-card {
     position: absolute;
-    inset: 0;
-    display: flex;
-    flex-direction: column;
+    left: 50%;
+    bottom: calc(100% + 10px);
+    transform: translateX(-50%);
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
-    padding: 10px;
-    border-radius: inherit;
-    background: color-mix(in srgb, var(--bg-card) 92%, transparent);
+    gap: 8px;
+    max-width: 140%;
+    padding: 6px 14px;
+    border-radius: 999px;
+    border: 2px solid currentColor;
+    background: var(--bg-card);
     color: var(--text-primary);
     pointer-events: none;
     z-index: 8;

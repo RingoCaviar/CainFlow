@@ -2868,9 +2868,14 @@ ${escapeHtml(part)}</pre>
         if (type === 'TextChat') {
             queryNodeControl(el, `#${escapeCssIdent(id)}-fixed`)?.addEventListener('change', (e) => {
                 const checked = e.target.checked === true;
-                const result = setNodesExecutionMode?.([id], checked ? 'freeze' : 'active');
-                if (checked && result && result.updated === 0) {
-                    e.target.checked = false;
+                const node = state.nodes.get(id);
+                if (!node) return;
+                node.data = node.data || {};
+                node.data.fixed = checked;
+                if (checked) {
+                    setNodesExecutionMode?.([id], 'freeze', { silent: true });
+                } else if (node.executionMode === 'freeze') {
+                    setNodesExecutionMode?.([id], 'active', { silent: true });
                 }
             });
         }
