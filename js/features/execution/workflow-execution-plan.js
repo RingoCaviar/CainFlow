@@ -1,13 +1,17 @@
 import { getIncludedAutoSaveNodeIds } from './generation-save-targets.js';
 import { FILE_ATTACHMENTS_PORT } from './model-file-attachments.js';
+import { computeFreezePrunedNodeIds, isNodeDisabled, isNodeFrozen } from '../../nodes/execution-mode.js';
 
 export function resolveWorkflowExecutionPlan(state, runOptions, {
     isFixedTextChatWithCachedResult = () => false,
+    isFrozenNode = (node) => isNodeFrozen(node),
     notify = () => {}
 } = {}) {
     const { nodes, connections } = state;
     const { mode, targetNodeId, selectedNodeIds } = runOptions;
     const forceRunNodeId = mode === 'target-node' ? targetNodeId : runOptions.refreshTextChatNodeId;
+    const isNodeSkippedByFreeze = (node) => Boolean(node) && (isFrozenNode(node) || isFixedTextChatWithCachedResult(node));
+    const prunedNodeIds = new Set();
     let scopeNodeSet;
     if (mode === 'target-node') {
         if (!targetNodeId) {
@@ -18,7 +22,7 @@ export function resolveWorkflowExecutionPlan(state, runOptions, {
         function visitUpstream(nodeId) {
             if (scopeNodeSet.has(nodeId) || !nodes.has(nodeId)) return;
             scopeNodeSet.add(nodeId);
-            if (nodeId !== targetNodeId && isFixedTextChatWithCachedResult(nodes.get(nodeId))) return;
+            if (nodeId !== targetNodeId && isNodeSkippedByFreeze(nodes.get(nodeId))) return;
             for (const connection of connections) {
                 if (connection.to.nodeId === nodeId) visitUpstream(connection.from.nodeId);
             }
@@ -32,6 +36,11 @@ export function resolveWorkflowExecutionPlan(state, runOptions, {
         }
     } else {
         scopeNodeSet = new Set(nodes.keys());
+        const freezePruned = computeFreezePrunedNodeIds(nodes, connections, { forceRunNodeId });
+        for (const prunedId of freezePruned) {
+            scopeNodeSet.delete(prunedId);
+            prunedNodeIds.add(prunedId);
+        }
     }
 
     if (!scopeNodeSet.size) {
@@ -48,13 +57,13 @@ export function resolveWorkflowExecutionPlan(state, runOptions, {
     const inputConnectionsByNode = Object.create(null);
     const fileAttachmentSourceIds = new Set();
     for (const nodeId of scopeNodeSet) {
-        const useFixedCache = nodeId !== forceRunNodeId && isFixedTextChatWithCachedResult(nodes.get(nodeId));
+        const useFixedCache = nodeId !== forceRunNodeId && isNodeSkippedByFreeze(nodes.get(nodeId));
         const incoming = useFixedCache ? [] : connections.filter(connection => (
             connection.to.nodeId === nodeId && nodes.has(connection.from.nodeId)
         ));
         inputConnectionsByNode[nodeId] = incoming;
         incomingConnectionsByNode[nodeId] = incoming.filter(connection => scopeNodeSet.has(connection.from.nodeId));
-        if (nodes.get(nodeId)?.enabled !== false) {
+        if (!isNodeDisabled(nodes.get(nodeId))) {
             for (const edge of incoming) {
                 if (edge.from.port === 'file' && edge.to.port === FILE_ATTACHMENTS_PORT) fileAttachmentSourceIds.add(edge.from.nodeId);
             }
@@ -82,5 +91,5 @@ export function resolveWorkflowExecutionPlan(state, runOptions, {
         return null;
     }
 
-    return { ...runOptions, forceRunNodeId, nodeIds, scopeNodeSet, incomingConnectionsByNode, inputConnectionsByNode, executionOrder, fileAttachmentSourceIds };
+    return { ...runOptions, forceRunNodeId, nodeIds, scopeNodeSet, prunedNodeIds, incomingConnectionsByNode, inputConnectionsByNode, executionOrder, fileAttachmentSourceIds };
 }

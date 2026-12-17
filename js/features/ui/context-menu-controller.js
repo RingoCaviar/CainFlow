@@ -3,6 +3,13 @@
  */
 import { hasRunningEndpoint } from '../media/utils/ui-state-helpers.js';
 import { createNodePicker } from './node-picker.js';
+import {
+    canEnableNodeBypass,
+    canEnableNodeFreeze,
+    getNodeExecutionMode,
+    NODE_EXECUTION_MODES,
+    supportsNodeFreeze
+} from '../../nodes/execution-mode.js';
 import { getSurfaceCoordinator } from './surface-coordinator.js';
 import { canUseCanvasShortcuts } from './shortcut-guard.js';
 import { createSelectionApi } from '../../canvas/selection.js';
@@ -62,6 +69,7 @@ export function createContextMenuControllerApi({
     cloneNode = null,
     detachCloneNode = null,
     renameNode = null,
+    toggleNodesExecutionMode = null,
     enterBatchConnectionMode = null,
     getBatchConnectionSources = () => [],
     inspectConnectionsFromNode = null,
@@ -119,6 +127,8 @@ export function createContextMenuControllerApi({
         const nodeActions = documentRef.getElementById('context-menu-node-actions');
         const runToHereItem = documentRef.getElementById('context-menu-run-to-here');
         const runSelectedItem = documentRef.getElementById('context-menu-run-selected');
+        const toggleBypassItem = documentRef.getElementById('context-menu-toggle-bypass');
+        const toggleFreezeItem = documentRef.getElementById('context-menu-toggle-freeze');
         const requestBodyItem = documentRef.getElementById('context-menu-preview-request-body');
         const renameNodeItem = documentRef.getElementById('context-menu-rename-node');
         const batchConnectionItem = documentRef.getElementById('context-menu-batch-connection-mode');
@@ -154,6 +164,39 @@ export function createContextMenuControllerApi({
 
         setElementVisible(runToHereItem, showRunToHere);
         setElementVisible(runSelectedItem, showRunSelected);
+        if (toggleBypassItem) {
+            const ids = state.selectedNodes.size > 0 ? Array.from(state.selectedNodes) : (targetNode ? [targetNode.id] : []);
+            const selectedNodesList = ids.map(id => state.nodes.get(id)).filter(Boolean);
+            setElementVisible(toggleBypassItem, selectedNodesList.length > 0);
+            if (selectedNodesList.length > 0) {
+                const refNode = targetNode || selectedNodesList[0];
+                const isBypassed = getNodeExecutionMode(refNode) === NODE_EXECUTION_MODES.BYPASS;
+                const anySupported = selectedNodesList.some(n => canEnableNodeBypass(n).ok);
+                const disabled = !isBypassed && !anySupported;
+                toggleBypassItem.classList.toggle('is-disabled', disabled);
+                toggleBypassItem.setAttribute('aria-disabled', disabled ? 'true' : 'false');
+                toggleBypassItem.title = disabled ? '该节点不支持跳过，请改用「停用」' : (isBypassed ? '取消跳过 (B)' : '跳过节点 (B)');
+                const label = toggleBypassItem.querySelector('.context-menu-item-label');
+                if (label) label.textContent = isBypassed ? '取消跳过 (B)' : '跳过节点 (B)';
+            }
+        }
+        if (toggleFreezeItem) {
+            const ids = state.selectedNodes.size > 0 ? Array.from(state.selectedNodes) : (targetNode ? [targetNode.id] : []);
+            const selectedNodesList = ids.map(id => state.nodes.get(id)).filter(Boolean);
+            const anyFreezeSupported = selectedNodesList.some(n => supportsNodeFreeze(n.type));
+            setElementVisible(toggleFreezeItem, selectedNodesList.length > 0 && anyFreezeSupported);
+            if (selectedNodesList.length > 0 && anyFreezeSupported) {
+                const refNode = targetNode || selectedNodesList[0];
+                const isFrozen = getNodeExecutionMode(refNode) === NODE_EXECUTION_MODES.FREEZE;
+                const anyEligible = selectedNodesList.some(n => getNodeExecutionMode(n) === NODE_EXECUTION_MODES.FREEZE || canEnableNodeFreeze(n).ok);
+                const disabled = !isFrozen && !anyEligible;
+                toggleFreezeItem.classList.toggle('is-disabled', disabled);
+                toggleFreezeItem.setAttribute('aria-disabled', disabled ? 'true' : 'false');
+                toggleFreezeItem.title = disabled ? '需先运行产出结果' : (isFrozen ? '解除结果锁定 (L)' : '锁定结果 (L)');
+                const label = toggleFreezeItem.querySelector('.context-menu-item-label');
+                if (label) label.textContent = isFrozen ? '解除结果锁定 (L)' : '锁定结果 (L)';
+            }
+        }
         const traceNodeId = !hasMultiSelection && hasNodeTarget && inspectConnectionsFromNode && targetNode?.id;
         setElementVisible(documentRef.getElementById('context-menu-trace-upstream'), !!traceNodeId
             && state.connections.some(edge => edge.to.nodeId === traceNodeId));
@@ -666,6 +709,22 @@ export function createContextMenuControllerApi({
                         selectedNodeIds: Array.from(state.selectedNodes)
                     });
                 }
+                return;
+            }
+
+            if (item.id === 'context-menu-toggle-bypass') {
+                const ids = state.selectedNodes.size > 0
+                    ? Array.from(state.selectedNodes)
+                    : (state.contextMenuNodeId ? [state.contextMenuNodeId] : []);
+                if (ids.length > 0) toggleNodesExecutionMode?.(ids, NODE_EXECUTION_MODES.BYPASS, state.contextMenuNodeId);
+                return;
+            }
+
+            if (item.id === 'context-menu-toggle-freeze') {
+                const ids = state.selectedNodes.size > 0
+                    ? Array.from(state.selectedNodes)
+                    : (state.contextMenuNodeId ? [state.contextMenuNodeId] : []);
+                if (ids.length > 0) toggleNodesExecutionMode?.(ids, NODE_EXECUTION_MODES.FREEZE, state.contextMenuNodeId);
                 return;
             }
 

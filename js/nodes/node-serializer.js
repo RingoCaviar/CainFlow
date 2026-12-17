@@ -20,6 +20,7 @@ import { normalizeProductRetouchSettings, readProductRetouchAnalysis } from '../
 import { readProductRetouchComparison } from '../features/product-retouch/product-retouch-comparison.js';
 import { readGenerationRevision } from './image-generation-revision.js';
 import { normalizePromptImageMentions } from './prompt-image-mentions.js';
+import { getNodeExecutionMode } from './execution-mode.js';
 import { serializeNodeSize } from './node-size-persistence.js';
 
 export function createNodeSerializer({ state, documentRef }) {
@@ -58,7 +59,8 @@ export function createNodeSerializer({ state, documentRef }) {
                 y: node.y,
                 ...serializeNodeSize(node, documentRef, id),
 
-                enabled: node.enabled,
+                executionMode: getNodeExecutionMode(node),
+                enabled: getNodeExecutionMode(node) !== 'disabled',
                 lastDuration: node.lastDuration || null
             };
             if (node.data?.thinking) serialized.thinking = JSON.parse(JSON.stringify(node.data.thinking));

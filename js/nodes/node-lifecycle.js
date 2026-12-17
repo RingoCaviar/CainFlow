@@ -13,6 +13,16 @@ import { appendMappedConnectionSnapshots } from '../canvas/connection-copy-utils
 import { normalizeCommerceImageSetState } from '../features/ecommerce-image-set/commerce-image-set-plan.js';
 import { normalizeProductRetouchSettings, readProductRetouchAnalysis } from '../features/product-retouch/product-retouch-settings.js';
 import { readProductRetouchComparison } from '../features/product-retouch/product-retouch-comparison.js';
+import {
+    NODE_EXECUTION_MODES,
+    applyNodeExecutionModeToObject,
+    canEnableNodeBypass,
+    canEnableNodeFreeze,
+    getNodeExecutionMode,
+    normalizeNodeExecutionMode,
+    supportsNodeBypass,
+    supportsNodeFreeze
+} from './execution-mode.js';
 import { normalizePromptImageMentions } from './prompt-image-mentions.js';
 import {
     normalizeConcurrentRequestStatusPayload,
@@ -1527,7 +1537,8 @@ export function createNodeLifecycleApi({
             maxHeight: config.maxHeight || null,
             maxWidth: config.maxWidth || null,
             dirHandle: null,
-            enabled: effectiveRestoreData?.enabled !== false,
+            executionMode: normalizeNodeExecutionMode({ ...effectiveRestoreData, type: normalizedType }),
+            enabled: normalizeNodeExecutionMode({ ...effectiveRestoreData, type: normalizedType }) !== NODE_EXECUTION_MODES.DISABLED,
             autoAddedForGeneration: normalizedType === 'ImageSave' && effectiveRestoreData?.autoAddedForGeneration === true,
             isSucceeded: effectiveRestoreData?.isSucceeded || false,
             isFailed: false,
@@ -1914,7 +1925,10 @@ export function createNodeLifecycleApi({
             nodeData.data.inputCount = Math.max(1, parseInt(effectiveRestoreData?.inputCount || '1', 10) || 1);
         }
         if (nodeData.isSucceeded) el.classList.add('completed');
-        if (!nodeData.enabled) el.classList.add('disabled');
+        if (normalizedType === 'TextChat') {
+            nodeData.data.fixed = nodeData.executionMode === NODE_EXECUTION_MODES.FREEZE;
+        }
+        syncNodeExecutionModeDom(nodeData);
         state.nodes.set(id, nodeData);
         if (originalFile) {
             nodeData.importMode = 'original';
@@ -2456,6 +2470,154 @@ export function createNodeLifecycleApi({
         return state.activeNodeRelationCache;
     }
 
+    function syncNodeExecutionModeDom(node) {
+        if (!node?.el) return;
+        const mode = getNodeExecutionMode(node);
+        node.executionMode = mode;
+        node.enabled = mode !== NODE_EXECUTION_MODES.DISABLED;
+        node.el.dataset.executionMode = mode;
+        node.el.classList.toggle('disabled', mode === NODE_EXECUTION_MODES.DISABLED);
+        node.el.classList.toggle('bypassed', mode === NODE_EXECUTION_MODES.BYPASS);
+        node.el.classList.toggle('frozen', mode === NODE_EXECUTION_MODES.FREEZE);
+
+        const disableBtn = node.el.querySelector('.node-bypass-btn');
+        if (disableBtn) {
+            const isDisabled = mode === NODE_EXECUTION_MODES.DISABLED;
+            disableBtn.classList.toggle('is-active', isDisabled);
+            disableBtn.setAttribute('aria-pressed', String(isDisabled));
+            disableBtn.title = isDisabled ? '启用节点 (M/D)' : '停用节点 (M/D)';
+        }
+        const bypassBtn = node.el.querySelector('.node-mode-bypass-btn');
+        if (bypassBtn) {
+            const supported = supportsNodeBypass(node.type);
+            const isBypassed = mode === NODE_EXECUTION_MODES.BYPASS;
+            bypassBtn.disabled = !supported;
+            bypassBtn.classList.toggle('is-active', isBypassed);
+            bypassBtn.setAttribute('aria-pressed', String(isBypassed));
+            bypassBtn.title = supported
+                ? (isBypassed ? '取消跳过 (B)' : '跳过节点 (B)')
+                : '该节点不支持跳过，请改用「停用」';
+        }
+        const freezeBtn = node.el.querySelector('.node-mode-freeze-btn');
+        if (freezeBtn) {
+            const supported = supportsNodeFreeze(node.type);
+            const isFrozen = mode === NODE_EXECUTION_MODES.FREEZE;
+            const eligibility = isFrozen ? { ok: true } : canEnableNodeFreeze(node);
+            freezeBtn.classList.toggle('hidden', !supported);
+            freezeBtn.disabled = !supported || (!isFrozen && !eligibility.ok);
+            freezeBtn.classList.toggle('is-active', isFrozen);
+            freezeBtn.setAttribute('aria-pressed', String(isFrozen));
+            freezeBtn.title = !supported
+                ? '该节点类型不支持结果锁定'
+                : (isFrozen ? '解除结果锁定 (L)' : (eligibility.ok ? '锁定结果 (L)' : eligibility.reason));
+        }
+        if (node.type === 'TextChat') {
+            node.data = node.data || {};
+            node.data.fixed = mode === NODE_EXECUTION_MODES.FREEZE;
+            const fixedToggle = documentRef.getElementById(`${node.id}-fixed`);
+            if (fixedToggle && fixedToggle.checked !== node.data.fixed) {
+                fixedToggle.checked = node.data.fixed;
+            }
+        }
+    }
+
+    function setNodesExecutionMode(nodeIds, targetMode, { inBatch = false, silent = false } = {}) {
+        if (!nodeIds || nodeIds.length === 0) return { updated: 0, skipped: 0 };
+        const uniqueIds = Array.from(new Set(nodeIds));
+        const runningIds = uniqueIds.filter(nid => isNodeRunning(nid));
+        const candidates = uniqueIds
+            .filter(nid => !isNodeRunning(nid))
+            .map(nid => state.nodes.get(nid))
+            .filter(Boolean);
+
+        if (runningIds.length > 0 && !silent) {
+            showToast(runningIds.length > 1
+                ? `有 ${runningIds.length} 个节点正在运行，暂不能切换执行状态`
+                : '节点正在运行，暂不能切换执行状态', 'warning');
+        }
+        if (!candidates.length) return { updated: 0, skipped: runningIds.length };
+
+        const eligible = [];
+        const skippedReasons = [];
+        for (const node of candidates) {
+            const currentMode = getNodeExecutionMode(node);
+            if (currentMode === targetMode) {
+                eligible.push(node);
+                continue;
+            }
+            if (targetMode === NODE_EXECUTION_MODES.BYPASS) {
+                const check = canEnableNodeBypass(node);
+                if (!check.ok) {
+                    skippedReasons.push(check.reason);
+                    continue;
+                }
+            } else if (targetMode === NODE_EXECUTION_MODES.FREEZE) {
+                const check = canEnableNodeFreeze(node);
+                if (!check.ok) {
+                    skippedReasons.push(check.reason);
+                    continue;
+                }
+            }
+            eligible.push(node);
+        }
+
+        const skippedCount = skippedReasons.length + runningIds.length;
+        if (!eligible.length) {
+            if (!silent && skippedReasons.length > 0) {
+                showToast(candidates.length === 1 ? skippedReasons[0] : `无可切换的节点（${skippedReasons[0]}）`, 'warning');
+            }
+            return { updated: 0, skipped: skippedCount };
+        }
+
+        const changed = eligible.filter(node => getNodeExecutionMode(node) !== targetMode);
+        if (changed.length > 0 && !inBatch) {
+            pushHistory();
+        }
+
+        for (const node of eligible) {
+            applyNodeExecutionModeToObject(node, targetMode);
+            syncNodeExecutionModeDom(node);
+            if (targetMode === NODE_EXECUTION_MODES.ACTIVE) {
+                node.el?.classList.remove('error', 'running');
+                const timeBadge = documentRef.getElementById(`${node.id}-time`);
+                if (timeBadge?.textContent === 'Skip') timeBadge.textContent = '';
+            }
+        }
+
+        if (!inBatch) {
+            if (!silent) {
+                const labelMap = {
+                    [NODE_EXECUTION_MODES.ACTIVE]: '已恢复正常',
+                    [NODE_EXECUTION_MODES.DISABLED]: '已停用',
+                    [NODE_EXECUTION_MODES.BYPASS]: '已跳过',
+                    [NODE_EXECUTION_MODES.FREEZE]: '已锁定结果'
+                };
+                const actionText = labelMap[targetMode] || '已更新';
+                const suffix = skippedReasons.length > 0 ? `（跳过 ${skippedReasons.length} 个不满足条件的节点）` : '';
+                showToast(`${actionText} ${eligible.length} 个节点${suffix}`, skippedReasons.length > 0 ? 'warning' : 'info');
+            }
+            updateAllConnections();
+            updatePortStyles();
+            onConnectionsChanged();
+            scheduleSave();
+        }
+        return { updated: eligible.length, skipped: skippedCount };
+    }
+
+    function toggleNodesExecutionMode(nodeIds, targetMode, referenceNodeId = null) {
+        if (!nodeIds || nodeIds.length === 0) return { updated: 0, skipped: 0 };
+        const editableIds = nodeIds.filter(nid => !isNodeRunning(nid) && state.nodes.has(nid));
+        if (!editableIds.length) {
+            showToast(nodeIds.length > 1 ? `有 ${nodeIds.length} 个节点正在运行，暂不能切换执行状态` : '节点正在运行，暂不能切换执行状态', 'warning');
+            return { updated: 0, skipped: nodeIds.length };
+        }
+        const refId = (referenceNodeId && editableIds.includes(referenceNodeId)) ? referenceNodeId : editableIds[0];
+        const refNode = state.nodes.get(refId);
+        const refMode = getNodeExecutionMode(refNode);
+        const nextMode = refMode === targetMode ? NODE_EXECUTION_MODES.ACTIVE : targetMode;
+        return setNodesExecutionMode(nodeIds, nextMode);
+    }
+
     function toggleNodesEnabled(nodeIds, referenceNodeId = null) {
         if (!nodeIds || nodeIds.length === 0) return;
 
@@ -2470,29 +2632,17 @@ export function createNodeLifecycleApi({
         const refNode = state.nodes.get(refId);
         if (!refNode) return;
 
-        setNodesEnabled(editableIds, !refNode.enabled);
+        const isCurrentlyDisabled = getNodeExecutionMode(refNode) === NODE_EXECUTION_MODES.DISABLED;
+        setNodesExecutionMode(editableIds, isCurrentlyDisabled ? NODE_EXECUTION_MODES.ACTIVE : NODE_EXECUTION_MODES.DISABLED);
     }
 
     function setNodesEnabled(nodeIds, enabled, { inBatch = false } = {}) {
-        const nodes = nodeIds.map(id => state.nodes.get(id)).filter(Boolean);
-        if (!nodes.length || nodes.some(node => isNodeRunning(node.id))) return false;
-        for (const node of nodes) {
-            node.enabled = enabled;
-            node.el.classList.toggle('disabled', !enabled);
-            if (enabled) {
-                node.el.classList.remove('completed', 'error', 'running');
-                const timeBadge = documentRef.getElementById(`${node.id}-time`);
-                if (timeBadge?.textContent === 'Skip') timeBadge.textContent = '';
-            }
-        }
-        if (!inBatch) {
-            showToast(enabled ? `已启用 ${nodes.length} 个节点` : `已禁用 ${nodes.length} 个节点`, 'info');
-            updateAllConnections();
-            updatePortStyles();
-            onConnectionsChanged();
-            scheduleSave();
-        }
-        return true;
+        const result = setNodesExecutionMode(
+            nodeIds,
+            enabled ? NODE_EXECUTION_MODES.ACTIVE : NODE_EXECUTION_MODES.DISABLED,
+            { inBatch }
+        );
+        return result.updated > 0;
     }
 
     function renameNode(nodeId, nextTitle, { inBatch = false } = {}) {
@@ -2647,6 +2797,9 @@ export function createNodeLifecycleApi({
         refreshNodeRelationCache,
         toggleNodesEnabled,
         setNodesEnabled,
+        setNodesExecutionMode,
+        toggleNodesExecutionMode,
+        syncNodeExecutionModeDom,
         renameNode,
         cloneNode,
         detachCloneNode,

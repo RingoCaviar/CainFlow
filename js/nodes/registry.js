@@ -30,6 +30,21 @@ import {
 
 export { IMAGE_RESULT_PERSISTENCE, NODE_CAPABILITIES } from './node-capabilities.js';
 export { NODE_SEARCH_ALIASES, getNodeSearchAliases, matchNodeSearchQuery } from './node-aliases.js';
+export {
+    NODE_EXECUTION_MODES,
+    NODE_BYPASS_PASSTHROUGH_SPEC,
+    FREEZE_UNSUPPORTED_NODE_TYPES,
+    normalizeNodeExecutionMode,
+    getNodeExecutionMode,
+    supportsNodeBypass,
+    getNodeBypassPassthrough,
+    canEnableNodeBypass,
+    supportsNodeFreeze,
+    hasNodeReusableResult,
+    canEnableNodeFreeze,
+    resolveBypassUpstreamEdge,
+    computeFreezePrunedNodeIds
+} from './execution-mode.js';
 
 const nodeDefinitions = [
     visualStyleNode,

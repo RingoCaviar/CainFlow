@@ -477,6 +477,69 @@ body.is-interacting.is-node-resizing-diagonal #canvas-container * {
     color: var(--accent-red);
 }
 
+.node-mode-bypass-btn,
+.node-mode-freeze-btn {
+    width: 24px;
+    height: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--text-dim);
+    cursor: pointer;
+    border-radius: 6px;
+    opacity: 0.3;
+    transition: all var(--transition);
+}
+
+.node:hover .node-mode-bypass-btn,
+.node:hover .node-mode-freeze-btn {
+    opacity: 0.8;
+}
+
+.node-mode-bypass-btn:hover:not(:disabled) {
+    background: rgba(245, 158, 11, 0.2);
+    color: var(--accent-orange);
+    opacity: 1 !important;
+    transform: scale(1.1);
+}
+
+.node-mode-freeze-btn:hover:not(:disabled) {
+    background: rgba(6, 182, 212, 0.2);
+    color: var(--accent-cyan, #06b6d4);
+    opacity: 1 !important;
+    transform: scale(1.1);
+}
+
+.node-mode-bypass-btn:disabled,
+.node-mode-freeze-btn:disabled {
+    opacity: 0.2 !important;
+    cursor: not-allowed;
+    transform: none;
+}
+
+.node.bypassed {
+    opacity: 0.78;
+    border-style: dashed;
+}
+
+.node.bypassed .node-mode-bypass-btn {
+    opacity: 1;
+    color: var(--accent-orange);
+    background: rgba(245, 158, 11, 0.16);
+}
+
+.node.frozen {
+    border-color: var(--accent-cyan, #06b6d4);
+}
+
+.node.frozen .node-mode-freeze-btn {
+    opacity: 1;
+    color: var(--accent-cyan, #06b6d4);
+    background: rgba(6, 182, 212, 0.16);
+}
+
 .node-body {
     padding: 8px 12px 10px;
     display: flex;

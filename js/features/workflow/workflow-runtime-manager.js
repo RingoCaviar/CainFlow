@@ -1,4 +1,5 @@
 import { setNodeRunningLock } from '../../nodes/node-controls.js';
+import { getNodeExecutionMode } from '../../nodes/execution-mode.js';
 import { normalizeVisualStyle, normalizeVisualStyleDetailLevel } from '../visual-style/visual-style.js';
 import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl, stripOriginalFileCopies } from './file-import.js';
 import { cleanupElementResources } from '../../core/common-utils.js';
@@ -237,7 +238,8 @@ export function serializeRuntimeNode(node, doc) {
         y: node.y,
         ...serializeNodeSize(node, doc),
 
-        enabled: node.enabled,
+        executionMode: getNodeExecutionMode(node),
+        enabled: getNodeExecutionMode(node) !== 'disabled',
         isSucceeded: node.isSucceeded === true,
         isFailed: node.isFailed === true || node.el?.classList?.contains('error') === true,
         lastDuration: node.lastDuration || null

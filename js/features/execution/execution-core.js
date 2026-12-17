@@ -63,6 +63,7 @@ import { persistVideoResultForNode } from '../media/video/video-result-persisten
 import { readColorResetConfig } from '../media/color-reset-config.js';
 import { getNodeImageResultPersistence, IMAGE_RESULT_PERSISTENCE } from '../../nodes/registry.js';
 import { resolveWorkflowExecutionPlan } from './workflow-execution-plan.js';
+import { isNodeBypassed, isNodeDisabled, isNodeFrozen, resolveBypassUpstreamEdge } from '../../nodes/execution-mode.js';
 import { buildOpenAiImageEditFormData, getOpenAiImageEditFields } from './openai-image-edit-form.js';
 import { sanitizeRequestUrl } from '../../services/api-client.js';
 import {
@@ -1242,7 +1243,9 @@ export function createExecutionCoreApi({
 
     function resolveExecutionPlan(runInput = null, { notify = showToast } = {}) {
         return resolveWorkflowExecutionPlan(state, normalizeRunOptions(runInput), {
-            isFixedTextChatWithCachedResult, notify
+            isFixedTextChatWithCachedResult,
+            isFrozenNode: isNodeFrozen,
+            notify
         });
     }
 
@@ -1252,8 +1255,15 @@ export function createExecutionCoreApi({
     }
 
     function getCachedOutputValue(node, portName, resolvedInputs) {
-        if (node?.type === 'VisualStyle' && portName === 'style' && node.enabled !== false) return normalizeVisualStyle(node.data?.visualStyle);
-        if (!node || node.enabled === false) return undefined;
+        if (!node || isNodeDisabled(node)) return undefined;
+        if (isNodeBypassed(node)) {
+            const resolved = resolveBypassUpstreamEdge(state, node, portName);
+            if (resolved.status === 'resolved') {
+                return getCachedOutputValue(resolved.node, resolved.port);
+            }
+            return undefined;
+        }
+        if (node.type === 'VisualStyle' && portName === 'style') return normalizeVisualStyle(node.data?.visualStyle);
         if (portName === 'params' && node.type === 'CustomParams') {
             return getCustomParamsFromNode(node, resolvedInputs);
         }

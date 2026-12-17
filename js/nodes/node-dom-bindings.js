@@ -97,6 +97,8 @@ export function createNodeDomBindingsApi({
     removeNode,
     selectNode,
     toggleNodesEnabled,
+    toggleNodesExecutionMode = null,
+    setNodesExecutionMode = null,
     cancelRunningNode = null,
     handleBatchConnectionNodeMouseDown = null,
     finishConnection,
@@ -2848,6 +2850,30 @@ ${escapeHtml(part)}</pre>
             const nodesToUpdate = state.selectedNodes.has(id) ? Array.from(state.selectedNodes) : [id];
             toggleNodesEnabled(nodesToUpdate, id);
         });
+
+        queryNodeControl(el, '.node-mode-bypass-btn')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (blockRunningNodeMutation(id, e, '节点正在运行，暂不能切换跳过状态')) return;
+            const nodesToUpdate = state.selectedNodes.has(id) ? Array.from(state.selectedNodes) : [id];
+            toggleNodesExecutionMode?.(nodesToUpdate, 'bypass', id);
+        });
+
+        queryNodeControl(el, '.node-mode-freeze-btn')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (blockRunningNodeMutation(id, e, '节点正在运行，暂不能切换结果锁定')) return;
+            const nodesToUpdate = state.selectedNodes.has(id) ? Array.from(state.selectedNodes) : [id];
+            toggleNodesExecutionMode?.(nodesToUpdate, 'freeze', id);
+        });
+
+        if (type === 'TextChat') {
+            queryNodeControl(el, `#${escapeCssIdent(id)}-fixed`)?.addEventListener('change', (e) => {
+                const checked = e.target.checked === true;
+                const result = setNodesExecutionMode?.([id], checked ? 'freeze' : 'active');
+                if (checked && result && result.updated === 0) {
+                    e.target.checked = false;
+                }
+            });
+        }
 
         queryNodeControl(el, '.node-clone-badge')?.addEventListener('click', (e) => {
             e.preventDefault();

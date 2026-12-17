@@ -9,6 +9,7 @@ import { migrateLegacyNodeData, migrateLegacyWorkflowData } from '../persistence
 import { createNodeSerializer } from '../../nodes/node-serializer.js';
 import { getCanonicalImageList } from '../execution/execution-data-utils.js';
 import { hasNodeCapability, NODE_CAPABILITIES } from '../../nodes/registry.js';
+import { getExecutionModeForCopy } from '../../nodes/execution-mode.js';
 import { projectFileImportForShare } from '../workflow/file-import.js';
 import { createSelectionApi } from '../../canvas/selection.js';
 
@@ -144,7 +145,17 @@ export function createClipboardControllerApi({
         const newIds = [];
         pushHistory();
         clip.nodes.forEach((data) => {
-            const migratedData = migrateLegacyNodeData({ ...data, id: null });
+            const copiedMode = getExecutionModeForCopy(data);
+            const copiedPayload = {
+                ...data,
+                id: null,
+                executionMode: copiedMode,
+                enabled: copiedMode !== 'disabled'
+            };
+            if (copiedPayload.type === 'TextChat') {
+                copiedPayload.fixed = copiedMode === 'freeze';
+            }
+            const migratedData = migrateLegacyNodeData(copiedPayload);
             const offsetX = data.x - clip.center.x;
             const offsetY = data.y - clip.center.y;
             const newId = addNode(migratedData.type, mousePos.x + offsetX, mousePos.y + offsetY, migratedData, true);

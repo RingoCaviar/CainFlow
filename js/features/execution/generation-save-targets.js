@@ -1,4 +1,6 @@
 /** Preserve execution of existing legacy save targets without modifying the graph. */
+import { isNodeBypassed, isNodeDisabled, isNodeFrozen } from '../../nodes/execution-mode.js';
+
 export function getGenerationOutputPort(node) {
     if (node?.type === 'ImageGenerate') return 'image';
     if (node?.type === 'VideoGenerate') return 'video';
@@ -11,7 +13,7 @@ function getEnabledOutputTargets(state, sourceNode) {
     return (state.connections || []).filter((connection) => {
         if (connection.from?.nodeId !== sourceNode.id || connection.from?.port !== port) return false;
         const target = state.nodes.get(connection.to?.nodeId);
-        return target && target.id !== sourceNode.id && target.enabled !== false;
+        return target && target.id !== sourceNode.id && !isNodeDisabled(target) && !isNodeBypassed(target) && !isNodeFrozen(target);
     });
 }
 
@@ -20,7 +22,7 @@ export function getIncludedAutoSaveNodeIds(state, sourceNodeIds, requestedNodeId
     const included = new Set();
     for (const nodeId of sourceNodeIds) {
         const source = state.nodes.get(nodeId);
-        if (!source || source.enabled === false || !getGenerationOutputPort(source)) continue;
+        if (!source || isNodeDisabled(source) || isNodeBypassed(source) || !getGenerationOutputPort(source)) continue;
         for (const connection of getEnabledOutputTargets(state, source)) {
             const target = state.nodes.get(connection.to.nodeId);
             if (requested.has(target.id) && target.type === 'ImageSave'

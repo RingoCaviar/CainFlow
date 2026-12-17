@@ -957,6 +957,8 @@ const nodeDomBindingsApi = createNodeDomBindingsApi({
     removeNode: (nodeId, options) => removeNode(nodeId, options),
     selectNode: (nodeId, isMulti) => selectNode(nodeId, isMulti),
     toggleNodesEnabled: (nodeIds, referenceNodeId) => toggleNodesEnabled(nodeIds, referenceNodeId),
+    toggleNodesExecutionMode: (nodeIds, targetMode, referenceNodeId) => toggleNodesExecutionMode(nodeIds, targetMode, referenceNodeId),
+    setNodesExecutionMode: (nodeIds, targetMode, options) => setNodesExecutionMode(nodeIds, targetMode, options),
     cancelRunningNode: (nodeId) => cancelRunningNode(nodeId),
     handleBatchConnectionNodeMouseDown: (event, nodeId) => getBatchConnectionModeApi().handleNodeMouseDown(event, nodeId),
     finishConnection: (src, tgt) => finishConnection(src, tgt),
@@ -1105,6 +1107,14 @@ function selectNode(id, isMulti) {
 
 function toggleNodesEnabled(nodeIds, referenceNodeId = null) {
     return getNodeLifecycleApi().toggleNodesEnabled(nodeIds, referenceNodeId);
+}
+
+function toggleNodesExecutionMode(nodeIds, targetMode, referenceNodeId = null) {
+    return getNodeLifecycleApi().toggleNodesExecutionMode(nodeIds, targetMode, referenceNodeId);
+}
+
+function setNodesExecutionMode(nodeIds, targetMode, options = {}) {
+    return getNodeLifecycleApi().setNodesExecutionMode(nodeIds, targetMode, options);
 }
 
 function renameNode(nodeId, nextTitle) {
@@ -1668,6 +1678,7 @@ function getGlobalInteractionsApi() {
             getWorkflowViewRevision: () => workflowViewRevision,
             appendInactiveFileImports: (...args) => workflowManagerApi.appendInactiveFileImports(...args),
             toggleNodesEnabled,
+            toggleNodesExecutionMode,
             showToast,
             scheduleSave
         });
@@ -1933,6 +1944,7 @@ function getContextMenuControllerApi() {
             cloneNode: (nodeId, count, options) => getNodeLifecycleApi().cloneNode(nodeId, count, options),
             detachCloneNode: (nodeId) => getNodeLifecycleApi().detachCloneNode(nodeId),
             renameNode,
+            toggleNodesExecutionMode,
             runWorkflow,
             getRunConflictInfo: (runInput) => {
                 const workflowName = workflowManagerApi.getActiveWorkflowName();

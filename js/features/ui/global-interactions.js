@@ -16,6 +16,7 @@ export function createGlobalInteractionsApi({
     pasteNode,
     clipboardControllerApi,
     toggleNodesEnabled,
+    toggleNodesExecutionMode = null,
     showToast,
     scheduleSave,
     pushHistory,
@@ -210,11 +211,23 @@ export function createGlobalInteractionsApi({
                 documentRef.getElementById('history-fullscreen-modal')?.classList.add('hidden');
                 documentRef.getElementById('history-sidebar')?.classList.remove('active');
                 documentRef.getElementById('log-drawer')?.classList.remove('active');
-            } else if ((e.key === 'm' || e.key === 'M' || e.key === 'd' || e.key === 'D') && !isInput && !e.repeat) {
+            } else if ((e.key === 'm' || e.key === 'M' || e.key === 'd' || e.key === 'D') && !isInput && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
                 if (!canUseCanvasShortcuts({ event: e, state, canvasContainer, documentRef, windowRef })) return;
                 if (state.selectedNodes.size > 0) {
                     e.preventDefault();
                     toggleNodesEnabled(Array.from(state.selectedNodes));
+                }
+            } else if ((e.key === 'b' || e.key === 'B') && !isInput && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                if (!canUseCanvasShortcuts({ event: e, state, canvasContainer, documentRef, windowRef })) return;
+                if (state.selectedNodes.size > 0) {
+                    e.preventDefault();
+                    toggleNodesExecutionMode?.(Array.from(state.selectedNodes), 'bypass');
+                }
+            } else if ((e.key === 'l' || e.key === 'L') && !isInput && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                if (!canUseCanvasShortcuts({ event: e, state, canvasContainer, documentRef, windowRef })) return;
+                if (state.selectedNodes.size > 0) {
+                    e.preventDefault();
+                    toggleNodesExecutionMode?.(Array.from(state.selectedNodes), 'freeze');
                 }
             }
         });

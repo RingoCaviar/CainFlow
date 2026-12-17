@@ -214,6 +214,12 @@ function renderNodeHeader(id, config, options = {}) {
                     <div class="heartbeat-dot" id="${id}-heartbeat" title="连接正常"></div>
                     <span id="${id}-time"></span>
                 </span>
+                <button type="button" class="node-mode-bypass-btn" data-node-id="${id}" data-execution-mode-action="bypass" title="跳过节点 (B)" aria-label="跳过节点">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17c3-7 13-7 16 0"></path><polyline points="17 13 20 17 16 18"></polyline></svg>
+                </button>
+                <button type="button" class="node-mode-freeze-btn" data-node-id="${id}" data-execution-mode-action="freeze" title="锁定结果 (L)" aria-label="锁定结果">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>
+                </button>
                 <button class="node-bypass-btn" data-node-id="${id}" title="启用/禁用节点">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>
                 </button>

@@ -1,6 +1,13 @@
 import { setNodeRunningLock } from '../../nodes/node-controls.js';
 import { isSeedreamMultiResult } from './seedream-groups.js';
 import { runReadyWorkflowNodes } from './workflow-node-scheduler.js';
+import {
+    hasNodeMissingFrozenAsset,
+    isNodeBypassed,
+    isNodeDisabled,
+    isNodeFrozen,
+    resolveBypassUpstreamEdge
+} from '../../nodes/execution-mode.js';
 import { createFileImportRunReader, fileImportOutput, findImageFileSource, getFileDerivedInputConnection, hasOriginalFileInput, isOriginalFileImport } from '../workflow/file-import.js';
 import { FILE_ATTACHMENTS_PORT } from './model-file-attachments.js';
 import { splitTextForTextSplitNode } from '../../core/common-utils.js';
@@ -878,8 +885,30 @@ export function createWorkflowRunnerApi({
     }
 
     function isNodeResultFixed(nodeId) {
+        const node = state.nodes.get(nodeId);
+        if (node && isNodeFrozen(node)) return true;
         const fixedToggle = documentRef.getElementById(`${nodeId}-fixed`);
         return fixedToggle?.checked === true;
+    }
+
+    function createMissingFrozenAssetError(node) {
+        return new Error(`「${getNodeDisplayTitle(node)}」已锁定的结果资产缺失，请检查本地文件或解除锁定后重新运行`);
+    }
+
+    async function verifyFrozenNodeOutputAvailable(node, plan) {
+        if (!node) return;
+        if (hasNodeMissingFrozenAsset(node)) {
+            throw createMissingFrozenAssetError(node);
+        }
+        const primaryOutput = (nodeConfigs[node.type]?.outputs || [])[0];
+        if (!primaryOutput) return;
+        const value = await getEnabledNodeOutputValue(node, null, primaryOutput.name, plan);
+        const isEmpty = value === undefined || value === null
+            || (typeof value === 'string' && !value.trim())
+            || (Array.isArray(value) && value.length === 0);
+        if (isEmpty) {
+            throw createMissingFrozenAssetError(node);
+        }
     }
 
     function hasImageOutputPort(node) {
@@ -1123,7 +1152,17 @@ export function createWorkflowRunnerApi({
     }
 
     async function getEnabledNodeOutputValue(fromNode, toNode, portName, plan) {
-        if (!fromNode || fromNode.enabled === false) return undefined;
+        if (!fromNode || isNodeDisabled(fromNode)) return undefined;
+        if (isNodeBypassed(fromNode)) {
+            const resolved = resolveBypassUpstreamEdge(state, fromNode, portName);
+            if (resolved.status === 'resolved') {
+                return getEnabledNodeOutputValue(resolved.node, toNode, resolved.port, plan);
+            }
+            return undefined;
+        }
+        if (isNodeFrozen(fromNode) && hasNodeMissingFrozenAsset(fromNode)) {
+            throw createMissingFrozenAssetError(fromNode);
+        }
         if (fromNode.type === 'CustomParams' && portName === 'params' && hasOriginalFileInput(fromNode, state)) {
             const inputs = Object.create(null);
             for (const edge of state.connections.filter(edge => edge.to.nodeId === fromNode.id)) {
@@ -1217,8 +1256,16 @@ export function createWorkflowRunnerApi({
             const restoredImages = await restoreReleasedImageOutput(fromNode);
             if (restoredImages?.length > 1) return restoredImages;
             if (restoredImages?.length === 1) return restoredImages[0];
+            if (isNodeFrozen(fromNode)) {
+                throw createMissingFrozenAssetError(fromNode);
+            }
         }
-        return getCachedOutputValue(fromNode, portName);
+        const fallbackValue = getCachedOutputValue(fromNode, portName);
+        if (isNodeFrozen(fromNode) && (portName === 'video' || portName === 'image')
+            && (fallbackValue === undefined || fallbackValue === null || (Array.isArray(fallbackValue) && fallbackValue.length === 0))) {
+            throw createMissingFrozenAssetError(fromNode);
+        }
+        return fallbackValue;
     }
 
     function isReferenceImageInputPort(node, portName) {
@@ -2640,15 +2687,26 @@ export function createWorkflowRunnerApi({
                 return { started: false, executed: false, reason: 'empty-canvas' };
             }
             const runOptions = normalizeRunOptions(runInput);
+            if (runOptions.mode === 'target-node' && runOptions.targetNodeId) {
+                const targetNode = state.nodes.get(runOptions.targetNodeId);
+                if (targetNode && isNodeFrozen(targetNode)) {
+                    showToast(`「${getNodeDisplayTitle(targetNode)}」已锁定结果，请先解除锁定后再单独运行`, 'warning');
+                    return { started: false, executed: false, reason: 'frozen-target-node', nodeId: targetNode.id };
+                }
+            }
             const plan = resolveExecutionPlan(runOptions);
             if (!plan) {
                 return { started: false, executed: false, reason: 'no-plan' };
             }
             const runnableNodeIds = (plan.executionOrder || plan.nodeIds || [])
-                .filter((nid) => state.nodes.get(nid)?.enabled !== false);
+                .filter((nid) => !isNodeDisabled(state.nodes.get(nid)));
             if (runnableNodeIds.length === 0) {
                 showToast('当前运行范围内没有启用的可运行节点', 'warning');
                 return { started: false, executed: false, reason: 'no-enabled-nodes' };
+            }
+            if (runOptions.mode === 'selected-only' && runnableNodeIds.every((nid) => isNodeFrozen(state.nodes.get(nid)))) {
+                showToast('所选节点均已锁定结果，请先解除锁定后再单独运行', 'warning');
+                return { started: false, executed: false, reason: 'frozen-target-node' };
             }
             const commerceBlocker = getCommerceRunBlocker({ state, plan });
             if (commerceBlocker) {
@@ -2657,6 +2715,7 @@ export function createWorkflowRunnerApi({
             }
             for (const nodeId of runnableNodeIds) {
                 const node = state.nodes.get(nodeId);
+                if (isNodeBypassed(node) || isNodeFrozen(node)) continue;
                 if (nodeId !== plan.forceRunNodeId && isFixedTextChatWithCachedResult(node)) continue;
                 const issue = getNodeModelConfigurationIssue({ state, node, documentRef });
                 if (issue) {
@@ -2676,7 +2735,7 @@ export function createWorkflowRunnerApi({
             const missingKeysProviders = new Set();
             for (const id of plan.nodeIds) {
                 const node = state.nodes.get(id);
-                if (!node) continue;
+                if (!node || isNodeDisabled(node) || isNodeBypassed(node) || isNodeFrozen(node)) continue;
                 if (['ImageGenerate', 'VideoGenerate', 'TextChat', 'ArkInference'].includes(node.type)) {
                     const configSelect = documentRef.getElementById(`${id}-apiconfig`);
                     if (configSelect) {
@@ -2922,6 +2981,31 @@ export function createWorkflowRunnerApi({
                         if (session.canceledBranchNodeIds.has(nid) || runningNodes.has(nid) || completedNodes.has(nid)) return;
                         runningNodes.add(nid);
                         const node = state.nodes.get(nid);
+                        if (!node || isNodeDisabled(node)) {
+                            runningNodes.delete(nid);
+                            completedNodes.add(nid);
+                            return;
+                        }
+                        if (isNodeBypassed(node)) {
+                            runningNodes.delete(nid);
+                            completedNodes.add(nid);
+                            return;
+                        }
+                        if (isNodeFrozen(node)) {
+                            try {
+                                await verifyFrozenNodeOutputAvailable(node, plan);
+                                runningNodes.delete(nid);
+                                completedNodes.add(nid);
+                            } catch (frozenError) {
+                                runningNodes.delete(nid);
+                                failedNodes.add(nid);
+                                const message = frozenError?.message || createMissingFrozenAssetError(node).message;
+                                showNodeExecutionFailure(node, message);
+                                showToast(message, 'error', 6000);
+                                addLog('error', `锁定节点资产缺失: ${getNodeDisplayTitle(node)}`, message);
+                            }
+                            return;
+                        }
                         const nodeTitle = getNodeDisplayTitle(node);
                         const nodeController = new AbortController();
                         if (mediaOperationNodeTypes.has(node.type)) {
@@ -2971,6 +3055,11 @@ export function createWorkflowRunnerApi({
                             node.runStartedAt = null;
                             clearNodeRunning(nid, node, { status: 'completed', durationSec });
                             node.el.classList.add('completed');
+                            const freezeBtn = node.el?.querySelector?.('.node-mode-freeze-btn');
+                            if (freezeBtn && !freezeBtn.classList.contains('hidden')) {
+                                freezeBtn.disabled = false;
+                                freezeBtn.title = '锁定结果 (L)';
+                            }
                             if (timeBadge) {
                                 timeBadge.textContent = `${durationSec}s`;
                                 timeBadge.style.color = '';
