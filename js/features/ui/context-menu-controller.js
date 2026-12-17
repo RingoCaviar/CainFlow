@@ -896,6 +896,10 @@ export function createContextMenuControllerApi({
             trigger: canvasContainer,
             candidates: popupState.candidates,
             canvasPoint: { x: popupState.canvasX, y: popupState.canvasY },
+            sourceInfo: popupState.source
+                ? { dataType: popupState.source.dataType, isOutput: Boolean(popupState.source.isOutput) }
+                : null,
+            onClose: popupState.onClose || null,
             create: (candidate, position) => createNodeFromConnectionCandidate?.(popupState.source, candidate, position.x, position.y)
         });
     }

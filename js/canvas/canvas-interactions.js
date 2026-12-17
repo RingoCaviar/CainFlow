@@ -1450,18 +1450,22 @@ export function createCanvasInteractionsApi({
                     const releasedOnCanvas = e.target.closest('#canvas-container');
                     const releasedOnPort = e.target.closest('.port-dot');
                     const releasedOnNode = e.target.closest('.node');
+                    const isBatchConnectionDrag = Boolean(
+                        state.connecting.isOutput && state.connecting.selectedNodeIds?.length > 1
+                    );
                     if (
                         releasedOnCanvas &&
                         !releasedOnPort &&
                         !releasedOnNode &&
                         !state.connecting.rewiredFromConnection &&
+                        !isBatchConnectionDrag &&
                         typeof getConnectionCreateCandidates === 'function'
                     ) {
                         const candidates = getConnectionCreateCandidates(state.connecting);
                         if (candidates.length > 0) {
                             const pos = viewportApi.screenToCanvas(e.clientX, e.clientY);
-                            tempConnection.setAttribute('d', '');
                             const source = state.connecting;
+                            drawTempConnection(source.startX, source.startY, pos.x, pos.y, source.isOutput);
                             state.connecting = null;
                             clearConnectionTargetFeedback?.();
                             openConnectionCreatePopup?.({
@@ -1470,7 +1474,10 @@ export function createCanvasInteractionsApi({
                                 screenX: e.clientX,
                                 screenY: e.clientY,
                                 canvasX: pos.x,
-                                canvasY: pos.y
+                                canvasY: pos.y,
+                                onClose: () => {
+                                    if (!state.connecting) tempConnection.setAttribute('d', '');
+                                }
                             });
                             finishConnectionDrawInteraction();
                             return;

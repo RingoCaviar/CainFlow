@@ -1,8 +1,35 @@
-import { listNodeDefinitions } from '../../nodes/registry.js';
+import { listNodeDefinitions, matchNodeSearchQuery } from '../../nodes/registry.js';
 import { getSurfaceCoordinator } from './surface-coordinator.js';
 
 const pickerSurface = 'canvas-node-picker';
+const RECENT_TYPES_STORAGE_KEY = 'cainflow.nodePicker.recentTypes';
+const MAX_RECENT_TYPES = 6;
 const commonStartTypes = ['ImageGenerate', 'ImageImport', 'Text'];
+
+const COMPATIBLE_RECOMMENDED_TYPES = Object.freeze({
+    forward: Object.freeze({
+        image: ['ImageGenerate', 'ProductRetouch', 'ImageCompare', 'ImageMerge', 'ImageResize', 'ImagePreview', 'VideoGenerate'],
+        text: ['ImageGenerate', 'TextChat', 'VideoGenerate', 'TextMerge', 'TextSplit'],
+        style: ['ImageGenerate', 'ECommerceImageSet'],
+        params: ['ImageGenerate', 'VideoGenerate', 'TextChat', 'ArkInference'],
+        file: ['TextChat', 'ImageGenerate'],
+        any: ['ImageGenerate', 'TextChat', 'Text']
+    }),
+    reverse: Object.freeze({
+        image: ['ImageImport', 'ImageGenerate', 'ProductRetouch', 'ImageMerge', 'ImageResize'],
+        text: ['Text', 'TextChat', 'TextMerge', 'TextSplit', 'CameraControl'],
+        style: ['VisualStyle'],
+        params: ['CustomParams'],
+        video: ['VideoGenerate'],
+        any: ['ImageImport', 'Text', 'ImageGenerate', 'TextChat']
+    })
+});
+
+function getRecommendedCompatibleTypes(sourceInfo) {
+    if (!sourceInfo?.dataType) return [];
+    const table = sourceInfo.isOutput ? COMPATIBLE_RECOMMENDED_TYPES.forward : COMPATIBLE_RECOMMENDED_TYPES.reverse;
+    return table[sourceInfo.dataType] || [];
+}
 
 /** The catalog and drag-to-create share presentation while keeping their own creation paths. */
 export function createNodePicker({
@@ -11,23 +38,54 @@ export function createNodePicker({
     const windowRef = documentRef.defaultView;
     const surfaces = getSurfaceCoordinator(documentRef);
     const definitions = listNodeDefinitions();
-    const recentTypes = [];
+    const validTypeSet = new Set(definitions.map(node => node.type));
+
+    function loadRecentTypes() {
+        try {
+            const raw = windowRef?.localStorage?.getItem(RECENT_TYPES_STORAGE_KEY);
+            if (!raw) return [];
+            const parsed = JSON.parse(raw);
+            if (!Array.isArray(parsed)) return [];
+            return parsed.filter(type => typeof type === 'string' && validTypeSet.has(type)).slice(0, MAX_RECENT_TYPES);
+        } catch {
+            return [];
+        }
+    }
+
+    function saveRecentTypes(types) {
+        try {
+            windowRef?.localStorage?.setItem(RECENT_TYPES_STORAGE_KEY, JSON.stringify(types));
+        } catch {
+            // Ignore storage write failures in restricted environments.
+        }
+    }
+
+    const recentTypes = loadRecentTypes();
     let source = null;
     let search, list, heading;
     let buttons = [];
     let activeIndex = 0;
 
+    function syncRecentTypes() {
+        const persisted = loadRecentTypes();
+        if (persisted.length || recentTypes.length) {
+            recentTypes.splice(0, recentTypes.length, ...persisted);
+        }
+    }
+
     function record(type) {
-        if (!definitions.some(node => node.type === type)) return;
+        if (!validTypeSet.has(type)) return;
+        syncRecentTypes();
         const index = recentTypes.indexOf(type);
         if (index >= 0) recentTypes.splice(index, 1);
         recentTypes.unshift(type);
-        recentTypes.length = Math.min(recentTypes.length, 6);
+        recentTypes.length = Math.min(recentTypes.length, MAX_RECENT_TYPES);
+        saveRecentTypes(recentTypes);
     }
 
     function close({ restoreFocus = false } = {}) {
         if (!source) return;
-        const { trigger } = source;
+        const { trigger, onClose } = source;
         source = null;
         panel.classList.add('hidden');
         if (trigger?.getAttribute('aria-controls') === panel.id) trigger.setAttribute('aria-expanded', 'false');
@@ -36,7 +94,14 @@ export function createNodePicker({
         list.replaceChildren();
         buttons = [];
         surfaces?.forgetPopover(pickerSurface);
-        if (restoreFocus && trigger?.isConnected) trigger.focus({ preventScroll: true });
+        onClose?.();
+        if (restoreFocus) {
+            if (trigger?.isConnected && typeof trigger.focus === 'function') {
+                trigger.focus({ preventScroll: true });
+            } else {
+                canvasContainer.focus?.({ preventScroll: true });
+            }
+        }
     }
 
     function select(node) {
@@ -72,9 +137,9 @@ export function createNodePicker({
     }
 
     function render() {
-        const query = search.value.trim().toLocaleLowerCase();
-        const { candidates, compatible } = source;
-        const results = candidates.filter(node => `${node.title} ${node.type} ${node.matchLabel || ''}`.toLocaleLowerCase().includes(query));
+        const query = search.value.trim();
+        const { candidates, compatible, sourceInfo } = source;
+        const results = candidates.filter(node => matchNodeSearchQuery(node, query));
         list.replaceChildren();
         buttons = [];
         function append(nodes, title = '') {
@@ -112,9 +177,12 @@ export function createNodePicker({
             }
             list.append(group);
         }
-        if (!compatible && !query) {
+        if (!query) {
             const remaining = new Map(results.map(node => [node.type, node]));
-            for (const [title, types] of [['最近使用', recentTypes], ['常用节点', commonStartTypes]]) {
+            const sections = compatible
+                ? [['最近使用', recentTypes], ['推荐连接', getRecommendedCompatibleTypes(sourceInfo)]]
+                : [['最近使用', recentTypes], ['常用节点', commonStartTypes]];
+            for (const [title, types] of sections) {
                 const group = [];
                 for (const type of types) {
                     if (remaining.has(type)) {
@@ -124,7 +192,7 @@ export function createNodePicker({
                 }
                 append(group, title);
             }
-            append([...remaining.values()], '其他节点');
+            append([...remaining.values()], compatible ? '其他兼容节点' : '其他节点');
         } else {
             append(results);
         }
@@ -152,7 +220,7 @@ export function createNodePicker({
             event.preventDefault();
             if (!buttons.length) return;
             if (focusedIndex >= 0) activeIndex = focusedIndex;
-            activeIndex = Math.max(0, Math.min(buttons.length - 1, activeIndex + (event.key === 'ArrowDown' ? 1 : -1)));
+            activeIndex = (activeIndex + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
             highlight();
             if (focusedIndex >= 0) buttons[activeIndex]?.focus({ preventScroll: true });
         } else if (event.key === 'Enter' && (event.target === search || focusedIndex >= 0)) {
@@ -208,14 +276,16 @@ export function createNodePicker({
     }
 
     function open(point = null, {
-        trigger = documentRef.activeElement, anchor = null, candidates = definitions, create = null, canvasPoint = null
+        trigger = documentRef.activeElement, anchor = null, candidates = definitions, create = null,
+        canvasPoint = null, sourceInfo = null, onClose = null
     } = {}) {
         close();
         if (!search) mount();
+        syncRecentTypes();
         const rect = canvasContainer.getBoundingClientRect();
         point ||= { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
         const position = canvasPoint || viewportApi.screenToCanvas(point.x, point.y);
-        source = { point, anchor, trigger, position, candidates, create, compatible: Boolean(create) };
+        source = { point, anchor, trigger, position, candidates, create, sourceInfo, onClose, compatible: Boolean(create) };
         heading.textContent = source.compatible ? '创建并连接节点' : '添加节点';
         search.value = '';
         search.setAttribute('aria-expanded', 'true');

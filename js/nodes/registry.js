@@ -29,6 +29,7 @@ import {
 } from './node-capabilities.js';
 
 export { IMAGE_RESULT_PERSISTENCE, NODE_CAPABILITIES } from './node-capabilities.js';
+export { NODE_SEARCH_ALIASES, getNodeSearchAliases, matchNodeSearchQuery } from './node-aliases.js';
 
 const nodeDefinitions = [
     visualStyleNode,

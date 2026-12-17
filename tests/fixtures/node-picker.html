@@ -45,7 +45,49 @@ try {
     search('');
     const noFailedRecent=!document.querySelector('[role=group][aria-label="最近使用"] [data-type=VideoGenerate]');
     input.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    const escaped=panel.classList.contains('hidden');
+
+    // Alias search & wrap-around navigation
+    picker.open({x:160,y:240});
+    search('生图');
+    const aliasImageGen=[...document.querySelectorAll('.node-picker-result')].map(x=>x.dataset.type);
+    search('拼图');
+    const aliasImageMerge=[...document.querySelectorAll('.node-picker-result')].map(x=>x.dataset.type);
+    search('对比');
+    const aliasImageCompare=[...document.querySelectorAll('.node-picker-result')].map(x=>x.dataset.type);
+    search('');
+    const totalCount=document.querySelectorAll('.node-picker-result').length;
+    input.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}));
+    const wrappedToLast=document.querySelector('.node-picker-result.is-active')===document.querySelectorAll('.node-picker-result')[totalCount-1];
+    input.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
+    const wrappedToFirst=document.querySelector('.node-picker-result.is-active')===document.querySelectorAll('.node-picker-result')[0];
+    input.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+
+    // Second picker instance reads shared localStorage recents & compatible 3-section grouping
+    let closeCallbacks=0;
+    const secondPanel=document.createElement('section');document.body.append(secondPanel);
+    const picker2=createNodePicker({canvasContainer:canvas,viewportApi:{screenToCanvas:(x,y)=>({x,y})},
+        addNode:()=>'n',panel:secondPanel});
+    const compatCandidates=[
+        {type:'ImageGenerate',title:'图片生成',matchLabel:'参考图',matchDirection:'input'},
+        {type:'ImageMerge',title:'多图拼接',matchLabel:'图片 1',matchDirection:'input'},
+        {type:'ImageCompare',title:'图片对比',matchLabel:'A',matchDirection:'input'},
+        {type:'ColorReset',title:'复位颜色',matchLabel:'图片输入',matchDirection:'input'},
+        {type:'VisualStyle',title:'画面风格',matchLabel:'风格参考图',matchDirection:'input'}
+    ];
+    picker2.open({x:200,y:200},{
+        candidates:compatCandidates,
+        sourceInfo:{dataType:'image',isOutput:true},
+        create:()=>true,
+        onClose:()=>{closeCallbacks++;}
+    });
+    const compatGroups=[...secondPanel.querySelectorAll('[role=group]')].map(g=>({
+        label:g.getAttribute('aria-label'),
+        types:[...g.querySelectorAll('.node-picker-result')].map(b=>b.dataset.type)
+    }));
+    secondPanel.querySelector('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+
     document.getElementById('surface-result').textContent=JSON.stringify({filtered,added,compositionSafe,keyboardType,closed,recent,noResults,failStaysOpen,noFailedRecent,
-        escaped:panel.classList.contains('hidden')});
+        escaped,aliasImageGen,aliasImageMerge,aliasImageCompare,wrappedToLast,wrappedToFirst,compatGroups,closeCallbacks});
 } catch(error){document.getElementById('surface-result').textContent=JSON.stringify({error:error.stack});}
 </script></body></html>

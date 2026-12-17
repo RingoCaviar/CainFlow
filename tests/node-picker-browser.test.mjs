@@ -26,4 +26,14 @@ test('node picker searches, adds at the requested location, tracks successes and
     assert.ok(result.closed && result.escaped && result.failStaysOpen && result.noFailedRecent);
     assert.match(result.recent,/最近使用/);
     assert.match(result.noResults,/没有匹配/);
+    assert.ok(result.aliasImageGen.includes('ImageGenerate'));
+    assert.ok(result.aliasImageMerge.includes('ImageMerge'));
+    assert.ok(result.aliasImageCompare.includes('ImageCompare'));
+    assert.equal(result.wrappedToLast, true);
+    assert.equal(result.wrappedToFirst, true);
+    assert.deepEqual(result.compatGroups.map(g => g.label), ['最近使用', '推荐连接', '其他兼容节点']);
+    assert.deepEqual(result.compatGroups[0].types, ['ImageGenerate']);
+    const allCompatTypes = result.compatGroups.flatMap(g => g.types);
+    assert.equal(new Set(allCompatTypes).size, 5);
+    assert.equal(result.closeCallbacks, 1);
 });

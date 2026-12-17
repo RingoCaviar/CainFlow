@@ -526,7 +526,7 @@
     "tests/node-media-aspect-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes", "canvas"], "sources": ["js/nodes/node-media-aspect.js"]},
     "tests/node-persistence-extensions-app-browser.test.mjs": {"tier": "browser", "groups": ["workflow", "nodes", "canvas"]},
     "tests/node-persistence-extensions.test.mjs": {"tier": "fast", "groups": ["workflow", "nodes", "canvas"], "sources": ["js/features/product-retouch/product-retouch-comparison.js"]},
-    "tests/node-picker-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "canvas"]},
+    "tests/node-picker-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "canvas"], "sources": ["js/nodes/node-aliases.js"]},
     "tests/node-placement.test.mjs": {"tier": "fast", "groups": ["nodes", "canvas"]},
     "tests/node-port-visibility-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "canvas"]},
     "tests/node-resize-height-feedback.test.mjs": {"tier": "fast", "groups": ["nodes", "canvas"]},

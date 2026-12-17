@@ -1070,11 +1070,24 @@ export function createConnectionsApi({
         };
         try {
             edit = prepareHistoryEdit?.();
-            const offsetX = source.isOutput ? 24 : -24;
-            nodeId = addNode(currentCandidate.type, x + offsetX, y, undefined, Boolean(edit));
+            nodeId = addNode(currentCandidate.type, x, y, undefined, Boolean(edit));
             if (!nodeId) { edit?.cancel(); return false; }
             const targetNode = getNodeById(nodeId);
             const targetPort = getPortElement(targetNode, currentCandidate.matchPortName, currentCandidate.matchDirection);
+            if (targetNode && targetPort) {
+                const portPos = getPortPosition(nodeId, currentCandidate.matchPortName, currentCandidate.matchDirection);
+                const dx = x - portPos.x;
+                const dy = y - portPos.y;
+                if (Number.isFinite(dx) && Number.isFinite(dy) && (dx !== 0 || dy !== 0)) {
+                    targetNode.x = Math.round(targetNode.x + dx);
+                    targetNode.y = Math.round(targetNode.y + dy);
+                    if (targetNode.el) {
+                        targetNode.el.style.left = `${targetNode.x}px`;
+                        targetNode.el.style.top = `${targetNode.y}px`;
+                    }
+                    targetNode._portPositionCache = null;
+                }
+            }
             const target = { nodeId, port: currentCandidate.matchPortName,
                 type: targetPort?.dataset.type || source.dataType, dir: currentCandidate.matchDirection };
             const liveSource = { ...source, dragged: false, historyPushed: true };

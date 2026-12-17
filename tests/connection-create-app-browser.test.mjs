@@ -528,3 +528,75 @@ test('a text split merged output can create a downstream node using its current 
         await assertConnected(app, 'source', link.to.nodeId, 'text', { fromPort: 'text', connectionId: link.id });
     });
 });
+
+test('drag-to-blank keeps temp wire anchored, cancels batch drag, aligns forward/reverse ports and supports alias search', { timeout: 45000 }, async () => {
+    await withAppBrowser({ ...session, nodes: [
+        { id: 'source', type: 'ImageImport', x: 60, y: 260 },
+        { id: 'source2', type: 'ImageImport', x: 60, y: 560 },
+        { id: 'target', type: 'ImageGenerate', x: 860, y: 420 }
+    ] }, async app => {
+        // 1. Multi-select batch drag to blank canvas cancels without opening popup
+        await app.evaluate(`(() => {
+            const s1 = document.getElementById('source'), r1 = s1.getBoundingClientRect();
+            s1.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: r1.left + 15, clientY: r1.top + 15 }));
+            window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+            const s2 = document.getElementById('source2'), r2 = s2.getBoundingClientRect();
+            s2.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, ctrlKey: true, clientX: r2.left + 15, clientY: r2.top + 15 }));
+            window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+        })()`);
+        await app.waitFor("document.querySelectorAll('#nodes-layer .node.selected').length === 2");
+        await dragFromPort(app, '#source .node-port[data-direction="output"] .port-dot', { x: 420, y: 120 }, false);
+        assert.equal(await app.evaluate("document.getElementById('connection-create-popup').classList.contains('hidden')"), true, 'batch drag to blank must not open create popup');
+        assert.equal(await app.evaluate("document.getElementById('temp-connection').getAttribute('d') || ''"), '', 'batch drag cancel clears temp wire');
+
+        // Clear multi-selection
+        await app.evaluate("document.getElementById('canvas-container').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: 500, clientY: 80 })); window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0, clientX: 500, clientY: 80 }));");
+        await app.waitFor("document.querySelectorAll('#nodes-layer .node.selected').length === 0");
+
+        // 2. Single-port forward drag keeps temp wire open; Escape clears temp wire and restores focus to canvas
+        await dragFromPort(app, '#source .node-port[data-direction="output"] .port-dot', { x: 520, y: 180 });
+        assert.ok(await app.evaluate("Boolean(document.getElementById('temp-connection').getAttribute('d'))"), 'temp wire remains visible while menu is open');
+        const groupLabels = await app.evaluate("[...document.querySelectorAll('#connection-create-popup [role=group]')].map(g => g.getAttribute('aria-label'))");
+        assert.ok(groupLabels.includes('推荐连接'), `expected recommended group, got ${JSON.stringify(groupLabels)}`);
+        await app.send('Input.insertText', { text: '拼图' });
+        assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#connection-create-popup .node-picker-result')].map(b => b.dataset.type)"), ['ImageMerge']);
+        await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+        await app.waitFor("document.getElementById('connection-create-popup').classList.contains('hidden')");
+        assert.equal(await app.evaluate("document.getElementById('temp-connection').getAttribute('d') || ''"), '', 'Escape clears temp wire');
+        assert.equal(await app.evaluate("document.activeElement.id"), 'canvas-container', 'Escape restores focus to canvas');
+
+        // 3. Forward drag aligns new node's target input port near release point (node body to the right)
+        const forwardRelease = { x: 520, y: 180 };
+        await dragFromPort(app, '#source .node-port[data-direction="output"] .port-dot', forwardRelease);
+        await click(app, '#connection-create-popup [data-popup-node-type="ImageResize"]');
+        await app.waitFor("document.querySelectorAll('.node-image-resize').length === 1");
+        assert.equal(await app.evaluate("document.getElementById('temp-connection').getAttribute('d') || ''"), '', 'commit clears temp wire');
+        const fwdGeom = await app.evaluate(`(() => {
+            const node = document.querySelector('.node-image-resize');
+            const rect = node.getBoundingClientRect();
+            const port = node.querySelector('.node-port[data-direction="input"] .port-dot').getBoundingClientRect();
+            return { nodeLeft: rect.left, portX: port.left + port.width / 2, portY: port.top + port.height / 2 };
+        })()`);
+        assert.ok(Math.abs(fwdGeom.portX - forwardRelease.x) <= 20, `forward input port X (${fwdGeom.portX}) should align near release X (${forwardRelease.x})`);
+        assert.ok(Math.abs(fwdGeom.portY - forwardRelease.y) <= 20, `forward input port Y (${fwdGeom.portY}) should align near release Y (${forwardRelease.y})`);
+
+        // 4. Reverse drag aligns new node's target output port near release point (node body extends to the left)
+        const reverseRelease = { x: 520, y: 520 };
+        await dragFromPort(app, '#target .universal-input .port-dot', reverseRelease);
+        await click(app, '#connection-create-popup [data-popup-node-type="Text"]');
+        await app.waitFor("document.querySelectorAll('.node-text:not(.node-text-split)').length === 1");
+        const revGeom = await app.evaluate(`(() => {
+            const node = document.querySelector('.node-text:not(.node-text-split)');
+            const rect = node.getBoundingClientRect();
+            const port = node.querySelector('.node-port[data-direction="output"] .port-dot').getBoundingClientRect();
+            return { nodeLeft: rect.left, nodeRight: rect.right, portX: port.left + port.width / 2, portY: port.top + port.height / 2 };
+        })()`);
+        assert.ok(revGeom.nodeLeft < reverseRelease.x - 100, `reverse node body should extend left of release X (${revGeom.nodeLeft} vs ${reverseRelease.x})`);
+        assert.ok(Math.abs(revGeom.portX - reverseRelease.x) <= 20, `reverse output port X (${revGeom.portX}) should align near release X (${reverseRelease.x})`);
+        assert.ok(Math.abs(revGeom.portY - reverseRelease.y) <= 20, `reverse output port Y (${revGeom.portY}) should align near release Y (${reverseRelease.y})`);
+
+        // 5. Single atomic undo removes both reverse-created node and its connection
+        await app.evaluate("document.getElementById('canvas-container').dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))");
+        await app.waitFor("document.querySelectorAll('.node-text:not(.node-text-split)').length === 0 && document.querySelectorAll('#connections-svg path[data-conn-id]').length === 1");
+    });
+});
