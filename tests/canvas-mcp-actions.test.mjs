@@ -671,3 +671,108 @@ test('reports stale launch guards and preflight failures on the accepted run ID'
     assert.match(blocked.error, /检查目标节点的模型和供应商配置/);
     assert.ok(!JSON.stringify(blocked).includes('private-path'));
 });
+
+test('Agent and saved Canvas MCP project executionMode, patch it via step.patch and enforce shared validation rules', async () => {
+    const workflowId = 'wf-exec-mode';
+    const nodes = [
+        { id: 'img_src', type: 'ImageImport', x: 40, y: 100, mediaAssetKeys: ['media:img1'] },
+        { id: 'disabled_src', type: 'ImageImport', x: 40, y: 300, enabled: false, mediaAssetKeys: ['media:img2'] },
+        { id: 'resize_ok', type: 'ImageResize', x: 300, y: 100, isSucceeded: true, mediaAssetKeys: ['media:res1'] },
+        { id: 'resize_empty', type: 'ImageResize', x: 300, y: 300, isSucceeded: false },
+        { id: 'preview_dst', type: 'ImagePreview', x: 600, y: 100 }
+    ];
+    const connections = [
+        { id: 'c_ok', from: { nodeId: 'img_src', port: 'image' }, to: { nodeId: 'resize_ok', port: 'image' }, type: 'image' }
+    ];
+    const agent = createPromptAgentCanvasAdapter({
+        state: { nodes: new Map(nodes.map(n => [n.id, n])), connections, selectedNodes: new Set(), models: [], providers: [] },
+        serializeNodes: () => nodes, getWorkflowId: () => workflowId
+    });
+    const { dispatch } = createSavedCanvasDocument({ document: { workflowId, nodes, connections }, revision: 'r1' });
+    const scope = { workflowId, revision: 'r1' };
+
+    // 1. Public node projection matches between Agent and Canvas MCP
+    const agentCtx = agent.context(['img_src', 'disabled_src', 'resize_ok', 'resize_empty', 'preview_dst']);
+    const { result: mcpCanvas } = await dispatch('read_canvas', scope);
+    const byId = Object.fromEntries(mcpCanvas.nodes.map(n => [n.id, n]));
+    const agentById = Object.fromEntries(agentCtx.nodes.map(n => [n.id, n]));
+    for (const id of Object.keys(byId)) {
+        assert.equal(byId[id].executionMode, agentById[id].executionMode);
+        assert.equal(byId[id].enabled, agentById[id].enabled);
+        assert.equal(byId[id].hasReusableResult, agentById[id].hasReusableResult);
+    }
+    assert.equal(byId.disabled_src.executionMode, 'disabled');
+    assert.equal(byId.disabled_src.enabled, false);
+    assert.equal(byId.resize_ok.executionMode, 'active');
+    assert.equal(byId.resize_ok.hasReusableResult, true);
+    assert.equal(byId.resize_empty.hasReusableResult, false);
+    assert.equal(byId.img_src.hasReusableResult, false);
+
+    // 2. Rejects unsupported bypass on both Agent & MCP
+    const unsupportedBypassPlan = {
+        version: 1,
+        steps: [{ id: 's1', type: 'ImageImport', nodeId: 'img_src', execute: false, patch: { executionMode: 'bypass' } }]
+    };
+    assert.throws(() => normalizeCanvasPlan(unsupportedBypassPlan, agentCtx, { mentionedIds: ['img_src'] }), /不支持跳过/);
+    await assert.rejects(dispatch('edit_canvas', { ...scope, plan: unsupportedBypassPlan }), /不支持跳过/);
+
+    // 3. Rejects freeze on node without reusable result and on static source
+    const emptyFreezePlan = {
+        version: 1,
+        steps: [{ id: 's1', type: 'ImageResize', nodeId: 'resize_empty', execute: false, patch: { executionMode: 'freeze' } }]
+    };
+    assert.throws(() => normalizeCanvasPlan(emptyFreezePlan, agentCtx, { mentionedIds: ['resize_empty'] }), /尚无有效成功结果/);
+    await assert.rejects(dispatch('edit_canvas', { ...scope, plan: emptyFreezePlan }), /尚无有效成功结果/);
+
+    const staticFreezePlan = {
+        version: 1,
+        steps: [{ id: 's1', type: 'ImageImport', nodeId: 'img_src', execute: false, patch: { executionMode: 'freeze' } }]
+    };
+    assert.throws(() => normalizeCanvasPlan(staticFreezePlan, agentCtx, { mentionedIds: ['img_src'] }), /不支持结果锁定/);
+    await assert.rejects(dispatch('edit_canvas', { ...scope, plan: staticFreezePlan }), /不支持结果锁定/);
+
+    // 4. Rejects execute: true on frozen node
+    const execFrozenPlan = {
+        version: 1,
+        steps: [{ id: 's1', type: 'ImageResize', nodeId: 'resize_ok', execute: true, patch: { executionMode: 'freeze' } }]
+    };
+    assert.throws(() => normalizeCanvasPlan(execFrozenPlan, agentCtx, { mentionedIds: ['resize_ok'] }), /不能直接执行已锁定结果/);
+    await assert.rejects(dispatch('edit_canvas', { ...scope, plan: execFrozenPlan }), /不能直接执行已锁定结果/);
+
+    // 5. Valid step.patch sets bypass; rejects new wire from empty bypass chain, allows valid bypass chain
+    const patched = await dispatch('edit_canvas', {
+        ...scope,
+        plan: {
+            version: 1,
+            steps: [
+                { id: 's1', type: 'ImageResize', nodeId: 'resize_ok', execute: false, patch: { executionMode: 'bypass' } },
+                { id: 's2', type: 'ImageResize', nodeId: 'resize_empty', execute: false, patch: { executionMode: 'bypass' } }
+            ]
+        }
+    });
+    assert.equal(patched.document.nodes.find(n => n.id === 'resize_ok').executionMode, 'bypass');
+    assert.equal(patched.document.nodes.find(n => n.id === 'resize_empty').executionMode, 'bypass');
+
+    const { dispatch: dispatch2 } = createSavedCanvasDocument({ document: patched.document, revision: 'r2' });
+    await assert.rejects(
+        dispatch2('edit_canvas', {
+            workflowId, revision: 'r2',
+            plan: {
+                version: 1,
+                steps: [{ id: 'dst', type: 'ImagePreview', nodeId: 'preview_dst', execute: false }],
+                connections: [{ from: { ref: 'resize_empty', port: 'image' }, to: { ref: 'dst', port: 'image' } }]
+            }
+        }),
+        /直通链缺少有效上游/
+    );
+
+    const wired = await dispatch2('edit_canvas', {
+        workflowId, revision: 'r2',
+        plan: {
+            version: 1,
+            steps: [{ id: 'dst', type: 'ImagePreview', nodeId: 'preview_dst', execute: false }],
+            connections: [{ from: { ref: 'resize_ok', port: 'image' }, to: { ref: 'dst', port: 'image' } }]
+        }
+    });
+    assert.equal(wired.document.connections.length, 2);
+});

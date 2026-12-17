@@ -49,6 +49,7 @@ class CanvasNodePatch(BaseModel):
     x: FiniteFloat | None = None
     y: FiniteFloat | None = None
     enabled: StrictBool | None = None
+    executionMode: Literal['active', 'disabled', 'bypass', 'freeze'] | None = None
 
 
 class CanvasPlanStep(BaseModel):
@@ -72,7 +73,7 @@ class CanvasPlanStep(BaseModel):
     modelId: str | None = Field(default=None, description='Configured ImageGenerate model ID from list_models.')
     providerId: str | None = Field(default=None, description='Provider ID bound to the chosen model in list_models.')
     execute: StrictBool | None = Field(default=None, description='Use false for default-only creation or structural edits.')
-    patch: CanvasNodePatch | None = Field(default=None, description='Change an existing node title, position or enabled state.')
+    patch: CanvasNodePatch | None = Field(default=None, description='Change an existing node title, position, enabled state or executionMode (active/disabled/bypass/freeze).')
 
 
 class CanvasPort(BaseModel):

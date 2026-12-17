@@ -1464,6 +1464,7 @@ const promptAgentCanvasAdapter = createPromptAgentCanvasAdapter({
     getWorkflowId: () => workflowManagerApi.getActiveWorkflowId(), addNode, removeNode, onNodesRemoved: handleNodesRemoved,
     renameNode: (id, title) => getNodeLifecycleApi().renameNode(id, title, { inBatch: true }),
     setNodesEnabled: (ids, enabled) => getNodeLifecycleApi().setNodesEnabled(ids, enabled, { inBatch: true }),
+    setNodesExecutionMode: (ids, mode, options) => getNodeLifecycleApi().setNodesExecutionMode(ids, mode, { inBatch: true, silent: true, ...options }),
     nodeAdapter: promptAgentNodeAdapter, session: getSessionManagerApi,
     save: () => workflowManagerApi.saveActiveWorkflow({ silent: true }),
     persistInPlace: () => workflowManagerApi.persistActiveHistoryTransition({ strictRevision: true }),

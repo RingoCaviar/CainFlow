@@ -8,6 +8,14 @@ import { CANVAS_CREATABLE_TYPES, CANVAS_FIELDS, CANVAS_NODE_PATCH_FIELDS, CANVAS
 import { excludesReferenceImages, mayUseCandidate, referenceInputChangePermission } from './prompt-agent-reference-policy.js';
 import { orderImageReferenceConnections } from '../../nodes/image-reference-projection.js';
 import { getDynamicNodePorts } from '../../nodes/node-view-factory.js';
+import {
+    isValidExecutionMode,
+    NODE_EXECUTION_MODES,
+    normalizeNodeExecutionMode,
+    resolveBypassUpstreamEdge,
+    supportsNodeBypass,
+    supportsNodeFreeze
+} from '../../nodes/execution-mode.js';
 import { normalizeImportNodeType } from '../workflow/file-import.js';
 import { COMMERCE_IMAGE_SET_COPY_LANGUAGES, COMMERCE_PRODUCT_INFO_LIMITS } from '../ecommerce-image-set/commerce-image-set-plan.js';
 
@@ -26,15 +34,37 @@ function validateCommerceProductInfo(value) {
     })) fail('商品信息字段或长度无效');
 }
 
+const executionModeLabels = Object.freeze({
+    [NODE_EXECUTION_MODES.ACTIVE]: '正常',
+    [NODE_EXECUTION_MODES.DISABLED]: '停用',
+    [NODE_EXECUTION_MODES.BYPASS]: '跳过',
+    [NODE_EXECUTION_MODES.FREEZE]: '锁定'
+});
+
+function resolveEffectiveExecutionMode(existing, patch) {
+    if (patch?.executionMode !== undefined) return patch.executionMode;
+    const current = normalizeNodeExecutionMode(existing);
+    if (patch?.enabled === false) return NODE_EXECUTION_MODES.DISABLED;
+    if (patch?.enabled === true) return current === NODE_EXECUTION_MODES.DISABLED ? NODE_EXECUTION_MODES.ACTIVE : current;
+    return current;
+}
+
 function normalizeNodePatch(raw) {
     if (raw === undefined) return undefined;
     if (!object(raw) || !Object.keys(raw).length || Object.keys(raw).some(key => !CANVAS_NODE_PATCH_FIELDS.includes(key))) {
-        fail('节点修改仅支持名称、坐标和启用状态');
+        fail('节点修改仅支持名称、坐标、启用状态和执行状态');
     }
-    const { title, x, y, enabled } = raw;
+    const { title, x, y, enabled, executionMode } = raw;
     if (Object.hasOwn(raw, 'title') && (typeof title !== 'string' || title.length > 100 || /[\x00-\x1F\x7F]/.test(title))) fail('节点名称无效');
     if ([['x', x], ['y', y]].some(([key, value]) => Object.hasOwn(raw, key) && !Number.isFinite(value))) fail('节点坐标无效');
     if (Object.hasOwn(raw, 'enabled') && typeof enabled !== 'boolean') fail('节点启用状态必须是布尔值');
+    if (Object.hasOwn(raw, 'executionMode') && !isValidExecutionMode(executionMode)) {
+        fail('节点执行状态无效，仅支持 active、disabled、bypass、freeze');
+    }
+    if (Object.hasOwn(raw, 'executionMode') && Object.hasOwn(raw, 'enabled')) {
+        const expectedEnabled = executionMode !== NODE_EXECUTION_MODES.DISABLED;
+        if (enabled !== expectedEnabled) fail('executionMode 与 enabled 参数冲突');
+    }
     return { ...raw, ...(title === undefined ? {} : { title: title.trim() }) };
 }
 
@@ -86,13 +116,47 @@ export function validateCanvasPlanGraph(plan, { connections, currentConnections 
     assertCanvasMergeResize(plan.steps, links, identity);
 
     const previous = new Set(currentConnections);
-    const enabledPatches = new Map(plan.steps.filter(step => step.patch?.enabled !== undefined)
-        .map(step => [identity(step.id), step.patch.enabled]));
+    const modePatches = new Map(
+        plan.steps
+            .filter(step => step.patch && (step.patch.executionMode !== undefined || step.patch.enabled !== undefined))
+            .map(step => {
+                const nodeId = identity(step.id);
+                return [nodeId, resolveEffectiveExecutionMode(getNode(nodeId), step.patch)];
+            })
+    );
+    const projectedNodeCache = new Map();
+    const getProjectedNode = (nodeId) => {
+        if (projectedNodeCache.has(nodeId)) return projectedNodeCache.get(nodeId);
+        const base = getNode(nodeId);
+        const step = plan.steps.find(item => identity(item.id) === nodeId);
+        const type = base?.type || step?.type;
+        if (!type) return null;
+        const executionMode = modePatches.has(nodeId)
+            ? modePatches.get(nodeId)
+            : normalizeNodeExecutionMode(base);
+        const projected = { id: nodeId, type, executionMode, enabled: executionMode !== NODE_EXECUTION_MODES.DISABLED };
+        projectedNodeCache.set(nodeId, projected);
+        return projected;
+    };
+    const projectedNodesProxy = { get: (id) => getProjectedNode(id) };
     const parents = new Map();
     for (const edge of links) {
         const sourceId = edge.from.nodeId;
-        if (!previous.has(edge) && (enabledPatches.get(sourceId) ?? getNode(sourceId)?.enabled) === false) {
-            fail('不能新增或改写已禁用来源的输入关系。');
+        if (!previous.has(edge)) {
+            const sourceNode = getProjectedNode(sourceId);
+            if (sourceNode?.executionMode === NODE_EXECUTION_MODES.DISABLED) {
+                fail('不能新增或改写已禁用来源的输入关系。');
+            }
+            if (sourceNode?.executionMode === NODE_EXECUTION_MODES.BYPASS) {
+                const resolved = resolveBypassUpstreamEdge(
+                    { nodes: projectedNodesProxy, connections: links },
+                    sourceNode,
+                    edge.from.port
+                );
+                if (resolved.status !== 'resolved') {
+                    fail('跳过（bypass）节点的直通链缺少有效上游或指向已停用节点，无法建立新连线');
+                }
+            }
         }
         if (!parents.has(edge.to.nodeId)) parents.set(edge.to.nodeId, []);
         parents.get(edge.to.nodeId).push(sourceId);
@@ -406,7 +470,21 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
         const editsOnly = editsInput && !Object.keys(step.parameters || {}).length;
         const execute = step.execute === true || step.execute !== false && !patch && !editsOnly;
         if (step.nodeId && (!existing || existing.type !== step.type || existing.running)) fail('目标节点不存在或正在运行');
-        if (execute && (patch?.enabled === false || existing?.enabled === false && patch?.enabled !== true)) fail('不能执行已停用的节点');
+        const nextExecutionMode = resolveEffectiveExecutionMode(existing, patch);
+        if (patch?.executionMode === NODE_EXECUTION_MODES.BYPASS && !supportsNodeBypass(step.type)) {
+            fail('该节点不支持跳过（bypass），请改用停用（disabled）');
+        }
+        if (patch?.executionMode === NODE_EXECUTION_MODES.FREEZE) {
+            if (!supportsNodeFreeze(step.type)) {
+                fail('该节点类型不支持结果锁定（freeze）');
+            }
+            const alreadyFrozen = normalizeNodeExecutionMode(existing) === NODE_EXECUTION_MODES.FREEZE;
+            if (!alreadyFrozen && existing?.hasReusableResult !== true) {
+                fail('节点尚无有效成功结果，需先运行产出结果后再锁定');
+            }
+        }
+        if (execute && nextExecutionMode === NODE_EXECUTION_MODES.DISABLED) fail('不能执行已停用的节点');
+        if (execute && nextExecutionMode === NODE_EXECUTION_MODES.FREEZE) fail('不能直接执行已锁定结果（freeze）的节点，请先解除锁定');
         if (existing?.editable === false && Object.keys(step.parameters || {}).length) fail('目标节点参数只读，不能修改克隆或派生文本来源。');
         if (existing && !canTargetNode(existing, context, message, mentionedIds, step.evidence, !patch && !editsInput)) fail('修改已有节点前请选中或使用 @节点 明确指定目标');
         if (existing && editsInput && !existing.patchable) fail('不能修改只读节点的输入连线');
@@ -660,9 +738,14 @@ export function describeCanvasPlan(plan, context, { changesOnly = false, valueLi
         });
         if (copiesExisting && step.nodeId) changes.unshift(`创建「${stepLabel(step)}」的副本`);
         if (step.patch && node) {
-            const { title, enabled, x, y } = step.patch;
+            const { title, enabled, executionMode, x, y } = step.patch;
             if (title !== undefined) changes.push(...fieldChange(step, '名称', node.name, title || getNodeDefinition(node.type)?.title));
-            if (enabled !== undefined) changes.push(...fieldChange(step, '状态', node.enabled ? '启用' : '停用', enabled ? '启用' : '停用'));
+            if (executionMode !== undefined) {
+                const prevMode = normalizeNodeExecutionMode(node);
+                changes.push(...fieldChange(step, '执行状态', executionModeLabels[prevMode] || prevMode, executionModeLabels[executionMode] || executionMode));
+            } else if (enabled !== undefined) {
+                changes.push(...fieldChange(step, '状态', node.enabled ? '启用' : '停用', enabled ? '启用' : '停用'));
+            }
             if (x !== undefined || y !== undefined) {
                 const previous = node.position;
                 changes.push(...fieldChange(step, '位置', `${previous.x}, ${previous.y}`, `${x ?? previous.x}, ${y ?? previous.y}`));

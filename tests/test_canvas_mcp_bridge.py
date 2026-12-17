@@ -568,6 +568,32 @@ class CanvasMcpServiceTests(unittest.TestCase):
             finally:
                 desktop_security.disable_desktop_session()
 
+    def test_canvas_node_patch_execution_mode_via_bridge(self):
+        with running_server() as port:
+            created = self.call(port, 'create_workflow')
+            wf = created['workflowId']
+            added = self.call(port, 'edit_canvas', {
+                'workflowId': wf,
+                'revision': created['revision'],
+                'plan': {
+                    'version': 1,
+                    'steps': [{'id': 'r1', 'type': 'ImageResize', 'execute': False}]
+                }
+            })
+            node_id = added['bindings']['r1']
+            patched = self.call(port, 'edit_canvas', {
+                'workflowId': wf,
+                'revision': added['revision'],
+                'plan': {
+                    'version': 1,
+                    'steps': [{'id': 'p1', 'type': 'ImageResize', 'nodeId': node_id, 'execute': False, 'patch': {'executionMode': 'bypass'}}]
+                }
+            })
+            canvas = self.call(port, 'read_canvas', {'workflowId': wf})
+            self.assertEqual(canvas['nodes'][0]['executionMode'], 'bypass')
+            self.assertEqual(canvas['nodes'][0]['enabled'], True)
+            self.assertNotEqual(patched['revision'], added['revision'])
+
 
 if __name__ == '__main__':
     unittest.main()

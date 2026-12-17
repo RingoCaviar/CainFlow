@@ -230,7 +230,7 @@ export function isFrozenNodeWithReusableResult(node) {
 
 function getNodeByIdFromMap(nodes, nodeId) {
     if (!nodes) return null;
-    if (nodes instanceof Map) return nodes.get(nodeId) || null;
+    if (typeof nodes.get === 'function') return nodes.get(nodeId) || null;
     return nodes[nodeId] || null;
 }
 

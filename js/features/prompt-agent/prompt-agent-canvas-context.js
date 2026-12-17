@@ -3,6 +3,11 @@ import { agentNodeDefinition as getNodeDefinition } from './prompt-agent-referen
 import { publicImageProtocolFields } from './prompt-agent-parameters.js';
 import { projectSeedreamResults } from './seedream-result-projection.js';
 import { listNodeDefinitions } from '../../nodes/registry.js';
+import {
+    hasNodeReusableResult,
+    normalizeNodeExecutionMode,
+    NODE_EXECUTION_MODES
+} from '../../nodes/execution-mode.js';
 import { fileImportOutput, isOriginalFileImport, normalizeFileImport, normalizeImportNodeType } from '../workflow/file-import.js';
 import { getDynamicNodePorts } from '../../nodes/node-view-factory.js';
 import { getImageEditGuideLabel } from '../../nodes/universal-input-policy.js';
@@ -36,7 +41,7 @@ export const CANVAS_FIELDS = Object.freeze({
 });
 export const CANVAS_TYPES = Object.keys(CANVAS_FIELDS);
 export const CANVAS_CREATABLE_TYPES = listNodeDefinitions().map(node => node.type);
-export const CANVAS_NODE_PATCH_FIELDS = Object.freeze(['title', 'x', 'y', 'enabled']);
+export const CANVAS_NODE_PATCH_FIELDS = Object.freeze(['title', 'x', 'y', 'enabled', 'executionMode']);
 export const cloneCanvasValue = value => JSON.parse(JSON.stringify(value));
 const isParameterValue = value => ['string', 'number', 'boolean'].includes(typeof value);
 const generationAliases = { aspect: 'aspectRatio', generationCount: 'count' };
@@ -84,10 +89,20 @@ export function projectCanvasNode(node, running = false) {
     const assetKeys = original || (type === 'ImageImport' && node.importMode === 'url') ? []
         : node.mediaAssetKeys?.length ? node.mediaAssetKeys : [node.imageImportAssetKey, node.imageAssetKey];
     const seedream = projectSeedreamResults(node, assetKeys);
+    const executionMode = normalizeNodeExecutionMode({ ...node, type });
+    const hasReusableResult = hasNodeReusableResult({
+        ...node,
+        type,
+        executionMode,
+        data: { ...(node.data || {}), ...node }
+    });
     return {
         id: node.id, type, name: node.customTitle || definition?.title || type,
         position: { x: Number(node.x) || 0, y: Number(node.y) || 0, width: Number(node.width) || definition?.defaultWidth || 0, height: Number(node.height) || definition?.defaultHeight || 0 },
-        enabled: node.enabled !== false, running, editable: CANVAS_TYPES.includes(type) && node.isClone !== true,
+        executionMode,
+        enabled: executionMode !== NODE_EXECUTION_MODES.DISABLED,
+        hasReusableResult,
+        running, editable: CANVAS_TYPES.includes(type) && node.isClone !== true,
         patchable: definition?.type === type && node.isClone !== true, parameters,
         ...(commerceDetailPage ? { commerceDetailPage } : {}),
         ...(seedream ? { seedream } : {}),

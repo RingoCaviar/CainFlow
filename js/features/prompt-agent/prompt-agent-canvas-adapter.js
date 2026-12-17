@@ -44,7 +44,7 @@ function generationReferenceTargetIds(plan, recorded = []) {
 
 export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNodes, getWorkflowId, addNode, removeNode, onNodesRemoved = () => {},
     nodeAdapter, session, save, persistInPlace = save, graphChanged, origin, getImageAsset, saveWorkflowNodeMediaAsset, cancelWorkflowNodeMediaOperation, runWorkflow, cancelNode, focusNode,
-    renameNode, setNodesEnabled }) {
+    renameNode, setNodesEnabled, setNodesExecutionMode }) {
     const activePlans = new Map();
     const executionConfigs = new Map();
     const arkVideo = node => node?.type === 'VideoGenerate' && node.generationInputProjection?.protocolId === ARK_VIDEO_PROTOCOL_ID;
@@ -148,11 +148,14 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
         state.connections.find(current => current.id && current.id === edge.id) || edge) : state.connections;
     function applyNodePatch(node, patch) {
         if (!node || node.isClone || state.runningNodeIds?.has(node.id)) throw new Error('目标节点已变化，无法修改');
-        const { title, enabled, x, y } = patch;
+        const { title, enabled, executionMode, x, y } = patch;
         if (title !== undefined && title !== (node.customTitle || '') && !renameNode?.(node.id, title)) {
             throw new Error('无法修改节点名称');
         }
-        if (enabled !== undefined && enabled !== (node.enabled !== false) && !setNodesEnabled?.([node.id], enabled)) {
+        if (executionMode !== undefined) {
+            const result = setNodesExecutionMode?.([node.id], executionMode, { inBatch: true, silent: true });
+            if (!result || result.updated === 0) throw new Error('无法修改节点执行状态');
+        } else if (enabled !== undefined && enabled !== (node.enabled !== false) && !setNodesEnabled?.([node.id], enabled)) {
             throw new Error('无法修改节点启用状态');
         }
         if (x !== undefined) {

@@ -175,9 +175,21 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
                     }
                 }
                 if (step.patch) {
-                    const { title, ...patch } = step.patch;
-                    Object.assign(node, patch);
+                    const { title, executionMode, enabled, ...restPatch } = step.patch;
+                    Object.assign(node, restPatch);
                     if (title !== undefined) node.customTitle = title;
+                    if (executionMode !== undefined) {
+                        node.executionMode = executionMode;
+                        node.enabled = executionMode !== 'disabled';
+                        if (node.type === 'TextChat') node.fixed = executionMode === 'freeze';
+                    } else if (enabled !== undefined) {
+                        node.enabled = enabled;
+                        if (enabled === false) {
+                            node.executionMode = 'disabled';
+                        } else if (node.executionMode === 'disabled') {
+                            node.executionMode = 'active';
+                        }
+                    }
                 }
                 if (step.assetKey) {
                     if (step.nodeId || step.type !== 'ImageImport') throw new Error('素材键只能用于新建图片导入节点');
