@@ -153,6 +153,7 @@ export function createViewportApi({
         if (elements.nodesLayer.style.transform !== transform) elements.nodesLayer.style.transform = transform;
         if (elements.nodesLayer.style.transformOrigin !== '0px 0px') elements.nodesLayer.style.transformOrigin = '0px 0px';
         setCustomStyle(elements.nodesLayer.style, '--canvas-zoom', zoom);
+        elements.canvasContainer?.classList?.toggle('canvas-lod-birdseye', zoom < 0.5);
         applyWireTransform(x, y, zoom);
         updateOriginAxisBounds(x, y, zoom);
         reportConnectionViewportFrame?.();

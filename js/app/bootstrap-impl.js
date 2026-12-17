@@ -80,6 +80,7 @@ import { createGlobalInteractionsApi } from '../features/ui/global-interactions.
 import { createContextMenuControllerApi } from '../features/ui/context-menu-controller.js';
 import { createCommandPalette } from '../features/ui/command-palette.js';
 import { createParameterStyleBrushApi } from '../features/ui/parameter-style-brush.js';
+import { createExecutionVisualsController } from '../canvas/execution-visuals-controller.js';
 import { installTextContextMenu } from '../features/ui/text-context-menu.js';
 import { createErrorModalControllerApi } from '../features/ui/error-modal-controller.js';
 import { openDialogStyle1 } from '../features/ui/dialog-style-1.js';
@@ -542,6 +543,7 @@ function handleNodeGraphChanged(options = {}) {
     if (!isMediaRestoreBatchActive()) registry.imageGenerationRevisionApi?.observeAll();
     registry.imageFirstCanvasApi?.refresh();
     registry.canvasRunScopeMenu?.refresh();
+    registry.executionVisualsController?.scheduleRefresh();
     if (!force && isMediaRestoreBatchActive()) {
         return;
     }
@@ -2218,6 +2220,7 @@ function getWorkflowRunnerApi() {
                 if (payload?.nodeId) nodeDomBindingsApi.refreshDependentReferenceSources(payload.nodeId);
                 registry.imageGenerationRevisionApi?.observeAll();
                 if (payload?.nodeId) registry.imageFirstCanvasApi?.refreshSource(payload.nodeId);
+                registry.executionVisualsController?.scheduleRefresh();
                 const activeWorkflow = workflowManagerApi.getActiveWorkflow();
                 if (activeWorkflow?.workflowId) {
                     getWorkflowRuntimeManagerApi().applyVisibleNodeRunState({
@@ -2387,6 +2390,7 @@ const workflowManagerApi = createWorkflowManagerApi({
         const batchMode = registry.batchConnectionModeApi;
         if (batchMode?.isActive()) batchMode.exit();
         if (registry.parameterBrushApi?.isBrushActive()) registry.parameterBrushApi.exitBrushMode();
+        registry.executionVisualsController?.scheduleRefresh();
         getWorkflowRuntimeManagerApi().refreshVisibleWorkflowRunState(workflow);
         registry.imageGenerationRevisionApi?.observeAll({ initialize: true });
         const tab = (state.workflowTabs || []).find((candidate) => candidate.workflowId === workflow?.workflowId);
@@ -2651,6 +2655,12 @@ function copyToClipboard(text) {
 }
 
 getGlobalInteractionsApi().initGlobalInteractions();
+
+registry.executionVisualsController = createExecutionVisualsController({
+    state,
+    canvasContainer,
+    connectionsGroup
+});
 
 registry.parameterBrushApi = createParameterStyleBrushApi({
     state,

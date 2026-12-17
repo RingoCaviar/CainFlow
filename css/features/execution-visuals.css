@@ -1,0 +1,272 @@
+/* Variant B: 拓扑数据流运行态与连线可视化（全部派生自七套主题语义变量，零重度滤镜） */
+
+.node-execution-ribbon {
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 6px);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+    pointer-events: none;
+    background: var(--bg-secondary, var(--bg-card));
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    z-index: 6;
+}
+
+.node-execution-ribbon.hidden {
+    display: none;
+}
+
+.node-execution-ribbon__detail {
+    font-weight: 500;
+    opacity: 0.85;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 140px;
+}
+
+.node-execution-ribbon[data-state="running"] {
+    border-color: var(--accent-blue);
+    color: var(--accent-blue);
+}
+
+.node-execution-ribbon[data-state="running"] .node-execution-ribbon__icon {
+    animation: ribbon-pulse-dot 1.2s ease-in-out infinite;
+}
+
+.node-execution-ribbon[data-state="queued"] {
+    border-color: var(--accent-blue);
+    color: var(--text-secondary, var(--text-dim));
+}
+
+.node-execution-ribbon[data-state="completed"] {
+    border-color: var(--accent-green);
+    color: var(--text-success, var(--accent-green));
+}
+
+.node-execution-ribbon[data-state="freeze"] {
+    border-color: var(--accent-cyan, var(--accent-blue));
+    color: var(--accent-cyan, var(--accent-blue));
+}
+
+.node-execution-ribbon[data-state="pruned"] {
+    border-style: dashed;
+    border-color: var(--text-dim);
+    color: var(--text-dim);
+    opacity: 0.85;
+}
+
+.node-execution-ribbon[data-state="bypass"] {
+    border-style: dashed;
+    border-color: var(--accent-orange);
+    color: var(--accent-orange);
+}
+
+.node-execution-ribbon[data-state="disabled"] {
+    border-color: var(--border-color);
+    color: var(--text-dim);
+}
+
+.node-execution-ribbon[data-state="error"],
+.node-execution-ribbon[data-state="blocked"] {
+    border-color: var(--accent-red);
+    color: var(--accent-red);
+}
+
+.node[data-visual-state="pruned"] {
+    opacity: 0.72;
+}
+
+.node[data-visual-state="blocked"] {
+    border-color: color-mix(in srgb, var(--accent-red) 65%, var(--border-color));
+}
+
+/* 鸟瞰 LOD（缩放 < 50%）：隐藏微小缎带，节点切换为高对比语义状态图标卡，连线启用 non-scaling-stroke */
+.node-lod-status-card {
+    display: none;
+}
+
+.canvas-lod-birdseye .node-execution-ribbon {
+    display: none !important;
+}
+
+.canvas-lod-birdseye .node-lod-status-card {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 10px;
+    border-radius: inherit;
+    background: color-mix(in srgb, var(--bg-card) 92%, transparent);
+    color: var(--text-primary);
+    pointer-events: none;
+    z-index: 8;
+}
+
+.canvas-lod-birdseye .node-lod-status-card__icon {
+    font-size: 28px;
+    line-height: 1;
+}
+
+.canvas-lod-birdseye .node-lod-status-card__title {
+    font-size: 14px;
+    font-weight: 700;
+    max-width: 90%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.canvas-lod-birdseye .node-lod-status-card[data-state="running"] { color: var(--accent-blue); }
+.canvas-lod-birdseye .node-lod-status-card[data-state="completed"] { color: var(--text-success, var(--accent-green)); }
+.canvas-lod-birdseye .node-lod-status-card[data-state="freeze"] { color: var(--accent-cyan, var(--accent-blue)); }
+.canvas-lod-birdseye .node-lod-status-card[data-state="bypass"] { color: var(--accent-orange); }
+.canvas-lod-birdseye .node-lod-status-card[data-state="error"],
+.canvas-lod-birdseye .node-lod-status-card[data-state="blocked"] { color: var(--accent-red); }
+.canvas-lod-birdseye .node-lod-status-card[data-state="disabled"],
+.canvas-lod-birdseye .node-lod-status-card[data-state="pruned"] { color: var(--text-dim); }
+
+.canvas-lod-birdseye #connections-svg path[data-conn-id],
+.canvas-lod-birdseye #execution-visuals-overlay path {
+    vector-effect: non-scaling-stroke;
+}
+
+/* 拓扑连线视觉态 */
+#connections-svg path[data-conn-id][data-edge-visual-state="running"] {
+    stroke: var(--accent-blue);
+    stroke-width: 3;
+}
+
+#connections-svg path[data-conn-id][data-edge-visual-state="queued"] {
+    stroke: var(--accent-blue);
+    stroke-dasharray: 5 5;
+    animation: edge-flow-dash 1.8s linear infinite;
+}
+
+#connections-svg path[data-conn-id][data-edge-visual-state="freeze-reuse"] {
+    stroke: var(--accent-cyan, var(--accent-blue));
+    stroke-width: 2.75;
+}
+
+#connections-svg path[data-conn-id][data-edge-visual-state="pruned"] {
+    opacity: 0.35;
+    stroke-width: 1.5;
+    stroke-dasharray: 4 4;
+}
+
+#connections-svg path[data-conn-id][data-edge-visual-state="blocked"] {
+    stroke: var(--accent-red);
+    stroke-dasharray: 7 5;
+}
+
+#connections-svg path[data-conn-id][data-edge-visual-state="disabled"] {
+    opacity: 0.32;
+    stroke-dasharray: 2 5;
+}
+
+#connections-svg path[data-conn-id][data-edge-visual-state="bypass"],
+#connections-svg path[data-conn-id][data-edge-visual-state="bypass-active"] {
+    stroke: var(--accent-orange);
+    stroke-dasharray: 6 4;
+}
+
+/* 运行脉冲顶层光束 */
+.execution-visuals-overlay {
+    pointer-events: none;
+}
+
+.edge-pulse-overlay {
+    fill: none;
+    stroke: var(--text-primary);
+    stroke-width: 2;
+    stroke-dasharray: 12 28;
+    stroke-linecap: round;
+    opacity: 0.85;
+    animation: edge-flow-dash 0.9s linear infinite;
+}
+
+/* Bypass 跨体直通弧线 */
+.bypass-bridge-arc {
+    fill: none;
+    stroke: var(--accent-orange);
+    stroke-width: 2;
+    stroke-dasharray: 6 4;
+    opacity: 0.78;
+}
+
+.bypass-bridge-arc.is-active {
+    opacity: 1;
+    stroke-width: 2.5;
+    animation: edge-flow-dash 1s linear infinite;
+}
+
+/* 中点语义徽章 */
+.edge-status-badge rect {
+    fill: var(--bg-secondary, var(--bg-card));
+    stroke: var(--border-color);
+    stroke-width: 1;
+}
+
+.edge-status-badge text {
+    fill: var(--text-primary);
+    font-size: 10px;
+    font-weight: 600;
+}
+
+.edge-badge--running rect { stroke: var(--accent-blue); }
+.edge-badge--running text { fill: var(--accent-blue); }
+
+.edge-badge--freeze-reuse rect { stroke: var(--accent-cyan, var(--accent-blue)); }
+.edge-badge--freeze-reuse text { fill: var(--accent-cyan, var(--accent-blue)); }
+
+.edge-badge--blocked rect { stroke: var(--accent-red); }
+.edge-badge--blocked text { fill: var(--accent-red); }
+
+.edge-badge--bypass rect,
+.edge-badge--bypass-active rect { stroke: var(--accent-orange); stroke-dasharray: 3 2; }
+.edge-badge--bypass text,
+.edge-badge--bypass-active text { fill: var(--accent-orange); }
+
+@keyframes edge-flow-dash {
+    from { stroke-dashoffset: 40; }
+    to { stroke-dashoffset: 0; }
+}
+
+@keyframes ribbon-pulse-dot {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+}
+
+/* 动画合规：关闭装饰动画停止顶层光束与脉冲点，保留状态色与中点徽章 */
+html.animations-disabled .edge-pulse-overlay {
+    display: none;
+}
+
+html.animations-disabled .node-execution-ribbon[data-state="running"] .node-execution-ribbon__icon,
+html.animations-disabled #connections-svg path[data-conn-id][data-edge-visual-state="queued"],
+html.animations-disabled .bypass-bridge-arc.is-active {
+    animation: none;
+}
+
+/* 系统 prefers-reduced-motion 停止全部连续虚线流动与脉冲，改用静态高对比指示 */
+@media (prefers-reduced-motion: reduce) {
+    html:not(.panel-motion-ignore-system) .edge-pulse-overlay {
+        display: none;
+    }
+    html:not(.panel-motion-ignore-system) .node-execution-ribbon[data-state="running"] .node-execution-ribbon__icon,
+    html:not(.panel-motion-ignore-system) #connections-svg path[data-conn-id][data-edge-visual-state="queued"],
+    html:not(.panel-motion-ignore-system) .bypass-bridge-arc.is-active {
+        animation: none;
+    }
+}
