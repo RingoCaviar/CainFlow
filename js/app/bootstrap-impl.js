@@ -79,6 +79,7 @@ import { createClipboardControllerApi } from '../features/ui/clipboard-controlle
 import { createGlobalInteractionsApi } from '../features/ui/global-interactions.js';
 import { createContextMenuControllerApi } from '../features/ui/context-menu-controller.js';
 import { createCommandPalette } from '../features/ui/command-palette.js';
+import { createParameterStyleBrushApi } from '../features/ui/parameter-style-brush.js';
 import { installTextContextMenu } from '../features/ui/text-context-menu.js';
 import { createErrorModalControllerApi } from '../features/ui/error-modal-controller.js';
 import { openDialogStyle1 } from '../features/ui/dialog-style-1.js';
@@ -1691,6 +1692,8 @@ function getGlobalInteractionsApi() {
             appendInactiveFileImports: (...args) => workflowManagerApi.appendInactiveFileImports(...args),
             toggleNodesEnabled,
             toggleNodesExecutionMode,
+            copyParameterStyle: (nodeId) => registry.parameterBrushApi?.copyParameterStyle(nodeId),
+            pasteParameterStyle: (nodeIds) => registry.parameterBrushApi?.pasteParameterStyle(nodeIds),
             showToast,
             scheduleSave
         });
@@ -1957,6 +1960,13 @@ function getContextMenuControllerApi() {
             detachCloneNode: (nodeId) => getNodeLifecycleApi().detachCloneNode(nodeId),
             renameNode,
             toggleNodesExecutionMode,
+            parameterBrushApi: {
+                supportsParameterStyle: (type) => registry.parameterBrushApi?.supportsParameterStyle(type),
+                getCopiedStyle: () => registry.parameterBrushApi?.getCopiedStyle(),
+                copyParameterStyle: (nodeId) => registry.parameterBrushApi?.copyParameterStyle(nodeId),
+                pasteParameterStyle: (nodeIds) => registry.parameterBrushApi?.pasteParameterStyle(nodeIds),
+                startBrushMode: (nodeId) => registry.parameterBrushApi?.startBrushMode(nodeId)
+            },
             runWorkflow,
             getRunConflictInfo: (runInput) => {
                 const workflowName = workflowManagerApi.getActiveWorkflowName();
@@ -2376,6 +2386,7 @@ const workflowManagerApi = createWorkflowManagerApi({
         workflowViewRevision++;
         const batchMode = registry.batchConnectionModeApi;
         if (batchMode?.isActive()) batchMode.exit();
+        if (registry.parameterBrushApi?.isBrushActive()) registry.parameterBrushApi.exitBrushMode();
         getWorkflowRuntimeManagerApi().refreshVisibleWorkflowRunState(workflow);
         registry.imageGenerationRevisionApi?.observeAll({ initialize: true });
         const tab = (state.workflowTabs || []).find((candidate) => candidate.workflowId === workflow?.workflowId);
@@ -2640,6 +2651,20 @@ function copyToClipboard(text) {
 }
 
 getGlobalInteractionsApi().initGlobalInteractions();
+
+registry.parameterBrushApi = createParameterStyleBrushApi({
+    state,
+    canvasContainer,
+    pushHistory,
+    scheduleSave,
+    syncNodeFormData: (id, type) => {
+        nodeDomBindingsApi?.syncNodeFormData?.(id, type);
+        registry.imageFirstCanvasApi?.refreshNode?.(id);
+    },
+    isNodeRunning: (nodeId) => Boolean(state.runningNodeIds?.has(nodeId) || state.nodes.get(nodeId)?.el?.classList?.contains('running')),
+    floatingNoticesApi: getFloatingNoticesApi(),
+    showToast
+});
 
 registry.commandPaletteApi = createCommandPalette({
     state,

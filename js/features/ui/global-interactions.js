@@ -17,6 +17,8 @@ export function createGlobalInteractionsApi({
     clipboardControllerApi,
     toggleNodesEnabled,
     toggleNodesExecutionMode = null,
+    copyParameterStyle = null,
+    pasteParameterStyle = null,
     showToast,
     scheduleSave,
     pushHistory,
@@ -211,6 +213,18 @@ export function createGlobalInteractionsApi({
                 documentRef.getElementById('history-fullscreen-modal')?.classList.add('hidden');
                 documentRef.getElementById('history-sidebar')?.classList.remove('active');
                 documentRef.getElementById('log-drawer')?.classList.remove('active');
+            } else if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && !isInput && !e.repeat && (e.key === 'c' || e.key === 'C')) {
+                if (!canUseCanvasShortcuts({ event: e, state, canvasContainer, documentRef, windowRef })) return;
+                if (state.selectedNodes.size === 1) {
+                    e.preventDefault();
+                    copyParameterStyle?.(Array.from(state.selectedNodes)[0]);
+                }
+            } else if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && !isInput && !e.repeat && (e.key === 'v' || e.key === 'V')) {
+                if (!canUseCanvasShortcuts({ event: e, state, canvasContainer, documentRef, windowRef })) return;
+                if (state.selectedNodes.size > 0) {
+                    e.preventDefault();
+                    pasteParameterStyle?.(Array.from(state.selectedNodes));
+                }
             } else if ((e.key === 'm' || e.key === 'M' || e.key === 'd' || e.key === 'D') && !isInput && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
                 if (!canUseCanvasShortcuts({ event: e, state, canvasContainer, documentRef, windowRef })) return;
                 if (state.selectedNodes.size > 0) {

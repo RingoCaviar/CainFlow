@@ -49,6 +49,7 @@ export function createHelpPanelApi({
         <h4>节点</h4>
         <div class="help-grid">
             <div class="help-item"><span class="help-desc">复制选中节点</span><span class="help-key">Ctrl + C</span></div>
+            <div class="help-item"><span class="help-desc">复制 / 粘贴参数样式</span><span class="help-key">Ctrl + Alt + C / V</span></div>
             <div class="help-item"><span class="help-desc">带连线粘贴</span><span class="help-key">Ctrl + Shift + V</span></div>
             <div class="help-item"><span class="help-desc">拖拽克隆</span><span class="help-key">Ctrl + 拖拽</span></div>
             <div class="help-item"><span class="help-desc">启用 / 停用</span><span class="help-key">M / 节点按钮</span></div>

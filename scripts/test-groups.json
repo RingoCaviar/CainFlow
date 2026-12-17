@@ -535,6 +535,7 @@
     "tests/node-resize-height-feedback.test.mjs": {"tier": "fast", "groups": ["nodes", "canvas"]},
     "tests/node-run-cancel-hold.test.mjs": {"tier": "fast", "groups": ["nodes", "canvas"]},
     "tests/node-theme-surface-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "canvas", "ui", "theme"], "sources": ["css/themes/dark.css"]},
+    "tests/parameter-style-brush-app-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "canvas", "ui"], "sources": ["js/features/ui/parameter-style-brush.js"]},
     "tests/notification-policy-browser.test.mjs": {"tier": "browser", "groups": ["ui"]},
     "tests/seedream-cross-entry.test.mjs": {"tier": "fast", "groups": ["canvas","workflow","protocol"], "sources": ["js/features/prompt-agent/seedream-result-projection.js","js/features/prompt-agent/prompt-agent-parameters.js","js/features/prompt-agent/prompt-agent-model.js"]},
     "tests/seedream-editing.test.mjs": {"tier": "fast", "groups": ["protocol","media"], "sources": ["js/features/execution/seedream-editing.js", "js/features/media/media-controller.js"]},

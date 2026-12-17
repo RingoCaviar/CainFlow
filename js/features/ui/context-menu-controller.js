@@ -70,6 +70,7 @@ export function createContextMenuControllerApi({
     detachCloneNode = null,
     renameNode = null,
     toggleNodesExecutionMode = null,
+    parameterBrushApi = null,
     enterBatchConnectionMode = null,
     getBatchConnectionSources = () => [],
     inspectConnectionsFromNode = null,
@@ -129,6 +130,9 @@ export function createContextMenuControllerApi({
         const runSelectedItem = documentRef.getElementById('context-menu-run-selected');
         const toggleBypassItem = documentRef.getElementById('context-menu-toggle-bypass');
         const toggleFreezeItem = documentRef.getElementById('context-menu-toggle-freeze');
+        const copyParamStyleItem = documentRef.getElementById('context-menu-copy-param-style');
+        const pasteParamStyleItem = documentRef.getElementById('context-menu-paste-param-style');
+        const startParamBrushItem = documentRef.getElementById('context-menu-start-param-brush');
         const requestBodyItem = documentRef.getElementById('context-menu-preview-request-body');
         const renameNodeItem = documentRef.getElementById('context-menu-rename-node');
         const batchConnectionItem = documentRef.getElementById('context-menu-batch-connection-mode');
@@ -205,6 +209,22 @@ export function createContextMenuControllerApi({
         applyRunActionState(runToHereItem, showRunToHere ? targetRunConflict : null, '运行到此节点');
         applyRunActionState(runSelectedItem, showRunSelected ? selectedRunConflict : null, '只运行选中的节点');
         setElementVisible(requestBodyItem, hasNodeTarget && requestPreviewNodeTypes.has(targetNode?.type));
+        const canStyleSource = Boolean(
+            parameterBrushApi && hasNodeTarget && !hasMultiSelection && targetNode && parameterBrushApi.supportsParameterStyle(targetNode.type)
+        );
+        const copiedStyle = parameterBrushApi?.getCopiedStyle?.() || null;
+        const selectedIdsForStyle = state.selectedNodes.size > 0
+            ? Array.from(state.selectedNodes)
+            : (targetNode ? [targetNode.id] : []);
+        const canPasteStyle = Boolean(
+            copiedStyle && selectedIdsForStyle.some(id => {
+                const n = state.nodes.get(id);
+                return n && n.type === copiedStyle.nodeType && !n.isClone;
+            })
+        );
+        setElementVisible(copyParamStyleItem, canStyleSource);
+        setElementVisible(pasteParamStyleItem, canPasteStyle);
+        setElementVisible(startParamBrushItem, canStyleSource);
         setElementVisible(renameNodeItem, hasNodeTarget && !isCloneTarget);
         updateBatchConnectionAction(batchConnectionItem, hasSelection, hasMultiSelection);
         const hasReferenceImageConnections = hasNodeTarget && state.connections.some((connection) => (
@@ -725,6 +745,24 @@ export function createContextMenuControllerApi({
                     ? Array.from(state.selectedNodes)
                     : (state.contextMenuNodeId ? [state.contextMenuNodeId] : []);
                 if (ids.length > 0) toggleNodesExecutionMode?.(ids, NODE_EXECUTION_MODES.FREEZE, state.contextMenuNodeId);
+                return;
+            }
+
+            if (item.id === 'context-menu-copy-param-style') {
+                if (state.contextMenuNodeId) parameterBrushApi?.copyParameterStyle(state.contextMenuNodeId);
+                return;
+            }
+
+            if (item.id === 'context-menu-paste-param-style') {
+                const ids = state.selectedNodes.size > 0
+                    ? Array.from(state.selectedNodes)
+                    : (state.contextMenuNodeId ? [state.contextMenuNodeId] : []);
+                if (ids.length > 0) parameterBrushApi?.pasteParameterStyle(ids);
+                return;
+            }
+
+            if (item.id === 'context-menu-start-param-brush') {
+                if (state.contextMenuNodeId) parameterBrushApi?.startBrushMode(state.contextMenuNodeId);
                 return;
             }
 

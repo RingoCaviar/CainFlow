@@ -546,6 +546,26 @@ body.is-interacting.is-node-resizing-diagonal #canvas-container * {
     background: color-mix(in srgb, var(--accent-cyan, var(--accent-blue)) 16%, transparent);
 }
 
+.parameter-brush-mode-active .node {
+    cursor: crosshair;
+}
+
+.node.parameter-brush-applied-highlight {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 3px;
+    transition: outline-color var(--surface-motion-fast, 160ms) ease;
+}
+
+html.animations-disabled .node.parameter-brush-applied-highlight {
+    transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html:not(.panel-motion-ignore-system) .node.parameter-brush-applied-highlight {
+        transition: none;
+    }
+}
+
 .node-body {
     padding: 8px 12px 10px;
     display: flex;
