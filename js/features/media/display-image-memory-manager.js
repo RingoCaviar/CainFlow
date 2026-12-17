@@ -7,6 +7,7 @@ import {
     setCanonicalImageOutput
 } from '../execution/execution-data-utils.js';
 import { projectMissingMediaAssets, renderMissingMediaPlaceholders } from './missing-media-integrity.js';
+import { isNodeFrozen } from '../../nodes/execution-mode.js';
 
 const DISPLAY_IMAGE_RELEASE_PADDING = 900;
 const DISPLAY_IMAGE_HYDRATE_PADDING = 420;
@@ -346,6 +347,7 @@ export function createDisplayImageMemoryManager({
     function isDisplayImageNodeProtected(node) {
         if (!node?.id) return true;
         return Boolean(
+            isNodeFrozen(node) ||
             state.runningNodeIds?.has(node.id) ||
             state.selectedNodes?.has(node.id) ||
             fullscreenPreviewNodeIds.has(node.id) ||

@@ -17,7 +17,16 @@ export const NODE_BYPASS_PASSTHROUGH_SPEC = Object.freeze({
     ColorReset: Object.freeze({ outputPort: 'image', inputPorts: Object.freeze(['image']), dataType: 'image' }),
     ImageResize: Object.freeze({ outputPort: 'image', inputPorts: Object.freeze(['image']), dataType: 'image' }),
     ImagePreview: Object.freeze({ outputPort: 'image', inputPorts: Object.freeze(['image']), dataType: 'image' }),
-    ImageSave: Object.freeze({ outputPort: 'image', inputPorts: Object.freeze(['image']), dataType: 'image', skipSave: true }),
+    ImageSave: Object.freeze({
+        outputPort: 'image',
+        inputPorts: Object.freeze(['image']),
+        dataType: 'image',
+        skipSave: true,
+        outputPorts: Object.freeze({
+            image: Object.freeze({ outputPort: 'image', inputPorts: Object.freeze(['image']), dataType: 'image', skipSave: true }),
+            video: Object.freeze({ outputPort: 'video', inputPorts: Object.freeze(['video']), dataType: 'video', skipSave: true })
+        })
+    }),
     ProductRetouch: Object.freeze({ outputPort: 'image', inputPorts: Object.freeze(['image']), dataType: 'image' }),
     Text: Object.freeze({ outputPort: 'text', inputPorts: Object.freeze(['text']), dataType: 'text' }),
     // 同类型主通道多输入/生成/合并/对比/套图/推理节点
@@ -98,6 +107,9 @@ export function supportsNodeBypass(type) {
 export function getNodeBypassPassthrough(type, outputPort = null) {
     const spec = type ? NODE_BYPASS_PASSTHROUGH_SPEC[type] : null;
     if (!spec) return null;
+    if (outputPort && spec.outputPorts?.[outputPort]) {
+        return spec.outputPorts[outputPort];
+    }
     if (outputPort && spec.outputPort !== outputPort) return null;
     return spec;
 }
@@ -171,6 +183,8 @@ function hasNonEmptyStyleResult(node) {
 export function hasNodeReusableResult(node) {
     if (!node || !supportsNodeFreeze(node.type)) return false;
     if (hasNodeMissingFrozenAsset(node)) return false;
+    if (node.isFailed === true) return false;
+    const succeededOrFrozen = node.isSucceeded === true || isNodeFrozen(node);
 
     switch (node.type) {
         case 'ImageGenerate':
@@ -182,19 +196,19 @@ export function hasNodeReusableResult(node) {
         case 'ImageMerge':
         case 'ImagePreview':
         case 'ImageSave':
-            return hasNonEmptyImageResult(node);
+            return succeededOrFrozen && hasNonEmptyImageResult(node);
         case 'VideoGenerate':
-            return hasNonEmptyVideoResult(node);
+            return succeededOrFrozen && hasNonEmptyVideoResult(node);
         case 'TextChat':
         case 'ArkInference':
         case 'TextMerge':
         case 'TextSplit':
         case 'CameraControl':
-            return hasNonEmptyTextResult(node) && (node.isSucceeded === true || isNodeFrozen(node));
+            return succeededOrFrozen && hasNonEmptyTextResult(node);
         case 'Text':
             return hasNonEmptyTextResult(node);
         case 'VisualStyle':
-            return hasNonEmptyStyleResult(node);
+            return succeededOrFrozen && hasNonEmptyStyleResult(node);
         default:
             return node.isSucceeded === true;
     }

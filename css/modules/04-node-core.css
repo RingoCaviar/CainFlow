@@ -485,11 +485,11 @@ body.is-interacting.is-node-resizing-diagonal #canvas-container * {
     align-items: center;
     justify-content: center;
     border: none;
-    background: rgba(255, 255, 255, 0.03);
+    background: transparent;
     color: var(--text-dim);
     cursor: pointer;
     border-radius: 6px;
-    opacity: 0.3;
+    opacity: 0.35;
     transition: all var(--transition);
 }
 
@@ -498,18 +498,24 @@ body.is-interacting.is-node-resizing-diagonal #canvas-container * {
     opacity: 0.8;
 }
 
-.node-mode-bypass-btn:hover:not(:disabled) {
-    background: rgba(245, 158, 11, 0.2);
+.node-mode-bypass-btn:hover:not(:disabled),
+.node-mode-bypass-btn:focus-visible:not(:disabled) {
+    background: color-mix(in srgb, var(--accent-orange) 18%, transparent);
     color: var(--accent-orange);
     opacity: 1 !important;
-    transform: scale(1.1);
+    transform: scale(1.08);
+    outline: 2px solid var(--accent-orange);
+    outline-offset: 1px;
 }
 
-.node-mode-freeze-btn:hover:not(:disabled) {
-    background: rgba(6, 182, 212, 0.2);
-    color: var(--accent-cyan, #06b6d4);
+.node-mode-freeze-btn:hover:not(:disabled),
+.node-mode-freeze-btn:focus-visible:not(:disabled) {
+    background: color-mix(in srgb, var(--accent-cyan, var(--accent-blue)) 18%, transparent);
+    color: var(--accent-cyan, var(--accent-blue));
     opacity: 1 !important;
-    transform: scale(1.1);
+    transform: scale(1.08);
+    outline: 2px solid var(--accent-cyan, var(--accent-blue));
+    outline-offset: 1px;
 }
 
 .node-mode-bypass-btn:disabled,
@@ -527,17 +533,17 @@ body.is-interacting.is-node-resizing-diagonal #canvas-container * {
 .node.bypassed .node-mode-bypass-btn {
     opacity: 1;
     color: var(--accent-orange);
-    background: rgba(245, 158, 11, 0.16);
+    background: color-mix(in srgb, var(--accent-orange) 16%, transparent);
 }
 
 .node.frozen {
-    border-color: var(--accent-cyan, #06b6d4);
+    border-color: var(--accent-cyan, var(--accent-blue));
 }
 
 .node.frozen .node-mode-freeze-btn {
     opacity: 1;
-    color: var(--accent-cyan, #06b6d4);
-    background: rgba(6, 182, 212, 0.16);
+    color: var(--accent-cyan, var(--accent-blue));
+    background: color-mix(in srgb, var(--accent-cyan, var(--accent-blue)) 16%, transparent);
 }
 
 .node-body {

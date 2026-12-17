@@ -96,6 +96,23 @@ test('freeze eligibility rejects static sources and nodes without succeeded resu
 
     const withText = canEnableNodeFreeze({ type: 'TextChat', isSucceeded: true, data: { text: 'hello' } });
     assert.equal(withText.ok, true);
+
+    const failedWithStaleMedia = canEnableNodeFreeze({ type: 'ImageGenerate', isSucceeded: false, isFailed: true, data: { image: 'data:image/png;base64,AA==' } });
+    assert.equal(failedWithStaleMedia.ok, false, 'failed node with stale media cannot be frozen');
+});
+
+test('ImageSave bypass supports both image and video passthrough', () => {
+    const nodes = new Map([
+        ['vid', { id: 'vid', type: 'VideoGenerate', executionMode: 'active', enabled: true }],
+        ['save', { id: 'save', type: 'ImageSave', executionMode: 'bypass', enabled: true }]
+    ]);
+    const connections = [
+        { id: 'v1', from: { nodeId: 'vid', port: 'video' }, to: { nodeId: 'save', port: 'video' } }
+    ];
+    const resolved = resolveBypassUpstreamEdge({ nodes, connections }, nodes.get('save'), 'video');
+    assert.equal(resolved.status, 'resolved');
+    assert.equal(resolved.node.id, 'vid');
+    assert.equal(resolved.port, 'video');
 });
 
 test('workflow execution plan prunes freeze-only upstream branches and skips bypassed ImageSave auto-save', () => {

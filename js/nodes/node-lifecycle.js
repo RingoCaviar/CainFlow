@@ -18,6 +18,7 @@ import {
     applyNodeExecutionModeToObject,
     canEnableNodeBypass,
     canEnableNodeFreeze,
+    getExecutionModeForCopy,
     getNodeExecutionMode,
     normalizeNodeExecutionMode,
     supportsNodeBypass,
@@ -1502,6 +1503,7 @@ export function createNodeLifecycleApi({
             });
         }
 
+        const initialExecutionMode = normalizeNodeExecutionMode({ ...effectiveRestoreData, type: normalizedType });
         const nodeData = {
             id,
             type: normalizedType,
@@ -1537,8 +1539,8 @@ export function createNodeLifecycleApi({
             maxHeight: config.maxHeight || null,
             maxWidth: config.maxWidth || null,
             dirHandle: null,
-            executionMode: normalizeNodeExecutionMode({ ...effectiveRestoreData, type: normalizedType }),
-            enabled: normalizeNodeExecutionMode({ ...effectiveRestoreData, type: normalizedType }) !== NODE_EXECUTION_MODES.DISABLED,
+            executionMode: initialExecutionMode,
+            enabled: initialExecutionMode !== NODE_EXECUTION_MODES.DISABLED,
             autoAddedForGeneration: normalizedType === 'ImageSave' && effectiveRestoreData?.autoAddedForGeneration === true,
             isSucceeded: effectiveRestoreData?.isSucceeded || false,
             isFailed: false,
@@ -2723,6 +2725,10 @@ export function createNodeLifecycleApi({
         const snapshot = serializeOneNode(sourceNodeId);
         if (!snapshot) return null;
         if (sourceNode.type === 'ProductRetouch') delete snapshot.productRetouchAnalysis;
+        const clonedExecutionMode = getExecutionModeForCopy(snapshot);
+        snapshot.executionMode = clonedExecutionMode;
+        snapshot.enabled = clonedExecutionMode !== NODE_EXECUTION_MODES.DISABLED;
+        if (snapshot.type === 'TextChat') snapshot.fixed = clonedExecutionMode === NODE_EXECUTION_MODES.FREEZE;
         pushHistory();
         const newIds = [];
         let addedConnectionCount = 0;

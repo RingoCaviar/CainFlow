@@ -2,6 +2,7 @@ import { setNodeRunningLock } from '../../nodes/node-controls.js';
 import { isSeedreamMultiResult } from './seedream-groups.js';
 import { runReadyWorkflowNodes } from './workflow-node-scheduler.js';
 import {
+    canEnableNodeFreeze,
     hasNodeMissingFrozenAsset,
     isNodeBypassed,
     isNodeDisabled,
@@ -1551,7 +1552,7 @@ export function createWorkflowRunnerApi({
             .filter((nodeId, index, list) => nodeId && list.indexOf(nodeId) === index);
         for (const targetNodeId of targetNodeIds) {
             const targetNode = state.nodes.get(targetNodeId);
-            if (!targetNode) continue;
+            if (!targetNode || isNodeDisabled(targetNode) || isNodeBypassed(targetNode) || isNodeFrozen(targetNode)) continue;
             if (targetNode.type === 'ImagePreview') {
                 await syncImagePreviewNode(targetNodeId, imageList);
             } else if (targetNode.type === 'ImageSave') {
@@ -3057,8 +3058,9 @@ export function createWorkflowRunnerApi({
                             node.el.classList.add('completed');
                             const freezeBtn = node.el?.querySelector?.('.node-mode-freeze-btn');
                             if (freezeBtn && !freezeBtn.classList.contains('hidden')) {
-                                freezeBtn.disabled = false;
-                                freezeBtn.title = '锁定结果 (L)';
+                                const eligibility = canEnableNodeFreeze(node);
+                                freezeBtn.disabled = !eligibility.ok;
+                                freezeBtn.title = eligibility.ok ? '锁定结果 (L)' : eligibility.reason;
                             }
                             if (timeBadge) {
                                 timeBadge.textContent = `${durationSec}s`;
