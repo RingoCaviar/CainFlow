@@ -36,7 +36,12 @@ function createSvgElement(documentRef, tag, attrs = {}) {
     return el;
 }
 
-function getRibbonDetailText(node, visualState) {
+function getRibbonDetailText(node, visualState, documentRef) {
+    if (visualState === NODE_VISUAL_STATES.RUNNING) {
+        if (Number.isFinite(node.runProgress)) return `${Math.round(node.runProgress)}%`;
+        const liveTime = documentRef?.getElementById?.(`${node.id}-time`)?.textContent?.trim();
+        return liveTime || '';
+    }
     if (visualState === NODE_VISUAL_STATES.COMPLETED && node.lastDuration) {
         return `${node.lastDuration}s`;
     }
@@ -49,7 +54,7 @@ function getRibbonDetailText(node, visualState) {
 }
 
 function ensureNodeRibbonAndLod(node, documentRef) {
-    if (!node?.el) return { ribbon: null, lodCard: null };
+    if (!node?.el) return { ribbon: null, lodCard: null, progressBar: null };
     let ribbon = node.el.querySelector(':scope > .node-execution-ribbon');
     if (!ribbon) {
         ribbon = documentRef.createElement('div');
@@ -64,7 +69,14 @@ function ensureNodeRibbonAndLod(node, documentRef) {
         lodCard.setAttribute('aria-hidden', 'true');
         node.el.append(lodCard);
     }
-    return { ribbon, lodCard };
+    let progressBar = node.el.querySelector(':scope > .node-execution-progress-bar');
+    if (!progressBar) {
+        progressBar = documentRef.createElement('div');
+        progressBar.className = 'node-execution-progress-bar functional-animation hidden';
+        progressBar.setAttribute('aria-hidden', 'true');
+        node.el.append(progressBar);
+    }
+    return { ribbon, lodCard, progressBar };
 }
 
 function renderBadgeGroup(documentRef, x, y, text, className) {
@@ -138,13 +150,16 @@ export function createExecutionVisualsController({
             if (!node?.el) continue;
             const visualState = nodeVisualStates.get(id) || NODE_VISUAL_STATES.IDLE;
             node.el.dataset.visualState = visualState;
-            const { ribbon, lodCard } = ensureNodeRibbonAndLod(node, documentRef);
+            const { ribbon, lodCard, progressBar } = ensureNodeRibbonAndLod(node, documentRef);
             const meta = RIBBON_META[visualState];
+            if (progressBar) {
+                progressBar.classList.toggle('hidden', visualState !== NODE_VISUAL_STATES.RUNNING);
+            }
             if (!meta) {
                 ribbon.classList.add('hidden');
                 ribbon.textContent = '';
             } else {
-                const detail = getRibbonDetailText(node, visualState);
+                const detail = getRibbonDetailText(node, visualState, documentRef);
                 ribbon.classList.remove('hidden');
                 ribbon.dataset.state = visualState;
                 ribbon.innerHTML = `<span class="node-execution-ribbon__icon" aria-hidden="true">${meta.icon}</span>`
@@ -234,6 +249,8 @@ export function createExecutionVisualsController({
         const raf = documentRef.defaultView?.requestAnimationFrame || ((cb) => setTimeout(cb, 0));
         raf(() => refreshNow());
     }
+
+    documentRef?.addEventListener?.('cainflow:canvas-geometry-settled', scheduleRefresh);
 
     return {
         refreshNow,

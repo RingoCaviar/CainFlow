@@ -35,7 +35,7 @@
 
 .node-execution-ribbon[data-state="running"] {
     border-color: var(--accent-blue);
-    color: var(--accent-blue);
+    color: var(--text-link, var(--accent-blue));
 }
 
 .node-execution-ribbon[data-state="running"] .node-execution-ribbon__icon {
@@ -54,7 +54,7 @@
 
 .node-execution-ribbon[data-state="freeze"] {
     border-color: var(--accent-cyan, var(--accent-blue));
-    color: var(--accent-cyan, var(--accent-blue));
+    color: var(--text-link, var(--accent-cyan, var(--accent-blue)));
 }
 
 .node-execution-ribbon[data-state="pruned"] {
@@ -67,7 +67,7 @@
 .node-execution-ribbon[data-state="bypass"] {
     border-style: dashed;
     border-color: var(--accent-orange);
-    color: var(--accent-orange);
+    color: var(--text-warning, var(--accent-orange));
 }
 
 .node-execution-ribbon[data-state="disabled"] {
@@ -78,7 +78,23 @@
 .node-execution-ribbon[data-state="error"],
 .node-execution-ribbon[data-state="blocked"] {
     border-color: var(--accent-red);
-    color: var(--accent-red);
+    color: var(--text-danger, var(--accent-red));
+}
+
+.node-execution-progress-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    border-radius: 0 0 inherit inherit;
+    background: var(--accent-blue);
+    pointer-events: none;
+    z-index: 6;
+}
+
+.node-execution-progress-bar.hidden {
+    display: none;
 }
 
 .node[data-visual-state="pruned"] {
@@ -128,12 +144,12 @@
     white-space: nowrap;
 }
 
-.canvas-lod-birdseye .node-lod-status-card[data-state="running"] { color: var(--accent-blue); }
+.canvas-lod-birdseye .node-lod-status-card[data-state="running"] { color: var(--text-link, var(--accent-blue)); }
 .canvas-lod-birdseye .node-lod-status-card[data-state="completed"] { color: var(--text-success, var(--accent-green)); }
-.canvas-lod-birdseye .node-lod-status-card[data-state="freeze"] { color: var(--accent-cyan, var(--accent-blue)); }
-.canvas-lod-birdseye .node-lod-status-card[data-state="bypass"] { color: var(--accent-orange); }
+.canvas-lod-birdseye .node-lod-status-card[data-state="freeze"] { color: var(--text-link, var(--accent-cyan, var(--accent-blue))); }
+.canvas-lod-birdseye .node-lod-status-card[data-state="bypass"] { color: var(--text-warning, var(--accent-orange)); }
 .canvas-lod-birdseye .node-lod-status-card[data-state="error"],
-.canvas-lod-birdseye .node-lod-status-card[data-state="blocked"] { color: var(--accent-red); }
+.canvas-lod-birdseye .node-lod-status-card[data-state="blocked"] { color: var(--text-danger, var(--accent-red)); }
 .canvas-lod-birdseye .node-lod-status-card[data-state="disabled"],
 .canvas-lod-birdseye .node-lod-status-card[data-state="pruned"] { color: var(--text-dim); }
 
@@ -152,6 +168,11 @@
     stroke: var(--accent-blue);
     stroke-dasharray: 5 5;
     animation: edge-flow-dash 1.8s linear infinite;
+}
+
+#connections-svg path[data-conn-id][data-edge-visual-state="completed"] {
+    stroke: var(--accent-green);
+    stroke-width: 2.5;
 }
 
 #connections-svg path[data-conn-id][data-edge-visual-state="freeze-reuse"] {
@@ -225,18 +246,18 @@
 }
 
 .edge-badge--running rect { stroke: var(--accent-blue); }
-.edge-badge--running text { fill: var(--accent-blue); }
+.edge-badge--running text { fill: var(--text-link, var(--accent-blue)); }
 
 .edge-badge--freeze-reuse rect { stroke: var(--accent-cyan, var(--accent-blue)); }
-.edge-badge--freeze-reuse text { fill: var(--accent-cyan, var(--accent-blue)); }
+.edge-badge--freeze-reuse text { fill: var(--text-link, var(--accent-cyan, var(--accent-blue))); }
 
 .edge-badge--blocked rect { stroke: var(--accent-red); }
-.edge-badge--blocked text { fill: var(--accent-red); }
+.edge-badge--blocked text { fill: var(--text-danger, var(--accent-red)); }
 
 .edge-badge--bypass rect,
 .edge-badge--bypass-active rect { stroke: var(--accent-orange); stroke-dasharray: 3 2; }
 .edge-badge--bypass text,
-.edge-badge--bypass-active text { fill: var(--accent-orange); }
+.edge-badge--bypass-active text { fill: var(--text-warning, var(--accent-orange)); }
 
 @keyframes edge-flow-dash {
     from { stroke-dashoffset: 40; }

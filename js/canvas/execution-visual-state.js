@@ -42,14 +42,14 @@ function toNodeMap(nodes) {
 
 function getRuntimeState(node, { runningNodeIds, queuedNodeIds, failedNodeIds }) {
     const id = node.id;
+    if (node.runStatus === 'waiting' || node.runStatus === 'queued' || queuedNodeIds?.has(id) || node.el?.classList?.contains('queued')) {
+        return NODE_VISUAL_STATES.QUEUED;
+    }
     if (runningNodeIds?.has(id) || node.el?.classList?.contains('running')) {
         return NODE_VISUAL_STATES.RUNNING;
     }
     if (failedNodeIds?.has(id) || node.isFailed === true || node.el?.classList?.contains('error')) {
         return NODE_VISUAL_STATES.ERROR;
-    }
-    if (queuedNodeIds?.has(id) || node.el?.classList?.contains('queued')) {
-        return NODE_VISUAL_STATES.QUEUED;
     }
     if (node.isSucceeded === true || node.el?.classList?.contains('completed')) {
         return NODE_VISUAL_STATES.COMPLETED;
@@ -147,14 +147,32 @@ export function deriveExecutionVisualGraph(nodesInput, connections = [], runtime
         edgeVisualStates.set(edge.id, edgeState);
     }
 
-    // 5. Bypass bridges for bypassed nodes
+    // 5. Bypass bridges for bypassed nodes (chained bypass propagates active downstream running state)
+    const bypassActiveMemo = new Map();
+    const isBypassBranchActive = (nodeId, visiting = new Set()) => {
+        if (bypassActiveMemo.has(nodeId)) return bypassActiveMemo.get(nodeId);
+        if (visiting.has(nodeId)) return false;
+        visiting.add(nodeId);
+        let active = false;
+        for (const nextId of outgoing.get(nodeId) || []) {
+            const nextState = nodeVisualStates.get(nextId);
+            if (nextState === NODE_VISUAL_STATES.RUNNING) {
+                active = true;
+                break;
+            }
+            if (nextState === NODE_VISUAL_STATES.BYPASS && isBypassBranchActive(nextId, visiting)) {
+                active = true;
+                break;
+            }
+        }
+        visiting.delete(nodeId);
+        bypassActiveMemo.set(nodeId, active);
+        return active;
+    };
     const bypassBridges = [];
     for (const [id, visualState] of nodeVisualStates.entries()) {
         if (visualState !== NODE_VISUAL_STATES.BYPASS) continue;
-        const downstreamRunning = (outgoing.get(id) || []).some(
-            nextId => nodeVisualStates.get(nextId) === NODE_VISUAL_STATES.RUNNING
-        );
-        bypassBridges.push({ nodeId: id, active: downstreamRunning });
+        bypassBridges.push({ nodeId: id, active: isBypassBranchActive(id) });
     }
 
     return { nodeVisualStates, edgeVisualStates, bypassBridges };

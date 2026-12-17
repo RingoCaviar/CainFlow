@@ -50,3 +50,24 @@ test('derives all Variant B node and edge visual states including freeze pruning
 
     assert.deepEqual(result.bypassBridges, [{ nodeId: 'bypassNode', active: false }]);
 });
+
+test('chained bypass propagates active running state upstream and runStatus waiting resolves to queued', () => {
+    const nodes = new Map([
+        ['a', { id: 'a', type: 'ImageImport', executionMode: 'active', enabled: true }],
+        ['b', { id: 'b', type: 'ColorReset', executionMode: 'bypass', enabled: true }],
+        ['c', { id: 'c', type: 'ImageResize', executionMode: 'bypass', enabled: true }],
+        ['d', { id: 'd', type: 'ImagePreview', executionMode: 'active', enabled: true }],
+        ['w', { id: 'w', type: 'ImageResize', executionMode: 'active', enabled: true, runStatus: 'waiting' }]
+    ]);
+    const connections = [
+        { id: 'c1', from: { nodeId: 'a', port: 'image' }, to: { nodeId: 'b', port: 'image' } },
+        { id: 'c2', from: { nodeId: 'b', port: 'image' }, to: { nodeId: 'c', port: 'image' } },
+        { id: 'c3', from: { nodeId: 'c', port: 'image' }, to: { nodeId: 'd', port: 'image' } }
+    ];
+    const result = deriveExecutionVisualGraph(nodes, connections, { runningNodeIds: new Set(['d', 'w']) });
+    assert.equal(result.nodeVisualStates.get('w'), NODE_VISUAL_STATES.QUEUED, 'waiting node resolves to queued even when in runningNodeIds');
+    assert.deepEqual(result.bypassBridges, [
+        { nodeId: 'b', active: true },
+        { nodeId: 'c', active: true }
+    ]);
+});
