@@ -78,6 +78,7 @@ import { createDesktopExit } from '../features/persistence/desktop-exit.js';
 import { createClipboardControllerApi } from '../features/ui/clipboard-controller.js';
 import { createGlobalInteractionsApi } from '../features/ui/global-interactions.js';
 import { createContextMenuControllerApi } from '../features/ui/context-menu-controller.js';
+import { createCommandPalette } from '../features/ui/command-palette.js';
 import { installTextContextMenu } from '../features/ui/text-context-menu.js';
 import { createErrorModalControllerApi } from '../features/ui/error-modal-controller.js';
 import { openDialogStyle1 } from '../features/ui/dialog-style-1.js';
@@ -410,11 +411,15 @@ function addAgentNode(type, data, silent = false) {
     return id;
 }
 
-function focusCanvasNode(nodeId, { avoidAgentPanel = false, selectOnFocus = true } = {}) {
+function focusCanvasNode(nodeId, { avoidAgentPanel = false, selectOnFocus = true, zoomThreshold = null, minZoom = null, highlight = false } = {}) {
     const node = state.nodes.get(nodeId);
     const rect = canvasContainer?.getBoundingClientRect?.();
     if (!node || !rect) return false;
-    const zoom = Number(state.canvas.zoom) || 1;
+    let zoom = Number(state.canvas.zoom) || 1;
+    if (Number.isFinite(zoomThreshold) && Number.isFinite(minZoom) && zoom < zoomThreshold) {
+        zoom = minZoom;
+        state.canvas.zoom = zoom;
+    }
     const width = Number(node.width) || node.el?.offsetWidth || 220;
     const height = Number(node.height) || node.el?.offsetHeight || 140;
     const centerX = visibleCanvasWidth(rect, avoidAgentPanel ? activeAgentPanelBounds() : null) / 2;
@@ -423,6 +428,12 @@ function focusCanvasNode(nodeId, { avoidAgentPanel = false, selectOnFocus = true
     viewportApi.updateCanvasTransform({ connectionRefreshReason: 'node-failure-focus' });
     renderProjectionManager.focusNode(nodeId);
     if (selectOnFocus) selectNode(nodeId, false);
+    if (highlight && node.el) {
+        node.el.classList.remove('command-palette-jump-highlight');
+        void node.el.offsetWidth;
+        node.el.classList.add('command-palette-jump-highlight');
+        setTimeout(() => node.el?.classList?.remove('command-palette-jump-highlight'), 1200);
+    }
     return true;
 }
 function showWorkflowFailureSummary(failures = []) {
@@ -2629,6 +2640,41 @@ function copyToClipboard(text) {
 }
 
 getGlobalInteractionsApi().initGlobalInteractions();
+
+registry.commandPaletteApi = createCommandPalette({
+    state,
+    canvasContainer,
+    viewportApi,
+    addNode,
+    focusCanvasNode,
+    zoomToFit: () => viewportApi.zoomToFit(),
+    runWorkflow: (runInput) => runWorkflow(runInput),
+    stopWorkflow: () => stopWorkflow(),
+    undo: () => getSessionManagerApi().undo(),
+    redo: () => getSessionManagerApi().redo(),
+    exportWorkflow: () => document.getElementById('btn-export')?.click(),
+    importWorkflow: () => document.getElementById('btn-import')?.click(),
+    copySelectedNode,
+    removeSelectedNodes: () => {
+        const firstId = Array.from(state.selectedNodes)[0];
+        if (firstId) removeNode(firstId);
+    },
+    renameNodePrompt: (nodeId) => getContextMenuControllerApi().promptRenameNode?.(nodeId),
+    toggleNodesEnabled,
+    toggleNodesExecutionMode,
+    listWorkflowNames: () => workflowManagerApi.fetchWorkflows?.({ fallback: [] }) || [],
+    getActiveWorkflowName: () => workflowManagerApi.getActiveWorkflowName?.() || '',
+    openWorkflow: (name) => workflowManagerApi.openWorkflow?.(name),
+    createNewWorkflow: () => workflowManagerApi.createNewWorkflow?.(),
+    getThemes: () => getThemeControllerApi().THEMES || [],
+    applyTheme: (themeId) => getThemeControllerApi().applyTheme(themeId),
+    openHistoryPanel: () => document.getElementById('btn-toggle-history')?.click(),
+    openAgentPanel: () => document.getElementById('btn-toggle-prompt-agent')?.click(),
+    openSettingsModal: () => document.getElementById('btn-settings')?.click(),
+    openHelpPanel: () => document.getElementById('btn-help')?.click(),
+    getExtraSelectionCommands: (selectedNodes) => registry.parameterBrushApi?.getCommandPaletteActions?.(selectedNodes) || [],
+    showToast
+});
 getRuntimeControllerApi().initRuntimeBindings();
 registry.inlineNodeViewport = createInlineNodeViewport({
     state, documentRef: document, canvasContainer, viewportApi,

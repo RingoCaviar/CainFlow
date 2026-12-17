@@ -35,6 +35,7 @@ export function createHelpPanelApi({
     <div class="help-section">
         <h4>画布视图</h4>
         <div class="help-grid">
+            <div class="help-item"><span class="help-desc">命令面板与快速跳转</span><span class="help-key">Ctrl + K</span></div>
             <div class="help-item"><span class="help-desc">添加节点</span><span class="help-key">画布右键 / Alt + N</span></div>
             <div class="help-item"><span class="help-desc">框选节点</span><span class="help-key">拖拽空白处</span></div>
             <div class="help-item"><span class="help-desc">全选节点</span><span class="help-key">Ctrl + A</span></div>
@@ -50,7 +51,9 @@ export function createHelpPanelApi({
             <div class="help-item"><span class="help-desc">复制选中节点</span><span class="help-key">Ctrl + C</span></div>
             <div class="help-item"><span class="help-desc">带连线粘贴</span><span class="help-key">Ctrl + Shift + V</span></div>
             <div class="help-item"><span class="help-desc">拖拽克隆</span><span class="help-key">Ctrl + 拖拽</span></div>
-            <div class="help-item"><span class="help-desc">启用 / 禁用</span><span class="help-key">M / 节点按钮</span></div>
+            <div class="help-item"><span class="help-desc">启用 / 停用</span><span class="help-key">M / 节点按钮</span></div>
+            <div class="help-item"><span class="help-desc">跳过节点 (Bypass)</span><span class="help-key">B / 节点按钮</span></div>
+            <div class="help-item"><span class="help-desc">锁定结果 (Freeze)</span><span class="help-key">L / 节点按钮</span></div>
             <div class="help-item"><span class="help-desc">折叠 / 展开</span><span class="help-key">双击标题</span></div>
             <div class="help-item"><span class="help-desc">删除选中节点</span><span class="help-key">Delete</span></div>
             <div class="help-item"><span class="help-desc">只取消单个节点</span><span class="help-key">长按取消 2 秒</span></div>

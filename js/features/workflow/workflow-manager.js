@@ -3434,6 +3434,8 @@ export function createWorkflowManagerApi({
             return result;
         },
         initWorkflow,
+        fetchWorkflows,
+        createNewWorkflow,
         createEmptyWorkflow,
         loadWorkflowFromFile,
         openWorkflow,

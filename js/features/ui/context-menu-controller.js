@@ -1160,6 +1160,7 @@ export function createContextMenuControllerApi({
         initContextMenu,
         openConnectionCreatePopup,
         closeContextMenu,
-        closeConnectionCreatePopup
+        closeConnectionCreatePopup,
+        promptRenameNode: openNodeRenameDialog
     };
 }

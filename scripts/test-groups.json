@@ -338,6 +338,7 @@
     "tests/canvas-space-pan.test.mjs": {"tier": "fast", "groups": ["canvas"]},
     "tests/chat-request-plan.test.mjs": {"tier": "fast", "groups": ["protocol"], "sources": ["js/features/execution/openai-chat-capabilities.js"]},
     "tests/color-reset-node.test.mjs": {"tier": "fast", "groups": ["nodes"]},
+    "tests/command-palette-app-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "ui"], "sources": ["js/features/ui/command-palette.js", "css/features/command-palette.css"]},
     "tests/compact-reference-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "sources": ["css/components/form-controls.css"]},
     "tests/compaction-provider-app-browser.test.mjs": {"tier": "browser", "groups": ["agent", "protocol", "settings"]},
     "tests/compare-image-card-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"]},

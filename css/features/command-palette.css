@@ -1,0 +1,193 @@
+.command-palette-overlay {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: min(12vh, 88px) 12px 16px;
+    background: var(--modal-backdrop, rgba(0, 0, 0, 0.45));
+}
+
+.command-palette-overlay.hidden {
+    display: none;
+}
+
+.command-palette-dialog {
+    width: min(560px, calc(100vw - 24px));
+    max-height: min(72vh, calc(100vh - 32px));
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-panel, var(--bg-card));
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    box-shadow: var(--shadow-lg, 0 18px 48px rgba(0, 0, 0, 0.35));
+    overflow: hidden;
+}
+
+.command-palette-search-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border-color);
+    flex: 0 0 auto;
+}
+
+.command-palette-search-icon {
+    color: var(--text-dim);
+    flex: 0 0 auto;
+}
+
+.command-palette-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 14px;
+    line-height: 1.4;
+}
+
+.command-palette-input::placeholder {
+    color: var(--text-dim);
+}
+
+.command-palette-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 6px;
+}
+
+.command-palette-group + .command-palette-group {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid color-mix(in srgb, var(--border-color) 65%, transparent);
+}
+
+.command-palette-group-title {
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-dim);
+    letter-spacing: 0.02em;
+}
+
+.command-palette-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-primary);
+    text-align: left;
+    cursor: pointer;
+    font-size: 13px;
+}
+
+.command-palette-item.is-active,
+.command-palette-item:focus-visible {
+    background: color-mix(in srgb, var(--accent-blue) 16%, transparent);
+    outline: none;
+}
+
+.command-palette-item-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1 1 auto;
+    gap: 2px;
+}
+
+.command-palette-item-title {
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.command-palette-item-subtitle {
+    font-size: 11px;
+    color: var(--text-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.command-palette-item-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+}
+
+.command-palette-badge {
+    font-size: 10px;
+    line-height: 1;
+    padding: 3px 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--border-color) 65%, transparent);
+    color: var(--text-secondary, var(--text-dim));
+}
+
+.command-palette-badge--current {
+    background: color-mix(in srgb, var(--accent-green, var(--accent-blue)) 20%, transparent);
+    color: var(--accent-green, var(--accent-blue));
+}
+
+.command-palette-kbd {
+    font-size: 11px;
+    font-family: inherit;
+    padding: 2px 6px;
+    border-radius: 5px;
+    border: 1px solid var(--border-color);
+    color: var(--text-dim);
+    background: color-mix(in srgb, var(--bg-card, transparent) 75%, transparent);
+}
+
+.command-palette-empty {
+    padding: 24px 12px;
+    text-align: center;
+    font-size: 13px;
+    color: var(--text-dim);
+}
+
+.command-palette-footer {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 8px 14px;
+    border-top: 1px solid var(--border-color);
+    font-size: 11px;
+    color: var(--text-dim);
+    flex: 0 0 auto;
+}
+
+.node.command-palette-jump-highlight {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 3px;
+    transition: outline-color 0.2s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .node.command-palette-jump-highlight {
+        transition: none;
+    }
+}
+
+html.animations-disabled .node.command-palette-jump-highlight {
+    transition: none;
+}
+
+@media (max-width: 600px), (max-height: 540px) {
+    .command-palette-overlay {
+        padding: 12px;
+    }
+    .command-palette-dialog {
+        max-height: calc(100vh - 24px);
+    }
+}
