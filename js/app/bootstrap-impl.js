@@ -78,7 +78,7 @@ import { createDesktopExit } from '../features/persistence/desktop-exit.js';
 import { createClipboardControllerApi } from '../features/ui/clipboard-controller.js';
 import { createGlobalInteractionsApi } from '../features/ui/global-interactions.js';
 import { createContextMenuControllerApi } from '../features/ui/context-menu-controller.js';
-import { createAssetKitController, prepareAssetKitNode, assetKitPorts } from '../features/workflow/asset-kit-controller.js';
+import { createAssetKitController, prepareAssetKitNode, assetKitPorts, assetKitRequest } from '../features/workflow/asset-kit-controller.js';
 import { createCommandPalette } from '../features/ui/command-palette.js';
 import { createParameterStyleBrushApi } from '../features/ui/parameter-style-brush.js';
 import { createExecutionVisualsController } from '../canvas/execution-visuals-controller.js';
@@ -1506,6 +1506,8 @@ const cainflowAppActions = createCainflowAppActions({
     promptLibrary: getPromptLibraryApi,
     blueprintApi: () => getBlueprintApi().automation,
     snapshotApi: () => registry.workflowSnapshotApi.automation,
+    assetKitApi: () => ({ list: args => assetKitRequest('list', args),
+        insert: (id, targetId, isCurrent) => insertAssetKit([id], undefined, targetId, isCurrent) }),
     importHistory: createHistoryCanvasImporter({
         canvasAdapter: promptAgentCanvasAdapter, listHistoryImages, getHistoryImageBlob,
         saveWorkflowNodeMediaAsset, cancelWorkflowNodeMediaOperation,
@@ -1736,11 +1738,11 @@ function getClipboardControllerApi() {
 
 let workflowViewRevision = 0;
 
-async function insertAssetKit(ids, position, targetId) {
+async function insertAssetKit(ids, position, targetId, isCurrent = () => true) {
     if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string')) throw new Error('请选择素材。');
     const workflowId = workflowManagerApi.getActiveWorkflowId();
     const target = targetId && state.nodes.get(targetId);
-    const current = () => workflowId === workflowManagerApi.getActiveWorkflowId()
+    const current = () => isCurrent() && workflowId === workflowManagerApi.getActiveWorkflowId()
         && (!targetId || state.nodes.get(targetId) === target);
     if (target && (state.runningNodeIds?.has(targetId) || target.enabled === false || target.isClone)) throw new Error('此节点暂不能接收素材。');
     if (target && ids.length !== 1) throw new Error('一次仅可向节点投放一个素材。');

@@ -1,5 +1,9 @@
 import { imageVariantId } from '../execution/seedream.js';
 import { getNodeDefinition } from '../../nodes/registry.js';
+import { getDynamicNodePorts } from '../../nodes/node-view-factory.js';
+import { isUniversalInputNode, resolveUniversalInput } from '../../nodes/universal-input-policy.js';
+import { prepareAssetKitNode, assetKitPorts } from '../workflow/asset-kit-controller.js';
+import { findNearbyNodePosition, nodeBounds } from '../execution/node-placement.js';
 import { expandSubflowBlueprintGraph, extractSubflowBlueprintGraph } from '../subflow-blueprints/subflow-blueprint-model.js';
 import { applyNodeExecutionModeToObject, NODE_EXECUTION_MODES, normalizeNodeExecutionMode } from '../../nodes/execution-mode.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
@@ -231,6 +235,43 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
 
     const promptLibrary = () => ({ getPrompt: args => rpc('getPrompt', args) });
     const appActions = createCainflowAppActions({
+        assetKitApi: () => ({
+            list: args => rpc('listAssetKit', args),
+            async insert(assetId, targetNodeId, isCurrent) {
+                const target = targetNodeId && document.nodes.find(node => node.id === targetNodeId);
+                if (targetNodeId && (!target || runningIds.includes(targetNodeId) || target.enabled === false || target.isClone)) throw new Error('目标节点不可用。');
+                const occupied = document.nodes.map(node => nodeBounds(node));
+                const position = findNearbyNodePosition({ x: target ? target.x - 340 : 120, y: target ? target.y : 120, occupied });
+                const node = await prepareAssetKitNode(assetId, document.workflowId, `file-${crypto.randomUUID()}`, position,
+                    (_action, args) => rpc('prepareAssetKit', args));
+                if (!isCurrent()) throw new Error('工作流版本已变化。');
+                let edge;
+                if (target) {
+                    const inputs = getDynamicNodePorts(target.type, 'inputs', target) || getNodeDefinition(target.type)?.inputs || [];
+                    const graph = { nodes: new Map([...document.nodes, node].map(item => [item.id, { ...item, data: { ...item, ...item.data } }])),
+                        connections: document.connections, models, providers, runningNodeIds: new Set(runningIds) };
+                    const source = graph.nodes.get(node.id), destination = graph.nodes.get(targetNodeId);
+                    for (const output of assetKitPorts(node)) {
+                        if (isUniversalInputNode(destination)) {
+                            const result = resolveUniversalInput({ state: graph, sourceNode: source, sourcePort: output.name,
+                                sourceType: output.type, targetNode: destination });
+                            if (!result.error) edge = { id: crypto.randomUUID(), from: { nodeId: node.id, port: output.name },
+                                to: { nodeId: targetNodeId, port: result.port }, type: result.type };
+                        } else {
+                            const input = inputs.find(port => (port.type === output.type || port.type === 'any') && (port.multiple || !document.connections.some(
+                                connection => connection.to.nodeId === targetNodeId && connection.to.port === port.name)));
+                            if (input) edge = { id: crypto.randomUUID(), from: { nodeId: node.id, port: output.name },
+                                to: { nodeId: targetNodeId, port: input.name }, type: output.type };
+                        }
+                        if (edge) break;
+                    }
+                    if (!edge) throw new Error('目标节点没有兼容的空闲输入口。');
+                }
+                document = updatedDocument = { ...document, nodes: [...document.nodes, node],
+                    connections: edge ? [...document.connections, edge] : document.connections };
+                return { nodeIds: [node.id] };
+            }
+        }),
         blueprintApi: () => ({
             listBlueprints: args => rpc('listBlueprints', args),
             getBlueprint: args => rpc('getBlueprint', args),

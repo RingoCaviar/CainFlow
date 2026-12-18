@@ -196,6 +196,8 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
         'and derive_snapshot to create an independent workflow. Restoring and deleting snapshots require the editor. '
         'Use list_blueprints and get_blueprint to inspect reusable subflows. Insert independent copies with '
         'insert_blueprint or create a new entry with save_blueprint. Replacement and deletion are editor-only. '
+        'Use list_asset_kit to find shared local assets by name, tag or group; use insert_asset_kit with the returned ID. '
+        'Asset kit metadata and source-file changes are editor-only. '
         'Pass workflowId and revision for edits, execution and read_canvas pagination. Read again after a stale revision. '
         'Each successful edit saves a single undoable transaction. '
         'Use generate_image_batch with explicit sourceNodeIds when one prompt should apply independently to multiple canvas images. '
@@ -257,6 +259,24 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
     async def insert_blueprint(workflowId: str, revision: str, blueprintId: str) -> dict[str, Any]:
         """Insert an independent copy. Check degradedNodes and unboundFileNodeIds. Revert with undo_canvas."""
         return await call('insert_blueprint', workflowId=workflowId, revision=revision, blueprintId=blueprintId)
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def list_asset_kit(query: Annotated[str, Field(max_length=200)] = '',
+                             group: Annotated[str, Field(max_length=200)] | None = None,
+                             offset: Offset = 0, limit: PageSize = 20) -> dict[str, Any]:
+        """List available and missing shared asset entries without exposing file paths."""
+        args = {'query': query, 'offset': offset, 'limit': limit}
+        if group is not None:
+            args['group'] = group
+        return await call('list_asset_kit', **args)
+
+    @mcp.tool(annotations=CREATE)
+    async def insert_asset_kit(workflowId: str, revision: str, assetId: str, targetNodeId: str | None = None) -> dict[str, Any]:
+        """Insert an independent file-import node by an asset-kit entry ID. Optionally connect an idle compatible target."""
+        args = {'workflowId': workflowId, 'revision': revision, 'assetId': assetId}
+        if targetNodeId is not None:
+            args['targetNodeId'] = targetNodeId
+        return await call('insert_asset_kit', **args)
 
     @mcp.tool(annotations=CREATE)
     async def save_blueprint(workflowId: str, revision: str, name: Annotated[str, Field(min_length=1, max_length=80)],

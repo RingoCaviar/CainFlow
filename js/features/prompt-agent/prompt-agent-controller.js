@@ -20,8 +20,11 @@ import { bindPromptAgentCanvasDismiss } from './prompt-agent-canvas-dismiss.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 import { createAgentSearchMenu, renderAgentSearch } from './prompt-agent-search-ui.js';
 import { AGENT_RESULT_DRAG_TYPE, beginAgentResultDrag, takeAgentResultDrag, endAgentResultDrag } from './prompt-agent-result-drag.js';
-import { renderBlueprintPreview, renderSnapshotPreview, renderCanvasPlan, createCanvasMentions } from './prompt-agent-canvas-ui.js';
+import { renderBlueprintPreview, renderSnapshotPreview, renderAssetKitPreview, renderCanvasPlan, createCanvasMentions } from './prompt-agent-canvas-ui.js';
 import { bindImageMentionPicker } from '../ui/image-mention-picker.js';
+import { assetKitRequest } from '../workflow/asset-kit-controller.js';
+import { publicBlueprintLabel } from '../subflow-blueprints/subflow-blueprint-actions.js';
+import { canvasRevisionFingerprint } from '../canvas-mcp/cainflow-app-actions.js';
 import { createSelectedReferenceClearReply, isSelectedReferenceClearRequest, promptPlanToCanvas } from './prompt-agent-canvas-plan.js';
 import { createPromptAgentInput } from './prompt-agent-input.js';
 import { renderAgentBody } from './prompt-agent-body.js';
@@ -1331,6 +1334,13 @@ export function createPromptAgentController({
         const importCandidate = { historyId, historyVersion: candidate.historyVersion, referenceId, name: candidate.name,
             description: candidate.kind === 'history' ? undefined : candidate.description, previewUrl: candidate.previewUrl };
         const read = async () => {
+            if (candidate.kind === 'asset-kit') {
+                const url = await assetKitRequest('preview', { id: candidate.assetId });
+                const response = await fetch(url);
+                if (!response.ok) throw new Error('素材缺失或不可用。');
+                const blob = await response.blob();
+                return { ...await readImageFile(blob), name: candidate.name };
+            }
             const source = await referenceImageCatalog.readImage(candidate);
             const dataUrl = /^https?:\/\//i.test(source) ? await readWebImage(source) : source;
             if (!/^data:image\//i.test(dataUrl)) throw new Error('参考原图不可用，请重新选择。');
@@ -2511,6 +2521,9 @@ export function createPromptAgentController({
                     documentRef, parent: element, preview: result.snapshotPreview,
                     isCurrent: () => element.isConnected && operation.revision === workflowRevision && operation.workflowId === getWorkflowId()
                 });
+                if (result.assetKitPreview) renderAssetKitPreview({ documentRef, parent: element, preview: result.assetKitPreview,
+                    isCurrent: () => element.isConnected && operation.revision === workflowRevision && operation.workflowId === getWorkflowId()
+                        && canvasRevisionFingerprint(canvasAdapter.context()) === canvasRevisionFingerprint(context) });
             }
             else if (action.method === 'create_workflow') notifyAppAction(message);
         } catch (error) {
@@ -3072,7 +3085,11 @@ export function createPromptAgentController({
             imageMentions = bindImageMentionPicker({
                 input, owner: getElements().panel, surfaces,
                 getUpstream: getUpstreamMentionImages, getScene: getSceneMentionImages,
-                readThumbnail: referenceImageCatalog?.readThumbnail,
+                getAssetKit: async () => (await assetKitRequest('list')).filter(entry => entry.kind === 'image').map(entry => ({
+                    id: `asset-kit:${entry.id}`, assetId: entry.id, kind: 'asset-kit', name: publicBlueprintLabel(entry.name) || '素材',
+                    description: publicBlueprintLabel(entry.group), searchText: entry.tags.map(publicBlueprintLabel).join(' '), available: entry.available
+                })),
+                readThumbnail: candidate => candidate.kind === 'asset-kit' ? assetKitRequest('preview', { id: candidate.assetId }) : referenceImageCatalog?.readThumbnail(candidate),
                 getMention: getImageMention,
                 readMentionThumbnail: async ({ original, previewUrl }) => original ? await createMentionThumbnail(original) || original : previewUrl,
                 getExtraChoices: canvasAdapter ? () => canvasAdapter.context().nodes.map(node => ({

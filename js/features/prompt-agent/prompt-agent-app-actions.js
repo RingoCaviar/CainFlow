@@ -45,6 +45,10 @@ function parseBlueprintRequest(text) {
 export function parseAgentAppRequest(value) {
     const text = String(value || '').trim().replace(/^(?:(?:请(?:帮我)?|帮我|麻烦(?:帮我)?|直接)\s*)+/, '');
     const actionText = text.replace(/[。！!]$/, '');
+    const assetList = actionText.match(/^(?:列出|查看|搜索|检索)素材夹(?:\s*(?:分组\s*[:：]\s*(.+)|\s*[:：]?\s*(.+)))?$/);
+    if (assetList) return { method: 'list_asset_kit', args: assetList[1] ? { group: unquote(assetList[1]) } : { query: unquote(assetList[2]) } };
+    const assetInsert = actionText.match(/^(?:插入|添加)素材夹(?:条目|素材)?\s*(?:ID\s*)?([a-f0-9]{32})(?:\s*(?:并)?(?:连接到|连入)\s*(?:节点\s*)?([\w-]+))?$/i);
+    if (assetInsert) return { method: 'insert_asset_kit', args: { assetId: assetInsert[1], ...(assetInsert[2] ? { targetNodeId: assetInsert[2] } : {}) }, preview: true };
     const snapshot = parseSnapshotRequest(actionText);
     if (snapshot) return snapshot;
     const blueprint = parseBlueprintRequest(actionText);
@@ -129,6 +133,18 @@ function insertedMessage(result) {
 }
 
 export async function runAgentAppRequest({ method, args, preview }, actions, options) {
+    if (method === 'list_asset_kit') {
+        const page = await actions.dispatch(method, args, options);
+        return page.entries.map(entry => [entry.name, entry.id, entry.group || '未分组', ...entry.tags,
+            entry.kind, entry.available ? '可用' : '缺失'].join(' · ')).join('\n') || '没有匹配的素材。';
+    }
+    if (method === 'insert_asset_kit') {
+        const result = await actions.dispatch(method, args, { ...options, preview: true });
+        return { message: `素材夹「${result.entry.name}」插入方案`, assetKitPreview: {
+            entry: result.entry, targetNodeId: result.targetNodeId,
+            apply: async current => { await result.insert(current); return '已插入素材夹文件，可撤销。'; }
+        } };
+    }
     if (method === 'list_snapshots') {
         const page = await actions.dispatch(method, args, options);
         const rows = page.snapshots.map(item => {

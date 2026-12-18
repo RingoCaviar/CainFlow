@@ -1,7 +1,9 @@
 import { blueprintArguments, dispatchBlueprintAction } from '../subflow-blueprints/subflow-blueprint-actions.js';
+import { assetKitArguments, dispatchAssetKitAction } from '../workflow/asset-kit-actions.js';
 
 const appActionArguments = {
     ...blueprintArguments,
+    ...assetKitArguments,
     create_workflow: ['name'],
     list_history: ['id', 'offset', 'limit'],
     annotate_history: ['id', 'fileVersion', 'note'],
@@ -23,7 +25,7 @@ const snapshotArguments = {
 };
 
 const canvasActionMethods = new Set(['import_history', 'apply_prompt', 'save_blueprint', 'insert_blueprint',
-    'run_canvas', 'stop_workflow', 'undo_canvas', 'redo_canvas']);
+    'run_canvas', 'stop_workflow', 'undo_canvas', 'redo_canvas', 'insert_asset_kit']);
 
 export function canvasRevisionFingerprint(context) {
     const nodes = context.nodes.map(({ running, ...node }) => node);
@@ -57,9 +59,9 @@ export function resolveCanvasRunInput(context, { nodeIds, targetNodeId, groupId 
 }
 
 export function createCainflowAppActions({ createEmptyWorkflow, listHistoryImages, annotateHistoryImage, importHistory, promptLibrary,
-    blueprintApi, snapshotApi, prepareApplyPrompt, applyCanvasPlan, runCanvas, stopCanvas, changeCanvasHistory, onHistoryNote = () => {} }) {
+    blueprintApi, snapshotApi, assetKitApi, prepareApplyPrompt, applyCanvasPlan, runCanvas, stopCanvas, changeCanvasHistory, onHistoryNote = () => {} }) {
     const isSnapshotAction = method => Boolean(snapshotApi && Object.hasOwn(snapshotArguments, method));
-    const supports = method => Object.hasOwn(appActionArguments, method) || isSnapshotAction(method);
+    const supports = method => (Object.hasOwn(appActionArguments, method) && (!Object.hasOwn(assetKitArguments, method) || Boolean(assetKitApi))) || isSnapshotAction(method);
     const usesCanvas = method => canvasActionMethods.has(method) || isSnapshotAction(method);
 
     async function dispatch(method, args = {}, { isCurrent = () => true, context, preview = false } = {}) {
@@ -70,6 +72,7 @@ export function createCainflowAppActions({ createEmptyWorkflow, listHistoryImage
         if (usesCanvas(method) && !context?.workflowId) throw new Error('请先打开要编辑的 CainFlow 工作流。');
         const scope = { context, isCurrent };
         if (isSnapshotAction(method)) return snapshotApi().dispatch(method, args, scope);
+        if (Object.hasOwn(assetKitArguments, method)) return dispatchAssetKitAction(method, args, assetKitApi(), { ...scope, preview });
         if (Object.hasOwn(blueprintArguments, method)) return dispatchBlueprintAction(method, args, blueprintApi(), { ...scope, preview });
         if (method === 'run_canvas') return { started: await runCanvas(resolveCanvasRunInput(context, args), scope) === true };
         if (method === 'stop_workflow') {

@@ -27,6 +27,12 @@ export function renderSnapshotPreview({ documentRef, parent, preview, isCurrent 
         ], confirmLabel: '确认恢复', danger: true });
 }
 
+export function renderAssetKitPreview({ documentRef, parent, preview, isCurrent }) {
+    return renderLocalCanvasConfirmation({ documentRef, parent, preview, isCurrent, title: '素材插入方案',
+        lines: [`新增文件导入节点「${preview.entry.name}」`, preview.targetNodeId ? `连接至节点 ${preview.targetNodeId}` : '插入至画布空白处'],
+        confirmLabel: '确认插入' });
+}
+
 function renderLocalCanvasConfirmation({ documentRef, parent, preview, isCurrent, title, lines, confirmLabel, danger = false }) {
     const append = (owner, tag, className, text = '') => {
         const element = documentRef.createElement(tag);

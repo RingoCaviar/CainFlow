@@ -2,7 +2,7 @@ import { getSurfaceCoordinator } from './surface-coordinator.js';
 import { bindImageMentionTokens } from './image-mention-tokens.js';
 
 const PAGE_SIZE = 24;
-const SOURCES = { import: '导入图片', canvas: '节点输出', history: '目录历史', node: '画布节点' };
+const SOURCES = { import: '导入图片', canvas: '节点输出', history: '目录历史', node: '画布节点', 'asset-kit': '素材夹' };
 let serial = 0;
 
 function currentMention(input) {
@@ -47,13 +47,14 @@ function matchesQuery(candidate, mode, query) {
 
 export function bindImageMentionPicker({
     input, getUpstream, getScene, readThumbnail, onSelect, owner,
-    surfaces = getSurfaceCoordinator(input?.ownerDocument), getExtraChoices, extraLabel = '节点', getMention, readMentionThumbnail
+    surfaces = getSurfaceCoordinator(input?.ownerDocument), getExtraChoices, extraLabel = '节点', getAssetKit, getMention, readMentionThumbnail
 }) {
     const doc = input.ownerDocument, view = doc.defaultView;
     const id = `image-mention-picker-${++serial}`;
     const modes = [
         { id: 'upstream', label: '上游输入', load: getUpstream },
         { id: 'scene', label: '场景图片', load: getScene },
+        ...(getAssetKit ? [{ id: 'asset-kit', label: '素材夹', load: getAssetKit }] : []),
         ...(getExtraChoices ? [{ id: 'extra', label: extraLabel, load: getExtraChoices }] : [])
     ];
     const element = (tag, className, content) => {
@@ -141,7 +142,7 @@ export function bindImageMentionPicker({
     }
 
     function observeThumbnail(figure, candidate, immediately) {
-        if (candidate.kind === 'node') return;
+        if (candidate.kind === 'node' || candidate.available === false) return;
         const image = element('img');
         image.alt = '';
         image.decoding = 'sync';
@@ -193,6 +194,7 @@ export function bindImageMentionPicker({
         rows = choices.slice(0, limit).map((candidate, index) => {
             const button = element('button', 'image-mention-option');
             button.type = 'button';
+            button.disabled = candidate.available === false;
             button.id = `${id}-option-${index}`;
             button.tabIndex = -1;
             button.dataset.mentionId = candidate.id;
@@ -204,7 +206,7 @@ export function bindImageMentionPicker({
             const copy = element('span', 'image-mention-option-copy');
             const name = element('span', 'image-mention-name', candidate.name || '未命名图片');
             name.title = name.textContent;
-            copy.append(name, element('span', 'image-mention-source', sourceText(candidate, mode.id)));
+            copy.append(name, element('span', 'image-mention-source', candidate.available === false ? '素材缺失或不可用' : sourceText(candidate, mode.id)));
             button.append(copy);
             button.addEventListener('pointermove', () => { if (active !== index) markActive(index); });
             button.addEventListener('click', () => { void choose(candidate); });
@@ -248,7 +250,7 @@ export function bindImageMentionPicker({
     }
 
     async function choose(candidate) {
-        if (!popup || selecting) return;
+        if (!popup || selecting || candidate?.available === false) return;
         const selected = { ...mention, mode: mode.id };
         const request = generation;
         const before = input.value;

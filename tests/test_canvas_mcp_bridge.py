@@ -37,6 +37,7 @@ def running_server(token=TOKEN, data_dir=None):
                 patch('backend.config.WORKFLOWS_DIR', str(root / 'workflows')), \
                 patch('backend.services.canvas_mcp_storage.storage_service', storage), \
                 patch('backend.services.subflow_blueprint_service.storage_service', storage), \
+                patch('backend.services.asset_kit_service.storage_service', storage), \
                 patch('backend.services.workflow_snapshot_service.snapshots', WorkflowSnapshots(storage)), \
                 patch('backend.services.canvas_mcp_app_data.storage_service', storage):
             if token is None:
@@ -155,6 +156,17 @@ class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
                                                                       'name': 'stdio copy'})
                 self.assertFalse(derived.is_error)
                 self.assertNotEqual(derived.structured_content['workflowId'], source['workflowId'])
+                from backend import config
+                from backend.services.asset_kit_service import asset_kit
+                file = Path(config.DATA_DIR) / 'stdio-reference.txt'
+                file.write_text('reference', encoding='utf-8')
+                asset = asset_kit().add(path=file)['entry']
+                listed = await client.call_tool('list_asset_kit', {})
+                self.assertFalse(listed.is_error)
+                self.assertEqual(listed.structured_content['entries'][0]['id'], asset['id'])
+                inserted = await client.call_tool('insert_asset_kit', {**source, 'assetId': asset['id']})
+                self.assertFalse(inserted.is_error)
+                self.assertEqual(len(inserted.structured_content['nodeIds']), 1)
 
         for description in (instructions, tools['edit_canvas'].description):
             self.assertIn('import_history', description)
@@ -169,6 +181,8 @@ class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue({'workflowId', 'revision'}.issubset(tools[name].input_schema['required']))
         self.assertEqual({name for name in tools if 'blueprint' in name},
                          {'list_blueprints', 'get_blueprint', 'insert_blueprint', 'save_blueprint'})
+        self.assertEqual({name for name in tools if 'asset_kit' in name}, {'list_asset_kit', 'insert_asset_kit'})
+        self.assertTrue({'workflowId', 'revision', 'assetId'}.issubset(tools['insert_asset_kit'].input_schema['required']))
         for name in ('insert_blueprint', 'save_blueprint'):
             self.assertTrue({'workflowId', 'revision'}.issubset(tools[name].input_schema['required']))
         for name in ('read_canvas', 'edit_canvas', 'run_workflow'):
@@ -178,6 +192,34 @@ class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CanvasMcpServiceTests(unittest.TestCase):
+    def test_asset_kit_queries_and_inserts_independent_file_with_revision_and_undo(self):
+        from backend.services.asset_kit_service import asset_kit
+        from backend import config
+        with running_server() as port:
+            path = Path(config.DATA_DIR) / 'reference.txt'
+            path.write_text('reference', encoding='utf-8')
+            kit = asset_kit()
+            entry = kit.add(path=str(path), name='Reference', group='Group', tags=['tag', str(path)])['entry']
+            page = self.call(port, 'list_asset_kit', {'query': 'tag', 'group': 'Group'})
+            self.assertEqual(page['entries'][0]['id'], entry['id'])
+            self.assertEqual(page['entries'][0]['tags'], ['tag'])
+            self.assertNotIn(str(path), json.dumps(page))
+            created = self.call(port, 'create_workflow', {'name': 'Asset destination'})
+            scope = {key: created[key] for key in ('workflowId', 'revision')}
+            args = {**scope, 'assetId': entry['id']}
+            result = self.call(port, 'insert_asset_kit', args)
+            self.assertEqual(len(result['nodeIds']), 1)
+            self.assertEqual(external(port, 'insert_asset_kit', args)[1]['errorCode'], 'stale_revision')
+            canvas = self.call(port, 'read_canvas', {'workflowId': created['workflowId']})
+            self.assertEqual(canvas['totalNodes'], 1)
+            self.assertNotIn(str(path), json.dumps(canvas))
+            undone = self.call(port, 'undo_canvas', {**scope, 'revision': result['revision']})
+            path.unlink()
+            page = self.call(port, 'list_asset_kit', {})
+            self.assertFalse(page['entries'][0]['available'])
+            self.assertNotEqual(external(port, 'insert_asset_kit', {**args, 'revision': undone['revision']})[0], 200)
+            self.assertNotEqual(external(port, 'delete_asset_kit', {'assetId': entry['id']})[0], 200)
+
     def test_snapshot_tools_create_list_derive_and_reject_destructive_actions(self):
         with running_server() as port:
             workflow = self.call(port, 'create_workflow', {'name': '快照源'})

@@ -97,3 +97,30 @@ test('directory history admission and external missing state update through the 
         assert.match(await app.evaluate("document.querySelector('#asset-kit-items').textContent"), /缺失|不可用/);
     });
 });
+
+test('Prompt Agent mentions available asset kit images and confirms a file insertion', { timeout: 60000 }, async () => {
+    const graph = { workflowId: 'kit-agent', nodes: [], connections: [] };
+    await withAppBrowser({ ...graph, activeWorkflowId: graph.workflowId, activeWorkflowName: 'Kit Agent',
+        workflowTabs: [{ name: 'Kit Agent', workflowId: graph.workflowId, data: graph }], autoCheckUpdatesOnLoad: false }, async app => {
+        const png = await readFile(new URL('./fixtures/reference-red.png', import.meta.url));
+        const asset = await fetch(app.server.baseUrl + '/api/storage/media-assets', {
+            method: 'PUT', headers: { 'Content-Type': 'image/png', 'X-CainFlow-Media-Owner-Type': 'test-fixture',
+                'X-CainFlow-Media-Owner-Id': 'kit-agent-image' }, body: png
+        }).then(res => res.json());
+        const { result: { entry } } = await fetch(app.server.baseUrl + '/api/asset-kit', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'add', assetKey: asset.asset.asset_key, name: 'Agent red' })
+        }).then(res => res.json());
+        await app.evaluate("document.getElementById('btn-prompt-agent').click();const input=document.getElementById('prompt-agent-input');input.focus();input.value='@';input.setSelectionRange(1,1);input.dispatchEvent(new Event('input',{bubbles:true}))");
+        await app.waitFor("document.querySelector('.image-mention-picker [data-mention-mode=asset-kit]')");
+        await app.evaluate("document.querySelector('.image-mention-picker [data-mention-mode=asset-kit]').click()");
+        await app.waitFor("document.querySelector('.image-mention-option img')?.naturalWidth > 0");
+        await app.evaluate("document.querySelector('.image-mention-option').click()");
+        await app.waitFor("document.getElementById('prompt-agent-input').value.includes('@图片1')");
+        await app.evaluate(`(() => {const input=document.getElementById('prompt-agent-input');input.value='插入素材夹条目 ID ${entry.id}';input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));})()`);
+        await app.waitFor("[...document.querySelectorAll('#prompt-agent-messages button')].some(button=>button.textContent==='确认插入')");
+        assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer .node').length"), 0);
+        await app.evaluate("[...document.querySelectorAll('#prompt-agent-messages button')].find(button=>button.textContent==='确认插入').click()");
+        await app.waitFor("document.querySelectorAll('#nodes-layer .node').length === 1 && document.querySelector('#toast-container')?.textContent.includes('已插入素材')");
+    });
+});

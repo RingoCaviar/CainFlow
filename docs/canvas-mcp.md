@@ -71,6 +71,8 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 | `get_blueprint` | 按 `blueprintId` 查看节点类型、执行状态、内部连线和分组结构。 |
 | `save_blueprint` | 从已保存工作流的 `nodeIds` 或 `groupId` 新建片段。 |
 | `insert_blueprint` | 按 `blueprintId` 插入独立副本并返回新节点 ID 和资源提示。 |
+| `list_asset_kit` | 按名称、标签或分组查询素材夹条目及可用状态，返回条目 ID。 |
+| `insert_asset_kit` | 按 `assetId` 插入独立文件导入节点，可指定兼容的空闲 `targetNodeId`，支持撤销。 |
 | `list_snapshots` | 查看已保存工作流的快照摘要和差异。支持分页及按 `snapshotId` 查询。 |
 | `create_snapshot` | 创建命名检查点，保留当前保存版本及媒体引用。 |
 | `derive_snapshot` | 从快照创建独立工作流，保留结果及冻结状态。 |

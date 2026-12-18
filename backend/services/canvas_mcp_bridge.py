@@ -31,6 +31,8 @@ METHOD_ARGUMENTS = {
     'list_blueprints': {'query', 'tag', 'offset', 'limit'},
     'get_blueprint': {'blueprintId'},
     'insert_blueprint': REVISION_SCOPE | {'blueprintId'},
+    'list_asset_kit': {'query', 'group', 'offset', 'limit'},
+    'insert_asset_kit': REVISION_SCOPE | {'assetId', 'targetNodeId'},
     'save_blueprint': REVISION_SCOPE | {'nodeIds', 'groupId', 'name', 'description', 'tags'},
     'list_snapshots': REVISION_SCOPE | {'offset', 'limit', 'snapshotId'},
     'create_snapshot': REVISION_SCOPE | {'name', 'description'},
@@ -46,7 +48,7 @@ METHOD_ARGUMENTS = {
     'get_workflow_run': RUN_SCOPE | {'offset'},
     'get_run_image': RUN_SCOPE | {'nodeId', 'index'},
 }
-EDITS = {'edit_canvas', 'generate_image_batch', 'import_history', 'apply_prompt', 'insert_blueprint'}
+EDITS = {'edit_canvas', 'generate_image_batch', 'import_history', 'apply_prompt', 'insert_blueprint', 'insert_asset_kit'}
 REQUIRE_REVISION = EDITS | {'save_blueprint', 'create_snapshot', 'derive_snapshot', 'run_workflow', 'stop_workflow', 'undo_canvas', 'redo_canvas'}
 SCOPED = REQUIRE_REVISION | {'read_canvas', 'list_snapshots', 'get_workflow_run', 'get_run_image'}
 OFFSET_KEYS = {'offset', 'textOffset', 'connectionOffset', 'assetOffset', 'index'}
@@ -186,7 +188,7 @@ class CanvasMcpService:
             return app.list_prompts(args)
         if method == 'save_prompt':
             return app.save_prompt(args)
-        if method in ('list_models', 'list_blueprints', 'get_blueprint'):
+        if method in ('list_models', 'list_blueprints', 'get_blueprint', 'list_asset_kit'):
             return self._worker(method, args)['result']
         if method in ('get_workflow_run', 'get_run_image'):
             return self._run_result(method, args)
@@ -313,6 +315,16 @@ class CanvasMcpService:
                 callbacks['listBlueprints'] = lambda params: blueprints.list_blueprints(**params, public_ids=True)
             else:
                 callbacks['getBlueprint'] = lambda params: blueprints.get_blueprint(params['blueprintId'], public_ids=True)
+        if method in ('list_asset_kit', 'insert_asset_kit'):
+            from backend.services.asset_kit_service import asset_kit
+            kit = asset_kit()
+            callbacks['listAssetKit'] = lambda params: kit.list(params.get('query', ''), params.get('group'))
+            if method == 'insert_asset_kit':
+                def prepare_asset_kit(params):
+                    if not saved or params.get('workflowId') != saved['document']['workflowId']:
+                        raise ValueError('工作流已变化。')
+                    return kit.prepare(params['id'], params['workflowId'], params['nodeId'])
+                callbacks['prepareAssetKit'] = prepare_asset_kit
         if commit_generation is not None:
             callbacks['commitGeneration'] = commit_generation
         return (worker or CanvasWorker()).execute(command, callbacks)
