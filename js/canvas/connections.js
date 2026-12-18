@@ -2189,12 +2189,12 @@ export function createConnectionsApi({
         return { fromId, fromPort, toId, toPort, type, policy, error: '' };
     }
 
-    function getConnectionTargetError(src, tgt, { withinCanvasBatch = false } = {}) {
-        return checkConnectionTarget(src, tgt, undefined, state, withinCanvasBatch).error || null;
+    function getConnectionTargetError(src, tgt) {
+        return checkConnectionTarget(src, tgt).error || null;
     }
 
-    function checkConnectionTarget(src, tgt, connectionLookup, graphState = state, withinCanvasBatch = false) {
-        if ((!withinCanvasBatch && state.canvasPlanApplying) || state.historyTransitionInProgress) return { error: '画布正在修改，请稍后再连接' };
+    function checkConnectionTarget(src, tgt, connectionLookup, graphState = state) {
+        if (state.canvasPlanApplying || state.historyTransitionInProgress) return { error: '画布正在修改，请稍后再连接' };
         if (!src || !tgt || !getNodeById(src.nodeId) || !getNodeById(tgt.nodeId)) return { error: '端口不存在' };
         if (isNodeRunning(src.nodeId) || isNodeRunning(tgt.nodeId)) return { error: '节点正在运行，暂不能修改连线' };
         const rewiredId = src.rewiredFromConnection?.id;

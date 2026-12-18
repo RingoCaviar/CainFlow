@@ -78,7 +78,8 @@ import { createDesktopExit } from '../features/persistence/desktop-exit.js';
 import { createClipboardControllerApi } from '../features/ui/clipboard-controller.js';
 import { createGlobalInteractionsApi } from '../features/ui/global-interactions.js';
 import { createContextMenuControllerApi } from '../features/ui/context-menu-controller.js';
-import { createAssetKitController, prepareAssetKitNode, assetKitPorts, assetKitRequest } from '../features/workflow/asset-kit-controller.js';
+import { createAssetKitController, prepareAssetKitNode, assetKitRequest } from '../features/workflow/asset-kit-controller.js';
+import { findAssetKitConnection } from '../features/workflow/asset-kit-actions.js';
 import { createCommandPalette } from '../features/ui/command-palette.js';
 import { createParameterStyleBrushApi } from '../features/ui/parameter-style-brush.js';
 import { createExecutionVisualsController } from '../canvas/execution-visuals-controller.js';
@@ -1761,12 +1762,7 @@ async function insertAssetKit(ids, position, targetId, isCurrent = () => true) {
         return prepareAssetKitNode(id, workflowId, replacing ? targetId : `file-${crypto.randomUUID()}`, location);
     }));
     if (!current()) throw new Error('工作流已切换。');
-    if (target && !replacing) {
-        const outputs = assetKitPorts(prepared[0]);
-        const compatible = [...target.el.querySelectorAll('.node-port.input')].some(input =>
-            outputs.some(output => input.dataset.type === output.type || input.dataset.type === 'any'));
-        if (!compatible) throw new Error('目标节点没有兼容的空闲输入口。');
-    }
+    if (target && !replacing && !findAssetKitConnection(state, prepared[0], target)) throw new Error('目标节点没有兼容的空闲输入口。');
     const result = await getSessionManagerApi().applyCanvasBatch(async () => {
         if (!current() || (target && state.runningNodeIds?.has(targetId))) throw new Error('目标已变化。');
         if (replacing) {
@@ -1782,23 +1778,7 @@ async function insertAssetKit(ids, position, targetId, isCurrent = () => true) {
             if (!id) throw new Error('无法创建文件导入节点。');
             nodeIds.push(id);
             if (target) {
-                const inputs = [...target.el.querySelectorAll('.node-port.input')];
-                let edge = null;
-                for (const output of assetKitPorts(spec)) {
-                    for (const input of inputs) {
-                        if (input.dataset.type !== output.type && input.dataset.type !== 'any') continue;
-                        if (state.connections.some(connection => connection.to.nodeId === targetId && connection.to.port === input.dataset.port)
-                            && input.dataset.multiple !== 'true') continue;
-                        const src = { nodeId: id, portName: output.name, dataType: output.type, isOutput: true };
-                        const tgt = { nodeId: targetId, port: input.dataset.port, dir: 'input', type: input.dataset.type };
-                        if (!connectionsApi.getConnectionTargetError(src, tgt, { withinCanvasBatch: true })) {
-                            edge = { id: crypto.randomUUID(), from: { nodeId: id, port: output.name },
-                                to: { nodeId: targetId, port: input.dataset.port }, type: output.type };
-                            break;
-                        }
-                    }
-                    if (edge) break;
-                }
+                const edge = findAssetKitConnection(state, state.nodes.get(id), target);
                 if (!edge) throw new Error('目标节点没有兼容的空闲输入口。');
                 state.connections.push(edge);
             }

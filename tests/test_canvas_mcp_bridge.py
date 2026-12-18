@@ -219,6 +219,17 @@ class CanvasMcpServiceTests(unittest.TestCase):
             self.assertFalse(page['entries'][0]['available'])
             self.assertNotEqual(external(port, 'insert_asset_kit', {**args, 'revision': undone['revision']})[0], 200)
             self.assertNotEqual(external(port, 'delete_asset_kit', {'assetId': entry['id']})[0], 200)
+            preview = self.call(port, 'edit_canvas', {**scope, 'revision': undone['revision'],
+                'plan': {'version': 1, 'steps': [{'id': 'preview', 'type': 'ImagePreview', 'parameters': {}}], 'connections': []}})
+            target = self.call(port, 'read_canvas', {'workflowId': created['workflowId']})['nodes'][0]['id']
+            image_path = Path(config.DATA_DIR) / 'reference.png'
+            image_path.write_bytes((Path(__file__).parent / 'fixtures' / 'reference-red.png').read_bytes())
+            image = kit.add(path=image_path)['entry']
+            connected = self.call(port, 'insert_asset_kit', {**scope, 'revision': preview['revision'], 'assetId': image['id'], 'targetNodeId': target})
+            canvas = self.call(port, 'read_canvas', {'workflowId': created['workflowId']})
+            self.assertEqual(canvas['totalConnections'], 1)
+            self.assertEqual(canvas['connections'][0]['to']['nodeId'], target)
+            self.assertNotEqual(external(port, 'insert_asset_kit', {**scope, 'revision': connected['revision'], 'assetId': image['id'], 'targetNodeId': target})[0], 200)
 
     def test_snapshot_tools_create_list_derive_and_reject_destructive_actions(self):
         with running_server() as port:

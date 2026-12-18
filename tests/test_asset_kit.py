@@ -35,7 +35,8 @@ class AssetKitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             imports = FileImports(root / 'references')
-            storage = StorageService(database_path=root / 'storage.db', assets_dir=root / 'assets')
+            storage = StorageService(database_path=str(root / 'storage.db'), assets_dir=str(root / 'assets'),
+                                     temp_dir=str(root / 'temp'), exports_dir=str(root / 'exports'))
             kit = AssetKit(storage, imports)
             original = root / 'sample.txt'
             original.write_text('first', encoding='utf-8')

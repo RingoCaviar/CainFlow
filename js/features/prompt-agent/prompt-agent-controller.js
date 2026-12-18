@@ -23,7 +23,7 @@ import { AGENT_RESULT_DRAG_TYPE, beginAgentResultDrag, takeAgentResultDrag, endA
 import { renderBlueprintPreview, renderSnapshotPreview, renderAssetKitPreview, renderCanvasPlan, createCanvasMentions } from './prompt-agent-canvas-ui.js';
 import { bindImageMentionPicker } from '../ui/image-mention-picker.js';
 import { assetKitRequest } from '../workflow/asset-kit-controller.js';
-import { publicBlueprintLabel } from '../subflow-blueprints/subflow-blueprint-actions.js';
+import { publicCanvasLabel } from '../canvas-mcp/public-canvas-label.js';
 import { canvasRevisionFingerprint } from '../canvas-mcp/cainflow-app-actions.js';
 import { createSelectedReferenceClearReply, isSelectedReferenceClearRequest, promptPlanToCanvas } from './prompt-agent-canvas-plan.js';
 import { createPromptAgentInput } from './prompt-agent-input.js';
@@ -3086,8 +3086,8 @@ export function createPromptAgentController({
                 input, owner: getElements().panel, surfaces,
                 getUpstream: getUpstreamMentionImages, getScene: getSceneMentionImages,
                 getAssetKit: async () => (await assetKitRequest('list')).filter(entry => entry.kind === 'image').map(entry => ({
-                    id: `asset-kit:${entry.id}`, assetId: entry.id, kind: 'asset-kit', name: publicBlueprintLabel(entry.name) || '素材',
-                    description: publicBlueprintLabel(entry.group), searchText: entry.tags.map(publicBlueprintLabel).join(' '), available: entry.available
+                    id: `asset-kit:${entry.id}`, assetId: entry.id, kind: 'asset-kit', name: publicCanvasLabel(entry.name) || '素材',
+                    description: publicCanvasLabel(entry.group), searchText: entry.tags.map(publicCanvasLabel).join(' '), available: entry.available
                 })),
                 readThumbnail: candidate => candidate.kind === 'asset-kit' ? assetKitRequest('preview', { id: candidate.assetId }) : referenceImageCatalog?.readThumbnail(candidate),
                 getMention: getImageMention,

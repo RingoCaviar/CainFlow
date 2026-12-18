@@ -1,4 +1,5 @@
 import { publicBlueprintLabel } from '../subflow-blueprints/subflow-blueprint-actions.js';
+import { publicCanvasLabel } from '../canvas-mcp/public-canvas-label.js';
 
 function unquote(value) {
     const text = (value || '').trim();
@@ -45,8 +46,11 @@ function parseBlueprintRequest(text) {
 export function parseAgentAppRequest(value) {
     const text = String(value || '').trim().replace(/^(?:(?:请(?:帮我)?|帮我|麻烦(?:帮我)?|直接)\s*)+/, '');
     const actionText = text.replace(/[。！!]$/, '');
-    const assetList = actionText.match(/^(?:列出|查看|搜索|检索)素材夹(?:\s*(?:分组\s*[:：]\s*(.+)|\s*[:：]?\s*(.+)))?$/);
-    if (assetList) return { method: 'list_asset_kit', args: assetList[1] ? { group: unquote(assetList[1]) } : { query: unquote(assetList[2]) } };
+    const assetPage = actionText.match(/\s+第\s*(\d+)\s*页$/);
+    const assetListText = assetPage ? actionText.slice(0, assetPage.index) : actionText;
+    const assetList = assetListText.match(/^(?:列出|查看|搜索|检索)素材夹(?:\s*(?:分组\s*[:：]\s*(.+)|\s*[:：]?\s*(.+)))?$/);
+    if (assetList) return { method: 'list_asset_kit', args: { ...(assetList[1] ? { group: unquote(assetList[1]) } : { query: unquote(assetList[2]) }),
+        offset: (Number(assetPage?.[1] || 1) - 1) * 20, limit: 20 } };
     const assetInsert = actionText.match(/^(?:插入|添加)素材夹(?:条目|素材)?\s*(?:ID\s*)?([a-f0-9]{32})(?:\s*(?:并)?(?:连接到|连入)\s*(?:节点\s*)?([\w-]+))?$/i);
     if (assetInsert) return { method: 'insert_asset_kit', args: { assetId: assetInsert[1], ...(assetInsert[2] ? { targetNodeId: assetInsert[2] } : {}) }, preview: true };
     const snapshot = parseSnapshotRequest(actionText);
@@ -135,8 +139,13 @@ function insertedMessage(result) {
 export async function runAgentAppRequest({ method, args, preview }, actions, options) {
     if (method === 'list_asset_kit') {
         const page = await actions.dispatch(method, args, options);
-        return page.entries.map(entry => [entry.name, entry.id, entry.group || '未分组', ...entry.tags,
-            entry.kind, entry.available ? '可用' : '缺失'].join(' · ')).join('\n') || '没有匹配的素材。';
+        const lines = page.entries.map(entry => [entry.name, entry.id, entry.group || '未分组', ...entry.tags,
+            entry.kind, entry.available ? '可用' : '缺失'].join(' · '));
+        if (page.nextOffset !== null) {
+            const filter = args.group !== undefined ? ` 分组：${publicCanvasLabel(args.group)}` : ` ${publicCanvasLabel(args.query)}`;
+            lines.push(`下一页可输入「列出素材夹${filter} 第 ${page.nextOffset / 20 + 1} 页」。`);
+        }
+        return lines.join('\n') || '没有匹配的素材。';
     }
     if (method === 'insert_asset_kit') {
         const result = await actions.dispatch(method, args, { ...options, preview: true });

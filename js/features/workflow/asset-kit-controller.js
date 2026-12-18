@@ -1,4 +1,4 @@
-import { fileImportOutputs, normalizeFileImport, registerNativeFileDrop } from './file-import.js';
+import { normalizeFileImport, registerNativeFileDrop } from './file-import.js';
 import { confirmAction, promptInput } from '../ui/app-dialogs.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 
@@ -20,10 +20,6 @@ export async function prepareAssetKitNode(id, workflowId, nodeId, position, requ
     if (!fileImport?.id) throw new Error('素材不可用。');
     return { id: nodeId, type: 'ImageImport', importMode: 'original', fileImport, ...position,
         ...(prepared.assetKey ? { mediaAssetKeys: [prepared.assetKey] } : {}) };
-}
-
-export function assetKitPorts(node) {
-    return fileImportOutputs(node.fileImport);
 }
 
 export function createAssetKitController({ panelManager, state, getWorkflowId, insert, showToast,

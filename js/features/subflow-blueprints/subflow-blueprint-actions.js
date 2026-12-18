@@ -3,6 +3,7 @@ import { getDynamicNodePorts } from '../../nodes/node-view-factory.js';
 import { agentNodeDefinition, isReferencePort } from '../prompt-agent/prompt-agent-reference-inputs.js';
 import { normalizeNodeExecutionMode } from '../../nodes/execution-mode.js';
 import { computeBlueprintSummary } from './subflow-blueprint-model.js';
+import { publicCanvasLabel } from '../canvas-mcp/public-canvas-label.js';
 
 export const blueprintArguments = {
     list_blueprints: ['query', 'tag', 'offset', 'limit'],
@@ -17,10 +18,7 @@ function invalid(message) {
 
 // Imported records can carry arbitrary strings even in titles, IDs and tags.
 // Keep all prompt, filename, note, model and provider fields private.
-export function publicBlueprintLabel(value) {
-    if (typeof value !== 'string' || /[\\/:=\x00-\x1f]|(?:basic|bearer)\s|sk-|api[_ -]?key|token|secret|pass(?:word|wd)|pwd|authorization|密钥|密码|令牌|[a-z\d_-]{32,}/i.test(value)) return '';
-    return value;
-}
+export const publicBlueprintLabel = publicCanvasLabel;
 
 function validId(value) {
     return typeof value === 'string' && /^(?:bp_(?:ref_[\da-f]{24}|[\da-f]{12})|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/i.test(value);

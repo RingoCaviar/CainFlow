@@ -101,7 +101,9 @@ test('directory history admission and external missing state update through the 
 test('Prompt Agent mentions available asset kit images and confirms a file insertion', { timeout: 60000 }, async () => {
     const graph = { workflowId: 'kit-agent', nodes: [], connections: [] };
     await withAppBrowser({ ...graph, activeWorkflowId: graph.workflowId, activeWorkflowName: 'Kit Agent',
-        workflowTabs: [{ name: 'Kit Agent', workflowId: graph.workflowId, data: graph }], autoCheckUpdatesOnLoad: false }, async app => {
+        workflowTabs: [{ name: 'Kit Agent', workflowId: graph.workflowId, data: graph }], autoCheckUpdatesOnLoad: false,
+        providers: [{ id: 'p', name: 'test', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
+        models: [{ id: 'chat', name: 'test', modelId: 'chat', protocol: 'openai', taskType: 'chat', providerIds: ['p'] }] }, async app => {
         const png = await readFile(new URL('./fixtures/reference-red.png', import.meta.url));
         const asset = await fetch(app.server.baseUrl + '/api/storage/media-assets', {
             method: 'PUT', headers: { 'Content-Type': 'image/png', 'X-CainFlow-Media-Owner-Type': 'test-fixture',
@@ -111,16 +113,41 @@ test('Prompt Agent mentions available asset kit images and confirms a file inser
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ action: 'add', assetKey: asset.asset.asset_key, name: 'Agent red' })
         }).then(res => res.json());
+        const missing = join(app.server.dataDir, 'exports', 'missing-image.png');
+        await writeFile(missing, await readFile(new URL('./fixtures/reference-blue.png', import.meta.url)));
+        const history = await fetch(app.server.baseUrl + '/api/storage/library').then(res => res.json());
+        // A different original file avoids deduplication with the managed image.
+        const historyItem = history.items.find(item => item.relativePath === 'missing-image.png');
+        assert.ok(historyItem);
+        await fetch(app.server.baseUrl + '/api/asset-kit', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'add', historyId: historyItem.id, fileVersion: historyItem.fileVersion, name: 'Missing image' }) });
+        await rename(missing, join(app.server.dataDir, 'missing-image.png'));
         await app.evaluate("document.getElementById('btn-prompt-agent').click();const input=document.getElementById('prompt-agent-input');input.focus();input.value='@';input.setSelectionRange(1,1);input.dispatchEvent(new Event('input',{bubbles:true}))");
         await app.waitFor("document.querySelector('.image-mention-picker [data-mention-mode=asset-kit]')");
         await app.evaluate("document.querySelector('.image-mention-picker [data-mention-mode=asset-kit]').click()");
         await app.waitFor("document.querySelector('.image-mention-option img')?.naturalWidth > 0");
-        await app.evaluate("document.querySelector('.image-mention-option').click()");
+        assert.equal(await app.evaluate("[...document.querySelectorAll('.image-mention-option')].find(row=>row.textContent.includes('Missing image')).disabled"), true);
+        await app.evaluate("[...document.querySelectorAll('.image-mention-option')].find(row=>row.textContent.includes('Agent red')).click()");
         await app.waitFor("document.getElementById('prompt-agent-input').value.includes('@图片1')");
+        await app.waitFor("document.querySelector('#prompt-agent-references .prompt-agent-reference:not(.is-loading) img')?.src.startsWith('data:image/')");
+        assert.equal(await app.evaluate("document.querySelector('#prompt-agent-references img').src"), `data:image/png;base64,${png.toString('base64')}`);
+        await app.evaluate(`(() => {
+            const original = window.fetch.bind(window);
+            window.fetch = (url, options = {}) => {
+                if (String(url).includes('/proxy')) {window.assetKitAgentPayload = options.body;return Promise.resolve(Response.json({choices:[{message:{content:JSON.stringify({intent:'chat',message:'参考图已收到',promptPlan:null})}}]}));}
+                return original(url, options);
+            };
+            const input=document.getElementById('prompt-agent-input');input.value+=' 描述参考图';input.dispatchEvent(new Event('input',{bubbles:true}));
+            document.getElementById('prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+        })()`);
+        await app.waitFor("Boolean(window.assetKitAgentPayload)");
+        assert.match(await app.evaluate("String(window.assetKitAgentPayload)"), new RegExp(png.toString('base64').slice(0, 48)));
+        await app.waitFor("document.querySelector('#prompt-agent-messages').textContent.includes('参考图已收到')");
+        const before = await app.evaluate("document.querySelectorAll('#nodes-layer .node').length");
         await app.evaluate(`(() => {const input=document.getElementById('prompt-agent-input');input.value='插入素材夹条目 ID ${entry.id}';input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));})()`);
         await app.waitFor("[...document.querySelectorAll('#prompt-agent-messages button')].some(button=>button.textContent==='确认插入')");
-        assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer .node').length"), 0);
+        assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer .node').length"), before);
         await app.evaluate("[...document.querySelectorAll('#prompt-agent-messages button')].find(button=>button.textContent==='确认插入').click()");
-        await app.waitFor("document.querySelectorAll('#nodes-layer .node').length === 1 && document.querySelector('#toast-container')?.textContent.includes('已插入素材')");
+        await app.waitFor(`document.querySelectorAll('#nodes-layer .node').length === ${before + 1} && document.querySelector('#toast-container')?.textContent.includes('已插入素材')`);
     });
 });
