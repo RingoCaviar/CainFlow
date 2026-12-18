@@ -74,6 +74,7 @@
     <link rel="stylesheet" href="css/features/button-edges.css">
     <link rel="stylesheet" href="css/features/preview-controls.css">
     <link rel="stylesheet" href="css/features/canvas-organization.css">
+    <link rel="stylesheet" href="css/features/subflow-blueprints.css">
     <link rel="stylesheet" href="css/components/form-controls.css">
     <script type="module">
         import { APP_VERSION, APP_VERSION_NUMBER } from './js/core/constants.js';
@@ -268,6 +269,7 @@
                         <span class="toolbar-menu-heading">画布工具</span>
                         <button id="btn-auto-arrange" class="btn btn-ghost" type="button" title="自动整理节点">整理节点</button>
                         <button id="btn-prompt-library" class="btn btn-ghost" type="button" title="打开提示词库"><svg class="icon-sm"><use href="#icon-prompt-library" /></svg>提示词库</button>
+                        <button id="btn-blueprint-library" class="btn btn-ghost" type="button" title="打开工作流片段库">工作流片段</button>
                         <span class="toolbar-menu-heading">资源与记录</span>
                         <button id="btn-toggle-cache" class="btn btn-ghost" type="button" title="缓存管理">缓存管理</button>
                         <button id="btn-toggle-statistics" class="btn btn-ghost" type="button" title="今日请求统计"><svg class="icon-sm"><use href="#icon-statistics" /></svg>请求统计</button>
@@ -476,6 +478,54 @@
                                 <button id="btn-confirm-import-prompts" class="btn btn-primary" type="button">导入选中</button>
                                 <button id="btn-cancel-import-prompts" class="btn btn-secondary" type="button">取消</button>
                             </footer>
+                        </section>
+                    </div>
+                </section>
+            </div>
+
+            <!-- Subflow Blueprint Library Modal (ADR-0030) -->
+            <div id="blueprint-library-modal" class="modal-overlay prompt-library-overlay hidden">
+                <section class="prompt-library-panel" role="dialog" aria-modal="true" aria-labelledby="blueprint-library-title">
+                    <header class="prompt-library-header">
+                        <div class="prompt-library-title-group">
+                            <h2 id="blueprint-library-title">工作流片段库</h2>
+                            <span id="blueprint-library-count" class="prompt-library-count">0</span>
+                        </div>
+                        <div class="prompt-library-actions">
+                            <button id="btn-save-selection-blueprint" class="btn btn-primary" type="button">保存当前选区</button>
+                            <button id="btn-export-all-blueprints" class="btn btn-secondary" type="button">导出 JSON</button>
+                            <button id="btn-import-blueprints" class="btn btn-secondary" type="button">导入 JSON</button>
+                            <input id="blueprint-import-file-input" type="file" accept=".json,application/json" hidden>
+                            <button id="btn-close-blueprint-library" class="modal-close-btn" type="button" aria-label="关闭工作流片段库">&times;</button>
+                        </div>
+                    </header>
+                    <div class="prompt-library-body">
+                        <div class="prompt-library-searchbar">
+                            <input id="blueprint-library-search" type="search" aria-label="搜索工作流片段名称、描述或标签" placeholder="搜索片段名称、描述或标签…" autocomplete="off">
+                            <button id="btn-clear-blueprint-search" class="btn btn-ghost" type="button">清空搜索</button>
+                        </div>
+                        <div id="blueprint-library-tags" class="blueprint-library-tags hidden"></div>
+                        <section id="blueprint-library-grid" class="prompt-library-grid"></section>
+                        <section id="blueprint-editor" class="prompt-editor hidden" aria-labelledby="blueprint-editor-title">
+                            <div class="prompt-editor-header">
+                                <h3 id="blueprint-editor-title">保存为工作流片段</h3>
+                            </div>
+                            <label class="prompt-editor-field">
+                                <span>名称</span>
+                                <input id="blueprint-name-input" type="text" maxlength="80" autocomplete="off" placeholder="例如：扩图精修链" />
+                            </label>
+                            <label class="prompt-editor-field">
+                                <span>描述（可选）</span>
+                                <input id="blueprint-desc-input" type="text" maxlength="500" autocomplete="off" placeholder="简述该片段的用途与适用场景" />
+                            </label>
+                            <label class="prompt-editor-field">
+                                <span>标签（可选，逗号分隔）</span>
+                                <input id="blueprint-tags-input" type="text" maxlength="200" autocomplete="off" placeholder="例如：电商, 精修, 多视角" />
+                            </label>
+                            <div class="prompt-editor-actions">
+                                <button id="btn-save-blueprint-editor" class="btn btn-primary" type="button">保存</button>
+                                <button id="btn-cancel-blueprint-editor" class="btn btn-secondary" type="button">取消</button>
+                            </div>
                         </section>
                     </div>
                 </section>

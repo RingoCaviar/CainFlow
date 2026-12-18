@@ -86,6 +86,7 @@ export function createContextMenuControllerApi({
     scheduleSave = () => {},
     showToast = null,
     getCanvasOrgApi = () => null,
+    getBlueprintApi = () => null,
     documentRef = document
 }) {
     const surfaces = getSurfaceCoordinator(documentRef);
@@ -685,12 +686,13 @@ export function createContextMenuControllerApi({
             header.textContent = text;
             container.appendChild(header);
         };
-        const addItem = ({ label, action, color = '', targetGroupId = '', danger = false }) => {
+        const addItem = ({ label, action, color = '', targetGroupId = '', blueprintId = '', danger = false }) => {
             const item = documentRef.createElement('div');
             item.className = `context-menu-item${danger ? ' delete' : ''}`;
             item.dataset.orgAction = action;
             if (color) item.dataset.orgColor = color;
             if (targetGroupId) item.dataset.orgGroupId = targetGroupId;
+            if (blueprintId) item.dataset.blueprintId = blueprintId;
             if (color) {
                 const swatch = documentRef.createElement('span');
                 swatch.className = 'context-org-color-swatch';
@@ -719,6 +721,9 @@ export function createContextMenuControllerApi({
             addItem({ label: group.collapsed ? '展开分组' : '折叠分组', action: 'toggle-collapse-group', targetGroupId: group.id });
             addItem({ label: '重命名分组', action: 'rename-group', targetGroupId: group.id });
             addItem({ label: '复制分组', action: 'copy-group', targetGroupId: group.id });
+            if (getBlueprintApi?.()) {
+                addItem({ label: '保存为工作流片段...', action: 'save-group-blueprint', targetGroupId: group.id });
+            }
             addDivider();
             addHeader('分组颜色');
             for (const token of orgApi.COLORS) {
@@ -777,6 +782,9 @@ export function createContextMenuControllerApi({
             if (selectedIds.length > 0) {
                 addHeader('分组组织');
                 addItem({ label: '创建节点分组 (Ctrl+G)', action: 'create-group-from-selection' });
+                if (getBlueprintApi?.()) {
+                    addItem({ label: '保存为工作流片段...', action: 'save-selection-blueprint' });
+                }
                 const inGroups = selectedIds.some((id) => Boolean(orgApi.getGroupForNode(id)));
                 if (inGroups) {
                     addItem({ label: '移出当前分组', action: 'remove-nodes-from-group' });
@@ -797,6 +805,16 @@ export function createContextMenuControllerApi({
         addHeader('画布组织');
         addItem({ label: '新建注释便签', action: 'create-note' });
         addItem({ label: '新建节点分组', action: 'create-empty-group' });
+        const blueprintApi = getBlueprintApi?.();
+        if (blueprintApi) {
+            const cachedBlueprints = blueprintApi.getCachedBlueprints?.() || [];
+            addDivider();
+            addHeader('工作流片段');
+            for (const bp of cachedBlueprints.slice(0, 5)) {
+                addItem({ label: `插入片段：${bp.name}`, action: 'insert-blueprint', blueprintId: bp.id });
+            }
+            addItem({ label: '打开工作流片段库...', action: 'open-blueprint-library' });
+        }
         addDivider();
         container.style.display = 'block';
     }
@@ -879,6 +897,24 @@ export function createContextMenuControllerApi({
                 }
                 case 'create-note':
                     orgApi.createNote({ x: canvasPos.x, y: canvasPos.y });
+                    break;
+                case 'save-group-blueprint':
+                    if (targetGroupId) void getBlueprintApi?.()?.openSaveDialog({ sourceKind: 'group', sourceGroupId: targetGroupId });
+                    break;
+                case 'save-selection-blueprint': {
+                    const ids = state.selectedNodes.size > 0
+                        ? Array.from(state.selectedNodes)
+                        : (state.contextMenuNodeId ? [state.contextMenuNodeId] : []);
+                    if (ids.length) void getBlueprintApi?.()?.openSaveDialog({ sourceKind: 'selection', selectedNodeIds: ids });
+                    break;
+                }
+                case 'insert-blueprint':
+                    if (item.dataset.blueprintId) {
+                        void getBlueprintApi?.()?.insertBlueprint(item.dataset.blueprintId, { anchor: canvasPos, exactAnchor: true });
+                    }
+                    break;
+                case 'open-blueprint-library':
+                    void getBlueprintApi?.()?.openLibrary();
                     break;
             }
             return;

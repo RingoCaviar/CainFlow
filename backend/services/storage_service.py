@@ -54,7 +54,7 @@ CACHE_MAINTENANCE_INTERVAL_SECONDS = 5 * 60
 MEDIA_OPERATION_OWNER_GRACE_MS = 5 * 60 * 1000
 MEDIA_QUARANTINE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 DOCUMENT_NAMES = {
-    'session', 'ui_bootstrap', 'prompt_library', 'logs_state',
+    'session', 'ui_bootstrap', 'prompt_library', 'subflow_blueprints', 'logs_state',
     'request_statistics', 'update_state', 'network_detection',
     'notice_state', 'export_settings', 'viewport_state'
 }

@@ -3,7 +3,7 @@ from pathlib import Path
 
 from backend import state
 from backend import desktop_security
-from backend.routes import canvas_mcp_routes, conversation_routes, diagnostic_routes, media_routes, notification_routes, protocol_routes, settings_routes, storage_routes, update_routes, workflow_routes
+from backend.routes import canvas_mcp_routes, conversation_routes, diagnostic_routes, media_routes, notification_routes, protocol_routes, settings_routes, storage_routes, subflow_blueprint_routes, update_routes, workflow_routes
 from backend.services.http_helpers import write_error, write_text
 from backend.services.file_import import file_imports
 from backend.services.log_service import should_log_path, start_request_log
@@ -50,6 +50,8 @@ class ProxyHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
             if storage_routes.handle_get(self):
                 return
             if conversation_routes.handle_get(self):
+                return
+            if subflow_blueprint_routes.handle_get(self):
                 return
             if diagnostic_routes.handle_get(self):
                 return
@@ -140,6 +142,8 @@ class ProxyHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
                 return
             if conversation_routes.handle_post(self):
                 return
+            if subflow_blueprint_routes.handle_post(self):
+                return
             if diagnostic_routes.handle_post(self):
                 return
             if self.path == '/proxy':
@@ -171,6 +175,8 @@ class ProxyHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
                 return
             if conversation_routes.handle_delete(self):
                 return
+            if subflow_blueprint_routes.handle_delete(self):
+                return
             if should_log_path(self.path):
                 write_error(self, 404, 'Not Found')
                 return
@@ -188,6 +194,8 @@ class ProxyHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
             if storage_routes.handle_put(self):
                 return
             if conversation_routes.handle_put(self):
+                return
+            if subflow_blueprint_routes.handle_put(self):
                 return
             if should_log_path(self.path):
                 write_error(self, 404, 'Not Found')

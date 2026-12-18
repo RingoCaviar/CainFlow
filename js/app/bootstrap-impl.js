@@ -82,6 +82,7 @@ import { createCommandPalette } from '../features/ui/command-palette.js';
 import { createParameterStyleBrushApi } from '../features/ui/parameter-style-brush.js';
 import { createExecutionVisualsController } from '../canvas/execution-visuals-controller.js';
 import { createCanvasOrgControllerApi } from '../features/canvas-organization/canvas-org-controller.js';
+import { createSubflowBlueprintController } from '../features/subflow-blueprints/subflow-blueprint-controller.js';
 import { installTextContextMenu } from '../features/ui/text-context-menu.js';
 import { createErrorModalControllerApi } from '../features/ui/error-modal-controller.js';
 import { openDialogStyle1 } from '../features/ui/dialog-style-1.js';
@@ -1652,6 +1653,28 @@ function getCanvasOrgApi() {
     return registry.canvasOrgApi;
 }
 
+function getBlueprintApi() {
+    if (!registry.blueprintApi) {
+        registry.blueprintApi = createSubflowBlueprintController({
+            state,
+            canvasContainer,
+            viewportApi,
+            selectionApi,
+            addNode,
+            pushHistory,
+            updateAllConnections,
+            updatePortStyles,
+            onConnectionsChanged: () => handleNodeGraphChanged(),
+            scheduleSave,
+            showToast,
+            getCanvasOrgApi,
+            documentRef: document,
+            windowRef: window
+        });
+    }
+    return registry.blueprintApi;
+}
+
 function getSessionManagerApi() {
     if (!registry.sessionManagerApi) {
         registry.sessionManagerApi = createSessionManagerApi({
@@ -2025,7 +2048,8 @@ function getContextMenuControllerApi() {
             pushHistory,
             scheduleSave,
             showToast,
-            getCanvasOrgApi
+            getCanvasOrgApi,
+            getBlueprintApi
         });
     }
     return registry.contextMenuControllerApi;
@@ -2659,6 +2683,7 @@ function initFeatureModules() {
     helpPanelApi.initHelpPanel();
     workflowManagerApi.initWorkflow();
     getPromptLibraryApi().initPromptLibrary();
+    getBlueprintApi().init();
     promptAgentController.init();
     uiFeature.initCache();
     if (globalThis.__cainflowDesktop?.canvasJumpLists) {
@@ -2755,6 +2780,7 @@ registry.commandPaletteApi = createCommandPalette({
     openHelpPanel: () => document.getElementById('btn-help')?.click(),
     getExtraSelectionCommands: (selectedNodes) => registry.parameterBrushApi?.getCommandPaletteActions?.(selectedNodes) || [],
     getCanvasOrgApi,
+    getBlueprintApi,
     showToast
 });
 getRuntimeControllerApi().initRuntimeBindings();

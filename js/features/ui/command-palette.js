@@ -105,6 +105,7 @@ export function createCommandPalette({
     openHelpPanel = () => {},
     getExtraSelectionCommands = () => [],
     getCanvasOrgApi = () => null,
+    getBlueprintApi = () => null,
     showToast = () => {},
     documentRef = document
 }) {
@@ -450,9 +451,39 @@ export function createCommandPalette({
                 }
             ]
             : [];
+        const blueprintApi = getBlueprintApi?.();
+        const blueprintActions = blueprintApi
+            ? [
+                {
+                    id: 'action:open-blueprint-library',
+                    category: 'action',
+                    title: '打开工作流片段库',
+                    aliases: ['工作流片段', '片段库', '蓝图', 'blueprint', 'subflow'],
+                    run: () => { void blueprintApi.openLibrary(); }
+                },
+                ...(blueprintApi.hasSaveableSelection?.()
+                    ? [{
+                        id: 'action:save-subflow-blueprint',
+                        category: 'action',
+                        title: state.selectedGroupId ? '将当前分组保存为工作流片段' : '将当前选区保存为工作流片段',
+                        aliases: ['保存片段', '保存工作流片段', 'save blueprint', 'subflow'],
+                        run: () => { void blueprintApi.openSaveDialog(); }
+                    }]
+                    : []),
+                ...(blueprintApi.getCachedBlueprints?.() || []).map((bp) => ({
+                    id: `action:insert-blueprint:${bp.id}`,
+                    category: 'create',
+                    title: `插入片段：${bp.name}`,
+                    subtitle: bp.description || `${bp.summary?.nodeCount || 0} 节点`,
+                    aliases: ['插入片段', '工作流片段', 'blueprint', bp.name, ...(bp.tags || [])],
+                    run: () => { void blueprintApi.insertBlueprint(bp.id); }
+                }))
+            ]
+            : [];
         const actions = [
             ...orgCreateActions,
             ...groupRunActions,
+            ...blueprintActions,
             {
                 id: 'action:run-workflow',
                 category: 'action',
