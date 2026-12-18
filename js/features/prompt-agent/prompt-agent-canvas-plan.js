@@ -18,6 +18,11 @@ import {
 } from '../../nodes/execution-mode.js';
 import { normalizeImportNodeType } from '../workflow/file-import.js';
 import { COMMERCE_IMAGE_SET_COPY_LANGUAGES, COMMERCE_PRODUCT_INFO_LIMITS } from '../ecommerce-image-set/commerce-image-set-plan.js';
+import {
+    describeOrgPlanOperations,
+    hasMutatingOrgOperations,
+    normalizeOrgPlanOperations
+} from './prompt-agent-canvas-org-plan.js';
 
 const fail = message => { throw new Error(message); };
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -384,8 +389,14 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
     const referenceSnapshots = {};
     const selectedImages = images.filter(item => item.origins?.includes('本轮附件')
         || referencePolicy?.selection?.mode === 'explicit' && referencePolicy.selection.imageId === item.imageId);
+    const totalOps = (Array.isArray(raw?.steps) ? raw.steps.length : 0)
+        + (Array.isArray(raw?.deletes) ? raw.deletes.length : 0)
+        + (Array.isArray(raw?.groupOperations) ? raw.groupOperations.length : 0)
+        + (Array.isArray(raw?.noteOperations) ? raw.noteOperations.length : 0);
     if (!object(raw) || raw.version !== 1 || !Array.isArray(raw.steps) || !Array.isArray(raw.deletes || [])
-        || raw.steps.length + (raw.deletes?.length || 0) < 1 || raw.steps.length + (raw.deletes?.length || 0) > 100) fail('画布方案必须为 v1，包含 1 至 100 个操作');
+        || (raw.groupOperations !== undefined && !Array.isArray(raw.groupOperations))
+        || (raw.noteOperations !== undefined && !Array.isArray(raw.noteOperations))
+        || totalOps < 1 || totalOps > 100) fail('画布方案必须为 v1，包含 1 至 100 个操作');
     const deletedIds = new Set();
     const deletes = (raw.deletes || []).map(item => {
         const node = context.nodes.find(node => node.id === item?.nodeId);
@@ -677,9 +688,20 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
         ...context.connections.filter(link => steps.some(step => step.nodeId === link.to.nodeId)).map(link => link.from.nodeId),
         ...context.connections.filter(link => steps.some(step => step.nodeId === link.from.nodeId && step.type === 'ImageGenerate')).map(link => link.to.nodeId),
         ...connections.map(link => ids.has(link.from.ref) ? null : link.from.ref)].filter(Boolean))];
+    const { groupOperations, noteOperations, groupDeletedNodeIds } = normalizeOrgPlanOperations(raw, context, { steps, deletedIds });
+    for (const nodeId of groupDeletedNodeIds) {
+        if (steps.some(step => step.nodeId === nodeId)) fail('不能同时修改和删除同一分组内的节点');
+    }
+    const hasOrgOps = groupOperations.length > 0 || noteOperations.length > 0;
+    const hasOrgMutations = hasMutatingOrgOperations({ groupOperations, noteOperations });
+    const orgBaseline = hasOrgOps ? JSON.stringify({ groups: context.groups || [], notes: context.notes || [] }) : undefined;
     const plan = normalizePlanInputs({ version: 1, referenceInputChange, promptInputChange, id: globalThis.crypto?.randomUUID?.() || `plan-${Date.now()}-${Math.random()}`, workflowId: context.workflowId,
-        steps, connections, disconnects, deletes, ...(Object.keys(referenceSnapshots).length ? { referenceSnapshots } : {}), ...(sceneReferences.length ? { sceneReferences } : {}), ...(exactDisconnectAuthorization ? { exactDisconnectAuthorization } : {}),
-        ...(steps.some(step => step.patch) ? { applyInPlace: true, patchPositions: canvasPlanPatchPositions(steps, context) } : {}),
+        steps, connections, disconnects, deletes,
+        ...(groupOperations.length ? { groupOperations } : {}),
+        ...(noteOperations.length ? { noteOperations } : {}),
+        ...(orgBaseline !== undefined ? { orgBaseline } : {}),
+        ...(Object.keys(referenceSnapshots).length ? { referenceSnapshots } : {}), ...(sceneReferences.length ? { sceneReferences } : {}), ...(exactDisconnectAuthorization ? { exactDisconnectAuthorization } : {}),
+        ...(steps.some(step => step.patch) || hasOrgMutations ? { applyInPlace: true, ...(steps.some(step => step.patch) ? { patchPositions: canvasPlanPatchPositions(steps, context) } : {}) } : {}),
         deletionConnections: context.connections.filter(link => deletedIds.has(link.from.nodeId) || deletedIds.has(link.to.nodeId)),
         order, dependencies, baseline: canvasBaseline(context, dependencies), modelOverrides: {}, bindings: {}, runs: [] });
     const dynamicPorts = canvasPlanDynamicPorts(plan, context);
@@ -758,6 +780,7 @@ export function describeCanvasPlan(plan, context, { changesOnly = false, valueLi
     for (const link of plan.deletionConnections || context.connections.filter(link => deletedIds.has(link.from.nodeId) || deletedIds.has(link.to.nodeId))) {
         lines.push(`移除连线 ${endpoint(link.from.nodeId, link.from.port)} → ${endpoint(link.to.nodeId, link.to.port)}`);
     }
+    lines.push(...describeOrgPlanOperations(plan, context));
     if (changesOnly) {
         const identity = ref => {
             const step = plan.steps.find(item => item.id === ref);
@@ -827,7 +850,9 @@ export function assertCanvasPlanCurrent(plan, context) {
     const dynamicPortsChanged = plan.dynamicPorts && JSON.stringify(plan.dynamicPorts) !== JSON.stringify(canvasPlanDynamicPorts(plan, context));
     const ordinalGroupsChanged = !plan.appliedSignature && Object.entries(plan.exactDisconnectAuthorization?.ordinalGroups || {})
         .some(([targetId, groups]) => JSON.stringify(groups) !== JSON.stringify(ordinalReferenceGroups(context, targetId)));
-    if (plan.workflowId !== context.workflowId || patchPositionsChanged || dynamicPortsChanged || ordinalGroupsChanged
+    const orgChanged = plan.orgBaseline !== undefined && !plan.appliedSignature
+        && plan.orgBaseline !== JSON.stringify({ groups: context.groups || [], notes: context.notes || [] });
+    if (plan.workflowId !== context.workflowId || patchPositionsChanged || dynamicPortsChanged || ordinalGroupsChanged || orgChanged
         || plan.baseline !== canvasBaseline(baselineContext, plan.dependencies, canvasPlanExecutionNodeIds(plan))) {
         fail(plan.applyInPlace ? '相关画布内容已变化，请重新发送原指令，确认新的变更清单。'
             : '相关画布内容已变化。请在下方 Agent 输入框发送“根据当前画布重新生成方案”，确认新方案后再点击“运行”。');
@@ -846,7 +871,10 @@ export function restoreCanvasPlan(value) {
 export function projectCanvasPlan(plan) {
     if (!plan) return null;
     return { version: plan.version, id: plan.id, steps: plan.steps, connections: plan.connections,
-        disconnects: plan.disconnects || [], deletes: plan.deletes || [], deletionConnections: plan.deletionConnections || [], bindings: plan.bindings || {}, modelOverrides: plan.modelOverrides || {}, providerOverrides: plan.providerOverrides || {}, agentProviders: plan.agentProviders || {}, thinkingOverrides: plan.thinkingOverrides || {}, agentThinking: plan.agentThinking || {}, agentSizes: plan.agentSizes || {},
+        disconnects: plan.disconnects || [], deletes: plan.deletes || [], deletionConnections: plan.deletionConnections || [],
+        ...(plan.groupOperations?.length ? { groupOperations: plan.groupOperations } : {}),
+        ...(plan.noteOperations?.length ? { noteOperations: plan.noteOperations } : {}),
+        bindings: plan.bindings || {}, modelOverrides: plan.modelOverrides || {}, providerOverrides: plan.providerOverrides || {}, agentProviders: plan.agentProviders || {}, thinkingOverrides: plan.thinkingOverrides || {}, agentThinking: plan.agentThinking || {}, agentSizes: plan.agentSizes || {},
         completedSteps: plan.completedSteps || [], completedDeletions: plan.completedDeletions || [], latestAttempt: plan.runs?.at(-1) || null };
 }
 

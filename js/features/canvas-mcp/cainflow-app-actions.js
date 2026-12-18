@@ -6,7 +6,7 @@ const appActionArguments = {
     list_prompts: ['query', 'offset', 'limit'],
     save_prompt: ['name', 'content'],
     apply_prompt: ['nodeId', 'promptId', 'name', 'target'],
-    run_canvas: ['nodeIds', 'targetNodeId'],
+    run_canvas: ['nodeIds', 'targetNodeId', 'groupId'],
     stop_workflow: ['nodeIds'],
     undo_canvas: [],
     redo_canvas: []
@@ -16,12 +16,22 @@ const canvasActionMethods = new Set(['import_history', 'apply_prompt', 'run_canv
 
 export function canvasRevisionFingerprint(context) {
     const nodes = context.nodes.map(({ running, ...node }) => node);
-    return JSON.stringify([context.workflowId, nodes, context.connections, context.summary.selectedIds, context.commerceRunSettings]);
+    return JSON.stringify([context.workflowId, nodes, context.connections, context.groups || [], context.notes || [], context.summary.selectedIds, context.commerceRunSettings]);
 }
 
-export function resolveCanvasRunInput(context, { nodeIds, targetNodeId }) {
+export function resolveCanvasRunInput(context, { nodeIds, targetNodeId, groupId } = {}) {
+    const provided = [nodeIds !== undefined, targetNodeId !== undefined, groupId !== undefined].filter(Boolean).length;
+    if (provided > 1) {
+        throw new Error('nodeIds、targetNodeId 与 groupId 只能三选一，不能同时传入。');
+    }
+    if (groupId !== undefined) {
+        if (typeof groupId !== 'string' || !groupId.trim() || !(context.groups || []).some(group => group.id === groupId)) {
+            throw new Error('当前工作流中找不到指定的节点分组。');
+        }
+        return { mode: 'selected-only', groupId };
+    }
     if (targetNodeId !== undefined) {
-        if (nodeIds !== undefined || typeof targetNodeId !== 'string' || !context.nodes.some(node => node.id === targetNodeId)) {
+        if (typeof targetNodeId !== 'string' || !context.nodes.some(node => node.id === targetNodeId)) {
             throw new Error('请指定当前工作流中的一个运行终点。');
         }
         return { mode: 'target-node', targetNodeId };

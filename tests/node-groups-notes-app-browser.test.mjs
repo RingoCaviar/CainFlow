@@ -202,3 +202,79 @@ test('collapse read-only boundary wires, copy semantics, ungroup vs confirm dele
         assert.equal(await app.evaluate("Boolean(document.getElementById('note_in'))"), false);
     });
 });
+
+test('sticky note shareWithAgent toggle injects live into Prompt Agent without leaking when off or polluting memory', { timeout: 60000 }, async () => {
+    const config = {
+        autoCheckUpdatesOnLoad: false,
+        autoRetry: false,
+        models: [{ id: 'chat', modelId: 'chat', name: '受控对话', protocol: 'openai', taskType: 'chat', providerIds: ['p'] }],
+        providers: [{ id: 'p', name: '受控供应商', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
+        nodes: [
+            { id: 't1', type: 'Text', customTitle: '文案节点', text: '测试文本', x: 120, y: 120 }
+        ],
+        connections: [],
+        groups: [
+            { id: 'grp_agent', title: '文案组', color: 'teal', x: 80, y: 80, width: 340, height: 280, collapsed: false, nodeIds: ['t1'], noteIds: ['note_agent'] }
+        ],
+        notes: [
+            { id: 'note_agent', title: '创作方向', content: 'UNIQUE_STICKY_NOTE_SIGNAL_42', color: 'amber', x: 120, y: 240, width: 240, height: 140, shareWithAgent: false }
+        ]
+    };
+
+    await withAppBrowser(config, async app => {
+        await app.send('Page.addScriptToEvaluateOnNewDocument', {
+            source: `window.agentNoteRequests=[];window.agentNoteReply={intent:'chat',message:'收到'};const origFetch=window.fetch;window.fetch=async(url,options={})=>{if(String(url)==='/proxy'&&options.body){const body=JSON.parse(options.body);if(body.messages){window.agentNoteRequests.push(body);return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(window.agentNoteReply)}}]}),{headers:{'Content-Type':'application/json'}});}}return origFetch(url,options);};`
+        });
+        await reloadAppBrowser(app);
+        await app.waitFor("Boolean(document.querySelector('#note_agent .canvas-note-agent-toggle'))");
+
+        const sendPrompt = async (text) => {
+            const beforeCount = await app.evaluate("window.agentNoteRequests.length");
+            await app.evaluate(`(() => {
+                if (!document.getElementById('prompt-agent-panel').classList.contains('active')) {
+                    document.getElementById('btn-prompt-agent').click();
+                }
+                const modelBtn = document.querySelector('#prompt-agent-model + button');
+                if (modelBtn && !document.querySelector('#prompt-agent-model').value) {
+                    modelBtn.click();
+                    document.querySelector('#prompt-agent-model-menu [data-model-id=chat][data-provider-id=p]')?.click();
+                }
+                const input = document.getElementById('prompt-agent-input');
+                input.value = ${JSON.stringify(text)};
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                document.getElementById('prompt-agent-send').click();
+            })()`);
+            await app.waitFor(`window.agentNoteRequests.length === ${beforeCount + 1} && document.getElementById('prompt-agent-cancel').hidden`, 15000);
+            return app.evaluate(`window.agentNoteRequests[${beforeCount}].messages.at(-1).content`);
+        };
+
+        // 1. Default shareWithAgent=false -> private note text must NOT appear in Prompt Agent request
+        assert.equal(await app.evaluate("document.querySelector('#note_agent .canvas-note-agent-toggle').getAttribute('aria-pressed')"), 'false');
+        const firstPayloadText = await sendPrompt('第一轮提问');
+        assert.equal(firstPayloadText.includes('UNIQUE_STICKY_NOTE_SIGNAL_42'), false);
+        const firstPayload = JSON.parse(firstPayloadText);
+        assert.equal(firstPayload.sharedCanvasNotes, undefined);
+        assert.equal(firstPayload.canvas.groups.length, 1);
+        assert.equal(firstPayload.canvas.page.nodes.find(n => n.id === 't1').groupId, 'grp_agent');
+
+        // 2. Toggle shareWithAgent=true -> live-injected in sharedCanvasNotes
+        await app.evaluate("document.querySelector('#note_agent .canvas-note-agent-toggle').click()");
+        await app.waitFor("document.querySelector('#note_agent .canvas-note-agent-toggle').getAttribute('aria-pressed') === 'true'");
+        const secondPayloadText = await sendPrompt('第二轮提问');
+        const secondPayload = JSON.parse(secondPayloadText);
+        assert.equal(Array.isArray(secondPayload.sharedCanvasNotes), true);
+        assert.equal(secondPayload.sharedCanvasNotes.length, 1);
+        assert.equal(secondPayload.sharedCanvasNotes[0].content, 'UNIQUE_STICKY_NOTE_SIGNAL_42');
+        assert.equal(secondPayload.sharedCanvasNotes[0].groupId, 'grp_agent');
+        assert.equal(secondPayload.workflowMemory.includes('UNIQUE_STICKY_NOTE_SIGNAL_42'), false);
+
+        // 3. Toggle shareWithAgent=false -> immediately exits context with no memory residue
+        await app.evaluate("document.querySelector('#note_agent .canvas-note-agent-toggle').click()");
+        await app.waitFor("document.querySelector('#note_agent .canvas-note-agent-toggle').getAttribute('aria-pressed') === 'false'");
+        const thirdPayloadText = await sendPrompt('第三轮提问');
+        assert.equal(thirdPayloadText.includes('UNIQUE_STICKY_NOTE_SIGNAL_42'), false);
+        const thirdPayload = JSON.parse(thirdPayloadText);
+        assert.equal(thirdPayload.sharedCanvasNotes, undefined);
+        assert.equal(thirdPayload.workflowMemory.includes('UNIQUE_STICKY_NOTE_SIGNAL_42'), false);
+    });
+});

@@ -32,7 +32,7 @@ METHOD_ARGUMENTS = {
     'apply_prompt': REVISION_SCOPE | {'nodeId', 'promptId', 'name', 'target'},
     'edit_canvas': REVISION_SCOPE | {'plan'},
     'generate_image_batch': REVISION_SCOPE | {'prompt', 'sourceNodeIds', 'parameters', 'modelId', 'providerId', 'run'},
-    'run_workflow': REVISION_SCOPE | {'nodeIds', 'targetNodeId'},
+    'run_workflow': REVISION_SCOPE | {'nodeIds', 'targetNodeId', 'groupId'},
     'stop_workflow': REVISION_SCOPE | {'nodeIds'},
     'undo_canvas': REVISION_SCOPE,
     'redo_canvas': REVISION_SCOPE,
@@ -79,6 +79,10 @@ def _validate(method, args):
     for key in ('nodeIds', 'sourceNodeIds'):
         if key in args and (not isinstance(args[key], list) or len(args[key]) > 100 or not all(_short_id(item) for item in args[key])):
             raise CanvasMcpError(400, '节点列表格式无效。', 'invalid_arguments')
+    if 'groupId' in args and not _short_id(args.get('groupId')):
+        raise CanvasMcpError(400, '请提供有效的节点分组 ID。', 'invalid_arguments')
+    if method == 'run_workflow' and sum(key in args for key in ('nodeIds', 'targetNodeId', 'groupId')) > 1:
+        raise CanvasMcpError(400, 'nodeIds、targetNodeId 与 groupId 只能三选一。', 'invalid_arguments')
     if method == 'generate_image_batch':
         if not args.get('sourceNodeIds') or type(args.get('run', False)) is not bool:
             raise CanvasMcpError(400, '请明确指定批处理原图节点和是否运行。', 'invalid_arguments')
@@ -361,7 +365,7 @@ class CanvasMcpService:
 
     def _start_run(self, saved, args):
         workflow_id = saved['document']['workflowId']
-        input_args = {key: args[key] for key in ('nodeIds', 'targetNodeId') if key in args}
+        input_args = {key: args[key] for key in ('nodeIds', 'targetNodeId', 'groupId') if key in args}
         validation = self._worker('validate_run', {**input_args, 'imageBatch': args.get('imageBatch', False)}, saved)
         worker = CanvasWorker()
         run_id = uuid.uuid4().hex

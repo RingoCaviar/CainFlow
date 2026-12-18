@@ -186,7 +186,9 @@ export function createCanvasMcpActions({ canvasAdapter, getImageDefaults = () =>
     async function applyEdit(raw, context, args, { imageBatch = false, isCurrent } = {}) {
         if (!raw || !Array.isArray(raw.steps) || (raw.deletes !== undefined && !Array.isArray(raw.deletes))
             || (raw.connections !== undefined && !Array.isArray(raw.connections))
-            || (raw.disconnects !== undefined && !Array.isArray(raw.disconnects))) {
+            || (raw.disconnects !== undefined && !Array.isArray(raw.disconnects))
+            || (raw.groupOperations !== undefined && !Array.isArray(raw.groupOperations))
+            || (raw.noteOperations !== undefined && !Array.isArray(raw.noteOperations))) {
             throw actionError('invalid_arguments', '请提供有效的 v1 画布方案。');
         }
         const targets = raw.steps.map(step => step?.nodeId).filter(Boolean);

@@ -542,11 +542,11 @@ export function createSessionManagerApi({
             nodes: nodeSerializer.serializeNodes().filter(node => !excludeNodeIds?.has(node.id)),
             connections: state.connections.filter(edge => !excludeNodeIds?.has(edge.from.nodeId) && !excludeNodeIds?.has(edge.to.nodeId))
                 .map(connection => ({ ...connection })),
-            groups: nodeSerializer.serializeGroups().map((group) => ({
+            groups: (nodeSerializer.serializeGroups?.() || []).map((group) => ({
                 ...group,
-                nodeIds: group.nodeIds.filter((id) => !excludeNodeIds?.has(id))
+                nodeIds: (group.nodeIds || []).filter((id) => !excludeNodeIds?.has(id))
             })),
-            notes: nodeSerializer.serializeNotes()
+            notes: nodeSerializer.serializeNotes?.() || []
         })));
         snapshot.historyId = historyId;
         undoMedia.protect(snapshot, workflowId);

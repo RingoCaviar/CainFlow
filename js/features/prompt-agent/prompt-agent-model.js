@@ -17,6 +17,7 @@ import { seedreamParameterMode, imageRequestProtocolFields, normalizePromptAgent
 import { getAgentSearchAvailability, normalizeAgentSearch, getConversationSearchSources } from './prompt-agent-search-data.js';
 import { searchPromptAgent } from './prompt-agent-search.js';
 import { normalizeCanvasPlan } from './prompt-agent-canvas-plan.js';
+import { hasMutatingOrgOperations } from './prompt-agent-canvas-org-plan.js';
 import { CANVAS_CREATABLE_TYPES } from './prompt-agent-canvas-context.js';
 import { buildCanvasImageBatch, selectedCanvasImageBatchSources } from './prompt-agent-canvas-image-batch.js';
 import { excludesReferenceImages, mayUseCandidate, referenceInputChangePermission } from './prompt-agent-reference-policy.js';
@@ -57,6 +58,10 @@ function requestsCanvasCopy(text) {
 }
 
 export function setAgentCanvasApplicationMode(plan, message) {
+    if (hasMutatingOrgOperations(plan)) {
+        plan.applyInPlace = true;
+        return plan;
+    }
     if (!plan?.steps?.some(step => step.nodeId) || plan.applyInPlace
         || requestsCanvasCopy(canvasInstructionText(String(message || '')))) return plan;
     plan.applyInPlace = true;
@@ -178,8 +183,9 @@ function normalizeCanvasBatch(raw, batch, context, message) {
     return plan;
 }
 
-function canApplyAdditiveCanvasPlan(plan, context, text, images) {
-    if (!plan || plan.imageBatch || plan.deletes.length || plan.disconnects.length || plan.steps.some(step => step.nodeId)) return false;
+export function canApplyAdditiveCanvasPlan(plan, context, text, images) {
+    if (!plan || plan.imageBatch || plan.deletes.length || plan.disconnects.length
+        || plan.steps.some(step => step.nodeId) || hasMutatingOrgOperations(plan)) return false;
     const selectedIds = refersToCanvasSelection(text) ? context.summary.selectedIds : [];
     const allowed = new Set([...selectedIds, ...context.summary.mentionedIds]);
     for (const node of context.nodes) {
@@ -636,7 +642,7 @@ export async function createPromptAgentModelReply({
         }
         if (payload?.canvasRead) {
             if (!canvasContext || canvasReads.length >= 6) throw new Error('本轮画布读取已达预算，请缩小节点范围后继续；未读取内容不能确认。');
-            const detail = canvasContext.read(payload.canvasRead);
+            const detail = canvasContext.read({ ...payload.canvasRead, redactUnsharedNotes: true });
             const requestedImages = payload.canvasRead.images || [];
             if (!Array.isArray(requestedImages) || requestedImages.length > 4) throw new Error('每次画布读取最多查看四张指定原图');
             detail.imageReads = [];

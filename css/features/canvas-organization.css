@@ -374,6 +374,40 @@
     font-weight: 500;
 }
 
+.canvas-note-agent-toggle {
+    flex: 0 0 auto;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--org-note-border) 75%, transparent);
+    background: color-mix(in srgb, var(--bg-card) 55%, transparent);
+    color: var(--org-note-muted);
+    font-size: 10.5px;
+    font-weight: 500;
+    line-height: 18px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.canvas-note-agent-toggle:hover {
+    color: var(--org-note-text);
+    border-color: color-mix(in srgb, var(--org-accent) 55%, var(--org-note-border));
+    background: color-mix(in srgb, var(--org-accent) 16%, var(--bg-card));
+}
+
+.canvas-note-agent-toggle.is-active {
+    background: color-mix(in srgb, var(--org-accent) 26%, var(--bg-card));
+    border-color: var(--org-group-border-active);
+    color: var(--org-note-text);
+    font-weight: 600;
+}
+
+.canvas-note-agent-toggle:focus-visible {
+    outline: 2px solid var(--org-group-border-active);
+    outline-offset: 1px;
+}
+
 .canvas-note-body {
     flex: 1 1 auto;
     width: 100%;
@@ -440,7 +474,8 @@
 @media (prefers-reduced-motion: reduce) {
     .canvas-group,
     .canvas-note,
-    .canvas-group-btn {
+    .canvas-group-btn,
+    .canvas-note-agent-toggle {
         transition: none !important;
     }
 }

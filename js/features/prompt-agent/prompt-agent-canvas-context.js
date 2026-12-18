@@ -1,3 +1,9 @@
+import {
+    CANVAS_ORG_COLORS,
+    findGroupIdForNode,
+    findGroupIdForNote,
+    normalizeGroupsAndNotes
+} from '../canvas-organization/group-note-model.js';
 import { VISUAL_STYLE_FIELDS, VISUAL_STYLE_PRESETS, VISUAL_STYLE_DETAIL_LEVELS, normalizeVisualStyleDetailLevel, normalizeVisualStyle } from '../visual-style/visual-style.js';
 import { agentNodeDefinition as getNodeDefinition } from './prompt-agent-reference-inputs.js';
 import { publicImageProtocolFields } from './prompt-agent-parameters.js';
@@ -42,7 +48,93 @@ export const CANVAS_FIELDS = Object.freeze({
 export const CANVAS_TYPES = Object.keys(CANVAS_FIELDS);
 export const CANVAS_CREATABLE_TYPES = listNodeDefinitions().map(node => node.type);
 export const CANVAS_NODE_PATCH_FIELDS = Object.freeze(['title', 'x', 'y', 'enabled', 'executionMode']);
+export const SHARED_AGENT_NOTES_CHAR_BUDGET = 4000;
 export const cloneCanvasValue = value => JSON.parse(JSON.stringify(value));
+
+function sliceTextWithinBudget(text, maxLength) {
+    const value = String(text || '');
+    if (maxLength <= 0 || !value) return '';
+    if (value.length <= maxLength) return value;
+    let end = maxLength;
+    if (/[\uD800-\uDBFF]/.test(value[end - 1]) && /[\uDC00-\uDFFF]/.test(value[end] || '')) {
+        end -= 1;
+    }
+    return value.slice(0, Math.max(0, end));
+}
+
+export function collectSharedCanvasNotes(notes = [], groups = [], { maxTotalChars = SHARED_AGENT_NOTES_CHAR_BUDGET } = {}) {
+    const limit = Number.isInteger(maxTotalChars) && maxTotalChars > 0 ? maxTotalChars : SHARED_AGENT_NOTES_CHAR_BUDGET;
+    const shared = (Array.isArray(notes) ? notes : []).filter(note => note && note.shareWithAgent === true);
+    const result = [];
+    let used = 0;
+    let truncated = false;
+
+    for (const note of shared) {
+        const rawTitle = typeof note.title === 'string' ? note.title.trim() : '';
+        const rawContent = typeof note.content === 'string' ? note.content.trim() : '';
+        if (!rawTitle && !rawContent) continue;
+
+        const remaining = limit - used;
+        if (remaining <= 0) {
+            truncated = true;
+            break;
+        }
+        const title = sliceTextWithinBudget(rawTitle, remaining);
+        if (title.length < rawTitle.length) truncated = true;
+        const contentBudget = Math.max(0, remaining - title.length);
+        const content = sliceTextWithinBudget(rawContent, contentBudget);
+        if (content.length < rawContent.length) truncated = true;
+        if (!title && !content) {
+            truncated = true;
+            break;
+        }
+        const groupId = note.groupId !== undefined ? (note.groupId || null) : findGroupIdForNote(groups, note.id);
+        result.push({
+            id: note.id,
+            title,
+            content,
+            ...(groupId ? { groupId } : {})
+        });
+        used += title.length + content.length;
+    }
+
+    return { notes: result, truncated };
+}
+
+function projectCanvasGroup(group) {
+    return {
+        id: group.id,
+        title: group.title,
+        color: group.color,
+        x: Math.round(Number(group.x) || 0),
+        y: Math.round(Number(group.y) || 0),
+        width: Math.round(Number(group.width) || 0),
+        height: Math.round(Number(group.height) || 0),
+        collapsed: group.collapsed === true,
+        nodeIds: Array.isArray(group.nodeIds) ? [...group.nodeIds] : [],
+        noteIds: Array.isArray(group.noteIds) ? [...group.noteIds] : []
+    };
+}
+
+function projectCanvasNote(note, groupId = null, { redactUnshared = false } = {}) {
+    const shareWithAgent = note.shareWithAgent === true;
+    const base = {
+        id: note.id,
+        color: note.color,
+        x: Math.round(Number(note.x) || 0),
+        y: Math.round(Number(note.y) || 0),
+        width: Math.round(Number(note.width) || 0),
+        height: Math.round(Number(note.height) || 0),
+        shareWithAgent,
+        groupId: groupId || null
+    };
+    if (redactUnshared && !shareWithAgent) return base;
+    return {
+        ...base,
+        title: typeof note.title === 'string' ? note.title : '',
+        content: typeof note.content === 'string' ? note.content : ''
+    };
+}
 const isParameterValue = value => ['string', 'number', 'boolean'].includes(typeof value);
 const generationAliases = { aspect: 'aspectRatio', generationCount: 'count' };
 
@@ -52,7 +144,7 @@ export function projectArkVideoCanvasParameters(node) {
 }
 
 // Explicit field projection: never serialize providers, arbitrary node data or URLs.
-export function projectCanvasNode(node, running = false) {
+export function projectCanvasNode(node, running = false, { groupId = null } = {}) {
     const type = normalizeImportNodeType(node.type);
     const definition = getNodeDefinition(type);
     const original = isOriginalFileImport(node);
@@ -98,6 +190,7 @@ export function projectCanvasNode(node, running = false) {
     });
     return {
         id: node.id, type, name: node.customTitle || definition?.title || type,
+        groupId: groupId || null,
         position: { x: Number(node.x) || 0, y: Number(node.y) || 0, width: Number(node.width) || definition?.defaultWidth || 0, height: Number(node.height) || definition?.defaultHeight || 0 },
         executionMode,
         enabled: executionMode !== NODE_EXECUTION_MODES.DISABLED,
@@ -122,9 +215,14 @@ export function projectCanvasNode(node, running = false) {
     };
 }
 
-export function createCanvasContext({ workflowId, nodes, connections, selectedIds = [], mentionedIds = [], runningIds = [], getGenerationContext = null,
+export function createCanvasContext({ workflowId, nodes, connections, groups = [], notes = [], selectedIds = [], mentionedIds = [], runningIds = [], getGenerationContext = null,
     getVideoAspects = null }) {
     const runningNodeIds = new Set(runningIds);
+    const validNodeIds = new Set(nodes.map(node => node.id));
+    const normalizedOrg = normalizeGroupsAndNotes(groups, notes, { validNodeIds });
+    const projectedGroups = normalizedOrg.groups.map(projectCanvasGroup);
+    const projectedNotes = normalizedOrg.notes.map(note => projectCanvasNote(note, findGroupIdForNote(projectedGroups, note.id)));
+    const summaryNotes = normalizedOrg.notes.map(note => projectCanvasNote(note, findGroupIdForNote(projectedGroups, note.id), { redactUnshared: true }));
     const commerceNodes = nodes.filter(node => node.type === 'ECommerceImageSet');
     const unavailableCommerceOutputs = new Set();
     if (commerceNodes.length) {
@@ -143,7 +241,9 @@ export function createCanvasContext({ workflowId, nodes, connections, selectedId
         }
     }
     const projected = nodes.map(node => {
-        const output = projectCanvasNode(node, runningNodeIds.has(node.id));
+        const output = projectCanvasNode(node, runningNodeIds.has(node.id), {
+            groupId: findGroupIdForNode(projectedGroups, node.id)
+        });
         if (unavailableCommerceOutputs.has(node.id)) {
             output.assets = [];
             delete output.imageCount;
@@ -207,7 +307,7 @@ export function createCanvasContext({ workflowId, nodes, connections, selectedId
             type: source?.type || '', name: source?.name || input.from.nodeId, text, connected: true, active: Boolean(text.trim()),
             editable: source?.type === 'Text' && source.editable && source.enabled && !source.running } : null);
     }
-    const read = ({ offset = 0, nodeIds = [], connectionOffset = 0, textOffset = 0, assetOffset = 0 } = {}) => {
+    const read = ({ offset = 0, nodeIds = [], connectionOffset = 0, textOffset = 0, assetOffset = 0, redactUnsharedNotes = false } = {}) => {
         if (![offset, connectionOffset, textOffset, assetOffset].every(value => Number.isInteger(value) && value >= 0) || !Array.isArray(nodeIds)) throw new Error('画布读取参数无效');
         const candidates = nodeIds.length ? projected.filter(node => nodeIds.includes(node.id)) : projected;
         const page = []; let size = 0;
@@ -234,17 +334,25 @@ export function createCanvasContext({ workflowId, nodes, connections, selectedId
         }
         const ids = new Set(page.map(node => node.id));
         const related = links.filter(link => ids.has(link.from.nodeId) || ids.has(link.to.nodeId));
-        return { nodes: page, connections: related.slice(connectionOffset, connectionOffset + 120), connectionsOmitted: Math.max(0, related.length - connectionOffset - 120),
+        return { nodes: page, connections: related.slice(connectionOffset, connectionOffset + 120),
+            groups: cloneCanvasValue(projectedGroups),
+            notes: cloneCanvasValue(redactUnsharedNotes ? summaryNotes : projectedNotes),
+            connectionsOmitted: Math.max(0, related.length - connectionOffset - 120),
             nextConnectionOffset: connectionOffset + 120 < related.length ? connectionOffset + 120 : null,
             missingIds: nodeIds.filter(id => !projected.some(node => node.id === id)),
             total: candidates.length, nextOffset: offset + page.length < candidates.length ? offset + page.length : null };
     };
-    return { workflowId, nodes: projected, connections: links, read, commerceRunSettings,
+    const summaryPage = read({ redactUnsharedNotes: true });
+    return { workflowId, nodes: projected, connections: links, groups: projectedGroups, notes: projectedNotes, read, commerceRunSettings,
         summary: { workflowId, totalNodes: projected.length, totalConnections: links.length,
+            totalGroups: projectedGroups.length, totalNotes: projectedNotes.length,
+            groups: cloneCanvasValue(projectedGroups),
+            notes: cloneCanvasValue(summaryNotes),
+            orgColors: [...CANVAS_ORG_COLORS],
             types: projected.reduce((counts, node) => ({ ...counts, [node.type]: (counts[node.type] || 0) + 1 }), {}),
-            selectedIds, mentionedIds, page: read(), readOnlyTool: 'canvasRead: {offset?:number,nodeIds?:string[],connectionOffset?:number,textOffset?:number,assetOffset?:number,images?:{nodeId:string,index:number}[]}',
+            selectedIds, mentionedIds, page: summaryPage, readOnlyTool: 'canvasRead: {offset?:number,nodeIds?:string[],connectionOffset?:number,textOffset?:number,assetOffset?:number,images?:{nodeId:string,index:number}[]}',
             editableTypes: CANVAS_TYPES, editableFields: CANVAS_FIELDS, creatableTypes: CANVAS_CREATABLE_TYPES,
-            nodePatchFields: CANVAS_NODE_PATCH_FIELDS, unread: read().nextOffset !== null || read().connectionsOmitted > 0 } };
+            nodePatchFields: CANVAS_NODE_PATCH_FIELDS, unread: summaryPage.nextOffset !== null || summaryPage.connectionsOmitted > 0 } };
 }
 
 export function canvasBaseline(context, ids, ignoreOutputIds = []) {

@@ -594,6 +594,94 @@ class CanvasMcpServiceTests(unittest.TestCase):
             self.assertEqual(canvas['nodes'][0]['enabled'], True)
             self.assertNotEqual(patched['revision'], added['revision'])
 
+    def test_groups_notes_canvas_plan_undo_and_group_run_exclusivity(self):
+        with running_server() as port:
+            created = self.call(port, 'create_workflow')
+            wf = created['workflowId']
+            added = self.call(port, 'edit_canvas', {
+                'workflowId': wf,
+                'revision': created['revision'],
+                'plan': {
+                    'version': 1,
+                    'steps': [
+                        {'id': 't1', 'type': 'Text', 'title': '组内文本', 'parameters': {'text': 'hello'}, 'execute': False},
+                        {'id': 't2', 'type': 'Text', 'title': '组外文本', 'parameters': {'text': 'outside'}, 'execute': False},
+                    ],
+                    'groupOperations': [
+                        {'id': 'g1', 'action': 'create', 'title': '主分组', 'color': 'blue', 'nodeIds': ['t1']}
+                    ],
+                    'noteOperations': [
+                        {'id': 'n1', 'action': 'create', 'title': '备注', 'content': '只给人类看', 'color': 'amber', 'groupId': 'g1', 'shareWithAgent': False}
+                    ]
+                }
+            })
+            t1_id = added['bindings']['t1']
+            t2_id = added['bindings']['t2']
+            g1_id = added['bindings']['g1']
+            n1_id = added['bindings']['n1']
+
+            canvas = self.call(port, 'read_canvas', {'workflowId': wf})
+            nodes_by_id = {node['id']: node for node in canvas['nodes']}
+            self.assertEqual(nodes_by_id[t1_id]['groupId'], g1_id)
+            self.assertIsNone(nodes_by_id[t2_id]['groupId'])
+            self.assertEqual(len(canvas['groups']), 1)
+            self.assertEqual(canvas['groups'][0]['id'], g1_id)
+            self.assertEqual(canvas['groups'][0]['nodeIds'], [t1_id])
+            self.assertEqual(canvas['groups'][0]['noteIds'], [n1_id])
+            self.assertEqual(len(canvas['notes']), 1)
+            self.assertEqual(canvas['notes'][0]['id'], n1_id)
+            self.assertEqual(canvas['notes'][0]['groupId'], g1_id)
+            self.assertFalse(canvas['notes'][0]['shareWithAgent'])
+
+            # Update group members and note shareWithAgent, then undo_canvas rolls back atomically
+            updated = self.call(port, 'edit_canvas', {
+                'workflowId': wf,
+                'revision': added['revision'],
+                'plan': {
+                    'version': 1,
+                    'steps': [],
+                    'groupOperations': [{'action': 'update', 'groupId': g1_id, 'color': 'teal', 'addNodeIds': [t2_id]}],
+                    'noteOperations': [{'action': 'update', 'noteId': n1_id, 'shareWithAgent': True}]
+                }
+            })
+            after_update = self.call(port, 'read_canvas', {'workflowId': wf})
+            self.assertEqual(after_update['groups'][0]['color'], 'teal')
+            self.assertEqual(set(after_update['groups'][0]['nodeIds']), {t1_id, t2_id})
+            self.assertTrue(after_update['notes'][0]['shareWithAgent'])
+
+            undone = self.call(port, 'undo_canvas', {'workflowId': wf, 'revision': updated['revision']})
+            self.assertTrue(undone['changed'])
+            after_undo = self.call(port, 'read_canvas', {'workflowId': wf})
+            self.assertEqual(after_undo['groups'][0]['color'], 'blue')
+            self.assertEqual(after_undo['groups'][0]['nodeIds'], [t1_id])
+            self.assertFalse(after_undo['notes'][0]['shareWithAgent'])
+
+            # run_workflow rejects groupId combined with nodeIds or targetNodeId
+            status, payload = external(port, 'run_workflow', {
+                'workflowId': wf, 'revision': undone['revision'], 'groupId': g1_id, 'nodeIds': [t1_id]
+            })
+            self.assertEqual(status, 400)
+            self.assertEqual(payload['errorCode'], 'invalid_arguments')
+
+            status, payload = external(port, 'run_workflow', {
+                'workflowId': wf, 'revision': undone['revision'], 'groupId': g1_id, 'targetNodeId': t1_id
+            })
+            self.assertEqual(status, 400)
+            self.assertEqual(payload['errorCode'], 'invalid_arguments')
+
+            # run_workflow with groupId runs only the group's member node (t1)
+            started = self.call(port, 'run_workflow', {
+                'workflowId': wf, 'revision': undone['revision'], 'groupId': g1_id
+            })
+            self.assertEqual(started['workflowId'], wf)
+            deadline = time.monotonic() + 10
+            result = started
+            while result['status'] == 'running' and time.monotonic() < deadline:
+                time.sleep(0.05)
+                result = self.call(port, 'get_workflow_run', {'workflowId': wf, 'runId': started['runId']})
+            self.assertEqual(result['status'], 'completed')
+            self.assertEqual([row['nodeId'] for row in result['nodeResults']], [t1_id])
+
 
 if __name__ == '__main__':
     unittest.main()

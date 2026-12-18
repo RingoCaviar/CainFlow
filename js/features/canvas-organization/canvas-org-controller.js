@@ -354,6 +354,18 @@ export function createCanvasOrgControllerApi({
         el.style.width = `${note.width}px`;
         el.style.height = `${note.height}px`;
         el.classList.toggle('is-selected', state.selectedNoteId === note.id);
+        el.classList.toggle('is-shared-with-agent', note.shareWithAgent === true);
+
+        const shareBtn = el.querySelector('.canvas-note-agent-toggle');
+        if (shareBtn) {
+            const shared = note.shareWithAgent === true;
+            shareBtn.setAttribute('aria-pressed', String(shared));
+            shareBtn.classList.toggle('is-active', shared);
+            shareBtn.title = shared
+                ? '已开启「供 Agent 参考」：Prompt Agent 实时读取此便签（不写入记忆），点击关闭'
+                : '供 Agent 参考（默认关闭，开启后 Prompt Agent 实时读取此便签作为参考）';
+            shareBtn.textContent = shared ? 'Agent 参考中' : '供 Agent';
+        }
 
         const titleInput = el.querySelector('.canvas-note-title');
         if (titleInput && documentRef.activeElement !== titleInput && titleInput.value !== note.title) {
@@ -384,14 +396,23 @@ export function createCanvasOrgControllerApi({
             <div class="canvas-note-header">
                 <span class="canvas-group-color-dot" aria-hidden="true"></span>
                 <input type="text" class="canvas-note-title" placeholder="便签标题（可选）" maxlength="120" aria-label="注释便签标题">
+                <button type="button" class="canvas-note-agent-toggle" data-note-action="toggle-share-agent" aria-pressed="false" aria-label="供 Agent 参考">供 Agent</button>
             </div>
             <textarea class="canvas-note-body" placeholder="记录创作意图或备注（纯文本）..." aria-label="注释便签正文"></textarea>
             <div class="canvas-note-resize-handle" data-note-resize="se" aria-hidden="true"></div>
         `;
 
         const titleInput = el.querySelector('.canvas-note-title');
+        const shareToggle = el.querySelector('.canvas-note-agent-toggle');
         const bodyTextarea = el.querySelector('.canvas-note-body');
         const resizeHandle = el.querySelector('.canvas-note-resize-handle');
+
+        shareToggle?.addEventListener('pointerdown', (e) => e.stopPropagation());
+        shareToggle?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            selectNote(note.id);
+            toggleNoteShareWithAgent(note.id);
+        });
 
         const handleTextFocus = () => {
             noteInputUndoPushed.delete(el);
@@ -434,7 +455,7 @@ export function createCanvasOrgControllerApi({
                 startResize('note', note.id, e);
                 return;
             }
-            if (e.target.closest('.canvas-note-header') && e.target !== titleInput) {
+            if (e.target.closest('.canvas-note-header') && e.target !== titleInput && !e.target.closest('.canvas-note-agent-toggle')) {
                 startDrag('note', note.id, e);
             }
         });
@@ -759,6 +780,24 @@ export function createCanvasOrgControllerApi({
         return true;
     }
 
+    function setNoteShareWithAgent(noteId, shareWithAgent, { skipHistory = false } = {}) {
+        const note = state.notes.get(noteId);
+        if (!note) return false;
+        const nextValue = shareWithAgent === true;
+        if (Boolean(note.shareWithAgent) === nextValue) return false;
+        if (!skipHistory) pushHistory();
+        note.shareWithAgent = nextValue;
+        updateNoteElement(note);
+        scheduleSave();
+        return true;
+    }
+
+    function toggleNoteShareWithAgent(noteId, options = {}) {
+        const note = state.notes.get(noteId);
+        if (!note) return false;
+        return setNoteShareWithAgent(noteId, note.shareWithAgent !== true, options);
+    }
+
     function toggleGroupCollapsed(groupId, forceState = null) {
         const group = state.groups.get(groupId);
         if (!group) return false;
@@ -999,6 +1038,8 @@ export function createCanvasOrgControllerApi({
         startInlineGroupRename,
         setGroupColor,
         setNoteColor,
+        setNoteShareWithAgent,
+        toggleNoteShareWithAgent,
         toggleGroupCollapsed,
         ungroup,
         deleteGroupWithMembers,

@@ -744,6 +744,7 @@ export function createContextMenuControllerApi({
                 return;
             }
             addHeader('注释便签');
+            addItem({ label: `供 Agent 参考${note.shareWithAgent ? ' ✓' : ''}`, action: 'toggle-note-share-with-agent' });
             addItem({ label: '复制便签', action: 'copy-note' });
             const currentGroup = orgApi.getGroupForNote(note.id);
             if (currentGroup) {
@@ -834,6 +835,9 @@ export function createContextMenuControllerApi({
                     break;
                 case 'delete-group-with-members':
                     if (targetGroupId) void orgApi.deleteGroupWithMembers(targetGroupId);
+                    break;
+                case 'toggle-note-share-with-agent':
+                    if (targetNoteId) orgApi.toggleNoteShareWithAgent(targetNoteId);
                     break;
                 case 'copy-note':
                     if (targetNoteId) {
@@ -1288,7 +1292,7 @@ export function createContextMenuControllerApi({
         // Hide canvas node-creation sections when right-clicking a group or note directly.
         const orgSection = documentRef.getElementById('context-menu-org-actions');
         const nodeSection = documentRef.getElementById('context-menu-node-actions');
-        Array.from(contextMenu.children).forEach((child) => {
+        Array.from(contextMenu.children || []).forEach((child) => {
             if (child === orgSection || child === nodeSection) return;
             if (isDedicatedOrgTarget) {
                 child.dataset.orgPrevDisplay = child.style.display || '';

@@ -1,5 +1,6 @@
 import { projectAgentSearch, getSummarySearchSources } from './prompt-agent-search-data.js';
 import { projectCanvasPlan } from './prompt-agent-canvas-plan.js';
+import { collectSharedCanvasNotes } from './prompt-agent-canvas-context.js';
 import { readImageSize } from './prompt-agent-image-tokens.js';
 
 function isImageSource(source, protocol) {
@@ -137,8 +138,11 @@ export function createPromptAgentInput({
         return entry;
     });
     const { history, omitted } = projectHistory(conversation, images);
+    const sharedNotes = collectSharedCanvasNotes(canvasContext?.notes, canvasContext?.groups);
     const input = {
         canvas: canvasContext?.summary || null,
+        ...(sharedNotes.notes.length ? { sharedCanvasNotes: sharedNotes.notes } : {}),
+        ...(sharedNotes.truncated ? { sharedCanvasNotesTruncated: true } : {}),
         creativeTask: conversation?.creativeTask || null,
         ...(confirmedNewTask ? { confirmedNewTask: true } : {}),
         ...(taskConfirmationRetry ? { taskConfirmationRetry: true } : {}),

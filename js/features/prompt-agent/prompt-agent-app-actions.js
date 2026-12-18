@@ -9,6 +9,8 @@ export function parseAgentAppRequest(value) {
     const actionText = text.replace(/[。！!]$/, '');
     if (/^(?:运行|执行|启动)\s*(?:当前)?工作流$/.test(actionText)) return { method: 'run_canvas', args: {} };
     if (/^(?:运行|执行)\s*(?:我)?选中(?:的)?节点$/.test(actionText)) return { method: 'run_canvas', args: { selected: true } };
+    const runGroup = actionText.match(/^(?:仅|只)?(?:运行|执行)\s*(?:节点)?分组\s*(.+)$/);
+    if (runGroup && !/[？?]$/.test(runGroup[1])) return { method: 'run_canvas', args: { group: unquote(runGroup[1]) } };
     const runTo = actionText.match(/^运行到\s*(.+)$/);
     if (runTo && !/[？?]$/.test(runTo[1])) return { method: 'run_canvas', args: { target: runTo[1] } };
     const namedNodeCommand = actionText.match(/^(运行|执行|停止|中止)\s*(?:节点\s*)?(「[^」]+」|『[^』]+』|“[^”]+”|"[^"]+"|@[^@\[\]\r\n]+\[[^\]\r\n]+\])(?:\s*节点)?$/);
@@ -58,11 +60,23 @@ function findTargetNode(context, selector) {
     return matches[0].id;
 }
 
+function findTargetGroup(context, selector) {
+    if (!context?.workflowId) throw new Error('请先打开要编辑的 CainFlow 工作流。');
+    const explicitId = selector.match(/^ID\s+(\S+)$/i)?.[1];
+    const name = unquote(selector);
+    const groups = context.groups || [];
+    const matches = groups.filter(group => explicitId ? group.id === explicitId : (group.id === name || group.title === name));
+    if (matches.length > 1) throw new Error('画布中有同名分组，请使用分组 ID 指定目标。');
+    if (!matches.length) throw new Error('当前画布找不到指定节点分组。');
+    return matches[0].id;
+}
+
 export async function runAgentAppRequest({ method, args }, actions, options) {
     if (method === 'run_canvas' || method === 'stop_workflow') {
         const scope = args.selected ? { nodeIds: options?.context?.summary.selectedIds || [] }
-            : args.target ? { targetNodeId: findTargetNode(options?.context, args.target) }
-                : args.node ? { nodeIds: [findTargetNode(options?.context, args.node)] } : {};
+            : args.group ? { groupId: findTargetGroup(options?.context, args.group) }
+                : args.target ? { targetNodeId: findTargetNode(options?.context, args.target) }
+                    : args.node ? { nodeIds: [findTargetNode(options?.context, args.node)] } : {};
         const result = await actions.dispatch(method, scope, options);
         if (method === 'run_canvas') return result.started ? '已启动指定范围的运行。' : '该运行未启动，请检查画布中的节点状态。';
         return result.stopped ? '已请求停止指定范围内的运行。' : '指定范围内没有可停止的运行。';

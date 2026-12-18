@@ -20,6 +20,8 @@ import { nodeBounds, findNearbyNodePosition, findViewportNodePosition, setNodePo
 import { isPromptLibraryWrite, validatePromptLibraryWrite } from './prompt-agent-apply-library-prompt.js';
 import { rememberWorkflowMediaOperation } from '../media/workflow-media-operation.js';
 import { updateCommerceImageSetCopyLanguage, updateCommerceProductInfoField } from '../ecommerce-image-set/commerce-image-set-plan.js';
+import { serializeGroupRecord, serializeNoteRecord } from '../canvas-organization/group-note-model.js';
+import { applyOrgOperationsToLists } from './prompt-agent-canvas-org-plan.js';
 
 const controlFields = { text: 'text', filename: 'filename', resizeMode: 'resize-mode', scalePercent: 'scale-percent',
     targetWidth: 'target-width', targetHeight: 'target-height', keepAspect: 'keep-aspect', quality: 'quality',
@@ -44,7 +46,7 @@ function generationReferenceTargetIds(plan, recorded = []) {
 
 export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNodes, getWorkflowId, addNode, removeNode, onNodesRemoved = () => {},
     nodeAdapter, session, save, persistInPlace = save, graphChanged, origin, getImageAsset, saveWorkflowNodeMediaAsset, cancelWorkflowNodeMediaOperation, runWorkflow, cancelNode, focusNode,
-    renameNode, setNodesEnabled, setNodesExecutionMode }) {
+    renameNode, setNodesEnabled, setNodesExecutionMode, getCanvasOrgApi = null }) {
     const activePlans = new Map();
     const executionConfigs = new Map();
     const arkVideo = node => node?.type === 'VideoGenerate' && node.generationInputProjection?.protocolId === ARK_VIDEO_PROTOCOL_ID;
@@ -62,6 +64,8 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
                 return node.fileImport ? { ...node, fileImportStatus: live?.fileImportStatus } : node;
             }),
             connections: state.connections,
+            groups: Array.from(state.groups?.values?.() || []).map(serializeGroupRecord),
+            notes: Array.from(state.notes?.values?.() || []).map(serializeNoteRecord),
             selectedIds: selectedIds ?? (includeSelection ? [...state.selectedNodes] : []), mentionedIds, runningIds: [...(state.runningNodeIds || [])],
             getGenerationContext: id => nodeAdapter?.getContext(id),
             getVideoAspects: id => Array.from(parameterControl(state.nodes?.get(id), 'aspect')?.options || [])
@@ -241,6 +245,7 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
         const configurationSnapshot = cloneCanvasValue({ models: state.models, providers: state.providers });
         const proposed = validateGraph(plan, connectionBase);
         const signature = JSON.stringify({ sizes, steps: plan.steps, connections: plan.connections, disconnects: plan.disconnects || [], deletes: plan.deletes || [],
+            groupOperations: plan.groupOperations || [], noteOperations: plan.noteOperations || [],
             models: Object.fromEntries(Object.entries(selected).map(([id, config]) => [id, { modelId: config.model.id, providerId: config.provider.id, thinking: config.thinking }])) });
         const alreadyApplied = plan.appliedSignature === signature && plan.steps.every(step => state.nodes.has(plan.bindings?.[step.id]));
         if (!alreadyApplied && libraryStep) validatePromptLibraryWrite(plan, libraryStep, initialContext);
@@ -272,6 +277,7 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
         if (JSON.stringify([...latestRecreation.missingIds]) !== JSON.stringify([...recreation.missingIds])) throw new Error('准备期间画布节点发生变化，请重试应用');
         const bindings = { ...(plan.bindings || {}) };
         const additive = plan.templateId && !(plan.deletes || []).length
+            && !(plan.groupOperations || []).length && !(plan.noteOperations || []).length
             && plan.steps.every(step => !step.nodeId && !state.nodes.has(bindings[step.id]))
             && (plan.connections || []).every(edge => plan.steps.some(step => step.id === edge.to.ref))
             && (plan.disconnects || []).every(edge => plan.steps.some(step => step.id === edge.ref));
@@ -433,6 +439,32 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
                         .map(node => nodeBounds(node, zoom));
                     layoutIndependentCanvasNodes(gridNodes, { viewport, occupied: gridObstacles, zoom });
                 }
+                if (plan.groupOperations?.length || plan.noteOperations?.length || plan.deletes?.length) {
+                    const alreadyDeleted = new Set((plan.deletes || []).map(item => item.nodeId));
+                    const orgResult = applyOrgOperationsToLists({
+                        groups: Array.from(state.groups?.values?.() || []).map(serializeGroupRecord),
+                        notes: Array.from(state.notes?.values?.() || []).map(serializeNoteRecord),
+                        nodes: [...state.nodes.values()].map(node => ({ id: node.id, ...nodeBounds(node, zoom) })),
+                        groupOperations: plan.groupOperations || [],
+                        noteOperations: plan.noteOperations || [],
+                        bindings,
+                        deletedNodeIds: [...alreadyDeleted]
+                    });
+                    for (const nid of orgResult.deletedMemberNodeIds) {
+                        if (alreadyDeleted.has(nid) || !state.nodes.has(nid)) continue;
+                        await removeNode(nid, { onlyId: true, skipHistory: true, showToast: false, notifyReferences: false });
+                        if (state.nodes.has(nid)) throw new Error('无法删除分组内节点，画布未修改');
+                    }
+                    const orgApi = getCanvasOrgApi?.();
+                    if (orgApi?.loadGroupsAndNotes) {
+                        orgApi.loadGroupsAndNotes(orgResult.groups, orgResult.notes);
+                    } else if (state.groups instanceof Map && state.notes instanceof Map) {
+                        state.groups.clear();
+                        for (const group of orgResult.groups) state.groups.set(group.id, group);
+                        state.notes.clear();
+                        for (const note of orgResult.notes) state.notes.set(note.id, note);
+                    }
+                }
                 submittedConnections = [...state.connections];
                 graphChanged(connectionTopologyChange(before, submittedConnections, Object.values(bindings)));
                 plan.completedSteps = (plan.completedSteps || []).filter(id => !recreation.affectedSteps.includes(id));
@@ -445,6 +477,9 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
                 plan.referenceManifest = referenceManifest(appliedContext.nodes, state.connections, generationReferenceTargetIds(plan), executionIds);
                 plan.dependencies = [...new Set([...plan.dependencies, ...Object.values(bindings)])];
                 plan.baseline = batchBaseline(plan, appliedContext, executionIds);
+                if (plan.orgBaseline !== undefined) {
+                    plan.orgBaseline = JSON.stringify({ groups: appliedContext.groups || [], notes: appliedContext.notes || [] });
+                }
                 if (plan.patchPositions) plan.patchPositions = canvasPlanPatchPositions(plan.steps, appliedContext);
                 const dynamicPorts = canvasPlanDynamicPorts(plan, appliedContext);
                 if (dynamicPorts.length) plan.dynamicPorts = dynamicPorts;

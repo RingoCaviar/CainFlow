@@ -72,8 +72,15 @@ function textSplit(node, text) {
     return count ? parts.slice(0, count) : parts;
 }
 
-function collectRunOptions(nodes, nodeIds, targetNodeId, imageBatch) {
-    if (nodeIds !== undefined && targetNodeId !== undefined) throw savedExecutionError('input');
+function collectRunOptions(nodes, groups, nodeIds, targetNodeId, groupId, imageBatch) {
+    const provided = [nodeIds !== undefined, targetNodeId !== undefined, groupId !== undefined].filter(Boolean).length;
+    if (provided > 1) throw savedExecutionError('input');
+    if (groupId !== undefined) {
+        if (typeof groupId !== 'string' || !groupId.trim() || !groups.some(group => group?.id === groupId)) {
+            throw savedExecutionError('input');
+        }
+        return { mode: 'selected-only', groupId, imageBatch };
+    }
     if (nodeIds !== undefined) {
         if (!Array.isArray(nodeIds) || !nodeIds.length || nodeIds.some(id => !nodes.has(id))) throw savedExecutionError('input');
         return { mode: 'selected-only', selectedNodeIds: [...new Set(nodeIds)], imageBatch };
@@ -85,23 +92,24 @@ function collectRunOptions(nodes, nodeIds, targetNodeId, imageBatch) {
     return { mode: 'all', imageBatch };
 }
 
-export function planSavedWorkflowExecution({ document, nodeIds, targetNodeId, imageBatch = false }) {
+export function planSavedWorkflowExecution({ document, nodeIds, targetNodeId, groupId, imageBatch = false }) {
     const saved = migrateLegacyWorkflowData(structuredClone(document));
     if (!Array.isArray(saved?.nodes) || !Array.isArray(saved.connections)) throw savedExecutionError('input');
     const nodes = new Map(saved.nodes.map(node => {
         const fields = { ...node.data, ...node };
         return [node.id, { ...fields, data: fields, saved: node }];
     }));
-    const options = collectRunOptions(nodes, nodeIds, targetNodeId, imageBatch);
-    const plan = resolveWorkflowExecutionPlan({ nodes, connections: saved.connections }, options,
+    const groups = Array.isArray(saved.groups) ? saved.groups : [];
+    const options = collectRunOptions(nodes, groups, nodeIds, targetNodeId, groupId, imageBatch);
+    const plan = resolveWorkflowExecutionPlan({ nodes, connections: saved.connections, groups }, options,
         { isFixedTextChatWithCachedResult: fixedChat });
     const enabledNodeIds = plan?.executionOrder.filter(id => nodes.get(id).enabled !== false) ?? [];
     return { document: saved, nodes, plan, enabledNodeIds };
 }
 
-export async function executeSavedWorkflow({ document, models = [], providers = [], nodeIds, targetNodeId,
+export async function executeSavedWorkflow({ document, models = [], providers = [], nodeIds, targetNodeId, groupId,
     signal, getNodeSignal, isNodeStopped = () => false, imageBatch = false, loadMedia, loadFileValue, getHistoryEntry, saveMedia, commitGeneration, requestProvider }) {
-    const { document: saved, nodes, plan, enabledNodeIds } = planSavedWorkflowExecution({ document, nodeIds, targetNodeId, imageBatch });
+    const { document: saved, nodes, plan, enabledNodeIds } = planSavedWorkflowExecution({ document, nodeIds, targetNodeId, groupId, imageBatch });
     if (!plan) return { outcome: 'no-execution', nodeResults: [], document: saved };
     const state = { nodes, connections: saved.connections, models, providers, activeWorkflowId: saved.workflowId };
 

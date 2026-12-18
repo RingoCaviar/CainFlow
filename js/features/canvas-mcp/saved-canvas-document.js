@@ -9,6 +9,7 @@ import { imageParameterCapabilities } from '../prompt-agent/prompt-agent-model.j
 import { resolveAgentParameterPatch } from '../prompt-agent/prompt-agent-parameters.js';
 import { resolveDraftImageSize } from '../prompt-agent/prompt-agent-size.js';
 import { validateCanvasPlanGraph } from '../prompt-agent/prompt-agent-canvas-plan.js';
+import { applyOrgOperationsToLists } from '../prompt-agent/prompt-agent-canvas-org-plan.js';
 import { getImageAspectOptionsForProtocol, getImageResolutionOptionsForProtocol } from '../execution/image-generation-size.js';
 import { getEffectiveProtocol, getModelProviders, getResolvedProviderForModel } from '../execution/provider-request-utils.js';
 import { getProtocol } from '../execution/protocols/index.js';
@@ -100,6 +101,8 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
             return arkVideo(node) ? projectArkVideoCanvasParameters(snapshot) : snapshot;
         }),
         connections: document.connections,
+        groups: document.groups || [],
+        notes: document.notes || [],
         runningIds,
         getVideoAspects(id) {
             if (!arkVideo(document.nodes.find(item => item.id === id))) return null;
@@ -203,8 +206,22 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
                     }
                 }
             }
+            const orgResult = applyOrgOperationsToLists({
+                groups: next.groups || [],
+                notes: next.notes || [],
+                nodes: next.nodes,
+                groupOperations: plan.groupOperations || [],
+                noteOperations: plan.noteOperations || [],
+                bindings,
+                deletedNodeIds: [...deleted]
+            });
+            for (const nid of orgResult.deletedMemberNodeIds) deleted.add(nid);
             next.nodes = next.nodes.filter(node => !deleted.has(node.id));
-            next.connections = connections.map(link => ({ ...link, id: link.id || `conn_${crypto.randomUUID()}` }));
+            next.connections = connections
+                .filter(link => !deleted.has(link.from?.nodeId) && !deleted.has(link.to?.nodeId))
+                .map(link => ({ ...link, id: link.id || `conn_${crypto.randomUUID()}` }));
+            next.groups = orgResult.groups;
+            next.notes = orgResult.notes;
             document = next;
             updatedDocument = next;
             return { bindings, steps: plan.steps };

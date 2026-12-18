@@ -101,6 +101,47 @@ class CanvasDeletion(BaseModel):
     nodeId: str
 
 
+CanvasOrgColor = Literal['neutral', 'blue', 'teal', 'amber', 'rose', 'violet']
+
+
+class CanvasGroupOperation(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+
+    action: Literal['create', 'update', 'ungroup', 'delete']
+    id: str | None = Field(default=None, description='Optional plan-local ref for a newly created group.')
+    groupId: str | None = Field(default=None, description='Existing group ID for update, ungroup or delete.')
+    title: Annotated[str, Field(min_length=1, max_length=120)] | None = None
+    color: CanvasOrgColor | None = None
+    x: FiniteFloat | None = None
+    y: FiniteFloat | None = None
+    width: FiniteFloat | None = None
+    height: FiniteFloat | None = None
+    collapsed: StrictBool | None = None
+    nodeIds: NodeIds | None = None
+    addNodeIds: NodeIds | None = None
+    removeNodeIds: NodeIds | None = None
+    noteIds: NodeIds | None = None
+    addNoteIds: NodeIds | None = None
+    removeNoteIds: NodeIds | None = None
+
+
+class CanvasNoteOperation(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+
+    action: Literal['create', 'update', 'delete']
+    id: str | None = Field(default=None, description='Optional plan-local ref for a newly created note.')
+    noteId: str | None = Field(default=None, description='Existing note ID for update or delete.')
+    title: Annotated[str, Field(max_length=120)] | None = None
+    content: Annotated[str, Field(max_length=20000)] | None = None
+    color: CanvasOrgColor | None = None
+    x: FiniteFloat | None = None
+    y: FiniteFloat | None = None
+    width: FiniteFloat | None = None
+    height: FiniteFloat | None = None
+    groupId: str | None = Field(default=None, description='Group ID (existing or plan-local ref) or empty string to remove from group.')
+    shareWithAgent: StrictBool | None = None
+
+
 class CanvasPlan(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
@@ -109,6 +150,8 @@ class CanvasPlan(BaseModel):
     deletes: list[CanvasDeletion] = Field(default_factory=list, max_length=100)
     connections: list[CanvasConnection] = Field(default_factory=list, max_length=200)
     disconnects: list[CanvasDisconnect] = Field(default_factory=list, max_length=200)
+    groupOperations: list[CanvasGroupOperation] = Field(default_factory=list, max_length=100)
+    noteOperations: list[CanvasNoteOperation] = Field(default_factory=list, max_length=100)
 
 
 def call_canvas(port: int, token: str, method: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -287,12 +330,12 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
 
     @mcp.tool(annotations=RUN)
     async def run_workflow(workflowId: str, revision: str, nodeIds: NodeIds | None = None,
-                           targetNodeId: str | None = None) -> dict[str, Any]:
-        """Run the specified saved workflow, only nodeIds, or up to targetNodeId. Poll get_workflow_run for the result."""
-        if nodeIds is not None and targetNodeId is not None:
-            raise ToolError('Provide nodeIds or targetNodeId, or omit both to run the workflow.')
+                           targetNodeId: str | None = None, groupId: str | None = None) -> dict[str, Any]:
+        """Run the specified saved workflow, only nodeIds, up to targetNodeId, or only the members of groupId. Poll get_workflow_run for the result."""
+        if sum(value is not None for value in (nodeIds, targetNodeId, groupId)) > 1:
+            raise ToolError('Provide at most one of nodeIds, targetNodeId, or groupId, or omit all to run the workflow.')
         return await call('run_workflow', workflowId=workflowId, revision=revision,
-                          **{key: value for key, value in {'nodeIds': nodeIds, 'targetNodeId': targetNodeId}.items() if value is not None})
+                          **{key: value for key, value in {'nodeIds': nodeIds, 'targetNodeId': targetNodeId, 'groupId': groupId}.items() if value is not None})
 
     @mcp.tool(annotations=EDIT)
     async def stop_workflow(workflowId: str, revision: str, nodeIds: NodeIds | None = None) -> dict[str, Any]:
