@@ -553,10 +553,22 @@ class CanvasMcpServiceTests(unittest.TestCase):
             self.assertEqual(requests, [])
             confirmation = waiting['costConfirmation']
             self.assertEqual(confirmation['estimate']['calls'], 1)
+            bad_status, _ = external(port, 'confirm_run_cost', {'workflowId': scope['workflowId'], 'runId': waiting['runId'],
+                    'revision': confirmation['revision'], 'confirmationId': 'expired', 'allow': True})
+            self.assertNotEqual(bad_status, 200)
+            self.assertEqual(requests, [])
             self.call(port, 'confirm_run_cost', {'workflowId': scope['workflowId'], 'runId': waiting['runId'],
                     'revision': confirmation['revision'], 'confirmationId': confirmation['id'], 'allow': True})
             result = self.wait_for_run(port, scope['workflowId'], waiting['runId'])
             self.assertEqual(result['status'], 'completed', result)
+            self.assertEqual(len(requests), 1)
+            current = self.call(port, 'read_canvas', {'workflowId': scope['workflowId']})
+            waiting = self.call(port, 'run_workflow', {'workflowId': scope['workflowId'], 'revision': current['revision']})
+            confirmation = waiting['costConfirmation']
+            self.call(port, 'confirm_run_cost', {'workflowId': scope['workflowId'], 'runId': waiting['runId'],
+                    'revision': confirmation['revision'], 'confirmationId': confirmation['id'], 'allow': False})
+            denied = self.wait_for_run(port, scope['workflowId'], waiting['runId'])
+            self.assertEqual(denied['status'], 'stopped', denied)
             self.assertEqual(len(requests), 1)
 
     def test_gif_and_svg_results_keep_their_bytes_in_history_and_mcp(self):

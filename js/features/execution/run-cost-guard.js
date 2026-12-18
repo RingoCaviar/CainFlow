@@ -23,19 +23,20 @@ export function createRunCostGuard({ estimate, limits, authorize, batch = false 
     const config = normalizeRunCostLimits(limits);
     const rows = [];
     const totals = {};
-    const confirmed = { calls: 0, totals: {}, unknownCurrencies: new Set() };
+    const confirmed = { calls: 0, totals: {}, unknownCosts: new Set() };
+    const unknownIdentity = (row, cost) => JSON.stringify([row.modelId ?? null, row.providerId ?? null, cost.currency, cost.unit, cost.reason]);
     let explicitlyConfirmed = false, stopped = false, calls = 0, queue = Promise.resolve();
     const aggregate = () => ({ calls, totals: { ...totals }, rows: rows.slice(), unknownCalls: 0, unknownCosts: rows.filter(row => row.unknown.length).length });
     const acceptRange = approved => {
         explicitlyConfirmed = true;
         confirmed.calls = Math.max(confirmed.calls, approved.calls);
         for (const [currency, amount] of Object.entries(approved.totals)) confirmed.totals[currency] = Math.max(confirmed.totals[currency] || 0, amount);
-        for (const row of approved.rows) for (const cost of row.unknown) confirmed.unknownCurrencies.add(cost.currency);
+        for (const row of approved.rows) for (const cost of row.unknown) confirmed.unknownCosts.add(unknownIdentity(row, cost));
     };
     const ask = async (next, reasons) => {
         if (!await authorize(next, reasons)) {
             stopped = true;
-            throw new Error('用户取消超出运行成本确认范围的调用');
+            throw new DOMException('用户取消超出运行成本确认范围的调用', 'AbortError');
         }
         acceptRange(next);
     };
@@ -46,7 +47,7 @@ export function createRunCostGuard({ estimate, limits, authorize, batch = false 
         },
         beforeSubmission(model, provider, settings = {}, usage = { request: 1 }) {
             const reservation = queue.then(async () => {
-                if (stopped) throw new Error('运行成本确认已取消');
+                if (stopped) throw new DOMException('运行成本确认已取消', 'AbortError');
                 const cost = estimateReferenceCost(model?.referencePrices, provider?.id, settings, usage);
                 const row = { modelId: model?.id, providerId: provider?.id, calls: 1, ...cost };
                 const next = aggregate(); next.calls++;
@@ -56,7 +57,7 @@ export function createRunCostGuard({ estimate, limits, authorize, batch = false 
                 if (explicitlyConfirmed) {
                     if (next.calls > confirmed.calls) reasons.push('新增调用超出已确认范围');
                     for (const [currency, amount] of Object.entries(next.totals)) if (amount > (confirmed.totals[currency] || 0)) reasons.push(`${currency} 费用超出已确认范围`);
-                    if (cost.unknown.some(item => !confirmed.unknownCurrencies.has(item.currency))) reasons.push('新增未知费用超出已确认范围');
+                    if (cost.unknown.some(item => !confirmed.unknownCosts.has(unknownIdentity(row, item)))) reasons.push('新增未知费用超出已确认范围');
                 }
                 if (reasons.length) await ask(next, reasons);
                 calls = next.calls;
@@ -69,10 +70,20 @@ export function createRunCostGuard({ estimate, limits, authorize, batch = false 
     };
 }
 
-export function requestCostUsage(node, model) {
+export function requestCostUsage(node, model, overrides = {}) {
     const data = { ...node?.data, ...node };
     const task = model?.taskType;
-    const duration = Number(data.protocolParams?.duration ?? data.doubaoDuration ?? data.duration);
-    return { settings: { resolution: data.protocolParams?.resolution ?? data.resolution, aspectRatio: data.protocolParams?.size ?? data.aspectRatio ?? data.aspect, quality: data.quality },
-        usage: { request: 1, ...(task === 'image' ? { image: 1 } : {}), ...(task === 'video' && duration > 0 ? { videoSecond: duration } : {}) } };
+    const parameters = { ...data, ...overrides.settings, ...data.protocolParams, ...overrides.settings?.protocolParams, ...overrides.requestBody };
+    const duration = Number(parameters.duration ?? parameters.doubaoDuration);
+    const imageCount = Math.max(1, Number(parameters.sequential_image_generation_options?.max_images ?? parameters.n ?? 1) || 1);
+    return { settings: { resolution: parameters.resolution, aspectRatio: parameters.size ?? parameters.aspect_ratio ?? parameters.aspectRatio ?? parameters.aspect, quality: parameters.quality },
+        usage: { request: 1, ...(task === 'image' ? { image: imageCount } : {}), ...(task === 'video' && duration > 0 ? { videoSecond: duration } : {}), ...overrides.usage } };
+}
+
+export async function reserveRunCost(state, node, model, provider, overrides = {}) {
+    overrides.signal?.throwIfAborted();
+    if (!state.runCostGuard) return;
+    const { settings, usage } = requestCostUsage(node, model, overrides);
+    await state.runCostGuard.beforeSubmission(model, provider, settings, usage);
+    overrides.signal?.throwIfAborted();
 }

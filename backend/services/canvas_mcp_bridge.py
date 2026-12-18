@@ -446,8 +446,9 @@ class CanvasMcpService:
             pending = run.get('costConfirmation') if run else None
             if (not run or run['workflowId'] != args.get('workflowId') or run['status'] != 'running' or not pending
                     or pending['id'] != args.get('confirmationId') or pending['revision'] != args.get('revision')
-                    or run.get('costDecision') is not None or not isinstance(args.get('allow'), bool)):
+                    or run.get('costDecision') is not None or run.get('costCancelled') or not isinstance(args.get('allow'), bool)):
                 raise CanvasMcpError(409, '成本确认已失效，请读取当前运行状态。', 'stale_confirmation')
+            self._read(run['workflowId'], run['revision'])
             run['costDecision'] = args['allow']
             run['costEvent'].set()
             return {**_result_status(run), 'confirmed': args['allow']}
@@ -553,7 +554,7 @@ class CanvasMcpService:
             run = self._active_run(workflow_id)
             if not run:
                 return {'stopped': 0}
-            if node_ids is None:
+            if node_ids is None or (run.get('costConfirmation') and set(node_ids) >= set(run['nodeIds'])):
                 run['costCancelled'] = True
                 if run.get('costEvent'):
                     run['costEvent'].set()

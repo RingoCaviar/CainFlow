@@ -1,7 +1,7 @@
 import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl, originalFileRequestHeaders } from '../workflow/file-import.js';
 import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileMime, modelFileRejection, prepareModelFileAttachments, previewFileAttachments } from './model-file-attachments.js';
 import { normalizeVisualStyle, resolveVisualStyle, visualStyleKey, VISUAL_STYLE_FIELDS } from '../visual-style/visual-style.js';
-import { requestCostUsage } from './run-cost-guard.js';
+import { reserveRunCost } from './run-cost-guard.js';
 import { resolveCommerceImageSetStyle } from '../ecommerce-image-set/commerce-art-direction.js';
 import { analyzeVisualStyle } from '../visual-style/visual-style-analysis.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
@@ -624,7 +624,7 @@ export function createExecutionCoreApi({
                         body.layer_decomposition && item.z_index > 0 ? 'png' : body.output_format);
                     return result.dataUrl || (result.url && await blobToDataUrl(await downloadGeneratedImage(result.url, signal)));
                 } });
-            }, { nodeType: 'ImageGenerate', onOutcome: finish }).finally(async () => {
+            }, { nodeType: 'ImageGenerate', onOutcome: finish, costUsage: { signal, requestBody: body } }).finally(async () => {
                 if (run.unpublished.size) {
                     const assets = [...run.unpublished.keys()];
                     await releaseWorkflowNodeMediaAssets(assets, workflowId, id);
@@ -1497,10 +1497,7 @@ export function createExecutionCoreApi({
     }
 
     async function runTrackedProviderRequest(node, apiCfg, modelCfg, url, requestFn, { onOutcome, ...options } = {}) {
-        if (state.runCostGuard) {
-            const { settings, usage } = requestCostUsage(node, modelCfg);
-            await state.runCostGuard.beforeSubmission(modelCfg, apiCfg, settings, usage);
-        }
+        await reserveRunCost(state, node, modelCfg, apiCfg, options.costUsage);
         const recordOutcome = createProviderRequestOutcomeRecorder(node, apiCfg, modelCfg, url, options);
         let result;
         try {
@@ -2010,7 +2007,7 @@ export function createExecutionCoreApi({
                     description: commerceDetailDirection,
                     runRequest: (request, execute, shot) => {
                         const onOutcome = startCommerceRequestLog(node, request, { action: commerceAction, shot, signal });
-                        return runTrackedProviderRequest(node, request.provider, request.model, sanitizeRequestUrl(request.url), execute, { onOutcome });
+                        return runTrackedProviderRequest(node, request.provider, request.model, sanitizeRequestUrl(request.url), execute, { onOutcome, costUsage: { signal, requestBody: request.requestBody } });
                     } });
                 signal?.throwIfAborted();
                 const current = normalizeCommerceImageSetState(node.data?.commerceImageSet);
@@ -2548,7 +2545,7 @@ export function createExecutionCoreApi({
                         const onOutcome = startWorkflowImageRequestLog(node, request, {
                             title: `画面风格 · 提取风格 · ${request.model.name || request.model.modelId}`, operation: 'analyze-style', signal
                         });
-                        return runTrackedProviderRequest(node, request.provider, request.model, sanitizeRequestUrl(request.url), execute, { onOutcome });
+                        return runTrackedProviderRequest(node, request.provider, request.model, sanitizeRequestUrl(request.url), execute, { onOutcome, costUsage: { signal, requestBody: request.requestBody } });
                     } });
                 if (visualStyleKey(node.data.visualStyle) !== before) throw new Error('风格已编辑，请重新提取。');
                 node.data.visualStyle = style;
@@ -2820,6 +2817,7 @@ export function createExecutionCoreApi({
                             return imageData;
                         }, {
                             nodeType: 'ImageGenerate',
+                            costUsage: { signal, settings },
                             onOutcome: prepared ? (success, error) => finishRequestLog?.(success, error) : undefined
                         });
                     };
@@ -3014,7 +3012,7 @@ export function createExecutionCoreApi({
                         }
 
                         return { imageData, metadata: protocol === 'seedream' ? seedreamResultMetadata(result, response.headers) : undefined };
-                    }, { nodeType: 'ImageGenerate' });
+                    }, { nodeType: 'ImageGenerate', costUsage: { signal, settings, requestBody } });
 
                     const imageData = requestResult.imageData;
                     await saveImageGenerationHistoryEntry({
@@ -3208,7 +3206,7 @@ export function createExecutionCoreApi({
                             throw err;
                         }
                         return resultText;
-                    }, { nodeType: 'TextChat' });
+                    }, { nodeType: 'TextChat', costUsage: { signal } });
                 } else {
                     const headers = getProxyHeaders(url, 'POST', {
                         ...diagnosticHeaders,
@@ -3250,7 +3248,7 @@ export function createExecutionCoreApi({
                             throw err;
                         }
                         return resultText;
-                    }, { nodeType: 'TextChat' });
+                    }, { nodeType: 'TextChat', costUsage: { signal } });
                 }
 
                 if (!responseText) {

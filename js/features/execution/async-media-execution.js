@@ -21,7 +21,7 @@ import {
     resolveProviderUrl
 } from './provider-request-utils.js';
 import { getProtocolSnapshot } from './protocols/index.js';
-import { requestCostUsage } from './run-cost-guard.js';
+import { reserveRunCost } from './run-cost-guard.js';
 import { ARK_VIDEO_PROTOCOL_ID, compileVideoProtocol, isDeclaredVideoProtocol } from './protocols/video-protocol-compiler.js';
 import { buildMultipartFormData } from './protocols/multipart-transport-adapter.js';
 import { getPrimaryTextInput } from './execution-data-utils.js';
@@ -152,10 +152,7 @@ export function createAsyncMediaExecutionApi({
     }
 
     async function runTrackedProviderRequest(node, apiCfg, modelCfg, url, requestFn, options = {}) {
-        if (state.runCostGuard && !options.polling) {
-            const { settings, usage } = requestCostUsage(node, modelCfg);
-            await state.runCostGuard.beforeSubmission(modelCfg, apiCfg, settings, usage);
-        }
+        if (!options.polling) await reserveRunCost(state, node, modelCfg, apiCfg, options.costUsage);
         const recordOutcome = createProviderRequestOutcomeRecorder(node, apiCfg, modelCfg, url, options);
         try {
             const result = await requestFn();
@@ -667,7 +664,7 @@ export function createAsyncMediaExecutionApi({
                     url,
                     requestBody: null
                 });
-            }, { nodeType: 'ImageGenerate' });
+            }, { nodeType: 'ImageGenerate', polling: true });
             if (result?.imageData) return result;
             addLog('info', `图片异步轮询响应: ${modelCfg.name} (${attempt}/${maxAttempts})`, '已收到服务器返回', {
                 url,
@@ -839,7 +836,7 @@ export function createAsyncMediaExecutionApi({
                         imageTaskId,
                         responseStatus: response.status
                     };
-                }, { nodeType: 'ImageGenerate' });
+                }, { nodeType: 'ImageGenerate', costUsage: { signal, requestBody } });
                 if (createResultPayload.recoveredImage?.dataUrl) {
                     const imageData = await finalizeAsyncImageGeneration(node, {
                         imageTaskId: `recovered:${Date.now()}`,
@@ -1326,7 +1323,7 @@ export function createAsyncMediaExecutionApi({
                     videoId,
                     responseStatus: response.status
                 };
-            }, { nodeType: 'VideoGenerate' });
+            }, { nodeType: 'VideoGenerate', costUsage: { signal, requestBody } });
             const { createResult, videoId, responseStatus } = createResultPayload;
             const createSummary = getVideoCreateResponseSummary(createResult, videoId);
             commitVideoGenerateOutputs(node, {
