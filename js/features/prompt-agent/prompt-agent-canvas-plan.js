@@ -513,7 +513,6 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
             fail(`节点类型 ${step.type} 仅支持基础画布操作`);
         }
         if (step.type === 'ECommerceImageSet' && execute) fail('电商套图编辑请使用 execute: false。');
-        if (step.type === 'BatchSweep' && execute) fail('批量矩阵实验目前仅支持配置预览，请使用 execute: false。');
         for (const [key, value] of Object.entries(parameters)) {
             if (step.type === 'BatchSweep' && key === 'batchSweep') {
                 parameters = { ...parameters, batchSweep: readBatchSweep(value) };

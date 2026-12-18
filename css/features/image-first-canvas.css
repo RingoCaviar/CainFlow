@@ -1770,6 +1770,9 @@ html:root #canvas-container .node.node-generate.image-first-card > .node-body { 
 .batch-sweep-settings details > summary { cursor: pointer; margin-block: 4px; }
 .batch-sweep-settings :is(p, span) { overflow-wrap: anywhere; }
 .batch-sweep-summary { padding: 12px; color: var(--text-secondary); }
+.batch-sweep-results { padding: 4px 12px; color: var(--text-secondary); }
+.batch-sweep-thumbnails { display: flex; gap: 4px; overflow-x: auto; }
+.batch-sweep-thumbnails img { flex: 0 0 56px; width: 56px; height: 56px; object-fit: cover; border-radius: 6px; }
 .image-parameter-panel .node-parameter-grid { gap: 10px 12px; }
 .image-parameter-panel .node-advanced-parameters { padding: 0; border: 0; background: transparent; }
 .image-parameter-panel .image-parameter-setting-bar button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

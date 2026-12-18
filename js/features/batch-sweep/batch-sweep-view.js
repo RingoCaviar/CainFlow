@@ -7,9 +7,11 @@ const fieldLabels = { aspectRatio: '宽高比', resolution: '分辨率', customW
 export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave }) {
     const root = node.el.querySelector('[data-batch-sweep-settings]');
     const summary = node.el.querySelector('[data-batch-sweep-summary]');
+    const resultRoot = node.el.querySelector('[data-batch-sweep-results]');
     if (!root || !summary) return;
     const document = root.ownerDocument;
     let signature = '';
+    let resultSignature = '';
     const create = (tag, text = '') => {
         const element = document.createElement(tag);
         element.textContent = text;
@@ -69,6 +71,26 @@ export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave }) {
         const { models, providers } = state;
         const inputs = readBatchSweepInputs(new Map([...state.nodes.values()].map(source => [source.id, projectBatchSweepSource(source)])), state.connections, node.id);
         const choices = listBatchSweepModels(models, providers);
+        const round = node.data.batchSweepRound;
+        const assets = node.data.mediaAssetKeys || [];
+        const images = node.data.imageList || node.data.images || node.imageDataList || [];
+        const currentResults = JSON.stringify([round, assets, images.map(image => typeof image === 'string' ? image.length : 0)]);
+        if (resultRoot && currentResults !== resultSignature) {
+            resultSignature = currentResults;
+            resultRoot.replaceChildren();
+            if (round) {
+                const completed = round.combinations.filter(item => item.status === 'completed').length;
+                const failed = round.combinations.filter(item => item.status === 'failed').length;
+                resultRoot.append(create('p', `${completed}/${round.combinations.length} 已完成 · ${failed} 失败`));
+                const grid = create('div'); grid.className = 'batch-sweep-thumbnails';
+                for (const item of round.combinations) for (const result of item.results) {
+                    const image = images[assets.indexOf(result.assetKey)];
+                    if (!image || typeof image !== 'string') continue;
+                    const thumbnail = create('img'); thumbnail.src = image; thumbnail.alt = item.prompt; grid.append(thumbnail);
+                }
+                resultRoot.append(grid);
+            }
+        }
         const currentSignature = JSON.stringify([config, inputs, choices, Boolean(state.isRunning || node.isClone)]);
         if (signature === currentSignature) return;
         signature = currentSignature;

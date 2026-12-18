@@ -17,7 +17,7 @@ export function projectBatchSweepSource(node) {
 
 export function readBatchSweepInputs(sources, connections, nodeId) {
     const prompts = [], references = [];
-    let pending = false;
+    let pendingPrompts = false, pendingReferences = false;
     for (const edge of orderInputConnections('BatchSweep', connections.filter(connection => connection.to.nodeId === nodeId))) {
         const source = sources.get(edge.from.nodeId);
         if (!source || source.enabled === false) continue;
@@ -34,12 +34,12 @@ export function readBatchSweepInputs(sources, connections, nodeId) {
                 value = edge.from.port === 'text' && source.mergeOutputEnabled ? parts : parts?.[Number(edge.from.port.slice(5)) - 1];
             } else if (edge.from.port === 'text') value = source.texts?.length ? source.texts : source.text;
             const supplied = (Array.isArray(value) ? value : [value]).filter(item => typeof item === 'string' && item.trim());
-            if (!supplied.length) pending = true;
+            if (!supplied.length) pendingPrompts = true;
             prompts.push(...supplied);
         } else if (edge.to.port === 'referenceImages') {
-            if (!source.imageCount) pending = true;
+            if (!source.imageCount) pendingReferences = true;
             for (let index = 0; index < source.imageCount; index++) references.push({ nodeId: source.id, port: edge.from.port, index });
         }
     }
-    return { prompts, references, pending };
+    return { prompts, references, pending: pendingPrompts || pendingReferences, pendingPrompts, pendingReferences };
 }

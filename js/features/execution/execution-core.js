@@ -2,6 +2,8 @@ import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl, original
 import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileMime, modelFileRejection, prepareModelFileAttachments, previewFileAttachments } from './model-file-attachments.js';
 import { normalizeVisualStyle, resolveVisualStyle, visualStyleKey, VISUAL_STYLE_FIELDS } from '../visual-style/visual-style.js';
 import { reserveRunCost } from './run-cost-guard.js';
+import { generateSavedImages } from '../canvas-mcp/saved-canvas-provider-execution.js';
+import { batchSweepResultKeys, createBatchSweepGenerationNode, runBatchSweepRound } from '../batch-sweep/batch-sweep-runner.js';
 import { resolveCommerceImageSetStyle } from '../ecommerce-image-set/commerce-art-direction.js';
 import { analyzeVisualStyle } from '../visual-style/visual-style-analysis.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
@@ -1263,6 +1265,7 @@ export function createExecutionCoreApi({
 
     function getCachedOutputValue(node, portName, resolvedInputs) {
         if (!node || isNodeDisabled(node)) return undefined;
+        if (node.type === 'BatchSweep' && portName === 'image') return undefined;
         if (isNodeBypassed(node)) {
             const resolved = resolveBypassUpstreamEdge(state, node, portName);
             if (resolved.status === 'resolved') {
@@ -2534,6 +2537,46 @@ export function createExecutionCoreApi({
     }
 
     const nodeHandlers = {
+        BatchSweep: async (node, inputs, signal) => {
+            const workflowId = getActiveWorkflowId();
+            const images = new Map();
+            const references = normalizeImageList(inputs.referenceImages);
+            const prompts = [inputs.prompt].flat().filter(value => typeof value === 'string');
+            const publishRound = round => {
+                const keys = batchSweepResultKeys(round);
+                node.data.batchSweepRound = structuredClone(round);
+                node.data.mediaAssetKeys = keys;
+                node.data.imageAssetKey = keys[0] || '';
+                node.data.imageCount = keys.length;
+                node.data.imageAssetReady = keys.length > 0;
+                node.data.imageList = keys.map(key => images.get(key)).filter(Boolean);
+                node.refreshBatchSweep?.();
+                onNodeResultUpdated(node.id);
+                scheduleSave();
+            };
+            const round = await runBatchSweepRound(node.data.batchSweep, { models: state.models, providers: state.providers, prompts, references, signal,
+                onUpdate: publishRound,
+                execute: async (combination, publish) => {
+                    const generationNode = createBatchSweepGenerationNode(node, combination);
+                    const publishImage = async image => {
+                        signal?.throwIfAborted();
+                        await saveImageGenerationHistoryEntry({ nodeId: node.id, image, prompt: combination.prompt, model: combination.modelId });
+                        const asset = await saveWorkflowNodeMediaAsset(image, workflowId, node.id, node.activeMediaOperationId);
+                        if (!asset?.asset_key) throw new Error('实验图片未能保存');
+                        rememberWorkflowMediaOperation(node, [asset]);
+                        images.set(asset.asset_key, image);
+                        return publish({ assetKey: asset.asset_key });
+                    };
+                    const groupRun = createSeedreamRunResults(publishImage, () => {});
+                    await generateSavedImages(generationNode, { prompt: combination.prompt, referenceImages: references }, {
+                        state, signal, resolveMentions: resolveRequestMentions, publishImage, groupRun,
+                        requestProvider: request => fetchRef('/proxy', { method: 'POST', headers: getProxyHeaders(request.url, request.method, request.headers), body: request.body, signal: request.signal })
+                    });
+                }
+            });
+            if (!batchSweepResultKeys(round).length && !signal?.aborted) throw new Error('批量实验尚无成功结果');
+            return { image: [] };
+        },
         ECommerceImageSet: executeCommerceImageSet,
         VisualStyle: async (node, inputs, signal, { visualStyleFields } = {}) => {
             if (visualStyleFields) {

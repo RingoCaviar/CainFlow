@@ -7,8 +7,9 @@ import { getCommerceRunPreflight } from './commerce-run-preflight.js';
 import { planSavedWorkflowExecution, fixedChat } from '../canvas-mcp/saved-canvas-planning.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
 import { countPromptText } from '../prompt-agent/prompt-agent-token-budget.js';
+import { buildBatchSweep, readBatchSweep } from '../batch-sweep/batch-sweep.js';
 
-const paidTypes = new Set(['ImageGenerate', 'VideoGenerate', 'TextChat', 'ArkInference', 'ECommerceImageSet', 'ProductRetouch']);
+const paidTypes = new Set(['ImageGenerate', 'BatchSweep', 'VideoGenerate', 'TextChat', 'ArkInference', 'ECommerceImageSet', 'ProductRetouch']);
 const unknown = Symbol('unknown-input');
 
 function settingsFor(node, documentRef) {
@@ -105,6 +106,20 @@ export function estimateWorkflowCost(state, plan, { documentRef, isFixedTextChat
         if (!willRun(node) || !paidTypes.has(node.type)) continue;
         const data = { ...node.data, ...node };
         const settings = settingsFor(node, documentRef);
+        if (node.type === 'BatchSweep') {
+            const config = readBatchSweep(data.batchSweep);
+            const incoming = plan.inputConnectionsByNode[nodeId] || [];
+            const known = incoming.filter(edge => !hasDynamicAncestor(state.nodes.get(edge.from.nodeId)));
+            const projected = readBatchSweepInputs(sources, known, nodeId);
+            const hasUnknownPrompts = projected.pendingPrompts || incoming.some(edge => edge.to.port === 'prompt' && !known.includes(edge));
+            const preview = buildBatchSweep(config, { models: state.models, providers: state.providers, ...projected });
+            for (const combination of preview.combinations.filter(item => !item.error)) {
+                const count = combination.parameters.count || 1;
+                addRow(node, { ...combination.parameters, modelId: combination.modelId, providerId: combination.providerId }, count, { request: count, image: count });
+            }
+            if (hasUnknownPrompts) for (const row of config.models) addRow(node, row, null, { request: null, image: null });
+            continue;
+        }
         if (node.type === 'ECommerceImageSet') {
             const info = commerce.get(node.id), config = data.commerceImageSet || {};
             const calls = info?.issue ? null : info?.generateCount ?? null;

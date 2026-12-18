@@ -450,6 +450,10 @@ export function serializeRuntimeNode(node, doc) {
             serialized.textPreviewIndex = Math.max(0, parseInt(node.textPreviewIndex || '0', 10) || 0);
         }
     }
+    if (node.type === 'BatchSweep') {
+        serialized.batchSweep = clonePlainValue(node.data?.batchSweep);
+        if (node.data?.batchSweepRound) serialized.batchSweepRound = clonePlainValue(node.data.batchSweepRound);
+    }
     if (node.type === 'TextSplit') {
         serialized.text = node.data?.text || '';
         serialized.delimiter = readElementControlValue(doc, `${node.id}-delimiter`, node.data?.delimiter || '');
@@ -1028,6 +1032,12 @@ export function createWorkflowRuntimeManager({
         } else delete node.imageGenerationRequestImages;
 
         if (runtimeNode.data?.visualStyleSnapshot !== undefined) node.data.visualStyleSnapshot = clonePlainValue(runtimeNode.data.visualStyleSnapshot);
+        if (runtimeNode.type === 'BatchSweep') {
+            for (const field of ['batchSweepRound', 'mediaAssetKeys', 'imageAssetKey', 'imageCount', 'imageAssetReady', 'imageList']) {
+                if (runtimeNode.data?.[field] !== undefined) node.data[field] = clonePlainValue(runtimeNode.data[field]);
+            }
+            node.refreshBatchSweep?.();
+        }
         if (runtimeNode.type === 'VisualStyle') {
             node.data.visualStyle = clonePlainValue(runtimeNode.data.visualStyle);
             node.refreshVisualStyle?.();

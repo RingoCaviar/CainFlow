@@ -605,6 +605,7 @@ export function createWorkflowRunnerApi({
     }
 
     function getPreservedNodeDataForReset(node) {
+        if (node?.type === 'BatchSweep') return { batchSweep: node.data?.batchSweep };
         if (node?.type === 'ImageSave') return { ...(node.data || {}), filename: readImageSaveFilename(node) };
         if (['ImageMerge', 'ECommerceImageSet', 'ProductRetouch', 'VisualStyle'].includes(node?.type)) return { ...(node.data || {}) };
         if (node?.type === 'ImageCompare') return { ...(node.data || {}), comparePosition: node.comparePosition ?? node.data?.comparePosition ?? 50 };

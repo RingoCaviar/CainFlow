@@ -2,7 +2,6 @@ import { isSeedreamLayerMode } from '../execution/seedream-layers.js';
 import { consumeSeedreamResults } from '../execution/seedream-group-response.js';
 import { isSeedreamMultiResult } from '../execution/seedream-groups.js';
 import { imageVariantId, seedreamResultMetadata } from '../execution/seedream.js';
-import { setTimeout as delay } from 'node:timers/promises';
 import { getPrimaryTextInput } from '../execution/execution-data-utils.js';
 import { buildImageRequestPrompt, createImageRequestPlan } from '../execution/image-request-plan.js';
 import { buildOpenAiImageEditFormData } from '../execution/openai-image-edit-form.js';
@@ -26,6 +25,22 @@ const imageDataPattern = /^data:(image\/(?:png|jpeg|webp|gif|svg\+xml));base64,(
 import { savedExecutionError } from './saved-canvas-planning.js';
 import { reserveRunCost } from '../execution/run-cost-guard.js';
 export { savedExecutionError } from './saved-canvas-planning.js';
+
+function delay(ms, _value, { signal } = {}) {
+    signal?.throwIfAborted();
+    return new Promise((resolve, reject) => {
+        const abort = () => { clearTimeout(timer); reject(signal.reason); };
+        const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve(); }, ms);
+        signal?.addEventListener('abort', abort, { once: true });
+    });
+}
+
+async function blobDataUrl(blob) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += 16384) binary += String.fromCharCode(...bytes.subarray(offset, offset + 16384));
+    return `data:${blob.type};base64,${btoa(binary)}`;
+}
 
 
 function providerFailure(status) {
@@ -71,7 +86,7 @@ async function providerResponse(requestProvider, request, attachments) {
 
 async function inlineImage(value, requestProvider, signal, { allowRemote = false } = {}) {
     const match = typeof value === 'string' && value.match(imageDataPattern);
-    if (match) return new Blob([Buffer.from(match[2], 'base64')], { type: match[1].toLowerCase() });
+    if (match) return new Blob([Uint8Array.from(atob(match[2]), value => value.charCodeAt(0))], { type: match[1].toLowerCase() });
     if (!allowRemote || typeof value !== 'string' || !/^https?:\/\//i.test(value)) throw savedExecutionError('input');
     const response = await providerResponse(requestProvider, { url: value, method: 'GET', headers: {}, signal });
     const blob = await response.blob();
@@ -128,7 +143,7 @@ export async function generateSavedImages(node, inputs, { state, signal, request
                     const result = extractImageResult(provider, { data: [item] }, model, body.layer_decomposition && item.z_index > 0 ? 'png' : body.output_format);
                     if (result?.dataUrl) return result.dataUrl;
                     const blob = await inlineImage(result.url, requestProvider, signal, { allowRemote: true });
-                    return `data:${blob.type};base64,${Buffer.from(await blob.arrayBuffer()).toString('base64')}`;
+                    return blobDataUrl(blob);
                 }
             });
             continue;
@@ -139,7 +154,7 @@ export async function generateSavedImages(node, inputs, { state, signal, request
         let dataUrl = result?.dataUrl;
         if (!dataUrl && result?.url) {
             const image = await inlineImage(result.url, requestProvider, signal, { allowRemote: true });
-            dataUrl = `data:${image.type};base64,${Buffer.from(await image.arrayBuffer()).toString('base64')}`;
+            dataUrl = await blobDataUrl(image);
         }
         if (!imageDataPattern.test(dataUrl || '')) throw savedExecutionError('no_image_in_response');
         await publishImage(dataUrl, protocol === 'seedream' ? seedreamResultMetadata(responseBody, response.headers) : undefined);
@@ -249,7 +264,7 @@ export async function generateSavedVideos(node, inputs, { state, signal, request
         const download = await providerResponse(requestProvider, { ...result, method: 'GET', signal });
         const video = await download.blob();
         if (!video.size || !/^video\/[\w.+-]+$/i.test(video.type)) throw savedExecutionError('no_video_in_response');
-        const dataUrl = `data:${video.type};base64,${Buffer.from(await video.arrayBuffer()).toString('base64')}`;
+        const dataUrl = await blobDataUrl(video);
         await publishVideo({ dataUrl, id, status: 'completed', prompt });
     }
 }

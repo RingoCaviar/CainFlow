@@ -1916,6 +1916,7 @@ export function createNodeLifecycleApi({
         }
         if (normalizedType === 'BatchSweep') {
             nodeData.data.batchSweep = readBatchSweep(effectiveRestoreData?.batchSweep ?? effectiveRestoreData?.data?.batchSweep);
+            nodeData.data.batchSweepRound = effectiveRestoreData?.batchSweepRound ?? effectiveRestoreData?.data?.batchSweepRound;
         }
         if (normalizedType === 'CustomParams') {
             const restoredParams = Array.isArray(effectiveRestoreData?.params)

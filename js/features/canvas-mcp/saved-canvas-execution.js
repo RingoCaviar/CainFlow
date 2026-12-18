@@ -14,6 +14,7 @@ import {
 } from '../execution/execution-data-utils.js';
 import { planSavedWorkflowExecution, fixedChat } from './saved-canvas-planning.js';
 import { estimateWorkflowCost } from '../execution/workflow-cost-estimate.js';
+import { batchSweepResultKeys, createBatchSweepGenerationNode, runBatchSweepRound } from '../batch-sweep/batch-sweep-runner.js';
 import { createRunCostGuard, reserveRunCost } from '../execution/run-cost-guard.js';
 export { planSavedWorkflowExecution } from './saved-canvas-planning.js';
 import { buildInputBatches, shouldRunNodeForEachInput } from '../execution/workflow-runner.js';
@@ -27,7 +28,7 @@ import { generateSavedImages, generateSavedVideos, runSavedConversation, savedEx
 
 export const SAVED_EXECUTABLE_TYPES = Object.freeze([
     'Text', 'TextMerge', 'TextSplit', 'CustomParams', 'TextChat', 'ImageImport', 'ImagePreview', 'ImageMerge',
-    'ImageCompare', 'VisualStyle', 'CameraControl', 'ImageGenerate', 'VideoGenerate', 'ArkInference'
+    'ImageCompare', 'VisualStyle', 'CameraControl', 'ImageGenerate', 'BatchSweep', 'VideoGenerate', 'ArkInference'
 ]);
 
 const imageData = /^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/i;
@@ -165,6 +166,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             const inputs = await collectInputs(node, state.connections.filter(edge => edge.to.nodeId === node.id), resolvingParams);
             return entriesForNumberedPorts(inputs, port + '_').flatMap(([, value]) => port === 'image' ? normalizeImageList(value) : getTextInputList(value));
         }
+        if (port === 'image' && node.type === 'BatchSweep') return [];
         if (port === 'image') return savedImages(node);
         if (port === 'video' && node.type === 'VideoGenerate') return node.data.videos || node.data.video;
         if (port === 'style' && node.type === 'VisualStyle') return normalizeVisualStyle(node.data.visualStyle);
@@ -363,6 +365,27 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 generationRevision.completeAttempt(recipe, { succeeded: true, partial });
                 writeNode(node, { generationRevision: node.data.generationRevision, isSucceeded: true });
                 return output;
+            }
+            case 'BatchSweep': {
+                const references = normalizeImageList(inputs.referenceImages);
+                const prompts = [inputs.prompt].flat().filter(value => typeof value === 'string');
+                const round = await runBatchSweepRound(node.data.batchSweep, { models, providers, prompts, references, signal: nodeSignal,
+                    onUpdate(current) {
+                        const keys = batchSweepResultKeys(current);
+                        writeNode(node, { batchSweepRound: structuredClone(current), mediaAssetKeys: keys, imageAssetKey: keys[0] || '', imageCount: keys.length, imageAssetReady: keys.length > 0 });
+                    },
+                    async execute(combination, publish) {
+                        const publishImage = async image => {
+                            const [assetKey] = await storeImages(node, [image], nodeSignal);
+                            return publish({ assetKey });
+                        };
+                        const groupRun = createSeedreamRunResults(publishImage, () => {});
+                        await generateSavedImages(createBatchSweepGenerationNode(node, combination), { prompt: combination.prompt, referenceImages: references },
+                            { ...providerContext, publishImage, groupRun });
+                    }
+                });
+                if (!batchSweepResultKeys(round).length && !nodeSignal?.aborted) throw savedExecutionError('no_image_in_response');
+                return { image: [] };
             }
             case 'VideoGenerate': {
                 const batches = shouldRunNodeForEachInput(node, inputs) ? buildInputBatches(node, inputs) : [inputs];

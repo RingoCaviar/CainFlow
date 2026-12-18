@@ -201,6 +201,7 @@ export function projectCanvasNode(node, running = false, { groupId = null } = {}
         hasReusableResult,
         running, editable: CANVAS_TYPES.includes(type) && node.isClone !== true,
         patchable: definition?.type === type && node.isClone !== true, parameters,
+        ...(type === 'BatchSweep' && (node.batchSweepRound || node.data?.batchSweepRound) ? { batchSweepRound: cloneCanvasValue(node.batchSweepRound || node.data.batchSweepRound) } : {}),
         ...(commerceDetailPage ? { commerceDetailPage } : {}),
         ...(seedream ? { seedream } : {}),
         ...(fileImport ? { fileImport: {

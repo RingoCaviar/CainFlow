@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { runBatchSweepRound } from '../js/features/batch-sweep/batch-sweep-runner.js';
+import { executeSavedWorkflow } from '../js/features/canvas-mcp/saved-canvas-execution.js';
+import { estimateSavedWorkflowCost } from '../js/features/execution/workflow-cost-estimate.js';
+import '../js/features/execution/protocols/openai.js';
+
+const config = { models: [{ modelId: 'm', providerId: 'p', axes: {} }], prompts: ['one', 'bad', 'three'], axes: {}, excluded: [] };
+const models = [{ id: 'm', taskType: 'image', modelId: 'gpt-image-1', protocol: 'openai', providerIds: ['p'] }];
+const providers = [{ id: 'p' }];
+
+test('batch round keeps independent failure positions and publishes each successful combination', async () => {
+    const updates = [];
+    const result = await runBatchSweepRound(config, { models, providers, references: ['ref'],
+        execute: async (combination, publish) => {
+            if (combination.prompt === 'bad') throw new Error('provider failure');
+            await publish({ assetKey: `media:${combination.prompt}` });
+        }, onUpdate: round => updates.push(structuredClone(round)) });
+    assert.deepEqual(result.combinations.map(item => [item.status, item.results.map(image => image.assetKey)]), [
+        ['completed', ['media:one']], ['failed', []], ['completed', ['media:three']]
+    ]);
+    assert.equal(updates.some(round => round.combinations.some(combination => combination.results.length)), true);
+    assert.deepEqual(result.config, config);
+    assert.deepEqual(result.selectedResultIds, []);
+});
+
+test('saved batch execution confirms costs, dispatches each combination, and retains successful media', async () => {
+    const document = { workflowId: 'batch', nodes: [{ id: 'matrix', type: 'BatchSweep', batchSweep: config }], connections: [] };
+    const configured = [{ id: 'p', endpoint: 'https://controlled.test/v1', apikey: 'fixture', protocol: 'openai' }];
+    const estimate = estimateSavedWorkflowCost(document, models, configured, { mode: 'all' });
+    const prompts = [], approvals = [];
+    const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5E8AAAAASUVORK5CYII=';
+    let images = 0;
+    const run = await executeSavedWorkflow({ document, models, providers: configured, authorizeCost: async estimate => { approvals.push(estimate.calls); return true; },
+        requestProvider: async ({ body }) => {
+            const prompt = JSON.parse(body).prompt; prompts.push(prompt);
+            return prompt === 'bad' ? Response.json({ error: 'failed' }, { status: 500 }) : Response.json({ data: [{ b64_json: pixel }] });
+        }, saveMedia: async () => `media:image-${++images}` });
+    assert.equal(run.outcome, 'completed', JSON.stringify(run.nodeResults));
+    assert.deepEqual(approvals, [3]);
+    assert.equal(prompts.length, estimate.calls);
+    const round = run.document.nodes[0].batchSweepRound;
+    assert.deepEqual(round.combinations.map(item => item.status), ['completed', 'failed', 'completed']);
+    assert.equal(run.document.nodes[0].mediaAssetKeys.length, 2);
+    assert.deepEqual(round.selectedResultIds, []);
+});

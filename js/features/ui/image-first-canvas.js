@@ -502,7 +502,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                 setText(connectInput, node.type === 'ImageCompare' ? '连接 B 图' : '连接图片');
             }
             const generationCount = node.type === 'ImageGenerate' ? readImageGenerationSettings(node, documentRef).generationCount : 1;
-            generate.hidden = missingInput || ['ImageImport', 'ImageSave', 'BatchSweep'].includes(node.type) || isDocked()
+            generate.hidden = missingInput || ['ImageImport', 'ImageSave'].includes(node.type) || isDocked()
                 || (node.type === 'ImageMerge' && !mergeSourceCount)
                 || (node.type === 'VisualStyle' && !hasVisualStyleReference(state, node.id));
             setText(generate, node.type === 'ImagePreview' ? (running ? '更新中' : '更新预览')
