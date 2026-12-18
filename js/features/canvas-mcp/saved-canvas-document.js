@@ -1,5 +1,6 @@
 import { imageVariantId } from '../execution/seedream.js';
 import { getNodeDefinition } from '../../nodes/registry.js';
+import { expandSubflowBlueprintGraph, extractSubflowBlueprintGraph } from '../subflow-blueprints/subflow-blueprint-model.js';
 import { applyNodeExecutionModeToObject, NODE_EXECUTION_MODES, normalizeNodeExecutionMode } from '../../nodes/execution-mode.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
 import { createCanvasContext, projectArkVideoCanvasParameters } from '../prompt-agent/prompt-agent-canvas-context.js';
@@ -230,6 +231,27 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
 
     const promptLibrary = () => ({ getPrompt: args => rpc('getPrompt', args) });
     const appActions = createCainflowAppActions({
+        blueprintApi: () => ({
+            listBlueprints: args => rpc('listBlueprints', args),
+            getBlueprint: args => rpc('getBlueprint', args),
+            expandBlueprint: ({ graph }) => expandSubflowBlueprintGraph({ graph, existingNodes: document.nodes, models, providers }),
+            applyBlueprint(expanded) {
+                const nodes = expanded.nodes.map(({ blueprintModelWarning, ...node }) => node);
+                document = updatedDocument = {
+                    ...document, nodes: [...document.nodes, ...nodes],
+                    connections: [...document.connections, ...expanded.connections],
+                    groups: [...(document.groups || []), ...expanded.groups],
+                    notes: [...(document.notes || []), ...expanded.notes]
+                };
+            },
+            saveSelectionAsBlueprint({ source, ...metadata }) {
+                const graph = extractSubflowBlueprintGraph({
+                    nodes: document.nodes.map(node => ({ ...node.data, ...node })),
+                    connections: document.connections, groups: document.groups, notes: document.notes, ...source
+                });
+                return rpc('createBlueprint', { ...metadata, graph });
+            }
+        }),
         promptLibrary,
         prepareApplyPrompt: createPrepareApplyPrompt({ promptLibrary }),
         applyCanvasPlan: (plan, isCurrent) => canvasAdapter.apply(plan, '', undefined, isCurrent),

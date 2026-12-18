@@ -192,6 +192,8 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
     mcp = MCPServer('CainFlow Canvas', instructions=(
         'Control saved workflows while the local CainFlow service is running. Editor windows can be closed. '
         'Use list_workflows to find the target workflowId, then read_canvas for that ID. '
+        'Use list_blueprints and get_blueprint to inspect reusable subflows. Insert independent copies with '
+        'insert_blueprint or create a new entry with save_blueprint. Replacement and deletion are editor-only. '
         'Pass workflowId and revision for edits, execution and read_canvas pagination. Read again after a stale revision. '
         'Each successful edit saves a single undoable transaction. '
         'Use generate_image_batch with explicit sourceNodeIds when one prompt should apply independently to multiple canvas images. '
@@ -213,6 +215,36 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
 
     async def call(method, **args):
         return await asyncio.to_thread(call_canvas, port, token, method, args)
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def list_blueprints(query: Annotated[str, Field(max_length=200)] = '',
+                              tag: Annotated[str, Field(max_length=64)] = '',
+                              offset: Offset = 0, limit: PageSize = 20) -> dict[str, Any]:
+        """List reusable subflows filtered by search text and exact tag. Follow nextOffset for more."""
+        return await call('list_blueprints', query=query, tag=tag, offset=offset, limit=limit)
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_blueprint(blueprintId: str) -> dict[str, Any]:
+        """Inspect the topology of a subflow from list_blueprints. Node IDs are local to this description."""
+        return await call('get_blueprint', blueprintId=blueprintId)
+
+    @mcp.tool(annotations=CREATE)
+    async def insert_blueprint(workflowId: str, revision: str, blueprintId: str) -> dict[str, Any]:
+        """Insert an independent copy. Check degradedNodes and unboundFileNodeIds. Revert with undo_canvas."""
+        return await call('insert_blueprint', workflowId=workflowId, revision=revision, blueprintId=blueprintId)
+
+    @mcp.tool(annotations=CREATE)
+    async def save_blueprint(workflowId: str, revision: str, name: Annotated[str, Field(min_length=1, max_length=80)],
+                             nodeIds: NodeIds | None = None, groupId: str | None = None,
+                             description: Annotated[str, Field(max_length=500)] = '',
+                             tags: Annotated[list[Annotated[str, Field(min_length=1, max_length=32)]], Field(max_length=12)] | None = None
+                             ) -> dict[str, Any]:
+        """Create a new reusable subflow from either nodeIds or a groupId. Never overwrites an entry."""
+        if (nodeIds is None) == (groupId is None) or nodeIds == []:
+            raise ToolError('Provide either non-empty nodeIds or one groupId.')
+        source = {'nodeIds': nodeIds} if nodeIds is not None else {'groupId': groupId}
+        return await call('save_blueprint', workflowId=workflowId, revision=revision, name=name,
+                          description=description, tags=tags or [], **source)
 
     @mcp.tool(annotations=READ_ONLY)
     async def list_workflows(offset: Offset = 0, limit: PageSize = 20) -> dict[str, Any]:

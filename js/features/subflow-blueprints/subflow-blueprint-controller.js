@@ -48,6 +48,7 @@ export function createSubflowBlueprintController({
     selectionApi = createSelectionApi({ state }),
     addNode,
     pushHistory = () => {},
+    applyCanvasBatch,
     updateAllConnections = () => {},
     updatePortStyles = () => {},
     onConnectionsChanged = () => {},
@@ -109,8 +110,16 @@ export function createSubflowBlueprintController({
         return data;
     }
 
+    function listBlueprints(args) {
+        return apiJson(`${API_BASE}?${new URLSearchParams(args)}`);
+    }
+
+    async function getBlueprint({ blueprintId }) {
+        return (await apiJson(`${API_BASE}/${encodeURIComponent(blueprintId)}`)).blueprint;
+    }
+
     async function loadBlueprints() {
-        const data = await apiJson(`${API_BASE}?limit=100`);
+        const data = await listBlueprints({ limit: 100 });
         blueprints = Array.isArray(data.blueprints) ? data.blueprints : [];
         loadedOnce = true;
         renderLibrary();
@@ -251,9 +260,7 @@ export function createSubflowBlueprintController({
         return { x: 140, y: 140 };
     }
 
-    async function insertBlueprint(blueprintId, { anchor = null, exactAnchor = false } = {}) {
-        const data = await apiJson(`${API_BASE}/${encodeURIComponent(blueprintId)}`);
-        const blueprint = data.blueprint;
+    function expandBlueprint(blueprint, { anchor = null, exactAnchor = false } = {}) {
         if (!blueprint?.graph) throw new Error('找不到指定的工作流片段。');
 
         const existingNodes = Array.from(state.nodes.values()).map(node => ({
@@ -267,7 +274,7 @@ export function createSubflowBlueprintController({
             ? anchor
             : getViewportCenterCanvasPoint();
 
-        const expanded = expandSubflowBlueprintGraph({
+        return expandSubflowBlueprintGraph({
             graph: blueprint.graph,
             anchor: targetAnchor,
             exactAnchor,
@@ -275,10 +282,10 @@ export function createSubflowBlueprintController({
             models: state.models || [],
             providers: state.providers || []
         });
+    }
 
+    function addExpandedGraph(expanded) {
         const orgApi = getCanvasOrgApi?.();
-        // Single atomic undo snapshot before inserting all entities
-        pushHistory();
         selectionApi.clearSelection();
         orgApi?.clearSelection?.();
 
@@ -329,9 +336,26 @@ export function createSubflowBlueprintController({
             orgApi.selectGroup(insertedGroupIds[0]);
         }
         if (insertedNodeIds.length > 0) {
-            selectionApi.selectNodes(insertedNodeIds, { clearPrevious: insertedGroupIds.length === 0 });
+            selectionApi.setSelection(insertedNodeIds);
         }
 
+        return { insertedNodeIds, insertedGroupIds };
+    }
+
+    function applyBlueprint(expanded, isCurrent) {
+        return applyCanvasBatch(() => {
+            if (!isCurrent()) throw new Error('工作流已变化，请重新插入。');
+            const { insertedNodeIds } = addExpandedGraph(expanded);
+            if (insertedNodeIds.length !== expanded.nodes.length) throw new Error('片段节点创建失败。');
+            return {};
+        });
+    }
+
+    async function insertBlueprint(blueprintId, options) {
+        const blueprint = await getBlueprint({ blueprintId });
+        const expanded = expandBlueprint(blueprint, options);
+        pushHistory();
+        const { insertedNodeIds, insertedGroupIds } = addExpandedGraph(expanded);
         scheduleSave();
 
         // Non-blocking summary toast
@@ -707,6 +731,10 @@ export function createSubflowBlueprintController({
 
     return {
         init,
+        listBlueprints,
+        getBlueprint,
+        expandBlueprint,
+        applyBlueprint,
         loadBlueprints,
         getCachedBlueprints,
         openLibrary,

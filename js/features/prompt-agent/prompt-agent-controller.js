@@ -20,7 +20,7 @@ import { bindPromptAgentCanvasDismiss } from './prompt-agent-canvas-dismiss.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 import { createAgentSearchMenu, renderAgentSearch } from './prompt-agent-search-ui.js';
 import { AGENT_RESULT_DRAG_TYPE, beginAgentResultDrag, takeAgentResultDrag, endAgentResultDrag } from './prompt-agent-result-drag.js';
-import { renderCanvasPlan, createCanvasMentions } from './prompt-agent-canvas-ui.js';
+import { renderBlueprintPreview, renderCanvasPlan, createCanvasMentions } from './prompt-agent-canvas-ui.js';
 import { bindImageMentionPicker } from '../ui/image-mention-picker.js';
 import { createSelectedReferenceClearReply, isSelectedReferenceClearRequest, promptPlanToCanvas } from './prompt-agent-canvas-plan.js';
 import { createPromptAgentInput } from './prompt-agent-input.js';
@@ -2503,6 +2503,10 @@ export function createPromptAgentController({
                 ensureConversationRendered();
                 const element = appendMessage('agent', message, [], { record: false });
                 if (result.canvasPlan) appendCanvasPlan(element, result.canvasPlan, [], { local: true });
+                if (result.blueprintPreview) renderBlueprintPreview({
+                    documentRef, parent: element, preview: result.blueprintPreview,
+                    isCurrent: () => element.isConnected && operation.revision === workflowRevision && operation.workflowId === getWorkflowId()
+                });
             }
             else if (action.method === 'create_workflow') notifyAppAction(message);
         } catch (error) {

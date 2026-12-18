@@ -1,4 +1,7 @@
+import { blueprintArguments, dispatchBlueprintAction } from '../subflow-blueprints/subflow-blueprint-actions.js';
+
 const appActionArguments = {
+    ...blueprintArguments,
     create_workflow: ['name'],
     list_history: ['id', 'offset', 'limit'],
     annotate_history: ['id', 'fileVersion', 'note'],
@@ -12,7 +15,8 @@ const appActionArguments = {
     redo_canvas: []
 };
 
-const canvasActionMethods = new Set(['import_history', 'apply_prompt', 'run_canvas', 'stop_workflow', 'undo_canvas', 'redo_canvas']);
+const canvasActionMethods = new Set(['import_history', 'apply_prompt', 'save_blueprint', 'insert_blueprint',
+    'run_canvas', 'stop_workflow', 'undo_canvas', 'redo_canvas']);
 
 export function canvasRevisionFingerprint(context) {
     const nodes = context.nodes.map(({ running, ...node }) => node);
@@ -46,7 +50,7 @@ export function resolveCanvasRunInput(context, { nodeIds, targetNodeId, groupId 
 }
 
 export function createCainflowAppActions({ createEmptyWorkflow, listHistoryImages, annotateHistoryImage, importHistory, promptLibrary,
-    prepareApplyPrompt, applyCanvasPlan, runCanvas, stopCanvas, changeCanvasHistory, onHistoryNote = () => {} }) {
+    blueprintApi, prepareApplyPrompt, applyCanvasPlan, runCanvas, stopCanvas, changeCanvasHistory, onHistoryNote = () => {} }) {
     const supports = method => Object.hasOwn(appActionArguments, method);
     const usesCanvas = method => canvasActionMethods.has(method);
 
@@ -57,6 +61,7 @@ export function createCainflowAppActions({ createEmptyWorkflow, listHistoryImage
         if (!isCurrent()) throw new Error('CainFlow 会话已变化，请重新发起操作。');
         if (usesCanvas(method) && !context?.workflowId) throw new Error('请先打开要编辑的 CainFlow 工作流。');
         const scope = { context, isCurrent };
+        if (Object.hasOwn(blueprintArguments, method)) return dispatchBlueprintAction(method, args, blueprintApi(), { ...scope, preview });
         if (method === 'run_canvas') return { started: await runCanvas(resolveCanvasRunInput(context, args), scope) === true };
         if (method === 'stop_workflow') {
             const input = resolveCanvasRunInput(context, args);

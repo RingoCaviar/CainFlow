@@ -35,6 +35,7 @@ def running_server(token=TOKEN, data_dir=None):
         with patch.dict(os.environ), patch('backend.config.DATA_DIR', str(root)), \
                 patch('backend.config.WORKFLOWS_DIR', str(root / 'workflows')), \
                 patch('backend.services.canvas_mcp_storage.storage_service', storage), \
+                patch('backend.services.subflow_blueprint_service.storage_service', storage), \
                 patch('backend.services.canvas_mcp_app_data.storage_service', storage):
             if token is None:
                 os.environ.pop('CAINFLOW_MCP_TOKEN', None)
@@ -150,6 +151,10 @@ class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('nodes[].assets', tools['read_canvas'].description)
         self.assertIn('imported[].nodeId', tools['import_history'].description)
         self.assertIn('list_workflows', tools)
+        self.assertEqual({name for name in tools if 'blueprint' in name},
+                         {'list_blueprints', 'get_blueprint', 'insert_blueprint', 'save_blueprint'})
+        for name in ('insert_blueprint', 'save_blueprint'):
+            self.assertTrue({'workflowId', 'revision'}.issubset(tools[name].input_schema['required']))
         for name in ('read_canvas', 'edit_canvas', 'run_workflow'):
             schema = tools[name].input_schema
             self.assertIn('workflowId', schema['required'])
@@ -177,6 +182,70 @@ class CanvasMcpServiceTests(unittest.TestCase):
                 return result
             time.sleep(0.03)
         self.fail('Saved workflow did not finish')
+
+    def test_blueprint_create_only_and_private_discovery(self):
+        with running_server() as port:
+            created = self.call(port, 'create_workflow', {'name': '片段源'})
+            workflow_id = created['workflowId']
+            edit = self.call(port, 'edit_canvas', {
+                'workflowId': workflow_id, 'revision': created['revision'],
+                'plan': {'version': 1, 'steps': [
+                    {'id': 'source', 'type': 'Text', 'parameters': {'text': 'Bearer private-token'}},
+                ], 'connections': []},
+            })
+            canvas = self.call(port, 'read_canvas', {'workflowId': workflow_id})
+            source = {'workflowId': workflow_id, 'revision': edit['revision'],
+                      'nodeIds': [canvas['nodes'][0]['id']], 'name': '同名', 'tags': ['精修'],
+                      'description': 'C:\\private\\file'}
+            first = self.call(port, 'save_blueprint', source)
+            second = self.call(port, 'save_blueprint', source)
+            self.assertNotEqual(first['id'], second['id'])
+            self.assertEqual(first['revision'], edit['revision'])
+            for extra in ({'blueprintId': first['id']}, {'groupId': 'g'}, {'nodeIds': []},
+                          {'nodeIds': source['nodeIds'] + ['unknown']}, {'graph': {}}):
+                self.assertEqual(external(port, 'save_blueprint', {**source, **extra})[0], 400)
+            for method in ('delete_blueprint', 'update_blueprint', 'overwrite_blueprint'):
+                self.assertEqual(external(port, method, {'blueprintId': first['id']})[0], 400)
+            page = self.call(port, 'list_blueprints', {'query': '同名', 'tag': '精修', 'limit': 1})
+            self.assertEqual((page['total'], page['nextOffset']), (2, 1))
+            detail = self.call(port, 'get_blueprint', {'blueprintId': first['id']})
+            self.assertEqual(detail['graph']['nodes'][0]['type'], 'Text')
+            self.assertNotIn('private', json.dumps([first, page, detail]))
+            self.call(port, 'undo_canvas', {'workflowId': workflow_id, 'revision': edit['revision']})
+            self.assertEqual(self.call(port, 'read_canvas', {'workflowId': workflow_id})['totalNodes'], 0)
+
+    def test_blueprint_insert_checks_scope_and_undo_restores_the_whole_graph(self):
+        from backend.services.subflow_blueprint_service import create_blueprint
+        with running_server() as port:
+            record = create_blueprint({'name': '图组', 'graph': {
+                'nodes': [
+                    {'id': 'a', 'type': 'ImageImport', 'importMode': 'original',
+                     'fileImport': {'name': 'hero.png', 'kind': 'image'}},
+                    {'id': 'b', 'type': 'ImageGenerate', 'apiConfigId': 'missing', 'customTitle': 'sk-private'},
+                ],
+                'connections': [{'from': {'nodeId': 'a', 'port': 'image'}, 'to': {'nodeId': 'b', 'port': 'image'}}],
+                'groups': [{'id': 'g', 'title': '组', 'nodeIds': ['a', 'b'], 'noteIds': ['n']}],
+                'notes': [{'id': 'n', 'text': 'private'}],
+            }})
+            created = self.call(port, 'create_workflow', {'name': '图组目标'})
+            target = {'workflowId': created['workflowId']}
+            args = {**target, 'blueprintId': record['id'], 'revision': created['revision']}
+            for field in ('workflowId', 'revision'):
+                self.assertEqual(external(port, 'insert_blueprint', {**args, field: ''})[0], 400)
+            result = self.call(port, 'insert_blueprint', args)
+            self.assertEqual(external(port, 'insert_blueprint', args)[1]['errorCode'], 'stale_revision')
+            self.assertEqual(result['unboundFileNodeIds'], result['nodeIds'][:1])
+            self.assertEqual(result['degradedNodes'][0]['nodeId'], result['nodeIds'][1])
+            self.assertNotIn('private', json.dumps(result))
+            canvas = self.call(port, 'read_canvas', target)
+            self.assertEqual(canvas['totalConnections'], 1)
+            self.assertEqual(canvas['groups'][0]['nodeIds'], result['nodeIds'])
+            saved = self.call(port, 'save_blueprint', {**target, 'revision': result['revision'],
+                              'groupId': result['groupIds'][0], 'name': '整组'})
+            self.assertEqual(saved['summary']['noteCount'], 1)
+            self.call(port, 'undo_canvas', {**target, 'revision': result['revision']})
+            restored = self.call(port, 'read_canvas', target)
+            self.assertEqual((restored['totalNodes'], restored['groups'], restored['notes']), (0, [], []))
 
     def test_read_edit_run_and_undo_without_opening_an_editor(self):
         with running_server() as port:

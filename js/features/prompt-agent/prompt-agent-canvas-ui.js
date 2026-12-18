@@ -6,6 +6,43 @@ import { createPromptAgentModelMenus, getAgentModelLabel } from './prompt-agent-
 import { isCanvasGraphOnlyStep } from './prompt-agent-canvas-plan.js';
 import { isPromptLibraryWrite } from './prompt-agent-apply-library-prompt.js';
 
+export function renderBlueprintPreview({ documentRef, parent, preview, isCurrent }) {
+    const append = (owner, tag, className, text = '') => {
+        const element = documentRef.createElement(tag);
+        element.className = className;
+        element.textContent = text;
+        owner.appendChild(element);
+        return element;
+    };
+    const card = append(parent, 'section', 'prompt-agent-canvas-plan');
+    const header = append(card, 'header', 'prompt-agent-plan-header');
+    append(header, 'strong', '', '片段插入方案');
+    const { nodeCount, connectionCount, nodeTypes, noteCount, hasGroup, hasUnboundFileImports } = preview.summary;
+    const lines = ['新增 ' + nodeCount + ' 个节点、' + connectionCount + ' 条连线、' + noteCount + ' 张便签',
+        Object.entries(nodeTypes).map(([type, count]) => type + ' ×' + count).join(' · ')];
+    if (hasGroup) lines.push('保留节点分组');
+    if (hasUnboundFileImports) lines.push('插入后需定位原文件');
+    const list = append(card, 'ul', 'prompt-agent-plan-highlights');
+    for (const line of lines) append(list, 'li', '', line);
+    const footer = append(card, 'footer', 'prompt-agent-plan-footer');
+    const status = append(footer, 'p', '', '待确认');
+    status.setAttribute('role', 'status');
+    const actions = append(footer, 'div', 'prompt-agent-canvas-actions');
+    const button = append(actions, 'button', 'btn btn-primary', '确认插入');
+    button.type = 'button';
+    button.addEventListener('click', async () => {
+        if (!isCurrent() || button.disabled) return;
+        button.disabled = true;
+        try {
+            status.textContent = await preview.apply(isCurrent);
+            button.hidden = true;
+        } catch (error) {
+            status.textContent = error.message;
+            button.disabled = false;
+        }
+    });
+}
+
 export function renderCanvasPlan({ confirmedParameters = () => {}, documentRef, parent, plan, adapter, getModels, getProviders = () => [], getSize = () => ({}), getProviderId = () => '', getModelId, changed, run, isCurrent, loadReferencePreviews = true, preview = () => {}, configure = () => {} }) {
     const card = documentRef.createElement('section'); card.className = 'prompt-agent-canvas-plan';
     parent.appendChild(card);

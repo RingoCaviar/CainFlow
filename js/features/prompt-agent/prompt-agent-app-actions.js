@@ -1,12 +1,38 @@
+import { publicBlueprintLabel } from '../subflow-blueprints/subflow-blueprint-actions.js';
+
 function unquote(value) {
     const text = (value || '').trim();
     const match = text.match(/^(?:「([\s\S]*)」|『([\s\S]*)』|“([\s\S]*)”|"([\s\S]*)")$/);
     return match ? match.slice(1).find(part => part !== undefined).trim() : text;
 }
 
+function parseBlueprintRequest(text) {
+    const list = text.match(/^(?:列出|查看|搜索)(?:工作流)?片段(?:库|列表)?(?:\s*(?:关键词|搜索)\s*(「[^」]+」|\S+))?(?:\s*标签\s*(「[^」]+」|\S+))?(?:\s*第\s*(\d+)\s*页)?$/);
+    if (list) return { method: 'list_blueprints', args: {
+        query: unquote(list[1]), tag: unquote(list[2]), offset: (Number(list[3] || 1) - 1) * 10, limit: 10
+    } };
+    const action = text.match(/^(查看|插入|添加|预览|试试|考虑|能否|可以|想看看|只预览|仅预览|先预览)?(?:插入)?(?:工作流)?片段\s*(?:ID\s+([\w-]+)|(「[^」]+」|『[^』]+』|“[^”]+”|"[^"]+"|bp_[\w-]+))(吗|[？?]|吗[？?])?$/i);
+    if (action) {
+        const [, verb, id, name, question] = action;
+        return { method: verb === '查看' ? 'get_blueprint' : 'insert_blueprint',
+            args: id || name.startsWith('bp_') ? { blueprintId: id || name } : { name: unquote(name) },
+            preview: Boolean(question) || !['添加', '插入'].includes(verb) };
+    }
+    const save = text.match(/^(?:把|将)?(选中(?:的)?节点|(?:节点)?分组\s*.+?|节点\s*ID\s+[\w-]+(?:\s*[,，、]\s*[\w-]+)*)\s*(?:保存|存)为(?:新)?(?:工作流)?片段\s*(「[^」]+」|『[^』]+』|“[^”]+”|"[^"]+"|[\w\u4e00-\u9fff-]+)$/);
+    if (save) {
+        const source = save[1].startsWith('选中') ? { selected: true }
+            : save[1].includes('分组') ? { group: save[1].replace(/^(?:节点)?分组\s*/, '') }
+                : { nodeIds: save[1].replace(/^节点\s*ID\s+/, '').split(/\s*[,，、]\s*/) };
+        return { method: 'save_blueprint', args: { ...source, name: unquote(save[2]) } };
+    }
+    return null;
+}
+
 export function parseAgentAppRequest(value) {
     const text = String(value || '').trim().replace(/^(?:(?:请(?:帮我)?|帮我|麻烦(?:帮我)?|直接)\s*)+/, '');
     const actionText = text.replace(/[。！!]$/, '');
+    const blueprint = parseBlueprintRequest(actionText);
+    if (blueprint) return blueprint;
     if (/^(?:运行|执行|启动)\s*(?:当前)?工作流$/.test(actionText)) return { method: 'run_canvas', args: {} };
     if (/^(?:运行|执行)\s*(?:我)?选中(?:的)?节点$/.test(actionText)) return { method: 'run_canvas', args: { selected: true } };
     const runGroup = actionText.match(/^(?:仅|只)?(?:运行|执行)\s*(?:节点)?分组\s*(.+)$/);
@@ -71,7 +97,54 @@ function findTargetGroup(context, selector) {
     return matches[0].id;
 }
 
-export async function runAgentAppRequest({ method, args }, actions, options) {
+function insertedMessage(result) {
+    const warnings = [];
+    if (result.degradedNodes.length) warnings.push('模型已降级或待重选 ' + result.degradedNodes.map(item => item.nodeId).join('、'));
+    if (result.unboundFileNodeIds.length) warnings.push('待定位原文件 ' + result.unboundFileNodeIds.join('、'));
+    return ['已插入工作流片段「' + result.name + '」，新增 ' + result.nodeIds.length + ' 个节点。', ...warnings].join('\n');
+}
+
+export async function runAgentAppRequest({ method, args, preview }, actions, options) {
+    if (method === 'list_blueprints') {
+        const page = await actions.dispatch(method, args, options);
+        const lines = page.blueprints.map(({ id, name, summary, tags }) =>
+            [name, id, summary.nodeCount + ' 个节点', ...tags].join(' · '));
+        if (page.nextOffset !== null) {
+            const query = publicBlueprintLabel(args.query), tag = publicBlueprintLabel(args.tag);
+            const filters = (query ? ' 关键词「' + query + '」' : '') + (tag ? ' 标签「' + tag + '」' : '');
+            lines.push('下一页可输入「列出工作流片段' + filters + ' 第 ' + (page.nextOffset / args.limit + 1) + ' 页」。');
+        }
+        return lines.join('\n') || '未找到工作流片段。';
+    }
+    if (method === 'save_blueprint') {
+        const source = args.selected ? { nodeIds: options.context.summary.selectedIds }
+            : args.group ? { groupId: findTargetGroup(options.context, args.group) } : { nodeIds: args.nodeIds };
+        const result = await actions.dispatch(method, { name: args.name, ...source }, options);
+        return '已新建工作流片段「' + result.name + '」 · ' + result.id;
+    }
+    if (method === 'get_blueprint' || method === 'insert_blueprint') {
+        let { blueprintId } = args;
+        if (!blueprintId) {
+            const page = await actions.dispatch('list_blueprints', { query: args.name, limit: 50 }, options);
+            const matches = page.blueprints.filter(item => item.name === args.name);
+            if (matches.length !== 1 || page.nextOffset !== null) throw new Error('无法确定唯一片段，请列出工作流片段并指定 ID。');
+            blueprintId = matches[0].id;
+        }
+        const result = await actions.dispatch(method, { blueprintId }, { ...options, preview });
+        if (method === 'get_blueprint') {
+            const { nodes, connections, groups, noteCount } = result.graph;
+            return [result.name + ' · ' + groups.length + ' 个分组 · ' + noteCount + ' 张便签',
+                ...nodes.map(node => [node.id, node.type, node.executionMode].join(' · ')),
+                ...connections.map(({ from, to }) => from.nodeId + '.' + from.port + ' → ' + to.nodeId + '.' + to.port)
+            ].join('\n');
+        }
+        if (preview) return {
+            message: '工作流片段「' + result.name + '」', blueprintPreview: {
+                summary: result.summary, apply: async current => insertedMessage(await result.insert(current))
+            }
+        };
+        return { message: insertedMessage(result), ...result };
+    }
     if (method === 'run_canvas' || method === 'stop_workflow') {
         const scope = args.selected ? { nodeIds: options?.context?.summary.selectedIds || [] }
             : args.group ? { groupId: findTargetGroup(options?.context, args.group) }

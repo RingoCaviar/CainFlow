@@ -67,6 +67,10 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 | `list_prompts` | 分页读取提示词库，可按名称查询。 |
 | `save_prompt` | 保存提示词。同名条目更新内容，保存结果由 CainFlow 持久化。 |
 | `apply_prompt` | 将库中预设套用到指定节点的普通提示词或系统提示词。 |
+| `list_blueprints` | 按 `query` 和 `tag` 筛选工作流片段摘要，支持 `offset` 和 `limit`。 |
+| `get_blueprint` | 按 `blueprintId` 查看节点类型、执行状态、内部连线和分组结构。 |
+| `save_blueprint` | 从已保存工作流的 `nodeIds` 或 `groupId` 新建片段。 |
+| `insert_blueprint` | 按 `blueprintId` 插入独立副本并返回新节点 ID 和资源提示。 |
 | `edit_canvas` | 用 `workflowId`、`revision` 应用 v1 方案。支持新增、就地编辑、删除和连线。返回新的画布版本和步骤对应的实际节点 ID。 |
 | `generate_image_batch` | 使用同一条提示词逐张处理 `sourceNodeIds` 指定的来源。一次建图，可同时启动新批次。 |
 | `run_workflow` | 启动指定工作流，或指定 `nodeIds` 只运行这些节点，或指定 `targetNodeId` 运行到该节点。返回 `runId`。 |
@@ -121,6 +125,17 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 提示词库由 CainFlow 持久化，内置 Agent、MCP 和界面使用同一份库。可在内置 Agent 输入「新建空白工作流，命名为『商品评审』」「给最新一张历史图片加备注：正面样片」「保存提示词『白底规则』：保留包装文字，使用柔光」。也可以输入「查看历史图片」或「查看提示词库」。
 
 此前只存在浏览器里的提示词库，可从原来的 CainFlow 地址打开 **设置 → 旧浏览器数据迁移**，迁入当前数据目录。
+
+## 工作流片段
+
+`list_blueprints` 默认每页 20 项，最多 50 项。下次查询沿用筛选条件，将 `nextOffset` 传给 `offset`。将条目的 `id` 作为 `blueprintId` 传给 `get_blueprint`。详情里的节点编号仅用于说明结构，提示词、便签正文、原文件信息和模型配置不会随详情返回。
+
+`save_blueprint` 和 `insert_blueprint` 都要传入 `read_canvas` 返回的 `workflowId` 和 `revision`。
+
+- 保存时提供 `name`，选择 1 至 100 个不同的节点 ID 或一个分组 ID，可附上 `description` 和 `tags`。每次保存都生成新片段，即使同名也保留旧条目。工作流版本保持不变。覆盖和删除只能在编辑器的片段库里操作。
+- 插入后检查 `degradedNodes` 中需检查模型的节点，以及 `unboundFileNodeIds` 中需定位原文件的节点。将返回的新版本传给 `undo_canvas` 可一次撤销整次插入。
+
+内置 Agent 可直接输入「把选中节点保存为工作流片段『精修』」「列出工作流片段」「查看工作流片段 ID bp_123」。把示例 ID 换成列表中的 ID。「预览插入工作流片段 ID bp_123」会展示确认卡片，「插入工作流片段 ID bp_123」会直接插入并保存。
 
 ## 导入历史图片与套用库提示词
 

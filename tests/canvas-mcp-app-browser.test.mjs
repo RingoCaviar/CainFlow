@@ -171,6 +171,42 @@ test('Agent and saved-workflow MCP import history originals and apply the correc
     });
 });
 
+test('Agent and MCP share blueprints, preview before confirmation and persist independent copies', { timeout: 45000 }, async () => {
+    const name = 'Blueprint exchange';
+    const document = { workflowId: 'blueprint-exchange', mediaOwnershipRevision: 1, connections: [],
+        nodes: [{ id: 'original', type: 'Text', text: 'Private prompt', x: 40, y: 50 }] };
+    await withMcpBrowser(restoredWorkflow(name, document, { models: [], providers: [] }), async (app, call) => {
+        await seedSavedWorkflow(app.server, name, document);
+        const read = () => call('read_canvas', { workflowId: document.workflowId });
+        const message = text => app.waitFor(`document.getElementById('prompt-agent-messages').textContent.includes(${JSON.stringify(text)})`);
+        await sendLocalAgentCommand(app, '把节点 ID original 保存为工作流片段「文案」');
+        await message('已新建工作流片段「文案」');
+        const [saved] = (await call('list_blueprints', { query: '文案' })).blueprints;
+        assert.equal(saved.summary.nodeCount, 1);
+        const copy = await call('save_blueprint', { ...scope(await read()), nodeIds: ['original'], name: '副本' });
+        await sendLocalAgentCommand(app, '列出工作流片段');
+        await message(copy.id);
+        await sendLocalAgentCommand(app, '查看工作流片段 ID ' + copy.id);
+        await message('n1 · Text');
+        assert.equal(await app.evaluate("document.getElementById('prompt-agent-messages').textContent.includes('Private prompt')"), false);
+        await sendLocalAgentCommand(app, '预览插入工作流片段 ID ' + copy.id);
+        await message('确认插入');
+        assert.equal((await read()).totalNodes, 1);
+        await app.evaluate("document.querySelector('#prompt-agent-messages .prompt-agent-canvas-plan button').click()");
+        await message('已插入工作流片段「副本」');
+        const inserted = await read();
+        assert.equal(inserted.totalNodes, 2);
+        assert.equal(inserted.nodes[1].parameters.text, 'Private prompt');
+        assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer .node.selected').length"), 1);
+        await sendLocalAgentCommand(app, '撤销上一步');
+        await message('已撤销上一步画布操作');
+        assert.equal((await read()).totalNodes, 1);
+        await sendLocalAgentCommand(app, '直接插入工作流片段 ID ' + saved.id);
+        await message('已插入工作流片段「文案」');
+        assert.equal((await read()).totalNodes, 2);
+    });
+});
+
 test('Agent and saved-workflow MCP share workflow files, history notes and prompt presets without a model', { timeout: 45000 }, async () => {
     const name = 'Original';
     const document = { workflowId: 'app-actions-original', mediaOwnershipRevision: 1, connections: [],

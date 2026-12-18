@@ -1502,6 +1502,7 @@ const cainflowAppActions = createCainflowAppActions({
     annotateHistoryImage: (args, scope) => annotateHistoryImage(args, scope),
     onHistoryNote: result => historyFeature.refreshHistoryAfterNote(result),
     promptLibrary: getPromptLibraryApi,
+    blueprintApi: getBlueprintApi,
     importHistory: createHistoryCanvasImporter({
         canvasAdapter: promptAgentCanvasAdapter, listHistoryImages, getHistoryImageBlob,
         saveWorkflowNodeMediaAsset, cancelWorkflowNodeMediaOperation,
@@ -1657,6 +1658,9 @@ function getBlueprintApi() {
     if (!registry.blueprintApi) {
         registry.blueprintApi = createSubflowBlueprintController({
             state,
+            applyCanvasBatch: mutate => getSessionManagerApi().applyCanvasBatch(mutate,
+                () => workflowManagerApi.persistActiveHistoryTransition({ strictRevision: true }),
+                { persistCapturesWorkflow: true }),
             canvasContainer,
             viewportApi,
             selectionApi,

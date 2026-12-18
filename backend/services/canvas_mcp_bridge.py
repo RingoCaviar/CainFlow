@@ -28,6 +28,10 @@ METHOD_ARGUMENTS = {
     'annotate_history': {'id', 'fileVersion', 'note'},
     'import_history': REVISION_SCOPE | {'items'},
     'list_prompts': {'query', 'offset', 'limit'},
+    'list_blueprints': {'query', 'tag', 'offset', 'limit'},
+    'get_blueprint': {'blueprintId'},
+    'insert_blueprint': REVISION_SCOPE | {'blueprintId'},
+    'save_blueprint': REVISION_SCOPE | {'nodeIds', 'groupId', 'name', 'description', 'tags'},
     'save_prompt': {'name', 'content'},
     'apply_prompt': REVISION_SCOPE | {'nodeId', 'promptId', 'name', 'target'},
     'edit_canvas': REVISION_SCOPE | {'plan'},
@@ -39,8 +43,8 @@ METHOD_ARGUMENTS = {
     'get_workflow_run': RUN_SCOPE | {'offset'},
     'get_run_image': RUN_SCOPE | {'nodeId', 'index'},
 }
-EDITS = {'edit_canvas', 'generate_image_batch', 'import_history', 'apply_prompt'}
-REQUIRE_REVISION = EDITS | {'run_workflow', 'stop_workflow', 'undo_canvas', 'redo_canvas'}
+EDITS = {'edit_canvas', 'generate_image_batch', 'import_history', 'apply_prompt', 'insert_blueprint'}
+REQUIRE_REVISION = EDITS | {'save_blueprint', 'run_workflow', 'stop_workflow', 'undo_canvas', 'redo_canvas'}
 SCOPED = REQUIRE_REVISION | {'read_canvas', 'get_workflow_run', 'get_run_image'}
 OFFSET_KEYS = {'offset', 'textOffset', 'connectionOffset', 'assetOffset', 'index'}
 IMAGE_PREFIX = re.compile(r'^data:(image/(?:png|jpeg|webp|gif|svg\+xml));base64,', re.IGNORECASE)
@@ -179,7 +183,7 @@ class CanvasMcpService:
             return app.list_prompts(args)
         if method == 'save_prompt':
             return app.save_prompt(args)
-        if method == 'list_models':
+        if method in ('list_models', 'list_blueprints', 'get_blueprint'):
             return self._worker(method, args)['result']
         if method in ('get_workflow_run', 'get_run_image'):
             return self._run_result(method, args)
@@ -200,6 +204,9 @@ class CanvasMcpService:
             if method == 'stop_workflow':
                 return self._stop_run(workflow_id, args.get('nodeIds'))
             self._require_idle(workflow_id)
+            if method == 'save_blueprint':
+                # Creating a library item does not publish a new workflow revision.
+                return self._worker(method, args, saved)['result']
             if method == 'run_workflow':
                 return self._start_run(saved, args)
             if method in ('undo_canvas', 'redo_canvas'):
@@ -286,6 +293,14 @@ class CanvasMcpService:
             'historyMedia': app.history_media, 'getPrompt': app.get_prompt,
             'requestProvider': lambda parameters: app.request_provider(parameters, configuration['providers']),
         }
+        if method in ('list_blueprints', 'get_blueprint', 'save_blueprint', 'insert_blueprint'):
+            from backend.services import subflow_blueprint_service as blueprints
+            if method == 'save_blueprint':
+                callbacks['createBlueprint'] = blueprints.create_blueprint
+            elif method == 'list_blueprints':
+                callbacks['listBlueprints'] = lambda params: blueprints.list_blueprints(**params)
+            else:
+                callbacks['getBlueprint'] = lambda params: blueprints.get_blueprint(params['blueprintId'])
         if commit_generation is not None:
             callbacks['commitGeneration'] = commit_generation
         return (worker or CanvasWorker()).execute(command, callbacks)
