@@ -10,12 +10,12 @@ test('only parameters and Agent coexist while all other primary openings close p
     manager.beforeOpen('agent');
     assert.equal(closed.includes('parameters'), false);
     assert.equal(closed.includes('agent'), false);
-    assert.equal(closed.length, 6);
+    assert.equal(closed.length, 7);
     closed.length = 0;
     manager.beforeOpen('parameters');
     assert.equal(closed.includes('agent'), false);
     assert.equal(closed.includes('parameters'), false);
-    assert.equal(closed.length, 6);
+    assert.equal(closed.length, 7);
     for (const key of Object.keys(manager.panels).filter(key => key !== 'agent')) {
         closed.length = 0;
         manager.beforeOpen(key);
@@ -26,7 +26,7 @@ test('only parameters and Agent coexist while all other primary openings close p
     closed.length = 0;
     manager.closeAll();
     assert.ok(closed.includes('parameters'));
-    assert.equal(Object.keys(manager.panels).length, 7, 'auxiliary surfaces do not change the primary compatibility matrix');
+    assert.equal(Object.keys(manager.panels).length, 8, 'auxiliary surfaces do not change the primary compatibility matrix');
     unregister(); closed.length = 0;
     manager.beforeOpen('history');
     assert.equal(closed.includes('parameters'), false);
