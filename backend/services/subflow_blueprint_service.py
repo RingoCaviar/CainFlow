@@ -16,13 +16,15 @@ BLUEPRINT_EXPORT_FORMAT = 'cainflow-subflow-blueprints'
 BLUEPRINT_EXPORT_VERSION = 1
 ALLOWED_ORG_COLORS = frozenset({'neutral', 'blue', 'teal', 'amber', 'rose', 'violet'})
 ALLOWED_EXECUTION_MODES = frozenset({'active', 'disabled', 'bypass'})
-ALLOWED_FILE_IMPORT_KINDS = frozenset({'image', 'video', 'audio', 'document', 'text'})
+ALLOWED_FILE_IMPORT_KINDS = frozenset({'image', 'video', 'audio', 'document', 'text', 'file'})
 
 STRIPPED_NODE_KEYS = frozenset({
     'images', 'imageData', 'imageDataList', 'image', 'generatedImages', 'generatedHistory',
-    'videos', 'video', 'videoUrl', 'mediaAssetKeys', 'imageAssetKey', 'imageImportAssetKey',
+    'videos', 'video', 'videoUrl', 'videoAssetKey', 'mediaAssetKeys', 'imageAssetKey', 'imageImportAssetKey',
     'imageAssetReady', 'imageCount', 'mediaIntegrity', 'mediaOwnershipTemporaryOwners',
-    'lastText', 'texts', 'isSucceeded', 'executionFailure', 'concurrentRequestStatus',
+    'lastText', 'lastResponse', 'texts', 'isSucceeded', 'executionFailure', 'concurrentRequestStatus',
+    'seedreamResults', 'seedreamLastFailure', 'compareImageA', 'compareImageB',
+    'productRetouchAnalysis', 'productRetouchComparison', 'videoEnhancedPrompt', 'imageHydratedAt', 'lastDuration',
     'isClone', 'cloneSourceId', 'agentReferenceSource', 'imageUrl', 'imageResultPersistence',
     'videoId', 'videoStatus', 'videoStatusText', 'videoCreateHttpStatus', 'videoCreateStatus',
     'videoStatusUpdateTime', 'fileImportStatus', 'blueprintModelWarning',
@@ -32,7 +34,7 @@ STRIPPED_NODE_KEYS = frozenset({
 
 SENSITIVE_KEY_RE = re.compile(r'(?:api[_-]?key|token|secret|password|authorization|localpath|filepath|absolutepath|sourcepath)', re.IGNORECASE)
 INLINE_MEDIA_RE = re.compile(r'^data:(?:image|video|audio)/', re.IGNORECASE)
-ABSOLUTE_PATH_RE = re.compile(r'^(?:[A-Za-z]:\\|\\\\|/(?:Users|home|var|etc|tmp|mnt|Volumes|root|private)/)')
+ABSOLUTE_PATH_RE = re.compile(r'^(?:[A-Za-z]:[\\/]|\\\\|/(?:Users|home|var|etc|tmp|mnt|Volumes|root|private)/|/api/storage/file-imports/)')
 
 _LOCK = threading.RLock()
 

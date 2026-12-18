@@ -15,12 +15,22 @@
     color: var(--text-secondary);
     font-size: 12px;
     cursor: pointer;
-    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+    transition: background-color var(--transition), color var(--transition), border-color var(--transition);
 }
 
 .blueprint-tag-chip:hover {
     color: var(--text-primary);
     border-color: var(--accent-primary);
+}
+
+.blueprint-tag-chip:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+    color: var(--text-primary);
+}
+
+.blueprint-tag-chip:active {
+    transform: translateY(0.5px);
 }
 
 .blueprint-tag-chip.is-active {
@@ -102,7 +112,7 @@
 
 .blueprint-card-tag {
     font-size: 11px;
-    color: var(--accent-primary);
+    color: var(--text-link);
 }
 
 .blueprint-card-actions {
@@ -126,7 +136,13 @@
     border-radius: 6px;
     font-size: 11.5px;
     line-height: 1.35;
-    background: color-mix(in srgb, var(--color-warning, #d97706) 14%, var(--bg-card));
-    border: 1px solid color-mix(in srgb, var(--color-warning, #d97706) 45%, transparent);
-    color: var(--text-primary);
+    background: color-mix(in srgb, var(--accent-orange) 14%, var(--bg-card));
+    border: 1px solid color-mix(in srgb, var(--accent-orange) 45%, transparent);
+    color: var(--text-warning);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .blueprint-tag-chip {
+        transition: none !important;
+    }
 }

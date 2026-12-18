@@ -38,9 +38,11 @@ const MODEL_NODE_TASK_TYPES = Object.freeze({
 
 const STRIPPED_NODE_KEYS = new Set([
     'images', 'imageData', 'imageDataList', 'image', 'generatedImages', 'generatedHistory',
-    'videos', 'video', 'videoUrl', 'mediaAssetKeys', 'imageAssetKey', 'imageImportAssetKey',
+    'videos', 'video', 'videoUrl', 'videoAssetKey', 'mediaAssetKeys', 'imageAssetKey', 'imageImportAssetKey',
     'imageAssetReady', 'imageCount', 'mediaIntegrity', 'mediaOwnershipTemporaryOwners',
-    'lastText', 'texts', 'isSucceeded', 'executionFailure', 'concurrentRequestStatus',
+    'lastText', 'lastResponse', 'texts', 'isSucceeded', 'executionFailure', 'concurrentRequestStatus',
+    'seedreamResults', 'seedreamLastFailure', 'compareImageA', 'compareImageB',
+    'productRetouchAnalysis', 'productRetouchComparison', 'videoEnhancedPrompt', 'imageHydratedAt', 'lastDuration',
     'isClone', 'cloneSourceId', 'agentReferenceSource', 'imageUrl', 'imageResultPersistence',
     'videoId', 'videoStatus', 'videoStatusText', 'videoCreateHttpStatus', 'videoCreateStatus',
     'videoStatusUpdateTime', 'fileImportStatus', 'blueprintModelWarning',
@@ -50,7 +52,7 @@ const STRIPPED_NODE_KEYS = new Set([
 
 const SENSITIVE_KEY_PATTERN = /(?:api[_-]?key|token|secret|password|authorization|localpath|filepath|absolutepath|sourcepath)/i;
 const INLINE_MEDIA_PATTERN = /^data:(?:image|video|audio)\//i;
-const ABSOLUTE_PATH_PATTERN = /^(?:[A-Za-z]:\\|\\\\|\/(?:Users|home|var|etc|tmp|mnt|Volumes|root|private)\/)/;
+const ABSOLUTE_PATH_PATTERN = /^(?:[A-Za-z]:[\\/]|\\\\|\/(?:Users|home|var|etc|tmp|mnt|Volumes|root|private)\/|\/api\/storage\/file-imports\/)/;
 
 function cloneJson(value) {
     return JSON.parse(JSON.stringify(value));
@@ -155,7 +157,33 @@ export function extractSubflowBlueprintGraph({
         targetNoteIds = (preservedGroup.noteIds || []).filter(id => notesById.has(id));
     } else {
         targetNodeIds = [...new Set((selectedNodeIds || []).filter(id => nodesById.has(id)))];
-        targetNoteIds = [...new Set((selectedNoteIds || []).filter(id => notesById.has(id)))];
+        const explicitNotes = new Set((selectedNoteIds || []).filter(id => notesById.has(id)));
+        // Include standalone notes whose center falls inside the selected nodes' bounding box
+        if (targetNodeIds.length > 0 && noteList.length > 0) {
+            const groupedNoteIds = new Set(groupList.flatMap(g => Array.isArray(g?.noteIds) ? g.noteIds : []));
+            let sMinX = Infinity, sMinY = Infinity, sMaxX = -Infinity, sMaxY = -Infinity;
+            for (const nid of targetNodeIds) {
+                const n = nodesById.get(nid);
+                const nx = Number(n?.x) || 0;
+                const ny = Number(n?.y) || 0;
+                const nw = Number(n?.width) || 260;
+                const nh = Number(n?.height) || 160;
+                sMinX = Math.min(sMinX, nx);
+                sMinY = Math.min(sMinY, ny);
+                sMaxX = Math.max(sMaxX, nx + nw);
+                sMaxY = Math.max(sMaxY, ny + nh);
+            }
+            const pad = 24;
+            for (const note of noteList) {
+                if (!note?.id || groupedNoteIds.has(note.id) || explicitNotes.has(note.id)) continue;
+                const cx = (Number(note.x) || 0) + (Number(note.width) || 240) / 2;
+                const cy = (Number(note.y) || 0) + (Number(note.height) || 160) / 2;
+                if (cx >= sMinX - pad && cx <= sMaxX + pad && cy >= sMinY - pad && cy <= sMaxY + pad) {
+                    explicitNotes.add(note.id);
+                }
+            }
+        }
+        targetNoteIds = [...explicitNotes];
     }
 
     if (!targetNodeIds.length) {
@@ -352,6 +380,9 @@ export function expandSubflowBlueprintGraph({
     );
     const missingModelIds = new Set(resolved.missingModels.map(item => item.id));
     const missingProviderModelIds = new Set(resolved.missingProviders.map(item => item.modelId));
+    const providerMap = new Map((providers || []).map(p => [p?.id, p]));
+    const modelMap = new Map((models || []).map(m => [m?.id, m]));
+    const isProviderReady = (provider) => Boolean(provider && String(provider.endpoint || '').trim());
     const degradedNodes = [];
     const unboundFileNodeIds = [];
 
@@ -360,8 +391,23 @@ export function expandSubflowBlueprintGraph({
         const taskType = MODEL_NODE_TASK_TYPES[next.type];
         const originalModelId = String(next.apiConfigId || '').trim();
         const needsModelFallback = Boolean(taskType && originalModelId && missingModelIds.has(originalModelId));
-        const needsProviderFallback = Boolean(taskType && originalModelId && !needsModelFallback
-            && (!next.providerId || missingProviderModelIds.has(originalModelId)));
+        let needsProviderFallback = false;
+        if (taskType && originalModelId && !needsModelFallback) {
+            const currentModel = modelMap.get(originalModelId);
+            const allowedProviders = currentModel ? getModelProviderIds(currentModel) : [];
+            const activeProvider = providerMap.get(next.providerId);
+            const currentProviderValid = Boolean(next.providerId && allowedProviders.includes(next.providerId) && isProviderReady(activeProvider));
+            if (!currentProviderValid) {
+                const readyBoundId = allowedProviders.find(pid => isProviderReady(providerMap.get(pid)));
+                if (readyBoundId) {
+                    next.providerId = readyBoundId;
+                } else {
+                    needsProviderFallback = true;
+                }
+            } else if (missingProviderModelIds.has(originalModelId)) {
+                needsProviderFallback = true;
+            }
+        }
 
         if (needsModelFallback || needsProviderFallback) {
             const fallback = findAvailableFallbackModel(taskType, models, providers);

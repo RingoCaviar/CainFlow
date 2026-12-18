@@ -23,10 +23,6 @@ function parseTagsInput(raw) {
     )].slice(0, 12);
 }
 
-function escapeText(value) {
-    return String(value ?? '');
-}
-
 function formatSummaryBadges(summary = {}) {
     const badges = [];
     badges.push(`${summary.nodeCount || 0} 节点`);
@@ -525,14 +521,14 @@ export function createSubflowBlueprintController({
             header.className = 'blueprint-card-header';
             const title = documentRef.createElement('h3');
             title.className = 'blueprint-card-title';
-            title.textContent = escapeText(bp.name);
+            title.textContent = String(bp.name || '');
             header.appendChild(title);
             card.appendChild(header);
 
             if (bp.description) {
                 const desc = documentRef.createElement('p');
                 desc.className = 'blueprint-card-desc';
-                desc.textContent = escapeText(bp.description);
+                desc.textContent = String(bp.description);
                 card.appendChild(desc);
             }
 
@@ -593,10 +589,6 @@ export function createSubflowBlueprintController({
         const els = getEls();
         if (!els.modal) return;
         els.modal.classList.remove('hidden');
-        getSurfaceCoordinator(documentRef)?.openModal?.('blueprint-library', {
-            element: els.modal,
-            close: closeLibrary
-        });
         try {
             await loadBlueprints();
         } catch (error) {
@@ -614,7 +606,6 @@ export function createSubflowBlueprintController({
         const els = getEls();
         closeEditor();
         els.modal?.classList.add('hidden');
-        getSurfaceCoordinator(documentRef)?.forgetModal?.('blueprint-library');
     }
 
     async function openSaveDialog(source = null) {
@@ -638,6 +629,15 @@ export function createSubflowBlueprintController({
         els.modal?.addEventListener('click', (event) => {
             if (event.target === els.modal) closeLibrary();
         });
+        if (els.modal) {
+            getSurfaceCoordinator(documentRef)?.registerEscape?.(els.modal, (event) => {
+                if (els.modal.classList.contains('hidden')) return;
+                event?.preventDefault?.();
+                event?.stopPropagation?.();
+                if (editorMode) closeEditor();
+                else closeLibrary();
+            });
+        }
         els.saveSelectionButton?.addEventListener('click', () => openEditor('create'));
         els.exportAllButton?.addEventListener('click', () => void exportBlueprints(null));
         els.importButton?.addEventListener('click', () => els.importFileInput?.click());

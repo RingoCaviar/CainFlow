@@ -103,6 +103,22 @@ class SubflowBlueprintServiceTests(unittest.TestCase):
         self.assertEqual(updated['name'], '电商精修链 v2')
         self.assertEqual(updated['description'], '更新描述')
 
+        # kind='file' is preserved for original file-import placeholders and lastResponse is stripped
+        file_bp = svc.create_blueprint({
+            'name': '通用文件链',
+            'graph': {
+                'nodes': [
+                    {'id': 'f1', 'type': 'ImageImport', 'importMode': 'original', 'fileImport': {'name': 'doc.pdf', 'kind': 'file', 'mime': 'application/pdf', 'size': 99}},
+                    {'id': 'c1', 'type': 'TextChat', 'prompt': '总结', 'lastResponse': 'OLD_RUNTIME_RESPONSE'},
+                ],
+                'connections': [],
+                'groups': [],
+                'notes': [],
+            },
+        })
+        self.assertEqual(file_bp['graph']['nodes'][0]['fileImport']['kind'], 'file')
+        self.assertNotIn('lastResponse', file_bp['graph']['nodes'][1])
+
         deleted = svc.delete_blueprint(created['id'])
         self.assertTrue(deleted['deleted'])
         self.assertIsNone(svc.get_blueprint(created['id']))

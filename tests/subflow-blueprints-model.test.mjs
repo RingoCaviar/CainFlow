@@ -119,21 +119,21 @@ test('extractSubflowBlueprintGraph strips runtime results, external wires, absol
     assert.equal(summary.hasUnboundFileImports, true);
     assert.equal(summary.nodeTypes.ImageGenerate, 1);
 
-    // 2. Multi-selection save keeps standalone selected notes and does NOT auto-create a group
+    // 2. Multi-selection save keeps standalone notes inside selection area and does NOT auto-create a group
+    const noteInSelection = { id: 'note_in_sel', title: '选区独立便签', content: '区域内备注', color: 'rose', x: 600, y: 160, width: 200, height: 100, shareWithAgent: false };
     const selectionGraph = extractSubflowBlueprintGraph({
         nodes,
         connections,
         groups,
-        notes,
+        notes: [...notes, noteInSelection],
         sourceKind: 'selection',
-        selectedNodeIds: ['n_gen', 'n_resize'],
-        selectedNoteIds: ['note_free']
+        selectedNodeIds: ['n_gen', 'n_resize']
     });
     assert.equal(selectionGraph.nodes.length, 2);
     assert.equal(selectionGraph.connections.length, 1);
     assert.equal(selectionGraph.groups.length, 0);
     assert.equal(selectionGraph.notes.length, 1);
-    assert.equal(selectionGraph.notes[0].title, '无关便签');
+    assert.equal(selectionGraph.notes[0].title, '选区独立便签');
 });
 
 test('expandSubflowBlueprintGraph remaps all IDs, degrades missing models non-blockingly, and preserves unbound file wires', () => {
