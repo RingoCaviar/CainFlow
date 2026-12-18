@@ -208,6 +208,13 @@ class FileImports:
             connection.execute('INSERT INTO file_imports VALUES (?, ?, ?, ?)', (reference, workflow, node, str(path)))
         return {'id': reference, **info}
 
+    def release(self, workflow, node, reference):
+        if not self.database.is_file():
+            return
+        with closing(self._connect()) as connection, connection:
+            connection.execute('DELETE FROM file_imports WHERE id=? AND workflow=? AND node=?',
+                               (reference, workflow, node))
+
     @staticmethod
     def _info(path, info, version):
         suffix = path.suffix.lower()

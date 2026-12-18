@@ -1,4 +1,4 @@
-import { fileImportOutputs, normalizeFileImport } from './file-import.js';
+import { fileImportOutputs, normalizeFileImport, registerNativeFileDrop } from './file-import.js';
 import { confirmAction, promptInput } from '../ui/app-dialogs.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 
@@ -38,6 +38,7 @@ export function createAssetKitController({ panelManager, state, getWorkflowId, i
     const selected = new Set();
     let entries = [];
     let generation = 0;
+    let signature = '';
     const report = message => { byId('asset-kit-status').textContent = message; };
     const guard = async action => {
         try { await action(); }
@@ -62,7 +63,8 @@ export function createAssetKitController({ panelManager, state, getWorkflowId, i
         entries = all.filter(entry => (filter.value === '*' || entry.group === filter.value)
             && `${entry.name} ${entry.tags.join(' ')}`.toLowerCase().includes(query));
         for (const id of selected) if (!entries.some(entry => entry.id === id && entry.available)) selected.delete(id);
-        render();
+        const nextSignature = JSON.stringify(entries);
+        if (signature !== nextSignature) { signature = nextSignature; render(); }
     }
     function render() {
         list.replaceChildren();
@@ -132,14 +134,18 @@ export function createAssetKitController({ panelManager, state, getWorkflowId, i
         });
     }
     function sourceForNode(node) {
-        if (node?.fileImport?.id && node.importMode === 'original') return { source: { workflowId: getWorkflowId(), nodeId: node.id, referenceId: node.fileImport.id } };
         const key = node?.data?.mediaAssetKeys?.[node.imagePreviewIndex || 0] || node?.data?.imageAssetKey || node?.imageImportAssetKey;
-        return key?.startsWith('media:') ? { assetKey: key, name: node.customTitle || node.type } : null;
+        if (key?.startsWith('media:')) return { assetKey: key, name: node.customTitle || node.type };
+        if (node?.fileImport?.id && node.importMode === 'original') return { source: { workflowId: getWorkflowId(), nodeId: node.id, referenceId: node.fileImport.id } };
+        return null;
     }
     byId('btn-asset-kit').addEventListener('click', () => panelManager.toggle('assetKit', () => void guard(refresh)));
     byId('asset-kit-close').addEventListener('click', () => panelManager.close('assetKit'));
     byId('asset-kit-search').addEventListener('input', () => void guard(refresh));
     byId('asset-kit-filter').addEventListener('change', () => void guard(refresh));
+    windowRef.setInterval(() => {
+        if (drawer.classList.contains('active') && !documentRef.hidden) void refresh().catch(() => {});
+    }, 1500);
     byId('asset-kit-add').addEventListener('click', () => void guard(async () => {
         const choose = windowRef.__cainflowDesktop?.chooseAssetKitFiles;
         if (!choose) throw new Error('请在桌面版选择本机原文件。');
@@ -156,21 +162,16 @@ export function createAssetKitController({ panelManager, state, getWorkflowId, i
         void guard(async () => {
             const native = windowRef.chrome?.webview;
             if (!native?.postMessageWithAdditionalObjects) throw new Error('请在桌面版拖入本机原文件。');
-            const results = await Promise.all([...event.dataTransfer.files].map(file => new Promise((resolve, reject) => {
-                const nodeId = windowRef.crypto.randomUUID(), requestId = windowRef.crypto.randomUUID();
-                const finish = () => { clearTimeout(timer); native.removeEventListener('message', listener); };
-                const listener = ({ data }) => {
-                    if (data?.type !== 'cainflow-file-import-result' || data.requestId !== requestId) return;
-                    finish();
-                    if (data.fileImport?.id) resolve(assetKitRequest('add', { source: { workflowId: 'asset-kit-drop', nodeId, referenceId: data.fileImport.id }, group: group.value }));
-                    else reject(new Error(data.error || '无法登记原文件。'));
-                };
-                const timer = setTimeout(() => { finish(); reject(new Error('无法读取拖入文件。')); }, 10000);
-                native.addEventListener('message', listener);
-                try { native.postMessageWithAdditionalObjects({ type: 'cainflow-file-import', workflowId: 'asset-kit-drop', nodeId, requestId }, [file]); }
-                catch (error) { finish(); reject(error); }
-            })));
-            await highlight(results);
+            const destination = group.value;
+            const results = await Promise.allSettled([...event.dataTransfer.files].map(async file => {
+                const nodeId = windowRef.crypto.randomUUID();
+                const result = await registerNativeFileDrop(native, file, { workflowId: 'asset-kit-drop', nodeId, windowRef });
+                if (!result.fileImport) throw new Error(`${file.name}：${result.error}`);
+                return assetKitRequest('add', { source: { workflowId: 'asset-kit-drop', nodeId, referenceId: result.fileImport.id }, group: destination });
+            }));
+            await highlight(results.filter(result => result.status === 'fulfilled').map(result => result.value));
+            const failures = results.filter(result => result.status === 'rejected').map(result => result.reason.message);
+            if (failures.length) showToast(failures.join('\n'), 'warning');
         });
     });
     return { receive, sourceForNode, receiveNode: id => { const source = sourceForNode(state.nodes.get(id)); if (source) return receive(source); } };

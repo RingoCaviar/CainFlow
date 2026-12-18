@@ -23,8 +23,8 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 15));
 const escape = () => document.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true, cancelable:true }));
 try {
     const original = new DOMParser().parseFromString(await (await fetch('../../index.html')).text(), 'text/html');
-    for (const id of ['prompt-agent-panel','settings-modal','history-sidebar','workflow-sidebar','cache-sidebar','statistics-sidebar','log-drawer','help-panel']) document.body.appendChild(document.importNode(original.getElementById(id), true));
-    for (const id of ['btn-prompt-agent','btn-settings','btn-history','btn-toggle-workflow','btn-toggle-cache','btn-toggle-statistics','btn-logs','btn-help']) {
+    for (const id of ['prompt-agent-panel','settings-modal','history-sidebar','asset-kit-drawer','workflow-sidebar','cache-sidebar','statistics-sidebar','log-drawer','help-panel']) document.body.appendChild(document.importNode(original.getElementById(id), true));
+    for (const id of ['btn-prompt-agent','btn-settings','btn-history','btn-asset-kit','btn-toggle-workflow','btn-toggle-cache','btn-toggle-statistics','btn-logs','btn-help']) {
         const button = document.createElement('button'); button.id=id; button.textContent=id; document.getElementById('test-toolbar').appendChild(button);
     }
     const state = { models:[{id:'chat',name:'普通对话',modelId:'chat',protocol:'openai',taskType:'chat',providerIds:['p']}],

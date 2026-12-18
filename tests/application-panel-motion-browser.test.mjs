@@ -59,6 +59,7 @@ test('application drawers, dialogs and menus respect the live system and both us
     await withAppBrowser(session, async app => {
         const surfaces = [
             ['#btn-history', '#history-sidebar', '#btn-close-history', 'translate', 160],
+            ['#btn-asset-kit', '#asset-kit-drawer', '#asset-kit-close', 'translate', 160],
             ['#btn-toggle-workflow', '#workflow-sidebar', '#btn-close-workflow', 'translate', 160],
             ['#btn-toggle-statistics', '#statistics-sidebar', '#btn-close-statistics', 'translate', 160],
             ['#btn-toggle-cache', '#cache-sidebar', '#btn-close-cache', 'translate', 160],

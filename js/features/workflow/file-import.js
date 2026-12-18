@@ -35,6 +35,27 @@ export function normalizeFileImport(value) {
     };
 }
 
+export function registerNativeFileDrop(native, file, { workflowId, nodeId, windowRef = window }) {
+    return new Promise(resolve => {
+        const requestId = windowRef.crypto.randomUUID();
+        const finish = result => {
+            clearTimeout(timer);
+            native.removeEventListener?.('message', listener);
+            resolve(result);
+        };
+        const listener = ({ data }) => {
+            if (data?.type !== 'cainflow-file-import-result' || data.nodeId !== nodeId || data.requestId !== requestId) return;
+            const fileImport = normalizeFileImport(data.fileImport);
+            finish(fileImport?.id ? { id: nodeId, fileImport } : { error: data.error || '无法登记原文件。' });
+        };
+        const unavailable = () => finish({ error: '无法读取拖入文件的原始位置。' });
+        const timer = setTimeout(unavailable, 10000);
+        native.addEventListener('message', listener);
+        try { native.postMessageWithAdditionalObjects({ type: 'cainflow-file-import', workflowId, nodeId, requestId }, [file]); }
+        catch { unavailable(); }
+    });
+}
+
 export function projectFileImportForShare(node) {
     if (!isOriginalFileImport(node)) return node;
     const fileImport = normalizeFileImport(node.fileImport ?? node.data?.fileImport);

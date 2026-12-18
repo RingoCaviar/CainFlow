@@ -1,6 +1,6 @@
 import { canUseCanvasShortcuts, isModalOrFullscreenOpen, isTextEditingTarget } from './shortcut-guard.js';
 import { AGENT_RESULT_DRAG_TYPE, takeAgentResultDrag } from '../prompt-agent/prompt-agent-result-drag.js';
-import { IMPORT_NODE_TYPE, isOriginalFileImport, normalizeFileImport } from '../workflow/file-import.js';
+import { IMPORT_NODE_TYPE, isOriginalFileImport, registerNativeFileDrop } from '../workflow/file-import.js';
 import { ASSET_KIT_DRAG } from '../workflow/asset-kit-controller.js';
 
 /**
@@ -77,16 +77,7 @@ export function createGlobalInteractionsApi({
 
     function initGlobalInteractions() {
         const native = windowRef.chrome?.webview;
-        const pendingFileDrops = new Map();
-        native?.addEventListener?.('message', ({ data }) => {
-            if (data?.type !== 'cainflow-file-import-result') return;
-            const drop = pendingFileDrops.get(data.nodeId);
-            if (!drop || drop.requestId !== data.requestId) return;
-            clearTimeout(drop.timer);
-            pendingFileDrops.delete(data.nodeId);
-            const fileImport = normalizeFileImport(data.fileImport);
-            drop.resolve(fileImport?.id ? { id: data.nodeId, fileImport } : { error: data.error || '无法登记原文件。' });
-        });
+        const pendingFileDrops = new Set();
         canvasContainer.addEventListener('auxclick', (e) => {
             if (e.button === 1) e.preventDefault();
         });
@@ -145,23 +136,14 @@ export function createGlobalInteractionsApi({
                 const targetId = droppedFiles.length === 1 ? getImportDropTargetNodeId(e) : null;
                 const target = state.nodes.get(targetId);
                 if (target && (isNodeRunning(target.id) || target.enabled === false || target.isClone || !target.replaceOriginalFile)) return;
-                const results = await Promise.all(droppedFiles.map(file => new Promise(resolve => {
+                const results = await Promise.all(droppedFiles.map(async file => {
                     const nodeId = target?.id || 'file-' + windowRef.crypto.randomUUID();
-                    if (pendingFileDrops.has(nodeId)) return resolve({ error: '正在读取此节点的原文件。' });
-                    const unavailable = () => {
-                        clearTimeout(timer);
-                        pendingFileDrops.delete(nodeId);
-                        resolve({ error: '无法读取拖入文件的原始位置。' });
-                    };
-                    const requestId = windowRef.crypto.randomUUID();
-                    const timer = setTimeout(unavailable, 10000);
-                    pendingFileDrops.set(nodeId, { requestId, timer, resolve });
+                    if (pendingFileDrops.has(nodeId)) return { error: '正在读取此节点的原文件。' };
+                    pendingFileDrops.add(nodeId);
                     try {
-                        native.postMessageWithAdditionalObjects({ type: 'cainflow-file-import', workflowId, nodeId, requestId }, [file]);
-                    } catch {
-                        unavailable();
-                    }
-                })));
+                        return await registerNativeFileDrop(native, file, { workflowId, nodeId, windowRef });
+                    } finally { pendingFileDrops.delete(nodeId); }
+                }));
                 await waitForStableCanvas();
                 const nodes = results.filter(result => result.fileImport).map((result, index) => ({
                     ...result,

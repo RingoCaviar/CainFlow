@@ -69,7 +69,7 @@ import { createWorkflowRunnerApi } from '../features/execution/workflow-runner.j
 import { getCanonicalImageList } from '../features/execution/execution-data-utils.js';
 import { prepareGenerationSaveTargets } from '../features/execution/generation-save-targets.js';
 import { getNodeModelConfigurationIssue } from '../features/execution/model-configuration-readiness.js';
-import { findViewportNodePosition, nodeBounds, setNodePosition } from '../features/execution/node-placement.js';
+import { findNearbyNodePosition, findViewportNodePosition, nodeBounds, setNodePosition } from '../features/execution/node-placement.js';
 import { createSessionManagerApi } from '../features/persistence/session-manager.js';
 import { flushSessionToDisk } from '../features/persistence/flush-session-to-disk.js';
 import { installSessionPersistenceOnExit } from '../features/persistence/session-persistence-lifecycle.js';
@@ -1749,11 +1749,15 @@ async function insertAssetKit(ids, position, targetId) {
         const rect = canvasContainer.getBoundingClientRect();
         position = viewportApi.screenToCanvas(rect.left + rect.width / 2, rect.top + rect.height / 2);
     }
-    const prepared = await Promise.all(ids.map((id, index) => prepareAssetKitNode(id, workflowId,
-        replacing ? targetId : `file-${crypto.randomUUID()}`, {
-            x: target && !replacing ? target.x - 310 : position.x + (index % 4) * 300,
-            y: target && !replacing ? target.y : position.y + Math.floor(index / 4) * 230
-        })));
+    const occupied = [...state.nodes.values()].map(node => nodeBounds(node));
+    const prepared = await Promise.all(ids.map((id, index) => {
+        const anchor = target && !replacing ? { x: target.x - 340, y: target.y } : {
+            x: position.x + (index % 4) * 340, y: position.y + Math.floor(index / 4) * 380
+        };
+        const location = replacing ? anchor : findNearbyNodePosition({ ...anchor, occupied });
+        if (!replacing) occupied.push({ ...location, width: 300, height: 340 });
+        return prepareAssetKitNode(id, workflowId, replacing ? targetId : `file-${crypto.randomUUID()}`, location);
+    }));
     if (!current()) throw new Error('工作流已切换。');
     if (target && !replacing) {
         const outputs = assetKitPorts(prepared[0]);
@@ -2667,7 +2671,10 @@ historyFeature = createHistoryFeature({
     downloadImage,
     copyToClipboard,
     copyImageToClipboard: uiUtils.copyImageToClipboard,
-    addToAssetKit: item => getAssetKitApi()?.receive({ assetKey: item.imageAssetKey, name: `历史图片 ${item.id}` }),
+    addToAssetKit: item => getAssetKitApi()?.receive({
+        ...(item.imageAssetKey ? { assetKey: item.imageAssetKey } : { historyId: Number(item.id), fileVersion: item.fileVersion }),
+        name: `历史图片 ${item.id}`
+    }),
     createImageResultActions: buildImageResultActions,
     localStorageRef: diskStorage,
     showToast

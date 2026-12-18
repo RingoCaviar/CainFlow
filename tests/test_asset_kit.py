@@ -29,6 +29,7 @@ class AssetKitTests(unittest.TestCase):
             self.assertIsNotNone(storage.get_asset_info(key))
             storage.remove_media_reference('workflow-node', 'target:n')
             storage.cleanup_unreferenced_media_assets()
+            self.assertNotIn('asset-kit', storage.get_stats()['mediaReferenceDistribution'])
 
     def test_external_file_is_deduplicated_and_inserted_as_independent_reference(self):
         with tempfile.TemporaryDirectory() as directory:

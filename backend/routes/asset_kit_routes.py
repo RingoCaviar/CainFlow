@@ -19,7 +19,13 @@ def handle_post(handler):
         elif action == 'preview':
             result = kit.preview(entry_id)
         elif action == 'add':
-            result = kit.add(asset_key=body.get('assetKey'), source=body.get('source'), **metadata)
+            if 'historyId' in body:
+                result = kit.add_history(body['historyId'], body.get('fileVersion'), **metadata)
+            else:
+                source = body.get('source')
+                result = kit.add(asset_key=body.get('assetKey'), source=source, **metadata)
+                if source and source.get('workflowId') == 'asset-kit-drop':
+                    kit.imports.release(source['workflowId'], source['nodeId'], source['referenceId'])
         elif action == 'prepare':
             result = kit.prepare(entry_id, body['workflowId'], body['nodeId'])
         elif action == 'update':

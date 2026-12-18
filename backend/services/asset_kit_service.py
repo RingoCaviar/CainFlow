@@ -25,7 +25,7 @@ class AssetKit:
         try:
             if 'reference' in entry:
                 info = self.imports.info(*self._reference(entry))
-                result.update(kind=info['kind'], mime=info['mime'])
+                result.update(kind=info['kind'], mime=info['mime'], version=info['version'])
                 result['available'] = True
             else:
                 result['available'] = bool(self.storage.get_asset(entry['assetKey'], read_body=False))
@@ -112,9 +112,27 @@ class AssetKit:
             db.execute('INSERT INTO asset_kit VALUES (?, ?, ?)', (entry_id, identity, json.dumps(entry, ensure_ascii=False)))
         return {'entry': self._public(entry), 'duplicate': False}
 
+    def add_history(self, identifier, version, **metadata):
+        from backend.services.media_library import MediaLibrary
+        if not isinstance(identifier, int) or not isinstance(version, str) or not version:
+            raise ValueError('请选择当前历史图片。')
+        library = MediaLibrary(self.storage)
+        with self.storage._lock:
+            row = library._current_row(identifier, verify=True)
+            if not row or not row['mime'].startswith('image/') or library._version(row) != version:
+                raise ValueError('历史图片已变化，请重新选择。')
+            path = library._path(row)
+            self.storage.initialize()
+            with self.storage._connect() as db:
+                asset = db.execute("SELECT asset_key FROM assets WHERE kind='media' AND sha256=? LIMIT 1", (row['digest'],)).fetchone()
+            if asset and self.storage.get_asset(asset['asset_key'], read_body=False):
+                return self.add(asset_key=asset['asset_key'], **metadata)
+            return self.add(path=path, **metadata)
+
     def update(self, entry_id, *, path=None, **metadata):
         self.storage.initialize()
         self.storage.assert_storage_writable()
+        old_reference = None
         with self.storage._lock, self.storage._connect() as db:
             db.execute('BEGIN IMMEDIATE')
             entry = self._get(db, entry_id)
@@ -125,10 +143,13 @@ class AssetKit:
                 identity = self._identity(path)
                 if db.execute('SELECT 1 FROM asset_kit WHERE identity=? AND id<>?', (identity, entry_id)).fetchone():
                     raise ValueError('已在素材夹中。')
+                old_reference = self._reference(entry)
                 reference = self.imports.register(self.scope, entry_id, path)
                 entry.update(reference=reference, kind=reference['kind'], mime=reference['mime'])
                 db.execute('UPDATE asset_kit SET identity=? WHERE id=?', (identity, entry_id))
             db.execute('UPDATE asset_kit SET record=? WHERE id=?', (json.dumps(entry, ensure_ascii=False), entry_id))
+        if old_reference:
+            self.imports.release(*old_reference)
         return self._public(entry)
 
     def prepare(self, entry_id, workflow_id, node_id):
@@ -152,9 +173,11 @@ class AssetKit:
         self.storage.assert_storage_writable()
         with self.storage._lock, self.storage._connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            self._get(db, entry_id)
+            entry = self._get(db, entry_id)
             db.execute('DELETE FROM asset_kit WHERE id=?', (entry_id,))
             db.execute('DELETE FROM media_asset_refs WHERE owner_type=? AND owner_id=?', (self.scope, entry_id))
+        if 'reference' in entry:
+            self.imports.release(*self._reference(entry))
         self.storage.cleanup_unreferenced_media_assets()
 
 

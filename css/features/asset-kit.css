@@ -4,7 +4,7 @@
 .asset-kit-controls #asset-kit-status { margin: 0; font-size: 12px; }
 .asset-kit-items { display: flex; flex-direction: column; gap: 8px; padding: 10px; overflow-y: auto; }
 .asset-kit-item { display: grid; grid-template-columns: 48px 1fr; align-items: start; gap: 8px; padding: 8px; border: 1px solid var(--panel-border); border-radius: 8px; }
-.asset-kit-item.selected { outline: 2px solid var(--accent-color); }
+.asset-kit-item.selected { outline: 2px solid var(--accent-primary); }
 .asset-kit-item img { width: 48px; height: 48px; object-fit: contain; border-radius: 4px; }
 .asset-kit-item label { min-width: 0; overflow-wrap: anywhere; }
 .asset-kit-item small { display: block; color: var(--text-secondary); }

@@ -625,7 +625,7 @@ export function createHistoryPreviewApi({
                 const source = previewState.currentImageSource;
                 const item = previewState.currentItem;
                 imageContextMenu.open(event, () => copyImageToClipboard(source),
-                    item?.imageAssetKey && addToAssetKit ? () => addToAssetKit(item) : null);
+                    (item?.imageAssetKey || item?.fileVersion) && addToAssetKit ? () => addToAssetKit(item) : null);
             });
             previewViewport.addEventListener('wheel', (e) => {
                 e.preventDefault();

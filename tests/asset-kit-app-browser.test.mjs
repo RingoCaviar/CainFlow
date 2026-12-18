@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile, rename } from 'node:fs/promises';
+import { join } from 'node:path';
 import { withAppBrowser } from './helpers/app-browser.mjs';
 
 test('asset kit displays managed images and inserts an independently owned file with undo', { timeout: 60000 }, async () => {
@@ -26,6 +27,13 @@ test('asset kit displays managed images and inserts an independently owned file 
         await app.evaluate("document.querySelector('#asset-kit-items input[type=checkbox]').click();document.getElementById('asset-kit-insert').click()");
         await app.waitFor("document.querySelector('#toast-container')?.textContent.includes('已插入素材')");
         assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer .node').length"), 1);
+        await app.evaluate("document.querySelector('#nodes-layer .node').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:200,clientY:200}))");
+        await app.waitFor("document.getElementById('context-menu-add-asset-kit').getClientRects().length > 0");
+        await app.evaluate("document.getElementById('context-menu-add-asset-kit').click()");
+        await app.waitFor("document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]')");
+        await app.evaluate("document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]').click()");
+        await app.waitFor("document.querySelector('#toast-container')?.textContent.includes('已在素材夹中')");
+        assert.equal((await call('list')).length, 1);
         await call('delete', { id: entry.id });
         await app.evaluate("document.getElementById('asset-kit-close').click()");
         await app.waitFor("document.querySelector('#nodes-layer [data-file-import-image]')?.naturalWidth > 0");
@@ -60,11 +68,32 @@ test('asset kit drop replaces an import and connects a compatible idle target at
         await app.waitFor("document.querySelector('#existing [data-file-import-image]')?.naturalWidth > 0");
         await app.waitFor("document.querySelector('#toast-container')?.textContent.includes('已插入素材')");
         assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer .node').length"), 3);
+        await app.evaluate("document.querySelector('#toast-container').replaceChildren()");
         await drop('preview');
         await app.waitFor("document.querySelectorAll('#nodes-layer .node').length === 4 && document.querySelector('#toast-container')?.textContent.includes('已插入素材')");
         await app.waitFor("fetch('/api/workflows/Kit%20drop').then(r=>r.json()).then(doc=>doc.nodes?.length===4 && doc.connections?.length===1)");
         await drop('text');
         await app.waitFor("document.querySelector('#toast-container')?.textContent.includes('没有兼容')");
         assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer .node').length"), 4);
+        await app.evaluate("document.getElementById('canvas-container').dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true,cancelable:true}))");
+        await app.waitFor("document.querySelectorAll('#nodes-layer .node').length === 3");
+    });
+});
+
+test('directory history admission and external missing state update through the drawer', { timeout: 60000 }, async () => {
+    await withAppBrowser({ nodes: [], connections: [], autoCheckUpdatesOnLoad: false }, async app => {
+        const path = join(app.server.dataDir, 'exports', 'kit-history.png');
+        await writeFile(path, await readFile(new URL('./fixtures/reference-red.png', import.meta.url)));
+        await app.evaluate("document.getElementById('btn-history').click()");
+        await app.waitFor("document.querySelector('#history-list .history-card')");
+        await app.evaluate("document.querySelector('#history-list .history-card').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:200,clientY:200}))");
+        await app.waitFor("document.querySelector('.history-image-context-menu button')?.textContent === '收入素材夹'");
+        await app.evaluate("document.querySelector('.history-image-context-menu button').click()");
+        await app.waitFor("document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]')");
+        await app.evaluate("document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]').click()");
+        await app.waitFor("document.querySelector('#asset-kit-drawer.active .asset-kit-item')?.draggable === true");
+        await rename(path, join(app.server.dataDir, 'moved-history.png'));
+        await app.waitFor("document.querySelector('#asset-kit-drawer.active .asset-kit-item')?.draggable === false");
+        assert.match(await app.evaluate("document.querySelector('#asset-kit-items').textContent"), /缺失|不可用/);
     });
 });

@@ -145,7 +145,7 @@ export function createHistoryPanelApi({
             if (!card) return;
             if (card.dataset.mediaType !== 'video' && addToAssetKit) {
                 const item = itemsById.get(Number(card.dataset.id)) || await getHistoryEntry(Number(card.dataset.id));
-                if (!item?.imageAssetKey) return;
+                if (!item?.imageAssetKey && !item?.fileVersion) return;
                 event.preventDefault();
                 imageContextMenu.open(event, null, () => addToAssetKit(item));
                 return;
