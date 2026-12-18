@@ -219,7 +219,7 @@ export function projectCanvasNode(node, running = false, { groupId = null } = {}
     };
 }
 
-export function createCanvasContext({ workflowId, nodes, connections, groups = [], notes = [], selectedIds = [], mentionedIds = [], runningIds = [], getGenerationContext = null, batchSweepModels = [],
+export function createCanvasContext({ workflowId, nodes, connections, groups = [], notes = [], selectedIds = [], mentionedIds = [], runningIds = [], getGenerationContext = null, batchSweepModels = [], estimateRun = null,
     getVideoAspects = null }) {
     const runningNodeIds = new Set(runningIds);
     const validNodeIds = new Set(nodes.map(node => node.id));
@@ -316,7 +316,7 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
             type: source?.type || '', name: source?.name || input.from.nodeId, text, connected: true, active: Boolean(text.trim()),
             editable: source?.type === 'Text' && source.editable && source.enabled && !source.running } : null);
     }
-    const read = ({ offset = 0, nodeIds = [], connectionOffset = 0, textOffset = 0, assetOffset = 0, redactUnsharedNotes = false } = {}) => {
+    const read = ({ offset = 0, nodeIds = [], connectionOffset = 0, textOffset = 0, assetOffset = 0, redactUnsharedNotes = false, runEstimate } = {}) => {
         if (![offset, connectionOffset, textOffset, assetOffset].every(value => Number.isInteger(value) && value >= 0) || !Array.isArray(nodeIds)) throw new Error('画布读取参数无效');
         const candidates = nodeIds.length ? projected.filter(node => nodeIds.includes(node.id)) : projected;
         const page = []; let size = 0;
@@ -344,6 +344,7 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
         const ids = new Set(page.map(node => node.id));
         const related = links.filter(link => ids.has(link.from.nodeId) || ids.has(link.to.nodeId));
         return { nodes: page, connections: related.slice(connectionOffset, connectionOffset + 120),
+            ...(runEstimate !== undefined && estimateRun ? { runEstimate: estimateRun(runEstimate) } : {}),
             groups: cloneCanvasValue(redactUnsharedNotes ? summaryGroups : projectedGroups),
             notes: cloneCanvasValue(redactUnsharedNotes ? summaryNotes : projectedNotes),
             connectionsOmitted: Math.max(0, related.length - connectionOffset - 120),
@@ -360,7 +361,7 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
             notes: cloneCanvasValue(summaryNotes),
             orgColors: [...CANVAS_ORG_COLORS],
             types: projected.reduce((counts, node) => ({ ...counts, [node.type]: (counts[node.type] || 0) + 1 }), {}),
-            selectedIds, mentionedIds, page: summaryPage, readOnlyTool: 'canvasRead: {offset?:number,nodeIds?:string[],connectionOffset?:number,textOffset?:number,assetOffset?:number,images?:{nodeId:string,index:number}[]}',
+            selectedIds, mentionedIds, page: summaryPage, readOnlyTool: 'canvasRead: {offset?:number,nodeIds?:string[],connectionOffset?:number,textOffset?:number,assetOffset?:number,images?:{nodeId:string,index:number}[],runEstimate?:{nodeIds?:string[],targetNodeId?:string,groupId?:string}}',
             editableTypes: CANVAS_TYPES, editableFields: CANVAS_FIELDS, creatableTypes: CANVAS_CREATABLE_TYPES, batchSweepModels,
             nodePatchFields: CANVAS_NODE_PATCH_FIELDS, unread: summaryPage.nextOffset !== null || summaryPage.connectionsOmitted > 0 } };
 }

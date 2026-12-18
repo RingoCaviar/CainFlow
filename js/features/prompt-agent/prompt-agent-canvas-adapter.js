@@ -1,5 +1,7 @@
 import { snapshotAssetKey } from './prompt-agent-result-reference.js';
 import { listBatchSweepModels, readBatchSweep } from '../batch-sweep/batch-sweep.js';
+import { estimateSavedWorkflowCost } from '../execution/workflow-cost-estimate.js';
+import { resolveCanvasRunInput } from '../canvas-mcp/cainflow-app-actions.js';
 import { imageVariantId } from '../execution/seedream.js';
 import { connectionTopologyChange } from '../../canvas/connection-projection.js';
 import { normalizeVisualStyle, normalizeVisualStyleDetailLevel } from '../visual-style/visual-style.js';
@@ -60,6 +62,14 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
         resolveSceneReferenceId: nodeAdapter?.resolveSceneReferenceId,
         ...createCanvasContext({ workflowId: getWorkflowId(),
             batchSweepModels: listBatchSweepModels(state.models || [], state.providers || []),
+            estimateRun: scope => {
+                if (!scope || typeof scope !== 'object' || Array.isArray(scope) || Object.keys(scope).some(key => !['nodeIds', 'targetNodeId', 'groupId'].includes(key))) {
+                    throw new Error('运行估算范围无效');
+                }
+                const current = context();
+                return estimateSavedWorkflowCost({ nodes: serializeNodes(), connections: state.connections, groups: current.groups },
+                    state.models || [], state.providers || [], resolveCanvasRunInput(current, scope));
+            },
             nodes: serializeNodes().map(node => {
                 const live = state.nodes?.get(node.id);
                 if (arkVideo(live)) return projectArkVideoCanvasParameters(node);

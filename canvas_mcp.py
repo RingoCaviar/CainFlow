@@ -403,6 +403,15 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
         return await call('edit_canvas', workflowId=workflowId, revision=revision,
                           plan=plan.model_dump(by_alias=True, exclude_none=True))
 
+    @mcp.tool(annotations=READ_ONLY)
+    async def estimate_run(workflowId: str, revision: str, nodeIds: NodeIds | None = None,
+                           targetNodeId: str | None = None, groupId: str | None = None) -> dict[str, Any]:
+        """Estimate model submissions and reference cost without running the selected workflow scope."""
+        if sum(value is not None for value in (nodeIds, targetNodeId, groupId)) > 1:
+            raise ToolError('Provide at most one of nodeIds, targetNodeId, or groupId, or omit all to estimate the workflow.')
+        return await call('estimate_run', workflowId=workflowId, revision=revision,
+                          **{key: value for key, value in {'nodeIds': nodeIds, 'targetNodeId': targetNodeId, 'groupId': groupId}.items() if value is not None})
+
     @mcp.tool(annotations=RUN)
     async def generate_image_batch(
         workflowId: str, revision: str,

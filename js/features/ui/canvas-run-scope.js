@@ -1,6 +1,7 @@
 import { getNodeDefinition } from '../../nodes/registry.js';
 import { getCommerceRunPreflight } from '../execution/commerce-run-preflight.js';
 import { getSurfaceCoordinator } from './surface-coordinator.js';
+import { formatWorkflowCost } from '../execution/workflow-cost-estimate.js';
 
 export function projectCanvasRunScope({ state, plan, isFixedTextChatWithCachedResult }) {
     const candidates = plan.executionOrder.filter(id => state.nodes.get(id)?.enabled !== false);
@@ -223,11 +224,22 @@ export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, ge
 
     function renderPreview(preview = getPreview(runInput()), changed = false) {
         const { runIds, reusedIds, message, commerce = [] } = preview;
-        previewSignature = JSON.stringify([preview.scopeKey, message]);
+        previewSignature = JSON.stringify([preview.scopeKey, message, preview.estimate]);
         markRoute(preview);
         summary.replaceChildren();
         appendSummary('将执行', runIds, 'run');
         appendSummary('尝试读取已有输出', reusedIds, 'reuse');
+        if (preview.estimate) {
+            const detail = documentRef.createElement('details');
+            const heading = documentRef.createElement('summary'); heading.textContent = formatWorkflowCost(preview.estimate); detail.append(heading);
+            for (const row of preview.estimate.rows) {
+                const line = documentRef.createElement('p');
+                line.textContent = `${row.modelName} · ${row.providerName} · ${row.calls ?? '未知'} 次 · ${Object.entries(row.totals).map(([currency, amount]) => `${currency} ${amount}`).join(' / ')}${row.unknown.length ? ' · 费用部分未知' : ''}`;
+                detail.append(line);
+            }
+            summary.append(detail);
+            trigger.title = `预览并选择运行范围 · ${formatWorkflowCost(preview.estimate)}`;
+        }
         if ((message && !commerce.some(row => row.issue?.message === message)) || changed) {
             const messageElement = documentRef.createElement('p');
             messageElement.textContent = message || '画布已变化，请核对更新后的运行范围。';

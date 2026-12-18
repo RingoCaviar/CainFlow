@@ -92,6 +92,7 @@ import { openDialogStyle1 } from '../features/ui/dialog-style-1.js';
 import { createRuntimeControllerApi } from '../features/ui/runtime-controller.js';
 import { createInlineNodeViewport } from '../features/ui/canvas-navigation.js';
 import { createCanvasRunScopeMenu, projectCanvasRunScope } from '../features/ui/canvas-run-scope.js';
+import { estimateWorkflowCost } from '../features/execution/workflow-cost-estimate.js';
 import { createThemeControllerApi } from '../features/ui/theme-controller.js';
 import { applyGlobalAnimationSetting as applyGlobalAnimationSettingService } from '../features/ui/animation-controller.js';
 import { applyCanvasUiSetting as applyCanvasUiSettingService } from '../features/ui/canvas-ui-controller.js';
@@ -1256,6 +1257,7 @@ function getCanvasRunScopePreview(runInput) {
     }
     if (!plan) return { runIds: new Set(), reusedIds: new Set(), routes: new Map(), message };
     const preview = projectCanvasRunScope({ state, plan, isFixedTextChatWithCachedResult: execution.isFixedTextChatWithCachedResult });
+    preview.estimate = estimateWorkflowCost(state, plan, { documentRef: document, isFixedTextChatWithCachedResult: execution.isFixedTextChatWithCachedResult });
     message ||= preview.commerce?.find(row => row.issue)?.issue.message || '';
     if (!message) {
         for (const id of preview.runIds) {

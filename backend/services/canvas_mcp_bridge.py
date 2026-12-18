@@ -22,6 +22,7 @@ RUN_SCOPE = {'workflowId', 'runId'}
 METHOD_ARGUMENTS = {
     'list_workflows': {'offset', 'limit'},
     'read_canvas': REVISION_SCOPE | {'nodeIds', 'offset', 'connectionOffset', 'textOffset', 'assetOffset'},
+    'estimate_run': REVISION_SCOPE | {'nodeIds', 'targetNodeId', 'groupId'},
     'list_models': set(),
     'create_workflow': {'name'},
     'list_history': {'id', 'offset', 'limit'},
@@ -49,7 +50,7 @@ METHOD_ARGUMENTS = {
     'get_run_image': RUN_SCOPE | {'nodeId', 'index'},
 }
 EDITS = {'edit_canvas', 'generate_image_batch', 'import_history', 'apply_prompt', 'insert_blueprint', 'insert_asset_kit'}
-REQUIRE_REVISION = EDITS | {'save_blueprint', 'create_snapshot', 'derive_snapshot', 'run_workflow', 'stop_workflow', 'undo_canvas', 'redo_canvas'}
+REQUIRE_REVISION = EDITS | {'save_blueprint', 'create_snapshot', 'derive_snapshot', 'run_workflow', 'estimate_run', 'stop_workflow', 'undo_canvas', 'redo_canvas'}
 SCOPED = REQUIRE_REVISION | {'read_canvas', 'list_snapshots', 'get_workflow_run', 'get_run_image'}
 OFFSET_KEYS = {'offset', 'textOffset', 'connectionOffset', 'assetOffset', 'index'}
 IMAGE_PREFIX = re.compile(r'^data:(image/(?:png|jpeg|webp|gif|svg\+xml));base64,', re.IGNORECASE)
@@ -90,7 +91,7 @@ def _validate(method, args):
             raise CanvasMcpError(400, '节点列表格式无效。', 'invalid_arguments')
     if 'groupId' in args and not _short_id(args.get('groupId')):
         raise CanvasMcpError(400, '请提供有效的节点分组 ID。', 'invalid_arguments')
-    if method == 'run_workflow' and sum(key in args for key in ('nodeIds', 'targetNodeId', 'groupId')) > 1:
+    if method in ('run_workflow', 'estimate_run') and sum(key in args for key in ('nodeIds', 'targetNodeId', 'groupId')) > 1:
         raise CanvasMcpError(400, 'nodeIds、targetNodeId 与 groupId 只能三选一。', 'invalid_arguments')
     if method == 'generate_image_batch':
         if not args.get('sourceNodeIds') or type(args.get('run', False)) is not bool:
@@ -202,7 +203,7 @@ class CanvasMcpService:
                 if method != 'derive_snapshot':
                     result.update(workflowId=saved['workflowId'], revision=saved['revision'])
                 return result
-        if method == 'read_canvas':
+        if method in ('read_canvas', 'estimate_run'):
             saved = self._read(workflow_id, args.get('revision'))
             return self._worker(method, args, saved)['result']
 

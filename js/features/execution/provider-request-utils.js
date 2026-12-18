@@ -300,6 +300,7 @@ export function normalizeModelConfig(model = {}, index = 0, providers = null) {
         name: typeof model?.name === 'string' && model.name.trim() ? model.name.trim() : `导入模型 ${index + 1}`,
         modelId: typeof model?.modelId === 'string' ? model.modelId : '',
         providerIds,
+        ...(Array.isArray(model.referencePrices) ? { referencePrices: model.referencePrices } : {}),
         ...(taskType === 'image' && typeof model.seedreamModelId === 'string' ? { seedreamModelId: model.seedreamModelId } : {}),
         ...(normalizeThinkingConfig(model?.thinking) ? { thinking: normalizeThinkingConfig(model.thinking) } : {}),
         providerId: providerIds[0] || '',
