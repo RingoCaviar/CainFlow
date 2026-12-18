@@ -313,6 +313,7 @@ export function createNodeSerializer({ state, documentRef }) {
                 serialized.styleProviderId = node.data.styleProviderId || '';
                 serialized.styleDetailLevel = normalizeVisualStyleDetailLevel(node.data.styleDetailLevel);
             }
+            if (node.type === 'BatchSweep') serialized.batchSweep = node.data.batchSweep;
             if (node.type === 'CustomParams') {
                 serialized.params = Array.from(documentRef.querySelectorAll(`#${id}-params-list [data-param-row]`))
                     .map((row) => ({

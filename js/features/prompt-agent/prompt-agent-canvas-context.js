@@ -16,6 +16,7 @@ import {
 } from '../../nodes/execution-mode.js';
 import { fileImportOutput, isOriginalFileImport, normalizeFileImport, normalizeImportNodeType } from '../workflow/file-import.js';
 import { getDynamicNodePorts } from '../../nodes/node-view-factory.js';
+import { readBatchSweep } from '../batch-sweep/batch-sweep.js';
 import { getImageEditGuideLabel } from '../../nodes/universal-input-policy.js';
 import { DOUBAO_VIDEO_RATIO_OPTIONS } from '../execution/provider-request-utils.js';
 import { commerceOutputStatus, projectCommerceReferences } from '../ecommerce-image-set/commerce-reference-revision.js';
@@ -39,6 +40,7 @@ export const CANVAS_SCALAR_RULES = Object.freeze({
 });
 
 export const CANVAS_FIELDS = Object.freeze({
+    BatchSweep: ['batchSweep'],
     ImageImport: [], ImageGenerate: ['prompt', 'aspect', 'resolution', 'customWidth', 'customHeight', 'quality', 'moderation', 'background', 'generationCount', 'search', 'protocolParams'],
     ImageResize: ['resizeMode', 'scalePercent', 'targetWidth', 'targetHeight', 'keepAspect', 'quality'],
     ImageMerge: ['inputCount'], ImagePreview: [], ImageCompare: [], Text: ['text'],
@@ -153,6 +155,7 @@ export function projectCanvasNode(node, running = false, { groupId = null } = {}
     const readableFields = node.type === 'TextSplit' ? [...fields, 'text'] : fields;
     const parameters = Object.fromEntries(readableFields.filter(key =>
         isParameterValue(node[key])).map(key => [key, node[key]]));
+    if (type === 'BatchSweep') parameters.batchSweep = readBatchSweep(node.batchSweep ?? node.data?.batchSweep);
     if (node.type === 'VisualStyle') {
         const { version, ...style } = normalizeVisualStyle(node.visualStyle ?? node.data?.visualStyle);
         Object.assign(parameters, style, { styleDetailLevel: normalizeVisualStyleDetailLevel(node.styleDetailLevel ?? node.data?.styleDetailLevel) });
@@ -215,7 +218,7 @@ export function projectCanvasNode(node, running = false, { groupId = null } = {}
     };
 }
 
-export function createCanvasContext({ workflowId, nodes, connections, groups = [], notes = [], selectedIds = [], mentionedIds = [], runningIds = [], getGenerationContext = null,
+export function createCanvasContext({ workflowId, nodes, connections, groups = [], notes = [], selectedIds = [], mentionedIds = [], runningIds = [], getGenerationContext = null, batchSweepModels = [],
     getVideoAspects = null }) {
     const runningNodeIds = new Set(runningIds);
     const validNodeIds = new Set(nodes.map(node => node.id));
@@ -348,7 +351,7 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
             total: candidates.length, nextOffset: offset + page.length < candidates.length ? offset + page.length : null };
     };
     const summaryPage = read({ redactUnsharedNotes: true });
-    return { workflowId, nodes: projected, connections: links, groups: projectedGroups, notes: projectedNotes, read, commerceRunSettings,
+    return { workflowId, nodes: projected, connections: links, groups: projectedGroups, notes: projectedNotes, read, commerceRunSettings, batchSweepModels,
         summary: { workflowId, totalNodes: projected.length, totalConnections: links.length,
             totalGroups: projectedGroups.length, totalNotes: summaryNotes.length,
             groups: cloneCanvasValue(summaryGroups),
@@ -356,7 +359,7 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
             orgColors: [...CANVAS_ORG_COLORS],
             types: projected.reduce((counts, node) => ({ ...counts, [node.type]: (counts[node.type] || 0) + 1 }), {}),
             selectedIds, mentionedIds, page: summaryPage, readOnlyTool: 'canvasRead: {offset?:number,nodeIds?:string[],connectionOffset?:number,textOffset?:number,assetOffset?:number,images?:{nodeId:string,index:number}[]}',
-            editableTypes: CANVAS_TYPES, editableFields: CANVAS_FIELDS, creatableTypes: CANVAS_CREATABLE_TYPES,
+            editableTypes: CANVAS_TYPES, editableFields: CANVAS_FIELDS, creatableTypes: CANVAS_CREATABLE_TYPES, batchSweepModels,
             nodePatchFields: CANVAS_NODE_PATCH_FIELDS, unread: summaryPage.nextOffset !== null || summaryPage.connectionsOmitted > 0 } };
 }
 

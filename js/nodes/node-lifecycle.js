@@ -43,6 +43,7 @@ import { isImageFirstCardNode, rememberImageFirstRestoredSize, getImageFirstRest
 import { normalizeRestoredNodeSize } from './node-size-persistence.js';
 import { captureNodePersistenceExtensions } from './node-persistence-extensions.js';
 import { readGenerationRevision } from './image-generation-revision.js';
+import { readBatchSweep } from '../features/batch-sweep/batch-sweep.js';
 import { isPendingImagePreview, syncNodeMediaAspect } from './node-media-aspect.js';
 import { renderPorts } from './node-view-factory.js';
 
@@ -1912,6 +1913,9 @@ export function createNodeLifecycleApi({
             nodeData.data.parts.forEach((part, index) => {
                 nodeData.data[`part_${index + 1}`] = part;
             });
+        }
+        if (normalizedType === 'BatchSweep') {
+            nodeData.data.batchSweep = readBatchSweep(effectiveRestoreData?.batchSweep ?? effectiveRestoreData?.data?.batchSweep);
         }
         if (normalizedType === 'CustomParams') {
             const restoredParams = Array.isArray(effectiveRestoreData?.params)

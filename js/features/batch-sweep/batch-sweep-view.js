@@ -1,0 +1,146 @@
+import { buildBatchSweep, listBatchSweepModels, readBatchSweep } from './batch-sweep.js';
+import { getCanonicalImageList } from '../execution/execution-data-utils.js';
+
+const fieldLabels = { aspectRatio: '宽高比', resolution: '分辨率', customWidth: '宽度', customHeight: '高度', count: '生成次数',
+    quality: '质量', moderation: '内容审核', background: '背景', search: '联网搜索' };
+
+function connectedInputs(state, nodeId) {
+    const prompts = [], references = [];
+    for (const edge of state.connections.filter(connection => connection.to.nodeId === nodeId)) {
+        const source = state.nodes.get(edge.from.nodeId);
+        if (!source || source.enabled === false) continue;
+        if (edge.to.port === 'prompt') {
+            const value = source.type === 'TextSplit' && edge.from.port === 'text' && source.data?.mergeOutputEnabled
+                ? source.data.parts : source.data?.[edge.from.port] ?? source.data?.text ?? source.data?.lastText;
+            prompts.push(...(Array.isArray(value) ? value : [value]).filter(item => typeof item === 'string' && item.trim()));
+        } else if (edge.to.port === 'referenceImages') {
+            const assets = source.data?.mediaAssetKeys || [];
+            const count = Math.max(assets.length, getCanonicalImageList(source).length, Number(source.data?.imageCount) || 0);
+            for (let index = 0; index < count; index++) references.push({ nodeId: source.id, port: edge.from.port, index });
+        }
+    }
+    return { prompts, references };
+}
+
+export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave }) {
+    const root = node.el.querySelector('[data-batch-sweep-settings]');
+    const summary = node.el.querySelector('[data-batch-sweep-summary]');
+    if (!root || !summary) return;
+    const document = root.ownerDocument;
+    let signature = '';
+    const create = (tag, text = '') => {
+        const element = document.createElement(tag);
+        element.textContent = text;
+        return element;
+    };
+    const button = (text, click) => {
+        const element = create('button', text);
+        element.type = 'button';
+        element.addEventListener('click', click);
+        return element;
+    };
+
+    function update(changes) {
+        if (state.isRunning || node.isClone) return;
+        const next = readBatchSweep(changes);
+        if (JSON.stringify(next) === JSON.stringify(node.data.batchSweep)) return;
+        pushHistory();
+        node.data.batchSweep = next;
+        refresh();
+        scheduleSave();
+    }
+
+    function axisEditor(axes, schema, change) {
+        const section = create('div');
+        section.className = 'node-field';
+        for (const [key, rule] of Object.entries(schema)) {
+            if (!rule?.enum && !['integer', 'number', 'boolean', 'string'].includes(rule?.type)) continue;
+            const label = create('label', fieldLabels[key] || key);
+            const input = create('input');
+            input.type = 'text';
+            input.placeholder = rule.enum ? rule.enum.join(' / ') : '多个值用逗号分隔';
+            input.setAttribute('aria-label', fieldLabels[key] || key);
+            input.value = (axes[key] || []).join(', ');
+            input.title = rule.enum ? `可用值：${rule.enum.join('、')}` : '多个值用逗号分隔';
+            input.addEventListener('change', () => {
+                const values = input.value.split(',').map(value => value.trim()).filter(Boolean).map(value =>
+                    rule.type === 'boolean' && ['true', 'false'].includes(value) ? value === 'true'
+                        : ['integer', 'number'].includes(rule.type) && Number.isFinite(Number(value)) ? Number(value) : value);
+                const next = { ...axes };
+                if (values.length) next[key] = values;
+                else delete next[key];
+                change(next);
+            });
+            label.append(input);
+            section.append(label);
+        }
+        for (const key of Object.keys(axes)) {
+            if (!Object.hasOwn(schema, key)) section.append(button(`移除不受支持的参数 ${key}`, () => {
+                const next = { ...axes }; delete next[key]; change(next);
+            }));
+        }
+        return section;
+    }
+
+    function refresh() {
+        const config = node.data.batchSweep;
+        const { models, providers } = state;
+        const inputs = connectedInputs(state, node.id);
+        const choices = listBatchSweepModels(models, providers);
+        const currentSignature = JSON.stringify([config, inputs, choices]);
+        if (signature === currentSignature) return;
+        signature = currentSignature;
+        const preview = buildBatchSweep(config, { models, providers, ...inputs });
+        summary.textContent = `${preview.count} 个实验组合 · ${inputs.references.length} 张共同参考图`;
+        root.replaceChildren();
+        const modelsSection = create('section');
+        modelsSection.className = 'node-field';
+        modelsSection.append(create('label', '模型与供应商'));
+        for (const choice of choices) {
+            const label = create('label');
+            const checkbox = create('input'); checkbox.type = 'checkbox';
+            const selected = row => row.modelId === choice.modelId && row.providerId === choice.providerId;
+            checkbox.checked = config.models.some(selected);
+            checkbox.addEventListener('change', () => update({ ...config, models: checkbox.checked
+                ? [...config.models, { modelId: choice.modelId, providerId: choice.providerId, axes: {} }]
+                : config.models.filter(row => !selected(row)) }));
+            label.append(checkbox, document.createTextNode(`${choice.name} · ${choice.providerName}`));
+            modelsSection.append(label);
+        }
+        if (!choices.length) modelsSection.append(create('p', '请先在模型设置中配置图片模型。'));
+        root.append(modelsSection);
+        const promptLabel = create('label', '提示词（每行一项）');
+        const prompts = create('textarea'); prompts.rows = 3; prompts.value = config.prompts.join('\n');
+        prompts.addEventListener('change', () => update({ ...config, prompts: prompts.value.split('\n') }));
+        promptLabel.append(prompts); root.append(promptLabel);
+        if (inputs.prompts.length) root.append(create('p', `已连接 ${inputs.prompts.length} 条提示词`));
+
+        const selectedChoices = config.models.map(row => choices.find(choice => choice.modelId === row.modelId && choice.providerId === row.providerId));
+        const sharedSchema = Object.assign({}, ...selectedChoices.filter(Boolean).map(choice => choice.capabilities.parameters));
+        const common = create('details'); common.append(create('summary', '公共参数轴'), axisEditor(config.axes, sharedSchema, axes => update({ ...config, axes })));
+        root.append(common);
+        config.models.forEach((row, index) => {
+            const choice = selectedChoices[index];
+            const specifics = create('details'); specifics.append(create('summary', `${choice?.name || row.modelId} · ${choice?.providerName || row.providerId} 专属参数`));
+            if (!choice) specifics.append(button('移除不可用模型', () => update({ ...config, models: config.models.filter((_, position) => position !== index) })));
+            specifics.append(axisEditor(row.axes, choice?.capabilities.parameters || {}, axes => update({ ...config,
+                models: config.models.map((item, position) => position === index ? { ...item, axes } : item) })));
+            root.append(specifics);
+        });
+        const status = create('p', preview.errors.join('；')); status.setAttribute('role', 'status'); root.append(status);
+        const combinations = create('details'); combinations.append(create('summary', `组合预览（${preview.count}）`));
+        for (const item of preview.combinations) {
+            const label = [item.modelId, item.providerId, item.prompt, Object.entries(item.parameters).map(([key, value]) => `${fieldLabels[key] || key} ${value}`).join(' / ')].filter(Boolean).join(' · ');
+            const row = create('div'); row.className = 'node-field';
+            row.append(create('span', `${label}${item.error ? `：${item.error}` : ''}`),
+                button('排除', () => update({ ...config, excluded: [...config.excluded, item.id] })));
+            combinations.append(row);
+        }
+        if (config.excluded.length) {
+            combinations.append(button(`恢复全部 ${config.excluded.length} 个排除项`, () => update({ ...config, excluded: [] })));
+        }
+        root.append(combinations);
+    }
+    node.refreshBatchSweep = refresh;
+    refresh();
+}

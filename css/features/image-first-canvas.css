@@ -1761,6 +1761,15 @@ html:root #canvas-container .node.node-generate.image-first-card > .node-body { 
 
 /* Compact editors reuse the original controls and leave canvas-card geometry alone. */
 .image-parameter-panel .node-field { gap: 4px; margin: 0; }
+.batch-sweep-settings { display: grid; gap: 12px; padding: 4px; }
+.batch-sweep-settings section.node-field { display: grid; gap: 6px; }
+.batch-sweep-settings label { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.batch-sweep-settings label:has(textarea) { align-items: stretch; flex-direction: column; }
+.batch-sweep-settings label input[type="text"] { flex: 1; min-width: 0; }
+.batch-sweep-settings details { min-width: 0; }
+.batch-sweep-settings details > summary { cursor: pointer; margin-block: 4px; }
+.batch-sweep-settings :is(p, span) { overflow-wrap: anywhere; }
+.batch-sweep-summary { padding: 12px; color: var(--text-secondary); }
 .image-parameter-panel .node-parameter-grid { gap: 10px 12px; }
 .image-parameter-panel .node-advanced-parameters { padding: 0; border: 0; background: transparent; }
 .image-parameter-panel .image-parameter-setting-bar button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

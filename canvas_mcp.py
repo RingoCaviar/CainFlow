@@ -29,7 +29,26 @@ HistoryVersion = Annotated[str, Field(min_length=1, max_length=41)]
 PromptName = Annotated[str, Field(min_length=1, max_length=80)]
 CanvasScalar = StrictStr | StrictBool | StrictInt | StrictFloat
 CanvasParameters = dict[str, CanvasScalar | dict[str, CanvasScalar]]
-CanvasPlanParameters = dict[str, CanvasScalar | dict[str, CanvasScalar | list[StrictStr]]]
+
+
+class BatchSweepModelAxis(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+
+    modelId: StrictStr
+    providerId: StrictStr
+    axes: dict[str, list[CanvasScalar]] = Field(default_factory=dict)
+
+
+class BatchSweepParameters(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+
+    models: list[BatchSweepModelAxis] = Field(default_factory=list)
+    prompts: list[StrictStr] = Field(default_factory=list)
+    axes: dict[str, list[CanvasScalar]] = Field(default_factory=dict)
+    excluded: list[StrictStr] = Field(default_factory=list)
+
+
+CanvasPlanParameters = dict[str, CanvasScalar | dict[str, CanvasScalar | list[StrictStr]] | BatchSweepParameters]
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 EDIT = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False)
 CREATE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False)
@@ -64,7 +83,8 @@ class CanvasPlanStep(BaseModel):
         description=(
             'Editable parameters from read_canvas. ECommerceImageSet supports partial productInfo edits with '
             'sellingPoints as a string array. Set copyLanguage using parameterOptions.copyLanguage. Use execute '
-            'false for these edits. A new ImageGenerate step needs prompt unless creating an empty node with execute false.'
+            'false for these edits. BatchSweep supports the structured batchSweep configuration using model/provider '
+            'identities from read_canvas batchSweepModels. A new ImageGenerate step needs prompt unless creating an empty node with execute false.'
         ),
     )
     assetKey: str | None = Field(

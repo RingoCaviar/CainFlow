@@ -1,4 +1,5 @@
 import { snapshotAssetKey } from './prompt-agent-result-reference.js';
+import { listBatchSweepModels, readBatchSweep } from '../batch-sweep/batch-sweep.js';
 import { imageVariantId } from '../execution/seedream.js';
 import { connectionTopologyChange } from '../../canvas/connection-projection.js';
 import { normalizeVisualStyle, normalizeVisualStyleDetailLevel } from '../visual-style/visual-style.js';
@@ -58,6 +59,7 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
     const context = (mentionedIds = [], { includeSelection = true, selectedIds } = {}) => ({
         resolveSceneReferenceId: nodeAdapter?.resolveSceneReferenceId,
         ...createCanvasContext({ workflowId: getWorkflowId(),
+            batchSweepModels: listBatchSweepModels(state.models || [], state.providers || []),
             nodes: serializeNodes().map(node => {
                 const live = state.nodes?.get(node.id);
                 if (arkVideo(live)) return projectArkVideoCanvasParameters(node);
@@ -380,6 +382,12 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
                         state.nodes.get(nodeId).data.thinking = cloneCanvasValue(selected[id].thinking);
                         state.nodes.get(nodeId).el?._thinkingControl?.refresh();
                         if (!nodeAdapter.applyPromptPlan(patch)) throw new Error('生图参数不兼容');
+                    } else if (step.type === 'BatchSweep') {
+                        if (Object.hasOwn(step.parameters, 'batchSweep')) {
+                            const node = state.nodes.get(nodeId);
+                            node.data.batchSweep = readBatchSweep(step.parameters.batchSweep);
+                            node.refreshBatchSweep?.();
+                        }
                     } else if (step.type === 'VisualStyle') {
                         if (state.isRunning) throw new Error('请等待工作流运行结束后修改画面风格。');
                         const node = state.nodes.get(nodeId);

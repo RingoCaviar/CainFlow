@@ -1,4 +1,5 @@
 import { isMultiConnectionInput } from '../../nodes/reference-image-ports.js';
+import { validateBatchSweepConfig } from '../batch-sweep/batch-sweep.js';
 import { hasKeyedCanvasSnapshot, recordedReferenceAssetKey } from './prompt-agent-result-reference.js';
 import { FILE_ATTACHMENTS_PORT } from '../execution/model-file-attachments.js';
 import { parseArkInferenceParams } from '../execution/ark-inference.js';
@@ -512,6 +513,10 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
         }
         if (step.type === 'ECommerceImageSet' && execute) fail('电商套图编辑请使用 execute: false。');
         for (const [key, value] of Object.entries(parameters)) {
+            if (step.type === 'BatchSweep' && key === 'batchSweep') {
+                parameters = { ...parameters, batchSweep: validateBatchSweepConfig(value, context.batchSweepModels || []) };
+                continue;
+            }
             if (step.type === 'ECommerceImageSet' && key === 'productInfo') {
                 validateCommerceProductInfo(value);
                 continue;

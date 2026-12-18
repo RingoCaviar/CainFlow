@@ -405,6 +405,7 @@ export function createCanvasMcpActions({ canvasAdapter, getImageDefaults = () =>
                 creatableTypes: (context.summary.creatableTypes || context.summary.editableTypes).slice(),
                 nodePatchFields: context.summary.nodePatchFields,
                 editableFields: context.summary.editableFields,
+                batchSweepModels: context.summary.batchSweepModels || [],
                 ...context.read(args)
             };
         }

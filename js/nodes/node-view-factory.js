@@ -1385,6 +1385,7 @@ function renderArkInferenceBody(id, rd, { models, providers }) {
 }
 
 function renderNodeBody(type, id, restoreData, state) {
+    if (type === 'BatchSweep') return `<div class="batch-sweep-summary node-field" role="status" data-batch-sweep-summary>尚未配置实验</div><div class="batch-sweep-settings" data-batch-sweep-settings></div>`;
     if (type === 'VisualStyle') return renderVisualStyleBody(id, restoreData, state);
     if (type === 'ImageImport') return renderImageImportBody(id, restoreData);
     if (type === 'ImageResize') return renderImageResizeBody(id, restoreData);

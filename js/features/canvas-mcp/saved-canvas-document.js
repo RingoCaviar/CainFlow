@@ -7,6 +7,7 @@ import { expandSubflowBlueprintGraph, extractSubflowBlueprintGraph } from '../su
 import { applyNodeExecutionModeToObject, NODE_EXECUTION_MODES, normalizeNodeExecutionMode } from '../../nodes/execution-mode.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
 import { createCanvasContext, projectArkVideoCanvasParameters } from '../prompt-agent/prompt-agent-canvas-context.js';
+import { listBatchSweepModels } from '../batch-sweep/batch-sweep.js';
 import { createPrepareApplyPrompt, isPromptLibraryWrite, validatePromptLibraryWrite } from '../prompt-agent/prompt-agent-apply-library-prompt.js';
 import { getAvailablePromptAgentImageModels } from '../prompt-agent/prompt-agent-node-adapter.js';
 import { imageParameterCapabilities } from '../prompt-agent/prompt-agent-model.js';
@@ -100,6 +101,7 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
     }
     const context = () => createCanvasContext({
         workflowId: document.workflowId,
+        batchSweepModels: listBatchSweepModels(models, providers),
         nodes: document.nodes.map(node => {
             const snapshot = { ...node.data, ...node };
             return arkVideo(node) ? projectArkVideoCanvasParameters(snapshot) : snapshot;
