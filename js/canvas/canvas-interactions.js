@@ -36,7 +36,6 @@ export function createCanvasInteractionsApi({
     showToast = () => {},
     onNodeDragMove = null,
     onNodeDragEnd = null,
-    onBlankCanvasPointerDown = null,
     pushHistory = () => {},
     getActiveWorkflowId = () => '',
     saveViewportState = () => false,

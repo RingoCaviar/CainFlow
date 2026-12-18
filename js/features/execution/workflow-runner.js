@@ -1490,8 +1490,13 @@ export function createWorkflowRunnerApi({
                 const isMissingValue = outputValue === undefined || outputValue === null || outputValue === ''
                     || (Array.isArray(outputValue) && outputValue.length === 0);
                 if (fromNode && !isNodeDisabled(fromNode) && isMissingValue) {
-                    const fromTitle = getNodeDisplayTitle(fromNode);
-                    throw new Error(`组外上游节点「${fromTitle}」尚无可用结果，请先运行上游节点`);
+                    const bypassResolution = isNodeBypassed(fromNode)
+                        ? resolveBypassUpstreamEdge(state, fromNode, connection.from.port)
+                        : null;
+                    if (bypassResolution?.status !== 'disabled') {
+                        const fromTitle = getNodeDisplayTitle(fromNode);
+                        throw new Error(`组外上游节点「${fromTitle}」尚无可用结果，请先运行上游节点`);
+                    }
                 }
             }
             outputsByConnection.set(connection, outputValue);

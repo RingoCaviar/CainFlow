@@ -2202,6 +2202,9 @@ export function createConnectionsApi({
             ? connectionLookup.byId.get(rewiredId)
             : graphState.connections.find((connection) => connection.id === rewiredId));
         if (rewiredConnection && hasRunningEndpoint(rewiredConnection)) return { error: '节点正在运行，暂不能修改连线' };
+        if (rewiredConnection && classifyConnectionForCollapsedGroups(rewiredConnection, state.groups).readOnly) {
+            return { error: '分组已折叠，跨界连线为只读状态，请先展开分组后再修改' };
+        }
         if (src.nodeId === tgt.nodeId) return { error: '不能连接同一节点' };
         if (src.isOutput && tgt.dir === 'output') return { error: '不能连接两个输出' };
         if (!src.isOutput && tgt.dir === 'input') return { error: '不能连接两个输入' };
@@ -2243,6 +2246,9 @@ export function createConnectionsApi({
         const replacedConnection = isMultiConnection ? null : inputConnections[0];
         if (replacedConnection && hasRunningEndpoint(replacedConnection)) {
             return { error: '节点正在运行，暂不能修改连线' };
+        }
+        if (replacedConnection && classifyConnectionForCollapsedGroups(replacedConnection, state.groups).readOnly) {
+            return { error: '分组已折叠，跨界连线为只读状态，请先展开分组后再修改' };
         }
         return { ...resolved, isMultiConnection, inputConnections, rewiredConnection };
     }
@@ -2916,6 +2922,9 @@ export function createConnectionsApi({
         if (!edge || !isUniversalInputNode(targetNode)) return fail('输入连接已变化，请重新查看');
         if (state.canvasPlanApplying) return fail('画布方案正在应用，请稍后再修改');
         if (hasRunningEndpoint(edge)) return fail('节点正在运行，暂不能修改输入连接');
+        if (classifyConnectionForCollapsedGroups(edge, state.groups).readOnly) {
+            return fail('分组已折叠，跨界连线为只读状态，请先展开分组后再修改');
+        }
         const before = [...state.connections];
         if (disconnect) {
             const error = recordHistory(); if (error) return fail(error);

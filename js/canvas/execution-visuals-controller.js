@@ -231,7 +231,7 @@ export function createExecutionVisualsController({
         // 3. Bypass cross-body arched dashed bridges (↷ 直通)
         for (const bridge of bypassBridges) {
             const node = state.nodes.get(bridge.nodeId);
-            if (!node) continue;
+            if (!node || node.el?.classList?.contains('group-member-hidden')) continue;
             const width = Number(node.width) || node.el?.offsetWidth || 240;
             const x1 = Number(node.x) - 10;
             const x2 = Number(node.x) + width + 10;

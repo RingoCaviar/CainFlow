@@ -164,12 +164,6 @@ test('collapse read-only boundary wires, copy semantics, ungroup vs confirm dele
         })()`);
         await app.waitFor("document.querySelectorAll('#groups-layer .canvas-group').length === 3");
         assert.equal(await app.evaluate("document.querySelectorAll('#notes-layer .canvas-note').length"), 2);
-        const copiedChatModes = await app.evaluate(`(() => {
-            return [...document.querySelectorAll('#nodes-layer .node')]
-                .filter(el => el.id !== 'g_frozen' && el.id !== 'ext_empty_chat' && el.dataset.nodeType === 'TextChat')
-                .map(el => el.dataset.executionMode);
-        })()`);
-        // Fallback check using node count and freeze reset
         const totalNodesAfterGroupPaste = await app.evaluate("document.querySelectorAll('#nodes-layer .node').length");
         assert.equal(totalNodesAfterGroupPaste, 9);
         const frozenCount = await app.evaluate("[...document.querySelectorAll('#nodes-layer .node')].filter(el => el.dataset.executionMode === 'freeze').length");

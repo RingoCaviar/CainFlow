@@ -146,7 +146,11 @@
     color: var(--text-primary);
     font-size: 13px;
     font-weight: 600;
-    outline: none;
+}
+
+.canvas-group-title-input:focus-visible {
+    outline: 2px solid var(--org-group-border-active);
+    outline-offset: 1px;
 }
 
 .canvas-group-meta {
@@ -185,6 +189,17 @@
     background: color-mix(in srgb, var(--org-accent) 20%, transparent);
     color: var(--text-primary);
     border-color: color-mix(in srgb, var(--org-accent) 35%, transparent);
+}
+
+.canvas-group-btn:focus-visible {
+    outline: 2px solid var(--org-group-border-active);
+    outline-offset: 1px;
+    color: var(--text-primary);
+}
+
+.canvas-group-btn:active {
+    transform: translateY(0.5px);
+    background: color-mix(in srgb, var(--org-accent) 30%, transparent);
 }
 
 .canvas-group-resize-handle {
@@ -340,12 +355,17 @@
     flex: 1 1 auto;
     min-width: 0;
     border: none;
+    border-radius: 4px;
     background: transparent;
     color: var(--org-note-text);
     font-size: 12px;
     font-weight: 600;
-    outline: none;
-    padding: 2px 2px;
+    padding: 2px 4px;
+}
+
+.canvas-note-title:focus-visible {
+    outline: 2px solid var(--org-group-border-active);
+    outline-offset: 1px;
 }
 
 .canvas-note-title::placeholder {
@@ -365,11 +385,15 @@
     font-size: 12.5px;
     line-height: 1.5;
     resize: none;
-    outline: none;
     box-sizing: border-box;
     font-family: inherit;
     white-space: pre-wrap;
     overflow-wrap: break-word;
+}
+
+.canvas-note-body:focus-visible {
+    outline: 2px solid var(--org-group-border-active);
+    outline-offset: -2px;
 }
 
 .canvas-note-body::placeholder {
@@ -412,3 +436,11 @@
 .context-org-color-swatch[data-org-color="amber"]   { background: var(--org-tone-amber); }
 .context-org-color-swatch[data-org-color="rose"]    { background: var(--org-tone-rose); }
 .context-org-color-swatch[data-org-color="violet"]  { background: var(--org-tone-violet); }
+
+@media (prefers-reduced-motion: reduce) {
+    .canvas-group,
+    .canvas-note,
+    .canvas-group-btn {
+        transition: none !important;
+    }
+}
