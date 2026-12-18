@@ -5,7 +5,8 @@ import { parseAgentAppRequest, runAgentAppRequest } from '../js/features/prompt-
 
 const id = 'a'.repeat(32);
 const context = { workflowId: 'workflow' };
-const checkpoint = { id, name: '里程碑', summary: { nodeCount: 2, connectionCount: 1, groupCount: 0, noteCount: 0, resultCount: 1 },
+const checkpoint = { id, name: '里程碑', kind: 'auto_safety', createdAt: 1700000000000, description: '版本说明',
+    summary: { nodeCount: 2, connectionCount: 1, groupCount: 1, noteCount: 0, resultCount: 1 },
     diff: { added: 3, removed: 1, changed: 2 } };
 
 test('snapshot requests use local scope and restore can only prepare a confirmation', async () => {
@@ -23,7 +24,11 @@ test('snapshot requests use local scope and restore can only prepare a confirmat
         })
     });
     const command = text => runAgentAppRequest(parseAgentAppRequest(text), actions, { context });
-    assert.match(await command('列出工作流快照'), new RegExp(id));
+    const listed = await command('列出工作流快照');
+    assert.match(listed, new RegExp(id));
+    assert.match(listed, /自动保护/);
+    assert.match(listed, /版本说明/);
+    assert.match(listed, /1 个分组/);
     assert.match(await command('创建工作流快照「里程碑」'), /里程碑/);
     assert.match(await command('基于工作流快照 ID ' + id + ' 新建副本「独立」'), /独立/);
     const result = await command('直接恢复工作流快照 ID ' + id);

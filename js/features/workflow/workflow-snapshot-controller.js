@@ -31,11 +31,24 @@ export function createWorkflowSnapshotController({ getDocument, getWorkflowId, i
         const target = await request('get', { snapshotId }, sourceId);
         if (!isCurrent()) throw new Error('工作流已切换，请重新查看快照差异。');
         if (isRunning()) throw new Error('工作流正在运行，请停止后再恢复。');
+        let protectedSignature;
+        const signature = document => JSON.stringify({
+            nodes: document.nodes, connections: document.connections,
+            groups: document.groups, notes: document.notes, version: document.version
+        });
+        const verify = () => {
+            if (!isCurrent() || signature(currentDocument()) !== protectedSignature) {
+                throw new Error('画布内容已变化，请重新查看快照差异。');
+            }
+            if (isRunning()) throw new Error('工作流正在运行，请停止后再恢复。');
+        };
         return restore(target.document, async () => {
             if (!isCurrent()) throw new Error('工作流已切换，请重新查看快照差异。');
-            await request('protect', { snapshotId, document: currentDocument(), expectedHash }, sourceId);
-            if (!isCurrent()) throw new Error('工作流已切换，请重新查看快照差异。');
-        });
+            const document = currentDocument();
+            protectedSignature = signature(document);
+            await request('protect', { snapshotId, document, expectedHash }, sourceId);
+            verify();
+        }, verify);
     }
 
     const automation = {

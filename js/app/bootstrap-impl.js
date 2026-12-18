@@ -2693,8 +2693,8 @@ function initFeatureModules() {
         getDocument: () => workflowManagerApi.getActiveWorkflowSnapshot(),
         getWorkflowId: () => workflowManagerApi.getActiveWorkflowId(),
         isRunning: () => workflowManagerApi.isActiveWorkflowRunning() || state.isRunStarting || state.runningNodeIds?.size,
-        restore: (snapshot, protect) => getSessionManagerApi().restoreNamedSnapshot(snapshot,
-            () => workflowManagerApi.persistActiveHistoryTransition({ strictRevision: true }), protect),
+        restore: (snapshot, protect, verify) => getSessionManagerApi().restoreNamedSnapshot(snapshot,
+            () => workflowManagerApi.persistActiveHistoryTransition({ strictRevision: true }), protect, verify),
         onDerived: () => workflowManagerApi.refreshWorkflowList(),
         showToast
     });

@@ -330,3 +330,21 @@ def save_saved_workflow(workflow_id, expected_revision, document, *, owner_lists
         return storage_service.run_at_storage_epoch(epoch, commit)
     except StorageError as error:
         raise CanvasMcpError(409, 'The local Media asset storage could not save the workflow.', 'storage_conflict') from error
+
+
+def create_saved_workflow_copy(document, name):
+    """Publish an independent workflow with the existing canvas and retained media."""
+    created = create_saved_workflow(name)
+    copy = {**document, 'workflowId': created['workflowId']}
+    try:
+        owners, _ = _owner_manifest(copy, None)
+        for owner in owners:
+            owner['assetKeys'] = [key for key in owner['assetKeys'] if workflow_media_exists(key)]
+        saved = save_saved_workflow(created['workflowId'], created['revision'], copy, owner_lists=owners)
+        if saved.get('ownershipPending'):
+            raise ValueError('副本媒体引用未能完成保存。')
+    except Exception:
+        workflow_service.delete_workflow(created['name'])
+        storage_service.release_workflow_media_references(created['workflowId'])
+        raise
+    return {'workflowId': saved['workflowId'], 'name': saved['name']}

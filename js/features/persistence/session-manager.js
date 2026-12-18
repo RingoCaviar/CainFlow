@@ -868,14 +868,24 @@ export function createSessionManagerApi({
         waitForHistoryTransitions: () => historyTransition || Promise.resolve(),
         endUndoSession: () => undoMedia.end(),
         applyCanvasBatch,
-        restoreNamedSnapshot: (snapshot, persist, protect) => applyCanvasBatch(
-            async () => {
-                await protect();
-                const restored = await discardMissingSnapshotMedia(structuredClone(snapshot), { keepMissingMarkers: true });
-                await applySnapshotGraph(restored.snapshot);
-                return { missingCount: restored.missingCount };
-            },
-            persist, { persistCapturesWorkflow: true }),
+        restoreNamedSnapshot: async (snapshot, persist, protect, verify = () => {}) => {
+            // Prepare before opening the undo transaction. If the canvas changes
+            // during preparation, stop without rolling back somebody else's edit.
+            await protect();
+            const restored = await discardMissingSnapshotMedia(structuredClone(snapshot), { keepMissingMarkers: true });
+            verify();
+            const locked = [...documentRef.body.children].map(element => [element, element.inert]);
+            locked.forEach(([element]) => { element.inert = true; });
+            try {
+                verify();
+                return await applyCanvasBatch(async () => {
+                    await applySnapshotGraph(restored.snapshot);
+                    return { missingCount: restored.missingCount };
+                }, persist, { persistCapturesWorkflow: true });
+            } finally {
+                locked.forEach(([element, inert]) => { element.inert = inert; });
+            }
+        },
         scheduleSave,
         hasPendingSave: () => saveTimer !== null,
         saveState,

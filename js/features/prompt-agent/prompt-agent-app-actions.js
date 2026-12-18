@@ -133,7 +133,11 @@ export async function runAgentAppRequest({ method, args, preview }, actions, opt
         const page = await actions.dispatch(method, args, options);
         const rows = page.snapshots.map(item => {
             const { summary, diff } = item;
-            return `${item.name} · ${item.id} · ${summary.nodeCount} 个节点 · ${summary.resultCount} 个结果 · 当前新增 ${diff.added}、删除 ${diff.removed}、变更 ${diff.changed}`;
+            const date = item.createdAt ? new Date(item.createdAt).toLocaleString() : '';
+            const details = [item.name, item.id, item.kind === 'auto_safety' ? '自动保护' : '手动里程碑',
+                date, item.description, `${summary.nodeCount} 个节点`, `${summary.groupCount} 个分组`,
+                `${summary.resultCount} 个结果`, `当前新增 ${diff.added}、删除 ${diff.removed}、变更 ${diff.changed}`];
+            return details.filter(Boolean).join(' · ');
         });
         if (page.nextOffset !== null) rows.push('下一页可输入「列出工作流快照 第 ' + (page.nextOffset / args.limit + 1) + ' 页」。');
         return rows.join('\n') || '当前工作流暂无快照。';

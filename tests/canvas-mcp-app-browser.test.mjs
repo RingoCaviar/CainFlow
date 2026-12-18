@@ -244,7 +244,8 @@ test('snapshot Agent and MCP share checkpoints and require a fresh confirmation 
         await message('确认恢复');
         assert.equal(await app.evaluate("document.getElementById('source-text').value"), 'second');
         await message('还原 1 个变更节点');
-        await app.evaluate("[...document.querySelectorAll('#prompt-agent-messages .prompt-agent-canvas-plan button')].find(button=>button.textContent==='取消').click()");
+        assert.equal(await app.evaluate("document.activeElement.textContent"), '取消');
+        await app.evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
         await message('已取消恢复');
         assert.equal(await app.evaluate("document.getElementById('source-text').value"), 'second');
         await sendLocalAgentCommand(app, '恢复工作流快照 ID ' + first.id);
@@ -268,6 +269,74 @@ test('snapshot Agent and MCP share checkpoints and require a fresh confirmation 
         await sendLocalAgentCommand(app, '撤销上一步');
         await message('已撤销上一步画布操作');
         assert.equal((await read()).nodes[0].parameters.text, 'third');
+    });
+});
+
+test('editing during snapshot protection does not get overwritten by Agent recovery', { timeout: 45000 }, async () => {
+    const name = 'Snapshot protection race';
+    const document = { workflowId: 'snapshot-protection-race', mediaOwnershipRevision: 1, connections: [],
+        nodes: [{ id: 'race-text', type: 'Text', text: 'first', x: 50, y: 50 }] };
+    await withMcpBrowser(restoredWorkflow(name, document, { models: [], providers: [] }), async (app, call) => {
+        await app.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+            const original = window.fetch.bind(window);
+            window.fetch = async (url, options = {}) => {
+                const response = await original(url, options);
+                if (String(url) === '/api/workflow-snapshots' && options.body && JSON.parse(options.body).action === 'protect') {
+                    window.snapshotProtectionPending = true;
+                    await new Promise(resolve => { window.resumeSnapshotProtection = resolve; });
+                }
+                return response;
+            };
+        })()` });
+        await reloadAppBrowser(app);
+        await seedSavedWorkflow(app.server, name, document);
+        const saved = await call('read_canvas', { workflowId: document.workflowId });
+        const checkpoint = await call('create_snapshot', { ...scope(saved), name: '检查点' });
+        const edit = text => app.evaluate(`(() => {
+            const input = document.getElementById('race-text-text');
+            input.value = ${JSON.stringify(text)};
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await edit('second');
+        await sendLocalAgentCommand(app, '恢复工作流快照 ID ' + checkpoint.id);
+        await app.waitFor("document.querySelector('#prompt-agent-messages .prompt-agent-canvas-plan button.btn-danger')");
+        await app.evaluate("document.querySelector('#prompt-agent-messages .prompt-agent-canvas-plan button.btn-danger').click()");
+        await app.waitFor("window.snapshotProtectionPending === true");
+        await edit('third');
+        await app.evaluate("window.resumeSnapshotProtection()");
+        await app.waitFor("document.getElementById('prompt-agent-messages').textContent.includes('画布内容已变化')");
+        assert.equal(await app.evaluate("document.getElementById('race-text-text').value"), 'third');
+    });
+});
+
+test('snapshot copies from Agent and MCP retain independently owned frozen media', { timeout: 30000 }, async () => {
+    const name = 'Snapshot frozen exchange';
+    const document = { workflowId: 'snapshot-frozen-exchange', mediaOwnershipRevision: 1, connections: [], nodes: [] };
+    await withMcpBrowser(restoredWorkflow(name, document, { models: [], providers: [] }), async (app, call) => {
+        const png = await readFile(new URL('./fixtures/reference-red.png', import.meta.url));
+        const response = await fetch(app.server.baseUrl + '/api/storage/media-assets', {
+            method: 'PUT', body: png, headers: { 'Content-Type': 'image/png', 'X-CainFlow-Media-Owner-Type': 'test-fixture',
+                'X-CainFlow-Media-Owner-Id': 'frozen-exchange' }
+        });
+        assert.equal(response.ok, true);
+        const key = (await response.json()).asset.asset_key;
+        await seedSavedWorkflow(app.server, name, { ...document, nodes: [
+            { id: 'frozen', type: 'ImageGenerate', executionMode: 'freeze', mediaAssetKeys: [key], imageCount: 1 }
+        ] });
+        const saved = await call('read_canvas', { workflowId: document.workflowId });
+        const checkpoint = await call('create_snapshot', { ...scope(saved), name: '冻结结果' });
+        assert.equal(checkpoint.summary.resultCount, 1);
+        const remote = await call('derive_snapshot', { ...scope(saved), snapshotId: checkpoint.id, name: '冻结 MCP 副本' });
+        await sendLocalAgentCommand(app, '基于工作流快照 ID ' + checkpoint.id + ' 新建副本「冻结 Agent 副本」');
+        await app.waitFor("document.getElementById('prompt-agent-messages').textContent.includes('已新建工作流「冻结 Agent 副本」')");
+        for (const copyName of [remote.name, '冻结 Agent 副本']) {
+            const copy = await fetch(app.server.baseUrl + '/api/workflows/' + encodeURIComponent(copyName)).then(res => res.json());
+            assert.equal(copy.nodes[0].executionMode, 'freeze');
+            assert.deepEqual(copy.nodes[0].mediaAssetKeys, [key]);
+            const stats = await fetch(app.server.baseUrl + '/api/storage/maintenance?workflowId=' + copy.workflowId).then(res => res.json());
+            assert.equal(stats.mediaReferenceDistribution['workflow-node'].assets, 1);
+        }
+        assert.equal((await call('read_canvas', { workflowId: document.workflowId })).revision, saved.revision);
     });
 });
 

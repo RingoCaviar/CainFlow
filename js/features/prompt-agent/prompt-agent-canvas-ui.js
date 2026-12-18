@@ -49,12 +49,16 @@ function renderLocalCanvasConfirmation({ documentRef, parent, preview, isCurrent
     const cancel = danger ? append(actions, 'button', 'btn btn-secondary', '取消') : null;
     if (cancel) {
         cancel.type = 'button';
-        cancel.addEventListener('click', () => {
+        cancel.dataset.snapshotCancel = 'true';
+        const cancelRestore = () => {
+            if (button.disabled) return;
             button.disabled = true;
             button.hidden = true;
             cancel.hidden = true;
             status.textContent = '已取消恢复';
-        });
+        };
+        cancel.addEventListener('click', cancelRestore);
+        cancel.focus({ preventScroll: true });
     }
     button.addEventListener('click', async () => {
         if (!isCurrent() || button.disabled) return;

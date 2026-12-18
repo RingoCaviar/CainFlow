@@ -109,6 +109,16 @@ test('current workflow running blocks original recovery while allowing snapshot 
         await app.waitFor("document.getElementById('snapshot-status').textContent.includes('正在运行')");
         await click('新建副本');
         await app.waitFor("document.getElementById('toast-container').textContent.includes('已新建工作流')");
+        const snapshotId = await app.evaluate("document.querySelector('#workflow-snapshot-list article').dataset.snapshotId");
+        await app.evaluate("document.getElementById('btn-close-workflow-snapshots').click()");
+        await app.evaluate(`(() => {
+            document.getElementById('btn-prompt-agent').click();
+            const input = document.getElementById('prompt-agent-input');
+            input.value = '基于工作流快照 ID ${snapshotId} 新建副本「运行中 Agent 副本」';
+            input.dispatchEvent(new Event('input', {bubbles:true}));
+            document.getElementById('prompt-agent-send').click();
+        })()`);
+        await app.waitFor("document.getElementById('prompt-agent-messages').textContent.includes('已新建工作流「运行中 Agent 副本」')");
         await app.evaluate("window.finishSnapshotRequest()");
     });
 });

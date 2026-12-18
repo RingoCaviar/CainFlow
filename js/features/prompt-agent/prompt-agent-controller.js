@@ -2938,6 +2938,15 @@ export function createPromptAgentController({
         }, { passive: true });
         messages?.addEventListener('wheel', event => { if(event.deltaY < 0) followLatestContent = false; }, {passive:true});
         messages?.addEventListener('keydown', event => { if(['ArrowUp','PageUp','Home'].includes(event.key)) followLatestContent = false; });
+        documentRef.defaultView?.addEventListener('keydown', event => {
+            if (event.key !== 'Escape' || event.isComposing) return;
+            const card = event.target?.closest?.('.prompt-agent-canvas-plan');
+            const cancel = card?.querySelector('[data-snapshot-cancel]:not([hidden]):not(:disabled)');
+            if (!cancel) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            cancel.click();
+        }, true);
         messages?.addEventListener('click', event => {
             if (event.target.closest?.('.prompt-agent-canvas-plan details > summary')) followLatestContent = false;
         });

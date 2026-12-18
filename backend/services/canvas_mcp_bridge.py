@@ -198,7 +198,7 @@ class CanvasMcpService:
                 saved = self._read(workflow_id, args.get('revision'))
                 result = snapshots.automation(method, workflow_id, saved['document'], args)
                 if method != 'derive_snapshot':
-                    result.update(_scope(saved))
+                    result.update(workflowId=saved['workflowId'], revision=saved['revision'])
                 return result
         if method == 'read_canvas':
             saved = self._read(workflow_id, args.get('revision'))

@@ -145,6 +145,16 @@ class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
                 created = await client.call_tool('create_workflow', {'name': '从 stdio 创建'})
                 self.assertFalse(created.is_error)
                 self.assertIn('workflowId', created.structured_content)
+                source = {key: created.structured_content[key] for key in ('workflowId', 'revision')}
+                checkpoint = await client.call_tool('create_snapshot', {**source, 'name': 'stdio checkpoint'})
+                self.assertFalse(checkpoint.is_error)
+                page = await client.call_tool('list_snapshots', source)
+                self.assertFalse(page.is_error)
+                self.assertEqual(page.structured_content['snapshots'][0]['id'], checkpoint.structured_content['id'])
+                derived = await client.call_tool('derive_snapshot', {**source, 'snapshotId': checkpoint.structured_content['id'],
+                                                                      'name': 'stdio copy'})
+                self.assertFalse(derived.is_error)
+                self.assertNotEqual(derived.structured_content['workflowId'], source['workflowId'])
 
         for description in (instructions, tools['edit_canvas'].description):
             self.assertIn('import_history', description)
@@ -184,7 +194,32 @@ class CanvasMcpServiceTests(unittest.TestCase):
             for method in ('delete_snapshot', 'restore_snapshot', 'update_snapshot'):
                 self.assertEqual(external(port, method, {**scope, 'snapshotId': checkpoint['id']})[0], 400)
             self.assertEqual(external(port, 'create_snapshot', {**scope, 'name': '过期', 'revision': 'stale'})[0], 409)
-            self.assertEqual(external(port, 'derive_snapshot', {**scope, 'snapshotId': 'unknown', 'name': '失败'})[0], 400)
+            self.assertEqual(external(port, 'derive_snapshot', {**scope, 'snapshotId': checkpoint['id'],
+                                                               'name': '过期', 'revision': 'stale'})[0], 409)
+            self.assertEqual(external(port, 'list_snapshots', {**scope, 'snapshotId': {}})[0], 400)
+            self.assertEqual(external(port, 'list_snapshots', {**scope, 'limit': 51})[0], 400)
+            self.assertEqual(external(port, 'create_snapshot', {**scope, 'name': '伪造', 'document': {}})[0], 400)
+            other = self.call(port, 'read_canvas', {'workflowId': copy['workflowId']})
+            self.assertEqual(external(port, 'derive_snapshot', {'workflowId': other['workflowId'], 'revision': other['revision'],
+                                                               'snapshotId': checkpoint['id'], 'name': '跨工作流'})[0], 400)
+            normal = self.call(port, 'create_snapshot', {**scope, 'name': 'A/B token study',
+                                                        'description': '保留版本说明'})
+            self.assertEqual(normal['name'], 'A/B token study')
+            private = self.call(port, 'create_snapshot', {**scope, 'name': 'C:\\private\\file',
+                                                         'description': 'pwd=secret-value'})
+            filtered = self.call(port, 'list_snapshots', {**scope, 'snapshotId': private['id']})
+            self.assertNotIn('private', json.dumps(filtered))
+            self.assertNotIn('secret-value', json.dumps(filtered))
+            first_page = self.call(port, 'list_snapshots', {**scope, 'limit': 1})
+            self.assertEqual((first_page['total'], first_page['nextOffset']), (3, 1))
+            edit = self.call(port, 'edit_canvas', {**scope, 'plan': {'version': 1, 'steps': [
+                {'id': 'added', 'type': 'Text', 'parameters': {'text': 'new'}}
+            ], 'connections': []}})
+            diff = self.call(port, 'list_snapshots', {'workflowId': scope['workflowId'],
+                'revision': edit['revision'], 'snapshotId': checkpoint['id']})
+            self.assertEqual(diff['snapshots'][0]['diff'], {'added': 1, 'removed': 0, 'changed': 0})
+            self.assertEqual(external(port, 'derive_snapshot', {**scope, 'revision': edit['revision'],
+                                                               'snapshotId': 'unknown', 'name': '失败'})[0], 400)
     def test_commerce_reference_error_identifies_the_source(self):
         from backend.services.canvas_mcp_bridge import CanvasMcpService
         rows, _ = CanvasMcpService._project_results([

@@ -140,35 +140,21 @@ class WorkflowSnapshots:
         return json.loads(row['record'])
 
     def derive(self, workflow_id, snapshot_id, name):
-        from backend.services.canvas_mcp_storage import (
-            create_saved_workflow, save_saved_workflow, _owner_manifest, workflow_media_exists
-        )
-        from backend.services.workflow_service import delete_workflow
+        from backend.services.canvas_mcp_storage import create_saved_workflow_copy
 
         # Keep the source references alive until the independent workflow owns them.
         with self.storage._lock:
             record = self.get(workflow_id, snapshot_id)
-            created = create_saved_workflow(name)
-            document = {**record['document'], 'workflowId': created['workflowId']}
-            try:
-                owners, _ = _owner_manifest(document, None)
-                for owner in owners:
-                    owner['assetKeys'] = [key for key in owner['assetKeys'] if workflow_media_exists(key)]
-                saved = save_saved_workflow(created['workflowId'], created['revision'], document, owner_lists=owners)
-                if saved.get('ownershipPending'):
-                    raise ValueError('副本媒体引用未能完成保存。')
-            except Exception:
-                delete_workflow(created['name'])
-                self.storage.release_workflow_media_references(created['workflowId'])
-                raise
-            return {'workflowId': saved['workflowId'], 'name': saved['name']}
+            return create_saved_workflow_copy(record['document'], name)
 
     @staticmethod
     def public_summary(record):
         # Metadata is user-supplied; avoid returning file paths or obvious secrets.
         def label(value, fallback=''):
             return value if isinstance(value, str) and not re.search(
-                r'[\\/]|(?:basic|bearer)\s|sk-|api[_ -]?key|token|secret|pass(?:word|wd)|pwd|authorization|密钥|密码|令牌', value, re.I
+                r'[A-Za-z]:[\\/]|\\\\|(?:^|\s)/(?:Users|home|private|var|etc|tmp|root|mnt|Volumes)/'
+                r'|(?:basic|bearer)\s+\S+|sk-[\w-]+|(?:api[_ -]?key|token|secret|pass(?:word|wd)|pwd|authorization|密钥|密码|令牌)\s*[:=：]\s*\S+',
+                value, re.I
             ) else fallback
         result = {key: record[key] for key in ('id', 'kind', 'createdAt', 'summary', 'diff') if key in record}
         result['name'] = label(record.get('name'), '工作流快照')
