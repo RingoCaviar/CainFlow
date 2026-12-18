@@ -1,7 +1,7 @@
 import { getNodeDefinition } from '../../nodes/registry.js';
 import { getCommerceRunPreflight } from '../execution/commerce-run-preflight.js';
 import { getSurfaceCoordinator } from './surface-coordinator.js';
-import { formatWorkflowCost } from '../execution/workflow-cost-estimate.js';
+import { formatWorkflowCost, groupWorkflowCostRows } from '../execution/workflow-cost-estimate.js';
 
 export function projectCanvasRunScope({ state, plan, isFixedTextChatWithCachedResult }) {
     const candidates = plan.executionOrder.filter(id => state.nodes.get(id)?.enabled !== false);
@@ -232,9 +232,9 @@ export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, ge
         if (preview.estimate) {
             const detail = documentRef.createElement('details');
             const heading = documentRef.createElement('summary'); heading.textContent = formatWorkflowCost(preview.estimate); detail.append(heading);
-            for (const row of preview.estimate.rows) {
+            for (const row of groupWorkflowCostRows(preview.estimate.rows)) {
                 const line = documentRef.createElement('p');
-                line.textContent = `${row.modelName} · ${row.providerName} · ${row.calls ?? '未知'} 次 · ${Object.entries(row.totals).map(([currency, amount]) => `${currency} ${amount}`).join(' / ')}${row.unknown.length ? ' · 费用部分未知' : ''}`;
+                line.textContent = `${row.modelName} · ${row.providerName} · ${formatWorkflowCost(row)}`;
                 detail.append(line);
             }
             summary.append(detail);

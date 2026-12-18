@@ -4,8 +4,9 @@ import { isNodeBypassed, isNodeDisabled, isNodeFrozen, resolveBypassUpstreamEdge
 import { projectBatchSweepSource, readBatchSweepInputs } from '../batch-sweep/batch-sweep-inputs.js';
 import { estimateReferenceCost, roundReferenceCost } from './reference-pricing.js';
 import { getCommerceRunPreflight } from './commerce-run-preflight.js';
-import { resolveWorkflowExecutionPlan } from './workflow-execution-plan.js';
+import { planSavedWorkflowExecution, fixedChat } from '../canvas-mcp/saved-canvas-planning.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
+import { countPromptText } from '../prompt-agent/prompt-agent-token-budget.js';
 
 const paidTypes = new Set(['ImageGenerate', 'VideoGenerate', 'TextChat', 'ArkInference', 'ECommerceImageSet', 'ProductRetouch']);
 const unknown = Symbol('unknown-input');
@@ -14,15 +15,22 @@ function settingsFor(node, documentRef) {
     const data = { ...node.data, ...node };
     const field = suffix => documentRef?.getElementById?.(`${node.id}-${suffix}`)?.value;
     const image = node.type === 'ImageGenerate' ? readImageGenerationSettings(node, documentRef) : {};
+    const videoParams = { ...data.protocolParams };
+    if (node.type === 'VideoGenerate') documentRef?.querySelectorAll?.(`#${node.id} [data-param-id]`).forEach(control => {
+        const key = control.dataset.paramId;
+        if (key && !key.endsWith('-custom')) videoParams[key] = control.type === 'checkbox' ? control.checked : control.value;
+    });
     const generationCount = Math.max(1, parseInt(field('generation-count') ?? data.generationCount ?? '1', 10) || 1);
     return {
         modelId: image.apiConfigId || field('apiconfig') || data.apiConfigId || data.modelId,
         providerId: image.providerId || field('provider') || data.providerId,
         generationCount,
-        resolution: image.resolution ?? field('resolution') ?? data.resolution,
+        resolution: image.resolution ?? videoParams.resolution ?? field('resolution') ?? data.resolution,
         quality: image.quality ?? field('quality') ?? data.quality,
-        aspectRatio: image.aspect ?? field('aspect') ?? data.aspectRatio ?? data.aspect,
-        duration: Number(field('doubao-duration') ?? data.doubaoDuration ?? data.protocolParams?.duration ?? data.duration) || null
+        aspectRatio: image.aspect ?? videoParams.size ?? videoParams.aspect_ratio ?? videoParams.aspect ?? field('aspect') ?? data.aspectRatio ?? data.aspect,
+        duration: Number(videoParams.duration ?? field('doubao-duration') ?? data.doubaoDuration ?? data.duration) || null,
+        prompt: image.prompt ?? field('prompt') ?? data.prompt,
+        systemPrompt: data.sysprompt ?? data.protocolParams?.systemPrompt
     };
 }
 
@@ -31,10 +39,21 @@ export function estimateWorkflowCost(state, plan, { documentRef, isFixedTextChat
     const rows = [], totals = {};
     const planned = new Set(plan.executionOrder);
     const sources = new Map([...state.nodes.values()].map(node => [node.id, projectBatchSweepSource(node)]));
-    const outputCounts = new Map();
     const commerce = new Map(getCommerceRunPreflight({ state, plan }).map(item => [item.nodeId, item]));
     const willRun = node => node && planned.has(node.id) && !isNodeDisabled(node) && !isNodeFrozen(node) && !isNodeBypassed(node) &&
         (plan.forceRunNodeId === node.id || !isFixedTextChatWithCachedResult(node));
+
+    function hasDynamicAncestor(node, visited = new Set()) {
+        if (!node || visited.has(node.id)) return false;
+        if (isNodeBypassed(node)) {
+            const upstream = resolveBypassUpstreamEdge(state, node);
+            return upstream.status === 'resolved' && hasDynamicAncestor(upstream.node, visited);
+        }
+        if (!willRun(node)) return false;
+        if (paidTypes.has(node.type)) return true;
+        visited.add(node.id);
+        return (plan.inputConnectionsByNode[node.id] || []).some(edge => hasDynamicAncestor(state.nodes.get(edge.from.nodeId), visited));
+    }
 
     function sourceValue(edge) {
         let source = state.nodes.get(edge.from.nodeId);
@@ -44,12 +63,8 @@ export function estimateWorkflowCost(state, plan, { documentRef, isFixedTextChat
             if (upstream.status !== 'resolved') return undefined;
             return sourceValue(upstream.edge);
         }
-        if (willRun(source) && paidTypes.has(source.type)) {
-            const count = outputCounts.get(source.id);
-            return Number.isSafeInteger(count) && count > 0 && edge.from.port !== 'text' ? Array.from({ length: count }, () => 'result') : unknown;
-        }
+        if (hasDynamicAncestor(source)) return unknown;
         if (edge.type === 'text' || edge.from.port === 'text' || edge.from.port.startsWith('part_')) {
-            if (source.type === 'TextSplit' && willRun(source) && state.connections.some(link => link.to.nodeId === source.id && willRun(state.nodes.get(link.from.nodeId)) && paidTypes.has(state.nodes.get(link.from.nodeId)?.type))) return unknown;
             const projected = readBatchSweepInputs(sources, [{ from: edge.from, to: { nodeId: 'estimate', port: 'prompt' } }, ...state.connections], 'estimate');
             return projected.prompts.length ? projected.prompts : unknown;
         }
@@ -94,7 +109,6 @@ export function estimateWorkflowCost(state, plan, { documentRef, isFixedTextChat
             const info = commerce.get(node.id), config = data.commerceImageSet || {};
             const calls = info?.issue ? null : info?.generateCount ?? null;
             if (calls !== 0) addRow(node, { ...settings, modelId: config.imageModelId, providerId: config.imageProviderId }, calls, { request: calls, image: calls });
-            outputCounts.set(nodeId, calls);
             continue;
         }
         if (node.type === 'ProductRetouch') {
@@ -102,26 +116,29 @@ export function estimateWorkflowCost(state, plan, { documentRef, isFixedTextChat
             const batches = batchCount(node);
             addRow(node, { ...settings, modelId: config.analysisModelId, providerId: config.analysisProviderId }, batches, { request: batches });
             addRow(node, { ...settings, modelId: config.modelId, providerId: config.providerId }, batches, { request: batches, image: batches });
-            outputCounts.set(nodeId, batches);
             continue;
         }
         const batches = batchCount(node);
         const generation = ['ImageGenerate', 'VideoGenerate'].includes(node.type);
         const calls = batches === null ? null : batches * (generation ? settings.generationCount : 1);
         const usage = { request: calls };
+        if (node.type === 'TextChat' && calls !== null && !(plan.inputConnectionsByNode[nodeId] || []).length && typeof settings.prompt === 'string') {
+            const model = state.models?.find(item => item.id === settings.modelId);
+            if (/^gpt-/.test(model?.modelId || '')) usage.inputToken = calls * countPromptText([settings.systemPrompt, settings.prompt].filter(Boolean).join('\n'), /^gpt-(?:3\.5|4(?:-|$))/.test(model.modelId) ? 'cl100k_base' : 'o200k_base');
+        }
         if (node.type === 'ImageGenerate') usage.image = calls;
         if (node.type === 'VideoGenerate') usage.videoSecond = calls !== null && settings.duration !== null ? calls * settings.duration : null;
         addRow(node, settings, calls, usage);
-        outputCounts.set(nodeId, generation ? calls : null);
     }
     return { calls: rows.reduce((sum, row) => sum + (row.calls || 0), 0), unknownCalls: rows.filter(row => row.calls === null).length,
         totals, unknownCosts: rows.filter(row => row.unknown.length > 0).length, rows };
 }
 
 export function estimateSavedWorkflowCost(document, models, providers, runOptions) {
-    const nodes = new Map(document.nodes.map(node => [node.id, { ...node, data: { ...node.data, ...node } }]));
-    const state = { nodes, connections: document.connections, groups: document.groups, models, providers };
-    return estimateWorkflowCost(state, resolveWorkflowExecutionPlan(state, runOptions));
+    const { document: saved, nodes, plan } = planSavedWorkflowExecution({ document,
+        nodeIds: runOptions?.groupId ? undefined : runOptions?.selectedNodeIds, targetNodeId: runOptions?.targetNodeId, groupId: runOptions?.groupId });
+    const state = { nodes, connections: saved.connections, groups: saved.groups, models, providers };
+    return estimateWorkflowCost(state, plan, { isFixedTextChatWithCachedResult: fixedChat });
 }
 
 export function formatWorkflowCost(estimate) {
@@ -130,4 +147,18 @@ export function formatWorkflowCost(estimate) {
     const costs = Object.entries(estimate.totals).map(([currency, amount]) => `${currency} ${amount}`);
     if (estimate.unknownCosts) costs.push('部分费用未知');
     return [calls, ...costs].join(' · ');
+}
+
+export function groupWorkflowCostRows(rows) {
+    const groups = new Map();
+    for (const row of rows) {
+        const key = JSON.stringify([row.modelId, row.providerId]);
+        if (!groups.has(key)) groups.set(key, { modelName: row.modelName, providerName: row.providerName, calls: 0, unknownCalls: 0, totals: {}, unknownCosts: 0 });
+        const group = groups.get(key);
+        group.calls += row.calls ?? 0;
+        if (row.calls === null) group.unknownCalls++;
+        if (row.unknown.length) group.unknownCosts++;
+        for (const [currency, amount] of Object.entries(row.totals)) group.totals[currency] = roundReferenceCost((group.totals[currency] || 0) + amount);
+    }
+    return [...groups.values()];
 }

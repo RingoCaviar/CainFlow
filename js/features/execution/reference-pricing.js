@@ -43,20 +43,21 @@ export function applicableReferencePrices(prices, providerId, settings) {
         matches.sort((left, right) => Object.keys(right.conditions).length - Object.keys(left.conditions).length);
         const selected = matches[0];
         const ambiguous = matches[1] && Object.keys(matches[1].conditions).length === Object.keys(selected.conditions).length;
-        return { currency: group[0].currency, unit: group[0].unit, price: ambiguous ? null : selected || null };
+        return { currency: group[0].currency, unit: group[0].unit, price: ambiguous ? null : selected || null,
+            ...(ambiguous ? { reason: 'ambiguous-condition' } : !selected ? { reason: 'unmatched-condition' } : {}) };
     });
 }
 
 export function estimateReferenceCost(prices, providerId, settings, usage) {
     let rules;
     try { rules = applicableReferencePrices(prices, providerId, settings); }
-    catch { return { totals: {}, unknown: [{ currency: null, unit: null }] }; }
+    catch { return { totals: {}, unknown: [{ currency: null, unit: null, reason: 'invalid-price' }] }; }
     const totals = {}, unknown = [];
-    if (!rules.length) unknown.push({ currency: null, unit: null });
-    for (const { currency, unit, price } of rules) {
+    if (!rules.length) unknown.push({ currency: null, unit: null, reason: 'missing-price' });
+    for (const { currency, unit, price, reason } of rules) {
         const quantity = usage[unit];
         if (!price || (!Number.isFinite(quantity) && price.amount !== 0)) {
-            unknown.push({ currency, unit });
+            unknown.push({ currency, unit, reason: reason || 'unknown-quantity' });
             continue;
         }
         const divisor = unit === 'inputToken' || unit === 'outputToken' ? 1_000_000 : 1;

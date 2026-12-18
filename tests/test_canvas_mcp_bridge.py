@@ -147,6 +147,12 @@ class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(created.is_error)
                 self.assertIn('workflowId', created.structured_content)
                 source = {key: created.structured_content[key] for key in ('workflowId', 'revision')}
+                self.assertIn('estimate_run', tools)
+                estimate = await client.call_tool('estimate_run', source)
+                self.assertFalse(estimate.is_error)
+                self.assertEqual(estimate.structured_content['estimate']['calls'], 0)
+                stale = await client.call_tool('estimate_run', {**source, 'revision': 'stale'})
+                self.assertTrue(stale.is_error)
                 checkpoint = await client.call_tool('create_snapshot', {**source, 'name': 'stdio checkpoint'})
                 self.assertFalse(checkpoint.is_error)
                 page = await client.call_tool('list_snapshots', source)

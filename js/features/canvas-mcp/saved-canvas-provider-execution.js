@@ -23,9 +23,8 @@ import { resolveVideoExecutionInputRecord } from '../../nodes/video-execution-in
 
 const imageDataPattern = /^data:(image\/(?:png|jpeg|webp|gif|svg\+xml));base64,([A-Za-z0-9+/]+={0,2})$/i;
 
-export function savedExecutionError(failureCategory) {
-    return Object.assign(new Error(failureCategory), { failureCategory });
-}
+import { savedExecutionError } from './saved-canvas-planning.js';
+export { savedExecutionError } from './saved-canvas-planning.js';
 
 function providerFailure(status) {
     if (status === 401) return savedExecutionError('invalid_api_key');

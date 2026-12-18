@@ -58,31 +58,28 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
         const controlId = nativeVideoField || controlFields[field];
         return documentRef && getPromptAgentControl(documentRef, node, `${node?.id}-${controlId}`);
     }
-    const context = (mentionedIds = [], { includeSelection = true, selectedIds } = {}) => ({
-        resolveSceneReferenceId: nodeAdapter?.resolveSceneReferenceId,
-        ...createCanvasContext({ workflowId: getWorkflowId(),
-            batchSweepModels: listBatchSweepModels(state.models || [], state.providers || []),
+    const context = (mentionedIds = [], { includeSelection = true, selectedIds } = {}) => {
+        const document = { workflowId: getWorkflowId(), nodes: serializeNodes().map(node => {
+            const live = state.nodes?.get(node.id);
+            if (arkVideo(live)) return projectArkVideoCanvasParameters(node);
+            return node.fileImport ? { ...node, fileImportStatus: live?.fileImportStatus } : node;
+        }), connections: cloneCanvasValue(state.connections), groups: Array.from(state.groups?.values?.() || []).map(serializeGroupRecord) };
+        const models = cloneCanvasValue(state.models || []), providers = cloneCanvasValue(state.providers || []);
+        const captured = createCanvasContext({ ...document,
+            batchSweepModels: listBatchSweepModels(models, providers),
             estimateRun: scope => {
                 if (!scope || typeof scope !== 'object' || Array.isArray(scope) || Object.keys(scope).some(key => !['nodeIds', 'targetNodeId', 'groupId'].includes(key))) {
                     throw new Error('运行估算范围无效');
                 }
-                const current = context();
-                return estimateSavedWorkflowCost({ nodes: serializeNodes(), connections: state.connections, groups: current.groups },
-                    state.models || [], state.providers || [], resolveCanvasRunInput(current, scope));
+                return estimateSavedWorkflowCost(document, models, providers, resolveCanvasRunInput(captured, scope));
             },
-            nodes: serializeNodes().map(node => {
-                const live = state.nodes?.get(node.id);
-                if (arkVideo(live)) return projectArkVideoCanvasParameters(node);
-                return node.fileImport ? { ...node, fileImportStatus: live?.fileImportStatus } : node;
-            }),
-            connections: state.connections,
-            groups: Array.from(state.groups?.values?.() || []).map(serializeGroupRecord),
             notes: Array.from(state.notes?.values?.() || []).map(serializeNoteRecord),
             selectedIds: selectedIds ?? (includeSelection ? [...state.selectedNodes] : []), mentionedIds, runningIds: [...(state.runningNodeIds || [])],
             getGenerationContext: id => nodeAdapter?.getContext(id),
             getVideoAspects: id => Array.from(parameterControl(state.nodes?.get(id), 'aspect')?.options || [])
-                .filter(option => !option.disabled && !option.hidden).map(option => option.value) })
-    });
+                .filter(option => !option.disabled && !option.hidden).map(option => option.value) });
+        return { resolveSceneReferenceId: nodeAdapter?.resolveSceneReferenceId, ...captured };
+    };
     function prepare(plan) {
         normalizePlanInputs(plan);
         return plan;

@@ -4,6 +4,8 @@ import { normalizeReferencePrices, estimateReferenceCost } from '../js/features/
 import { estimateSavedWorkflowCost } from '../js/features/execution/workflow-cost-estimate.js';
 import { createSavedCanvasDocument } from '../js/features/canvas-mcp/saved-canvas-document.js';
 import { createPromptAgentCanvasAdapter } from '../js/features/prompt-agent/prompt-agent-canvas-adapter.js';
+import { executeSavedWorkflow } from '../js/features/canvas-mcp/saved-canvas-execution.js';
+import '../js/features/execution/protocols/openai.js';
 
 const model = { id: 'm', modelId: 'gpt-image-1', taskType: 'image', protocol: 'openai', providerIds: ['p'], referencePrices: [
     { providerId: 'p', currency: 'CNY', unit: 'image', amount: 0.5, conditions: {} }
@@ -19,9 +21,9 @@ test('reference pricing separates currencies and missing quantities from explici
     ]);
     const result = estimateReferenceCost(prices, 'p', { resolution: 'high' }, { image: 3 });
     assert.deepEqual(result.totals, { CNY: 2.1 });
-    assert.deepEqual(result.unknown, [{ currency: 'USD', unit: 'outputToken' }]);
+    assert.deepEqual(result.unknown, [{ currency: 'USD', unit: 'outputToken', reason: 'unknown-quantity' }]);
     assert.deepEqual(estimateReferenceCost(prices, 'q', {}, { request: 5 }), { totals: { CNY: 0 }, unknown: [] });
-    assert.deepEqual(estimateReferenceCost(prices, 'missing', {}, { request: 1 }), { totals: {}, unknown: [{ currency: null, unit: null }] });
+    assert.deepEqual(estimateReferenceCost(prices, 'missing', {}, { request: 1 }), { totals: {}, unknown: [{ currency: null, unit: null, reason: 'missing-price' }] });
 });
 
 test('Agent read and saved Canvas MCP return the same read-only scoped run estimate', async () => {
@@ -36,6 +38,8 @@ test('Agent read and saved Canvas MCP return the same read-only scoped run estim
     assert.deepEqual(response.result.estimate, estimate);
     assert.equal(estimate.calls, 2);
     assert.deepEqual(estimate.totals, { CNY: 1 });
+    assert.equal(adapter.context().read({ runEstimate: {} }).runEstimate.calls, 2);
+    assert.equal((await saved.dispatch('estimate_run', { workflowId, revision: 'r1' })).result.estimate.calls, 2);
 });
 
 test('execution estimate uses actual scoped fan-out, generation count and frozen pruning', () => {
@@ -51,4 +55,36 @@ test('execution estimate uses actual scoped fan-out, generation count and frozen
     assert.deepEqual(result.totals, { CNY: 2 });
     const only = estimateSavedWorkflowCost(doc, [model], [provider], { mode: 'selected-only', selectedNodeIds: ['frozen'] });
     assert.equal(only.calls, 0);
+});
+
+test('a reused fixed chat and dynamic text split distinguish skipped and uncertain calls', () => {
+    const chat = { id: 'chat-model', modelId: 'gpt-4', taskType: 'chat', protocol: 'openai', providerIds: ['p'] };
+    const doc = { nodes: [
+        { id: 'fixed', type: 'TextChat', apiConfigId: 'chat-model', providerId: 'p', fixed: true, isSucceeded: true, lastText: 'cached' },
+        { id: 'dynamic', type: 'TextChat', apiConfigId: 'chat-model', providerId: 'p', prompt: 'dynamic' },
+        { id: 'split', type: 'TextSplit', text: 'old', texts: ['old'], mergeOutputEnabled: true },
+        { id: 'image', type: 'ImageGenerate', apiConfigId: 'm', providerId: 'p', generationCount: 2 }
+    ], connections: [
+        { id: 'a', type: 'text', from: { nodeId: 'dynamic', port: 'text' }, to: { nodeId: 'split', port: 'text' } },
+        { id: 'b', type: 'text', from: { nodeId: 'split', port: 'text' }, to: { nodeId: 'image', port: 'prompt' } }
+    ] };
+    const estimate = estimateSavedWorkflowCost(doc, [model, chat], [provider], { mode: 'all' });
+    assert.equal(estimate.rows.find(row => row.nodeId === 'fixed'), undefined);
+    assert.equal(estimate.rows.find(row => row.nodeId === 'dynamic').calls, 1);
+    assert.equal(estimate.rows.find(row => row.nodeId === 'image').calls, null);
+    assert.equal(estimate.unknownCalls, 1);
+});
+
+test('the estimated image submission count equals the simulated provider submissions in the selected scope', async () => {
+    const doc = { workflowId: 'actual-estimate', nodes: [{ id: 'image', type: 'ImageGenerate', apiConfigId: 'm', providerId: 'p', generationCount: 2, prompt: 'photo' }], connections: [] };
+    const configured = { ...provider, endpoint: 'https://controlled.test/v1', apikey: 'test-key', autoComplete: true };
+    const estimate = estimateSavedWorkflowCost(doc, [model], [configured], { mode: 'selected-only', selectedNodeIds: ['image'] });
+    let submissions = 0;
+    const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5E8AAAAASUVORK5CYII=';
+    const run = await executeSavedWorkflow({ document: doc, nodeIds: ['image'], models: [model], providers: [configured],
+        requestProvider: async () => { submissions++; return Response.json({ data: [{ b64_json: pixel }] }); },
+        saveMedia: async () => `media:result-${submissions}` });
+    assert.equal(run.outcome, 'completed', JSON.stringify(run.nodeResults));
+    assert.equal(estimate.calls, submissions);
+    assert.equal(submissions, 2);
 });

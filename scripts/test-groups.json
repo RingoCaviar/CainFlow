@@ -330,7 +330,7 @@
     "tests/canvas-image-batch.test.mjs": {"tier": "fast", "groups": ["agent", "canvas", "workflow"]},
     "tests/canvas-mcp-actions.test.mjs": {"tier": "fast", "groups": ["canvas", "workflow"]},
     "tests/batch-sweep.test.mjs": {"tier": "fast", "groups": ["canvas", "workflow"]},
-    "tests/reference-cost.test.mjs": {"tier": "fast", "groups": ["workflow", "settings"]},
+    "tests/reference-cost.test.mjs": {"tier": "fast", "groups": ["workflow", "settings", "canvas", "agent"]},
     "tests/reference-cost-app-browser.test.mjs": {"tier": "browser", "groups": ["workflow", "settings"]},
     "tests/batch-sweep-app-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "workflow"]},
     "tests/app-browser-cleanup.test.mjs": {"tier": "browser", "groups": ["tooling"], "sources": ["tests/helpers/app-browser.mjs"]},
