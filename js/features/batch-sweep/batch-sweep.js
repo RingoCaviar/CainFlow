@@ -16,7 +16,7 @@ function readAxes(value = {}) {
     if (!record(value)) throw new Error('实验参数轴必须为对象');
     const entries = Object.entries(value).sort(([left], [right]) => left.localeCompare(right));
     for (const [name, options] of entries) {
-        if (['__proto__', 'constructor', 'prototype'].includes(name) || !Array.isArray(options) || !options.length ||
+        if (name.split('.').some(part => ['__proto__', 'constructor', 'prototype'].includes(part)) || !Array.isArray(options) || !options.length ||
             options.some(option => !['string', 'number', 'boolean'].includes(typeof option) ||
                 (typeof option === 'number' && !Number.isFinite(option)))) {
             throw new Error(`实验参数轴 ${name} 无效`);
@@ -59,6 +59,40 @@ export function listBatchSweepModels(models, providers) {
     })));
 }
 
+export function batchSweepParameterAxes(parameters = {}) {
+    const { protocolParams, ...scalar } = parameters;
+    return { ...scalar, ...Object.fromEntries(Object.entries(protocolParams?.properties || {}).map(([key, rule]) => [`protocolParams.${key}`, rule])) };
+}
+
+function normalizeCombinationParameters(parameters, schema) {
+    const scalar = {}, protocol = {};
+    for (const [key, value] of Object.entries(parameters)) {
+        if (key.startsWith('protocolParams.')) protocol[key.slice('protocolParams.'.length)] = value;
+        else scalar[key] = value;
+    }
+    if (Object.keys(protocol).length) scalar.protocolParams = protocol;
+    return normalizePromptAgentParameters(scalar, schema);
+}
+
+function combinationIdentity(modelId, providerId, prompt, parameters) {
+    return JSON.stringify([modelId, providerId, prompt, parameters]);
+}
+
+function axisEntries(config, row, candidate) {
+    return Object.entries({ ...config.axes, ...row.axes }).sort(([left], [right]) => left.localeCompare(right)).map(([key, options]) => {
+        const values = options.map(value => {
+            if (!candidate) return value;
+            try {
+                const normalized = normalizeCombinationParameters({ [key]: value }, candidate.capabilities.parameters);
+                return key.startsWith('protocolParams.') ? normalized.protocolParams[key.slice('protocolParams.'.length)] : normalized[key] ?? value;
+            } catch {
+                return value;
+            }
+        });
+        return [key, [...new Set(values)]];
+    });
+}
+
 function* expandAxes(entries, index = 0, parameters = {}) {
     if (index === entries.length) {
         yield parameters;
@@ -74,11 +108,10 @@ export function buildBatchSweep(value, { models = [], providers = [], prompts = 
     const excluded = new Set(config.excluded);
     const errors = [];
     const combinations = [];
-    const rows = config.models.map(row => ({
-        ...row,
-        entries: Object.entries({ ...config.axes, ...row.axes }).sort(([left], [right]) => left.localeCompare(right)),
-        candidate: candidates.find(candidate => candidate.modelId === row.modelId && candidate.providerId === row.providerId)
-    }));
+    const rows = config.models.map(row => {
+        const candidate = candidates.find(item => item.modelId === row.modelId && item.providerId === row.providerId);
+        return { ...row, entries: axisEntries(config, row, candidate), candidate };
+    });
     if (!rows.length) errors.push('请选择实验模型与供应商');
     if (!promptAxis.length) errors.push('请输入或连接提示词');
     const rawCount = rows.reduce((total, row) => total + promptAxis.length * row.entries.reduce((count, [, options]) => count * options.length, 1), 0);
@@ -88,7 +121,7 @@ export function buildBatchSweep(value, { models = [], providers = [], prompts = 
             const row = rows.find(item => item.modelId === modelId && item.providerId === providerId);
             return row && promptAxis.includes(prompt) && record(parameters) && Object.keys(parameters).length === row.entries.length &&
                 row.entries.every(([key, values]) => Object.hasOwn(parameters, key) && values.includes(parameters[key])) &&
-                id === JSON.stringify([modelId, providerId, prompt, Object.fromEntries(row.entries.map(([key]) => [key, parameters[key]]))]);
+                id === combinationIdentity(modelId, providerId, prompt, Object.fromEntries(row.entries.map(([key]) => [key, parameters[key]])));
         } catch {
             return false;
         }
@@ -99,7 +132,7 @@ export function buildBatchSweep(value, { models = [], providers = [], prompts = 
     matrix: for (const row of rows) {
         for (const prompt of promptAxis) {
             for (const parameters of expandAxes(row.entries)) {
-                const id = JSON.stringify([row.modelId, row.providerId, prompt, parameters]);
+                const id = combinationIdentity(row.modelId, row.providerId, prompt, parameters);
                 if (excluded.has(id)) continue;
                 let error = '';
                 let normalized = parameters;
@@ -108,7 +141,7 @@ export function buildBatchSweep(value, { models = [], providers = [], prompts = 
                     if (Number.isFinite(row.candidate.capabilities.maxReferences) && references.length > row.candidate.capabilities.maxReferences) {
                         throw new Error('参考图数量超出模型支持范围');
                     }
-                    normalized = normalizePromptAgentParameters(parameters, row.candidate.capabilities.parameters);
+                    normalized = normalizeCombinationParameters(parameters, row.candidate.capabilities.parameters);
                 } catch (cause) {
                     error = cause.message;
                     errors.push(`${row.modelId} / ${row.providerId}：${error}`);
@@ -121,12 +154,12 @@ export function buildBatchSweep(value, { models = [], providers = [], prompts = 
     return { count, combinations, errors: [...new Set(errors)] };
 }
 
-export function validateBatchSweepConfig(value, candidates) {
+export function validateBatchSweepConfig(value, candidates, inputs = {}) {
     const config = readBatchSweep(value);
     // A draft can connect prompts whose values become available only at run time.
-    const prompts = config.prompts.length ? [] : ['预览提示词'];
+    const prompts = inputs.prompts?.length ? inputs.prompts : config.prompts.length ? [] : ['预览提示词'];
     if (config.models.length) {
-        const result = buildBatchSweep(config, { candidates, prompts });
+        const result = buildBatchSweep(config, { candidates, prompts, references: inputs.references || [] });
         if (result.errors.length) throw new Error(result.errors[0]);
     }
     return config;

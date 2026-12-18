@@ -26,3 +26,13 @@ test('batch experiment editor creates a matrix and preserves its configuration o
         assert.match(await app.evaluate("document.querySelector('#matrix [data-batch-sweep-summary]').textContent"), /6 个实验组合/);
     });
 });
+
+test('batch experiment is discoverable and creatable through the normal node picker', { timeout: 30000 }, async () => {
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes: [], connections: [] }, async app => {
+        await app.evaluate("document.getElementById('canvas-add-first-node').click()");
+        await app.waitFor("document.querySelector('.node-picker-result[data-type=BatchSweep]')");
+        await app.evaluate("document.querySelector('.node-picker-result[data-type=BatchSweep]').click()");
+        await app.waitFor("document.querySelector('#nodes-layer .node-batch-sweep [data-batch-sweep-summary]')");
+        assert.match(await app.evaluate("document.querySelector('#nodes-layer .node-batch-sweep [data-batch-sweep-summary]').textContent"), /0 个实验组合/);
+    });
+});

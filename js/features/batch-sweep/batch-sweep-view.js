@@ -1,26 +1,8 @@
-import { buildBatchSweep, listBatchSweepModels, readBatchSweep } from './batch-sweep.js';
-import { getCanonicalImageList } from '../execution/execution-data-utils.js';
+import { batchSweepParameterAxes, buildBatchSweep, listBatchSweepModels, readBatchSweep } from './batch-sweep.js';
+import { projectBatchSweepSource, readBatchSweepInputs } from './batch-sweep-inputs.js';
 
 const fieldLabels = { aspectRatio: '宽高比', resolution: '分辨率', customWidth: '宽度', customHeight: '高度', count: '生成次数',
     quality: '质量', moderation: '内容审核', background: '背景', search: '联网搜索' };
-
-function connectedInputs(state, nodeId) {
-    const prompts = [], references = [];
-    for (const edge of state.connections.filter(connection => connection.to.nodeId === nodeId)) {
-        const source = state.nodes.get(edge.from.nodeId);
-        if (!source || source.enabled === false) continue;
-        if (edge.to.port === 'prompt') {
-            const value = source.type === 'TextSplit' && edge.from.port === 'text' && source.data?.mergeOutputEnabled
-                ? source.data.parts : source.data?.[edge.from.port] ?? source.data?.text ?? source.data?.lastText;
-            prompts.push(...(Array.isArray(value) ? value : [value]).filter(item => typeof item === 'string' && item.trim()));
-        } else if (edge.to.port === 'referenceImages') {
-            const assets = source.data?.mediaAssetKeys || [];
-            const count = Math.max(assets.length, getCanonicalImageList(source).length, Number(source.data?.imageCount) || 0);
-            for (let index = 0; index < count; index++) references.push({ nodeId: source.id, port: edge.from.port, index });
-        }
-    }
-    return { prompts, references };
-}
 
 export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave }) {
     const root = node.el.querySelector('[data-batch-sweep-settings]');
@@ -85,13 +67,16 @@ export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave }) {
     function refresh() {
         const config = node.data.batchSweep;
         const { models, providers } = state;
-        const inputs = connectedInputs(state, node.id);
+        const inputs = readBatchSweepInputs(new Map([...state.nodes.values()].map(source => [source.id, projectBatchSweepSource(source)])), state.connections, node.id);
         const choices = listBatchSweepModels(models, providers);
-        const currentSignature = JSON.stringify([config, inputs, choices]);
+        const currentSignature = JSON.stringify([config, inputs, choices, Boolean(state.isRunning || node.isClone)]);
         if (signature === currentSignature) return;
         signature = currentSignature;
         const preview = buildBatchSweep(config, { models, providers, ...inputs });
-        summary.textContent = `${preview.count} 个实验组合 · ${inputs.references.length} 张共同参考图`;
+        summary.textContent = `${preview.count} 个实验组合 · ${inputs.references.length} 张共同参考图${inputs.pending ? ' · 等待上游结果' : ''}`;
+        const openDetails = [...root.querySelectorAll('details')].map(item => item.open);
+        const focused = document.activeElement;
+        const focusIndex = [...root.querySelectorAll('input, textarea, button')].indexOf(focused);
         root.replaceChildren();
         const modelsSection = create('section');
         modelsSection.className = 'node-field';
@@ -116,14 +101,14 @@ export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave }) {
         if (inputs.prompts.length) root.append(create('p', `已连接 ${inputs.prompts.length} 条提示词`));
 
         const selectedChoices = config.models.map(row => choices.find(choice => choice.modelId === row.modelId && choice.providerId === row.providerId));
-        const sharedSchema = Object.assign({}, ...selectedChoices.filter(Boolean).map(choice => choice.capabilities.parameters));
+        const sharedSchema = Object.assign({}, ...selectedChoices.filter(Boolean).map(choice => batchSweepParameterAxes(choice.capabilities.parameters)));
         const common = create('details'); common.append(create('summary', '公共参数轴'), axisEditor(config.axes, sharedSchema, axes => update({ ...config, axes })));
         root.append(common);
         config.models.forEach((row, index) => {
             const choice = selectedChoices[index];
             const specifics = create('details'); specifics.append(create('summary', `${choice?.name || row.modelId} · ${choice?.providerName || row.providerId} 专属参数`));
             if (!choice) specifics.append(button('移除不可用模型', () => update({ ...config, models: config.models.filter((_, position) => position !== index) })));
-            specifics.append(axisEditor(row.axes, choice?.capabilities.parameters || {}, axes => update({ ...config,
+            specifics.append(axisEditor(row.axes, batchSweepParameterAxes(choice?.capabilities.parameters), axes => update({ ...config,
                 models: config.models.map((item, position) => position === index ? { ...item, axes } : item) })));
             root.append(specifics);
         });
@@ -140,6 +125,10 @@ export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave }) {
             combinations.append(button(`恢复全部 ${config.excluded.length} 个排除项`, () => update({ ...config, excluded: [] })));
         }
         root.append(combinations);
+        [...root.querySelectorAll('details')].forEach((item, index) => { item.open = openDetails[index] === true; });
+        const controls = [...root.querySelectorAll('input, textarea, button')];
+        for (const control of controls) control.disabled = Boolean(state.isRunning || node.isClone);
+        if (focusIndex >= 0) controls[focusIndex]?.focus({ preventScroll: true });
     }
     node.refreshBatchSweep = refresh;
     refresh();

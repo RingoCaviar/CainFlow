@@ -5,6 +5,7 @@ import { createCanvasContext } from '../js/features/prompt-agent/prompt-agent-ca
 import { normalizeCanvasPlan } from '../js/features/prompt-agent/prompt-agent-canvas-plan.js';
 import { createSavedCanvasDocument } from '../js/features/canvas-mcp/saved-canvas-document.js';
 import { createPromptAgentCanvasAdapter } from '../js/features/prompt-agent/prompt-agent-canvas-adapter.js';
+import { readBatchSweepInputs, projectBatchSweepSource } from '../js/features/batch-sweep/batch-sweep-inputs.js';
 
 const models = [{ id: 'model', modelId: 'gpt-image-1', taskType: 'image', protocol: 'openai', providerIds: ['provider'] }];
 const providers = [{ id: 'provider', protocol: 'openai' }];
@@ -39,8 +40,26 @@ test('invalid model and parameter combinations can be excluded, and overlarge ma
     const huge = buildBatchSweep({ ...config, prompts: Array.from({ length: 51 }, (_, index) => String(index)) }, input);
     assert.equal(huge.count, 102);
     assert.match(huge.errors[0], /100/);
+    const boundary = { ...config, models: [{ ...config.models[0], axes: { count: [1] } }], prompts: Array.from({ length: 100 }, (_, i) => `prompt ${i}`) };
+    assert.deepEqual(buildBatchSweep(boundary, input).errors, []);
+    const tooMany = buildBatchSweep({ ...boundary, prompts: [...boundary.prompts, 'extra'] }, input);
+    assert.equal(tooMany.count, 101);
+    assert.match(tooMany.errors[0], /100/);
+    assert.equal(buildBatchSweep({ ...boundary, models: [{ ...config.models[0], axes: { count: [1, '1'] } }] }, input).count, 100);
     const missing = buildBatchSweep(config, { models, providers: [] });
     assert.match(missing.errors[0], /未配置/);
+});
+
+test('TextSplit uses the ordered merged output, not its original text, and preserves shared image sources', () => {
+    const nodes = [
+        { id: 'split', type: 'TextSplit', data: { text: 'not the output', mergeOutputEnabled: true, texts: ['A', 'B'] } },
+        { id: 'reference', type: 'ImageImport', data: { mediaAssetKeys: ['b', 'a'] } }
+    ];
+    const links = [{ from: { nodeId: 'split', port: 'text' }, to: { nodeId: 'matrix', port: 'prompt' } },
+        { from: { nodeId: 'reference', port: 'image' }, to: { nodeId: 'matrix', port: 'referenceImages' } }];
+    const inputs = readBatchSweepInputs(new Map(nodes.map(node => [node.id, projectBatchSweepSource(node)])), links, 'matrix');
+    assert.deepEqual(inputs.prompts, ['A', 'B']);
+    assert.deepEqual(inputs.references, [{ nodeId: 'reference', port: 'image', index: 0 }, { nodeId: 'reference', port: 'image', index: 1 }]);
 });
 
 test('shared canvas plan and projection expose validated matrix configuration', () => {

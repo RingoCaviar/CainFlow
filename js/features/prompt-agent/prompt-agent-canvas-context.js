@@ -17,6 +17,7 @@ import {
 import { fileImportOutput, isOriginalFileImport, normalizeFileImport, normalizeImportNodeType } from '../workflow/file-import.js';
 import { getDynamicNodePorts } from '../../nodes/node-view-factory.js';
 import { readBatchSweep } from '../batch-sweep/batch-sweep.js';
+import { projectBatchSweepSource } from '../batch-sweep/batch-sweep-inputs.js';
 import { getImageEditGuideLabel } from '../../nodes/universal-input-policy.js';
 import { DOUBAO_VIDEO_RATIO_OPTIONS } from '../execution/provider-request-utils.js';
 import { commerceOutputStatus, projectCommerceReferences } from '../ecommerce-image-set/commerce-reference-revision.js';
@@ -352,6 +353,7 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
     };
     const summaryPage = read({ redactUnsharedNotes: true });
     return { workflowId, nodes: projected, connections: links, groups: projectedGroups, notes: projectedNotes, read, commerceRunSettings, batchSweepModels,
+        batchSweepSources: nodes.map(projectBatchSweepSource),
         summary: { workflowId, totalNodes: projected.length, totalConnections: links.length,
             totalGroups: projectedGroups.length, totalNotes: summaryNotes.length,
             groups: cloneCanvasValue(summaryGroups),
