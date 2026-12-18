@@ -164,3 +164,10 @@ export function validateBatchSweepConfig(value, candidates, inputs = {}) {
     }
     return config;
 }
+
+export function batchSweepCombinationUsage(parameters = {}) {
+    const calls = Math.max(1, Number(parameters.count || 1));
+    const protocol = parameters.protocolParams || {};
+    const groupImages = protocol.sequential_image_generation === 'auto' ? Number(protocol.max_images || 15) : 1;
+    return { request: calls, image: calls * Math.max(1, groupImages) };
+}

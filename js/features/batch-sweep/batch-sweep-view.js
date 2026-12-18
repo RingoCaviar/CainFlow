@@ -1,4 +1,5 @@
-import { batchSweepParameterAxes, buildBatchSweep, listBatchSweepModels, readBatchSweep } from './batch-sweep.js';
+import { batchSweepCombinationUsage, batchSweepParameterAxes, buildBatchSweep, listBatchSweepModels, readBatchSweep } from './batch-sweep.js';
+import { estimateReferenceCost, roundReferenceCost } from '../execution/reference-pricing.js';
 import { projectBatchSweepSource, readBatchSweepInputs } from './batch-sweep-inputs.js';
 
 const fieldLabels = { aspectRatio: '宽高比', resolution: '分辨率', customWidth: '宽度', customHeight: '高度', count: '生成次数',
@@ -89,13 +90,27 @@ export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave }) {
                     const thumbnail = create('img'); thumbnail.src = image; thumbnail.alt = item.prompt; grid.append(thumbnail);
                 }
                 resultRoot.append(grid);
+                const details = create('details'); details.append(create('summary', '组合状态'));
+                for (const item of round.combinations) details.append(create('p', `${item.prompt} · ${item.status}${item.error ? ` · ${item.error}` : ''}`));
+                resultRoot.append(details);
             }
         }
         const currentSignature = JSON.stringify([config, inputs, choices, Boolean(state.isRunning || node.isClone)]);
         if (signature === currentSignature) return;
         signature = currentSignature;
         const preview = buildBatchSweep(config, { models, providers, ...inputs });
-        summary.textContent = `${preview.count} 个实验组合 · ${inputs.references.length} 张共同参考图${inputs.pending ? ' · 等待上游结果' : ''}`;
+        let calls = 0, unknownCost = false;
+        const totalCosts = {};
+        for (const combination of preview.combinations.filter(item => !item.error)) {
+            const usage = batchSweepCombinationUsage(combination.parameters);
+            calls += usage.request;
+            const model = models.find(item => item.id === combination.modelId);
+            const cost = estimateReferenceCost(model?.referencePrices, combination.providerId, combination.parameters, usage);
+            unknownCost ||= cost.unknown.length > 0;
+            for (const [currency, amount] of Object.entries(cost.totals)) totalCosts[currency] = roundReferenceCost((totalCosts[currency] || 0) + amount);
+        }
+        const costText = [...Object.entries(totalCosts).map(([currency, amount]) => `${currency} ${amount}`), ...(unknownCost ? ['费用未知'] : [])].join(' · ');
+        summary.textContent = `${preview.count} 个实验组合 · ${calls} 次调用 · ${inputs.references.length} 张共同参考图${costText ? ` · ${costText}` : ''}${inputs.pending ? ' · 等待上游结果' : ''}`;
         const openDetails = [...root.querySelectorAll('details')].map(item => item.open);
         const focused = document.activeElement;
         const focusIndex = [...root.querySelectorAll('input, textarea, button')].indexOf(focused);

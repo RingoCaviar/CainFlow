@@ -11,6 +11,7 @@ export function projectBatchSweepSource(node) {
         texts: data.texts, parts: data.parts, delimiter: control('delimiter')?.value ?? data.delimiter,
         outputCount: control('output-count')?.value ?? data.outputCount,
         mergeOutputEnabled: data.mergeOutputEnabled, removeEmptyLines: data.removeEmptyLines,
+        assetKeys: data.mediaAssetKeys ?? [],
         imageCount: Math.max(data.mediaAssetKeys?.length || 0, getCanonicalImageList(node).length, Number(data.imageCount) || 0)
     };
 }
@@ -38,7 +39,7 @@ export function readBatchSweepInputs(sources, connections, nodeId) {
             prompts.push(...supplied);
         } else if (edge.to.port === 'referenceImages') {
             if (!source.imageCount) pendingReferences = true;
-            for (let index = 0; index < source.imageCount; index++) references.push({ nodeId: source.id, port: edge.from.port, index });
+            for (let index = 0; index < source.imageCount; index++) references.push({ nodeId: source.id, port: edge.from.port, index, ...(source.assetKeys?.[index] ? { assetKey: source.assetKeys[index] } : {}) });
         }
     }
     return { prompts, references, pending: pendingPrompts || pendingReferences, pendingPrompts, pendingReferences };

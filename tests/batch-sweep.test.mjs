@@ -59,7 +59,7 @@ test('TextSplit uses the ordered merged output, not its original text, and prese
         { from: { nodeId: 'reference', port: 'image' }, to: { nodeId: 'matrix', port: 'referenceImages' } }];
     const inputs = readBatchSweepInputs(new Map(nodes.map(node => [node.id, projectBatchSweepSource(node)])), links, 'matrix');
     assert.deepEqual(inputs.prompts, ['A', 'B']);
-    assert.deepEqual(inputs.references, [{ nodeId: 'reference', port: 'image', index: 0 }, { nodeId: 'reference', port: 'image', index: 1 }]);
+    assert.deepEqual(inputs.references, [{ nodeId: 'reference', port: 'image', index: 0, assetKey: 'b' }, { nodeId: 'reference', port: 'image', index: 1, assetKey: 'a' }]);
 });
 
 test('shared canvas plan and projection expose validated matrix configuration', () => {

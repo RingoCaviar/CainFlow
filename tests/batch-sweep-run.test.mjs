@@ -17,7 +17,7 @@ test('batch round keeps independent failure positions and publishes each success
             await publish({ assetKey: `media:${combination.prompt}` });
         }, onUpdate: round => updates.push(structuredClone(round)) });
     assert.deepEqual(result.combinations.map(item => [item.status, item.results.map(image => image.assetKey)]), [
-        ['completed', ['media:one']], ['failed', []], ['completed', ['media:three']]
+        ['completed', ['media:one']], ['failed', [null]], ['completed', ['media:three']]
     ]);
     assert.equal(updates.some(round => round.combinations.some(combination => combination.results.length)), true);
     assert.deepEqual(result.config, config);
@@ -43,4 +43,20 @@ test('saved batch execution confirms costs, dispatches each combination, and ret
     assert.deepEqual(round.combinations.map(item => item.status), ['completed', 'failed', 'completed']);
     assert.equal(run.document.nodes[0].mediaAssetKeys.length, 2);
     assert.deepEqual(round.selectedResultIds, []);
+});
+
+test('connected prompt batches are not subject to the reference image count limit', async () => {
+    const prompts = Array.from({ length: 65 }, (_, index) => `prompt ${index}`);
+    const document = { workflowId: 'batch-text', nodes: [
+        { id: 'split', type: 'TextSplit', text: prompts.join('\n'), delimiter: '\n', mergeOutputEnabled: true },
+        { id: 'matrix', type: 'BatchSweep', batchSweep: { ...config, prompts: [] } }
+    ], connections: [{ id: 'text-axis', type: 'text', from: { nodeId: 'split', port: 'text' }, to: { nodeId: 'matrix', port: 'prompt' } }] };
+    const configured = [{ id: 'p', endpoint: 'https://controlled.test/v1', apikey: 'fixture', protocol: 'openai' }];
+    const calls = [];
+    const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5E8AAAAASUVORK5CYII=';
+    const run = await executeSavedWorkflow({ document, models, providers: configured,
+        requestProvider: async ({ body }) => { calls.push(JSON.parse(body).prompt); return Response.json({ data: [{ b64_json: pixel }] }); },
+        saveMedia: async () => 'media:result' });
+    assert.equal(run.outcome, 'completed', JSON.stringify(run.nodeResults));
+    assert.deepEqual(calls, prompts);
 });

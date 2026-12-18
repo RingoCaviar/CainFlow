@@ -112,7 +112,7 @@ async function waitForAsyncImage(createResult, { model, provider, protocol, requ
     throw savedExecutionError('timeout');
 }
 
-export async function generateSavedImages(node, inputs, { state, signal, requestProvider, resolveMentions, publishImage, groupRun, readAttachment }) {
+export async function generateSavedImages(node, inputs, { state, signal, requestProvider, resolveMentions, publishImage, groupRun, readAttachment, includeRequestIdentity = false }) {
     const { model, provider } = modelConfiguration(state, node, 'image');
     const settings = readImageGenerationSettings(node);
     const promptText = buildImageRequestPrompt({ state, nodeId: node.id, settings, inputs });
@@ -157,7 +157,8 @@ export async function generateSavedImages(node, inputs, { state, signal, request
             dataUrl = await blobDataUrl(image);
         }
         if (!imageDataPattern.test(dataUrl || '')) throw savedExecutionError('no_image_in_response');
-        await publishImage(dataUrl, protocol === 'seedream' ? seedreamResultMetadata(responseBody, response.headers) : undefined);
+        const metadata = protocol === 'seedream' ? seedreamResultMetadata(responseBody, response.headers) : undefined;
+        await publishImage(dataUrl, includeRequestIdentity ? { ...metadata, requestIndex: index, image_index: 0 } : metadata);
     }
 }
 

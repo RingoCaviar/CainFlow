@@ -30,6 +30,7 @@ import {
     clearCanonicalImageOutput,
     getFirstNonEmptyImageList,
     getCanonicalImageList,
+    getTextInputList,
     getPrimaryImageImportMediaAssetReference,
     getImageImportMediaAssetReferences,
     setCanonicalImageOutput,
@@ -257,7 +258,7 @@ export function createWorkflowRunnerApi({
     focusCanvasNode = () => {},
     onWorkflowFailures = () => {}
 }) {
-    const mediaOperationNodeTypes = new Set(['ImageGenerate', 'VideoGenerate', 'ECommerceImageSet', 'ProductRetouch']);
+    const mediaOperationNodeTypes = new Set(['ImageGenerate', 'BatchSweep', 'VideoGenerate', 'ECommerceImageSet', 'ProductRetouch']);
     const recipeSourcesByInputs = new WeakMap();
     function isAbortLikeError(err) {
         if (!err) return false;
@@ -1510,6 +1511,8 @@ export function createWorkflowRunnerApi({
             if (outputValue !== undefined) {
                 if (connection.to.port === FILE_ATTACHMENTS_PORT) {
                     (inputs[FILE_ATTACHMENTS_PORT] ||= []).push(outputValue);
+                } else if (node?.type === 'BatchSweep' && connection.to.port === 'prompt') {
+                    (inputs.prompt ||= []).push(...getTextInputList(outputValue));
                 } else if (isMultiConnectionInput(node?.type, connection.to.port)) {
                     inputs[connection.to.port] = appendReferenceImages(
                         inputs[connection.to.port],
