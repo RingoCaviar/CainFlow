@@ -7,8 +7,8 @@ export function resolveWorkflowExecutionPlan(state, runOptions, {
     isFrozenNode = (node) => isNodeFrozen(node),
     notify = () => {}
 } = {}) {
-    const { nodes, connections } = state;
-    const { mode, targetNodeId, selectedNodeIds } = runOptions;
+    const { nodes, connections, groups } = state;
+    const { mode, targetNodeId, selectedNodeIds, groupId } = runOptions;
     const forceRunNodeId = mode === 'target-node' ? targetNodeId : runOptions.refreshTextChatNodeId;
     const isNodeSkippedByFreeze = (node) => Boolean(node) && (isFrozenNode(node) || isFixedTextChatWithCachedResult(node));
     const prunedNodeIds = new Set();
@@ -29,10 +29,33 @@ export function resolveWorkflowExecutionPlan(state, runOptions, {
         }
         visitUpstream(targetNodeId);
     } else if (mode === 'selected-only') {
-        scopeNodeSet = new Set(selectedNodeIds);
+        let initialSelectedIds = selectedNodeIds;
+        if (groupId) {
+            const group = groups instanceof Map
+                ? groups.get(groupId)
+                : (Array.isArray(groups) ? groups.find(item => item?.id === groupId) : null);
+            if (!group) {
+                notify('未找到指定节点分组', 'warning');
+                return null;
+            }
+            initialSelectedIds = (Array.isArray(group.nodeIds) ? group.nodeIds : []).filter(id => nodes.has(id));
+            if (!initialSelectedIds.length) {
+                notify('该分组内没有可运行的节点', 'warning');
+                return null;
+            }
+        }
+        scopeNodeSet = new Set((initialSelectedIds || []).filter(id => nodes.has(id)));
         if (!scopeNodeSet.size) {
             notify('请先选择要运行的节点', 'warning');
             return null;
+        }
+        const scopedNodes = new Map();
+        for (const id of scopeNodeSet) scopedNodes.set(id, nodes.get(id));
+        const scopedConnections = connections.filter(edge => scopeNodeSet.has(edge.from.nodeId) && scopeNodeSet.has(edge.to.nodeId));
+        const freezePruned = computeFreezePrunedNodeIds(scopedNodes, scopedConnections, { forceRunNodeId });
+        for (const prunedId of freezePruned) {
+            scopeNodeSet.delete(prunedId);
+            prunedNodeIds.add(prunedId);
         }
     } else {
         scopeNodeSet = new Set(nodes.keys());

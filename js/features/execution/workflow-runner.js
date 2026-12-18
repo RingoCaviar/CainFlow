@@ -1485,6 +1485,15 @@ export function createWorkflowRunnerApi({
 
         for (const connection of connections) {
             const outputValue = await getInputValueForConnection(plan, nodeId, connection);
+            if (plan?.groupId && plan.mode === 'selected-only' && !plan.scopeNodeSet.has(connection.from.nodeId)) {
+                const fromNode = state.nodes.get(connection.from.nodeId);
+                const isMissingValue = outputValue === undefined || outputValue === null || outputValue === ''
+                    || (Array.isArray(outputValue) && outputValue.length === 0);
+                if (fromNode && !isNodeDisabled(fromNode) && isMissingValue) {
+                    const fromTitle = getNodeDisplayTitle(fromNode);
+                    throw new Error(`组外上游节点「${fromTitle}」尚无可用结果，请先运行上游节点`);
+                }
+            }
             outputsByConnection.set(connection, outputValue);
             if (generationRevisionApi && node?.type === 'ImageGenerate') {
                 const captured = plan.externalInputRecipesByNode?.[nodeId];

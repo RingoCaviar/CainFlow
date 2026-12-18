@@ -187,6 +187,8 @@ export function createProjectIoApi({
                     canvas: importedData.canvas || currentState.canvas || { x: 0, y: 0, zoom: 1 },
                     nodes: modelResolution.nodes || [],
                     connections: importedData.connections || [],
+                    groups: Array.isArray(importedData.groups) ? importedData.groups : [],
+                    notes: Array.isArray(importedData.notes) ? importedData.notes : [],
                     providers: state.providers,
                     models: state.models,
                     nodeDefaults: normalizeNodeDefaults(currentState.nodeDefaults || state.nodeDefaults),
@@ -428,7 +430,9 @@ export function createProjectIoApi({
                         zoom: data.canvas?.zoom || 1
                     },
                     nodes: Array.isArray(data.nodes) ? data.nodes : [],
-                    connections: Array.isArray(data.connections) ? data.connections : []
+                    connections: Array.isArray(data.connections) ? data.connections : [],
+                    groups: Array.isArray(data.groups) ? data.groups : [],
+                    notes: Array.isArray(data.notes) ? data.notes : []
                 }
             };
             if (data.workflowSidebarWidth !== undefined) {

@@ -63,6 +63,11 @@ import { applyNodePersistenceExtensions } from '../../nodes/node-persistence-ext
 import { serializeNodeSize } from '../../nodes/node-size-persistence.js';
 import { normalizePromptImageMentions } from '../../nodes/prompt-image-mentions.js';
 import { applyImageSaveMediaState, resolveImagePreviewInputState } from '../media/image-display-input-state.js';
+import {
+    normalizeGroupsAndNotes,
+    serializeGroupRecord,
+    serializeNoteRecord
+} from '../canvas-organization/group-note-model.js';
 export { applyImageSaveMediaState } from '../media/image-display-input-state.js';
 import {
     buildImageSaveFilenameBases,
@@ -153,6 +158,8 @@ function cloneWorkflowData(data = {}) {
         },
         nodes: Array.isArray(data?.nodes) ? data.nodes.map((node) => cloneWorkflowNode(node)) : [],
         connections: Array.isArray(data?.connections) ? data.connections.map((connection) => cloneWorkflowConnection(connection)) : [],
+        groups: Array.isArray(data?.groups) ? data.groups.map((group) => clonePlainValue(group)) : [],
+        notes: Array.isArray(data?.notes) ? data.notes.map((note) => clonePlainValue(note)) : [],
         version: data?.version || '1.3'
     };
 }
@@ -500,6 +507,12 @@ function serializeRuntimeWorkflow(runtimeState, doc, workflowVersion = '1.3') {
         },
         nodes: Array.from(runtimeState.nodes.values()).map((node) => serializeRuntimeNode(node, doc)),
         connections: runtimeState.connections.map(serializeConnection),
+        groups: runtimeState.groups instanceof Map
+            ? Array.from(runtimeState.groups.values()).map((group) => serializeGroupRecord(group))
+            : [],
+        notes: runtimeState.notes instanceof Map
+            ? Array.from(runtimeState.notes.values()).map((note) => serializeNoteRecord(note))
+            : [],
         version: workflowVersion
     };
 }
@@ -616,6 +629,7 @@ export function createWorkflowRuntimeManager({
     updateAllConnections,
     connectionProjection = null,
     updatePortStyles,
+    onCommitGroupsAndNotes = null,
     getWorkflowManagerApi,
     getWorkflowDesk,
     getSettingsControllerApi,
@@ -2244,6 +2258,15 @@ export function createWorkflowRuntimeManager({
                 });
             }
         });
+        const { groups: normalizedGroups, notes: normalizedNotes } = normalizeGroupsAndNotes(
+            data.groups || [],
+            data.notes || [],
+            { validNodeIds: new Set(runtimeState.nodes.keys()) }
+        );
+        runtimeState.groups.clear();
+        for (const group of normalizedGroups) runtimeState.groups.set(group.id, group);
+        runtimeState.notes.clear();
+        for (const note of normalizedNotes) runtimeState.notes.set(note.id, note);
         runtimeGenerationRevisionApi.observeAll({ initialize: true });
         if (editorPreparation) runtimeConnectionsApi.updateAllConnections();
         workflowRunContexts.set(contextId, context);
@@ -2562,6 +2585,7 @@ export function createWorkflowRuntimeManager({
         visibleNodesLayer,
         bindVisibleNodeInteractions,
         visibleConnectionProjectionMaintenance,
+        onCommitGroupsAndNotes,
         createRuntimeContext: (workflow, workflowData) => {
             const { workflowName, workflowId } = normalizeWorkflowReference(workflow);
             const context = createWorkflowRuntimeContext({

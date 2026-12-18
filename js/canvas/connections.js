@@ -22,6 +22,10 @@ import { getGenerationInputProtocolId, getModelsForTask, getResolvedProviderForM
 import { getProtocol } from '../features/execution/protocols/index.js';
 import { getUniversalInputRoles, hasDedicatedInputPort, isUniversalInputNode, resolveUniversalInput, planCompareInputSwap, planMoveMergeInput } from '../nodes/universal-input-policy.js';
 import { getSurfaceCoordinator } from '../features/ui/surface-coordinator.js';
+import {
+    classifyConnectionForCollapsedGroups,
+    getCollapsedGroupAnchorPoint
+} from '../features/canvas-organization/group-note-model.js';
 
 export function createConnectionsApi({
     state,
@@ -1558,6 +1562,7 @@ export function createConnectionsApi({
     function deleteConnection(connectionId) {
         const connection = getConnectionById(connectionId);
         if (!connection || hasRunningEndpoint(connection)) return false;
+        if (classifyConnectionForCollapsedGroups(connection, state.groups).readOnly) return false;
         const before = state.connections;
         state.connections = state.connections.filter((candidate) => candidate.id !== connectionId);
         pathById.get(connectionId)?.remove();
@@ -1624,6 +1629,10 @@ export function createConnectionsApi({
             e.stopPropagation();
             const current = getConnectionById(conn.id);
             if (!current || (inspectedConnection && inspectedConnection.id !== current.id)) return;
+            if (classifyConnectionForCollapsedGroups(current, state.groups).readOnly) {
+                showToast('分组已折叠，跨界连线为只读状态，请先展开分组后再修改', 'warning');
+                return;
+            }
             if (hasRunningEndpoint(current)) {
                 showToast('节点正在运行，暂不能修改连线', 'warning');
                 return;
@@ -1660,7 +1669,10 @@ export function createConnectionsApi({
         observeEndpoint(fromNode);
         observeEndpoint(toNode);
         const measurement = { conn, fromNode, toNode };
-        if (!fromNode || !toNode || !connectionBoundsOverlapViewport(fromNode, toNode, viewport)) return measurement;
+        if (!fromNode || !toNode) return measurement;
+        const collapsedInfo = classifyConnectionForCollapsedGroups(conn, state.groups);
+        if (collapsedInfo.visibility === 'hidden') return measurement;
+        if (collapsedInfo.visibility === 'normal' && !connectionBoundsOverlapViewport(fromNode, toNode, viewport)) return measurement;
         const endpoint = (nodeId, port, direction) => {
             const key = getPortKey(nodeId, port, direction);
             if (!context.endpoints.has(key)) {
@@ -1669,13 +1681,18 @@ export function createConnectionsApi({
             }
             return context.endpoints.get(key);
         };
-        const from = endpoint(conn.from.nodeId, conn.from.port, 'output');
-        const to = from && endpoint(conn.to.nodeId, conn.to.port, 'input');
+        const from = collapsedInfo.fromCollapsedGroup
+            ? getCollapsedGroupAnchorPoint(collapsedInfo.fromCollapsedGroup, 'output')
+            : endpoint(conn.from.nodeId, conn.from.port, 'output');
+        const to = from && (collapsedInfo.toCollapsedGroup
+            ? getCollapsedGroupAnchorPoint(collapsedInfo.toCollapsedGroup, 'input')
+            : endpoint(conn.to.nodeId, conn.to.port, 'input'));
         if (!from || !to) return measurement;
         return {
             ...measurement,
             from,
             to,
+            isCollapsedBoundary: collapsedInfo.visibility === 'routed',
             pathOptions: getConnectionPathOptions(conn, laneById)
         };
     }
@@ -1708,7 +1725,7 @@ export function createConnectionsApi({
 
     function renderConnectionPath(measurement) {
         if (!measurement) return false;
-        const { conn, fromNode, toNode, from, to, pathOptions } = measurement;
+        const { conn, fromNode, toNode, from, to, pathOptions, isCollapsedBoundary } = measurement;
         let path = pathById.get(conn.id);
         if (path) {
             if (translatedPaths.delete(path)) setSvgAttribute(path, 'transform', '');
@@ -1741,6 +1758,7 @@ export function createConnectionsApi({
 
         path = ensureConnectionPath(conn);
         path.classList.toggle('canvas-rendered', useCanvas);
+        path.classList.toggle('collapsed-boundary-connection', Boolean(isCollapsedBoundary));
         if (path.getAttribute('d') !== pathStr) {
             path.setAttribute('d', pathStr);
         }

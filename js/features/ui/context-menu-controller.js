@@ -85,6 +85,7 @@ export function createContextMenuControllerApi({
     pushHistory = () => {},
     scheduleSave = () => {},
     showToast = null,
+    getCanvasOrgApi = () => null,
     documentRef = document
 }) {
     const surfaces = getSurfaceCoordinator(documentRef);
@@ -103,6 +104,7 @@ export function createContextMenuControllerApi({
     }
 
     function clearSelection() {
+        getCanvasOrgApi?.()?.clearSelection?.();
         return selectionApi.clearSelection();
     }
 
@@ -671,8 +673,212 @@ export function createContextMenuControllerApi({
         }, 180);
     }
 
+    function renderOrgContextActions({ groupId = null, noteId = null, hasNodeTarget = false, hasSelection = false }) {
+        const container = documentRef.getElementById('context-menu-org-actions');
+        const orgApi = getCanvasOrgApi?.();
+        if (!container || !orgApi) return;
+        container.innerHTML = '';
+
+        const addHeader = (text) => {
+            const header = documentRef.createElement('div');
+            header.className = 'context-menu-header';
+            header.textContent = text;
+            container.appendChild(header);
+        };
+        const addItem = ({ label, action, color = '', targetGroupId = '', danger = false }) => {
+            const item = documentRef.createElement('div');
+            item.className = `context-menu-item${danger ? ' delete' : ''}`;
+            item.dataset.orgAction = action;
+            if (color) item.dataset.orgColor = color;
+            if (targetGroupId) item.dataset.orgGroupId = targetGroupId;
+            if (color) {
+                const swatch = documentRef.createElement('span');
+                swatch.className = 'context-org-color-swatch';
+                swatch.dataset.orgColor = color;
+                item.appendChild(swatch);
+            }
+            const span = documentRef.createElement('span');
+            span.textContent = label;
+            item.appendChild(span);
+            container.appendChild(item);
+        };
+        const addDivider = () => {
+            const divider = documentRef.createElement('div');
+            divider.className = 'context-menu-divider';
+            container.appendChild(divider);
+        };
+
+        if (groupId) {
+            const group = orgApi.getGroupById(groupId);
+            if (!group) {
+                container.style.display = 'none';
+                return;
+            }
+            addHeader(`节点分组：${group.title}`);
+            addItem({ label: '只运行该分组', action: 'run-group', targetGroupId: group.id });
+            addItem({ label: group.collapsed ? '展开分组' : '折叠分组', action: 'toggle-collapse-group', targetGroupId: group.id });
+            addItem({ label: '重命名分组', action: 'rename-group', targetGroupId: group.id });
+            addItem({ label: '复制分组', action: 'copy-group', targetGroupId: group.id });
+            addDivider();
+            addHeader('分组颜色');
+            for (const token of orgApi.COLORS) {
+                const suffix = group.color === token ? ' ✓' : '';
+                addItem({
+                    label: `${orgApi.COLOR_LABELS[token] || token}${suffix}`,
+                    action: 'set-group-color',
+                    color: token,
+                    targetGroupId: group.id
+                });
+            }
+            addDivider();
+            addItem({ label: '解散分组 (Ctrl+Shift+G)', action: 'ungroup', targetGroupId: group.id });
+            addItem({ label: '删除分组及内部节点...', action: 'delete-group-with-members', targetGroupId: group.id, danger: true });
+            container.style.display = 'block';
+            return;
+        }
+
+        if (noteId) {
+            const note = orgApi.getNoteById(noteId);
+            if (!note) {
+                container.style.display = 'none';
+                return;
+            }
+            addHeader('注释便签');
+            addItem({ label: '复制便签', action: 'copy-note' });
+            const currentGroup = orgApi.getGroupForNote(note.id);
+            if (currentGroup) {
+                addItem({ label: `移出分组「${currentGroup.title}」`, action: 'remove-note-from-group' });
+            }
+            for (const group of orgApi.getAllGroups()) {
+                if (group.collapsed || group.id === currentGroup?.id) continue;
+                addItem({ label: `加入分组「${group.title}」`, action: 'add-note-to-group', targetGroupId: group.id });
+            }
+            addDivider();
+            addHeader('便签颜色');
+            for (const token of orgApi.COLORS) {
+                const suffix = note.color === token ? ' ✓' : '';
+                addItem({
+                    label: `${orgApi.COLOR_LABELS[token] || token}${suffix}`,
+                    action: 'set-note-color',
+                    color: token
+                });
+            }
+            addDivider();
+            addItem({ label: '删除便签', action: 'delete-note', danger: true });
+            container.style.display = 'block';
+            return;
+        }
+
+        if (hasNodeTarget || hasSelection) {
+            const selectedIds = state.selectedNodes.size > 0
+                ? Array.from(state.selectedNodes)
+                : (state.contextMenuNodeId ? [state.contextMenuNodeId] : []);
+            if (selectedIds.length > 0) {
+                addHeader('分组组织');
+                addItem({ label: '创建节点分组 (Ctrl+G)', action: 'create-group-from-selection' });
+                const inGroups = selectedIds.some((id) => Boolean(orgApi.getGroupForNode(id)));
+                if (inGroups) {
+                    addItem({ label: '移出当前分组', action: 'remove-nodes-from-group' });
+                }
+                for (const group of orgApi.getAllGroups()) {
+                    if (group.collapsed) continue;
+                    const alreadyAllIn = selectedIds.every((id) => group.nodeIds.includes(id));
+                    if (alreadyAllIn) continue;
+                    addItem({ label: `加入分组「${group.title}」`, action: 'add-nodes-to-group', targetGroupId: group.id });
+                }
+                addDivider();
+                container.style.display = 'block';
+                return;
+            }
+        }
+
+        // Blank canvas context menu
+        addHeader('画布组织');
+        addItem({ label: '新建注释便签', action: 'create-note' });
+        addItem({ label: '新建节点分组', action: 'create-empty-group' });
+        addDivider();
+        container.style.display = 'block';
+    }
+
     function handleContextMenuItemSelection(item) {
         if (!item) return;
+        if (item.dataset.orgAction) {
+            const orgApi = getCanvasOrgApi?.();
+            const action = item.dataset.orgAction;
+            const targetGroupId = item.dataset.orgGroupId || state.contextMenuGroupId || state.selectedGroupId;
+            const targetNoteId = state.contextMenuNoteId || state.selectedNoteId;
+            const canvasPos = viewportApi.screenToCanvas(state.contextMenu.x, state.contextMenu.y);
+            closeContextMenu();
+            if (!orgApi) return;
+            switch (action) {
+                case 'run-group':
+                    if (targetGroupId) void orgApi.runGroupOnly(targetGroupId);
+                    break;
+                case 'toggle-collapse-group':
+                    if (targetGroupId) orgApi.toggleGroupCollapsed(targetGroupId);
+                    break;
+                case 'rename-group':
+                    if (targetGroupId) orgApi.startInlineGroupRename(targetGroupId);
+                    break;
+                case 'copy-group':
+                    if (targetGroupId) {
+                        orgApi.selectGroup(targetGroupId);
+                        copySelectedNode?.();
+                    }
+                    break;
+                case 'set-group-color':
+                    if (targetGroupId && item.dataset.orgColor) orgApi.setGroupColor(targetGroupId, item.dataset.orgColor);
+                    break;
+                case 'ungroup':
+                    if (targetGroupId) orgApi.ungroup(targetGroupId);
+                    break;
+                case 'delete-group-with-members':
+                    if (targetGroupId) void orgApi.deleteGroupWithMembers(targetGroupId);
+                    break;
+                case 'copy-note':
+                    if (targetNoteId) {
+                        orgApi.selectNote(targetNoteId);
+                        copySelectedNode?.();
+                    }
+                    break;
+                case 'set-note-color':
+                    if (targetNoteId && item.dataset.orgColor) orgApi.setNoteColor(targetNoteId, item.dataset.orgColor);
+                    break;
+                case 'add-note-to-group':
+                    if (targetNoteId && targetGroupId) orgApi.addNotesToGroup(targetGroupId, [targetNoteId]);
+                    break;
+                case 'remove-note-from-group':
+                    if (targetNoteId) orgApi.removeNotesFromGroup([targetNoteId]);
+                    break;
+                case 'delete-note':
+                    if (targetNoteId) orgApi.deleteNote(targetNoteId);
+                    break;
+                case 'create-group-from-selection':
+                    orgApi.createGroupFromSelection();
+                    break;
+                case 'create-empty-group':
+                    orgApi.createGroupFromSelection({ allowEmpty: true, position: canvasPos });
+                    break;
+                case 'add-nodes-to-group': {
+                    const ids = state.selectedNodes.size > 0
+                        ? Array.from(state.selectedNodes)
+                        : (state.contextMenuNodeId ? [state.contextMenuNodeId] : []);
+                    if (targetGroupId && ids.length) orgApi.addNodesToGroup(targetGroupId, ids);
+                    break;
+                }
+                case 'remove-nodes-from-group': {
+                    const ids = state.selectedNodes.size > 0
+                        ? Array.from(state.selectedNodes)
+                        : (state.contextMenuNodeId ? [state.contextMenuNodeId] : []);
+                    if (ids.length) orgApi.removeNodesFromGroup(ids);
+                    break;
+                }
+                case 'create-note':
+                    orgApi.createNote({ x: canvasPos.x, y: canvasPos.y });
+                    break;
+            }
+            return;
+        }
         if (item.dataset.submenuTarget) {
             openContextSubmenu(item);
             return;
@@ -1034,7 +1240,13 @@ export function createContextMenuControllerApi({
         state.contextMenu = { x: clientX, y: clientY };
 
         const nodeEl = target?.closest?.('.node');
+        const noteEl = !nodeEl ? target?.closest?.('.canvas-note') : null;
+        const groupEl = !nodeEl && !noteEl ? target?.closest?.('.canvas-group') : null;
         contextMenuInvoker = target?.closest?.('button, [tabindex]') || canvasContainer;
+        const orgApi = getCanvasOrgApi?.();
+
+        state.contextMenuGroupId = null;
+        state.contextMenuNoteId = null;
 
         if (nodeEl) {
             state.contextMenuNodeId = nodeEl.id;
@@ -1044,15 +1256,47 @@ export function createContextMenuControllerApi({
                 ? (image?.dataset?.originalSrc || image?.currentSrc || image?.src || '')
                 : '';
             ensureNodeSelected(nodeEl);
+        } else if (noteEl) {
+            state.contextMenuNodeId = null;
+            state.contextMenuHasImageTarget = false;
+            state.contextMenuImageSource = '';
+            state.contextMenuNoteId = noteEl.dataset.noteId || noteEl.id;
+            orgApi?.selectNote?.(state.contextMenuNoteId);
+        } else if (groupEl) {
+            state.contextMenuNodeId = null;
+            state.contextMenuHasImageTarget = false;
+            state.contextMenuImageSource = '';
+            state.contextMenuGroupId = groupEl.dataset.groupId || groupEl.id;
+            orgApi?.selectGroup?.(state.contextMenuGroupId);
         } else {
             state.contextMenuNodeId = null;
             state.contextMenuHasImageTarget = false;
             state.contextMenuImageSource = '';
         }
 
+        const isDedicatedOrgTarget = Boolean(state.contextMenuGroupId || state.contextMenuNoteId);
         updateNodeActionVisibility({
             hasNodeTarget: Boolean(state.contextMenuNodeId),
-            hasSelection: state.selectedNodes.size > 0
+            hasSelection: !isDedicatedOrgTarget && state.selectedNodes.size > 0
+        });
+        renderOrgContextActions({
+            groupId: state.contextMenuGroupId,
+            noteId: state.contextMenuNoteId,
+            hasNodeTarget: Boolean(state.contextMenuNodeId),
+            hasSelection: !isDedicatedOrgTarget && state.selectedNodes.size > 0
+        });
+        // Hide canvas node-creation sections when right-clicking a group or note directly.
+        const orgSection = documentRef.getElementById('context-menu-org-actions');
+        const nodeSection = documentRef.getElementById('context-menu-node-actions');
+        Array.from(contextMenu.children).forEach((child) => {
+            if (child === orgSection || child === nodeSection) return;
+            if (isDedicatedOrgTarget) {
+                child.dataset.orgPrevDisplay = child.style.display || '';
+                child.style.display = 'none';
+            } else if ('orgPrevDisplay' in child.dataset) {
+                child.style.display = child.dataset.orgPrevDisplay;
+                delete child.dataset.orgPrevDisplay;
+            }
         });
         closeContextSubmenus();
 

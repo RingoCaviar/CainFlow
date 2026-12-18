@@ -6,7 +6,9 @@ export function createElements(doc = document) {
     return {
         canvasContainer,
         canvasGrid: canvasContainer?.querySelector?.(':scope > .canvas-grid') || null,
+        groupsLayer: doc.getElementById('groups-layer'),
         nodesLayer: doc.getElementById('nodes-layer'),
+        notesLayer: doc.getElementById('notes-layer'),
         connectionsGroup: doc.getElementById('connections-group'),
         tempConnection: doc.getElementById('temp-connection'),
         originAxes: doc.getElementById('origin-axes'),

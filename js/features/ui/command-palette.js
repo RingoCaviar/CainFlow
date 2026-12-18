@@ -104,6 +104,7 @@ export function createCommandPalette({
     openSettingsModal = () => {},
     openHelpPanel = () => {},
     getExtraSelectionCommands = () => [],
+    getCanvasOrgApi = () => null,
     showToast = () => {},
     documentRef = document
 }) {
@@ -174,11 +175,49 @@ export function createCommandPalette({
     }
 
     function buildSelectionContextCommands() {
+        const orgApi = getCanvasOrgApi?.();
+        const commands = [];
+        if (state.selectedGroupId && orgApi) {
+            const group = orgApi.getGroupById(state.selectedGroupId);
+            if (group) {
+                commands.push({
+                    id: `ctx:run-group:${group.id}`,
+                    category: 'context',
+                    title: `只运行该分组：${group.title}`,
+                    aliases: ['分组', '运行分组', 'group', 'run'],
+                    run: () => orgApi.runGroupOnly(group.id)
+                });
+                commands.push({
+                    id: `ctx:toggle-group:${group.id}`,
+                    category: 'context',
+                    title: group.collapsed ? `展开分组：${group.title}` : `折叠分组：${group.title}`,
+                    aliases: ['折叠', '展开', '分组', 'collapse', 'expand'],
+                    run: () => orgApi.toggleGroupCollapsed(group.id)
+                });
+                commands.push({
+                    id: `ctx:ungroup:${group.id}`,
+                    category: 'context',
+                    title: `解散分组：${group.title}`,
+                    aliases: ['解散', '取消分组', 'ungroup'],
+                    shortcut: 'Ctrl+Shift+G',
+                    run: () => orgApi.ungroup(group.id)
+                });
+            }
+        }
         const selectedIds = Array.from(state.selectedNodes || []).filter(id => state.nodes.has(id));
-        if (!selectedIds.length) return [];
+        if (!selectedIds.length) return commands;
         const selectedNodes = selectedIds.map(id => state.nodes.get(id)).filter(Boolean);
         const multi = selectedNodes.length > 1;
-        const commands = [];
+        if (orgApi) {
+            commands.push({
+                id: 'ctx:create-group-from-selection',
+                category: 'context',
+                title: '创建节点分组',
+                aliases: ['建组', '分组', 'group'],
+                shortcut: 'Ctrl+G',
+                run: () => orgApi.createGroupFromSelection()
+            });
+        }
 
         if (!multi) {
             const node = selectedNodes[0];
@@ -382,7 +421,38 @@ export function createCommandPalette({
     }
 
     function buildGlobalActionCommands() {
+        const orgApi = getCanvasOrgApi?.();
+        const groupRunActions = orgApi
+            ? orgApi.getAllGroups().map((group) => ({
+                id: `action:run-group:${group.id}`,
+                category: 'action',
+                title: `只运行该分组：${group.title}`,
+                aliases: ['只运行分组', '分组运行', 'group', group.title],
+                run: () => orgApi.runGroupOnly(group.id)
+            }))
+            : [];
+        const orgCreateActions = orgApi
+            ? [
+                {
+                    id: 'action:create-sticky-note',
+                    category: 'action',
+                    title: '新建注释便签',
+                    aliases: ['便签', '注释', 'note', 'sticky'],
+                    run: () => orgApi.createNote()
+                },
+                {
+                    id: 'action:create-node-group',
+                    category: 'action',
+                    title: '新建节点分组',
+                    aliases: ['分组', '建组', 'group'],
+                    shortcut: 'Ctrl+G',
+                    run: () => orgApi.createGroupFromSelection({ allowEmpty: state.selectedNodes.size === 0 })
+                }
+            ]
+            : [];
         const actions = [
+            ...orgCreateActions,
+            ...groupRunActions,
             {
                 id: 'action:run-workflow',
                 category: 'action',

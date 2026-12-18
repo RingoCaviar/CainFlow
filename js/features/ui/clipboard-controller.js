@@ -12,6 +12,12 @@ import { hasNodeCapability, NODE_CAPABILITIES } from '../../nodes/registry.js';
 import { getExecutionModeForCopy } from '../../nodes/execution-mode.js';
 import { projectFileImportForShare } from '../workflow/file-import.js';
 import { createSelectionApi } from '../../canvas/selection.js';
+import {
+    createGroupId,
+    createNoteId,
+    serializeGroupRecord,
+    serializeNoteRecord
+} from '../canvas-organization/group-note-model.js';
 
 export function createClipboardControllerApi({
     state,
@@ -25,7 +31,8 @@ export function createClipboardControllerApi({
     updateAllConnections,
     updatePortStyles,
     scheduleSave,
-    onConnectionsChanged = () => {}
+    onConnectionsChanged = () => {},
+    getCanvasOrgApi = () => null
 }) {
     function markNativeClipboardWrite(duration = 200) {
         const now = Date.now();
@@ -43,7 +50,13 @@ export function createClipboardControllerApi({
     }
 
     function hasClipboardNodes() {
-        return Boolean(state.clipboard && Array.isArray(state.clipboard.nodes) && state.clipboard.nodes.length > 0);
+        return Boolean(
+            state.clipboard && (
+                (Array.isArray(state.clipboard.nodes) && state.clipboard.nodes.length > 0)
+                || Boolean(state.clipboard.group)
+                || (Array.isArray(state.clipboard.notes) && state.clipboard.notes.length > 0)
+            )
+        );
     }
 
     function shouldPreferInternalClipboard() {
@@ -92,6 +105,53 @@ export function createClipboardControllerApi({
     }
 
     function copySelectedNode() {
+        if (state.selectedGroupId && state.groups?.has(state.selectedGroupId)) {
+            const group = state.groups.get(state.selectedGroupId);
+            const memberNodeIds = (group.nodeIds || []).filter((id) => state.nodes.has(id));
+            const memberNoteIds = (group.noteIds || []).filter((id) => state.notes?.has(id));
+            const nodes = memberNodeIds.map((id) => serializeOneNode(id)).filter(Boolean);
+            const notes = memberNoteIds.map((id) => serializeNoteRecord(state.notes.get(id)));
+            const { internalConnections } = collectConnectionSnapshotsForNodes(state, memberNodeIds);
+            const groupSnapshot = serializeGroupRecord(group);
+            replaceClipboard({
+                kind: 'group',
+                sourceWorkflowId: getWorkflowId(),
+                group: groupSnapshot,
+                nodes,
+                notes,
+                connections: internalConnections,
+                externalConnections: [],
+                center: {
+                    x: groupSnapshot.x + groupSnapshot.width / 2,
+                    y: groupSnapshot.y + groupSnapshot.height / 2
+                }
+            });
+            state.clipboardTimestamp = Date.now();
+            state.ignoreNativeClipboardEventUntil = 0;
+            showToast(`已复制分组「${groupSnapshot.title}」（${nodes.length} 节点${notes.length ? `，${notes.length} 便签` : ''}）`, 'success');
+            return;
+        }
+
+        if (state.selectedNoteId && state.notes?.has(state.selectedNoteId)) {
+            const noteSnapshot = serializeNoteRecord(state.notes.get(state.selectedNoteId));
+            replaceClipboard({
+                kind: 'note',
+                sourceWorkflowId: getWorkflowId(),
+                nodes: [],
+                notes: [noteSnapshot],
+                connections: [],
+                externalConnections: [],
+                center: {
+                    x: noteSnapshot.x + noteSnapshot.width / 2,
+                    y: noteSnapshot.y + noteSnapshot.height / 2
+                }
+            });
+            state.clipboardTimestamp = Date.now();
+            state.ignoreNativeClipboardEventUntil = 0;
+            showToast('已复制注释便签', 'success');
+            return;
+        }
+
         const selectedIds = Array.from(state.selectedNodes);
         if (selectedIds.length === 0) return showToast('未选中节点', 'warning');
 
@@ -128,7 +188,7 @@ export function createClipboardControllerApi({
     }
 
     function pasteNode(options = {}) {
-        if (!state.clipboard || !state.clipboard.nodes.length) {
+        if (!hasClipboardNodes()) {
             return showToast('剪贴板为空', 'warning');
         }
 
@@ -140,6 +200,97 @@ export function createClipboardControllerApi({
             ? options.position
             : state.mouseCanvas;
         const clip = state.clipboard;
+        const canvasOrgApi = getCanvasOrgApi?.();
+
+        if (clip.kind === 'group' && clip.group && canvasOrgApi) {
+            const idMap = new Map();
+            const newNodeIds = [];
+            const newNoteIds = [];
+            const dx = Math.round(mousePos.x - clip.center.x);
+            const dy = Math.round(mousePos.y - clip.center.y);
+
+            pushHistory();
+            for (const data of clip.nodes || []) {
+                const copiedMode = getExecutionModeForCopy(data);
+                const copiedPayload = {
+                    ...data,
+                    id: null,
+                    executionMode: copiedMode,
+                    enabled: copiedMode !== 'disabled'
+                };
+                if (copiedPayload.type === 'TextChat') {
+                    copiedPayload.fixed = copiedMode === 'freeze';
+                }
+                const migratedData = migrateLegacyNodeData(copiedPayload);
+                const newId = addNode(migratedData.type, data.x + dx, data.y + dy, migratedData, true);
+                if (newId) {
+                    idMap.set(data.id, newId);
+                    newNodeIds.push(newId);
+                }
+            }
+
+            appendMappedConnectionSnapshots({
+                state,
+                idMap,
+                internalConnections: clip.connections || [],
+                externalConnections: [],
+                includeExternalConnections: false,
+                remapPromptMentions: { fromWorkflowId: clip.sourceWorkflowId, toWorkflowId: currentWorkflowId }
+            });
+
+            for (const noteData of clip.notes || []) {
+                const newNote = {
+                    ...noteData,
+                    id: createNoteId(),
+                    x: Math.round(noteData.x + dx),
+                    y: Math.round(noteData.y + dy)
+                };
+                canvasOrgApi.addNoteRecordDirect(newNote);
+                newNoteIds.push(newNote.id);
+            }
+
+            const newGroup = {
+                ...clip.group,
+                id: createGroupId(),
+                title: `${clip.group.title} 副本`,
+                x: Math.round(clip.group.x + dx),
+                y: Math.round(clip.group.y + dy),
+                nodeIds: newNodeIds,
+                noteIds: newNoteIds
+            };
+            canvasOrgApi.addGroupRecordDirect(newGroup);
+            canvasOrgApi.selectGroup(newGroup.id);
+            canvasOrgApi.syncMemberVisibility();
+            updateAllConnections();
+            updatePortStyles();
+            onConnectionsChanged();
+            canvasOrgApi.refreshAllAnchorBadges();
+            scheduleSave();
+            showToast(`已粘贴分组「${newGroup.title}」`, 'success');
+            return;
+        }
+
+        if (clip.kind === 'note' && Array.isArray(clip.notes) && clip.notes.length > 0 && canvasOrgApi) {
+            const dx = Math.round(mousePos.x - clip.center.x);
+            const dy = Math.round(mousePos.y - clip.center.y);
+            pushHistory();
+            let lastId = null;
+            for (const noteData of clip.notes) {
+                const newNote = {
+                    ...noteData,
+                    id: createNoteId(),
+                    x: Math.round(noteData.x + dx),
+                    y: Math.round(noteData.y + dy)
+                };
+                canvasOrgApi.addNoteRecordDirect(newNote);
+                lastId = newNote.id;
+            }
+            if (lastId) canvasOrgApi.selectNote(lastId);
+            scheduleSave();
+            showToast('已粘贴注释便签', 'success');
+            return;
+        }
+
         const idMap = new Map();
 
         const newIds = [];

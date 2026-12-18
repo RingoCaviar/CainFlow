@@ -153,6 +153,16 @@ export function createViewportApi({
         if (elements.nodesLayer.style.transform !== transform) elements.nodesLayer.style.transform = transform;
         if (elements.nodesLayer.style.transformOrigin !== '0px 0px') elements.nodesLayer.style.transformOrigin = '0px 0px';
         setCustomStyle(elements.nodesLayer.style, '--canvas-zoom', zoom);
+        if (elements.groupsLayer) {
+            if (elements.groupsLayer.style.transform !== transform) elements.groupsLayer.style.transform = transform;
+            if (elements.groupsLayer.style.transformOrigin !== '0px 0px') elements.groupsLayer.style.transformOrigin = '0px 0px';
+            setCustomStyle(elements.groupsLayer.style, '--canvas-zoom', zoom);
+        }
+        if (elements.notesLayer) {
+            if (elements.notesLayer.style.transform !== transform) elements.notesLayer.style.transform = transform;
+            if (elements.notesLayer.style.transformOrigin !== '0px 0px') elements.notesLayer.style.transformOrigin = '0px 0px';
+            setCustomStyle(elements.notesLayer.style, '--canvas-zoom', zoom);
+        }
         elements.canvasContainer?.classList?.toggle('canvas-lod-birdseye', zoom < 0.5);
         applyWireTransform(x, y, zoom);
         updateOriginAxisBounds(x, y, zoom);

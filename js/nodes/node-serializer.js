@@ -22,6 +22,7 @@ import { readGenerationRevision } from './image-generation-revision.js';
 import { normalizePromptImageMentions } from './prompt-image-mentions.js';
 import { getNodeExecutionMode } from './execution-mode.js';
 import { serializeNodeSize } from './node-size-persistence.js';
+import { serializeGroupRecord, serializeNoteRecord } from '../features/canvas-organization/group-note-model.js';
 
 export function createNodeSerializer({ state, documentRef }) {
     function getOrderedNodes() {
@@ -337,11 +338,30 @@ export function createNodeSerializer({ state, documentRef }) {
         return nodes;
     }
 
+    function serializeGroups() {
+        if (!(state.groups instanceof Map)) return [];
+        const validNodeIds = new Set(state.nodes.keys());
+        const validNoteIds = state.notes instanceof Map ? new Set(state.notes.keys()) : new Set();
+        return Array.from(state.groups.values()).map((group) => {
+            const serialized = serializeGroupRecord(group);
+            serialized.nodeIds = serialized.nodeIds.filter((id) => validNodeIds.has(id));
+            serialized.noteIds = serialized.noteIds.filter((id) => validNoteIds.has(id));
+            return serialized;
+        });
+    }
+
+    function serializeNotes() {
+        if (!(state.notes instanceof Map)) return [];
+        return Array.from(state.notes.values()).map((note) => serializeNoteRecord(note));
+    }
+
     function buildStatePayload() {
         return {
             canvas: { x: state.canvas.x, y: state.canvas.y, zoom: state.canvas.zoom },
             nodes: serializeNodes(),
             connections: state.connections.map(serializeConnection),
+            groups: serializeGroups(),
+            notes: serializeNotes(),
             providers: state.providers,
             models: state.models,
             nodeDefaults: state.nodeDefaults,
@@ -377,12 +397,16 @@ export function createNodeSerializer({ state, documentRef }) {
             canvas: { x: state.canvas.x, y: state.canvas.y, zoom: state.canvas.zoom },
             nodes: serializeNodes().map(projectFileImportForShare),
             connections: state.connections.map(serializeConnection),
+            groups: serializeGroups(),
+            notes: serializeNotes(),
             version
         };
     }
 
     return {
         serializeNodes,
+        serializeGroups,
+        serializeNotes,
         buildStatePayload,
         buildWorkflowExport
     };

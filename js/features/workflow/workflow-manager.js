@@ -113,6 +113,7 @@ export function createWorkflowManagerApi({
     updateCacheUsage = () => {},
     recordWorkflowDiagnostic = async () => {},
     onWorkflowViewApplied = () => {},
+    restoreGroupsAndNotes = null,
     onRetouchComparisonRemoved = () => {},
     onWorkflowReleased = () => {},
     getPromptAgentState = () => null,
@@ -372,6 +373,14 @@ export function createWorkflowManagerApi({
         }
         state.nodes.clear();
         state.connections = [];
+        if (typeof restoreGroupsAndNotes === 'function') {
+            restoreGroupsAndNotes([], []);
+        } else {
+            state.groups?.clear?.();
+            state.notes?.clear?.();
+            state.selectedGroupId = null;
+            state.selectedNoteId = null;
+        }
         selectionApi.reset();
         clearUndoStack();
         const centered = getCenteredCanvasState();
@@ -1057,6 +1066,8 @@ export function createWorkflowManagerApi({
             canvas: { x: state.canvas.x, y: state.canvas.y, zoom: state.canvas.zoom },
             nodes: nodeSerializer.serializeNodes(),
             connections: state.connections.map(serializeConnection),
+            groups: nodeSerializer.serializeGroups(),
+            notes: nodeSerializer.serializeNotes(),
             promptAgent: getPromptAgentState(),
             version: WORKFLOW_VERSION
         });
@@ -1071,6 +1082,8 @@ export function createWorkflowManagerApi({
                 canvas: { ...(data.canvas || {}) },
                 nodes: Array.isArray(data.nodes) ? data.nodes.map((node) => ({ ...node })) : [],
                 connections: Array.isArray(data.connections) ? data.connections.map((connection) => ({ ...connection })) : [],
+                groups: Array.isArray(data.groups) ? data.groups.map((group) => ({ ...group })) : [],
+                notes: Array.isArray(data.notes) ? data.notes.map((note) => ({ ...note })) : [],
                 promptAgent: data.promptAgent ? { ...data.promptAgent } : null,
                 version: data.version || WORKFLOW_VERSION
             };
@@ -2087,6 +2100,8 @@ export function createWorkflowManagerApi({
             canvas: getCenteredCanvasState(),
             nodes: [],
             connections: [],
+            groups: [],
+            notes: [],
             version: WORKFLOW_VERSION
         };
     }
@@ -2846,6 +2861,15 @@ export function createWorkflowManagerApi({
                         state.connections.push(conn);
                     }
                 }
+            }
+
+            if (typeof restoreGroupsAndNotes === 'function') {
+                restoreGroupsAndNotes(data.groups || [], data.notes || []);
+            } else {
+                state.groups?.clear?.();
+                state.notes?.clear?.();
+                state.selectedGroupId = null;
+                state.selectedNoteId = null;
             }
 
             updateAllConnections();

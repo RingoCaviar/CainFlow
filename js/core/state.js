@@ -81,6 +81,10 @@ export function createInitialState() {
     return {
         nodes: new Map(),
         connections: [],
+        groups: new Map(),
+        notes: new Map(),
+        selectedGroupId: null,
+        selectedNoteId: null,
         canvas: { x: 0, y: 0, zoom: 1, isPanning: false, panStart: { x: 0, y: 0 }, canvasStart: { x: 0, y: 0 } },
         dragging: null,
         connectionInsertPreview: null,

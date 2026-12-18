@@ -29,7 +29,8 @@ export function createSessionManagerApi({
     finalizeMediaRestoreBatch = async () => {},
     removeMediaReference = async () => false,
     mediaAssetExists = async () => true,
-    undoMedia = { protect() {}, release: async () => {}, end: async () => {} }
+    undoMedia = { protect() {}, release: async () => {}, end: async () => {} },
+    restoreGroupsAndNotes = null
 }) {
     let saveTimer = null;
     let onBeforeSave = () => {};
@@ -303,6 +304,16 @@ export function createSessionManagerApi({
         if (Array.isArray(workflowData.connections)) {
             sanitized.connections = workflowData.connections.map((connection) => ({ ...connection }));
         }
+        if (Array.isArray(workflowData.groups)) {
+            sanitized.groups = workflowData.groups.map((group) => ({
+                ...group,
+                nodeIds: Array.isArray(group?.nodeIds) ? [...group.nodeIds] : [],
+                noteIds: Array.isArray(group?.noteIds) ? [...group.noteIds] : []
+            }));
+        }
+        if (Array.isArray(workflowData.notes)) {
+            sanitized.notes = workflowData.notes.map((note) => ({ ...note }));
+        }
         return sanitized;
     }
 
@@ -530,7 +541,12 @@ export function createSessionManagerApi({
         const snapshot = JSON.parse(JSON.stringify(sanitizeWorkflowDataForSessionCache({
             nodes: nodeSerializer.serializeNodes().filter(node => !excludeNodeIds?.has(node.id)),
             connections: state.connections.filter(edge => !excludeNodeIds?.has(edge.from.nodeId) && !excludeNodeIds?.has(edge.to.nodeId))
-                .map(connection => ({ ...connection }))
+                .map(connection => ({ ...connection })),
+            groups: nodeSerializer.serializeGroups().map((group) => ({
+                ...group,
+                nodeIds: group.nodeIds.filter((id) => !excludeNodeIds?.has(id))
+            })),
+            notes: nodeSerializer.serializeNotes()
         })));
         snapshot.historyId = historyId;
         undoMedia.protect(snapshot, workflowId);
@@ -694,6 +710,15 @@ export function createSessionManagerApi({
                 addNode(nodeData.type, nodeData.x, nodeData.y, nodeData, true);
             }
             if (snapshot.connections?.length) state.connections = snapshot.connections;
+
+            if (typeof restoreGroupsAndNotes === 'function') {
+                restoreGroupsAndNotes(snapshot.groups || [], snapshot.notes || []);
+            } else {
+                state.groups?.clear?.();
+                state.notes?.clear?.();
+                state.selectedGroupId = null;
+                state.selectedNoteId = null;
+            }
 
             updateAllConnections();
             updatePortStyles();

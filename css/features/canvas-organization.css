@@ -1,0 +1,414 @@
+/* ============================================================================
+ * 节点分组（Node Groups）与注释便签（Sticky Notes）样式与 6 色语义 Token（ADR-0029）
+ * 所有色板由七套主题的语义 CSS 变量派生，不存储硬编码色值。
+ * ============================================================================ */
+
+:root {
+    --org-tone-neutral: var(--text-secondary, #94a3b8);
+    --org-tone-blue: var(--accent-blue, #0891b2);
+    --org-tone-teal: var(--accent-green, var(--accent-cyan, #14b8a6));
+    --org-tone-amber: var(--accent-orange, #d97706);
+    --org-tone-rose: var(--accent-red, #e11d48);
+    --org-tone-violet: var(--accent-purple, #7c3aed);
+}
+
+/* 独立图层：宽/高为 0，避免遮挡画布空白区拖拽与框选 */
+#groups-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+    z-index: 0;
+    will-change: auto;
+}
+
+#notes-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+    z-index: 2;
+    will-change: auto;
+}
+
+/* 6 色语义色板映射 */
+.canvas-org-surface[data-org-color="neutral"] { --org-accent: var(--org-tone-neutral); }
+.canvas-org-surface[data-org-color="blue"]    { --org-accent: var(--org-tone-blue); }
+.canvas-org-surface[data-org-color="teal"]    { --org-accent: var(--org-tone-teal); }
+.canvas-org-surface[data-org-color="amber"]   { --org-accent: var(--org-tone-amber); }
+.canvas-org-surface[data-org-color="rose"]    { --org-accent: var(--org-tone-rose); }
+.canvas-org-surface[data-org-color="violet"]  { --org-accent: var(--org-tone-violet); }
+
+.canvas-org-surface {
+    --org-accent: var(--org-tone-neutral);
+    --org-group-bg: color-mix(in srgb, var(--org-accent) 11%, var(--bg-panel, var(--bg-card)));
+    --org-group-header-bg: color-mix(in srgb, var(--org-accent) 18%, var(--bg-card));
+    --org-group-border: color-mix(in srgb, var(--org-accent) 44%, var(--border-color));
+    --org-group-border-active: color-mix(in srgb, var(--org-accent) 82%, var(--text-primary));
+    --org-group-title: color-mix(in srgb, var(--text-primary) 88%, var(--org-accent));
+    --org-note-bg: color-mix(in srgb, var(--org-accent) 16%, var(--bg-card));
+    --org-note-header-bg: color-mix(in srgb, var(--org-accent) 24%, var(--bg-card));
+    --org-note-border: color-mix(in srgb, var(--org-accent) 48%, var(--border-color));
+    --org-note-text: var(--text-primary);
+    --org-note-muted: var(--text-secondary);
+}
+
+:root[data-app-theme="paper"] .canvas-org-surface,
+:root[data-app-theme="light"] .canvas-org-surface,
+:root[data-app-theme="glass-light"] .canvas-org-surface,
+:root[data-app-theme="pink"] .canvas-org-surface {
+    --org-group-bg: color-mix(in srgb, var(--org-accent) 9%, var(--bg-panel, var(--bg-card)));
+    --org-group-header-bg: color-mix(in srgb, var(--org-accent) 15%, var(--bg-card));
+    --org-group-border: color-mix(in srgb, var(--org-accent) 42%, var(--border-color));
+    --org-note-bg: color-mix(in srgb, var(--org-accent) 14%, var(--bg-card));
+    --org-note-header-bg: color-mix(in srgb, var(--org-accent) 22%, var(--bg-card));
+}
+
+/* ============================================================================
+ * 节点分组容器与折叠摘要卡
+ * ============================================================================ */
+
+.canvas-group {
+    position: absolute;
+    box-sizing: border-box;
+    border-radius: 14px;
+    border: 1.5px solid var(--org-group-border);
+    background: var(--org-group-bg);
+    box-shadow: 0 2px 10px color-mix(in srgb, var(--org-accent) 8%, transparent);
+    pointer-events: auto;
+    user-select: none;
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.canvas-group.is-selected {
+    border-color: var(--org-group-border-active);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--org-accent) 34%, transparent),
+                0 6px 18px color-mix(in srgb, var(--org-accent) 14%, transparent);
+}
+
+.canvas-group.is-drop-target {
+    border-style: dashed;
+    border-color: var(--org-group-border-active);
+    background: color-mix(in srgb, var(--org-accent) 18%, var(--bg-panel, var(--bg-card)));
+}
+
+.canvas-group.is-running {
+    border-color: var(--accent-cyan, var(--accent-primary));
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-cyan, var(--accent-primary)) 35%, transparent);
+}
+
+.canvas-group-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 36px;
+    padding: 0 10px 0 12px;
+    border-radius: 12px 12px 0 0;
+    background: var(--org-group-header-bg);
+    border-bottom: 1px solid color-mix(in srgb, var(--org-group-border) 55%, transparent);
+    cursor: grab;
+    box-sizing: border-box;
+}
+
+.canvas-group-header:active {
+    cursor: grabbing;
+}
+
+.canvas-group-color-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
+    background: var(--org-accent);
+    flex: 0 0 auto;
+}
+
+.canvas-group-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--org-group-title);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.canvas-group-title-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 24px;
+    padding: 0 6px;
+    border-radius: 6px;
+    border: 1px solid var(--org-group-border-active);
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 600;
+    outline: none;
+}
+
+.canvas-group-meta {
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: var(--text-secondary);
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--bg-card) 65%, transparent);
+}
+
+.canvas-group-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+}
+
+.canvas-group-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: 12px;
+    line-height: 1;
+}
+
+.canvas-group-btn:hover {
+    background: color-mix(in srgb, var(--org-accent) 20%, transparent);
+    color: var(--text-primary);
+    border-color: color-mix(in srgb, var(--org-accent) 35%, transparent);
+}
+
+.canvas-group-resize-handle {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 18px;
+    height: 18px;
+    cursor: nwse-resize;
+    border-radius: 0 0 12px 0;
+}
+
+.canvas-group-resize-handle::after {
+    content: "";
+    position: absolute;
+    right: 5px;
+    bottom: 5px;
+    width: 7px;
+    height: 7px;
+    border-right: 2px solid color-mix(in srgb, var(--org-accent) 55%, var(--text-secondary));
+    border-bottom: 2px solid color-mix(in srgb, var(--org-accent) 55%, var(--text-secondary));
+    border-radius: 0 0 2px 0;
+}
+
+/* 折叠态紧凑摘要卡片 */
+.canvas-group.is-collapsed {
+    width: 248px;
+    height: 76px;
+    background: var(--org-group-header-bg);
+    box-shadow: 0 4px 16px color-mix(in srgb, var(--org-accent) 14%, transparent);
+}
+
+.canvas-group.is-collapsed .canvas-group-header {
+    border-bottom: 1px solid color-mix(in srgb, var(--org-group-border) 40%, transparent);
+}
+
+.canvas-group.is-collapsed .canvas-group-resize-handle {
+    display: none;
+}
+
+.canvas-group-collapsed-summary {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: 38px;
+    padding: 0 12px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    box-sizing: border-box;
+}
+
+.canvas-group.is-collapsed .canvas-group-collapsed-summary {
+    display: flex;
+}
+
+.canvas-group-collapsed-badges {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.canvas-group-collapsed-running {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--accent-cyan, var(--accent-primary));
+}
+
+/* 折叠卡片左（入）/右（出）只读锚点 */
+.canvas-group-anchor {
+    display: none;
+    position: absolute;
+    top: 50%;
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    background: var(--org-accent);
+    border: 2px solid var(--bg-card);
+    transform: translateY(-50%);
+    pointer-events: none;
+    box-sizing: border-box;
+}
+
+.canvas-group.is-collapsed .canvas-group-anchor.has-connections {
+    display: block;
+}
+
+.canvas-group-anchor.anchor-in {
+    left: -5px;
+}
+
+.canvas-group-anchor.anchor-out {
+    right: -5px;
+}
+
+/* 隐藏折叠分组内部成员节点与便签 */
+.node.group-member-hidden,
+.canvas-note.group-member-hidden {
+    display: none !important;
+}
+
+/* 折叠态跨分组边界连线：只读不可改接 */
+.connection-path.collapsed-boundary-connection {
+    pointer-events: none;
+}
+
+/* ============================================================================
+ * 注释便签（Sticky Note）
+ * ============================================================================ */
+
+.canvas-note {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    border-radius: 10px;
+    border: 1.5px solid var(--org-note-border);
+    background: var(--org-note-bg);
+    color: var(--org-note-text);
+    box-shadow: 0 4px 14px color-mix(in srgb, var(--org-accent) 12%, transparent);
+    pointer-events: auto;
+    overflow: hidden;
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.canvas-note.is-selected {
+    border-color: var(--org-group-border-active);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--org-accent) 36%, transparent),
+                0 8px 20px color-mix(in srgb, var(--org-accent) 16%, transparent);
+}
+
+.canvas-note-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 30px;
+    padding: 4px 8px;
+    background: var(--org-note-header-bg);
+    border-bottom: 1px solid color-mix(in srgb, var(--org-note-border) 50%, transparent);
+    cursor: grab;
+    box-sizing: border-box;
+}
+
+.canvas-note-header:active {
+    cursor: grabbing;
+}
+
+.canvas-note-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    color: var(--org-note-text);
+    font-size: 12px;
+    font-weight: 600;
+    outline: none;
+    padding: 2px 2px;
+}
+
+.canvas-note-title::placeholder {
+    color: var(--org-note-muted);
+    opacity: 0.75;
+    font-weight: 500;
+}
+
+.canvas-note-body {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 60px;
+    padding: 8px 10px;
+    border: none;
+    background: transparent;
+    color: var(--org-note-text);
+    font-size: 12.5px;
+    line-height: 1.5;
+    resize: none;
+    outline: none;
+    box-sizing: border-box;
+    font-family: inherit;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+}
+
+.canvas-note-body::placeholder {
+    color: var(--org-note-muted);
+    opacity: 0.72;
+}
+
+.canvas-note-resize-handle {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 16px;
+    height: 16px;
+    cursor: nwse-resize;
+}
+
+.canvas-note-resize-handle::after {
+    content: "";
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    width: 6px;
+    height: 6px;
+    border-right: 1.5px solid color-mix(in srgb, var(--org-accent) 60%, var(--text-secondary));
+    border-bottom: 1.5px solid color-mix(in srgb, var(--org-accent) 60%, var(--text-secondary));
+}
+
+/* 右键菜单内颜色圆点 */
+.context-org-color-swatch {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    margin-right: 6px;
+    vertical-align: middle;
+}
+.context-org-color-swatch[data-org-color="neutral"] { background: var(--org-tone-neutral); }
+.context-org-color-swatch[data-org-color="blue"]    { background: var(--org-tone-blue); }
+.context-org-color-swatch[data-org-color="teal"]    { background: var(--org-tone-teal); }
+.context-org-color-swatch[data-org-color="amber"]   { background: var(--org-tone-amber); }
+.context-org-color-swatch[data-org-color="rose"]    { background: var(--org-tone-rose); }
+.context-org-color-swatch[data-org-color="violet"]  { background: var(--org-tone-violet); }

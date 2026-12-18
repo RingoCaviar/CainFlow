@@ -1,0 +1,1028 @@
+/**
+ * 画布「节点分组」与「注释便签」渲染、拖拽吸附、折叠收纳、重命名、调色与成员管理控制器（ADR-0029）。
+ */
+import {
+    CANVAS_ORG_COLORS,
+    CANVAS_ORG_COLOR_LABELS,
+    COLLAPSED_GROUP_CARD_HEIGHT,
+    COLLAPSED_GROUP_CARD_WIDTH,
+    DEFAULT_GROUP_COLOR,
+    DEFAULT_GROUP_HEIGHT,
+    DEFAULT_GROUP_WIDTH,
+    DEFAULT_NOTE_COLOR,
+    DEFAULT_NOTE_HEIGHT,
+    DEFAULT_NOTE_WIDTH,
+    MIN_GROUP_HEIGHT,
+    MIN_GROUP_WIDTH,
+    MIN_NOTE_HEIGHT,
+    MIN_NOTE_WIDTH,
+    assignNotesToGroup,
+    assignNodesToGroup,
+    classifyConnectionForCollapsedGroups,
+    computeGroupBoundsFromRects,
+    createGroupId,
+    createNoteId,
+    findContainingGroupForPoint,
+    findGroupForNode,
+    findGroupForNote,
+    findGroupIdForNode,
+    findGroupIdForNote,
+    normalizeGroupsAndNotes,
+    normalizeOrgColor,
+    removeNodeFromAllGroups,
+    removeNoteFromAllGroups
+} from './group-note-model.js';
+import { confirmAction } from '../ui/app-dialogs.js';
+
+export function createCanvasOrgControllerApi({
+    state,
+    elements,
+    selectionApi,
+    viewportApi,
+    documentRef = document,
+    windowRef = window,
+    showToast = () => {},
+    pushHistory = () => {},
+    scheduleSave = () => {},
+    updateAllConnections = () => {},
+    updatePortStyles = () => {},
+    onConnectionsChanged = () => {},
+    deleteNode = () => {},
+    runWorkflow = () => {}
+}) {
+    const groupEls = new Map();
+    const noteEls = new Map();
+    let activeDrag = null;
+    let activeResize = null;
+    let noteInputUndoPushed = new WeakSet();
+
+    function getGroupsLayer() {
+        return elements.groupsLayer || documentRef.getElementById('groups-layer');
+    }
+
+    function getNotesLayer() {
+        return elements.notesLayer || documentRef.getElementById('notes-layer');
+    }
+
+    function getNodeRect(node) {
+        if (!node) return null;
+        const width = Number(node.width) > 0
+            ? Number(node.width)
+            : (node.el?.offsetWidth || 240);
+        const height = Number(node.height) > 0
+            ? Number(node.height)
+            : (node.el?.offsetHeight || 120);
+        return { x: Number(node.x) || 0, y: Number(node.y) || 0, width, height };
+    }
+
+    function getNodeCenter(node) {
+        const rect = getNodeRect(node);
+        if (!rect) return null;
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    }
+
+    function getNoteCenter(note) {
+        if (!note) return null;
+        return {
+            x: (Number(note.x) || 0) + (Number(note.width) || DEFAULT_NOTE_WIDTH) / 2,
+            y: (Number(note.y) || 0) + (Number(note.height) || DEFAULT_NOTE_HEIGHT) / 2
+        };
+    }
+
+    function getViewportCenterPoint() {
+        const container = elements.canvasContainer;
+        if (!container || typeof viewportApi?.screenToCanvas !== 'function') {
+            return { x: 160, y: 160 };
+        }
+        const rect = container.getBoundingClientRect();
+        return viewportApi.screenToCanvas(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    }
+
+    function clearSelection() {
+        if (state.selectedGroupId) {
+            groupEls.get(state.selectedGroupId)?.classList.remove('is-selected');
+            state.selectedGroupId = null;
+        }
+        if (state.selectedNoteId) {
+            noteEls.get(state.selectedNoteId)?.classList.remove('is-selected');
+            state.selectedNoteId = null;
+        }
+    }
+
+    function selectGroup(groupId) {
+        if (!groupId || !state.groups.has(groupId)) {
+            clearSelection();
+            return;
+        }
+        selectionApi?.clearSelection?.();
+        clearSelection();
+        state.selectedGroupId = groupId;
+        groupEls.get(groupId)?.classList.add('is-selected');
+    }
+
+    function selectNote(noteId) {
+        if (!noteId || !state.notes.has(noteId)) {
+            clearSelection();
+            return;
+        }
+        selectionApi?.clearSelection?.();
+        clearSelection();
+        state.selectedNoteId = noteId;
+        noteEls.get(noteId)?.classList.add('is-selected');
+    }
+
+    function syncMemberVisibility() {
+        const hiddenNodeIds = new Set();
+        const hiddenNoteIds = new Set();
+        for (const group of state.groups.values()) {
+            if (!group.collapsed) continue;
+            for (const nid of group.nodeIds) hiddenNodeIds.add(nid);
+            for (const noteId of group.noteIds) hiddenNoteIds.add(noteId);
+        }
+        for (const [nodeId, node] of state.nodes.entries()) {
+            node.el?.classList.toggle('group-member-hidden', hiddenNodeIds.has(nodeId));
+        }
+        for (const [noteId, el] of noteEls.entries()) {
+            el.classList.toggle('group-member-hidden', hiddenNoteIds.has(noteId));
+        }
+    }
+
+    function refreshAllAnchorBadges() {
+        const incomingByGroup = new Map();
+        const outgoingByGroup = new Map();
+        for (const conn of state.connections || []) {
+            const info = classifyConnectionForCollapsedGroups(conn, state.groups);
+            if (info.visibility !== 'routed') continue;
+            if (info.toCollapsedGroup) {
+                incomingByGroup.set(info.toCollapsedGroup.id, (incomingByGroup.get(info.toCollapsedGroup.id) || 0) + 1);
+            }
+            if (info.fromCollapsedGroup) {
+                outgoingByGroup.set(info.fromCollapsedGroup.id, (outgoingByGroup.get(info.fromCollapsedGroup.id) || 0) + 1);
+            }
+        }
+        for (const [groupId, el] of groupEls.entries()) {
+            const inDot = el.querySelector('.canvas-group-anchor.anchor-in');
+            const outDot = el.querySelector('.canvas-group-anchor.anchor-out');
+            inDot?.classList.toggle('has-connections', (incomingByGroup.get(groupId) || 0) > 0);
+            outDot?.classList.toggle('has-connections', (outgoingByGroup.get(groupId) || 0) > 0);
+        }
+    }
+
+    function syncGroupRunningStates() {
+        const runningIds = state.runningNodeIds || new Set();
+        for (const [groupId, group] of state.groups.entries()) {
+            const el = groupEls.get(groupId);
+            if (!el) continue;
+            const runningCount = (group.nodeIds || []).filter((id) => runningIds.has(id)).length;
+            const isRunning = runningCount > 0;
+            el.classList.toggle('is-running', isRunning);
+            const runningBadge = el.querySelector('.canvas-group-collapsed-running');
+            if (runningBadge) {
+                runningBadge.textContent = isRunning ? `运行中 (${runningCount})` : '';
+                runningBadge.hidden = !isRunning;
+            }
+        }
+    }
+
+    function updateGroupElement(group) {
+        const el = groupEls.get(group.id);
+        if (!el) return;
+        el.dataset.orgColor = normalizeOrgColor(group.color, DEFAULT_GROUP_COLOR);
+        el.style.left = `${group.x}px`;
+        el.style.top = `${group.y}px`;
+        if (group.collapsed) {
+            el.style.width = `${COLLAPSED_GROUP_CARD_WIDTH}px`;
+            el.style.height = `${COLLAPSED_GROUP_CARD_HEIGHT}px`;
+        } else {
+            el.style.width = `${group.width}px`;
+            el.style.height = `${group.height}px`;
+        }
+        el.classList.toggle('is-collapsed', group.collapsed === true);
+        el.classList.toggle('is-selected', state.selectedGroupId === group.id);
+        el.setAttribute('aria-label', `节点分组 ${group.title}`);
+
+        const titleEl = el.querySelector('.canvas-group-title');
+        if (titleEl) titleEl.textContent = group.title;
+
+        const nodeCount = (group.nodeIds || []).filter((id) => state.nodes.has(id)).length;
+        const noteCount = (group.noteIds || []).filter((id) => state.notes.has(id)).length;
+        const metaEl = el.querySelector('.canvas-group-meta');
+        if (metaEl) metaEl.textContent = noteCount > 0 ? `${nodeCount} 节点 · ${noteCount} 便签` : `${nodeCount} 节点`;
+
+        const summaryBadges = el.querySelector('.canvas-group-collapsed-badges');
+        if (summaryBadges) {
+            summaryBadges.textContent = noteCount > 0
+                ? `${nodeCount} 个节点 · ${noteCount} 张便签`
+                : `${nodeCount} 个节点`;
+        }
+
+        const collapseBtn = el.querySelector('[data-group-action="toggle-collapse"]');
+        if (collapseBtn) {
+            collapseBtn.textContent = group.collapsed ? '▸' : '▾';
+            collapseBtn.title = group.collapsed ? '展开分组' : '折叠分组';
+            collapseBtn.setAttribute('aria-label', group.collapsed ? '展开分组' : '折叠分组');
+            collapseBtn.setAttribute('aria-expanded', String(!group.collapsed));
+        }
+    }
+
+    function startInlineGroupRename(groupId) {
+        const group = state.groups.get(groupId);
+        const el = groupEls.get(groupId);
+        if (!group || !el) return;
+        const titleEl = el.querySelector('.canvas-group-title');
+        if (!titleEl || el.querySelector('.canvas-group-title-input')) return;
+
+        const input = documentRef.createElement('input');
+        input.type = 'text';
+        input.className = 'canvas-group-title-input';
+        input.value = group.title;
+        input.maxLength = 120;
+        titleEl.replaceWith(input);
+        input.focus();
+        input.select();
+
+        let committed = false;
+        const finish = (save) => {
+            if (committed) return;
+            committed = true;
+            const nextTitle = save ? (input.value.trim() || group.title) : group.title;
+            input.replaceWith(titleEl);
+            if (save && nextTitle !== group.title) {
+                renameGroup(groupId, nextTitle);
+            }
+        };
+
+        input.addEventListener('keydown', (e) => {
+            e.stopPropagation();
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                finish(true);
+            } else if (e.key === 'Escape') {
+                e.preventDefault();
+                finish(false);
+            }
+        });
+        input.addEventListener('blur', () => finish(true));
+        input.addEventListener('pointerdown', (e) => e.stopPropagation());
+    }
+
+    function renderGroupElement(group) {
+        const layer = getGroupsLayer();
+        if (!layer) return null;
+        let el = groupEls.get(group.id);
+        if (el) {
+            updateGroupElement(group);
+            return el;
+        }
+
+        el = documentRef.createElement('div');
+        el.id = group.id;
+        el.className = 'canvas-group canvas-org-surface';
+        el.dataset.groupId = group.id;
+        el.dataset.orgColor = normalizeOrgColor(group.color, DEFAULT_GROUP_COLOR);
+
+        el.innerHTML = `
+            <div class="canvas-group-header">
+                <span class="canvas-group-color-dot" aria-hidden="true"></span>
+                <span class="canvas-group-title"></span>
+                <span class="canvas-group-meta"></span>
+                <div class="canvas-group-actions">
+                    <button type="button" class="canvas-group-btn" data-group-action="run" title="只运行该分组" aria-label="只运行该分组">▶</button>
+                    <button type="button" class="canvas-group-btn" data-group-action="toggle-collapse" title="折叠分组" aria-label="折叠分组">▾</button>
+                </div>
+            </div>
+            <div class="canvas-group-collapsed-summary">
+                <span class="canvas-group-collapsed-badges"></span>
+                <span class="canvas-group-collapsed-running" hidden></span>
+            </div>
+            <span class="canvas-group-anchor anchor-in" aria-hidden="true"></span>
+            <span class="canvas-group-anchor anchor-out" aria-hidden="true"></span>
+            <div class="canvas-group-resize-handle" data-group-resize="se" aria-hidden="true"></div>
+        `;
+
+        const header = el.querySelector('.canvas-group-header');
+        const titleEl = el.querySelector('.canvas-group-title');
+        const runBtn = el.querySelector('[data-group-action="run"]');
+        const collapseBtn = el.querySelector('[data-group-action="toggle-collapse"]');
+        const resizeHandle = el.querySelector('.canvas-group-resize-handle');
+
+        runBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+        runBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            runGroupOnly(group.id);
+        });
+
+        collapseBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+        collapseBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            toggleGroupCollapsed(group.id);
+        });
+
+        titleEl.addEventListener('dblclick', (e) => {
+            e.stopPropagation();
+            startInlineGroupRename(group.id);
+        });
+
+        el.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0) return;
+            if (e.target.closest('button, input, textarea')) return;
+            e.stopPropagation();
+            selectGroup(group.id);
+
+            if (e.target === resizeHandle && !group.collapsed) {
+                startResize('group', group.id, e);
+                return;
+            }
+            // Drag group by header (or anywhere on collapsed card)
+            if (e.target.closest('.canvas-group-header') || group.collapsed) {
+                startDrag('group', group.id, e);
+            }
+        });
+
+        layer.appendChild(el);
+        groupEls.set(group.id, el);
+        updateGroupElement(group);
+        return el;
+    }
+
+    function updateNoteElement(note) {
+        const el = noteEls.get(note.id);
+        if (!el) return;
+        el.dataset.orgColor = normalizeOrgColor(note.color, DEFAULT_NOTE_COLOR);
+        el.style.left = `${note.x}px`;
+        el.style.top = `${note.y}px`;
+        el.style.width = `${note.width}px`;
+        el.style.height = `${note.height}px`;
+        el.classList.toggle('is-selected', state.selectedNoteId === note.id);
+
+        const titleInput = el.querySelector('.canvas-note-title');
+        if (titleInput && documentRef.activeElement !== titleInput && titleInput.value !== note.title) {
+            titleInput.value = note.title || '';
+        }
+        const bodyTextarea = el.querySelector('.canvas-note-body');
+        if (bodyTextarea && documentRef.activeElement !== bodyTextarea && bodyTextarea.value !== note.content) {
+            bodyTextarea.value = note.content || '';
+        }
+    }
+
+    function renderNoteElement(note) {
+        const layer = getNotesLayer();
+        if (!layer) return null;
+        let el = noteEls.get(note.id);
+        if (el) {
+            updateNoteElement(note);
+            return el;
+        }
+
+        el = documentRef.createElement('div');
+        el.id = note.id;
+        el.className = 'canvas-note canvas-org-surface';
+        el.dataset.noteId = note.id;
+        el.dataset.orgColor = normalizeOrgColor(note.color, DEFAULT_NOTE_COLOR);
+
+        el.innerHTML = `
+            <div class="canvas-note-header">
+                <span class="canvas-group-color-dot" aria-hidden="true"></span>
+                <input type="text" class="canvas-note-title" placeholder="便签标题（可选）" maxlength="120" aria-label="注释便签标题">
+            </div>
+            <textarea class="canvas-note-body" placeholder="记录创作意图或备注（纯文本）..." aria-label="注释便签正文"></textarea>
+            <div class="canvas-note-resize-handle" data-note-resize="se" aria-hidden="true"></div>
+        `;
+
+        const titleInput = el.querySelector('.canvas-note-title');
+        const bodyTextarea = el.querySelector('.canvas-note-body');
+        const resizeHandle = el.querySelector('.canvas-note-resize-handle');
+
+        const handleTextFocus = () => {
+            noteInputUndoPushed.delete(el);
+            selectNote(note.id);
+        };
+        const ensureTextUndo = () => {
+            if (!noteInputUndoPushed.has(el)) {
+                pushHistory();
+                noteInputUndoPushed.add(el);
+            }
+        };
+
+        titleInput.addEventListener('pointerdown', (e) => e.stopPropagation());
+        titleInput.addEventListener('focus', handleTextFocus);
+        titleInput.addEventListener('input', () => {
+            ensureTextUndo();
+            note.title = titleInput.value.slice(0, 120);
+            scheduleSave();
+        });
+        titleInput.addEventListener('blur', () => {
+            noteInputUndoPushed.delete(el);
+        });
+
+        bodyTextarea.addEventListener('pointerdown', (e) => e.stopPropagation());
+        bodyTextarea.addEventListener('focus', handleTextFocus);
+        bodyTextarea.addEventListener('input', () => {
+            ensureTextUndo();
+            note.content = bodyTextarea.value.slice(0, 20000);
+            scheduleSave();
+        });
+        bodyTextarea.addEventListener('blur', () => {
+            noteInputUndoPushed.delete(el);
+        });
+
+        el.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0) return;
+            e.stopPropagation();
+            selectNote(note.id);
+            if (e.target === resizeHandle) {
+                startResize('note', note.id, e);
+                return;
+            }
+            if (e.target.closest('.canvas-note-header') && e.target !== titleInput) {
+                startDrag('note', note.id, e);
+            }
+        });
+
+        layer.appendChild(el);
+        noteEls.set(note.id, el);
+        updateNoteElement(note);
+        return el;
+    }
+
+    function clearDropTargets() {
+        for (const el of groupEls.values()) {
+            el.classList.remove('is-drop-target');
+        }
+    }
+
+    function startDrag(kind, id, event) {
+        const entity = kind === 'group' ? state.groups.get(id) : state.notes.get(id);
+        if (!entity) return;
+        const startCanvas = viewportApi.screenToCanvas(event.clientX, event.clientY);
+        const memberNodeStarts = [];
+        const memberNoteStarts = [];
+        if (kind === 'group') {
+            for (const nid of entity.nodeIds || []) {
+                const node = state.nodes.get(nid);
+                if (node) memberNodeStarts.push({ node, x: node.x, y: node.y });
+            }
+            for (const noteId of entity.noteIds || []) {
+                const note = state.notes.get(noteId);
+                if (note) memberNoteStarts.push({ note, x: note.x, y: note.y });
+            }
+        }
+        activeDrag = {
+            kind,
+            id,
+            entity,
+            startCanvas,
+            origX: entity.x,
+            origY: entity.y,
+            memberNodeStarts,
+            memberNoteStarts,
+            moved: false,
+            historyPushed: false
+        };
+        windowRef.addEventListener('pointermove', onPointerMove);
+        windowRef.addEventListener('pointerup', onPointerUp);
+        windowRef.addEventListener('pointercancel', onPointerUp);
+    }
+
+    function startResize(kind, id, event) {
+        const entity = kind === 'group' ? state.groups.get(id) : state.notes.get(id);
+        if (!entity) return;
+        const startCanvas = viewportApi.screenToCanvas(event.clientX, event.clientY);
+        activeResize = {
+            kind,
+            id,
+            entity,
+            startCanvas,
+            origWidth: entity.width,
+            origHeight: entity.height,
+            moved: false,
+            historyPushed: false
+        };
+        windowRef.addEventListener('pointermove', onPointerMove);
+        windowRef.addEventListener('pointerup', onPointerUp);
+        windowRef.addEventListener('pointercancel', onPointerUp);
+    }
+
+    function onPointerMove(event) {
+        if (activeDrag) {
+            const current = viewportApi.screenToCanvas(event.clientX, event.clientY);
+            const dx = Math.round(current.x - activeDrag.startCanvas.x);
+            const dy = Math.round(current.y - activeDrag.startCanvas.y);
+            if (!activeDrag.moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+            if (!activeDrag.historyPushed) {
+                pushHistory();
+                activeDrag.historyPushed = true;
+            }
+            activeDrag.moved = true;
+            activeDrag.entity.x = activeDrag.origX + dx;
+            activeDrag.entity.y = activeDrag.origY + dy;
+
+            if (activeDrag.kind === 'group') {
+                updateGroupElement(activeDrag.entity);
+                for (const item of activeDrag.memberNodeStarts) {
+                    item.node.x = item.x + dx;
+                    item.node.y = item.y + dy;
+                    if (item.node.el) {
+                        item.node.el.style.left = `${item.node.x}px`;
+                        item.node.el.style.top = `${item.node.y}px`;
+                    }
+                }
+                for (const item of activeDrag.memberNoteStarts) {
+                    item.note.x = item.x + dx;
+                    item.note.y = item.y + dy;
+                    updateNoteElement(item.note);
+                }
+                updateAllConnections();
+            } else {
+                updateNoteElement(activeDrag.entity);
+                clearDropTargets();
+                const hoveredGroup = findContainingGroupForPoint(state.groups, getNoteCenter(activeDrag.entity));
+                if (hoveredGroup) groupEls.get(hoveredGroup.id)?.classList.add('is-drop-target');
+            }
+            return;
+        }
+
+        if (activeResize) {
+            const current = viewportApi.screenToCanvas(event.clientX, event.clientY);
+            const dx = Math.round(current.x - activeResize.startCanvas.x);
+            const dy = Math.round(current.y - activeResize.startCanvas.y);
+            if (!activeResize.moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+            if (!activeResize.historyPushed) {
+                pushHistory();
+                activeResize.historyPushed = true;
+            }
+            activeResize.moved = true;
+            const minW = activeResize.kind === 'group' ? MIN_GROUP_WIDTH : MIN_NOTE_WIDTH;
+            const minH = activeResize.kind === 'group' ? MIN_GROUP_HEIGHT : MIN_NOTE_HEIGHT;
+            activeResize.entity.width = Math.max(minW, activeResize.origWidth + dx);
+            activeResize.entity.height = Math.max(minH, activeResize.origHeight + dy);
+            if (activeResize.kind === 'group') {
+                updateGroupElement(activeResize.entity);
+            } else {
+                updateNoteElement(activeResize.entity);
+            }
+        }
+    }
+
+    function onPointerUp() {
+        windowRef.removeEventListener('pointermove', onPointerMove);
+        windowRef.removeEventListener('pointerup', onPointerUp);
+        windowRef.removeEventListener('pointercancel', onPointerUp);
+
+        if (activeDrag) {
+            const drag = activeDrag;
+            activeDrag = null;
+            clearDropTargets();
+            if (drag.moved) {
+                if (drag.kind === 'note') {
+                    const targetGroup = findContainingGroupForPoint(state.groups, getNoteCenter(drag.entity));
+                    const prevGroupId = findGroupIdForNote(state.groups, drag.id);
+                    if (targetGroup && targetGroup.id !== prevGroupId) {
+                        assignNotesToGroup(state.groups, targetGroup.id, [drag.id]);
+                        for (const g of state.groups.values()) updateGroupElement(g);
+                    } else if (!targetGroup && prevGroupId) {
+                        removeNoteFromAllGroups(state.groups, drag.id);
+                        for (const g of state.groups.values()) updateGroupElement(g);
+                    }
+                }
+                scheduleSave();
+            }
+        }
+
+        if (activeResize) {
+            const resize = activeResize;
+            activeResize = null;
+            if (resize.moved) {
+                scheduleSave();
+            }
+        }
+    }
+
+    function loadGroupsAndNotes(rawGroups = [], rawNotes = []) {
+        const groupsLayer = getGroupsLayer();
+        const notesLayer = getNotesLayer();
+        groupEls.forEach((el) => el.remove());
+        groupEls.clear();
+        noteEls.forEach((el) => el.remove());
+        noteEls.clear();
+        if (groupsLayer) groupsLayer.innerHTML = '';
+        if (notesLayer) notesLayer.innerHTML = '';
+
+        state.groups.clear();
+        state.notes.clear();
+        state.selectedGroupId = null;
+        state.selectedNoteId = null;
+
+        const validNodeIds = new Set(state.nodes.keys());
+        const { groups, notes } = normalizeGroupsAndNotes(rawGroups, rawNotes, { validNodeIds });
+        for (const note of notes) {
+            state.notes.set(note.id, note);
+            renderNoteElement(note);
+        }
+        for (const group of groups) {
+            state.groups.set(group.id, group);
+            renderGroupElement(group);
+        }
+        syncMemberVisibility();
+        refreshAllAnchorBadges();
+        syncGroupRunningStates();
+    }
+
+    function createGroupFromSelection({ title = '', color = DEFAULT_GROUP_COLOR, position = null, allowEmpty = false } = {}) {
+        const selectedNodeIds = Array.from(state.selectedNodes || []).filter((id) => state.nodes.has(id));
+        if (selectedNodeIds.length === 0 && !allowEmpty) {
+            showToast('请先选中至少一个节点再创建分组', 'warning');
+            return null;
+        }
+
+        pushHistory();
+
+        let bounds;
+        if (selectedNodeIds.length > 0) {
+            const rects = selectedNodeIds.map((id) => getNodeRect(state.nodes.get(id))).filter(Boolean);
+            bounds = computeGroupBoundsFromRects(rects);
+        } else {
+            const center = position && Number.isFinite(position.x) && Number.isFinite(position.y)
+                ? position
+                : getViewportCenterPoint();
+            bounds = {
+                x: Math.round(center.x - DEFAULT_GROUP_WIDTH / 2),
+                y: Math.round(center.y - DEFAULT_GROUP_HEIGHT / 2),
+                width: DEFAULT_GROUP_WIDTH,
+                height: DEFAULT_GROUP_HEIGHT
+            };
+        }
+
+        const groupId = createGroupId();
+        const nextIndex = state.groups.size + 1;
+        const group = {
+            id: groupId,
+            title: (typeof title === 'string' && title.trim()) ? title.trim().slice(0, 120) : `分组 ${nextIndex}`,
+            color: normalizeOrgColor(color, DEFAULT_GROUP_COLOR),
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: bounds.height,
+            collapsed: false,
+            nodeIds: [],
+            noteIds: []
+        };
+        state.groups.set(groupId, group);
+        if (selectedNodeIds.length > 0) {
+            assignNodesToGroup(state.groups, groupId, selectedNodeIds);
+        }
+        for (const g of state.groups.values()) {
+            renderGroupElement(g);
+        }
+        selectGroup(groupId);
+        syncMemberVisibility();
+        refreshAllAnchorBadges();
+        scheduleSave();
+        showToast(`已创建节点分组「${group.title}」`, 'success');
+        return group;
+    }
+
+    function createNote({ x, y, title = '', content = '', color = DEFAULT_NOTE_COLOR, groupId = undefined } = {}) {
+        const pos = Number.isFinite(x) && Number.isFinite(y)
+            ? { x: Math.round(x), y: Math.round(y) }
+            : (() => {
+                const center = getViewportCenterPoint();
+                return {
+                    x: Math.round(center.x - DEFAULT_NOTE_WIDTH / 2),
+                    y: Math.round(center.y - DEFAULT_NOTE_HEIGHT / 2)
+                };
+            })();
+
+        pushHistory();
+        const note = {
+            id: createNoteId(),
+            title: typeof title === 'string' ? title.slice(0, 120) : '',
+            content: typeof content === 'string' ? content.slice(0, 20000) : '',
+            color: normalizeOrgColor(color, DEFAULT_NOTE_COLOR),
+            x: pos.x,
+            y: pos.y,
+            width: DEFAULT_NOTE_WIDTH,
+            height: DEFAULT_NOTE_HEIGHT,
+            shareWithAgent: false
+        };
+        state.notes.set(note.id, note);
+
+        const resolvedGroupId = groupId === undefined
+            ? findContainingGroupForPoint(state.groups, getNoteCenter(note))?.id || null
+            : groupId;
+        if (resolvedGroupId && state.groups.has(resolvedGroupId)) {
+            assignNotesToGroup(state.groups, resolvedGroupId, [note.id]);
+            updateGroupElement(state.groups.get(resolvedGroupId));
+        }
+
+        const el = renderNoteElement(note);
+        selectNote(note.id);
+        syncMemberVisibility();
+        scheduleSave();
+        el?.querySelector('.canvas-note-body')?.focus?.();
+        return note;
+    }
+
+    function renameGroup(groupId, nextTitle) {
+        const group = state.groups.get(groupId);
+        if (!group) return false;
+        const cleaned = typeof nextTitle === 'string' ? nextTitle.trim().slice(0, 120) : '';
+        if (!cleaned || cleaned === group.title) return false;
+        pushHistory();
+        group.title = cleaned;
+        updateGroupElement(group);
+        scheduleSave();
+        return true;
+    }
+
+    function setGroupColor(groupId, color) {
+        const group = state.groups.get(groupId);
+        if (!group) return false;
+        const normalized = normalizeOrgColor(color, DEFAULT_GROUP_COLOR);
+        if (group.color === normalized) return false;
+        pushHistory();
+        group.color = normalized;
+        updateGroupElement(group);
+        scheduleSave();
+        return true;
+    }
+
+    function setNoteColor(noteId, color) {
+        const note = state.notes.get(noteId);
+        if (!note) return false;
+        const normalized = normalizeOrgColor(color, DEFAULT_NOTE_COLOR);
+        if (note.color === normalized) return false;
+        pushHistory();
+        note.color = normalized;
+        updateNoteElement(note);
+        scheduleSave();
+        return true;
+    }
+
+    function toggleGroupCollapsed(groupId, forceState = null) {
+        const group = state.groups.get(groupId);
+        if (!group) return false;
+        const nextCollapsed = typeof forceState === 'boolean' ? forceState : !group.collapsed;
+        if (group.collapsed === nextCollapsed) return false;
+        pushHistory();
+        group.collapsed = nextCollapsed;
+        if (nextCollapsed) {
+            // Deselect any hidden member nodes so operations target the collapsed group cleanly.
+            for (const nid of group.nodeIds) {
+                selectionApi?.removeFromSelection?.(nid);
+            }
+            if (state.selectedNoteId && group.noteIds.includes(state.selectedNoteId)) {
+                clearSelection();
+            }
+        }
+        updateGroupElement(group);
+        syncMemberVisibility();
+        updateAllConnections();
+        refreshAllAnchorBadges();
+        syncGroupRunningStates();
+        scheduleSave();
+        return true;
+    }
+
+    function ungroup(groupId) {
+        const group = state.groups.get(groupId);
+        if (!group) return false;
+        pushHistory();
+        const title = group.title;
+        state.groups.delete(groupId);
+        groupEls.get(groupId)?.remove();
+        groupEls.delete(groupId);
+        if (state.selectedGroupId === groupId) state.selectedGroupId = null;
+        syncMemberVisibility();
+        updateAllConnections();
+        refreshAllAnchorBadges();
+        scheduleSave();
+        showToast(`已解散分组「${title}」，内部节点与便签已保留`, 'info');
+        return true;
+    }
+
+    async function deleteGroupWithMembers(groupId) {
+        const group = state.groups.get(groupId);
+        if (!group) return false;
+        const memberNodeIds = (group.nodeIds || []).filter((id) => state.nodes.has(id));
+        const memberNoteIds = (group.noteIds || []).filter((id) => state.notes.has(id));
+        const confirmed = await confirmAction({
+            documentRef,
+            title: '删除分组及内部内容',
+            message: `确定删除分组「${group.title}」及其内部的 ${memberNodeIds.length} 个节点和 ${memberNoteIds.length} 张便签吗？此操作可通过撤销恢复。`,
+            confirmLabel: '确认删除',
+            danger: true
+        });
+        if (!confirmed) return false;
+
+        pushHistory();
+        state.groups.delete(groupId);
+        groupEls.get(groupId)?.remove();
+        groupEls.delete(groupId);
+        if (state.selectedGroupId === groupId) state.selectedGroupId = null;
+
+        for (const noteId of memberNoteIds) {
+            state.notes.delete(noteId);
+            noteEls.get(noteId)?.remove();
+            noteEls.delete(noteId);
+            if (state.selectedNoteId === noteId) state.selectedNoteId = null;
+        }
+
+        for (const nodeId of memberNodeIds) {
+            deleteNode(nodeId, { skipHistory: true, skipSave: true });
+        }
+
+        syncMemberVisibility();
+        updateAllConnections();
+        updatePortStyles();
+        onConnectionsChanged();
+        refreshAllAnchorBadges();
+        scheduleSave();
+        showToast(`已删除分组「${group.title}」及内部内容`, 'info');
+        return true;
+    }
+
+    function deleteNote(noteId) {
+        const note = state.notes.get(noteId);
+        if (!note) return false;
+        pushHistory();
+        removeNoteFromAllGroups(state.groups, noteId);
+        state.notes.delete(noteId);
+        noteEls.get(noteId)?.remove();
+        noteEls.delete(noteId);
+        if (state.selectedNoteId === noteId) state.selectedNoteId = null;
+        for (const g of state.groups.values()) updateGroupElement(g);
+        scheduleSave();
+        return true;
+    }
+
+    function addNodesToGroup(groupId, nodeIds = []) {
+        const group = state.groups.get(groupId);
+        const valid = (Array.isArray(nodeIds) ? nodeIds : [nodeIds]).filter((id) => state.nodes.has(id));
+        if (!group || valid.length === 0) return false;
+        pushHistory();
+        const changed = assignNodesToGroup(state.groups, groupId, valid);
+        if (!changed) return false;
+        for (const g of state.groups.values()) updateGroupElement(g);
+        syncMemberVisibility();
+        updateAllConnections();
+        refreshAllAnchorBadges();
+        scheduleSave();
+        return true;
+    }
+
+    function removeNodesFromGroup(nodeIds = []) {
+        const valid = (Array.isArray(nodeIds) ? nodeIds : [nodeIds]).filter(Boolean);
+        if (valid.length === 0) return false;
+        const anyInGroup = valid.some((id) => Boolean(findGroupIdForNode(state.groups, id)));
+        if (!anyInGroup) return false;
+        pushHistory();
+        for (const id of valid) removeNodeFromAllGroups(state.groups, id);
+        for (const g of state.groups.values()) updateGroupElement(g);
+        syncMemberVisibility();
+        updateAllConnections();
+        refreshAllAnchorBadges();
+        scheduleSave();
+        return true;
+    }
+
+    function addNotesToGroup(groupId, noteIds = []) {
+        const group = state.groups.get(groupId);
+        const valid = (Array.isArray(noteIds) ? noteIds : [noteIds]).filter((id) => state.notes.has(id));
+        if (!group || valid.length === 0) return false;
+        pushHistory();
+        const changed = assignNotesToGroup(state.groups, groupId, valid);
+        if (!changed) return false;
+        for (const g of state.groups.values()) updateGroupElement(g);
+        syncMemberVisibility();
+        scheduleSave();
+        return true;
+    }
+
+    function removeNotesFromGroup(noteIds = []) {
+        const valid = (Array.isArray(noteIds) ? noteIds : [noteIds]).filter(Boolean);
+        if (valid.length === 0) return false;
+        const anyInGroup = valid.some((id) => Boolean(findGroupIdForNote(state.groups, id)));
+        if (!anyInGroup) return false;
+        pushHistory();
+        for (const id of valid) removeNoteFromAllGroups(state.groups, id);
+        for (const g of state.groups.values()) updateGroupElement(g);
+        syncMemberVisibility();
+        scheduleSave();
+        return true;
+    }
+
+    function handleNodeDragMove(draggedNodeIds = []) {
+        clearDropTargets();
+        for (const nodeId of draggedNodeIds) {
+            const center = getNodeCenter(state.nodes.get(nodeId));
+            const target = findContainingGroupForPoint(state.groups, center);
+            if (target) {
+                groupEls.get(target.id)?.classList.add('is-drop-target');
+            }
+        }
+    }
+
+    function handleNodeDragEnd(draggedNodeIds = [], { promoteHistory = null } = {}) {
+        clearDropTargets();
+        if (!Array.isArray(draggedNodeIds) || draggedNodeIds.length === 0 || state.groups.size === 0) {
+            return false;
+        }
+        const pendingUpdates = [];
+        for (const nodeId of draggedNodeIds) {
+            const node = state.nodes.get(nodeId);
+            if (!node) continue;
+            const center = getNodeCenter(node);
+            const targetGroup = findContainingGroupForPoint(state.groups, center);
+            const currentGroupId = findGroupIdForNode(state.groups, nodeId);
+            const nextGroupId = targetGroup ? targetGroup.id : null;
+            if (nextGroupId !== currentGroupId) {
+                pendingUpdates.push({ nodeId, nextGroupId });
+            }
+        }
+        if (pendingUpdates.length === 0) return false;
+
+        if (typeof promoteHistory === 'function') {
+            try { promoteHistory(); } catch { /* Best effort. */ }
+        }
+        for (const { nodeId, nextGroupId } of pendingUpdates) {
+            if (nextGroupId) {
+                assignNodesToGroup(state.groups, nextGroupId, [nodeId]);
+            } else {
+                removeNodeFromAllGroups(state.groups, nodeId);
+            }
+        }
+        for (const g of state.groups.values()) updateGroupElement(g);
+        syncMemberVisibility();
+        updateAllConnections();
+        refreshAllAnchorBadges();
+        scheduleSave();
+        return true;
+    }
+
+    function handleNodeDeleted(nodeId) {
+        if (!removeNodeFromAllGroups(state.groups, nodeId)) return false;
+        for (const g of state.groups.values()) updateGroupElement(g);
+        refreshAllAnchorBadges();
+        return true;
+    }
+
+    function runGroupOnly(groupId) {
+        const group = state.groups.get(groupId);
+        if (!group) {
+            showToast('未找到指定节点分组', 'warning');
+            return Promise.resolve({ started: false, executed: false, reason: 'group-not-found' });
+        }
+        return runWorkflow({ mode: 'selected-only', groupId });
+    }
+
+    function addGroupRecordDirect(group) {
+        state.groups.set(group.id, group);
+        renderGroupElement(group);
+    }
+
+    function addNoteRecordDirect(note) {
+        state.notes.set(note.id, note);
+        renderNoteElement(note);
+    }
+
+    return {
+        COLORS: CANVAS_ORG_COLORS,
+        COLOR_LABELS: CANVAS_ORG_COLOR_LABELS,
+        loadGroupsAndNotes,
+        clearSelection,
+        selectGroup,
+        selectNote,
+        createGroupFromSelection,
+        createNote,
+        renameGroup,
+        startInlineGroupRename,
+        setGroupColor,
+        setNoteColor,
+        toggleGroupCollapsed,
+        ungroup,
+        deleteGroupWithMembers,
+        deleteNote,
+        addNodesToGroup,
+        removeNodesFromGroup,
+        addNotesToGroup,
+        removeNotesFromGroup,
+        handleNodeDragMove,
+        handleNodeDragEnd,
+        handleNodeDeleted,
+        syncMemberVisibility,
+        refreshAllAnchorBadges,
+        syncGroupRunningStates,
+        runGroupOnly,
+        addGroupRecordDirect,
+        addNoteRecordDirect,
+        getGroupForNode: (nodeId) => findGroupForNode(state.groups, nodeId),
+        getGroupForNote: (noteId) => findGroupForNote(state.groups, noteId),
+        getGroupById: (id) => state.groups.get(id) || null,
+        getNoteById: (id) => state.notes.get(id) || null,
+        getAllGroups: () => Array.from(state.groups.values()),
+        getAllNotes: () => Array.from(state.notes.values()),
+        updateGroupElement,
+        updateNoteElement
+    };
+}

@@ -16,7 +16,8 @@ export function createDetachedWorkflowViewBuilder({
     visibleNodesLayer,
     createRuntimeContext,
     bindVisibleNodeInteractions = () => {},
-    visibleConnectionProjectionMaintenance = null
+    visibleConnectionProjectionMaintenance = null,
+    onCommitGroupsAndNotes = null
 }) {
     const entries = new Map();
     let activeEntry = null;
@@ -51,6 +52,8 @@ export function createDetachedWorkflowViewBuilder({
             context,
             state: context.state,
             nodes: Array.from(context.elements.nodesLayer?.childNodes || []),
+            groups: Array.isArray(workflowData?.groups) ? JSON.parse(JSON.stringify(workflowData.groups)) : [],
+            notes: Array.isArray(workflowData?.notes) ? JSON.parse(JSON.stringify(workflowData.notes)) : [],
             projectionHandoff: context.captureConnectionProjectionHandoff(),
             bound: false,
             activated: false,
@@ -102,6 +105,16 @@ export function createDetachedWorkflowViewBuilder({
                     entry: activeEntry,
                     state: captureLiveState(),
                     nodes: Array.from(visibleNodesLayer.childNodes || []),
+                    groups: liveState.groups instanceof Map
+                        ? Array.from(liveState.groups.values()).map((g) => ({
+                            ...g,
+                            nodeIds: Array.isArray(g.nodeIds) ? [...g.nodeIds] : [],
+                            noteIds: Array.isArray(g.noteIds) ? [...g.noteIds] : []
+                        }))
+                        : [],
+                    notes: liveState.notes instanceof Map
+                        ? Array.from(liveState.notes.values()).map((n) => ({ ...n }))
+                        : [],
                     projectionHandoff: visibleConnectionProjectionMaintenance?.captureViewHandoff?.()
                 };
                 if (activeEntry && activeEntry !== entry) {
@@ -109,11 +122,14 @@ export function createDetachedWorkflowViewBuilder({
                         activeEntry.state[stateKey] = previous.state[stateKey];
                     });
                     activeEntry.nodes = previous.nodes;
+                    activeEntry.groups = previous.groups;
+                    activeEntry.notes = previous.notes;
                     activeEntry.projectionHandoff = previous.projectionHandoff;
                 }
                 status = 'committed';
                 visibleNodesLayer.replaceChildren(...entry.nodes);
                 applyState(entry.state);
+                onCommitGroupsAndNotes?.(entry.groups || [], entry.notes || []);
                 if (!entry.bound) {
                     entry.state.nodes.forEach((node) => bindVisibleNodeInteractions({
                         id: node.id,
@@ -140,6 +156,7 @@ export function createDetachedWorkflowViewBuilder({
                 if (status !== 'committed' || !previous) return false;
                 visibleNodesLayer.replaceChildren(...previous.nodes);
                 applyState(previous.state);
+                onCommitGroupsAndNotes?.(previous.groups || [], previous.notes || []);
                 visibleConnectionProjectionMaintenance?.adoptViewHandoff?.(previous.projectionHandoff);
                 activeEntry = previous.entry;
                 if (previous.entry?.released) {

@@ -6,6 +6,7 @@ import { appendMappedConnectionSnapshots } from './connection-copy-utils.js';
 import { CANVAS_INTERACTION_KIND } from './canvas-interaction-kinds.js';
 import { notifyCanvasGeometrySettled } from './canvas-geometry-settled.js';
 import { createSelectionApi } from './selection.js';
+import { classifyConnectionForCollapsedGroups } from '../features/canvas-organization/group-note-model.js';
 
 export function createCanvasInteractionsApi({
     state,
@@ -33,6 +34,9 @@ export function createCanvasInteractionsApi({
     updatePortStyles,
     scheduleSave,
     showToast = () => {},
+    onNodeDragMove = null,
+    onNodeDragEnd = null,
+    onBlankCanvasPointerDown = null,
     pushHistory = () => {},
     getActiveWorkflowId = () => '',
     saveViewportState = () => false,
@@ -259,7 +263,10 @@ export function createCanvasInteractionsApi({
         if (!dragging.captureTarget && dragging.nodes.length === 1 && isCurrentGesture(dragging)) {
             updateShakeDetach(dragging, pos);
         }
-        if (dragging.hasMotion) queueGestureFrame(dragging, pos, applyNodeDragPosition);
+        if (dragging.hasMotion) {
+            queueGestureFrame(dragging, pos, applyNodeDragPosition);
+            onNodeDragMove?.(dragging.nodes);
+        }
     }
 
     function cloneDraggedNodes(dragging) {
@@ -399,6 +406,11 @@ export function createCanvasInteractionsApi({
             return;
         }
         if (!moved && !abort) dragging.onTap?.();
+        if (moved && !abort) {
+            onNodeDragEnd?.(dragging.nodes, { promoteHistory: dragging.promoteHistory });
+        } else {
+            onNodeDragMove?.([]);
+        }
         if (moved) documentRef.dispatchEvent?.(new CustomEvent('cainflow:node-drag-ended'));
         closeProjectionInteraction(CANVAS_INTERACTION_KIND.NODE_DRAG, abort ? 'abort' : 'finish');
         scheduleSave();
@@ -985,6 +997,12 @@ export function createCanvasInteractionsApi({
             return;
         }
         const connectionsToRemove = findConnectionsCrossingSegments(segments);
+        for (const connId of [...connectionsToRemove]) {
+            const conn = state.connections.find(item => item.id === connId);
+            if (conn && classifyConnectionForCollapsedGroups(conn, state.groups).readOnly) {
+                connectionsToRemove.delete(connId);
+            }
+        }
         if (!connectionsToRemove.size) return;
         if (!cuttingHistoryRecorded) {
             try {

@@ -1104,15 +1104,20 @@ export function createExecutionCoreApi({
             };
         }
 
+        const groupId = typeof runInput.groupId === 'string' && runInput.groupId.trim()
+            ? runInput.groupId.trim()
+            : null;
         const selectedNodeIds = Array.isArray(runInput.selectedNodeIds)
             ? Array.from(new Set(runInput.selectedNodeIds.filter((id) => typeof id === 'string' && state.nodes.has(id))))
-            : Array.from(state.selectedNodes).filter((id) => state.nodes.has(id));
+            : (groupId ? [] : Array.from(state.selectedNodes).filter((id) => state.nodes.has(id)));
         const targetNodeId = typeof runInput.targetNodeId === 'string' && state.nodes.has(runInput.targetNodeId)
             ? runInput.targetNodeId
             : null;
-        const mode = runInput.mode === 'target-node' || runInput.mode === 'selected-only'
-            ? runInput.mode
-            : 'all';
+        const mode = groupId
+            ? 'selected-only'
+            : (runInput.mode === 'target-node' || runInput.mode === 'selected-only'
+                ? runInput.mode
+                : 'all');
         const { refreshTextChatNodeId } = runInput;
         const refreshTextChat = mode === 'selected-only' && selectedNodeIds.length === 1
             && selectedNodeIds[0] === refreshTextChatNodeId && state.nodes.get(refreshTextChatNodeId)?.type === 'TextChat';
@@ -1170,6 +1175,7 @@ export function createExecutionCoreApi({
             mode,
             targetNodeId,
             selectedNodeIds,
+            ...(groupId ? { groupId } : {}),
             ...(refreshTextChat ? { refreshTextChatNodeId } : {}),
             ...(runInput.agentSequential === true ? { agentSequential: true } : {}),
             ...(mode === 'selected-only' && runInput.imageBatch === true ? { imageBatch: true } : {}),

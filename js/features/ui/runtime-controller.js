@@ -31,6 +31,7 @@ export function createRuntimeControllerApi({
     scheduleSave,
     scheduleConnectionRefresh = null,
     closeModal,
+    getCanvasOrgApi = () => null,
     documentRef = document,
     windowRef = window
 }) {
@@ -237,9 +238,27 @@ export function createRuntimeControllerApi({
                 undo();
             }
 
-            if (e.key === 'Delete' && state.selectedNodes.size > 0 && canvasShortcutsEnabled) {
+            if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'g' || e.key === 'G') && canvasShortcutsEnabled) {
+                if (state.selectedGroupId) {
+                    e.preventDefault();
+                    getCanvasOrgApi?.()?.ungroup(state.selectedGroupId);
+                }
+            } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'g' || e.key === 'G') && canvasShortcutsEnabled) {
                 e.preventDefault();
-                removeNode(Array.from(state.selectedNodes)[0]);
+                getCanvasOrgApi?.()?.createGroupFromSelection();
+            }
+
+            if ((e.key === 'Delete' || e.key === 'Backspace') && canvasShortcutsEnabled) {
+                if (state.selectedGroupId) {
+                    e.preventDefault();
+                    getCanvasOrgApi?.()?.ungroup(state.selectedGroupId);
+                } else if (state.selectedNoteId) {
+                    e.preventDefault();
+                    getCanvasOrgApi?.()?.deleteNote(state.selectedNoteId);
+                } else if (e.key === 'Delete' && state.selectedNodes.size > 0) {
+                    e.preventDefault();
+                    removeNode(Array.from(state.selectedNodes)[0]);
+                }
             }
             if ((e.key === 'f' || e.key === 'F') && canvasShortcutsEnabled) {
                 e.preventDefault();
@@ -249,6 +268,7 @@ export function createRuntimeControllerApi({
             if (e.key === 'Escape') {
                 contextMenu.classList.add('hidden');
                 clearSelection();
+                getCanvasOrgApi?.()?.clearSelection();
             }
         });
 

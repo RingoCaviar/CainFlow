@@ -73,6 +73,7 @@
     <link rel="stylesheet" href="css/features/image-mention-picker.css">
     <link rel="stylesheet" href="css/features/button-edges.css">
     <link rel="stylesheet" href="css/features/preview-controls.css">
+    <link rel="stylesheet" href="css/features/canvas-organization.css">
     <link rel="stylesheet" href="css/components/form-controls.css">
     <script type="module">
         import { APP_VERSION, APP_VERSION_NUMBER } from './js/core/constants.js';
@@ -558,6 +559,8 @@
                     <p class="canvas-empty-tip">也可以右键画布添加节点。修改会自动保存。</p>
                 </section>
                 <div id="floating-notices-container" aria-live="polite"></div>
+                <!-- Groups layer (behind connections and nodes) -->
+                <div id="groups-layer"></div>
                 <!-- SVG layer for connections -->
                 <svg id="connections-svg">
                     <defs>
@@ -587,6 +590,8 @@
                 </svg>
                 <!-- Nodes layer -->
                 <div id="nodes-layer"></div>
+                <!-- Sticky notes layer -->
+                <div id="notes-layer"></div>
                 <div id="canvas-navigation" role="group" aria-label="画布导航">
                     <div class="canvas-node-search"><input type="search" aria-label="搜索当前工作流节点" placeholder="搜索节点名称或类型…"><div class="canvas-node-results"></div></div>
                     <div class="canvas-viewport-tools">
@@ -1026,6 +1031,7 @@
     <section id="connection-create-popup" class="node-picker-panel hidden"></section>
 
     <div id="context-menu" class="context-menu hidden">
+        <div id="context-menu-org-actions" style="display:none;"></div>
         <div id="context-menu-node-actions" style="display:none;">
             <div class="context-menu-header">节点操作</div>
             <div class="context-menu-item" id="context-menu-copy-nodes">

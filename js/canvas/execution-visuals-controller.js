@@ -106,6 +106,7 @@ export function createExecutionVisualsController({
     state,
     canvasContainer,
     connectionsGroup,
+    onRefresh = null,
     documentRef = document
 }) {
     let scheduled = false;
@@ -252,6 +253,7 @@ export function createExecutionVisualsController({
                 bridge.active ? 'edge-badge--bypass-active' : 'edge-badge--bypass'
             ));
         }
+        onRefresh?.();
     }
 
     function scheduleRefresh() {

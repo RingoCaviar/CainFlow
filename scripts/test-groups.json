@@ -526,6 +526,8 @@
     "tests/node-edge-resize-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "canvas"]},
     "tests/node-execution-mode.test.mjs": {"tier": "fast", "groups": ["nodes", "workflow", "canvas"], "sources": ["js/nodes/execution-mode.js"]},
     "tests/node-execution-mode-app-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "workflow", "canvas"], "sources": ["js/nodes/execution-mode.js", "js/features/media/display-image-memory-manager.js", "css/modules/04-node-core.css"]},
+    "tests/node-groups-notes-plan.test.mjs": {"tier": "fast", "groups": ["nodes", "workflow", "canvas"], "sources": ["js/features/canvas-organization/group-note-model.js", "js/features/execution/workflow-execution-plan.js"]},
+    "tests/node-groups-notes-app-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "workflow", "canvas", "ui"], "sources": ["js/features/canvas-organization/canvas-org-controller.js", "js/features/canvas-organization/group-note-model.js", "css/features/canvas-organization.css"]},
     "tests/node-lifecycle-minimum-height.test.mjs": {"tier": "fast", "groups": ["nodes", "canvas"]},
     "tests/node-markup-theme-seam.test.mjs": {"tier": "fast", "groups": ["nodes", "canvas", "theme"]},
     "tests/node-media-aspect-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes", "canvas"], "sources": ["js/nodes/node-media-aspect.js"]},

@@ -81,6 +81,7 @@ import { createContextMenuControllerApi } from '../features/ui/context-menu-cont
 import { createCommandPalette } from '../features/ui/command-palette.js';
 import { createParameterStyleBrushApi } from '../features/ui/parameter-style-brush.js';
 import { createExecutionVisualsController } from '../canvas/execution-visuals-controller.js';
+import { createCanvasOrgControllerApi } from '../features/canvas-organization/canvas-org-controller.js';
 import { installTextContextMenu } from '../features/ui/text-context-menu.js';
 import { createErrorModalControllerApi } from '../features/ui/error-modal-controller.js';
 import { openDialogStyle1 } from '../features/ui/dialog-style-1.js';
@@ -483,6 +484,7 @@ const selectionApi = createSelectionApi({
     state,
     connectionProjection: connectionProjectionInteractions,
     onChange: () => {
+        if (state.selectedNodes.size > 0) registry.canvasOrgApi?.clearSelection?.();
         registry.imageFirstCanvasApi?.selectionChanged();
         registry.promptAgentController?.refreshPreparedNodeContext?.();
         registry.canvasRunScopeMenu?.refresh();
@@ -544,6 +546,7 @@ function handleNodeGraphChanged(options = {}) {
     registry.imageFirstCanvasApi?.refresh();
     registry.canvasRunScopeMenu?.refresh();
     registry.executionVisualsController?.scheduleRefresh();
+    registry.canvasOrgApi?.refreshAllAnchorBadges?.();
     if (!force && isMediaRestoreBatchActive()) {
         return;
     }
@@ -554,6 +557,9 @@ function handleNodeGraphChanged(options = {}) {
 function handleNodesRemoved(ids) {
     registry.imageFirstCanvasApi.selectionChanged();
     registry.promptAgentController?.removeNodeReferences(ids);
+    for (const id of Array.isArray(ids) ? ids : []) {
+        registry.canvasOrgApi?.handleNodeDeleted?.(id);
+    }
 }
 
 function hasIncomingImageConnection(nodeId) {
@@ -1623,6 +1629,28 @@ function getRuntimeSnapshotMediaProtection() {
     return registry.runtimeSnapshotMediaProtection;
 }
 
+function getCanvasOrgApi() {
+    if (!registry.canvasOrgApi) {
+        registry.canvasOrgApi = createCanvasOrgControllerApi({
+            state,
+            elements,
+            selectionApi,
+            viewportApi,
+            documentRef: document,
+            windowRef: window,
+            showToast,
+            pushHistory,
+            scheduleSave,
+            updateAllConnections,
+            updatePortStyles,
+            onConnectionsChanged: () => handleNodeGraphChanged(),
+            deleteNode: (nodeId) => removeNode(nodeId, { onlyId: true, skipHistory: true, showToast: false }),
+            runWorkflow
+        });
+    }
+    return registry.canvasOrgApi;
+}
+
 function getSessionManagerApi() {
     if (!registry.sessionManagerApi) {
         registry.sessionManagerApi = createSessionManagerApi({
@@ -1637,6 +1665,7 @@ function getSessionManagerApi() {
             updateAllConnections,
             updatePortStyles,
             onConnectionsChanged: () => handleNodeGraphChanged(),
+            restoreGroupsAndNotes: (groups, notes) => getCanvasOrgApi().loadGroupsAndNotes(groups, notes),
             persistHistoryTransition: options => workflowManagerApi?.persistActiveHistoryTransition?.(options),
             getWorkflowSnapshot: () => workflowManagerApi?.workflowDesk?.snapshot?.()
                 || Object.freeze({ active: null, open: Object.freeze([]) }),
@@ -1668,7 +1697,8 @@ function getClipboardControllerApi() {
             updateAllConnections,
             updatePortStyles,
             onConnectionsChanged: () => handleNodeGraphChanged(),
-            scheduleSave
+            scheduleSave,
+            getCanvasOrgApi
         });
     }
     return registry.clipboardControllerApi;
@@ -1744,6 +1774,8 @@ function getCanvasInteractionsApi() {
             pickConnectionAt: connectionsApi.pickConnectionAt,
             inspectConnection: connectionsApi.inspectConnection,
             clearConnectionInspection: connectionsApi.clearConnectionInspection,
+            onNodeDragMove: (nodeIds) => getCanvasOrgApi().handleNodeDragMove(nodeIds),
+            onNodeDragEnd: (nodeIds, opts) => getCanvasOrgApi().handleNodeDragEnd(nodeIds, opts),
             onViewportSettled: () => mediaControllerApi.scheduleMediaMemorySweep?.({ reason: 'viewport-settled' })
         });
     }
@@ -1991,7 +2023,8 @@ function getContextMenuControllerApi() {
             updatePortStyles,
             pushHistory,
             scheduleSave,
-            showToast
+            showToast,
+            getCanvasOrgApi
         });
     }
     return registry.contextMenuControllerApi;
@@ -2104,7 +2137,8 @@ function getRuntimeControllerApi() {
             zoomToFit,
             scheduleSave,
             scheduleConnectionRefresh,
-            closeModal
+            closeModal,
+            getCanvasOrgApi
         });
     }
     return registry.runtimeControllerApi;
@@ -2242,6 +2276,7 @@ function getWorkflowRuntimeManagerApi() {
         registry.workflowRuntimeManagerApi = createWorkflowRuntimeManager({
             state,
             commercePanelRuns,
+            onCommitGroupsAndNotes: (groups, notes) => getCanvasOrgApi().loadGroupsAndNotes(groups, notes),
             referenceImageCatalog,
             nodeConfigs: NODE_CONFIGS,
             createNodeMarkup,
@@ -2350,6 +2385,7 @@ const workflowManagerApi = createWorkflowManagerApi({
     updateAllConnections,
     updatePortStyles,
     onConnectionsChanged: () => handleNodeGraphChanged(),
+    restoreGroupsAndNotes: (groups, notes) => getCanvasOrgApi().loadGroupsAndNotes(groups, notes),
     scheduleSave,
     saveSession: async () => {
         if (!saveState()) return false;
@@ -2659,7 +2695,8 @@ getGlobalInteractionsApi().initGlobalInteractions();
 registry.executionVisualsController = createExecutionVisualsController({
     state,
     canvasContainer,
-    connectionsGroup
+    connectionsGroup,
+    onRefresh: () => registry.canvasOrgApi?.syncGroupRunningStates?.()
 });
 
 registry.parameterBrushApi = createParameterStyleBrushApi({
@@ -2716,6 +2753,7 @@ registry.commandPaletteApi = createCommandPalette({
     openSettingsModal: () => document.getElementById('btn-settings')?.click(),
     openHelpPanel: () => document.getElementById('btn-help')?.click(),
     getExtraSelectionCommands: (selectedNodes) => registry.parameterBrushApi?.getCommandPaletteActions?.(selectedNodes) || [],
+    getCanvasOrgApi,
     showToast
 });
 getRuntimeControllerApi().initRuntimeBindings();
