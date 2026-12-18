@@ -12,6 +12,9 @@ import { createCameraControlNodeApi } from '../camera/camera-control-node-proxy.
 import { createExecutionCoreApi } from '../execution/execution-core.js';
 import { getCommerceRunBlocker, usesCommerceInputPort } from '../execution/commerce-run-preflight.js';
 import { createWorkflowRunnerApi, clearNodeExecutionFailure, showNodeExecutionFailure } from '../execution/workflow-runner.js';
+import { createRunCostGuard } from '../execution/run-cost-guard.js';
+import { estimateWorkflowCost, formatWorkflowCost } from '../execution/workflow-cost-estimate.js';
+import { confirmAction } from '../ui/app-dialogs.js';
 import {
     normalizeConcurrentRequestStatusPayload,
     removeConcurrentRequestStatusPanel,
@@ -2440,6 +2443,13 @@ export function createWorkflowRuntimeManager({
                 ? AbortSignal.any([context.stopController.signal, context.commercePrimaryController.signal, commercePanelSignal])
                 : context.stopController.signal;
             try {
+                const estimate = estimateWorkflowCost(context.state, plan);
+                context.state.runCostGuard = createRunCostGuard({ estimate, limits: state.runCostLimits,
+                    batch: runnableNodeIds.some(id => context.state.nodes.get(id)?.type === 'BatchSweep'),
+                    authorize: (next, reasons) => confirmAction({ documentRef, title: '确认运行成本', message: `${formatWorkflowCost(next)}\n${reasons.join('；')}`, confirmLabel: '确认运行', signal }) });
+                if (estimate && (estimate.calls || estimate.unknownCalls)) showToast(formatWorkflowCost(estimate), 'info');
+                await context.state.runCostGuard.start();
+                if (signal.aborted) throw new Error('运行已取消');
                 if (plan.commerceAction !== 'select-candidate') {
                     await context.waitForImageRestores(getPlanImageRestoreNodeIds(plan, context.state));
                     if (!signal.aborted) {

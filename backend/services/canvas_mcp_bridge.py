@@ -47,10 +47,11 @@ METHOD_ARGUMENTS = {
     'undo_canvas': REVISION_SCOPE,
     'redo_canvas': REVISION_SCOPE,
     'get_workflow_run': RUN_SCOPE | {'offset'},
+    'confirm_run_cost': RUN_SCOPE | {'revision', 'confirmationId', 'allow'},
     'get_run_image': RUN_SCOPE | {'nodeId', 'index'},
 }
 EDITS = {'edit_canvas', 'generate_image_batch', 'import_history', 'apply_prompt', 'insert_blueprint', 'insert_asset_kit'}
-REQUIRE_REVISION = EDITS | {'save_blueprint', 'create_snapshot', 'derive_snapshot', 'run_workflow', 'estimate_run', 'stop_workflow', 'undo_canvas', 'redo_canvas'}
+REQUIRE_REVISION = EDITS | {'save_blueprint', 'create_snapshot', 'derive_snapshot', 'run_workflow', 'estimate_run', 'confirm_run_cost', 'stop_workflow', 'undo_canvas', 'redo_canvas'}
 SCOPED = REQUIRE_REVISION | {'read_canvas', 'list_snapshots', 'get_workflow_run', 'get_run_image'}
 OFFSET_KEYS = {'offset', 'textOffset', 'connectionOffset', 'assetOffset', 'index'}
 IMAGE_PREFIX = re.compile(r'^data:(image/(?:png|jpeg|webp|gif|svg\+xml));base64,', re.IGNORECASE)
@@ -99,8 +100,10 @@ def _validate(method, args):
 
 
 def _result_status(run):
-    return {key: run[key] for key in ('workflowId', 'runId', 'status', 'revision', 'errorCode', 'error', 'historySaved', 'historySaveFailures')
-            if key in run}
+    result = {key: run[key] for key in ('workflowId', 'runId', 'status', 'revision', 'errorCode', 'error', 'historySaved', 'historySaveFailures') if key in run}
+    if run.get('costConfirmation') and run.get('costDecision') is None and run.get('status') == 'running':
+        result.update(status='awaiting_confirmation', costConfirmation=run['costConfirmation'])
+    return result
 
 
 def _scope(saved):
@@ -193,6 +196,8 @@ class CanvasMcpService:
             return self._worker(method, args)['result']
         if method in ('get_workflow_run', 'get_run_image'):
             return self._run_result(method, args)
+        if method == 'confirm_run_cost':
+            return self._confirm_run_cost(args)
         workflow_id = args['workflowId']
         if method in ('list_snapshots', 'create_snapshot', 'derive_snapshot'):
             from backend.services.workflow_snapshot_service import snapshots
@@ -265,7 +270,7 @@ class CanvasMcpService:
             if self._active_run(workflow_id):
                 raise CanvasMcpError(409, '此工作流已有运行，请在运行结束后再修改或启动。', 'workflow_running')
 
-    def _worker(self, method, args, saved=None, *, staged=None, worker=None, commit_generation=None):
+    def _worker(self, method, args, saved=None, *, staged=None, worker=None, commit_generation=None, confirm_cost=None):
         from backend.services import canvas_mcp_app_data as app, canvas_mcp_storage as storage
 
         configuration = app.get_runtime_configuration()
@@ -328,6 +333,8 @@ class CanvasMcpService:
                 callbacks['prepareAssetKit'] = prepare_asset_kit
         if commit_generation is not None:
             callbacks['commitGeneration'] = commit_generation
+        if confirm_cost is not None:
+            callbacks['confirmCost'] = confirm_cost
         return (worker or CanvasWorker()).execute(command, callbacks)
 
     def _commit(self, saved, response, *, record_history=True, restore_intent=None, prepare_media=None):
@@ -419,11 +426,31 @@ class CanvasMcpService:
                 del self._runs[old_id]
             run = {'workflowId': workflow_id, 'runId': run_id, 'status': 'running', 'revision': saved['revision'],
                    'worker': worker, 'launchRevision': saved['revision'], 'nodeIds': node_ids, 'nodeResults': [], 'images': {}}
+            reasons = validation['result'].get('costReasons', [])
+            if reasons:
+                self._prepare_cost_confirmation(run, validation['result'].get('costEstimate'), reasons)
             run['thread'] = threading.Thread(target=self._execute_run, args=(run, saved, args), daemon=True)
             self._runs[run_id] = run
             started = _result_status(run)
             run['thread'].start()
         return started
+
+    def _prepare_cost_confirmation(self, run, estimate, reasons):
+        run['costConfirmation'] = {'id': uuid.uuid4().hex, 'revision': run['revision'], 'estimate': estimate, 'reasons': reasons}
+        run['costDecision'] = None
+        run['costEvent'] = threading.Event()
+
+    def _confirm_run_cost(self, args):
+        with self._lock:
+            run = self._runs.get(args.get('runId'))
+            pending = run.get('costConfirmation') if run else None
+            if (not run or run['workflowId'] != args.get('workflowId') or run['status'] != 'running' or not pending
+                    or pending['id'] != args.get('confirmationId') or pending['revision'] != args.get('revision')
+                    or run.get('costDecision') is not None or not isinstance(args.get('allow'), bool)):
+                raise CanvasMcpError(409, '成本确认已失效，请读取当前运行状态。', 'stale_confirmation')
+            run['costDecision'] = args['allow']
+            run['costEvent'].set()
+            return {**_result_status(run), 'confirmed': args['allow']}
 
     def _execute_run(self, run, saved, args):
         from backend.services import workflow_service
@@ -435,6 +462,24 @@ class CanvasMcpService:
         history_saved = 0
         history_failures = 0
         committed_results = []
+
+        def confirm_cost(parameters):
+            with self._lock:
+                if self._closed.is_set() or run.get('costCancelled'):
+                    return False
+                pending = run.get('costConfirmation')
+                if not pending or pending['estimate'] != parameters.get('estimate'):
+                    self._prepare_cost_confirmation(run, parameters.get('estimate'), parameters.get('reasons', []))
+                signal = run['costEvent']
+            while not signal.wait(0.2):
+                if self._closed.is_set() or run.get('costCancelled'):
+                    return False
+            with self._lock:
+                decision = run.get('costDecision') is True and not run.get('costCancelled')
+                run.pop('costConfirmation', None)
+                run.pop('costDecision', None)
+                run.pop('costEvent', None)
+                return decision
 
         def commit(response, prepare_media=None):
             nonlocal current
@@ -471,7 +516,7 @@ class CanvasMcpService:
 
         try:
             response = self._worker('execute', args, saved, staged=staged, worker=run['worker'],
-                                    commit_generation=commit_generation)
+                                    commit_generation=commit_generation, confirm_cost=confirm_cost)
             result = response['result']
             document = response.get('document')
             if document:
@@ -508,6 +553,10 @@ class CanvasMcpService:
             run = self._active_run(workflow_id)
             if not run:
                 return {'stopped': 0}
+            if node_ids is None:
+                run['costCancelled'] = True
+                if run.get('costEvent'):
+                    run['costEvent'].set()
             if node_ids is not None and (not node_ids or len(set(node_ids)) != len(node_ids)
                                          or set(node_ids) - set(run['nodeIds'])):
                 raise CanvasMcpError(400, '请提供此运行中的节点 ID。', 'invalid_arguments')

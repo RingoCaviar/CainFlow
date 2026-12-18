@@ -131,6 +131,7 @@ async function main() {
         const { document, ...result } = await executeSavedWorkflow({
             ...command, ...command.args, signal: abort.signal, getNodeSignal: id => nodeAbortController(id).signal,
             isNodeStopped: id => nodeAbortController(id).signal.aborted,
+            authorizeCost: (estimate, reasons) => rpc('confirmCost', { estimate, reasons }),
             loadMedia: assetKey => rpc('loadMedia', { assetKey }),
             loadFileValue: (nodeId, referenceId, kind, version) => rpc('loadFileText', { nodeId, referenceId, kind, version }),
             getHistoryEntry: async (id, { fileVersion }) => {
@@ -168,6 +169,12 @@ async function main() {
                 throw Object.assign(new Error('该节点分组内没有可执行的节点。'), { code: 'no_enabled_nodes' });
             }
             response.result.nodeIds = enabledNodeIds;
+            const { estimateSavedWorkflowCost } = await import('../execution/workflow-cost-estimate.js');
+            const { costGuardReasons } = await import('../execution/run-cost-guard.js');
+            const estimate = estimateSavedWorkflowCost(command.document, command.models, command.providers, response.result.input);
+            const batch = command.document.nodes.some(node => enabledNodeIds.includes(node.id) && node.type === 'BatchSweep');
+            response.result.costEstimate = estimate;
+            response.result.costReasons = costGuardReasons(estimate, command.costLimits, { batch });
         }
     }
     if (response.document) {

@@ -1,6 +1,7 @@
 import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl, originalFileRequestHeaders } from '../workflow/file-import.js';
 import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileMime, modelFileRejection, prepareModelFileAttachments, previewFileAttachments } from './model-file-attachments.js';
 import { normalizeVisualStyle, resolveVisualStyle, visualStyleKey, VISUAL_STYLE_FIELDS } from '../visual-style/visual-style.js';
+import { requestCostUsage } from './run-cost-guard.js';
 import { resolveCommerceImageSetStyle } from '../ecommerce-image-set/commerce-art-direction.js';
 import { analyzeVisualStyle } from '../visual-style/visual-style-analysis.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
@@ -1496,6 +1497,10 @@ export function createExecutionCoreApi({
     }
 
     async function runTrackedProviderRequest(node, apiCfg, modelCfg, url, requestFn, { onOutcome, ...options } = {}) {
+        if (state.runCostGuard) {
+            const { settings, usage } = requestCostUsage(node, modelCfg);
+            await state.runCostGuard.beforeSubmission(modelCfg, apiCfg, settings, usage);
+        }
         const recordOutcome = createProviderRequestOutcomeRecorder(node, apiCfg, modelCfg, url, options);
         let result;
         try {

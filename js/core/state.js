@@ -149,6 +149,7 @@ export function createInitialState() {
         proxy: null,
         requestTimeoutEnabled: true,
         requestTimeoutSeconds: 600,
+        runCostLimits: { maxCalls: null, amounts: {} },
         videoRequestTimeoutEnabled: true,
         videoRequestTimeoutSeconds: 1800,
         autoCheckUpdatesOnLoad: true,

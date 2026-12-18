@@ -21,6 +21,7 @@ import {
     resolveProviderUrl
 } from './provider-request-utils.js';
 import { getProtocolSnapshot } from './protocols/index.js';
+import { requestCostUsage } from './run-cost-guard.js';
 import { ARK_VIDEO_PROTOCOL_ID, compileVideoProtocol, isDeclaredVideoProtocol } from './protocols/video-protocol-compiler.js';
 import { buildMultipartFormData } from './protocols/multipart-transport-adapter.js';
 import { getPrimaryTextInput } from './execution-data-utils.js';
@@ -151,6 +152,10 @@ export function createAsyncMediaExecutionApi({
     }
 
     async function runTrackedProviderRequest(node, apiCfg, modelCfg, url, requestFn, options = {}) {
+        if (state.runCostGuard && !options.polling) {
+            const { settings, usage } = requestCostUsage(node, modelCfg);
+            await state.runCostGuard.beforeSubmission(modelCfg, apiCfg, settings, usage);
+        }
         const recordOutcome = createProviderRequestOutcomeRecorder(node, apiCfg, modelCfg, url, options);
         try {
             const result = await requestFn();
@@ -482,7 +487,7 @@ export function createAsyncMediaExecutionApi({
                     responseBody: result
                 });
                 return { result, statusCode: response.status };
-            }, { nodeType: 'VideoGenerate' }).catch(async (error) => {
+            }, { nodeType: 'VideoGenerate', polling: true }).catch(async (error) => {
                 if (protocol === 'veo-unified' && Number(error?.serverResponse?.status) === 404 && attempt < Math.min(maxAttempts, max404Retries)) {
                     await waitForPollInterval(intervalMs, signal);
                     return null;

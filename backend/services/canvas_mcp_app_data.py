@@ -320,6 +320,8 @@ def get_runtime_configuration():
     options = {key: [row for row in session.get(key, []) if isinstance(row, dict)]
                if isinstance(session.get(key), list) else [] for key in ('models', 'providers')}
     options['protocolOverrides'] = load_protocol_overrides()
+    settings = session.get('settings') if isinstance(session.get('settings'), dict) else {}
+    options['costLimits'] = settings.get('runCostLimits') if isinstance(settings.get('runCostLimits'), dict) else {}
     return options
 
 

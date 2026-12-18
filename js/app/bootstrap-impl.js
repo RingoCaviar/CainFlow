@@ -2875,6 +2875,7 @@ registry.inlineNodeViewport = createInlineNodeViewport({
 });
 registry.canvasRunScopeMenu = createCanvasRunScopeMenu({
     state, documentRef: document,
+    saveCostLimits: saveState,
     getWorkflowId: () => workflowManagerApi.getActiveWorkflowId(),
     getPreview: getCanvasRunScopePreview,
     openNodeSettings: (nodeId, action) => registry.imageFirstCanvasApi?.openNodeSettings(nodeId, action),

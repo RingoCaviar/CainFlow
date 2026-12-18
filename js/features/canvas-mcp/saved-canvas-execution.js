@@ -13,6 +13,8 @@ import {
     getTextInputList, normalizeImageList
 } from '../execution/execution-data-utils.js';
 import { planSavedWorkflowExecution, fixedChat } from './saved-canvas-planning.js';
+import { estimateWorkflowCost } from '../execution/workflow-cost-estimate.js';
+import { createRunCostGuard, requestCostUsage } from '../execution/run-cost-guard.js';
 export { planSavedWorkflowExecution } from './saved-canvas-planning.js';
 import { buildInputBatches, shouldRunNodeForEachInput } from '../execution/workflow-runner.js';
 import { createReferenceImageCatalog } from '../media/reference-image-catalog.js';
@@ -69,11 +71,16 @@ function textSplit(node, text) {
 }
 
 
-export async function executeSavedWorkflow({ document, models = [], providers = [], nodeIds, targetNodeId, groupId,
+export async function executeSavedWorkflow({ document, models = [], providers = [], nodeIds, targetNodeId, groupId, costLimits, authorizeCost,
     signal, getNodeSignal, isNodeStopped = () => false, imageBatch = false, loadMedia, loadFileValue, getHistoryEntry, saveMedia, commitGeneration, requestProvider }) {
     const { document: saved, nodes, plan, enabledNodeIds } = planSavedWorkflowExecution({ document, nodeIds, targetNodeId, groupId, imageBatch });
     if (!plan) return { outcome: 'no-execution', nodeResults: [], document: saved };
     const state = { nodes, connections: saved.connections, models, providers, activeWorkflowId: saved.workflowId };
+    if (authorizeCost) {
+        state.runCostGuard = createRunCostGuard({ estimate: estimateWorkflowCost(state, plan, { isFixedTextChatWithCachedResult: fixedChat }),
+            limits: costLimits, batch: enabledNodeIds.some(id => nodes.get(id)?.type === 'BatchSweep'), authorize: authorizeCost });
+        await state.runCostGuard.start();
+    }
 
     const outcomes = new Map();
     const publishedSeedreamGroups = new Map();
@@ -274,6 +281,10 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             case 'ArkInference': {
                 const model = state.models.find(item => item.id === node.data.apiConfigId && normalizeModelTaskType(item.taskType, item) === 'inference');
                 const provider = model && getResolvedProviderForModel(model, state.providers, node.data.providerId);
+                if (state.runCostGuard && model && provider) {
+                    const { settings, usage } = requestCostUsage(node, model);
+                    await state.runCostGuard.beforeSubmission(model, provider, settings, usage);
+                }
                 const payload = await executeArkInference({
                     model, provider, signal: nodeSignal,
                     requestProvider: model?.protocol === 'ark-audio'

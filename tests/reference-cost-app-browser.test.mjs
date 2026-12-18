@@ -21,5 +21,11 @@ test('reference price persists and the actual run range displays its estimate', 
         const summary = await app.evaluate("document.querySelector('#canvas-run-scope .canvas-run-scope-summary details summary').textContent");
         assert.match(summary, /2 次模型调用/);
         assert.match(summary, /CNY 1/);
+        await app.evaluate("(()=>{window.guardRequests=0;const original=window.fetch;window.fetch=(url,options)=>{if(String(url)==='/proxy'){guardRequests++;return Promise.resolve(Response.json({error:'unexpected request'},{status:400}));}return original(url,options)};document.querySelector('.canvas-run-cost-limits').open=true;const input=document.querySelector('[data-cost-limits] input');input.value='1';input.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('[data-confirm-run-scope]').click()})()");
+        await app.waitFor("document.querySelector('#app-action-dialog:not(.hidden)')?.textContent.includes('确认运行成本')");
+        assert.equal(await app.evaluate('window.guardRequests'), 0);
+        await app.evaluate("document.querySelector('#app-action-dialog [data-dialog-style-1-action=cancel]').click()");
+        await app.waitFor("!document.querySelector('#app-action-dialog:not(.hidden)')");
+        assert.equal(await app.evaluate('window.guardRequests'), 0);
     });
 });

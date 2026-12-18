@@ -533,6 +533,32 @@ class CanvasMcpServiceTests(unittest.TestCase):
             self.assertEqual(len(state['nodes'][0]['assets']), 1)
             self.assertNotIn('local-test-key', json.dumps(state))
 
+    def test_cost_confirmation_prevents_saved_provider_dispatch_until_authorized(self):
+        from backend.services import canvas_mcp_app_data as app
+        with running_server() as port, image_provider() as (endpoint, requests):
+            app.storage_service.put_document('session', {
+                'models': [{'id': 'model', 'name': 'Image', 'modelId': 'gpt-image-1', 'protocol': 'openai',
+                            'taskType': 'image', 'providerIds': ['provider']}],
+                'providers': [{'id': 'provider', 'name': 'Image Provider', 'endpoint': endpoint, 'apikey': 'local-test-key'}],
+                'settings': {'runCostLimits': {'maxCalls': 0, 'amounts': {}}},
+            })
+            created = self.call(port, 'create_workflow', {'name': '成本确认'})
+            scope = {key: created[key] for key in ('workflowId', 'revision')}
+            edited = self.call(port, 'edit_canvas', {**scope, 'plan': {'version': 1, 'steps': [
+                {'id': 'gen', 'type': 'ImageGenerate', 'parameters': {'prompt': 'photo'}, 'modelId': 'model', 'providerId': 'provider', 'execute': False}
+            ]}})
+            scope['revision'] = edited['revision']
+            waiting = self.call(port, 'run_workflow', scope)
+            self.assertEqual(waiting['status'], 'awaiting_confirmation')
+            self.assertEqual(requests, [])
+            confirmation = waiting['costConfirmation']
+            self.assertEqual(confirmation['estimate']['calls'], 1)
+            self.call(port, 'confirm_run_cost', {'workflowId': scope['workflowId'], 'runId': waiting['runId'],
+                    'revision': confirmation['revision'], 'confirmationId': confirmation['id'], 'allow': True})
+            result = self.wait_for_run(port, scope['workflowId'], waiting['runId'])
+            self.assertEqual(result['status'], 'completed', result)
+            self.assertEqual(len(requests), 1)
+
     def test_gif_and_svg_results_keep_their_bytes_in_history_and_mcp(self):
         from backend.services import canvas_mcp_app_data as app
 

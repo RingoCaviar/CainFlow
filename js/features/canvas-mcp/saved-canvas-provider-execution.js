@@ -24,7 +24,15 @@ import { resolveVideoExecutionInputRecord } from '../../nodes/video-execution-in
 const imageDataPattern = /^data:(image\/(?:png|jpeg|webp|gif|svg\+xml));base64,([A-Za-z0-9+/]+={0,2})$/i;
 
 import { savedExecutionError } from './saved-canvas-planning.js';
+import { requestCostUsage } from '../execution/run-cost-guard.js';
 export { savedExecutionError } from './saved-canvas-planning.js';
+
+async function reserveCost(state, node, model, provider, signal) {
+    if (!state.runCostGuard) return;
+    const { settings, usage } = requestCostUsage(node, model);
+    await state.runCostGuard.beforeSubmission(model, provider, settings, usage);
+    signal?.throwIfAborted();
+}
 
 function providerFailure(status) {
     if (status === 401) return savedExecutionError('invalid_api_key');
@@ -115,6 +123,7 @@ export async function generateSavedImages(node, inputs, { state, signal, request
         const payload = edit
             ? await buildOpenAiImageEditFormData(body, inputs, model.modelId, value => inlineImage(value))
             : JSON.stringify(body);
+        await reserveCost(state, node, model, provider, signal);
         const response = await providerResponse(requestProvider, { url, method: 'POST', headers: headersFor(provider, protocol, !edit), body: payload, signal }, attachments);
         if (protocol === 'seedream' && isSeedreamMultiResult(body)) {
             const group = groupRun.beginRequest();
@@ -158,7 +167,10 @@ export async function runSavedConversation(node, inputs, { state, signal, reques
         searchEnabled: node.data.search === true, customParams: inputs.params, attachments,
         media: getOpenAiImageContents(inputs).map(item => ({ type: 'image', url: item.image_url.url })) });
     const { text } = await requestChatCompletion(plan, {
-        fetchRef: (_path, request) => providerResponse(requestProvider, { ...request, url: plan.url }, attachments),
+        fetchRef: async (_path, request) => {
+            await reserveCost(state, node, model, provider, signal);
+            return providerResponse(requestProvider, { ...request, url: plan.url }, attachments);
+        },
         headers: headersFor(provider, protocol), signal
     });
     return text;
@@ -234,6 +246,7 @@ export async function generateSavedVideos(node, inputs, { state, signal, request
     const count = Math.max(1, parseInt(node.data.generationCount, 10) || 1);
     for (let index = 0; index < count; index++) {
         signal?.throwIfAborted();
+        await reserveCost(state, node, model, provider, signal);
         const response = await providerResponse(requestProvider, { ...request, signal });
         const creation = await response.json();
         const id = plan ? plan.parseTaskId(creation) : extractVideoTaskId(creation, protocol);

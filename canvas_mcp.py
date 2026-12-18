@@ -445,6 +445,11 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
                           **{key: value for key, value in {'nodeIds': nodeIds, 'targetNodeId': targetNodeId, 'groupId': groupId}.items() if value is not None})
 
     @mcp.tool(annotations=EDIT)
+    async def confirm_run_cost(workflowId: str, revision: str, runId: str, confirmationId: str, allow: StrictBool) -> dict[str, Any]:
+        """Confirm or decline a pending run cost estimate using its exact confirmation identity and revision."""
+        return await call('confirm_run_cost', workflowId=workflowId, revision=revision, runId=runId, confirmationId=confirmationId, allow=allow)
+
+    @mcp.tool(annotations=EDIT)
     async def stop_workflow(workflowId: str, revision: str, nodeIds: NodeIds | None = None) -> dict[str, Any]:
         """Stop MCP execution for the specified workflow or the running branches of the given nodes."""
         return await call('stop_workflow', workflowId=workflowId, revision=revision,
