@@ -22,6 +22,7 @@ export function createHistoryPreviewApi({
     downloadImage,
     copyToClipboard,
     copyImageToClipboard,
+    addToAssetKit = null,
     createImageResultActions = null,
     onImageHandoff = () => {},
     renderHistoryList,
@@ -622,7 +623,9 @@ export function createHistoryPreviewApi({
                 event.preventDefault();
                 event.stopPropagation();
                 const source = previewState.currentImageSource;
-                imageContextMenu.open(event, () => copyImageToClipboard(source));
+                const item = previewState.currentItem;
+                imageContextMenu.open(event, () => copyImageToClipboard(source),
+                    item?.imageAssetKey && addToAssetKit ? () => addToAssetKit(item) : null);
             });
             previewViewport.addEventListener('wheel', (e) => {
                 e.preventDefault();

@@ -117,11 +117,13 @@ def handle_get(handler):
     if not _authorize_storage_path(handler, path):
         return True
     if path in ('/api/storage/file-imports/text', '/api/storage/file-imports/info', '/api/storage/file-imports/content'):
-        if not desktop_security.is_desktop_session_enabled() or not desktop_security.is_api_request_authorized(handler):
-            write_error(handler, 403, '文件导入需要 CainFlow 桌面会话。')
-            return True
         query = parse_qs(parsed.query)
         scope = [(query.get(key) or [''])[0] for key in ('workflowId', 'nodeId', 'referenceId')]
+        from backend.services.asset_kit_service import is_managed_file_reference
+        if (not desktop_security.is_api_request_authorized(handler) or
+                (not desktop_security.is_desktop_session_enabled() and not is_managed_file_reference(*scope))):
+            write_error(handler, 403, '文件导入需要 CainFlow 桌面会话。')
+            return True
         version = (query.get('v') or [None])[0]
         try:
             if path.endswith('/content'):

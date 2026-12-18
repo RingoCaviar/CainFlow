@@ -78,6 +78,7 @@ import { createDesktopExit } from '../features/persistence/desktop-exit.js';
 import { createClipboardControllerApi } from '../features/ui/clipboard-controller.js';
 import { createGlobalInteractionsApi } from '../features/ui/global-interactions.js';
 import { createContextMenuControllerApi } from '../features/ui/context-menu-controller.js';
+import { createAssetKitController, prepareAssetKitNode, assetKitPorts } from '../features/workflow/asset-kit-controller.js';
 import { createCommandPalette } from '../features/ui/command-palette.js';
 import { createParameterStyleBrushApi } from '../features/ui/parameter-style-brush.js';
 import { createExecutionVisualsController } from '../canvas/execution-visuals-controller.js';
@@ -1735,6 +1736,79 @@ function getClipboardControllerApi() {
 
 let workflowViewRevision = 0;
 
+async function insertAssetKit(ids, position, targetId) {
+    if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string')) throw new Error('请选择素材。');
+    const workflowId = workflowManagerApi.getActiveWorkflowId();
+    const target = targetId && state.nodes.get(targetId);
+    const current = () => workflowId === workflowManagerApi.getActiveWorkflowId()
+        && (!targetId || state.nodes.get(targetId) === target);
+    if (target && (state.runningNodeIds?.has(targetId) || target.enabled === false || target.isClone)) throw new Error('此节点暂不能接收素材。');
+    if (target && ids.length !== 1) throw new Error('一次仅可向节点投放一个素材。');
+    const replacing = target?.type === 'ImageImport';
+    if (!position) {
+        const rect = canvasContainer.getBoundingClientRect();
+        position = viewportApi.screenToCanvas(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    }
+    const prepared = await Promise.all(ids.map((id, index) => prepareAssetKitNode(id, workflowId,
+        replacing ? targetId : `file-${crypto.randomUUID()}`, {
+            x: target && !replacing ? target.x - 310 : position.x + (index % 4) * 300,
+            y: target && !replacing ? target.y : position.y + Math.floor(index / 4) * 230
+        })));
+    if (!current()) throw new Error('工作流已切换。');
+    if (target && !replacing) {
+        const outputs = assetKitPorts(prepared[0]);
+        const compatible = [...target.el.querySelectorAll('.node-port.input')].some(input =>
+            outputs.some(output => input.dataset.type === output.type || input.dataset.type === 'any'));
+        if (!compatible) throw new Error('目标节点没有兼容的空闲输入口。');
+    }
+    const result = await getSessionManagerApi().applyCanvasBatch(async () => {
+        if (!current() || (target && state.runningNodeIds?.has(targetId))) throw new Error('目标已变化。');
+        if (replacing) {
+            if (!await target.replaceOriginalFile?.(prepared[0].fileImport, workflowId, {
+                withinCanvasBatch: true, mediaAssetKeys: prepared[0].mediaAssetKeys || []
+            })) throw new Error('已取消替换素材。');
+            selectionApi.setSelection([targetId]);
+            return { nodeIds: [targetId] };
+        }
+        const nodeIds = [];
+        for (const spec of prepared) {
+            const id = addNode(spec.type, spec.x, spec.y, spec, true);
+            if (!id) throw new Error('无法创建文件导入节点。');
+            nodeIds.push(id);
+            if (target) {
+                const inputs = [...target.el.querySelectorAll('.node-port.input')];
+                let edge = null;
+                for (const output of assetKitPorts(spec)) {
+                    for (const input of inputs) {
+                        if (input.dataset.type !== output.type && input.dataset.type !== 'any') continue;
+                        if (state.connections.some(connection => connection.to.nodeId === targetId && connection.to.port === input.dataset.port)
+                            && input.dataset.multiple !== 'true') continue;
+                        const src = { nodeId: id, portName: output.name, dataType: output.type, isOutput: true };
+                        const tgt = { nodeId: targetId, port: input.dataset.port, dir: 'input', type: input.dataset.type };
+                        if (!connectionsApi.getConnectionTargetError(src, tgt, { withinCanvasBatch: true })) {
+                            edge = { id: crypto.randomUUID(), from: { nodeId: id, port: output.name },
+                                to: { nodeId: targetId, port: input.dataset.port }, type: output.type };
+                            break;
+                        }
+                    }
+                    if (edge) break;
+                }
+                if (!edge) throw new Error('目标节点没有兼容的空闲输入口。');
+                state.connections.push(edge);
+            }
+        }
+        selectionApi.setSelection(nodeIds);
+        updateAllConnections(); updatePortStyles(); handleNodeGraphChanged();
+        return { nodeIds };
+    }, () => workflowManagerApi.persistActiveHistoryTransition({ strictRevision: true }), { persistCapturesWorkflow: true });
+    showToast('已插入素材', 'success');
+    return result;
+}
+
+function getAssetKitApi() {
+    return registry.assetKitApi;
+}
+
 function getGlobalInteractionsApi() {
     if (!registry.globalInteractionsApi) {
         registry.globalInteractionsApi = createGlobalInteractionsApi({
@@ -1751,6 +1825,7 @@ function getGlobalInteractionsApi() {
             getActiveWorkflowId: () => workflowManagerApi.getActiveWorkflowId(),
             getWorkflowViewRevision: () => workflowViewRevision,
             appendInactiveFileImports: (...args) => workflowManagerApi.appendInactiveFileImports(...args),
+            insertAssetKit,
             toggleNodesEnabled,
             toggleNodesExecutionMode,
             copyParameterStyle: (nodeId) => registry.parameterBrushApi?.copyParameterStyle(nodeId),
@@ -2017,6 +2092,8 @@ function getContextMenuControllerApi() {
             addNode,
             copySelectedNode,
             copyNodeImageToClipboard: (nodeId, source) => mediaControllerApi.copyNodeImageToClipboard(nodeId, source),
+            assetKitSource: node => getAssetKitApi()?.sourceForNode(node),
+            addToAssetKit: id => getAssetKitApi()?.receiveNode(id),
             pasteNode,
             removeNode,
             cloneNode: (nodeId, count, options) => getNodeLifecycleApi().cloneNode(nodeId, count, options),
@@ -2590,6 +2667,7 @@ historyFeature = createHistoryFeature({
     downloadImage,
     copyToClipboard,
     copyImageToClipboard: uiUtils.copyImageToClipboard,
+    addToAssetKit: item => getAssetKitApi()?.receive({ assetKey: item.imageAssetKey, name: `历史图片 ${item.id}` }),
     createImageResultActions: buildImageResultActions,
     localStorageRef: diskStorage,
     showToast
@@ -2730,6 +2808,8 @@ function copyToClipboard(text) {
     return uiUtils.copyToClipboard(text);
 }
 
+registry.assetKitApi = createAssetKitController({ panelManager, state,
+    getWorkflowId: () => workflowManagerApi.getActiveWorkflowId(), insert: insertAssetKit, showToast });
 getGlobalInteractionsApi().initGlobalInteractions();
 
 registry.executionVisualsController = createExecutionVisualsController({

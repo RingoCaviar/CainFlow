@@ -485,6 +485,13 @@ export function createCommandPalette({
             ...groupRunActions,
             ...blueprintActions,
             {
+                id: 'action:open-asset-kit',
+                category: 'action',
+                title: '打开素材夹',
+                aliases: ['素材夹', '参考素材', 'asset kit'],
+                run: () => documentRef.getElementById('btn-asset-kit')?.click()
+            },
+            {
                 id: 'action:open-workflow-snapshots',
                 category: 'action',
                 title: '打开工作流快照',

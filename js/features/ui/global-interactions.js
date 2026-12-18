@@ -1,6 +1,7 @@
 import { canUseCanvasShortcuts, isModalOrFullscreenOpen, isTextEditingTarget } from './shortcut-guard.js';
 import { AGENT_RESULT_DRAG_TYPE, takeAgentResultDrag } from '../prompt-agent/prompt-agent-result-drag.js';
 import { IMPORT_NODE_TYPE, isOriginalFileImport, normalizeFileImport } from '../workflow/file-import.js';
+import { ASSET_KIT_DRAG } from '../workflow/asset-kit-controller.js';
 
 /**
  * Handles global interactions such as image drag/drop, paste, and Escape.
@@ -25,6 +26,7 @@ export function createGlobalInteractionsApi({
     getActiveWorkflowId = () => '',
     getWorkflowViewRevision = () => 0,
     appendInactiveFileImports = () => false,
+    insertAssetKit = null,
     documentRef = document,
     windowRef = window
 }) {
@@ -96,6 +98,15 @@ export function createGlobalInteractionsApi({
 
         windowRef.addEventListener('drop', async (e) => {
             e.preventDefault();
+
+            if (Array.from(e.dataTransfer?.types || []).includes(ASSET_KIT_DRAG)) {
+                if (!e.target.closest?.('#canvas-container')) return;
+                try {
+                    const ids = JSON.parse(e.dataTransfer.getData(ASSET_KIT_DRAG));
+                    await insertAssetKit?.(ids, viewportApi.screenToCanvas(e.clientX, e.clientY), e.target.closest('.node')?.id);
+                } catch (error) { showToast(error.message || '素材投放失败。', 'warning'); }
+                return;
+            }
 
             if (Array.from(e.dataTransfer?.types || []).includes(AGENT_RESULT_DRAG_TYPE)) {
                 if (!e.target.closest?.('#canvas-container')) return;

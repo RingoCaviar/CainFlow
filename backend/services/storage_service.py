@@ -1300,6 +1300,11 @@ class StorageService(UndoMediaMixin):
                     FOREIGN KEY(asset_key) REFERENCES assets(asset_key) ON DELETE CASCADE
                 );
                 CREATE INDEX IF NOT EXISTS idx_media_asset_refs_asset ON media_asset_refs(asset_key);
+                CREATE TABLE IF NOT EXISTS asset_kit (
+                    id TEXT PRIMARY KEY,
+                    identity TEXT NOT NULL UNIQUE,
+                    record TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS workflow_snapshots (
                     workflow_id TEXT NOT NULL,
                     id TEXT NOT NULL,

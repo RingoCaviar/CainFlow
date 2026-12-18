@@ -13,9 +13,9 @@ export function createHistoryImageContextMenu({ documentRef = document, windowRe
         menu = null;
     }
 
-    function open(event, copy) {
+    function open(event, copy, addToAssetKit) {
         close();
-        if (!documentRef.body || typeof copy !== 'function') return;
+        if (!documentRef.body || (typeof copy !== 'function' && typeof addToAssetKit !== 'function')) return;
         menu = documentRef.createElement('div');
         menu.className = 'context-menu history-image-context-menu';
         menu.setAttribute('role', 'menu');
@@ -47,7 +47,14 @@ export function createHistoryImageContextMenu({ documentRef = document, windowRe
             }
             runCopy(copyEvent);
         });
-        menu.appendChild(action);
+        if (typeof copy === 'function') menu.appendChild(action);
+        if (typeof addToAssetKit === 'function') {
+            const add = documentRef.createElement('button');
+            add.type = 'button'; add.className = 'context-menu-item'; add.textContent = '收入素材夹';
+            add.setAttribute('role', 'menuitem');
+            add.addEventListener('click', event => { event.stopPropagation(); close(); void addToAssetKit(); });
+            menu.appendChild(add);
+        }
         documentRef.body.appendChild(menu);
         surfaces?.openPopover('history-image', { element: menu, trigger: event.target, close });
 

@@ -64,6 +64,8 @@ export function createContextMenuControllerApi({
     addNode,
     copySelectedNode = null,
     copyNodeImageToClipboard = null,
+    assetKitSource = () => null,
+    addToAssetKit = null,
     pasteNode = null,
     removeNode = null,
     cloneNode = null,
@@ -148,6 +150,7 @@ export function createContextMenuControllerApi({
         const deleteItem = documentRef.getElementById('context-menu-delete-nodes');
         const divider = documentRef.getElementById('context-menu-node-divider');
         const targetNode = state.contextMenuNodeId ? state.nodes.get(state.contextMenuNodeId) : null;
+        setElementVisible(documentRef.getElementById('context-menu-add-asset-kit'), Boolean(assetKitSource(targetNode)));
         const isCloneTarget = targetNode?.isClone === true;
         const hasMultiSelection = state.selectedNodes.size > 1;
         const showRunToHere = hasNodeTarget && !hasMultiSelection;
@@ -945,6 +948,10 @@ export function createContextMenuControllerApi({
 
             if (item.id === 'context-menu-copy-image') {
                 if (state.contextMenuNodeId) void copyNodeImageToClipboard(state.contextMenuNodeId, state.contextMenuImageSource);
+                return;
+            }
+            if (item.id === 'context-menu-add-asset-kit') {
+                if (state.contextMenuNodeId) void addToAssetKit?.(state.contextMenuNodeId);
                 return;
             }
 

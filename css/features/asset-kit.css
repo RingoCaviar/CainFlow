@@ -1,0 +1,11 @@
+.asset-kit-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 12px; border-bottom: 1px solid var(--panel-border); }
+.asset-kit-controls input, .asset-kit-controls select { min-width: 0; padding: 7px; color: var(--text-primary); background: var(--panel-input-bg); border: 1px solid var(--panel-input-border); border-radius: 6px; }
+.asset-kit-controls #asset-kit-search, .asset-kit-controls #asset-kit-group, .asset-kit-controls #asset-kit-status { grid-column: 1 / -1; }
+.asset-kit-controls #asset-kit-status { margin: 0; font-size: 12px; }
+.asset-kit-items { display: flex; flex-direction: column; gap: 8px; padding: 10px; overflow-y: auto; }
+.asset-kit-item { display: grid; grid-template-columns: 48px 1fr; align-items: start; gap: 8px; padding: 8px; border: 1px solid var(--panel-border); border-radius: 8px; }
+.asset-kit-item.selected { outline: 2px solid var(--accent-color); }
+.asset-kit-item img { width: 48px; height: 48px; object-fit: contain; border-radius: 4px; }
+.asset-kit-item label { min-width: 0; overflow-wrap: anywhere; }
+.asset-kit-item small { display: block; color: var(--text-secondary); }
+.asset-kit-item-actions { display: flex; flex-wrap: wrap; gap: 6px; grid-column: 1 / -1; }

@@ -8,6 +8,7 @@ export function createPanelManager(documentRef = document, canvasContainer = nul
     const surfaces = getSurfaceCoordinator(documentRef);
     const panels = {
         history: { id: 'history-sidebar', btn: 'btn-history' },
+        assetKit: { id: 'asset-kit-drawer', btn: 'btn-asset-kit' },
         workflow: { id: 'workflow-sidebar', btn: 'btn-toggle-workflow' },
         cache: { id: 'cache-sidebar', btn: 'btn-toggle-cache' },
         statistics: { id: 'statistics-sidebar', btn: 'btn-toggle-statistics' },

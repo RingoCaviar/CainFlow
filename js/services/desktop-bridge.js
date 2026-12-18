@@ -90,6 +90,7 @@ export async function initializeDesktopBridge() {
         openExternal: (url) => api.open_external(url),
         openFileImport: (workflowId, nodeId, referenceId) => api.open_file_import(workflowId, nodeId, referenceId),
         chooseFileImport: (workflowId, nodeId) => api.choose_file_import(workflowId, nodeId),
+        chooseAssetKitFiles: (group, entryId = null) => api.choose_asset_kit_files(group, entryId),
         setTaskbarStatus: async (status) => {
             const documentRef = globalThis.document;
             if (!documentRef?.hidden && documentRef?.hasFocus?.()) return false;

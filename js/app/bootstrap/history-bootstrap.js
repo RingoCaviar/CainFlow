@@ -25,6 +25,7 @@ export function createHistoryFeature({
     downloadImage,
     copyToClipboard,
     copyImageToClipboard,
+    addToAssetKit,
     createImageResultActions,
     localStorageRef,
     showToast
@@ -61,6 +62,7 @@ export function createHistoryFeature({
                 createVideoThumbnail,
                 updateHistoryThumb,
                 regenerateHistoryVideoThumbnail,
+                addToAssetKit,
                 openHistoryPreview: (item) => historyPreviewApi.openHistoryPreview(item),
                 deleteHistoryEntry
             });
@@ -116,6 +118,7 @@ export function createHistoryFeature({
         downloadImage,
         copyToClipboard,
         copyImageToClipboard,
+        addToAssetKit,
         createImageResultActions,
         localStorageRef,
         onImageHandoff: () => registry.historyFullscreenApi?.close(),

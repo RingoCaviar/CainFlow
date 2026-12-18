@@ -1310,7 +1310,7 @@ export function createNodeLifecycleApi({
         const canChange = workflowId => isCurrent() && getActiveWorkflowId() === workflowId
             && !state.runningNodeIds?.has(id) && nodeData.enabled !== false && !nodeData.isClone;
         let changing = false;
-        async function changeSource(candidate, mode, workflowId = getActiveWorkflowId(), { imageUrl, isCurrentDraft } = {}) {
+        async function changeSource(candidate, mode, workflowId = getActiveWorkflowId(), { imageUrl, isCurrentDraft, withinCanvasBatch = false, mediaAssetKeys = [] } = {}) {
             const canApply = () => canChange(workflowId) && (!isCurrentDraft || isCurrentDraft());
             if (!canApply() || changing) return false;
             changing = true;
@@ -1359,9 +1359,10 @@ export function createNodeLifecycleApi({
                     if (currentConflicts.some(edge => !conflicts.includes(edge))) return false;
                     conflicts = currentConflicts;
                 }
-                pushHistory();
+                if (!withinCanvasBatch) pushHistory();
                 if (candidate) nodeData.prepareOriginalFileImport?.();
                 nodeData.fileImport = candidate;
+                if (mediaAssetKeys.length) nodeData.data.mediaAssetKeys = mediaAssetKeys.slice();
                 nodeData.importMode = mode;
                 if (mode === 'url' && imageUrl) nodeData.imageUrl = imageUrl;
                 nodeData.syncImportMode?.();
@@ -1386,7 +1387,7 @@ export function createNodeLifecycleApi({
                 changing = false;
             }
         }
-        nodeData.replaceOriginalFile = (candidate, workflowId) => changeSource(candidate, 'original', workflowId);
+        nodeData.replaceOriginalFile = (candidate, workflowId, options) => changeSource(candidate, 'original', workflowId, options);
         nodeData.changeFromOriginalFile = (mode, options) => changeSource(null, mode, undefined, options);
         bindFileImportNode({ node: nodeData, getWorkflowId: getActiveWorkflowId, windowRef, isCurrent,
             onImageChanged: () => onOriginalImageChanged(id),

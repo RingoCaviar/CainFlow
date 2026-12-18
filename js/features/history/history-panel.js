@@ -3,6 +3,7 @@ import { startHistoryImageDrag } from './history-reference.js';
 import { confirmAction } from '../ui/app-dialogs.js';
 import { buildHistoryCardMarkup, needsHistoryVideoThumbnail } from './history-utils.js';
 import { createHistoryVideoContextMenu } from './history-video-context-menu.js';
+import { createHistoryImageContextMenu } from './history-image-context-menu.js';
 
 /**
  * 管理轻量级历史侧栏。
@@ -18,6 +19,7 @@ export function createHistoryPanelApi({
     createVideoThumbnail = null,
     updateHistoryThumb = null,
     regenerateHistoryVideoThumbnail = null,
+    addToAssetKit = null,
     openHistoryPreview,
     deleteHistoryEntry,
     documentRef = document,
@@ -27,6 +29,7 @@ export function createHistoryPanelApi({
     let renderToken = 0;
     let sidebarObserver = null;
     const videoContextMenu = createHistoryVideoContextMenu({ documentRef, windowRef });
+    const imageContextMenu = createHistoryImageContextMenu({ documentRef, windowRef });
 
     function applyHistoryGridCols(cols) {
         let normalized = Number(cols) || 2;
@@ -139,7 +142,15 @@ export function createHistoryPanelApi({
 
         list.oncontextmenu = async (event) => {
             const card = event.target.closest('.history-card');
-            if (!card || card.dataset.mediaType !== 'video' || typeof regenerateHistoryVideoThumbnail !== 'function') return;
+            if (!card) return;
+            if (card.dataset.mediaType !== 'video' && addToAssetKit) {
+                const item = itemsById.get(Number(card.dataset.id)) || await getHistoryEntry(Number(card.dataset.id));
+                if (!item?.imageAssetKey) return;
+                event.preventDefault();
+                imageContextMenu.open(event, null, () => addToAssetKit(item));
+                return;
+            }
+            if (card.dataset.mediaType !== 'video' || typeof regenerateHistoryVideoThumbnail !== 'function') return;
             event.preventDefault();
             videoContextMenu.open(event, () => regenerateHistoryVideoThumbnail(Number(card.dataset.id)));
         };

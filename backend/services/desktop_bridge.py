@@ -277,6 +277,16 @@ class DesktopBridge:
         picked = self._window.create_file_dialog(self._webview.OPEN_DIALOG, allow_multiple=False)
         return file_imports().register(workflow_id, node_id, picked[0]) if picked else None
 
+    def choose_asset_kit_files(self, group='', entry_id=None):
+        if sys.platform != 'win32' or not self._window:
+            return []
+        from backend.services.asset_kit_service import asset_kit
+        picked = self._window.create_file_dialog(self._webview.OPEN_DIALOG, allow_multiple=not entry_id)
+        kit = asset_kit()
+        if entry_id:
+            return [kit.update(entry_id, path=picked[0])] if picked else []
+        return [kit.add(path=path, group=group) for path in picked or []]
+
     def open_directory(self, path):
         target = os.path.realpath(str(path or ''))
         allowed = [

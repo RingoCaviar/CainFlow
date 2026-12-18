@@ -76,6 +76,7 @@
     <link rel="stylesheet" href="css/features/canvas-organization.css">
     <link rel="stylesheet" href="css/features/subflow-blueprints.css">
     <link rel="stylesheet" href="css/features/workflow-snapshots.css">
+    <link rel="stylesheet" href="css/features/asset-kit.css">
     <link rel="stylesheet" href="css/components/form-controls.css">
     <script type="module">
         import { APP_VERSION, APP_VERSION_NUMBER } from './js/core/constants.js';
@@ -261,6 +262,7 @@
             </div>
             <div class="toolbar-canvas-only toolbar-action-group toolbar-workflow-group" role="group" aria-label="创作">
                 <button id="btn-history" class="btn btn-ghost" title="查看生成历史"><svg class="icon-sm"><use href="#icon-history" /></svg>历史</button>
+                <button id="btn-asset-kit" class="btn btn-ghost" type="button" aria-controls="asset-kit-drawer" aria-expanded="false">素材夹</button>
                 <button id="btn-prompt-agent" class="btn btn-ghost" type="button" aria-controls="prompt-agent-panel" aria-expanded="false" title="打开提示词 Agent">Agent</button>
             </div>
             <div class="toolbar-canvas-only toolbar-action-group toolbar-global-group" role="group" aria-label="工具与设置">
@@ -691,6 +693,18 @@
                 </div>
             </div>
 
+            <aside id="asset-kit-drawer" class="drawer" aria-label="素材夹" aria-hidden="true" inert>
+                <div class="drawer-header"><h3>素材夹</h3><button id="asset-kit-close" class="icon-btn" type="button" aria-label="关闭素材夹">×</button></div>
+                <div class="asset-kit-controls">
+                    <input id="asset-kit-search" type="search" placeholder="搜索名称或标签" aria-label="搜索素材">
+                    <select id="asset-kit-filter" aria-label="筛选分组"><option value="*">全部分组</option></select>
+                    <input id="asset-kit-group" placeholder="收入分组（可选）" aria-label="收入分组">
+                    <button id="asset-kit-add" class="btn btn-ghost" type="button">选择文件</button>
+                    <button id="asset-kit-insert" class="btn btn-primary" type="button">插入画布</button>
+                    <p id="asset-kit-status" role="status"></p>
+                </div>
+                <div id="asset-kit-items" class="drawer-content asset-kit-items"></div>
+            </aside>
             <!-- History Sidebar -->
             <div id="history-sidebar" class="drawer">
                 <div class="drawer-header">
@@ -1113,6 +1127,7 @@
                 </svg>
                 复制图片
             </div>
+            <div class="context-menu-item" id="context-menu-add-asset-kit">收入素材夹</div>
             <div class="context-menu-item" id="context-menu-paste-nodes">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2Z"></path><path d="M14 3v5h5"></path><path d="M8 13h8M8 17h6"></path>
