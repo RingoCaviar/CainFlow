@@ -1504,6 +1504,7 @@ const cainflowAppActions = createCainflowAppActions({
     onHistoryNote: result => historyFeature.refreshHistoryAfterNote(result),
     promptLibrary: getPromptLibraryApi,
     blueprintApi: () => getBlueprintApi().automation,
+    snapshotApi: () => registry.workflowSnapshotApi.automation,
     importHistory: createHistoryCanvasImporter({
         canvasAdapter: promptAgentCanvasAdapter, listHistoryImages, getHistoryImageBlob,
         saveWorkflowNodeMediaAsset, cancelWorkflowNodeMediaOperation,

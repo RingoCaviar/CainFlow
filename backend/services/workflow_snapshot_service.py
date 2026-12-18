@@ -1,6 +1,7 @@
 """Named canvas milestones and their durable media references."""
 import hashlib
 import json
+import re
 import time
 import uuid
 from datetime import datetime
@@ -51,13 +52,15 @@ class WorkflowSnapshots:
                    (owner_id,))
         db.execute('DELETE FROM workflow_snapshots WHERE workflow_id=? AND id=?', (workflow_id, snapshot_id))
 
-    def create(self, workflow_id, document, name='', description='', kind='manual', target_id=None):
+    def create(self, workflow_id, document, name='', description='', kind='manual', target_id=None, expected_hash=None):
         if kind not in ('manual', 'auto_safety') or not isinstance(name, str) or not isinstance(description, str):
             raise ValueError('快照参数无效。')
         graph = canvas_document(document)
         if document.get('workflowId') != workflow_id:
             raise ValueError('工作流已切换。')
         digest = content_hash(graph)
+        if expected_hash is not None and digest != expected_hash:
+            raise ValueError('画布内容已变化，请重新查看快照差异。')
         snapshot_id = uuid.uuid4().hex
         now = time.time_ns()
         record = {'id': snapshot_id, 'name': name.strip()[:80] or datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
@@ -75,6 +78,8 @@ class WorkflowSnapshots:
                                     (workflow_id,)).fetchone()
                 target = db.execute('SELECT content_hash FROM workflow_snapshots WHERE workflow_id=? AND id=?',
                                     (workflow_id, target_id)).fetchone()
+                if expected_hash is not None and target is None:
+                    raise ValueError('目标快照已删除，请重新查看快照列表。')
                 if any(row and row['content_hash'] == digest for row in (recent, target)):
                     return None
             db.execute('INSERT INTO workflow_snapshots VALUES (?, ?, ?, ?, ?, ?)',
@@ -133,6 +138,73 @@ class WorkflowSnapshots:
         if row is None:
             raise ValueError('找不到工作流快照。')
         return json.loads(row['record'])
+
+    def derive(self, workflow_id, snapshot_id, name):
+        from backend.services.canvas_mcp_storage import (
+            create_saved_workflow, save_saved_workflow, _owner_manifest, workflow_media_exists
+        )
+        from backend.services.workflow_service import delete_workflow
+
+        # Keep the source references alive until the independent workflow owns them.
+        with self.storage._lock:
+            record = self.get(workflow_id, snapshot_id)
+            created = create_saved_workflow(name)
+            document = {**record['document'], 'workflowId': created['workflowId']}
+            try:
+                owners, _ = _owner_manifest(document, None)
+                for owner in owners:
+                    owner['assetKeys'] = [key for key in owner['assetKeys'] if workflow_media_exists(key)]
+                saved = save_saved_workflow(created['workflowId'], created['revision'], document, owner_lists=owners)
+                if saved.get('ownershipPending'):
+                    raise ValueError('副本媒体引用未能完成保存。')
+            except Exception:
+                delete_workflow(created['name'])
+                self.storage.release_workflow_media_references(created['workflowId'])
+                raise
+            return {'workflowId': saved['workflowId'], 'name': saved['name']}
+
+    @staticmethod
+    def public_summary(record):
+        # Metadata is user-supplied; avoid returning file paths or obvious secrets.
+        def label(value, fallback=''):
+            return value if isinstance(value, str) and not re.search(
+                r'[\\/]|(?:basic|bearer)\s|sk-|api[_ -]?key|token|secret|pass(?:word|wd)|pwd|authorization|密钥|密码|令牌', value, re.I
+            ) else fallback
+        result = {key: record[key] for key in ('id', 'kind', 'createdAt', 'summary', 'diff') if key in record}
+        result['name'] = label(record.get('name'), '工作流快照')
+        result['description'] = label(record.get('description'))
+        return result
+
+    def automation(self, action, workflow_id, document, args):
+        if action == 'list_snapshots':
+            offset, limit = args.get('offset', 0), args.get('limit', 20)
+            if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 50:
+                raise ValueError('分页参数无效。')
+            current = canvas_document(document)
+            snapshot_id = args.get('snapshotId')
+            if snapshot_id is not None:
+                if not isinstance(snapshot_id, str) or not re.fullmatch(r'[0-9a-f]{32}', snapshot_id):
+                    raise ValueError('请使用快照列表中的 ID。')
+                rows = [self._summary(self.get(workflow_id, snapshot_id), current)]
+            else:
+                rows = self.list(workflow_id, current)['snapshots']
+            page = rows[offset:offset + limit]
+            return {'snapshots': [self.public_summary(row) for row in page], 'total': len(rows),
+                    'currentHash': content_hash(current),
+                    'nextOffset': offset + len(page) if offset + len(page) < len(rows) else None}
+        name = args.get('name')
+        if not isinstance(name, str) or not name.strip() or len(name) > (80 if action == 'create_snapshot' else 120):
+            raise ValueError('请输入有效的名称。')
+        if action == 'create_snapshot':
+            description = args.get('description', '')
+            if not isinstance(description, str) or len(description) > 500:
+                raise ValueError('快照备注无效。')
+            return self.public_summary(self.create(workflow_id, document, name, description))
+        if action == 'derive_snapshot':
+            if not isinstance(args.get('snapshotId'), str) or not re.fullmatch(r'[0-9a-f]{32}', args['snapshotId']):
+                raise ValueError('请使用快照列表中的 ID。')
+            return self.derive(workflow_id, args['snapshotId'], name)
+        raise ValueError('未知的快照操作。')
 
     def update(self, workflow_id, snapshot_id, name=None, description=None, kind=None):
         self.storage.initialize()

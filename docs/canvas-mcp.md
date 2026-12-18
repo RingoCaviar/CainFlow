@@ -71,6 +71,9 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 | `get_blueprint` | 按 `blueprintId` 查看节点类型、执行状态、内部连线和分组结构。 |
 | `save_blueprint` | 从已保存工作流的 `nodeIds` 或 `groupId` 新建片段。 |
 | `insert_blueprint` | 按 `blueprintId` 插入独立副本并返回新节点 ID 和资源提示。 |
+| `list_snapshots` | 查看已保存工作流的快照摘要和差异。支持分页及按 `snapshotId` 查询。 |
+| `create_snapshot` | 创建命名检查点，保留当前保存版本及媒体引用。 |
+| `derive_snapshot` | 从快照创建独立工作流，保留结果及冻结状态。 |
 | `edit_canvas` | 用 `workflowId`、`revision` 应用 v1 方案。支持新增、就地编辑、删除和连线。返回新的画布版本和步骤对应的实际节点 ID。 |
 | `generate_image_batch` | 使用同一条提示词逐张处理 `sourceNodeIds` 指定的来源。一次建图，可同时启动新批次。 |
 | `run_workflow` | 启动指定工作流，或指定 `nodeIds` 只运行这些节点，或指定 `targetNodeId` 运行到该节点。返回 `runId`。 |
@@ -136,6 +139,14 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 - 插入后检查 `degradedNodes` 中需检查模型的节点，以及 `unboundFileNodeIds` 中需定位原文件的节点。将返回的新版本传给 `undo_canvas` 可一次撤销整次插入。
 
 内置 Agent 可直接输入「把选中节点保存为工作流片段『精修』」「列出工作流片段」「查看工作流片段 ID bp_123」。把示例 ID 换成列表中的 ID。「预览插入工作流片段 ID bp_123」会展示确认卡片，「插入工作流片段 ID bp_123」会直接插入并保存。
+
+## 工作流快照
+
+使用 `list_snapshots(workflowId)` 查询快照，返回节点、连线、分组、便签、结果数和相对当前保存画布的差异。差异中的新增、删除与变更表示当前画布相对快照的变化。可传 `snapshotId` 查询特定快照，或传 `offset` 和 `limit` 分页。默认每页 20 项。
+
+创建快照需提供 `workflowId`、`revision`、`name`，可附 `description`。派生副本需提供相同的版本范围、快照 ID 与新工作流名称。两种操作均保持源工作流版本不变。
+
+内置 Agent 可接受「列出工作流快照」「创建工作流快照『检查点』」「基于工作流快照 ID <列表中的ID> 新建副本『名称』」。Agent 请求恢复时展示差异卡，用户确认后才原地恢复。删除由快照管理界面处理。MCP 仅开放查询、创建和派生。
 
 ## 导入历史图片与套用库提示词
 

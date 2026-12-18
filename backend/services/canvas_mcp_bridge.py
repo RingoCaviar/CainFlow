@@ -32,6 +32,9 @@ METHOD_ARGUMENTS = {
     'get_blueprint': {'blueprintId'},
     'insert_blueprint': REVISION_SCOPE | {'blueprintId'},
     'save_blueprint': REVISION_SCOPE | {'nodeIds', 'groupId', 'name', 'description', 'tags'},
+    'list_snapshots': REVISION_SCOPE | {'offset', 'limit', 'snapshotId'},
+    'create_snapshot': REVISION_SCOPE | {'name', 'description'},
+    'derive_snapshot': REVISION_SCOPE | {'snapshotId', 'name'},
     'save_prompt': {'name', 'content'},
     'apply_prompt': REVISION_SCOPE | {'nodeId', 'promptId', 'name', 'target'},
     'edit_canvas': REVISION_SCOPE | {'plan'},
@@ -44,8 +47,8 @@ METHOD_ARGUMENTS = {
     'get_run_image': RUN_SCOPE | {'nodeId', 'index'},
 }
 EDITS = {'edit_canvas', 'generate_image_batch', 'import_history', 'apply_prompt', 'insert_blueprint'}
-REQUIRE_REVISION = EDITS | {'save_blueprint', 'run_workflow', 'stop_workflow', 'undo_canvas', 'redo_canvas'}
-SCOPED = REQUIRE_REVISION | {'read_canvas', 'get_workflow_run', 'get_run_image'}
+REQUIRE_REVISION = EDITS | {'save_blueprint', 'create_snapshot', 'derive_snapshot', 'run_workflow', 'stop_workflow', 'undo_canvas', 'redo_canvas'}
+SCOPED = REQUIRE_REVISION | {'read_canvas', 'list_snapshots', 'get_workflow_run', 'get_run_image'}
 OFFSET_KEYS = {'offset', 'textOffset', 'connectionOffset', 'assetOffset', 'index'}
 IMAGE_PREFIX = re.compile(r'^data:(image/(?:png|jpeg|webp|gif|svg\+xml));base64,', re.IGNORECASE)
 SAFE_CODE = re.compile(r'^[a-z][a-z0-9_]{0,63}$')
@@ -188,6 +191,15 @@ class CanvasMcpService:
         if method in ('get_workflow_run', 'get_run_image'):
             return self._run_result(method, args)
         workflow_id = args['workflowId']
+        if method in ('list_snapshots', 'create_snapshot', 'derive_snapshot'):
+            from backend.services.workflow_snapshot_service import snapshots
+            with self._edits:
+                self._require_open()
+                saved = self._read(workflow_id, args.get('revision'))
+                result = snapshots.automation(method, workflow_id, saved['document'], args)
+                if method != 'derive_snapshot':
+                    result.update(_scope(saved))
+                return result
         if method == 'read_canvas':
             saved = self._read(workflow_id, args.get('revision'))
             return self._worker(method, args, saved)['result']

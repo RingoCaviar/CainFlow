@@ -218,6 +218,59 @@ test('Agent and MCP share blueprints, preview before confirmation and persist in
     });
 });
 
+test('snapshot Agent and MCP share checkpoints and require a fresh confirmation before restoring', { timeout: 45000 }, async () => {
+    const name = 'Snapshot exchange';
+    const document = { workflowId: 'snapshot-exchange', mediaOwnershipRevision: 1, connections: [],
+        nodes: [{ id: 'source', type: 'Text', text: 'first', x: 40, y: 50 }] };
+    await withMcpBrowser(restoredWorkflow(name, document, { models: [], providers: [] }), async (app, call) => {
+        await seedSavedWorkflow(app.server, name, document);
+        const read = () => call('read_canvas', { workflowId: document.workflowId });
+        const message = text => app.waitFor(`document.getElementById('prompt-agent-messages').textContent.includes(${JSON.stringify(text)})`);
+        await sendLocalAgentCommand(app, '创建工作流快照「Agent 检查点」');
+        await message('已创建工作流快照「Agent 检查点」');
+        const page = await call('list_snapshots', scope(await read()));
+        assert.equal(page.snapshots.length, 1);
+        const first = page.snapshots[0];
+        const second = await call('create_snapshot', { ...scope(await read()), name: 'MCP 检查点' });
+        await sendLocalAgentCommand(app, '列出工作流快照');
+        await message(second.id);
+        const changeText = value => app.evaluate(`(() => {
+            const input = document.getElementById('source-text');
+            input.value = ${JSON.stringify(value)};
+            input.dispatchEvent(new Event('input', {bubbles:true}));
+        })()`);
+        await changeText('second');
+        await sendLocalAgentCommand(app, '直接恢复工作流快照 ID ' + first.id);
+        await message('确认恢复');
+        assert.equal(await app.evaluate("document.getElementById('source-text').value"), 'second');
+        await message('还原 1 个变更节点');
+        await app.evaluate("[...document.querySelectorAll('#prompt-agent-messages .prompt-agent-canvas-plan button')].find(button=>button.textContent==='取消').click()");
+        await message('已取消恢复');
+        assert.equal(await app.evaluate("document.getElementById('source-text').value"), 'second');
+        await sendLocalAgentCommand(app, '恢复工作流快照 ID ' + first.id);
+        await app.waitFor("document.querySelectorAll('#prompt-agent-messages .prompt-agent-canvas-plan').length === 2");
+        await changeText('third');
+        const confirm = () => app.evaluate("[...document.querySelectorAll('#prompt-agent-messages .prompt-agent-canvas-plan button')].filter(button=>button.textContent==='确认恢复').at(-1).click()");
+        await confirm();
+        await message('画布内容已变化');
+        assert.equal(await app.evaluate("document.getElementById('source-text').value"), 'third');
+        await sendLocalAgentCommand(app, '恢复工作流快照 ID ' + first.id);
+        await app.waitFor("document.querySelectorAll('#prompt-agent-messages .prompt-agent-canvas-plan').length === 3");
+        await confirm();
+        await message('已恢复工作流快照');
+        assert.equal((await read()).nodes[0].parameters.text, 'first');
+        const after = await call('list_snapshots', scope(await read()));
+        assert.equal(after.snapshots.filter(item => item.kind === 'auto_safety').length, 1);
+        await sendLocalAgentCommand(app, '基于工作流快照 ID ' + second.id + ' 新建副本「Agent 副本」');
+        await message('已新建工作流「Agent 副本」');
+        const copy = await call('derive_snapshot', { ...scope(await read()), snapshotId: first.id, name: 'MCP 副本' });
+        assert.equal((await call('read_canvas', { workflowId: copy.workflowId })).nodes[0].parameters.text, 'first');
+        await sendLocalAgentCommand(app, '撤销上一步');
+        await message('已撤销上一步画布操作');
+        assert.equal((await read()).nodes[0].parameters.text, 'third');
+    });
+});
+
 test('Agent and saved-workflow MCP share workflow files, history notes and prompt presets without a model', { timeout: 45000 }, async () => {
     const name = 'Original';
     const document = { workflowId: 'app-actions-original', mediaOwnershipRevision: 1, connections: [],

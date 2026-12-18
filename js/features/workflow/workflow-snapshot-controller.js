@@ -10,10 +10,10 @@ export function createWorkflowSnapshotController({ getDocument, getWorkflowId, i
     let workflowId;
     let busy = false;
 
-    async function request(action, args = {}) {
+    async function request(action, args = {}, sourceId = workflowId) {
         const response = await fetchRef('/api/workflow-snapshots', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action, workflowId, ...args })
+            body: JSON.stringify({ action, workflowId: sourceId, ...args })
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || '快照操作失败。');
@@ -24,6 +24,50 @@ export function createWorkflowSnapshotController({ getDocument, getWorkflowId, i
         if (getWorkflowId() !== workflowId) throw new Error('工作流已切换，请重新打开快照列表。');
         return getDocument();
     }
+
+    async function applyRestore(sourceId, snapshotId, currentDocument, isCurrent, expectedHash) {
+        if (!isCurrent()) throw new Error('工作流已切换，请重新查看快照差异。');
+        if (isRunning()) throw new Error('工作流正在运行，请停止后再恢复。');
+        const target = await request('get', { snapshotId }, sourceId);
+        if (!isCurrent()) throw new Error('工作流已切换，请重新查看快照差异。');
+        if (isRunning()) throw new Error('工作流正在运行，请停止后再恢复。');
+        return restore(target.document, async () => {
+            if (!isCurrent()) throw new Error('工作流已切换，请重新查看快照差异。');
+            await request('protect', { snapshotId, document: currentDocument(), expectedHash }, sourceId);
+            if (!isCurrent()) throw new Error('工作流已切换，请重新查看快照差异。');
+        });
+    }
+
+    const automation = {
+        async dispatch(method, args, { context, isCurrent }) {
+            const sourceId = context.workflowId;
+            const active = () => isCurrent() && getWorkflowId() === sourceId;
+            const currentDocument = () => {
+                if (!active()) throw new Error('工作流已切换，请重新发起快照操作。');
+                return getDocument();
+            };
+            if (method === 'prepare_restore_snapshot') {
+                const page = await request('list_snapshots', {
+                    snapshotId: args.snapshotId, document: currentDocument()
+                }, sourceId);
+                if (!active()) throw new Error('工作流已切换，请重新查看快照差异。');
+                const item = page.snapshots[0];
+                if (!item) throw new Error('找不到工作流快照。');
+                return { ...item, apply: confirmed => {
+                    const stillCurrent = () => confirmed() && getWorkflowId() === sourceId;
+                    return applyRestore(sourceId, item.id, () => {
+                        if (!stillCurrent()) throw new Error('工作流已切换，请重新查看快照差异。');
+                        return getDocument();
+                    }, stillCurrent, page.currentHash);
+                } };
+            }
+            if (!['list_snapshots', 'create_snapshot', 'derive_snapshot'].includes(method)) throw new Error('未知的快照操作。');
+            const document = currentDocument();
+            const result = await request(method, { ...args, document }, sourceId);
+            if (method === 'derive_snapshot') await onDerived(result);
+            return result;
+        }
+    };
 
     function append(parent, tag, text, className) {
         const node = documentRef.createElement(tag);
@@ -79,10 +123,9 @@ export function createWorkflowSnapshotController({ getDocument, getWorkflowId, i
                     message: '将当前画布恢复到「' + item.name + '」。', note: '未归档改动将创建自动保护快照，本次恢复可撤销。',
                     confirmLabel: '确认恢复' })) return;
                 void perform(async () => {
-                    const target = await request('get', { snapshotId: item.id });
-                    if (isRunning()) throw new Error('工作流正在运行，请停止后再恢复。');
-                    current();
-                    const restored = await restore(target.document, () => request('protect', { snapshotId: item.id, document: current() }));
+                    const sourceId = workflowId;
+                    const restored = await applyRestore(sourceId, item.id, current,
+                        () => workflowId === sourceId && getWorkflowId() === sourceId);
                     showToast(restored.missingCount ? '已恢复工作流快照，部分媒体缺失' : '已恢复工作流快照',
                         restored.missingCount ? 'warning' : 'success');
                 });
@@ -123,5 +166,5 @@ export function createWorkflowSnapshotController({ getDocument, getWorkflowId, i
     el('btn-create-snapshot').addEventListener('click', () => perform(() => request('create', {
         document: current(), name: el('snapshot-name').value, description: el('snapshot-description').value
     })));
-    return { open };
+    return { open, automation };
 }

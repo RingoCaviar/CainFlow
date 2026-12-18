@@ -192,6 +192,8 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
     mcp = MCPServer('CainFlow Canvas', instructions=(
         'Control saved workflows while the local CainFlow service is running. Editor windows can be closed. '
         'Use list_workflows to find the target workflowId, then read_canvas for that ID. '
+        'Use list_snapshots for checkpoint summaries and differences, create_snapshot to make a checkpoint, '
+        'and derive_snapshot to create an independent workflow. Restoring and deleting snapshots require the editor. '
         'Use list_blueprints and get_blueprint to inspect reusable subflows. Insert independent copies with '
         'insert_blueprint or create a new entry with save_blueprint. Replacement and deletion are editor-only. '
         'Pass workflowId and revision for edits, execution and read_canvas pagination. Read again after a stale revision. '
@@ -215,6 +217,29 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
 
     async def call(method, **args):
         return await asyncio.to_thread(call_canvas, port, token, method, args)
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def list_snapshots(workflowId: str, revision: str | None = None, offset: Offset = 0,
+                             limit: PageSize = 20, snapshotId: str | None = None) -> dict[str, Any]:
+        """Inspect named workflow checkpoints and differences relative to the saved canvas."""
+        args = {'workflowId': workflowId, 'offset': offset, 'limit': limit}
+        if revision is not None:
+            args['revision'] = revision
+        if snapshotId is not None:
+            args['snapshotId'] = snapshotId
+        return await call('list_snapshots', **args)
+
+    @mcp.tool(annotations=CREATE)
+    async def create_snapshot(workflowId: str, revision: str, name: Annotated[str, Field(min_length=1, max_length=80)],
+                              description: Annotated[str, Field(max_length=500)] = '') -> dict[str, Any]:
+        """Save the current saved canvas as a named checkpoint; keep its workflow revision unchanged."""
+        return await call('create_snapshot', workflowId=workflowId, revision=revision, name=name, description=description)
+
+    @mcp.tool(annotations=CREATE)
+    async def derive_snapshot(workflowId: str, revision: str, snapshotId: str,
+                              name: Annotated[str, Field(min_length=1, max_length=120)]) -> dict[str, Any]:
+        """Create an independent workflow from a snapshot, including frozen results and media references."""
+        return await call('derive_snapshot', workflowId=workflowId, revision=revision, snapshotId=snapshotId, name=name)
 
     @mcp.tool(annotations=READ_ONLY)
     async def list_blueprints(query: Annotated[str, Field(max_length=200)] = '',

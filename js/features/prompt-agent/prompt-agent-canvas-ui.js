@@ -7,6 +7,27 @@ import { isCanvasGraphOnlyStep } from './prompt-agent-canvas-plan.js';
 import { isPromptLibraryWrite } from './prompt-agent-apply-library-prompt.js';
 
 export function renderBlueprintPreview({ documentRef, parent, preview, isCurrent }) {
+    const { nodeCount, connectionCount, nodeTypes, noteCount, hasGroup, hasUnboundFileImports } = preview.summary;
+    const lines = ['新增 ' + nodeCount + ' 个节点、' + connectionCount + ' 条连线、' + noteCount + ' 张便签',
+        Object.entries(nodeTypes).map(([type, count]) => type + ' ×' + count).join(' · ')];
+    if (hasGroup) lines.push('保留节点分组');
+    if (hasUnboundFileImports) lines.push('插入后需定位原文件');
+    return renderLocalCanvasConfirmation({ documentRef, parent, preview, isCurrent,
+        title: '片段插入方案', lines, confirmLabel: '确认插入' });
+}
+
+export function renderSnapshotPreview({ documentRef, parent, preview, isCurrent }) {
+    const { added, removed, changed } = preview.diff;
+    const { nodeCount, connectionCount, groupCount, noteCount, resultCount } = preview.summary;
+    return renderLocalCanvasConfirmation({ documentRef, parent, preview, isCurrent, title: '工作流快照恢复方案',
+        lines: [
+            `恢复后 ${nodeCount} 个节点、${connectionCount} 条连线、${groupCount} 个分组、${noteCount} 张便签、${resultCount} 个结果`,
+            `将新增 ${removed} 个节点、删除 ${added} 个节点、还原 ${changed} 个变更节点`,
+            '恢复会替换当前画布内容，未归档改动自动保护，本次操作可撤销。'
+        ], confirmLabel: '确认恢复', danger: true });
+}
+
+function renderLocalCanvasConfirmation({ documentRef, parent, preview, isCurrent, title, lines, confirmLabel, danger = false }) {
     const append = (owner, tag, className, text = '') => {
         const element = documentRef.createElement(tag);
         element.className = className;
@@ -16,29 +37,37 @@ export function renderBlueprintPreview({ documentRef, parent, preview, isCurrent
     };
     const card = append(parent, 'section', 'prompt-agent-canvas-plan');
     const header = append(card, 'header', 'prompt-agent-plan-header');
-    append(header, 'strong', '', '片段插入方案');
-    const { nodeCount, connectionCount, nodeTypes, noteCount, hasGroup, hasUnboundFileImports } = preview.summary;
-    const lines = ['新增 ' + nodeCount + ' 个节点、' + connectionCount + ' 条连线、' + noteCount + ' 张便签',
-        Object.entries(nodeTypes).map(([type, count]) => type + ' ×' + count).join(' · ')];
-    if (hasGroup) lines.push('保留节点分组');
-    if (hasUnboundFileImports) lines.push('插入后需定位原文件');
+    append(header, 'strong', '', title);
     const list = append(card, 'ul', 'prompt-agent-plan-highlights');
     for (const line of lines) append(list, 'li', '', line);
     const footer = append(card, 'footer', 'prompt-agent-plan-footer');
     const status = append(footer, 'p', '', '待确认');
     status.setAttribute('role', 'status');
     const actions = append(footer, 'div', 'prompt-agent-canvas-actions');
-    const button = append(actions, 'button', 'btn btn-primary', '确认插入');
+    const button = append(actions, 'button', danger ? 'btn btn-danger' : 'btn btn-primary', confirmLabel);
     button.type = 'button';
+    const cancel = danger ? append(actions, 'button', 'btn btn-secondary', '取消') : null;
+    if (cancel) {
+        cancel.type = 'button';
+        cancel.addEventListener('click', () => {
+            button.disabled = true;
+            button.hidden = true;
+            cancel.hidden = true;
+            status.textContent = '已取消恢复';
+        });
+    }
     button.addEventListener('click', async () => {
         if (!isCurrent() || button.disabled) return;
         button.disabled = true;
+        if (cancel) cancel.disabled = true;
         try {
             status.textContent = await preview.apply(isCurrent);
             button.hidden = true;
+            if (cancel) cancel.hidden = true;
         } catch (error) {
             status.textContent = error.message;
             button.disabled = false;
+            if (cancel) cancel.disabled = false;
         }
     });
 }

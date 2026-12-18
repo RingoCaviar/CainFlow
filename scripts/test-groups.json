@@ -533,6 +533,7 @@
     "tests/subflow-blueprints-model.test.mjs": {"tier": "fast", "groups": ["workflow", "canvas", "nodes"], "sources": ["js/features/subflow-blueprints/subflow-blueprint-model.js"]},
     "tests/subflow-blueprints-app-browser.test.mjs": {"tier": "browser", "groups": ["workflow", "canvas", "nodes", "ui"], "sources": ["js/features/subflow-blueprints/subflow-blueprint-controller.js", "js/features/subflow-blueprints/subflow-blueprint-model.js", "css/features/subflow-blueprints.css"]},
     "tests/workflow-snapshots-app-browser.test.mjs": {"tier": "browser", "groups": ["workflow", "canvas", "ui"], "sources": ["js/features/workflow/workflow-snapshot-controller.js", "js/features/persistence/session-manager.js", "backend/routes/workflow_snapshot_routes.py", "css/features/workflow-snapshots.css"]},
+    "tests/workflow-snapshot-agent-contract.test.mjs": {"tier": "fast", "groups": ["workflow", "canvas", "agent"], "sources": ["js/features/workflow/workflow-snapshot-controller.js", "js/features/prompt-agent/prompt-agent-app-actions.js", "js/features/canvas-mcp/cainflow-app-actions.js"]},
     "tests/node-lifecycle-minimum-height.test.mjs": {"tier": "fast", "groups": ["nodes", "canvas"]},
     "tests/node-markup-theme-seam.test.mjs": {"tier": "fast", "groups": ["nodes", "canvas", "theme"]},
     "tests/node-media-aspect-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes", "canvas"], "sources": ["js/nodes/node-media-aspect.js"]},

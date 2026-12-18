@@ -6,6 +6,20 @@ function unquote(value) {
     return match ? match.slice(1).find(part => part !== undefined).trim() : text;
 }
 
+function parseSnapshotRequest(text) {
+    const list = text.match(/^(?:查看|列出)(?:当前)?工作流快照(?:列表)?(?:\s*第\s*(\d+)\s*页)?$/);
+    if (list) return { method: 'list_snapshots', args: { offset: (Number(list[1] || 1) - 1) * 10, limit: 10 } };
+    const create = text.match(/^(?:创建|新建|保存)(?:当前)?工作流快照\s*(「[^」]+」|『[^』]+』|“[^”]+”|"[^"]+")$/);
+    if (create) return { method: 'create_snapshot', args: { name: unquote(create[1]) } };
+    const derive = text.match(/^基于(?:工作流)?快照\s*ID\s+([a-f\d]{32})\s*新建(?:工作流)?副本\s*(「[^」]+」|『[^』]+』|“[^”]+”|"[^"]+")$/i);
+    if (derive) return { method: 'derive_snapshot', args: { snapshotId: derive[1], name: unquote(derive[2]) } };
+    const recover = text.match(/^(?:预览|确认)?(?:原地)?恢复(?:工作流)?快照\s*ID\s+([a-f\d]{32})$/i);
+    if (recover) return { method: 'prepare_restore_snapshot', args: { snapshotId: recover[1] } };
+    const detail = text.match(/^查看(?:工作流)?快照\s*ID\s+([a-f\d]{32})$/i);
+    if (detail) return { method: 'list_snapshots', args: { snapshotId: detail[1], limit: 10, offset: 0 } };
+    return null;
+}
+
 function parseBlueprintRequest(text) {
     const list = text.match(/^(?:列出|查看|搜索)(?:工作流)?片段(?:库|列表)?(?:\s*(?:关键词|搜索)\s*(「[^」]+」|\S+))?(?:\s*标签\s*(「[^」]+」|\S+))?(?:\s*第\s*(\d+)\s*页)?$/);
     if (list) return { method: 'list_blueprints', args: {
@@ -31,6 +45,8 @@ function parseBlueprintRequest(text) {
 export function parseAgentAppRequest(value) {
     const text = String(value || '').trim().replace(/^(?:(?:请(?:帮我)?|帮我|麻烦(?:帮我)?|直接)\s*)+/, '');
     const actionText = text.replace(/[。！!]$/, '');
+    const snapshot = parseSnapshotRequest(actionText);
+    if (snapshot) return snapshot;
     const blueprint = parseBlueprintRequest(actionText);
     if (blueprint) return blueprint;
     if (/^(?:运行|执行|启动)\s*(?:当前)?工作流$/.test(actionText)) return { method: 'run_canvas', args: {} };
@@ -113,6 +129,33 @@ function insertedMessage(result) {
 }
 
 export async function runAgentAppRequest({ method, args, preview }, actions, options) {
+    if (method === 'list_snapshots') {
+        const page = await actions.dispatch(method, args, options);
+        const rows = page.snapshots.map(item => {
+            const { summary, diff } = item;
+            return `${item.name} · ${item.id} · ${summary.nodeCount} 个节点 · ${summary.resultCount} 个结果 · 当前新增 ${diff.added}、删除 ${diff.removed}、变更 ${diff.changed}`;
+        });
+        if (page.nextOffset !== null) rows.push('下一页可输入「列出工作流快照 第 ' + (page.nextOffset / args.limit + 1) + ' 页」。');
+        return rows.join('\n') || '当前工作流暂无快照。';
+    }
+    if (method === 'create_snapshot') {
+        const result = await actions.dispatch(method, args, options);
+        return '已创建工作流快照「' + result.name + '」 · ' + result.id;
+    }
+    if (method === 'derive_snapshot') {
+        const result = await actions.dispatch(method, args, options);
+        return '已新建工作流「' + result.name + '」。';
+    }
+    if (method === 'prepare_restore_snapshot') {
+        const result = await actions.dispatch(method, args, options);
+        return { message: '工作流快照「' + result.name + '」恢复方案', snapshotPreview: {
+            diff: result.diff, summary: result.summary,
+            apply: async current => {
+                const restored = await result.apply(current);
+                return restored.missingCount ? '已恢复工作流快照，部分媒体缺失。' : '已恢复工作流快照。';
+            }
+        } };
+    }
     if (method === 'list_blueprints') {
         const page = await actions.dispatch(method, args, options);
         const lines = page.blueprints.map(({ id, name, summary, tags }) =>

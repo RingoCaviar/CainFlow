@@ -18,6 +18,7 @@ from unittest.mock import patch
 from backend import desktop_security
 from backend.main import create_server
 from backend.services.storage_service import StorageService
+from backend.services.workflow_snapshot_service import WorkflowSnapshots
 
 TOKEN = 'canvas-mcp-test-token-0123456789abcdef'
 CALL = '/api/canvas-mcp/call'
@@ -36,6 +37,7 @@ def running_server(token=TOKEN, data_dir=None):
                 patch('backend.config.WORKFLOWS_DIR', str(root / 'workflows')), \
                 patch('backend.services.canvas_mcp_storage.storage_service', storage), \
                 patch('backend.services.subflow_blueprint_service.storage_service', storage), \
+                patch('backend.services.workflow_snapshot_service.snapshots', WorkflowSnapshots(storage)), \
                 patch('backend.services.canvas_mcp_app_data.storage_service', storage):
             if token is None:
                 os.environ.pop('CAINFLOW_MCP_TOKEN', None)
@@ -151,6 +153,10 @@ class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('nodes[].assets', tools['read_canvas'].description)
         self.assertIn('imported[].nodeId', tools['import_history'].description)
         self.assertIn('list_workflows', tools)
+        self.assertTrue({'list_snapshots', 'create_snapshot', 'derive_snapshot'}.issubset(tools))
+        self.assertTrue({'restore_snapshot', 'delete_snapshot', 'prepare_restore_snapshot', 'update_snapshot'}.isdisjoint(tools))
+        for name in ('create_snapshot', 'derive_snapshot'):
+            self.assertTrue({'workflowId', 'revision'}.issubset(tools[name].input_schema['required']))
         self.assertEqual({name for name in tools if 'blueprint' in name},
                          {'list_blueprints', 'get_blueprint', 'insert_blueprint', 'save_blueprint'})
         for name in ('insert_blueprint', 'save_blueprint'):
@@ -162,6 +168,23 @@ class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CanvasMcpServiceTests(unittest.TestCase):
+    def test_snapshot_tools_create_list_derive_and_reject_destructive_actions(self):
+        with running_server() as port:
+            workflow = self.call(port, 'create_workflow', {'name': '快照源'})
+            scope = {'workflowId': workflow['workflowId'], 'revision': workflow['revision']}
+            checkpoint = self.call(port, 'create_snapshot', {**scope, 'name': '检查点'})
+            self.assertEqual(checkpoint['revision'], scope['revision'])
+            page = self.call(port, 'list_snapshots', scope)
+            self.assertEqual(page['snapshots'][0]['id'], checkpoint['id'])
+            self.assertEqual(page['snapshots'][0]['diff'], {'added': 0, 'removed': 0, 'changed': 0})
+            self.assertNotIn('document', page['snapshots'][0])
+            copy = self.call(port, 'derive_snapshot', {**scope, 'snapshotId': checkpoint['id'], 'name': '快照副本'})
+            self.assertNotEqual(copy['workflowId'], scope['workflowId'])
+            self.assertEqual(self.call(port, 'read_canvas', {'workflowId': copy['workflowId']})['totalNodes'], 0)
+            for method in ('delete_snapshot', 'restore_snapshot', 'update_snapshot'):
+                self.assertEqual(external(port, method, {**scope, 'snapshotId': checkpoint['id']})[0], 400)
+            self.assertEqual(external(port, 'create_snapshot', {**scope, 'name': '过期', 'revision': 'stale'})[0], 409)
+            self.assertEqual(external(port, 'derive_snapshot', {**scope, 'snapshotId': 'unknown', 'name': '失败'})[0], 400)
     def test_commerce_reference_error_identifies_the_source(self):
         from backend.services.canvas_mcp_bridge import CanvasMcpService
         rows, _ = CanvasMcpService._project_results([
