@@ -1066,8 +1066,8 @@ export function createWorkflowManagerApi({
             canvas: { x: state.canvas.x, y: state.canvas.y, zoom: state.canvas.zoom },
             nodes: nodeSerializer.serializeNodes(),
             connections: state.connections.map(serializeConnection),
-            groups: nodeSerializer.serializeGroups(),
-            notes: nodeSerializer.serializeNotes(),
+            groups: nodeSerializer.serializeGroups?.() || [],
+            notes: nodeSerializer.serializeNotes?.() || [],
             promptAgent: getPromptAgentState(),
             version: WORKFLOW_VERSION
         });
@@ -3459,6 +3459,8 @@ export function createWorkflowManagerApi({
         },
         initWorkflow,
         fetchWorkflows,
+        refreshWorkflowList: renderWorkflowList,
+        isActiveWorkflowRunning: () => isWorkflowRunning(getActiveWorkflowTab()),
         createNewWorkflow,
         createEmptyWorkflow,
         loadWorkflowFromFile,

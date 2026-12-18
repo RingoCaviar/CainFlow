@@ -23,7 +23,7 @@ def handle_post(handler):
             result = snapshots.create(workflow_id, body['document'], body.get('name', ''),
                                       body.get('description', ''))
         elif action == 'protect':
-            result = snapshots.create(workflow_id, body['document'], kind='auto_safety')
+            result = snapshots.create(workflow_id, body['document'], kind='auto_safety', target_id=snapshot_id)
         elif action == 'get':
             result = snapshots.get(workflow_id, snapshot_id)
         elif action == 'update':

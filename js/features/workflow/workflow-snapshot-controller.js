@@ -1,4 +1,5 @@
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
+import { confirmAction } from '../ui/app-dialogs.js';
 
 export function createWorkflowSnapshotController({ getDocument, getWorkflowId, isRunning, restore, onDerived, showToast,
     documentRef = document, fetchRef = fetch }) {
@@ -51,7 +52,7 @@ export function createWorkflowSnapshotController({ getDocument, getWorkflowId, i
         list.replaceChildren();
         if (!data.snapshots.length) append(list, 'p', '暂无快照');
         for (const item of data.snapshots) {
-            const row = append(list, 'article', '', 'prompt-library-card');
+            const row = append(list, 'article', '', 'prompt-card');
             row.dataset.snapshotId = item.id;
             const name = append(row, 'input');
             name.value = item.name;
@@ -61,7 +62,7 @@ export function createWorkflowSnapshotController({ getDocument, getWorkflowId, i
             description.setAttribute('aria-label', '快照备注');
             append(row, 'p', (item.kind === 'manual' ? '手动里程碑' : '自动保护') +
                 ' · ' + new Date(item.createdAt).toLocaleString());
-            append(row, 'p', `${item.summary.nodeCount} 个节点 · ${item.summary.connectionCount} 条连线 · ${item.summary.groupCount} 个分组 · ${item.summary.noteCount} 张便签`);
+            append(row, 'p', `${item.summary.nodeCount} 个节点 · ${item.summary.connectionCount} 条连线 · ${item.summary.groupCount} 个分组 · ${item.summary.noteCount} 张便签 · ${item.summary.resultCount} 个结果`);
             append(row, 'p', `当前画布差异 · 新增 ${item.diff.added} · 删除 ${item.diff.removed} · 变更 ${item.diff.changed}`);
             const actions = append(row, 'div', '', 'prompt-library-actions');
             function button(label, click) {
@@ -72,18 +73,16 @@ export function createWorkflowSnapshotController({ getDocument, getWorkflowId, i
             }
             button('保存名称及备注', () => perform(() => request('update', { snapshotId: item.id, name: name.value, description: description.value })));
             if (item.kind === 'auto_safety') button('转为手动快照', () => perform(() => request('update', { snapshotId: item.id, kind: 'manual' })));
-            button('原地恢复', event => {
+            button('原地恢复', async () => {
                 if (isRunning()) { status.textContent = '工作流正在运行，请停止后再恢复。'; return; }
-                if (event.currentTarget.dataset.confirm !== 'yes') {
-                    event.currentTarget.dataset.confirm = 'yes';
-                    event.currentTarget.textContent = '确认恢复';
-                    return;
-                }
+                if (!await confirmAction({ documentRef, danger: true, title: '恢复工作流快照',
+                    message: '将当前画布恢复到「' + item.name + '」。', note: '未归档改动将创建自动保护快照，本次恢复可撤销。',
+                    confirmLabel: '确认恢复' })) return;
                 void perform(async () => {
                     const target = await request('get', { snapshotId: item.id });
                     if (isRunning()) throw new Error('工作流正在运行，请停止后再恢复。');
                     current();
-                    const restored = await restore(target.document, () => request('protect', { document: current() }));
+                    const restored = await restore(target.document, () => request('protect', { snapshotId: item.id, document: current() }));
                     showToast(restored.missingCount ? '已恢复工作流快照，部分媒体缺失' : '已恢复工作流快照',
                         restored.missingCount ? 'warning' : 'success');
                 });
@@ -93,15 +92,12 @@ export function createWorkflowSnapshotController({ getDocument, getWorkflowId, i
             derivedName.setAttribute('aria-label', '副本工作流名称');
             button('新建副本', () => perform(async () => {
                 const result = await request('derive', { snapshotId: item.id, name: derivedName.value });
-                onDerived(result);
+                await onDerived(result);
                 showToast('已新建工作流「' + result.name + '」', 'success');
             }));
-            button('删除', event => {
-                if (event.currentTarget.dataset.confirm !== 'yes') {
-                    event.currentTarget.dataset.confirm = 'yes';
-                    event.currentTarget.textContent = '确认删除';
-                    return;
-                }
+            button('删除', async () => {
+                if (!await confirmAction({ documentRef, danger: true, title: '删除工作流快照',
+                    message: '删除「' + item.name + '」？', confirmLabel: '删除' })) return;
                 void perform(() => request('delete', { snapshotId: item.id }));
             });
         }
@@ -109,6 +105,7 @@ export function createWorkflowSnapshotController({ getDocument, getWorkflowId, i
 
     function close() { modal.classList.add('hidden'); }
     async function open() {
+        if (busy) return;
         workflowId = getWorkflowId();
         modal.classList.remove('hidden');
         el('snapshot-name').value = new Date().toLocaleString();
@@ -117,7 +114,12 @@ export function createWorkflowSnapshotController({ getDocument, getWorkflowId, i
     }
     el('btn-workflow-snapshots').addEventListener('click', open);
     el('btn-close-workflow-snapshots').addEventListener('click', close);
-    getSurfaceCoordinator(documentRef)?.registerEscape?.(modal, close);
+    getSurfaceCoordinator(documentRef)?.registerEscape?.(modal, event => {
+        if (modal.classList.contains('hidden')) return;
+        event?.preventDefault?.();
+        event?.stopPropagation?.();
+        close();
+    });
     el('btn-create-snapshot').addEventListener('click', () => perform(() => request('create', {
         document: current(), name: el('snapshot-name').value, description: el('snapshot-description').value
     })));

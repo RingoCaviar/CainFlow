@@ -62,7 +62,7 @@ export function createSessionManagerApi({
         return succeeded;
     }
 
-    async function discardMissingSnapshotMedia(snapshot) {
+    async function discardMissingSnapshotMedia(snapshot, { keepMissingMarkers = false } = {}) {
         const keys = [...new Set((snapshot.nodes || []).flatMap(getSnapshotMediaKeys))];
         if (keys.length === 0) return { snapshot, missingCount: 0 };
         const available = new Set();
@@ -139,6 +139,18 @@ export function createSessionManagerApi({
                     holder.imageCount = retained.length;
                     if (Number(holder.imagePreviewIndex) >= retained.length) {
                         holder.imagePreviewIndex = retained.length - 1;
+                    }
+                }
+            }
+            if (keepMissingMarkers) {
+                const missingItems = outputKeys.flatMap((assetKey, position) =>
+                    available.has(assetKey) ? [] : [{ position, assetKey }]);
+                if (missingItems.length) {
+                    node.mediaIntegrity = { state: 'missing', itemCount: outputKeys.length, missingItems };
+                    node.imageCount = outputKeys.length;
+                    if (node.data) {
+                        node.data.mediaIntegrity = node.mediaIntegrity;
+                        node.data.imageCount = outputKeys.length;
                     }
                 }
             }
@@ -859,7 +871,7 @@ export function createSessionManagerApi({
         restoreNamedSnapshot: (snapshot, persist, protect) => applyCanvasBatch(
             async () => {
                 await protect();
-                const restored = await discardMissingSnapshotMedia(structuredClone(snapshot));
+                const restored = await discardMissingSnapshotMedia(structuredClone(snapshot), { keepMissingMarkers: true });
                 await applySnapshotGraph(restored.snapshot);
                 return { missingCount: restored.missingCount };
             },

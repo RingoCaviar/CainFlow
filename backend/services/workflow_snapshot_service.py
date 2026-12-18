@@ -11,7 +11,12 @@ from backend.services.storage_service import storage_service
 def canvas_document(document):
     if not isinstance(document, dict) or not isinstance(document.get('nodes'), list) or not isinstance(document.get('connections'), list):
         raise ValueError('无效的画布文档。')
-    return {key: document[key] for key in ('nodes', 'connections', 'groups', 'notes', 'version', 'canvas') if key in document}
+    graph = {key: document[key] for key in ('nodes', 'connections', 'groups', 'notes', 'version', 'canvas') if key in document}
+    graph = json.loads(json.dumps(graph))
+    for collection in ('nodes', 'groups', 'notes'):
+        for item in graph.get(collection, []):
+            item.pop('selected', None)
+    return graph
 
 
 def canonical(value):
@@ -38,11 +43,15 @@ class WorkflowSnapshots:
         self.storage = storage
 
     def _delete(self, db, workflow_id, snapshot_id):
+        owner_id = canonical([workflow_id, snapshot_id])
+        db.execute("""INSERT OR IGNORE INTO media_gc_candidate_provenance(asset_key, workflow_id, observed_at)
+            SELECT asset_key, ?, ? FROM media_asset_refs WHERE owner_type='workflow-snapshot' AND owner_id=?""",
+                   (workflow_id, int(time.time() * 1000), owner_id))
         db.execute("DELETE FROM media_asset_refs WHERE owner_type='workflow-snapshot' AND owner_id=?",
-                   (canonical([workflow_id, snapshot_id]),))
+                   (owner_id,))
         db.execute('DELETE FROM workflow_snapshots WHERE workflow_id=? AND id=?', (workflow_id, snapshot_id))
 
-    def create(self, workflow_id, document, name='', description='', kind='manual'):
+    def create(self, workflow_id, document, name='', description='', kind='manual', target_id=None):
         if kind not in ('manual', 'auto_safety') or not isinstance(name, str) or not isinstance(description, str):
             raise ValueError('快照参数无效。')
         graph = canvas_document(document)
@@ -58,11 +67,16 @@ class WorkflowSnapshots:
         self.storage.assert_storage_writable()
         with self.storage._lock, self.storage._connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            if db.execute('SELECT 1 FROM meta WHERE key=?', ('media_workflow_tombstone:' + workflow_id,)).fetchone():
+            if db.execute('SELECT 1 FROM meta WHERE key IN (?, ?)',
+                          ('media_workflow_tombstone:' + workflow_id, 'snapshot_workflow_tombstone:' + workflow_id)).fetchone():
                 raise ValueError('工作流已删除。')
-            if kind == 'auto_safety' and db.execute('SELECT 1 FROM workflow_snapshots WHERE workflow_id=? AND content_hash=?',
-                                                     (workflow_id, digest)).fetchone():
-                return None
+            if kind == 'auto_safety':
+                recent = db.execute('SELECT content_hash FROM workflow_snapshots WHERE workflow_id=? ORDER BY created_at DESC LIMIT 1',
+                                    (workflow_id,)).fetchone()
+                target = db.execute('SELECT content_hash FROM workflow_snapshots WHERE workflow_id=? AND id=?',
+                                    (workflow_id, target_id)).fetchone()
+                if any(row and row['content_hash'] == digest for row in (recent, target)):
+                    return None
             db.execute('INSERT INTO workflow_snapshots VALUES (?, ?, ?, ?, ?, ?)',
                        (workflow_id, snapshot_id, now, kind, digest, canonical(record)))
             # Use the same owned keys as workflow documents, plus any nested
@@ -94,6 +108,10 @@ class WorkflowSnapshots:
         result = {key: value for key, value in record.items() if key != 'document'}
         result['summary'] = {'nodeCount': len(graph['nodes']), 'connectionCount': len(graph['connections']),
                              'groupCount': len(graph.get('groups', [])), 'noteCount': len(graph.get('notes', []))}
+        result['summary']['resultCount'] = sum(
+            len(node.get('mediaAssetKeys') or (node.get('data') or {}).get('mediaAssetKeys') or [])
+            for node in graph['nodes'] if node.get('type') != 'ImageImport'
+        )
         if current is not None:
             result['diff'] = difference(current, graph)
         return result
@@ -148,10 +166,14 @@ class WorkflowSnapshots:
         with self.storage._lock, self.storage._connect() as db:
             self._delete(db, workflow_id, snapshot_id)
 
-    def clear(self, workflow_id):
+    def clear(self, workflow_id, *, deleted=False):
         self.storage.initialize()
         self.storage.assert_storage_writable()
         with self.storage._lock, self.storage._connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if deleted:
+                db.execute('INSERT OR IGNORE INTO meta(key, value) VALUES(?, ?)',
+                           ('snapshot_workflow_tombstone:' + workflow_id, str(int(time.time() * 1000))))
             for row in db.execute('SELECT id FROM workflow_snapshots WHERE workflow_id=?', (workflow_id,)).fetchall():
                 self._delete(db, workflow_id, row['id'])
 

@@ -2691,10 +2691,10 @@ function initFeatureModules() {
     registry.workflowSnapshotApi = createWorkflowSnapshotController({
         getDocument: () => workflowManagerApi.getActiveWorkflowSnapshot(),
         getWorkflowId: () => workflowManagerApi.getActiveWorkflowId(),
-        isRunning: () => state.isRunning || state.isRunStarting || state.runningNodeIds?.size,
+        isRunning: () => workflowManagerApi.isActiveWorkflowRunning() || state.isRunStarting || state.runningNodeIds?.size,
         restore: (snapshot, protect) => getSessionManagerApi().restoreNamedSnapshot(snapshot,
             () => workflowManagerApi.persistActiveHistoryTransition({ strictRevision: true }), protect),
-        onDerived: () => workflowManagerApi.fetchWorkflows(),
+        onDerived: () => workflowManagerApi.refreshWorkflowList(),
         showToast
     });
     promptAgentController.init();

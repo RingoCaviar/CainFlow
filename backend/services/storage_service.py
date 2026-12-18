@@ -1219,7 +1219,7 @@ class StorageService(UndoMediaMixin):
                 if ref['owner_id'] not in session_owners:
                     add('unassociated_owner', (ref['owner_type'], ref['owner_id']))
                 continue
-            if ref['owner_type'] not in {'workflow-node', 'workflow-import', 'prompt-agent-result', 'workflow-undo', 'workflow-operation'}:
+            if ref['owner_type'] not in {'workflow-node', 'workflow-import', 'prompt-agent-result', 'workflow-undo', 'workflow-operation', 'workflow-snapshot'}:
                 continue
             if ref['owner_type'] != 'workflow-operation' and str(ref['owner_id']).startswith('owner:'):
                 continue
@@ -3458,7 +3458,10 @@ class StorageService(UndoMediaMixin):
             now = int(time.time() * 1000)
             db.execute('INSERT OR IGNORE INTO meta(key, value) VALUES(?, ?)',
                        (f'media_workflow_tombstone:{workflow_id}', str(now)))
-            db.execute("DELETE FROM media_asset_refs WHERE owner_type='workflow-snapshot' AND json_extract(owner_id, '$[0]')=?",
+            db.execute("""INSERT OR IGNORE INTO media_gc_candidate_provenance(asset_key, workflow_id, observed_at)
+                SELECT asset_key, ?, ? FROM media_asset_refs WHERE owner_type='workflow-snapshot'
+                    AND json_valid(owner_id) AND json_extract(owner_id, '$[0]')=?""", (workflow_id, now, workflow_id))
+            db.execute("DELETE FROM media_asset_refs WHERE owner_type='workflow-snapshot' AND json_valid(owner_id) AND json_extract(owner_id, '$[0]')=?",
                        (workflow_id,))
             db.execute('DELETE FROM workflow_snapshots WHERE workflow_id=?', (workflow_id,))
             owners = db.execute('''SELECT owner_type, owner_id FROM media_asset_owners
@@ -3668,7 +3671,7 @@ class StorageService(UndoMediaMixin):
             reference_filter = ''
             if workflow_id:
                 reference_filter = '''WHERE refs.owner_type NOT IN
-                    ('workflow-node', 'workflow-import', 'prompt-agent-result', 'workflow-undo', 'workflow-operation')
+                     ('workflow-node', 'workflow-import', 'prompt-agent-result', 'workflow-undo', 'workflow-operation', 'workflow-snapshot')
                     OR (refs.owner_type IN ('workflow-node', 'workflow-import', 'prompt-agent-result') AND (
                         substr(refs.owner_id, 1, length(?) + 1) = ? || ':'
                         OR EXISTS (SELECT 1 FROM media_asset_owner_items o
@@ -3679,7 +3682,7 @@ class StorageService(UndoMediaMixin):
                             THEN json_extract(substr(refs.owner_id, 9), '$[0]') ELSE NULL END=?)
                     OR (refs.owner_type='workflow-undo'
                         AND substr(refs.owner_id, 1, length(?) + 1) = ? || ':')
-                    OR (refs.owner_type='workflow-operation'
+                     OR (refs.owner_type IN ('workflow-operation', 'workflow-snapshot')
                         AND CASE WHEN json_valid(refs.owner_id)
                             THEN json_extract(refs.owner_id, '$[0]') ELSE NULL END=?)'''
                 reference_params.extend([workflow_id] * 7)

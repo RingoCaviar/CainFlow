@@ -75,6 +75,7 @@
     <link rel="stylesheet" href="css/features/preview-controls.css">
     <link rel="stylesheet" href="css/features/canvas-organization.css">
     <link rel="stylesheet" href="css/features/subflow-blueprints.css">
+    <link rel="stylesheet" href="css/features/workflow-snapshots.css">
     <link rel="stylesheet" href="css/components/form-controls.css">
     <script type="module">
         import { APP_VERSION, APP_VERSION_NUMBER } from './js/core/constants.js';
@@ -487,10 +488,10 @@
             <div id="workflow-snapshots-modal" class="modal-overlay prompt-library-overlay hidden">
                 <section class="prompt-library-panel" role="dialog" aria-modal="true" aria-labelledby="workflow-snapshots-title">
                     <header class="prompt-library-header">
-                        <h2 id="workflow-snapshots-title">工作流快照</h2>
+                        <div class="prompt-library-title-group"><h2 id="workflow-snapshots-title">工作流快照</h2></div>
                         <button id="btn-close-workflow-snapshots" class="modal-close-btn" type="button" aria-label="关闭">&times;</button>
                     </header>
-                    <div class="prompt-library-actions">
+                    <div class="prompt-library-searchbar">
                         <input id="snapshot-name" type="text" maxlength="80" aria-label="快照名称">
                         <input id="snapshot-description" type="text" maxlength="500" aria-label="备注" placeholder="备注（可选）">
                         <button id="btn-create-snapshot" type="button" class="btn btn-primary">保存当前快照</button>

@@ -689,6 +689,8 @@ export function createContextMenuControllerApi({
         const addItem = ({ label, action, color = '', targetGroupId = '', blueprintId = '', danger = false }) => {
             const item = documentRef.createElement('div');
             item.className = `context-menu-item${danger ? ' delete' : ''}`;
+            item.setAttribute('role', 'menuitem');
+            item.tabIndex = -1;
             item.dataset.orgAction = action;
             if (color) item.dataset.orgColor = color;
             if (targetGroupId) item.dataset.orgGroupId = targetGroupId;

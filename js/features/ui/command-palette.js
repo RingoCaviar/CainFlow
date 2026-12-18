@@ -492,6 +492,16 @@ export function createCommandPalette({
                 run: () => documentRef.getElementById('btn-workflow-snapshots')?.click()
             },
             {
+                id: 'action:create-workflow-snapshot',
+                category: 'action',
+                title: '创建工作流快照',
+                aliases: ['保存快照', '新建里程碑', 'create snapshot'],
+                run: () => {
+                    documentRef.getElementById('btn-workflow-snapshots')?.click();
+                    documentRef.getElementById('snapshot-name')?.focus();
+                }
+            },
+            {
                 id: 'action:run-workflow',
                 category: 'action',
                 title: state.isRunning ? '停止当前工作流' : '运行当前工作流',

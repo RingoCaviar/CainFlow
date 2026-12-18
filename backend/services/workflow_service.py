@@ -228,7 +228,7 @@ def _clear_deleted_snapshots(workflow_ids):
     from backend.services.workflow_snapshot_service import snapshots
     for workflow_id in set(workflow_ids):
         if isinstance(workflow_id, str) and workflow_id:
-            snapshots.clear(workflow_id)
+            snapshots.clear(workflow_id, deleted=True)
 
 
 def create_workflow_folder(name):
@@ -276,24 +276,23 @@ def delete_workflow_folder(name, delete_contents=False):
         if delete_contents:
             workflow_ids = [_read_deleted_workflow_id(filepath) for filepath in workflow_files]
             shutil.rmtree(folderpath)
-            _clear_deleted_snapshots(workflow_ids)
-            return {'deleted': workflow_names, 'moved': []}
-
-        moved = []
-        reserved_names = set()
-        for old_name in workflow_names:
-            old_path = get_safe_path(old_name)
-            base_name = old_name.split('/')[-1]
-            new_name = _get_unique_root_workflow_name(base_name, reserved_names, exclude_names={old_name})
-            new_path = get_safe_path(new_name)
-            if not old_path or not new_path:
-                raise ValueError('Invalid workflow folder content')
-            os.rename(old_path, new_path)
-            reserved_names.add(new_name)
-            moved.append({'old': old_name, 'new': new_name})
-
-        shutil.rmtree(folderpath)
-        return {'deleted': [], 'moved': moved}
+        else:
+            moved = []
+            reserved_names = set()
+            for old_name in workflow_names:
+                old_path = get_safe_path(old_name)
+                base_name = old_name.split('/')[-1]
+                new_name = _get_unique_root_workflow_name(base_name, reserved_names, exclude_names={old_name})
+                new_path = get_safe_path(new_name)
+                if not old_path or not new_path:
+                    raise ValueError('Invalid workflow folder content')
+                os.rename(old_path, new_path)
+                reserved_names.add(new_name)
+                moved.append({'old': old_name, 'new': new_name})
+            shutil.rmtree(folderpath)
+            return {'deleted': [], 'moved': moved}
+    _clear_deleted_snapshots(workflow_ids)
+    return {'deleted': workflow_names, 'moved': []}
 
 
 def clear_workflows(workflows_dir):
@@ -310,8 +309,8 @@ def clear_workflows(workflows_dir):
                 workflow_ids.append(_read_deleted_workflow_id(filepath))
                 os.remove(filepath)
                 deleted += 1
-        _clear_deleted_snapshots(workflow_ids)
-        return deleted
+    _clear_deleted_snapshots(workflow_ids)
+    return deleted
 
 
 """封装工作流文件的保存、读取、重命名和删除操作。"""

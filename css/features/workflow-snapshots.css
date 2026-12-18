@@ -1,0 +1,53 @@
+#workflow-snapshots-modal .prompt-library-panel {
+    max-width: 840px;
+    max-height: 760px;
+    margin: auto;
+}
+
+#snapshot-status {
+    margin: 0;
+    padding: 8px 20px;
+    color: var(--text-secondary);
+}
+
+#snapshot-status:empty { display: none; }
+
+#workflow-snapshot-list {
+    flex: 1;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: auto;
+}
+
+#workflow-snapshot-list .prompt-card {
+    width: auto;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
+    padding: 14px;
+    gap: 8px;
+}
+
+#workflow-snapshot-list .prompt-card p {
+    margin: 0;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+#workflow-snapshot-list .prompt-card input {
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--panel-input-border);
+    border-radius: 6px;
+    background: var(--panel-input-bg);
+    color: var(--text-primary);
+    font: inherit;
+}
+
+#workflow-snapshot-list .prompt-card input:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+}
+
+#workflow-snapshot-list .prompt-library-actions {
+    justify-content: flex-start;
+}
