@@ -83,6 +83,7 @@ import { createParameterStyleBrushApi } from '../features/ui/parameter-style-bru
 import { createExecutionVisualsController } from '../canvas/execution-visuals-controller.js';
 import { createCanvasOrgControllerApi } from '../features/canvas-organization/canvas-org-controller.js';
 import { createSubflowBlueprintController } from '../features/subflow-blueprints/subflow-blueprint-controller.js';
+import { createWorkflowSnapshotController } from '../features/workflow/workflow-snapshot-controller.js';
 import { installTextContextMenu } from '../features/ui/text-context-menu.js';
 import { createErrorModalControllerApi } from '../features/ui/error-modal-controller.js';
 import { openDialogStyle1 } from '../features/ui/dialog-style-1.js';
@@ -2687,6 +2688,15 @@ function initFeatureModules() {
     workflowManagerApi.initWorkflow();
     getPromptLibraryApi().initPromptLibrary();
     getBlueprintApi().init();
+    registry.workflowSnapshotApi = createWorkflowSnapshotController({
+        getDocument: () => workflowManagerApi.getActiveWorkflowSnapshot(),
+        getWorkflowId: () => workflowManagerApi.getActiveWorkflowId(),
+        isRunning: () => state.isRunning || state.isRunStarting || state.runningNodeIds?.size,
+        restore: (snapshot, protect) => getSessionManagerApi().restoreNamedSnapshot(snapshot,
+            () => workflowManagerApi.persistActiveHistoryTransition({ strictRevision: true }), protect),
+        onDerived: () => workflowManagerApi.fetchWorkflows(),
+        showToast
+    });
     promptAgentController.init();
     uiFeature.initCache();
     if (globalThis.__cainflowDesktop?.canvasJumpLists) {

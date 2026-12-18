@@ -485,6 +485,13 @@ export function createCommandPalette({
             ...groupRunActions,
             ...blueprintActions,
             {
+                id: 'action:open-workflow-snapshots',
+                category: 'action',
+                title: '打开工作流快照',
+                aliases: ['工作流快照', '里程碑', 'snapshot'],
+                run: () => documentRef.getElementById('btn-workflow-snapshots')?.click()
+            },
+            {
                 id: 'action:run-workflow',
                 category: 'action',
                 title: state.isRunning ? '停止当前工作流' : '运行当前工作流',

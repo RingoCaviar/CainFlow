@@ -270,6 +270,7 @@
                         <button id="btn-auto-arrange" class="btn btn-ghost" type="button" title="自动整理节点">整理节点</button>
                         <button id="btn-prompt-library" class="btn btn-ghost" type="button" title="打开提示词库"><svg class="icon-sm"><use href="#icon-prompt-library" /></svg>提示词库</button>
                         <button id="btn-blueprint-library" class="btn btn-ghost" type="button" title="打开工作流片段库">工作流片段</button>
+                        <button id="btn-workflow-snapshots" class="btn btn-ghost" type="button">工作流快照</button>
                         <span class="toolbar-menu-heading">资源与记录</span>
                         <button id="btn-toggle-cache" class="btn btn-ghost" type="button" title="缓存管理">缓存管理</button>
                         <button id="btn-toggle-statistics" class="btn btn-ghost" type="button" title="今日请求统计"><svg class="icon-sm"><use href="#icon-statistics" /></svg>请求统计</button>
@@ -483,6 +484,21 @@
                 </section>
             </div>
 
+            <div id="workflow-snapshots-modal" class="modal-overlay prompt-library-overlay hidden">
+                <section class="prompt-library-panel" role="dialog" aria-modal="true" aria-labelledby="workflow-snapshots-title">
+                    <header class="prompt-library-header">
+                        <h2 id="workflow-snapshots-title">工作流快照</h2>
+                        <button id="btn-close-workflow-snapshots" class="modal-close-btn" type="button" aria-label="关闭">&times;</button>
+                    </header>
+                    <div class="prompt-library-actions">
+                        <input id="snapshot-name" type="text" maxlength="80" aria-label="快照名称">
+                        <input id="snapshot-description" type="text" maxlength="500" aria-label="备注" placeholder="备注（可选）">
+                        <button id="btn-create-snapshot" type="button" class="btn btn-primary">保存当前快照</button>
+                    </div>
+                    <p id="snapshot-status" role="status"></p>
+                    <div id="workflow-snapshot-list" class="prompt-library-grid"></div>
+                </section>
+            </div>
             <!-- Subflow Blueprint Library Modal (ADR-0030) -->
             <div id="blueprint-library-modal" class="modal-overlay prompt-library-overlay hidden">
                 <section class="prompt-library-panel" role="dialog" aria-modal="true" aria-labelledby="blueprint-library-title">

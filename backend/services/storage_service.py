@@ -1300,6 +1300,15 @@ class StorageService(UndoMediaMixin):
                     FOREIGN KEY(asset_key) REFERENCES assets(asset_key) ON DELETE CASCADE
                 );
                 CREATE INDEX IF NOT EXISTS idx_media_asset_refs_asset ON media_asset_refs(asset_key);
+                CREATE TABLE IF NOT EXISTS workflow_snapshots (
+                    workflow_id TEXT NOT NULL,
+                    id TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    content_hash TEXT NOT NULL,
+                    record TEXT NOT NULL,
+                    PRIMARY KEY(workflow_id, id)
+                );
                 CREATE TABLE IF NOT EXISTS media_asset_owners (
                     workflow_id TEXT NOT NULL,
                     owner_type TEXT NOT NULL,
@@ -3449,6 +3458,9 @@ class StorageService(UndoMediaMixin):
             now = int(time.time() * 1000)
             db.execute('INSERT OR IGNORE INTO meta(key, value) VALUES(?, ?)',
                        (f'media_workflow_tombstone:{workflow_id}', str(now)))
+            db.execute("DELETE FROM media_asset_refs WHERE owner_type='workflow-snapshot' AND json_extract(owner_id, '$[0]')=?",
+                       (workflow_id,))
+            db.execute('DELETE FROM workflow_snapshots WHERE workflow_id=?', (workflow_id,))
             owners = db.execute('''SELECT owner_type, owner_id FROM media_asset_owners
                 WHERE workflow_id=?''', (workflow_id,)).fetchall()
             candidate_keys = [row[0] for row in db.execute('''SELECT DISTINCT asset_key

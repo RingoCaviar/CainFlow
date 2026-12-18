@@ -856,6 +856,14 @@ export function createSessionManagerApi({
         waitForHistoryTransitions: () => historyTransition || Promise.resolve(),
         endUndoSession: () => undoMedia.end(),
         applyCanvasBatch,
+        restoreNamedSnapshot: (snapshot, persist, protect) => applyCanvasBatch(
+            async () => {
+                await protect();
+                const restored = await discardMissingSnapshotMedia(structuredClone(snapshot));
+                await applySnapshotGraph(restored.snapshot);
+                return { missingCount: restored.missingCount };
+            },
+            persist, { persistCapturesWorkflow: true }),
         scheduleSave,
         hasPendingSave: () => saveTimer !== null,
         saveState,

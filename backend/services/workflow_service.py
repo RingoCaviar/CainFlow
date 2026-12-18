@@ -210,8 +210,25 @@ def delete_workflow(name):
     with lock_workflow_files():
         if not os.path.exists(filepath):
             return False
+        workflow_id = _read_deleted_workflow_id(filepath)
         os.remove(filepath)
+    _clear_deleted_snapshots([workflow_id])
     return True
+
+
+def _read_deleted_workflow_id(filepath):
+    try:
+        with open(filepath, 'rb') as file:
+            return _workflow_document(file.read()).get('workflowId')
+    except (OSError, ValueError):
+        return None
+
+
+def _clear_deleted_snapshots(workflow_ids):
+    from backend.services.workflow_snapshot_service import snapshots
+    for workflow_id in set(workflow_ids):
+        if isinstance(workflow_id, str) and workflow_id:
+            snapshots.clear(workflow_id)
 
 
 def create_workflow_folder(name):
@@ -257,7 +274,9 @@ def delete_workflow_folder(name, delete_contents=False):
         workflow_files = _collect_workflow_files_under(folderpath)
         workflow_names = [_workflow_name_from_file(filepath) for filepath in workflow_files]
         if delete_contents:
+            workflow_ids = [_read_deleted_workflow_id(filepath) for filepath in workflow_files]
             shutil.rmtree(folderpath)
+            _clear_deleted_snapshots(workflow_ids)
             return {'deleted': workflow_names, 'moved': []}
 
         moved = []
@@ -280,6 +299,7 @@ def delete_workflow_folder(name, delete_contents=False):
 def clear_workflows(workflows_dir):
     with lock_workflow_files(workflows_dir):
         deleted = 0
+        workflow_ids = []
         for root, _, filenames in os.walk(workflows_dir):
             for filename in filenames:
                 if not filename.endswith('.json'):
@@ -287,8 +307,10 @@ def clear_workflows(workflows_dir):
                 filepath = os.path.join(root, filename)
                 if not os.path.isfile(filepath):
                     continue
+                workflow_ids.append(_read_deleted_workflow_id(filepath))
                 os.remove(filepath)
                 deleted += 1
+        _clear_deleted_snapshots(workflow_ids)
         return deleted
 
 
