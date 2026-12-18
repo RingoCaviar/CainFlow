@@ -682,6 +682,23 @@ class CanvasMcpServiceTests(unittest.TestCase):
             self.assertEqual(result['status'], 'completed')
             self.assertEqual([row['nodeId'] for row in result['nodeResults']], [t1_id])
 
+            # Empty (note-only) group is rejected explicitly instead of starting a no-execution run
+            empty_added = self.call(port, 'edit_canvas', {
+                'workflowId': wf,
+                'revision': result['revision'],
+                'plan': {
+                    'version': 1,
+                    'steps': [],
+                    'groupOperations': [{'id': 'g_empty', 'action': 'create', 'title': '空分组', 'color': 'neutral'}]
+                }
+            })
+            empty_gid = empty_added['bindings']['g_empty']
+            status, payload = external(port, 'run_workflow', {
+                'workflowId': wf, 'revision': empty_added['revision'], 'groupId': empty_gid
+            })
+            self.assertEqual(status, 422)
+            self.assertEqual(payload['errorCode'], 'no_enabled_nodes')
+
 
 if __name__ == '__main__':
     unittest.main()

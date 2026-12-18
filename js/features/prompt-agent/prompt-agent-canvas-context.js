@@ -222,7 +222,12 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
     const normalizedOrg = normalizeGroupsAndNotes(groups, notes, { validNodeIds });
     const projectedGroups = normalizedOrg.groups.map(projectCanvasGroup);
     const projectedNotes = normalizedOrg.notes.map(note => projectCanvasNote(note, findGroupIdForNote(projectedGroups, note.id)));
-    const summaryNotes = normalizedOrg.notes.map(note => projectCanvasNote(note, findGroupIdForNote(projectedGroups, note.id), { redactUnshared: true }));
+    const sharedNoteIdSet = new Set(projectedNotes.filter(note => note.shareWithAgent === true).map(note => note.id));
+    const summaryNotes = projectedNotes.filter(note => sharedNoteIdSet.has(note.id));
+    const summaryGroups = projectedGroups.map(group => ({
+        ...group,
+        noteIds: group.noteIds.filter(id => sharedNoteIdSet.has(id))
+    }));
     const commerceNodes = nodes.filter(node => node.type === 'ECommerceImageSet');
     const unavailableCommerceOutputs = new Set();
     if (commerceNodes.length) {
@@ -335,7 +340,7 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
         const ids = new Set(page.map(node => node.id));
         const related = links.filter(link => ids.has(link.from.nodeId) || ids.has(link.to.nodeId));
         return { nodes: page, connections: related.slice(connectionOffset, connectionOffset + 120),
-            groups: cloneCanvasValue(projectedGroups),
+            groups: cloneCanvasValue(redactUnsharedNotes ? summaryGroups : projectedGroups),
             notes: cloneCanvasValue(redactUnsharedNotes ? summaryNotes : projectedNotes),
             connectionsOmitted: Math.max(0, related.length - connectionOffset - 120),
             nextConnectionOffset: connectionOffset + 120 < related.length ? connectionOffset + 120 : null,
@@ -345,8 +350,8 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
     const summaryPage = read({ redactUnsharedNotes: true });
     return { workflowId, nodes: projected, connections: links, groups: projectedGroups, notes: projectedNotes, read, commerceRunSettings,
         summary: { workflowId, totalNodes: projected.length, totalConnections: links.length,
-            totalGroups: projectedGroups.length, totalNotes: projectedNotes.length,
-            groups: cloneCanvasValue(projectedGroups),
+            totalGroups: projectedGroups.length, totalNotes: summaryNotes.length,
+            groups: cloneCanvasValue(summaryGroups),
             notes: cloneCanvasValue(summaryNotes),
             orgColors: [...CANVAS_ORG_COLORS],
             types: projected.reduce((counts, node) => ({ ...counts, [node.type]: (counts[node.type] || 0) + 1 }), {}),

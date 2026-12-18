@@ -691,10 +691,17 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
     const { groupOperations, noteOperations, groupDeletedNodeIds } = normalizeOrgPlanOperations(raw, context, { steps, deletedIds });
     for (const nodeId of groupDeletedNodeIds) {
         if (steps.some(step => step.nodeId === nodeId)) fail('不能同时修改和删除同一分组内的节点');
+        if (connections.some(link => link.from.ref === nodeId || link.to.ref === nodeId)) {
+            fail('不能连接即将随分组删除的节点');
+        }
     }
+    const allDeletedNodeIds = new Set([...deletedIds, ...groupDeletedNodeIds]);
     const hasOrgOps = groupOperations.length > 0 || noteOperations.length > 0;
     const hasOrgMutations = hasMutatingOrgOperations({ groupOperations, noteOperations });
     const orgBaseline = hasOrgOps ? JSON.stringify({ groups: context.groups || [], notes: context.notes || [] }) : undefined;
+    const allDeletionConnections = context.connections.filter(link => allDeletedNodeIds.has(link.from.nodeId) || allDeletedNodeIds.has(link.to.nodeId));
+    const allDependencies = [...new Set([...dependencies, ...groupDeletedNodeIds,
+        ...allDeletionConnections.flatMap(link => [link.from.nodeId, link.to.nodeId])])];
     const plan = normalizePlanInputs({ version: 1, referenceInputChange, promptInputChange, id: globalThis.crypto?.randomUUID?.() || `plan-${Date.now()}-${Math.random()}`, workflowId: context.workflowId,
         steps, connections, disconnects, deletes,
         ...(groupOperations.length ? { groupOperations } : {}),
@@ -702,8 +709,8 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
         ...(orgBaseline !== undefined ? { orgBaseline } : {}),
         ...(Object.keys(referenceSnapshots).length ? { referenceSnapshots } : {}), ...(sceneReferences.length ? { sceneReferences } : {}), ...(exactDisconnectAuthorization ? { exactDisconnectAuthorization } : {}),
         ...(steps.some(step => step.patch) || hasOrgMutations ? { applyInPlace: true, ...(steps.some(step => step.patch) ? { patchPositions: canvasPlanPatchPositions(steps, context) } : {}) } : {}),
-        deletionConnections: context.connections.filter(link => deletedIds.has(link.from.nodeId) || deletedIds.has(link.to.nodeId)),
-        order, dependencies, baseline: canvasBaseline(context, dependencies), modelOverrides: {}, bindings: {}, runs: [] });
+        deletionConnections: allDeletionConnections,
+        order, dependencies: allDependencies, baseline: canvasBaseline(context, allDependencies), modelOverrides: {}, bindings: {}, runs: [] });
     const dynamicPorts = canvasPlanDynamicPorts(plan, context);
     if (dynamicPorts.length) plan.dynamicPorts = dynamicPorts;
     const graphNodes = new Map(context.nodes.map(node => [node.id, node]));

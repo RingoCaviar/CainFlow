@@ -223,8 +223,9 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
     async def read_canvas(workflowId: str, nodeIds: NodeIds | None = None, offset: Offset = 0,
                           connectionOffset: Offset = 0, textOffset: Offset = 0, assetOffset: Offset = 0,
                           revision: str | None = None) -> dict[str, Any]:
-        """Read a saved workflow by ID. Saved media keys are in nodes[].assets. Use assetOffset with nextAssetOffset.
+        """Read a saved workflow by ID. Returns top-level nodes (with read-only groupId), connections, groups, and notes.
 
+        Saved media keys are in nodes[].assets. Use assetOffset with nextAssetOffset.
         For each next offset, keep the original filters and pass the returned workflowId and revision.
         After importing images through the editor, start a fresh read to confirm which nodes have saved media.
         """
@@ -290,9 +291,9 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
 
     @mcp.tool(annotations=EDIT)
     async def edit_canvas(workflowId: str, revision: str, plan: CanvasPlan) -> dict[str, Any]:
-        """Create, edit, delete, connect or disconnect nodes in one undoable transaction.
+        """Create, edit, delete, connect or disconnect nodes, and create, update, adjust members, ungroup or delete groups and sticky notes in one undoable transaction.
 
-        Use step IDs for connection targets and connectionId for a single wire. Returns the revision and step-to-node bindings.
+        Use step IDs for connection targets and connectionId for a single wire. Use groupOperations and noteOperations with controlled color tokens (neutral/blue/teal/amber/rose/violet) for groups and notes. Returns the revision and step/group/note bindings.
         Disabling a source preserves existing wires. A new or rewired connection requires the source to be enabled after the edit.
         Connect existing image outputs directly. Use assetKey from read_canvas nodes[].assets for a new ImageImport.
         For existing original files, use the output ports reported by read_canvas. Bind or replace original files in the desktop editor.

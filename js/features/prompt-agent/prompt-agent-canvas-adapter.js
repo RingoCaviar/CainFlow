@@ -283,6 +283,7 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
             && (plan.disconnects || []).every(edge => plan.steps.some(step => step.id === edge.ref));
         const originalPlan = cloneCanvasValue(plan);
         const createdNodes = [];
+        const removedOrgNodeIds = [];
         let submittedConnections = [];
         const locked = [...documentRef.body.children].map(element => [element, element.inert]);
         locked.forEach(([element]) => { element.inert = true; });
@@ -454,6 +455,7 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
                         if (alreadyDeleted.has(nid) || !state.nodes.has(nid)) continue;
                         await removeNode(nid, { onlyId: true, skipHistory: true, showToast: false, notifyReferences: false });
                         if (state.nodes.has(nid)) throw new Error('无法删除分组内节点，画布未修改');
+                        removedOrgNodeIds.push(nid);
                     }
                     const orgApi = getCanvasOrgApi?.();
                     if (orgApi?.loadGroupsAndNotes) {
@@ -498,7 +500,8 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
         } catch (error) {
             Object.keys(plan).forEach(key => delete plan[key]); Object.assign(plan, originalPlan); onPlanChange(); throw error;
         } finally { locked.forEach(([element, inert]) => { element.inert = inert; }); }
-        if (plan.deletes?.length) onNodesRemoved(plan.deletes.map(item => item.nodeId));
+        const allRemovedNodeIds = [...new Set([...(plan.deletes || []).map(item => item.nodeId), ...removedOrgNodeIds])];
+        if (allRemovedNodeIds.length) onNodesRemoved(allRemovedNodeIds);
         const target = createdNodes.find(node => node.type === 'ImageGenerate')
             || createdNodes.find(node => !node.autoAdded && node.type !== 'ImageImport')
             || createdNodes[0];

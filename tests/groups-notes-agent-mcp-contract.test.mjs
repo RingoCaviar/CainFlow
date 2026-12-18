@@ -58,9 +58,12 @@ test('unshared sticky notes never leak into Prompt Agent input, while shareWithA
     const lastContent = messages.at(-1).content;
     const payload = JSON.parse(lastContent);
 
-    // Private note text must never enter Prompt Agent request payload
+    // Private note text AND metadata must never enter Prompt Agent request payload
     assert.equal(lastContent.includes('SECRET_PRIVATE_NOTE_TEXT_999'), false);
     assert.equal(lastContent.includes('私密过程备注'), false);
+    assert.equal(lastContent.includes('note_priv'), false);
+    assert.deepEqual(payload.canvas.notes.map(n => n.id), ['note_shared']);
+    assert.deepEqual(payload.canvas.page.notes.map(n => n.id), ['note_shared']);
 
     // Shared note is injected live as explicit creative reference
     assert.equal(Array.isArray(payload.sharedCanvasNotes), true);
@@ -263,7 +266,15 @@ test('built-in Agent confirmation boundary: pure create group/note is additive, 
         groupOperations: [{ id: 'g_add', action: 'create', title: '新组', color: 'teal', nodeIds: ['n2'] }],
         noteOperations: [{ id: 'nt_add', action: 'create', title: '新便签', content: '说明', color: 'amber', groupId: 'g_add' }]
     }, ctx, { explicitInputChanges: true });
-    assert.equal(canApplyAdditiveCanvasPlan(pureCreate, ctx, '直接新建一个分组和便签', []), true);
+    assert.equal(canApplyAdditiveCanvasPlan(pureCreate, ctx, '直接把自由节点新建一个分组和便签', []), true);
+    // Referencing an unmentioned node or stealing from an existing group is NOT additive
+    assert.equal(canApplyAdditiveCanvasPlan(pureCreate, ctx, '直接新建一个分组和便签', []), false);
+    const stealsMember = normalizeCanvasPlan({
+        version: 1,
+        steps: [],
+        groupOperations: [{ id: 'g_steal', action: 'create', title: '抢占组', color: 'teal', nodeIds: ['n1'] }]
+    }, ctx, { explicitInputChanges: true });
+    assert.equal(canApplyAdditiveCanvasPlan(stealsMember, ctx, '直接把提示词新建一个分组', []), false);
 
     const mutateGroup = setAgentCanvasApplicationMode(normalizeCanvasPlan({
         version: 1,

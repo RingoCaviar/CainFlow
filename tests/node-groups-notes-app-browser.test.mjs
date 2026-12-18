@@ -276,5 +276,23 @@ test('sticky note shareWithAgent toggle injects live into Prompt Agent without l
         const thirdPayload = JSON.parse(thirdPayloadText);
         assert.equal(thirdPayload.sharedCanvasNotes, undefined);
         assert.equal(thirdPayload.workflowMemory.includes('UNIQUE_STICKY_NOTE_SIGNAL_42'), false);
+
+        // 4. Built-in Agent CanvasPlan applies groupOperations + noteOperations atomically and undoes in one step
+        await app.evaluate(`window.agentNoteReply = {
+            intent: 'generate',
+            message: '已准备新建分组与便签方案',
+            canvasPlan: {
+                version: 1,
+                steps: [],
+                groupOperations: [{ id: 'g_plan', action: 'create', title: 'Agent 新建组', color: 'violet' }],
+                noteOperations: [{ id: 'n_plan', action: 'create', title: 'Agent 便签', content: '方案说明', color: 'blue', groupId: 'g_plan', shareWithAgent: true }]
+            }
+        }`);
+        await sendPrompt('先预览帮我新建一个分组和便签');
+        await app.waitFor("document.querySelectorAll('.prompt-agent-canvas-plan').length === 1", 15000);
+        await app.evaluate("[...document.querySelectorAll('.prompt-agent-canvas-plan .prompt-agent-canvas-actions button')].find(b => b.textContent.includes('仅应用') || b.textContent.includes('应用')).click()");
+        await app.waitFor("document.querySelectorAll('#groups-layer .canvas-group').length === 2 && document.querySelectorAll('#notes-layer .canvas-note').length === 2 && document.querySelector('.prompt-agent-canvas-plan [role=status]')?.textContent?.includes('已应用并保存')", 15000);
+        await app.evaluate("[...document.querySelectorAll('.prompt-agent-canvas-plan .prompt-agent-canvas-actions button')].find(b => b.textContent.includes('撤销') && !b.disabled).click()");
+        await app.waitFor("document.querySelectorAll('#groups-layer .canvas-group').length === 1 && document.querySelectorAll('#notes-layer .canvas-note').length === 1", 15000);
     });
 });

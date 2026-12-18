@@ -34,13 +34,13 @@ const NOTE_ACTIONS = new Set(['create', 'update', 'delete']);
 const GROUP_CREATE_FIELDS = new Set(['id', 'action', 'title', 'color', 'x', 'y', 'width', 'height', 'collapsed', 'nodeIds', 'noteIds']);
 const GROUP_UPDATE_FIELDS = new Set([
     'action', 'groupId', 'title', 'color', 'x', 'y', 'width', 'height', 'collapsed',
-    'nodeIds', 'addNodeIds', 'removeNodeIds', 'noteIds', 'addNoteIds', 'removeNoteIds', 'evidence'
+    'nodeIds', 'addNodeIds', 'removeNodeIds', 'noteIds', 'addNoteIds', 'removeNoteIds'
 ]);
-const GROUP_REMOVE_FIELDS = new Set(['action', 'groupId', 'evidence']);
+const GROUP_REMOVE_FIELDS = new Set(['action', 'groupId']);
 
 const NOTE_CREATE_FIELDS = new Set(['id', 'action', 'title', 'content', 'color', 'x', 'y', 'width', 'height', 'groupId', 'shareWithAgent']);
-const NOTE_UPDATE_FIELDS = new Set(['action', 'noteId', 'title', 'content', 'color', 'x', 'y', 'width', 'height', 'groupId', 'shareWithAgent', 'evidence']);
-const NOTE_DELETE_FIELDS = new Set(['action', 'noteId', 'evidence']);
+const NOTE_UPDATE_FIELDS = new Set(['action', 'noteId', 'title', 'content', 'color', 'x', 'y', 'width', 'height', 'groupId', 'shareWithAgent']);
+const NOTE_DELETE_FIELDS = new Set(['action', 'noteId']);
 
 function validateKeys(raw, allowed, label) {
     if (Object.keys(raw).some(key => !allowed.has(key))) {
@@ -257,54 +257,41 @@ export function normalizeOrgPlanOperations(raw, context, { steps = [], deletedId
         return { action: op.action, groupId: op.groupId };
     });
 
+    const normalizeNoteFields = (op, label) => {
+        const title = validateTitle(op.title, '便签', { allowEmpty: true });
+        if (Object.hasOwn(op, 'content') && (typeof op.content !== 'string' || op.content.length > 20000)) {
+            fail('便签正文无效或超过 20000 字符');
+        }
+        const color = validateColor(op.color, '便签');
+        const geometry = validateGeometry(op, { minWidth: MIN_NOTE_WIDTH, minHeight: MIN_NOTE_HEIGHT, label: '便签' });
+        if (Object.hasOwn(op, 'shareWithAgent') && typeof op.shareWithAgent !== 'boolean') {
+            fail('shareWithAgent 必须是布尔值');
+        }
+        const groupId = Object.hasOwn(op, 'groupId') ? validateGroupRef(op.groupId) : undefined;
+        return {
+            ...(title !== undefined ? { title } : {}),
+            ...(op.content !== undefined ? { content: op.content } : {}),
+            ...(color !== undefined ? { color } : {}),
+            ...geometry,
+            ...(groupId !== undefined ? { groupId } : {}),
+            ...(op.shareWithAgent !== undefined ? { shareWithAgent: op.shareWithAgent } : {})
+        };
+    };
+
     const noteOperations = rawNoteOps.map(op => {
         if (op.action === 'create') {
             validateKeys(op, NOTE_CREATE_FIELDS, '新建便签');
-            const title = validateTitle(op.title, '便签', { allowEmpty: true });
-            if (Object.hasOwn(op, 'content') && (typeof op.content !== 'string' || op.content.length > 20000)) {
-                fail('便签正文无效或超过 20000 字符');
-            }
-            const color = validateColor(op.color, '便签');
-            const geometry = validateGeometry(op, { minWidth: MIN_NOTE_WIDTH, minHeight: MIN_NOTE_HEIGHT, label: '便签' });
-            if (Object.hasOwn(op, 'shareWithAgent') && typeof op.shareWithAgent !== 'boolean') {
-                fail('shareWithAgent 必须是布尔值');
-            }
-            const groupId = Object.hasOwn(op, 'groupId') ? validateGroupRef(op.groupId) : undefined;
             return {
                 action: 'create',
                 ...(op.id ? { id: op.id } : {}),
-                ...(title !== undefined ? { title } : {}),
-                ...(op.content !== undefined ? { content: op.content } : {}),
-                ...(color !== undefined ? { color } : {}),
-                ...geometry,
-                ...(groupId !== undefined ? { groupId } : {}),
-                ...(op.shareWithAgent !== undefined ? { shareWithAgent: op.shareWithAgent } : {})
+                ...normalizeNoteFields(op, '新建便签')
             };
         }
         if (op.action === 'update') {
             validateKeys(op, NOTE_UPDATE_FIELDS, '更新便签');
-            const title = validateTitle(op.title, '便签', { allowEmpty: true });
-            if (Object.hasOwn(op, 'content') && (typeof op.content !== 'string' || op.content.length > 20000)) {
-                fail('便签正文无效或超过 20000 字符');
-            }
-            const color = validateColor(op.color, '便签');
-            const geometry = validateGeometry(op, { minWidth: MIN_NOTE_WIDTH, minHeight: MIN_NOTE_HEIGHT, label: '便签' });
-            if (Object.hasOwn(op, 'shareWithAgent') && typeof op.shareWithAgent !== 'boolean') {
-                fail('shareWithAgent 必须是布尔值');
-            }
-            const groupId = Object.hasOwn(op, 'groupId') ? validateGroupRef(op.groupId) : undefined;
-            const normalized = {
-                action: 'update',
-                noteId: op.noteId,
-                ...(title !== undefined ? { title } : {}),
-                ...(op.content !== undefined ? { content: op.content } : {}),
-                ...(color !== undefined ? { color } : {}),
-                ...geometry,
-                ...(groupId !== undefined ? { groupId } : {}),
-                ...(op.shareWithAgent !== undefined ? { shareWithAgent: op.shareWithAgent } : {})
-            };
-            if (Object.keys(normalized).length <= 2) fail('更新便签至少需要提供一个修改字段');
-            return normalized;
+            const fields = normalizeNoteFields(op, '更新便签');
+            if (!Object.keys(fields).length) fail('更新便签至少需要提供一个修改字段');
+            return { action: 'update', noteId: op.noteId, ...fields };
         }
         validateKeys(op, NOTE_DELETE_FIELDS, '删除便签');
         return { action: 'delete', noteId: op.noteId };

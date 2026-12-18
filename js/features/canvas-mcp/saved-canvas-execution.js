@@ -219,6 +219,11 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             const source = nodes.get(edge.from.nodeId);
             if (!source || source.enabled === false) continue;
             const value = await outputFor(source, edge.from.port, resolvingParams);
+            const missingExternalOutput = plan?.groupId && plan.mode === 'selected-only' && !plan.scopeNodeSet.has(source.id)
+                && (value === undefined || value === null
+                    || (Array.isArray(value) && value.length === 0)
+                    || (typeof value === 'string' && value.trim() === ''));
+            if (missingExternalOutput) throw savedExecutionError('input');
             if (!cachedOutputs.has(source.id)) cachedOutputs.set(source.id, Object.create(null));
             cachedOutputs.get(source.id)[edge.from.port] = value;
             const { port } = edge.to;

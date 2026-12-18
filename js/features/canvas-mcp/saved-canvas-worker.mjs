@@ -164,6 +164,9 @@ async function main() {
         if (command.method === 'validate_run') {
             const { planSavedWorkflowExecution } = await import('./saved-canvas-execution.js');
             const { enabledNodeIds } = planSavedWorkflowExecution({ document: command.document, ...command.args });
+            if (command.args?.groupId && !enabledNodeIds.length) {
+                throw Object.assign(new Error('该节点分组内没有可执行的节点。'), { code: 'no_enabled_nodes' });
+            }
             response.result.nodeIds = enabledNodeIds;
         }
     }

@@ -193,6 +193,24 @@ export function canApplyAdditiveCanvasPlan(plan, context, text, images) {
             allowed.add(node.id);
         }
     }
+    const newStepIds = new Set(plan.steps.map(step => step.id));
+    const newGroupRefs = new Set((plan.groupOperations || []).filter(op => op.action === 'create' && op.id).map(op => op.id));
+    const newNoteRefs = new Set((plan.noteOperations || []).filter(op => op.action === 'create' && op.id).map(op => op.id));
+    for (const op of plan.groupOperations || []) {
+        for (const nodeRef of op.nodeIds || []) {
+            if (newStepIds.has(nodeRef)) continue;
+            const existing = context.nodes.find(node => node.id === nodeRef);
+            if (!existing || existing.groupId || !allowed.has(existing.id)) return false;
+        }
+        for (const noteRef of op.noteIds || []) {
+            if (newNoteRefs.has(noteRef)) continue;
+            const existing = (context.notes || []).find(note => note.id === noteRef);
+            if (!existing || existing.groupId) return false;
+        }
+    }
+    for (const op of plan.noteOperations || []) {
+        if (op.groupId && !newGroupRefs.has(op.groupId)) return false;
+    }
     const attached = new Set(images.filter(image => image.origins.includes('本轮附件'))
         .map(image => image.reference.assetKey || image.reference.assetKeys?.[image.sourceImageIndex ?? 0]).filter(Boolean));
     return plan.dependencies.every(id => allowed.has(id))
