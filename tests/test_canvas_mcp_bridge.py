@@ -214,6 +214,20 @@ class CanvasMcpServiceTests(unittest.TestCase):
             self.call(port, 'undo_canvas', {'workflowId': workflow_id, 'revision': edit['revision']})
             self.assertEqual(self.call(port, 'read_canvas', {'workflowId': workflow_id})['totalNodes'], 0)
 
+    def test_blueprint_imported_private_ids_have_safe_round_trip_references(self):
+        from backend.services.subflow_blueprint_service import create_blueprint, export_blueprints, import_blueprints
+        with running_server() as port:
+            sample = create_blueprint({'name': '原件', 'graph': {'nodes': [{'id': 'a', 'type': 'Text'}]}})
+            bundle = export_blueprints([sample['id']])
+            bundle['blueprints'][0].update(id='/home/private/key', name='导入')
+            import_blueprints(bundle)
+            page = self.call(port, 'list_blueprints', {'query': '导入'})
+            self.assertEqual(len(page['blueprints']), 1)
+            public_id = page['blueprints'][0]['id']
+            detail = self.call(port, 'get_blueprint', {'blueprintId': public_id})
+            self.assertEqual(detail['id'], public_id)
+            self.assertNotIn('private', json.dumps([page, detail]))
+
     def test_blueprint_insert_checks_scope_and_undo_restores_the_whole_graph(self):
         from backend.services.subflow_blueprint_service import create_blueprint
         with running_server() as port:

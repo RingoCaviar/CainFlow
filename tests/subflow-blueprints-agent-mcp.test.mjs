@@ -19,12 +19,12 @@ const blueprint = {
     }
 };
 const scope = { workflowId: 'workflow', revision: 'r1' };
-function savedCanvas() {
+function savedCanvas(record = blueprint) {
     return createSavedCanvasDocument({
         document: { workflowId: scope.workflowId, nodes: [], connections: [] }, revision: scope.revision,
         async rpc(method, args) {
-            if (method === 'listBlueprints') return { blueprints: [blueprint], total: 2, nextOffset: 1 };
-            if (method === 'getBlueprint' && args.blueprintId === blueprint.id) return blueprint;
+            if (method === 'listBlueprints') return { blueprints: [record], total: 2, nextOffset: 1 };
+            if (method === 'getBlueprint' && args.blueprintId === record.id) return record;
             throw new Error('Unexpected RPC ' + method);
         }
     });
@@ -44,6 +44,27 @@ test('blueprint discovery exposes paginated summaries and topology without raw n
     assert.doesNotMatch(JSON.stringify([page, detail]), /secret|private|hero\.png/);
     await assert.rejects(canvas.dispatch('get_blueprint', { blueprintId: '../private' }));
     await assert.rejects(canvas.dispatch('list_blueprints', { limit: -1 }));
+});
+
+test('imported UUIDs remain addressable while metadata credentials and unregistered ports stay private', async () => {
+    const record = structuredClone(blueprint);
+    record.id = 'bc4c323b-ab7c-4de0-900e-230534a1a7da';
+    record.name = 'Basic dXNlcjpwYXNz';
+    record.tags = ['pwd=example', '授权 Authorization', '有效标签'];
+    record.graph.connections[0].from.port = 'private-value';
+    const canvas = savedCanvas(record);
+    const { result: page } = await canvas.dispatch('list_blueprints');
+    assert.equal(page.blueprints[0].id, record.id);
+    const { result: detail } = await canvas.dispatch('get_blueprint', { blueprintId: record.id });
+    assert.deepEqual(detail.tags, ['有效标签']);
+    assert.doesNotMatch(JSON.stringify([page, detail]), /dXNlcjpwYXNz|example|private-value/);
+    await assert.rejects(canvas.dispatch('insert_blueprint', { ...scope, blueprintId: record.id }), /端口/);
+    assert.equal((await canvas.dispatch('read_canvas', scope)).result.totalNodes, 0);
+});
+
+test('asking how to save a blueprint never triggers an immediate write', () => {
+    assert.equal(parseAgentAppRequest('把选中节点保存为工作流片段怎么做'), null);
+    assert.equal(parseAgentAppRequest('把选中节点保存为工作流片段精修吗'), null);
 });
 
 test('local Agent resolves filters and selection, rejects overwrites and keeps previews non-mutating', async () => {

@@ -298,9 +298,9 @@ class CanvasMcpService:
             if method == 'save_blueprint':
                 callbacks['createBlueprint'] = blueprints.create_blueprint
             elif method == 'list_blueprints':
-                callbacks['listBlueprints'] = lambda params: blueprints.list_blueprints(**params)
+                callbacks['listBlueprints'] = lambda params: blueprints.list_blueprints(**params, public_ids=True)
             else:
-                callbacks['getBlueprint'] = lambda params: blueprints.get_blueprint(params['blueprintId'])
+                callbacks['getBlueprint'] = lambda params: blueprints.get_blueprint(params['blueprintId'], public_ids=True)
         if commit_generation is not None:
             callbacks['commitGeneration'] = commit_generation
         return (worker or CanvasWorker()).execute(command, callbacks)

@@ -109,6 +109,7 @@ test('subflow blueprints: save group (stripped), copy-on-insert with model degra
         await app.waitFor("document.querySelectorAll('#groups-layer .canvas-group').length === 2 && document.querySelectorAll('#nodes-layer .node').length === 7 && document.querySelectorAll('#notes-layer .canvas-note').length === 2");
         assert.equal(await app.evaluate("document.querySelectorAll('.blueprint-model-warning-badge').length >= 1"), true);
         assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer .node.selected').length"), 3);
+        await app.waitFor("document.getElementById('toast-container').textContent.includes('已插入')");
 
         // Single atomic Ctrl+Z undoes the entire blueprint insertion (nodes + group + note)
         await app.evaluate("document.getElementById('canvas-container').dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))");

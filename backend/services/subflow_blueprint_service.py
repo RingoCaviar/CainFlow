@@ -1,6 +1,7 @@
 """Global managed storage service for reusable Subflow Blueprints (ADR-0030)."""
 
 from datetime import datetime, timezone
+import hashlib
 import re
 import threading
 import uuid
@@ -326,7 +327,14 @@ def _save_all(records):
     storage.put_document(BLUEPRINT_DOCUMENT_NAME, records)
 
 
-def list_blueprints(query='', tag='', offset=0, limit=50):
+def _public_id(value):
+    # Keep native IDs and UUIDs stable. Imported IDs may contain private data.
+    if re.fullmatch(r'bp_[0-9a-f]{12}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', value, re.I):
+        return value
+    return 'bp_ref_' + hashlib.sha256(value.encode('utf-8')).hexdigest()[:24]
+
+
+def list_blueprints(query='', tag='', offset=0, limit=50, *, public_ids=False):
     if not isinstance(query, str) or len(query) > 200:
         raise SubflowBlueprintError('搜索词无效。')
     if not isinstance(tag, str) or len(tag) > 64:
@@ -354,6 +362,9 @@ def list_blueprints(query='', tag='', offset=0, limit=50):
         filtered.append(_project_summary_entry(record))
 
     page = filtered[offset:offset + limit]
+    if public_ids:
+        for entry in page:
+            entry['id'] = _public_id(entry['id'])
     end = offset + len(page)
     return {
         'blueprints': page,
@@ -362,13 +373,16 @@ def list_blueprints(query='', tag='', offset=0, limit=50):
     }
 
 
-def get_blueprint(blueprint_id):
+def get_blueprint(blueprint_id, *, public_ids=False):
     if not isinstance(blueprint_id, str) or not blueprint_id.strip():
         return None
     target = blueprint_id.strip()
     with _LOCK:
         for record in _load_all():
-            if record.get('id') == target:
+            if public_ids:
+                if _public_id(record['id']) == target:
+                    return {**record, 'id': target}
+            elif record.get('id') == target:
                 return record
     return None
 

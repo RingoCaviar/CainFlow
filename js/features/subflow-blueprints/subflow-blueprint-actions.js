@@ -1,4 +1,6 @@
 import { getNodeDefinition } from '../../nodes/registry.js';
+import { getDynamicNodePorts } from '../../nodes/node-view-factory.js';
+import { agentNodeDefinition, isReferencePort } from '../prompt-agent/prompt-agent-reference-inputs.js';
 import { normalizeNodeExecutionMode } from '../../nodes/execution-mode.js';
 import { computeBlueprintSummary } from './subflow-blueprint-model.js';
 
@@ -16,12 +18,12 @@ function invalid(message) {
 // Imported records can carry arbitrary strings even in titles, IDs and tags.
 // Keep all prompt, filename, note, model and provider fields private.
 export function publicBlueprintLabel(value) {
-    if (typeof value !== 'string' || /[\\/\x00-\x1f]|(?:bearer\s|sk-|api[_ -]?key|token|secret|password|authorization|密钥|密码|令牌)|[a-z\d_-]{32,}/i.test(value)) return '';
+    if (typeof value !== 'string' || /[\\/:=\x00-\x1f]|(?:basic|bearer)\s|sk-|api[_ -]?key|token|secret|pass(?:word|wd)|pwd|authorization|密钥|密码|令牌|[a-z\d_-]{32,}/i.test(value)) return '';
     return value;
 }
 
 function validId(value) {
-    return publicBlueprintLabel(value) && /^[\w-]{1,120}$/.test(value);
+    return typeof value === 'string' && /^(?:bp_(?:ref_[\da-f]{24}|[\da-f]{12})|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/i.test(value);
 }
 
 function publicType(type) {
@@ -43,14 +45,34 @@ function summaryOf(record) {
     };
 }
 
+function portType(node, port, direction) {
+    if (!node) return;
+    if (node.type === 'ImageGenerate' && direction === 'inputs' && isReferencePort(port)) return 'image';
+    const ports = getDynamicNodePorts(node.type, direction, node) || agentNodeDefinition(node.type)?.[direction];
+    return ports?.find(item => item.name === port)?.type;
+}
+
+export function validateBlueprintGraph({ nodes, connections = [] }) {
+    if (nodes.some(node => !getNodeDefinition(node.type)?.type)) invalid('片段含有未注册的节点类型。');
+    const byId = new Map(nodes.map(node => [node.id, node]));
+    for (const { from, to } of connections) {
+        const source = portType(byId.get(from.nodeId), from.port, 'outputs');
+        const target = portType(byId.get(to.nodeId), to.port, 'inputs');
+        if (!source || source !== target) invalid('片段连线端口不存在或类型不匹配。');
+    }
+}
+
 function structure({ nodes, connections = [], groups = [], notes = [] }) {
     const ids = new Map(nodes.map((node, index) => [node.id, 'n' + (index + 1)]));
-    const endpoint = ({ nodeId, port }) => ({ nodeId: ids.get(nodeId), port: publicBlueprintLabel(port) });
+    const byId = new Map(nodes.map(node => [node.id, node]));
+    const endpoint = ({ nodeId, port }, direction) => ({
+        nodeId: ids.get(nodeId), port: portType(byId.get(nodeId), port, direction) ? port : ''
+    });
     return {
         nodes: nodes.map(node => ({
             id: ids.get(node.id), type: publicType(node.type), executionMode: normalizeNodeExecutionMode(node)
         })),
-        connections: connections.map(edge => ({ from: endpoint(edge.from), to: endpoint(edge.to) })),
+        connections: connections.map(edge => ({ from: endpoint(edge.from, 'outputs'), to: endpoint(edge.to, 'inputs') })),
         groups: groups.map(group => ({
             nodeIds: group.nodeIds.map(id => ids.get(id)), noteCount: group.noteIds?.length || 0
         })),
@@ -98,7 +120,7 @@ export async function dispatchBlueprintAction(method, args, api, { context, isCu
     if (!record || record.id !== args.blueprintId) invalid('找不到指定的工作流片段。');
     if (method === 'insert_blueprint') {
         if (!isCurrent()) invalid('画布已变化，请重新插入。');
-        if (record.graph.nodes.some(node => !getNodeDefinition(node.type)?.type)) invalid('片段含有未注册的节点类型。');
+        validateBlueprintGraph(record.graph);
         const insert = async current => {
             if (!current()) invalid('画布已变化，请重新插入。');
             const expanded = api.expandBlueprint(record);

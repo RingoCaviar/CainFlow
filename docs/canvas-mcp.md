@@ -128,7 +128,7 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 
 ## 工作流片段
 
-`list_blueprints` 默认每页 20 项，最多 50 项。下次查询沿用筛选条件，将 `nextOffset` 传给 `offset`。将条目的 `id` 作为 `blueprintId` 传给 `get_blueprint`。详情里的节点编号仅用于说明结构，提示词、便签正文、原文件信息和模型配置不会随详情返回。
+`list_blueprints` 默认每页 20 项，最多 50 项。下次查询沿用筛选条件，将 `nextOffset` 传给 `offset`。将条目的 `id` 作为 `blueprintId` 传给 `get_blueprint`。导入片段保留原生 ID 和 UUID，其他自定义 ID 在 Agent 和 MCP 中使用同一个公开标识。详情里的节点编号仅用于说明结构，提示词、便签正文、原文件信息和模型配置不会随详情返回。
 
 `save_blueprint` 和 `insert_blueprint` 都要传入 `read_canvas` 返回的 `workflowId` 和 `revision`。
 

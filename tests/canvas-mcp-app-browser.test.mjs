@@ -203,7 +203,18 @@ test('Agent and MCP share blueprints, preview before confirmation and persist in
         assert.equal((await read()).totalNodes, 1);
         await sendLocalAgentCommand(app, '直接插入工作流片段 ID ' + saved.id);
         await message('已插入工作流片段「文案」');
-        assert.equal((await read()).totalNodes, 2);
+        const local = await read();
+        assert.equal(local.totalNodes, 2);
+
+        // A concurrent MCP insertion makes this editor stale. A rejected
+        // insertion must roll back its local nodes and preserve the MCP edit.
+        const remote = await call('insert_blueprint', { ...scope(local), blueprintId: copy.id });
+        await sendLocalAgentCommand(app, '插入工作流片段 ID ' + saved.id);
+        await message('方案保存失败');
+        assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer .node').length"), 2);
+        const current = await read();
+        assert.equal(current.revision, remote.revision);
+        assert.ok(current.nodes.some(node => node.id === remote.nodeIds[0]));
     });
 });
 

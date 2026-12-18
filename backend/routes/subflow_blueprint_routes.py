@@ -18,10 +18,12 @@ def _parse_int(raw, default):
 def handle_get(handler):
     parsed = urlparse(handler.path)
     path = parsed.path
+    query = parse_qs(parsed.query)
+    public_ids = query.get('publicIds') == ['1']
     if path == PREFIX:
-        query = parse_qs(parsed.query)
         try:
             result = blueprint_service.list_blueprints(
+                public_ids=public_ids,
                 query=(query.get('query') or [''])[0],
                 tag=(query.get('tag') or [''])[0],
                 offset=_parse_int((query.get('offset') or [0])[0], 0),
@@ -36,7 +38,7 @@ def handle_get(handler):
         blueprint_id = unquote(path[len(PREFIX) + 1:]).strip('/')
         if not blueprint_id or '/' in blueprint_id:
             return False
-        record = blueprint_service.get_blueprint(blueprint_id)
+        record = blueprint_service.get_blueprint(blueprint_id, public_ids=public_ids)
         if not record:
             write_error(handler, 404, '找不到指定的工作流片段。')
             return True

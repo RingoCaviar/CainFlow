@@ -18,7 +18,7 @@ function parseBlueprintRequest(text) {
             args: id || name.startsWith('bp_') ? { blueprintId: id || name } : { name: unquote(name) },
             preview: Boolean(question) || !['添加', '插入'].includes(verb) };
     }
-    const save = text.match(/^(?:把|将)?(选中(?:的)?节点|(?:节点)?分组\s*.+?|节点\s*ID\s+[\w-]+(?:\s*[,，、]\s*[\w-]+)*)\s*(?:保存|存)为(?:新)?(?:工作流)?片段\s*(「[^」]+」|『[^』]+』|“[^”]+”|"[^"]+"|[\w\u4e00-\u9fff-]+)$/);
+    const save = text.match(/^(?:把|将)?(选中(?:的)?节点|(?:节点)?分组\s*.+?|节点\s*ID\s+[\w-]+(?:\s*[,，、]\s*[\w-]+)*)\s*(?:保存|存)为(?:新)?(?:工作流)?片段\s*(「[^」]+」|『[^』]+』|“[^”]+”|"[^"]+")$/);
     if (save) {
         const source = save[1].startsWith('选中') ? { selected: true }
             : save[1].includes('分组') ? { group: save[1].replace(/^(?:节点)?分组\s*/, '') }
@@ -97,6 +97,14 @@ function findTargetGroup(context, selector) {
     return matches[0].id;
 }
 
+function canvasSource(args, context) {
+    if (args.selected) return { nodeIds: context?.summary.selectedIds || [] };
+    if (args.group) return { groupId: findTargetGroup(context, args.group) };
+    if (args.target) return { targetNodeId: findTargetNode(context, args.target) };
+    if (args.node) return { nodeIds: [findTargetNode(context, args.node)] };
+    return args.nodeIds ? { nodeIds: args.nodeIds } : {};
+}
+
 function insertedMessage(result) {
     const warnings = [];
     if (result.degradedNodes.length) warnings.push('模型已降级或待重选 ' + result.degradedNodes.map(item => item.nodeId).join('、'));
@@ -117,8 +125,7 @@ export async function runAgentAppRequest({ method, args, preview }, actions, opt
         return lines.join('\n') || '未找到工作流片段。';
     }
     if (method === 'save_blueprint') {
-        const source = args.selected ? { nodeIds: options.context.summary.selectedIds }
-            : args.group ? { groupId: findTargetGroup(options.context, args.group) } : { nodeIds: args.nodeIds };
+        const source = canvasSource(args, options.context);
         const result = await actions.dispatch(method, { name: args.name, ...source }, options);
         return '已新建工作流片段「' + result.name + '」 · ' + result.id;
     }
@@ -146,10 +153,7 @@ export async function runAgentAppRequest({ method, args, preview }, actions, opt
         return { message: insertedMessage(result), ...result };
     }
     if (method === 'run_canvas' || method === 'stop_workflow') {
-        const scope = args.selected ? { nodeIds: options?.context?.summary.selectedIds || [] }
-            : args.group ? { groupId: findTargetGroup(options?.context, args.group) }
-                : args.target ? { targetNodeId: findTargetNode(options?.context, args.target) }
-                    : args.node ? { nodeIds: [findTargetNode(options?.context, args.node)] } : {};
+        const scope = canvasSource(args, options?.context);
         const result = await actions.dispatch(method, scope, options);
         if (method === 'run_canvas') return result.started ? '已启动指定范围的运行。' : '该运行未启动，请检查画布中的节点状态。';
         return result.stopped ? '已请求停止指定范围内的运行。' : '指定范围内没有可停止的运行。';

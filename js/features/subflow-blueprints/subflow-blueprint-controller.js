@@ -7,6 +7,7 @@ import {
     expandSubflowBlueprintGraph,
     parseBlueprintImportBundle
 } from './subflow-blueprint-model.js';
+import { validateBlueprintGraph } from './subflow-blueprint-actions.js';
 import { createNodeSerializer } from '../../nodes/node-serializer.js';
 import { createSelectionApi } from '../../canvas/selection.js';
 import { serializeGroupRecord, serializeNoteRecord } from '../canvas-organization/group-note-model.js';
@@ -47,12 +48,11 @@ export function createSubflowBlueprintController({
     viewportApi,
     selectionApi = createSelectionApi({ state }),
     addNode,
-    pushHistory = () => {},
+    getWorkflowId,
     applyCanvasBatch,
     updateAllConnections = () => {},
     updatePortStyles = () => {},
     onConnectionsChanged = () => {},
-    scheduleSave = () => {},
     showToast = () => {},
     getCanvasOrgApi = () => null,
     documentRef = document,
@@ -114,8 +114,9 @@ export function createSubflowBlueprintController({
         return apiJson(`${API_BASE}?${new URLSearchParams(args)}`);
     }
 
-    async function getBlueprint({ blueprintId }) {
-        return (await apiJson(`${API_BASE}/${encodeURIComponent(blueprintId)}`)).blueprint;
+    async function getBlueprint(blueprintId, publicIds = false) {
+        const url = `${API_BASE}/${encodeURIComponent(blueprintId)}`;
+        return (await apiJson(publicIds ? url + '?publicIds=1' : url)).blueprint;
     }
 
     async function loadBlueprints() {
@@ -345,18 +346,27 @@ export function createSubflowBlueprintController({
     function applyBlueprint(expanded, isCurrent) {
         return applyCanvasBatch(() => {
             if (!isCurrent()) throw new Error('工作流已变化，请重新插入。');
-            const { insertedNodeIds } = addExpandedGraph(expanded);
-            if (insertedNodeIds.length !== expanded.nodes.length) throw new Error('片段节点创建失败。');
-            return {};
+            const inserted = addExpandedGraph(expanded);
+            if (inserted.insertedNodeIds.length !== expanded.nodes.length) throw new Error('片段节点创建失败。');
+            return inserted;
         });
     }
 
     async function insertBlueprint(blueprintId, options) {
-        const blueprint = await getBlueprint({ blueprintId });
-        const expanded = expandBlueprint(blueprint, options);
-        pushHistory();
-        const { insertedNodeIds, insertedGroupIds } = addExpandedGraph(expanded);
-        scheduleSave();
+        const workflowId = getWorkflowId();
+        const isCurrent = () => getWorkflowId() === workflowId;
+        let blueprint, expanded, inserted;
+        try {
+            blueprint = await getBlueprint(blueprintId);
+            if (!isCurrent()) throw new Error('工作流已变化，请重新插入。');
+            validateBlueprintGraph(blueprint.graph);
+            expanded = expandBlueprint(blueprint, options);
+            inserted = await applyBlueprint(expanded, isCurrent);
+        } catch (error) {
+            showToast(error.message || '工作流片段插入失败', 'error');
+            return null;
+        }
+        const { insertedNodeIds, insertedGroupIds } = inserted;
 
         // Non-blocking summary toast
         const notices = [];
@@ -731,10 +741,11 @@ export function createSubflowBlueprintController({
 
     return {
         init,
-        listBlueprints,
-        getBlueprint,
-        expandBlueprint,
-        applyBlueprint,
+        automation: {
+            listBlueprints: args => listBlueprints({ ...args, publicIds: 1 }),
+            getBlueprint: ({ blueprintId }) => getBlueprint(blueprintId, true),
+            saveSelectionAsBlueprint, expandBlueprint, applyBlueprint
+        },
         loadBlueprints,
         getCachedBlueprints,
         openLibrary,
