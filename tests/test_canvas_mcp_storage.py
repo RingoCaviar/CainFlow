@@ -154,7 +154,7 @@ class CanvasMcpStorageTests(unittest.TestCase):
         row = {'nodeId': 'generate', 'succeeded': True, 'images': [None], 'mediaAssetKeys': pending['assetKeys']}
         response = {'document': updated, 'result': {'outcome': 'completed', 'nodeResults': [row]}, 'publishedOwnerIds': [pending['ownerId']]}
         service = CanvasMcpService('t' * 40)
-        def worker(_method, _args, _saved, *, staged, worker, commit_generation):
+        def worker(_method, _args, _saved, *, staged, worker, commit_generation, confirm_cost):
             staged.append(pending['ownerId'])
             commit_generation({'node': node, 'result': row, 'ownerIds': [pending['ownerId']]})
             return response
