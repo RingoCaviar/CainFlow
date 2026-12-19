@@ -660,6 +660,7 @@ export async function createPromptAgentModelReply({
         }
         if (payload?.canvasRead) {
             if (!canvasContext || canvasReads.length >= 6) throw new Error('本轮画布读取已达预算，请缩小节点范围后继续；未读取内容不能确认。');
+            if (payload.canvasRead.runEstimate !== undefined) await canvasContext.prepareRunEstimate?.();
             const detail = canvasContext.read({ ...payload.canvasRead, redactUnsharedNotes: true });
             const requestedImages = payload.canvasRead.images || [];
             if (!Array.isArray(requestedImages) || requestedImages.length > 4) throw new Error('每次画布读取最多查看四张指定原图');

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeReferencePrices, estimateReferenceCost } from '../js/features/execution/reference-pricing.js';
-import { estimateSavedWorkflowCost } from '../js/features/execution/workflow-cost-estimate.js';
+import { estimateSavedWorkflowCost, prepareCostEstimateTokenCounter } from '../js/features/execution/workflow-cost-estimate.js';
 import { createSavedCanvasDocument } from '../js/features/canvas-mcp/saved-canvas-document.js';
 import { createPromptAgentCanvasAdapter } from '../js/features/prompt-agent/prompt-agent-canvas-adapter.js';
 import { executeSavedWorkflow } from '../js/features/canvas-mcp/saved-canvas-execution.js';
@@ -11,6 +11,19 @@ const model = { id: 'm', modelId: 'gpt-image-1', taskType: 'image', protocol: 'o
     { providerId: 'p', currency: 'CNY', unit: 'image', amount: 0.5, conditions: {} }
 ] };
 const provider = { id: 'p', protocol: 'openai' };
+
+test('explicit token-priced estimates load the exact tokenizer only on demand', async () => {
+    const chat = { id: 'chat', taskType: 'chat', modelId: 'gpt-4o', protocol: 'openai', providerIds: ['p'], referencePrices: [
+        { providerId: 'p', currency: 'USD', unit: 'inputToken', amount: 1 },
+        { providerId: 'p', currency: 'USD', unit: 'outputToken', amount: 2 }
+    ] };
+    const document = { workflowId: 'token-estimate', connections: [], nodes: [{ id: 'text', type: 'TextChat', apiConfigId: 'chat', providerId: 'p', prompt: 'Hello world' }] };
+    await prepareCostEstimateTokenCounter([chat]);
+    const estimate = estimateSavedWorkflowCost(document, [chat], [provider], { mode: 'all' });
+    assert.ok(estimate.rows[0].usage.inputToken > 0);
+    assert.ok(estimate.totals.USD > 0);
+    assert.ok(estimate.rows[0].unknown.some(row => row.unit === 'outputToken'));
+});
 
 test('reference pricing separates currencies and missing quantities from explicit free usage', () => {
     const prices = normalizeReferencePrices([

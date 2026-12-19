@@ -224,7 +224,7 @@ export function projectCanvasNode(node, running = false, { groupId = null } = {}
     };
 }
 
-export function createCanvasContext({ workflowId, nodes, connections, groups = [], notes = [], selectedIds = [], mentionedIds = [], runningIds = [], getGenerationContext = null, batchSweepModels = [], estimateRun = null,
+export function createCanvasContext({ workflowId, nodes, connections, groups = [], notes = [], selectedIds = [], mentionedIds = [], runningIds = [], getGenerationContext = null, batchSweepModels = [], estimateRun = null, prepareRunEstimate = null,
     getVideoAspects = null }) {
     const runningNodeIds = new Set(runningIds);
     const validNodeIds = new Set(nodes.map(node => node.id));
@@ -358,7 +358,7 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
             total: candidates.length, nextOffset: offset + page.length < candidates.length ? offset + page.length : null };
     };
     const summaryPage = read({ redactUnsharedNotes: true });
-    return { workflowId, nodes: projected, connections: links, groups: projectedGroups, notes: projectedNotes, read, commerceRunSettings, batchSweepModels,
+    return { workflowId, nodes: projected, connections: links, groups: projectedGroups, notes: projectedNotes, read, prepareRunEstimate, commerceRunSettings, batchSweepModels,
         batchSweepSources: nodes.map(projectBatchSweepSource),
         summary: { workflowId, totalNodes: projected.length, totalConnections: links.length,
             totalGroups: projectedGroups.length, totalNotes: summaryNotes.length,

@@ -13,7 +13,7 @@ import {
     getTextInputList, normalizeImageList
 } from '../execution/execution-data-utils.js';
 import { planSavedWorkflowExecution, fixedChat } from './saved-canvas-planning.js';
-import { estimateWorkflowCost } from '../execution/workflow-cost-estimate.js';
+import { estimateWorkflowCost, prepareCostEstimateTokenCounter } from '../execution/workflow-cost-estimate.js';
 import { batchSweepResultKeys, batchSweepRoundFields, captureBatchSweepReferences, executeBatchSweepImageCombination, loadBatchSweepReferences, runBatchSweepRound } from '../batch-sweep/batch-sweep-runner.js';
 import { projectBatchSweepSource, readBatchSweepInputs } from '../batch-sweep/batch-sweep-inputs.js';
 import { selectedBatchSweepAssets } from '../batch-sweep/batch-sweep-selection.js';
@@ -80,6 +80,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
     if (!plan) return { outcome: 'no-execution', nodeResults: [], document: saved };
     const state = { nodes, groups: saved.groups, connections: saved.connections, models, providers, activeWorkflowId: saved.workflowId, recordModelRequest, requestStatisticsSource: 'mcp' };
     if (authorizeCost) {
+        if (enabledNodeIds.some(id => nodes.get(id)?.type === 'TextChat')) await prepareCostEstimateTokenCounter(models);
         state.runCostGuard = createRunCostGuard({ estimate: estimateWorkflowCost(state, plan, { isFixedTextChatWithCachedResult: fixedChat }),
             limits: costLimits, batch: enabledNodeIds.some(id => nodes.get(id)?.type === 'BatchSweep'), authorize: authorizeCost });
         try { await state.runCostGuard.start(); }

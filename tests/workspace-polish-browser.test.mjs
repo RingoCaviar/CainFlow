@@ -59,7 +59,7 @@ test('toolbar execution state follows the current workflow and Stop leaves backg
         await snapshot('idle-paper');
         await app.evaluate("document.body.classList.remove('toolbar-pinned','toolbar-peek-active')");
         await nativeClick(app, '.canvas-run-scope-trigger');
-        assert.deepEqual(await app.evaluate(`[...document.querySelectorAll('#canvas-run-scope input:enabled')]
+        assert.deepEqual(await app.evaluate(`[...document.querySelectorAll('#canvas-run-scope input[type=radio]:enabled')]
             .map(input => [input.value, input.checked])`), [['all', true]]);
         assert.equal(await app.evaluate('toolbarRequests.length'), 0);
         await nativeClick(app, '[data-confirm-run-scope]');

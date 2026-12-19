@@ -9,7 +9,7 @@ import { readImageGenerationSettings } from '../../nodes/image-generation-settin
 import { createCanvasContext, projectArkVideoCanvasParameters } from '../prompt-agent/prompt-agent-canvas-context.js';
 import { listBatchSweepModels } from '../batch-sweep/batch-sweep.js';
 import { confirmBatchSweepSelection, selectedBatchSweepAssets } from '../batch-sweep/batch-sweep-selection.js';
-import { estimateSavedWorkflowCost } from '../execution/workflow-cost-estimate.js';
+import { estimateSavedWorkflowCost, prepareCostEstimateTokenCounter } from '../execution/workflow-cost-estimate.js';
 import { createPrepareApplyPrompt, isPromptLibraryWrite, validatePromptLibraryWrite } from '../prompt-agent/prompt-agent-apply-library-prompt.js';
 import { getAvailablePromptAgentImageModels } from '../prompt-agent/prompt-agent-node-adapter.js';
 import { imageParameterCapabilities } from '../prompt-agent/prompt-agent-model.js';
@@ -319,7 +319,10 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
     return {
         async dispatch(method, args) {
             if (method === 'validate_run') return { result: { input: resolveCanvasRunInput(context(), args) } };
-            if (method === 'estimate_run') return { result: { workflowId: document.workflowId, revision, estimate: estimateSavedWorkflowCost(document, models, providers, resolveCanvasRunInput(context(), args)) } };
+            if (method === 'estimate_run') {
+                await prepareCostEstimateTokenCounter(models);
+                return { result: { workflowId: document.workflowId, revision, estimate: estimateSavedWorkflowCost(document, models, providers, resolveCanvasRunInput(context(), args)) } };
+            }
             const result = await actions.dispatch(method, args);
             return { result, ...(updatedDocument ? { document: updatedDocument } : {}) };
         }

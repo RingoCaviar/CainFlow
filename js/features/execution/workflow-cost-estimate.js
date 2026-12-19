@@ -6,11 +6,18 @@ import { estimateReferenceCost, roundReferenceCost } from './reference-pricing.j
 import { getCommerceRunPreflight } from './commerce-run-preflight.js';
 import { planSavedWorkflowExecution, fixedChat } from '../canvas-mcp/saved-canvas-planning.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
-import { countPromptText } from '../prompt-agent/prompt-agent-token-budget.js';
 import { batchSweepCombinationUsage, buildBatchSweep, readBatchSweep } from '../batch-sweep/batch-sweep.js';
 import { batchSweepPendingRequests, resolveBatchSweepRetry } from '../batch-sweep/batch-sweep-runner.js';
 
 const paidTypes = new Set(['ImageGenerate', 'BatchSweep', 'VideoGenerate', 'TextChat', 'ArkInference', 'ECommerceImageSet', 'ProductRetouch']);
+let countPromptText;
+let tokenCounterLoad;
+
+export async function prepareCostEstimateTokenCounter(models = []) {
+    if (!models.some(model => /^gpt-/.test(model.modelId || '') && model.referencePrices?.some(price => price.unit === 'inputToken' && price.amount > 0))) return;
+    tokenCounterLoad ??= import('../prompt-agent/prompt-agent-token-budget.js').then(module => { countPromptText = module.countPromptText; }).catch(() => { tokenCounterLoad = undefined; });
+    await tokenCounterLoad;
+}
 const unknown = Symbol('unknown-input');
 
 function settingsFor(node, documentRef) {
@@ -151,7 +158,7 @@ export function estimateWorkflowCost(state, plan, { documentRef, isFixedTextChat
         const usage = { request: calls };
         if (node.type === 'TextChat' && calls !== null && !(plan.inputConnectionsByNode?.[nodeId] || []).length && typeof settings.prompt === 'string') {
             const model = state.models?.find(item => item.id === settings.modelId);
-            if (/^gpt-/.test(model?.modelId || '')) usage.inputToken = calls * countPromptText([settings.systemPrompt, settings.prompt].filter(Boolean).join('\n'), /^gpt-(?:3\.5|4(?:-|$))/.test(model.modelId) ? 'cl100k_base' : 'o200k_base');
+            if (countPromptText && /^gpt-/.test(model?.modelId || '')) usage.inputToken = calls * countPromptText([settings.systemPrompt, settings.prompt].filter(Boolean).join('\n'), /^gpt-(?:3\.5|4(?:-|$))/.test(model.modelId) ? 'cl100k_base' : 'o200k_base');
         }
         if (node.type === 'ImageGenerate') usage.image = calls;
         if (node.type === 'VideoGenerate') usage.videoSecond = calls !== null && settings.duration !== null ? calls * settings.duration : null;

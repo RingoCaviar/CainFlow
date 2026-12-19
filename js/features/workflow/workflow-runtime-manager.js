@@ -13,7 +13,7 @@ import { createExecutionCoreApi } from '../execution/execution-core.js';
 import { getCommerceRunBlocker, usesCommerceInputPort } from '../execution/commerce-run-preflight.js';
 import { createWorkflowRunnerApi, clearNodeExecutionFailure, showNodeExecutionFailure } from '../execution/workflow-runner.js';
 import { createRunCostGuard, costGuardReasons } from '../execution/run-cost-guard.js';
-import { estimateWorkflowCost, formatWorkflowCost } from '../execution/workflow-cost-estimate.js';
+import { estimateWorkflowCost, formatWorkflowCost, prepareCostEstimateTokenCounter } from '../execution/workflow-cost-estimate.js';
 import { confirmAction } from '../ui/app-dialogs.js';
 import {
     normalizeConcurrentRequestStatusPayload,
@@ -2453,6 +2453,7 @@ export function createWorkflowRuntimeManager({
                 ? AbortSignal.any([context.stopController.signal, context.commercePrimaryController.signal, commercePanelSignal])
                 : context.stopController.signal;
             try {
+                if (!resumeNodeId && runnableNodeIds.some(id => context.state.nodes.get(id)?.type === 'TextChat')) await prepareCostEstimateTokenCounter(context.state.models);
                 const estimate = resumeNodeId ? { calls: 0, unknownCalls: 0, unknownCosts: 0, totals: {}, rows: [] } : estimateWorkflowCost(context.state, plan);
                 const batchCostConfirmation = runnableNodeIds.some(id => context.state.nodes.get(id)?.type === 'BatchSweep');
                 context.state.runCostGuard = createRunCostGuard({ estimate, limits: state.runCostLimits,

@@ -171,7 +171,8 @@ async function main() {
                 throw Object.assign(new Error('该节点分组内没有可执行的节点。'), { code: 'no_enabled_nodes' });
             }
             response.result.nodeIds = enabledNodeIds;
-            const { estimateSavedWorkflowCost } = await import('../execution/workflow-cost-estimate.js');
+            const { estimateSavedWorkflowCost, prepareCostEstimateTokenCounter } = await import('../execution/workflow-cost-estimate.js');
+            await prepareCostEstimateTokenCounter(command.models);
             const { costGuardReasons } = await import('../execution/run-cost-guard.js');
             const estimate = estimateSavedWorkflowCost(command.document, command.models, command.providers, response.result.input);
             const batch = command.document.nodes.some(node => enabledNodeIds.includes(node.id) && node.type === 'BatchSweep');

@@ -1,7 +1,7 @@
 import { snapshotAssetKey } from './prompt-agent-result-reference.js';
 import { listBatchSweepModels, readBatchSweep } from '../batch-sweep/batch-sweep.js';
 import { confirmBatchSweepSelection, selectedBatchSweepAssets } from '../batch-sweep/batch-sweep-selection.js';
-import { estimateSavedWorkflowCost } from '../execution/workflow-cost-estimate.js';
+import { estimateSavedWorkflowCost, prepareCostEstimateTokenCounter } from '../execution/workflow-cost-estimate.js';
 import { resolveCanvasRunInput } from '../canvas-mcp/cainflow-app-actions.js';
 import { imageVariantId } from '../execution/seedream.js';
 import { connectionTopologyChange } from '../../canvas/connection-projection.js';
@@ -68,6 +68,7 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
         const models = cloneCanvasValue(state.models || []), providers = cloneCanvasValue(state.providers || []);
         const captured = createCanvasContext({ ...document,
             batchSweepModels: listBatchSweepModels(models, providers),
+            prepareRunEstimate: () => prepareCostEstimateTokenCounter(models),
             estimateRun: scope => {
                 if (!scope || typeof scope !== 'object' || Array.isArray(scope) || Object.keys(scope).some(key => !['nodeIds', 'targetNodeId', 'groupId'].includes(key))) {
                     throw new Error('运行估算范围无效');
