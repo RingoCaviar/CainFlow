@@ -85,7 +85,7 @@ export async function reloadAppBrowser({ evaluate, send, waitFor }) {
 
 // Legacy graph fixtures intentionally retain their Save nodes. Cancel only the
 // retirement prompt; migration tests can opt out and exercise either response.
-export async function withAppBrowser(session, task, { repoDirectory, initScript, preserveRetiredSaveNodes = true } = {}) {
+export async function withAppBrowser(session, task, { repoDirectory, initScript, mediaFeatures, preserveRetiredSaveNodes = true } = {}) {
     const serverStart = performance.now();
     const server = await startCainflowServer({ session, repoDirectory });
     testMetrics.serverStartMs += performance.now() - serverStart;
@@ -241,6 +241,7 @@ export async function withAppBrowser(session, task, { repoDirectory, initScript,
             });
         ` });
         if (initScript) await send('Page.addScriptToEvaluateOnNewDocument', { source: initScript });
+        if (mediaFeatures) await send('Emulation.setEmulatedMedia', { features: mediaFeatures });
         await send('Page.navigate', { url: server.baseUrl });
         try {
             await waitFor(appInteractive);

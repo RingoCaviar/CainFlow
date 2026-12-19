@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
 import { canvas, flag, openSettings, session } from './helpers/winter-snow-fixture.mjs';
+const mediaFeatures = [{ name: 'prefers-reduced-motion', value: 'no-preference' }];
 
 test('winter snow permits node dragging and ignores the retired preference on relaunch', async () => {
     await withAppBrowser(session, async app => {
@@ -24,7 +25,7 @@ test('winter snow permits node dragging and ignores the retired preference on re
         await app.evaluate("localStorage.setItem('cainflow_winter_snow_enabled', '0')");
         await reloadAppBrowser(app);
         await app.waitFor(canvas);
-    }, { initScript: flag(true) });
+    }, { initScript: flag(true), mediaFeatures });
 });
 
 test('normal startup respects the configured winter event flag', async () => {
@@ -35,7 +36,7 @@ test('normal startup respects the configured winter event flag', async () => {
         assert.equal(await app.evaluate("Boolean(document.querySelector('#setting-winter-snow'))"), false);
         assert.equal(await app.evaluate("document.querySelector('#setting-global-animation-enabled').closest('.card-field').parentElement.textContent.includes('飘雪')"), false);
         assert.equal(await app.evaluate('Boolean(' + canvas + ')'), winterEvent.enabled);
-    });
+    }, { mediaFeatures });
 });
 
 test('disabled feature omits the renderer and seasonal settings row', async () => {
