@@ -1,14 +1,16 @@
 """Project-local feedback board. Python 3.9+, standard library only."""
 import argparse
+import base64
 import json
 import os
+import re
 import secrets
 import socket
 import sqlite3
 import sys
 import webbrowser
 import zlib
-from contextlib import closing
+from contextlib import ExitStack, closing
 from datetime import datetime, timezone
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,6 +27,26 @@ TRANSITIONS = {
     "pass": ({"待复审"}, "已通过"),
 }
 FIELDS = {"title": 160, "description": 12000, "steps": 6000, "expected": 6000, "priority": 4}
+MAX_IMAGE = 8 * 1024 * 1024
+MAX_TOTAL = 24 * 1024 * 1024
+IMAGE_NAME = re.compile(r"[0-9a-f]{32}\.(png|jpg|webp)")
+IMAGE_TYPES = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
+
+
+def decode_image(value):
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except ValueError:
+        raise ValueError("图片数据无效，请重新粘贴。") from None
+    if len(raw) > MAX_IMAGE:
+        raise ValueError("单张截图不能超过 8 MB。")
+    if raw.startswith(b"\x89PNG\r\n\x1a\n") and raw[12:16] == b"IHDR":
+        return raw, "png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return raw, "jpg"
+    if raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+        return raw, "webp"
+    raise ValueError("请粘贴 PNG、JPEG 或 WebP 图片。")
 
 
 class Conflict(ValueError):
@@ -47,6 +69,8 @@ class Board:
         if not ignore.exists():
             ignore.write_text("*\n", encoding="utf-8")
         self.db = folder / "board.sqlite3"
+        self.images = folder / "images"
+        self.images.mkdir(exist_ok=True)
         with closing(sqlite3.connect(self.db)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
             db.execute("INSERT OR IGNORE INTO meta VALUES ('board', ?)", (secrets.token_hex(8),))
@@ -63,11 +87,35 @@ class Board:
             items = [json.loads(row[0]) for row in db.execute("SELECT body FROM issues ORDER BY id DESC")]
             return {"project": self.project, "board": self.key, "items": items}
 
+    def save_images(self, entries, existing, rollback):
+        if not isinstance(entries, list) or len(entries) > 8:
+            raise ValueError("每个问题最多添加 8 张截图。")
+        result, total = [], 0
+        for entry in entries:
+            if isinstance(entry, str) and entry in existing and entry not in result and IMAGE_NAME.fullmatch(entry):
+                name = entry
+                total += (self.images / name).stat().st_size
+            elif isinstance(entry, dict) and isinstance(entry.get("base64"), str):
+                raw, ext = decode_image(entry["base64"])
+                total += len(raw)
+                name = secrets.token_hex(16) + "." + ext
+                path = self.images / name
+                with path.open("xb") as out:
+                    rollback.callback(path.unlink, missing_ok=True)
+                    out.write(raw)
+            else:
+                raise ValueError("截图引用无效。")
+            if total > MAX_TOTAL:
+                raise ValueError("截图合计不能超过 24 MB。")
+            result.append(name)
+        return result
+
     def change(self, data, actor="用户"):
         if not isinstance(data, dict) or data.get("board") != self.key:
             raise Conflict("项目已变化，请重新打开反馈板。")
         action = clean(data, "action", 20, True)
-        with closing(sqlite3.connect(self.db)) as db, db:
+        removed = set()
+        with ExitStack() as rollback, closing(sqlite3.connect(self.db)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if action == "create":
                 issue_id = db.execute("INSERT INTO issues(body) VALUES ('{}')").lastrowid
@@ -87,6 +135,10 @@ class Board:
                 if fields["priority"] not in ("普通", "重要", "紧急"):
                     raise ValueError("优先级无效。")
                 item.update(fields)
+                if "images" in data:
+                    old = item.get("images", [])
+                    item["images"] = self.save_images(data["images"], old, rollback)
+                    removed = set(old) - set(item["images"])
                 note = "提交问题" if action == "create" else "更新问题描述"
             elif action in TRANSITIONS:
                 allowed, status = TRANSITIONS[action]
@@ -101,7 +153,15 @@ class Board:
             item["history"].append({"time": item["updated"], "actor": actor, "status": item["status"],
                                     "action": action, "note": note})
             db.execute("UPDATE issues SET body=? WHERE id=?", (json.dumps(item, ensure_ascii=False), issue_id))
-            return item
+            db.commit()
+            rollback.pop_all()
+        for name in removed:
+            if IMAGE_NAME.fullmatch(name):
+                try:
+                    (self.images / name).unlink(missing_ok=True)
+                except OSError:
+                    print("无法清理已移除的本地截图", name, file=sys.stderr)
+        return item
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -112,11 +172,12 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, bytes):
             body = json.dumps(body, ensure_ascii=False).encode()
         self.send_response(status)
-        self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Content-Type", mime if mime.startswith("image/") else mime + "; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -131,6 +192,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"board": self.server.board.key})
         if self.path == "/api":
             return self.reply(200, self.server.board.read())
+        if self.path.startswith("/images/"):
+            name = self.path[len("/images/"):]
+            match = IMAGE_NAME.fullmatch(name)
+            if match:
+                try:
+                    raw = (self.server.board.images / name).read_bytes()
+                except OSError:
+                    return self.reply(404, {})
+                return self.reply(200, raw, IMAGE_TYPES[match[1]])
         self.reply(404, {})
 
     def do_POST(self):
@@ -140,7 +210,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error": "只允许从本机反馈板操作。"})
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 200000:
+            if not 0 < size <= 200000 + MAX_TOTAL * 4 // 3:
                 raise ValueError("请检查输入长度。")
             data = json.loads(self.rfile.read(size))
             self.reply(200, self.server.board.change(data))
@@ -150,6 +220,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {"error": str(exc)})
         except sqlite3.Error:
             self.reply(503, {"error": "本地数据库暂时不可写，请稍后重试。"})
+        except OSError:
+            self.reply(503, {"error": "截图读写失败，请检查磁盘空间或移除失效截图。"})
 
 
 class LocalServer(ThreadingHTTPServer):

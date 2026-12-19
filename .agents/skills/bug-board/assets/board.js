@@ -65,6 +65,7 @@ function card(item) {
         selection();
     };
     header.append(checkbox, element('span', number(item), 'number'), badge(item));
+    if (item.images?.length) header.append(element('small', item.images.length + ' 张截图'));
     const foot = element('div', null, 'bar foot');
     const priority = element('span', item.priority);
     priority.dataset.priority = item.priority;
@@ -130,7 +131,82 @@ async function sync() {
         $('#sync').className = 'off';
     }
 }
+let images = [];
+const lightbox = $('#lightbox'), full = $('#lightbox img');
+full.onclick = () => full.classList.toggle('zoom');
+lightbox.onclose = () => full.removeAttribute('src');
+
+function clearImages() {
+    for (const image of images) if (image.file) URL.revokeObjectURL(image.url);
+    images = [];
+    $('#draftImages').replaceChildren();
+}
+function gallery(container, editable) {
+    container.replaceChildren();
+    if (editable) $('#imageCount').textContent = images.length + ' / 8';
+    images.forEach((image, index) => {
+        const tile = element('div', null, 'thumbnail');
+        const img = element('img');
+        img.src = image.url;
+        img.alt = '截图 ' + (index + 1);
+        const open = button(null, () => {
+            full.classList.remove('zoom');
+            full.src = image.url;
+            lightbox.showModal();
+        });
+        open.append(img);
+        tile.append(open);
+        if (editable) {
+            const remove = button('×', () => {
+                if (busy) return;
+                if (image.file) URL.revokeObjectURL(image.url);
+                images.splice(index, 1);
+                gallery(container, true);
+            }, 'remove');
+            remove.setAttribute('aria-label', '移除' + img.alt);
+            tile.append(remove);
+        }
+        container.append(tile);
+    });
+}
+function addImages(files) {
+    if (!files.length || busy || !editor.open || action === 'view') return;
+    if (images.length + files.length > 8) return toast('每个问题最多添加 8 张截图');
+    if (files.some(f => !['image/png','image/jpeg','image/webp'].includes(f.type))) return toast('请选择 PNG、JPEG 或 WebP 图片');
+    if (files.some(f => f.size > 8 * 1024 * 1024)) return toast('单张截图不能超过 8 MB');
+    if ([...images.map(i => i.file), ...files].reduce((sum, f) => sum + (f?.size || 0), 0) > 24 * 1024 * 1024) {
+        return toast('截图合计不能超过 24 MB');
+    }
+    for (const file of files) images.push({file, url:URL.createObjectURL(file)});
+    gallery($('#draftImages'), true);
+    $('#draftImages').lastElementChild.scrollIntoView({block:'nearest'});
+}
+editor.addEventListener('paste', event => {
+    if (action === 'view' || lightbox.open) return;
+    const files = Array.from(event.clipboardData?.files || []).filter(f => f.type.startsWith('image/'));
+    if (!files.length) return;
+    event.preventDefault();
+    addImages(files);
+});
+$('#pickImages').onclick = () => $('#imageFiles').click();
+$('#imageFiles').onchange = event => {
+    addImages(Array.from(event.target.files));
+    event.target.value = '';
+};
+editor.addEventListener('close', clearImages);
+function encodeImage(image) {
+    if (!image.file) return image.name;
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve({base64:reader.result.split(',')[1]});
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(image.file);
+    });
+}
 function base(item, mode, title) {
+    clearImages();
+    images = (item?.images || []).map(name => ({name, url:'/images/' + name}));
+    if (mode !== 'view') gallery($('#draftImages'), true);
     current = item;
     action = mode;
     form.reset();
@@ -165,6 +241,11 @@ function view(item) {
     detail.replaceChildren(element('h2', item.title));
     for (const [label, val] of [['问题描述', item.description], ['复现步骤', item.steps], ['预期结果', item.expected]]) {
         if (val) detail.append(element('h3', label), element('p', val));
+    }
+    if (images.length) {
+        const grid = element('div', null, 'gallery');
+        gallery(grid, false);
+        detail.append(element('h3', '问题截图'), grid);
     }
     detail.append(element('h3', '处理记录'));
     for (const event of [...item.history].reverse()) {
@@ -215,10 +296,12 @@ async function save(type) {
     }
     busy = true;
     try {
+        if (type === 'create' || type === 'edit') payload.images = await Promise.all(images.map(encodeImage));
         const response = await fetch('/api', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
         const result = await response.json();
         if (!response.ok) {
             $('.error').textContent = result.error;
+            $('.error').scrollIntoView({block:'nearest'});
             return;
         }
         current = null;
@@ -238,6 +321,10 @@ function markdown(items) {
             '- 状态：' + item.status, '- 优先级：' + item.priority);
         for (const [name, text] of [['问题描述',item.description], ['复现步骤',item.steps], ['预期结果',item.expected]]) {
             if (text) lines.push('### ' + name, text);
+        }
+        if (item.images?.length) {
+            lines.push('### 问题截图（项目本地）');
+            for (const name of item.images) lines.push('- `.scratch/bug-board/local/images/' + name + '`');
         }
         const history = item.history.filter(e => !['create','edit'].includes(e.action));
         if (history.length) lines.push('### 处理与复审记录');

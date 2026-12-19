@@ -11,6 +11,8 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 from board import Board, Conflict, main
 
+PNG = {"base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}
+
 
 class FeedbackTest(unittest.TestCase):
     def setUp(self):
@@ -48,6 +50,29 @@ class FeedbackTest(unittest.TestCase):
         self.assertEqual(saved["version"], 7)
         self.change("reject", "重新出现")
         self.assertEqual(self.item["status"], "需修改")
+
+    def test_screenshots(self):
+        fields = dict(board=self.board.key, title="带截图", priority="普通")
+        item = self.board.change(dict(fields, action="create", images=[PNG, PNG]))
+        first, second = item["images"]
+        self.assertEqual(self.cli("show", "2")["images"], [first, second])
+        with self.assertRaises(ValueError):
+            self.board.change(dict(fields, action="create", images=[first]))
+        saved = self.board.change(dict(fields, action="edit", id=2, version=1, images=[second]))
+        self.assertFalse((self.board.images / first).exists())
+        self.assertTrue((self.board.images / second).exists())
+        self.assertEqual(saved["images"], [second])
+        # Older clients may omit the field when editing text.
+        self.board.change(dict(fields, action="edit", id=2, version=2))
+        self.assertEqual(self.board.read(2)["images"], [second])
+
+    def test_invalid_screenshots_rollback(self):
+        for images in ([PNG, {"base64": "dGV4dA=="}], [PNG] * 9, ["../board.sqlite3"]):
+            with self.assertRaises(ValueError):
+                self.board.change(dict(board=self.board.key, action="edit", id=1, version=1,
+                                       title="无效截图", priority="普通", images=images))
+            self.assertEqual(list(self.board.images.iterdir()), [])
+            self.assertEqual(self.board.read(1), self.item)
 
     def test_stale_and_isolation(self):
         other = Board(self.root / "elsewhere")

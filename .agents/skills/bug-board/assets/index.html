@@ -54,6 +54,11 @@
    <div id="fields">
     <label>问题标题<input name="title" required maxlength="160" placeholder="用一句话描述遇到的问题"></label>
     <label>问题描述<textarea name="description" rows="4" maxlength="12000" placeholder="在哪里发生？看到了什么异常？"></textarea></label>
+    <section class="attachments" aria-label="问题截图">
+     <div class="bar"><strong>问题截图</strong><small id="imageCount" aria-live="polite"></small><button type="button" id="pickImages" class="text">＋ 选择图片</button></div>
+     <p>在表单内按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴截图，单张最多 8 MB，合计 24 MB。</p>
+     <div class="gallery" id="draftImages"></div>
+    </section>
     <label>复现步骤<textarea name="steps" rows="3" maxlength="6000" placeholder="按顺序写下触发问题的操作（选填）"></textarea></label>
     <label>预期结果<textarea name="expected" rows="2" maxlength="6000" placeholder="希望它如何工作？（选填）"></textarea></label>
     <label>优先级<select name="priority"><option>普通</option><option>重要</option><option>紧急</option></select></label>
@@ -72,9 +77,14 @@
  <div class="body">
   <label>导出范围<select id="scope"><option value="todo">需要修复（未处理、需修改）</option><option value="chosen">已勾选</option><option value="visible">当前筛选</option><option value="all">全部问题</option></select></label>
   <label><span id="previewLabel"></span><textarea id="preview" rows="13" readonly></textarea></label>
-  <p class="hint">请检查是否包含密码或隐私信息。复制和导出不会更改处理状态。</p>
+   <p class="hint">清单仅含本项目的截图路径，跨设备请另附原图。请检查是否包含密码或隐私信息。</p>
  </div>
  <div class="actions bottom"><button id="downloadBtn"><svg><use href="#download"/></svg>导出 Markdown</button><button class="primary" id="copyBtn"><svg><use href="#copy"/></svg>复制给 Codex</button></div>
+</dialog>
+<input id="imageFiles" hidden type="file" accept="image/png,image/jpeg,image/webp" multiple>
+<dialog id="lightbox" aria-label="查看问题截图">
+ <div class="bar modalhead"><strong>问题截图</strong><button data-close aria-label="关闭截图"><svg><use href="#close"/></svg></button></div>
+ <div class="fullImage"><img alt="问题截图"></div>
 </dialog>
 <div id="notice" role="status" popover="manual"></div>
 </body></html>
