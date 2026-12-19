@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/app-browser.mjs';
 
 const configured = {
     autoCheckUpdatesOnLoad: false,
@@ -15,12 +15,19 @@ test('starter opens a normal independent workflow and restores it after reload',
         await app.waitFor("document.getElementById('starter-generate') && document.getElementById('starter-preview') && document.querySelector('#interactive-starter')?.textContent.includes('编辑提示词')");
         assert.ok(await app.evaluate("document.getElementById('starter-prompt')"));
         await app.waitFor("document.getElementById('starter-reference') && document.querySelector('#starter-reference img[src]')");
+        await app.evaluate("const input=document.getElementById('starter-prompt-text');input.value='我修改的示例';input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));");
+        await waitForAutosave(app);
         await reloadAppBrowser(app);
         await app.waitFor("document.getElementById('starter-generate') && document.querySelector('#starter-reference img[src]')");
         await app.evaluate("document.getElementById('btn-interactive-starter').click()");
         await app.waitFor("document.querySelector('#interactive-starter')?.textContent.includes('继续体验')");
         await app.evaluate("[...document.querySelectorAll('#interactive-starter button')].find(b=>b.textContent==='继续体验').click()");
         await app.waitFor("document.querySelector('#interactive-starter')?.textContent.includes('编辑提示词')");
+        assert.equal(await app.evaluate("document.getElementById('starter-prompt-text').value"), '我修改的示例');
+        await app.evaluate("document.getElementById('btn-interactive-starter').click()");
+        await app.waitFor("document.querySelector('#interactive-starter')?.textContent.includes('重新体验')");
+        await app.evaluate("[...document.querySelectorAll('#interactive-starter button')].find(b=>b.textContent==='重新体验').click()");
+        await app.waitFor("document.getElementById('starter-prompt-text')?.value.includes('暖色日出')");
     });
 });
 
