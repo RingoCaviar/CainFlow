@@ -23,6 +23,8 @@ function createHarness(models = [], inputs = []) {
             return {
                 className: '', dataset: {}, innerHTML: '',
                 addEventListener() {},
+                append() {}, setAttribute() {},
+                querySelector() { return { append() {} }; },
                 scrollIntoView() { events.push('revealed'); }
             };
         },

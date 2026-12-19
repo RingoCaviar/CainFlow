@@ -54,7 +54,7 @@ export function estimateWorkflowCost(state, plan, { documentRef, isFixedTextChat
         if (!willRun(node)) return false;
         if (paidTypes.has(node.type)) return true;
         visited.add(node.id);
-        return (plan.inputConnectionsByNode[node.id] || []).some(edge => hasDynamicAncestor(state.nodes.get(edge.from.nodeId), visited));
+        return (plan.inputConnectionsByNode?.[node.id] || []).some(edge => hasDynamicAncestor(state.nodes.get(edge.from.nodeId), visited));
     }
 
     function sourceValue(edge) {
@@ -79,7 +79,7 @@ export function estimateWorkflowCost(state, plan, { documentRef, isFixedTextChat
 
     function batchCount(node) {
         const inputs = {};
-        for (const edge of plan.inputConnectionsByNode[node.id] || []) {
+        for (const edge of plan.inputConnectionsByNode?.[node.id] || []) {
             const value = sourceValue(edge);
             const port = edge.to.port;
             if (value === unknown) {
@@ -120,7 +120,7 @@ export function estimateWorkflowCost(state, plan, { documentRef, isFixedTextChat
                 continue;
             }
             const config = readBatchSweep(data.batchSweep);
-            const incoming = plan.inputConnectionsByNode[nodeId] || [];
+            const incoming = plan.inputConnectionsByNode?.[nodeId] || [];
             const known = incoming.filter(edge => !hasDynamicAncestor(state.nodes.get(edge.from.nodeId)));
             const projected = readBatchSweepInputs(sources, known, nodeId);
             const hasUnknownPrompts = projected.pendingPrompts || incoming.some(edge => edge.to.port === 'prompt' && !known.includes(edge));
@@ -149,7 +149,7 @@ export function estimateWorkflowCost(state, plan, { documentRef, isFixedTextChat
         const generation = ['ImageGenerate', 'VideoGenerate'].includes(node.type);
         const calls = batches === null ? null : batches * (generation ? settings.generationCount : 1);
         const usage = { request: calls };
-        if (node.type === 'TextChat' && calls !== null && !(plan.inputConnectionsByNode[nodeId] || []).length && typeof settings.prompt === 'string') {
+        if (node.type === 'TextChat' && calls !== null && !(plan.inputConnectionsByNode?.[nodeId] || []).length && typeof settings.prompt === 'string') {
             const model = state.models?.find(item => item.id === settings.modelId);
             if (/^gpt-/.test(model?.modelId || '')) usage.inputToken = calls * countPromptText([settings.systemPrompt, settings.prompt].filter(Boolean).join('\n'), /^gpt-(?:3\.5|4(?:-|$))/.test(model.modelId) ? 'cl100k_base' : 'o200k_base');
         }
