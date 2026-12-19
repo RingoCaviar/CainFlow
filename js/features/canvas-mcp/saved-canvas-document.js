@@ -8,6 +8,7 @@ import { applyNodeExecutionModeToObject, NODE_EXECUTION_MODES, normalizeNodeExec
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
 import { createCanvasContext, projectArkVideoCanvasParameters } from '../prompt-agent/prompt-agent-canvas-context.js';
 import { listBatchSweepModels } from '../batch-sweep/batch-sweep.js';
+import { confirmBatchSweepSelection, selectedBatchSweepAssets } from '../batch-sweep/batch-sweep-selection.js';
 import { estimateSavedWorkflowCost } from '../execution/workflow-cost-estimate.js';
 import { createPrepareApplyPrompt, isPromptLibraryWrite, validatePromptLibraryWrite } from '../prompt-agent/prompt-agent-apply-library-prompt.js';
 import { getAvailablePromptAgentImageModels } from '../prompt-agent/prompt-agent-node-adapter.js';
@@ -165,6 +166,13 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
                     }
                 } else if (step.type === 'ImageGenerate') {
                     applyImageParameters(node, parameters, plan, step, models, providers);
+                } else if (step.type === 'BatchSweep') {
+                    if (parameters.batchSweep) node.batchSweep = parameters.batchSweep;
+                    if (parameters.batchSweepSelection) {
+                        const round = confirmBatchSweepSelection(node.batchSweepRound ?? node.data?.batchSweepRound, parameters.batchSweepSelection);
+                        selectedBatchSweepAssets({ ...node, batchSweepRound: round });
+                        node.batchSweepRound = round;
+                    }
                 } else if (step.type === 'VisualStyle') {
                     const { styleDetailLevel, ...style } = parameters;
                     if (styleDetailLevel !== undefined) node.styleDetailLevel = styleDetailLevel;

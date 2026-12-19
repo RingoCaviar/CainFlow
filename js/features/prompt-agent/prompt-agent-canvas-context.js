@@ -41,7 +41,7 @@ export const CANVAS_SCALAR_RULES = Object.freeze({
 });
 
 export const CANVAS_FIELDS = Object.freeze({
-    BatchSweep: ['batchSweep'],
+    BatchSweep: ['batchSweep', 'batchSweepSelection'],
     ImageImport: [], ImageGenerate: ['prompt', 'aspect', 'resolution', 'customWidth', 'customHeight', 'quality', 'moderation', 'background', 'generationCount', 'search', 'protocolParams'],
     ImageResize: ['resizeMode', 'scalePercent', 'targetWidth', 'targetHeight', 'keepAspect', 'quality'],
     ImageMerge: ['inputCount'], ImagePreview: [], ImageCompare: [], Text: ['text'],
@@ -156,7 +156,11 @@ export function projectCanvasNode(node, running = false, { groupId = null } = {}
     const readableFields = node.type === 'TextSplit' ? [...fields, 'text'] : fields;
     const parameters = Object.fromEntries(readableFields.filter(key =>
         isParameterValue(node[key])).map(key => [key, node[key]]));
-    if (type === 'BatchSweep') parameters.batchSweep = readBatchSweep(node.batchSweep ?? node.data?.batchSweep);
+    if (type === 'BatchSweep') {
+        parameters.batchSweep = readBatchSweep(node.batchSweep ?? node.data?.batchSweep);
+        const round = node.batchSweepRound ?? node.data?.batchSweepRound;
+        if (round) parameters.batchSweepSelection = { roundId: round.id, resultIds: [...(round.selectedResultIds || [])], confirmed: Boolean(round.selectedResultIds?.length) };
+    }
     if (node.type === 'VisualStyle') {
         const { version, ...style } = normalizeVisualStyle(node.visualStyle ?? node.data?.visualStyle);
         Object.assign(parameters, style, { styleDetailLevel: normalizeVisualStyleDetailLevel(node.styleDetailLevel ?? node.data?.styleDetailLevel) });

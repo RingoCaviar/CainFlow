@@ -25,6 +25,7 @@ import { readColorResetConfig } from '../media/color-reset-config.js';
 import { projectImageOutput, readPrimaryImageOutput } from '../../nodes/image-output-projection.js';
 import { validateUniversalImageInputs } from '../../nodes/universal-input-policy.js';
 import { getNodeRunTimeoutSeconds } from './async-media-execution.js';
+import { selectedBatchSweepAssets, selectedBatchSweepImages } from '../batch-sweep/batch-sweep-selection.js';
 import {
     appendReferenceImages,
     clearCanonicalImageOutput,
@@ -1156,6 +1157,16 @@ export function createWorkflowRunnerApi({
 
     async function getEnabledNodeOutputValue(fromNode, toNode, portName, plan) {
         if (!fromNode || isNodeDisabled(fromNode)) return undefined;
+        if (fromNode.type === 'BatchSweep' && portName === 'image') {
+            const assets = selectedBatchSweepAssets(fromNode);
+            if (!assets.length) throw new Error('请先打开批量实验的挑图灯箱并确认选图');
+            try { return selectedBatchSweepImages(fromNode, getCanonicalImageList(fromNode)); }
+            catch {
+                const images = await Promise.all(assets.map(key => getImageAsset(key)));
+                if (images.some(image => !image)) throw new Error('已确认的实验图片缺失，请重新挑选');
+                return images;
+            }
+        }
         if (isNodeBypassed(fromNode)) {
             const resolved = resolveBypassUpstreamEdge(state, fromNode, portName);
             if (resolved.status === 'resolved') {

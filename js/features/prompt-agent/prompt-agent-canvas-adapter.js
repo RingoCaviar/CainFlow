@@ -1,5 +1,6 @@
 import { snapshotAssetKey } from './prompt-agent-result-reference.js';
 import { listBatchSweepModels, readBatchSweep } from '../batch-sweep/batch-sweep.js';
+import { confirmBatchSweepSelection, selectedBatchSweepAssets } from '../batch-sweep/batch-sweep-selection.js';
 import { estimateSavedWorkflowCost } from '../execution/workflow-cost-estimate.js';
 import { resolveCanvasRunInput } from '../canvas-mcp/cainflow-app-actions.js';
 import { imageVariantId } from '../execution/seedream.js';
@@ -393,6 +394,13 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
                         if (Object.hasOwn(step.parameters, 'batchSweep')) {
                             const node = state.nodes.get(nodeId);
                             node.data.batchSweep = readBatchSweep(step.parameters.batchSweep);
+                            node.refreshBatchSweep?.();
+                        }
+                        if (Object.hasOwn(step.parameters, 'batchSweepSelection')) {
+                            const node = state.nodes.get(nodeId);
+                            const round = confirmBatchSweepSelection(node.data.batchSweepRound, step.parameters.batchSweepSelection);
+                            selectedBatchSweepAssets({ ...node, data: { ...node.data, batchSweepRound: round } });
+                            node.data.batchSweepRound = round;
                             node.refreshBatchSweep?.();
                         }
                     } else if (step.type === 'VisualStyle') {

@@ -16,6 +16,7 @@ import { planSavedWorkflowExecution, fixedChat } from './saved-canvas-planning.j
 import { estimateWorkflowCost } from '../execution/workflow-cost-estimate.js';
 import { batchSweepResultKeys, batchSweepRoundFields, executeBatchSweepImageCombination, runBatchSweepRound } from '../batch-sweep/batch-sweep-runner.js';
 import { projectBatchSweepSource, readBatchSweepInputs } from '../batch-sweep/batch-sweep-inputs.js';
+import { selectedBatchSweepAssets } from '../batch-sweep/batch-sweep-selection.js';
 import { createRunCostGuard, reserveRunCost } from '../execution/run-cost-guard.js';
 export { planSavedWorkflowExecution } from './saved-canvas-planning.js';
 import { buildInputBatches, shouldRunNodeForEachInput } from '../execution/workflow-runner.js';
@@ -154,6 +155,13 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
 
     async function outputFor(node, port, resolvingParams) {
         if (isOriginalFileImport(node)) return readOriginal(node, port);
+        if (node.type === 'BatchSweep' && port === 'image') {
+            const selected = selectedBatchSweepAssets(node);
+            if (!selected.length) throw Object.assign(savedExecutionError('batch_sweep_selection_required'), { message: '请先确认批量实验选图' });
+            const images = await Promise.all(selected.map(readAsset));
+            if (images.some(image => !image)) throw savedExecutionError('input');
+            return images;
+        }
         const output = outputs.get(node.id);
         if (output) return output[port];
         const original = port === 'image' ? findImageFileSource(node, state) : null;
@@ -167,7 +175,6 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             const inputs = await collectInputs(node, state.connections.filter(edge => edge.to.nodeId === node.id), resolvingParams);
             return entriesForNumberedPorts(inputs, port + '_').flatMap(([, value]) => port === 'image' ? normalizeImageList(value) : getTextInputList(value));
         }
-        if (port === 'image' && node.type === 'BatchSweep') return [];
         if (port === 'image') return savedImages(node);
         if (port === 'video' && node.type === 'VideoGenerate') return node.data.videos || node.data.video;
         if (port === 'style' && node.type === 'VisualStyle') return normalizeVisualStyle(node.data.visualStyle);

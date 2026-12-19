@@ -331,6 +331,7 @@
     "tests/canvas-mcp-actions.test.mjs": {"tier": "fast", "groups": ["canvas", "workflow"]},
     "tests/batch-sweep.test.mjs": {"tier": "fast", "groups": ["canvas", "workflow"]},
     "tests/batch-sweep-run.test.mjs": {"tier": "fast", "groups": ["canvas", "workflow", "agent"]},
+    "tests/batch-sweep-selection.test.mjs": {"tier": "fast", "groups": ["canvas", "workflow", "agent"]},
     "tests/reference-cost.test.mjs": {"tier": "fast", "groups": ["workflow", "settings", "canvas", "agent"]},
     "tests/run-cost-guard.test.mjs": {"tier": "fast", "groups": ["workflow", "settings", "canvas", "agent"]},
     "tests/reference-cost-app-browser.test.mjs": {"tier": "browser", "groups": ["workflow", "settings"]},

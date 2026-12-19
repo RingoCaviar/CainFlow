@@ -3,6 +3,7 @@ import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileMime, modelFileRej
 import { normalizeVisualStyle, resolveVisualStyle, visualStyleKey, VISUAL_STYLE_FIELDS } from '../visual-style/visual-style.js';
 import { reserveRunCost } from './run-cost-guard.js';
 import { batchSweepResultKeys, batchSweepRoundFields, executeBatchSweepImageCombination, runBatchSweepRound } from '../batch-sweep/batch-sweep-runner.js';
+import { selectedBatchSweepImages } from '../batch-sweep/batch-sweep-selection.js';
 import { projectBatchSweepSource, readBatchSweepInputs } from '../batch-sweep/batch-sweep-inputs.js';
 import { resolveCommerceImageSetStyle } from '../ecommerce-image-set/commerce-art-direction.js';
 import { analyzeVisualStyle } from '../visual-style/visual-style-analysis.js';
@@ -1265,7 +1266,9 @@ export function createExecutionCoreApi({
 
     function getCachedOutputValue(node, portName, resolvedInputs) {
         if (!node || isNodeDisabled(node)) return undefined;
-        if (node.type === 'BatchSweep' && portName === 'image') return undefined;
+        if (node.type === 'BatchSweep' && portName === 'image') {
+            try { return selectedBatchSweepImages(node, getCanonicalImageList(node)); } catch { return undefined; }
+        }
         if (isNodeBypassed(node)) {
             const resolved = resolveBypassUpstreamEdge(state, node, portName);
             if (resolved.status === 'resolved') {

@@ -3497,7 +3497,7 @@ ${escapeHtml(part)}</pre>
             bindVisualStyleNode(state.nodes.get(id), { state, runToNode, scheduleSave, pushHistory, fitNodeToContent });
         }
         else if (type === 'BatchSweep') {
-            bindBatchSweepNode(state.nodes.get(id), { state, scheduleSave, pushHistory });
+            bindBatchSweepNode(state.nodes.get(id), { state, scheduleSave, pushHistory, readResultAsset, onChange: onConnectionsChanged });
         }
         else if (type === 'CameraControl') {
             setupCameraControlNode?.(id, el);

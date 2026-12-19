@@ -1,5 +1,6 @@
 import { isMultiConnectionInput } from '../../nodes/reference-image-ports.js';
 import { readBatchSweep, validateBatchSweepConfig } from '../batch-sweep/batch-sweep.js';
+import { confirmBatchSweepSelection } from '../batch-sweep/batch-sweep-selection.js';
 import { readBatchSweepInputs, projectBatchSweepSource } from '../batch-sweep/batch-sweep-inputs.js';
 import { hasKeyedCanvasSnapshot, recordedReferenceAssetKey } from './prompt-agent-result-reference.js';
 import { FILE_ATTACHMENTS_PORT } from '../execution/model-file-attachments.js';
@@ -516,6 +517,11 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
         for (const [key, value] of Object.entries(parameters)) {
             if (step.type === 'BatchSweep' && key === 'batchSweep') {
                 parameters = { ...parameters, batchSweep: readBatchSweep(value) };
+                continue;
+            }
+            if (step.type === 'BatchSweep' && key === 'batchSweepSelection') {
+                if (execute || !existing || existing.executionMode === 'freeze' || !object(value) || Object.keys(value).some(field => !['roundId', 'resultIds', 'confirmed'].includes(field))) fail('请选择已有未锁定的实验轮次，并单独确认选图');
+                confirmBatchSweepSelection(existing.batchSweepRound, value);
                 continue;
             }
             if (step.type === 'ECommerceImageSet' && key === 'productInfo') {

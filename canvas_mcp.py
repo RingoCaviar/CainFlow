@@ -48,7 +48,15 @@ class BatchSweepParameters(BaseModel):
     excluded: list[StrictStr] = Field(default_factory=list)
 
 
-CanvasPlanParameters = dict[str, CanvasScalar | dict[str, CanvasScalar | list[StrictStr]] | BatchSweepParameters]
+class BatchSweepSelection(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+
+    roundId: StrictStr
+    resultIds: list[StrictStr]
+    confirmed: Literal[True]
+
+
+CanvasPlanParameters = dict[str, CanvasScalar | dict[str, CanvasScalar | list[StrictStr]] | BatchSweepParameters | BatchSweepSelection]
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 EDIT = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False)
 CREATE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False)

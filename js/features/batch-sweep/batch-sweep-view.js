@@ -1,11 +1,12 @@
 import { batchSweepCombinationUsage, batchSweepParameterAxes, buildBatchSweep, listBatchSweepModels, readBatchSweep } from './batch-sweep.js';
 import { estimateReferenceCost, roundReferenceCost } from '../execution/reference-pricing.js';
 import { projectBatchSweepSource, readBatchSweepInputs } from './batch-sweep-inputs.js';
+import { openBatchContactSheet } from './contact-sheet.js';
 
 const fieldLabels = { aspectRatio: '宽高比', resolution: '分辨率', customWidth: '宽度', customHeight: '高度', count: '生成次数',
     quality: '质量', moderation: '内容审核', background: '背景', search: '联网搜索' };
 
-export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave }) {
+export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave, readResultAsset, onChange }) {
     const root = node.el.querySelector('[data-batch-sweep-settings]');
     const summary = node.el.querySelector('[data-batch-sweep-summary]');
     const resultRoot = node.el.querySelector('[data-batch-sweep-results]');
@@ -90,6 +91,9 @@ export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave }) {
                     const thumbnail = create('img'); thumbnail.src = image; thumbnail.alt = item.prompt; grid.append(thumbnail);
                 }
                 resultRoot.append(grid);
+                const open = button('挑图灯箱', () => openBatchContactSheet(node, { pushHistory, scheduleSave, readResultAsset, onChange, opener: open }));
+                open.dataset.batchContactOpen = '';
+                resultRoot.append(open);
                 const details = create('details'); details.append(create('summary', '组合状态'));
                 for (const item of round.combinations) details.append(create('p', `${item.prompt} · ${item.status}${item.error ? ` · ${item.error}` : ''}`));
                 resultRoot.append(details);
