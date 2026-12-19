@@ -1,5 +1,6 @@
 import { resolveWorkflowExecutionPlan } from '../execution/workflow-execution-plan.js';
 import { resolveBatchSweepRetry } from '../batch-sweep/batch-sweep-runner.js';
+import { isNodeDisabled, isNodeFrozen } from '../../nodes/execution-mode.js';
 import { migrateLegacyWorkflowData } from '../persistence/legacy-node-migration.js';
 
 export function savedExecutionError(failureCategory) {
@@ -40,7 +41,7 @@ export function planSavedWorkflowExecution({ document, nodeIds, targetNodeId, gr
     const options = collectRunOptions(nodes, groups, nodeIds, targetNodeId, groupId, imageBatch);
     if (batchSweepRetry) {
         const node = nodes.get(targetNodeId);
-        if (options.mode !== 'target-node' || node?.type !== 'BatchSweep' || node.enabled === false || node.executionMode === 'freeze') throw savedExecutionError('input');
+        if (options.mode !== 'target-node' || node?.type !== 'BatchSweep' || node.isClone || isNodeDisabled(node) || isNodeFrozen(node)) throw savedExecutionError('input');
         resolveBatchSweepRetry(node.data.batchSweepRound, batchSweepRetry);
         options.batchSweepRetry = batchSweepRetry;
     }

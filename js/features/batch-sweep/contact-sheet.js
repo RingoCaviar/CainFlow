@@ -1,7 +1,7 @@
 import { batchSweepResults, confirmBatchSweepSelection, selectedBatchSweepAssets, updateBatchSweepReview } from './batch-sweep-selection.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 
-export function openBatchContactSheet(node, { pushHistory, scheduleSave, readResultAsset, onChange, opener }) {
+export function openBatchContactSheet(node, { pushHistory, scheduleSave, readResultAsset, onChange, opener, onRetry }) {
     const document = node.el.ownerDocument;
     const roundId = node.data.batchSweepRound?.id;
     if (!roundId || document.querySelector('.batch-contact-sheet[open]')) return;
@@ -33,6 +33,7 @@ export function openBatchContactSheet(node, { pushHistory, scheduleSave, readRes
         } catch (error) { status.textContent = error.message; }
     });
     confirm.className = 'btn btn-primary';
+    const resume = button('继续未完成组合', () => { dialog.close(); onRetry?.(); });
     function saveRound(next) {
         pushHistory(); node.data.batchSweepRound = next; node.refreshBatchSweep?.(); onChange?.(); scheduleSave();
     }
@@ -56,6 +57,8 @@ export function openBatchContactSheet(node, { pushHistory, scheduleSave, readRes
         if (round()?.id !== roundId) { status.textContent = '实验轮次已变化，请重新打开灯箱'; confirm.disabled = true; return; }
         const current = round();
         const disabled = node.isClone || node.executionMode === 'freeze' || node.el.classList.contains('running');
+        resume.hidden = !onRetry || !current.combinations.some(item => ['waiting', 'running', 'cancelled', 'failed'].includes(item.status));
+        resume.disabled = disabled;
         const stars = current.starredResultIds || [], rejected = current.rejectedResultIds || [];
         const results = batchSweepResults(current);
         let visible = results.filter(result => filter.value === 'starred' ? stars.includes(result.id) : filter.value === 'rejected' ? rejected.includes(result.id) : filter.value === 'remaining' ? !rejected.includes(result.id) : true);
@@ -92,12 +95,17 @@ export function openBatchContactSheet(node, { pushHistory, scheduleSave, readRes
                 action.setAttribute('aria-pressed', String(active)); actions.append(action);
             }
             card.append(actions); grid.append(card);
+            const combination = current.combinations.find(item => item.results.some(member => member.id === result.id));
+            if (onRetry && combination?.status === 'failed') {
+                const retry = button('重试组合', () => { dialog.close(); onRetry([combination.id]); });
+                retry.disabled = disabled; actions.append(retry);
+            }
         }
         if (focus) [...grid.querySelectorAll('[data-contact-key]')].find(control => control.dataset.contactKey === focus)?.focus({ preventScroll: true });
     }
     filter.addEventListener('change', () => { comparison = false; zoomId = ''; render(); });
     toolbar.append(filter, compare);
-    const footer = create('footer'); footer.append(status, confirm);
+    const footer = create('footer'); footer.append(status, resume, confirm);
     dialog.append(header, toolbar, grid, footer);
     document.body.append(dialog);
     const unregisterEscape = surfaces?.registerEscape(dialog, () => dialog.close());

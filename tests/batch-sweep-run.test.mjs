@@ -3,11 +3,26 @@ import assert from 'node:assert/strict';
 import { runBatchSweepRound } from '../js/features/batch-sweep/batch-sweep-runner.js';
 import { executeSavedWorkflow } from '../js/features/canvas-mcp/saved-canvas-execution.js';
 import { estimateSavedWorkflowCost } from '../js/features/execution/workflow-cost-estimate.js';
+import { resolveCanvasRunInput } from '../js/features/canvas-mcp/cainflow-app-actions.js';
+import { parseAgentAppRequest, runAgentAppRequest } from '../js/features/prompt-agent/prompt-agent-app-actions.js';
 import '../js/features/execution/protocols/openai.js';
 
 const config = { models: [{ modelId: 'm', providerId: 'p', axes: {} }], prompts: ['one', 'bad', 'three'], axes: {}, excluded: [] };
 const models = [{ id: 'm', taskType: 'image', modelId: 'gpt-image-1', protocol: 'openai', providerIds: ['p'] }];
 const providers = [{ id: 'p' }];
+
+test('the Agent command and MCP run scope share round and combination identity validation', async () => {
+    const node = { id: 'matrix', name: '矩阵', type: 'BatchSweep', executionMode: 'active', batchSweepRound: { id: 'round', combinations: [{ id: 'failed', status: 'failed' }, { id: 'successful', status: 'completed' }] } };
+    const context = { workflowId: 'batch', nodes: [node], summary: { selectedIds: [] } };
+    const scope = { targetNodeId: 'matrix', batchSweepRetry: { roundId: 'round', combinationIds: ['failed'] } };
+    const request = parseAgentAppRequest('重试实验 「矩阵」 组合 failed');
+    const dispatched = [];
+    await runAgentAppRequest(request, { dispatch: async (method, args) => { dispatched.push({ method, input: resolveCanvasRunInput(context, args) }); return { started: true }; } }, { context });
+    assert.deepEqual(dispatched, [{ method: 'run_canvas', input: { mode: 'target-node', ...scope } }]);
+    assert.throws(() => resolveCanvasRunInput(context, { ...scope, batchSweepRetry: { roundId: 'old' } }), /轮次/);
+    assert.throws(() => resolveCanvasRunInput(context, { ...scope, batchSweepRetry: { roundId: 'round', combinationIds: ['successful'] } }), /尚未完成/);
+    assert.throws(() => resolveCanvasRunInput({ ...context, nodes: [{ ...node, executionMode: 'freeze' }] }, scope), /锁定/);
+});
 
 test('batch round keeps independent failure positions and publishes each successful combination', async () => {
     const updates = [];

@@ -2,6 +2,7 @@ import { batchSweepCombinationUsage, batchSweepParameterAxes, buildBatchSweep, l
 import { estimateReferenceCost, roundReferenceCost } from '../execution/reference-pricing.js';
 import { projectBatchSweepSource, readBatchSweepInputs } from './batch-sweep-inputs.js';
 import { openBatchContactSheet } from './contact-sheet.js';
+import { isNodeDisabled, isNodeFrozen } from '../../nodes/execution-mode.js';
 
 const fieldLabels = { aspectRatio: '宽高比', resolution: '分辨率', customWidth: '宽度', customHeight: '高度', count: '生成次数',
     quality: '质量', moderation: '内容审核', background: '背景', search: '联网搜索' };
@@ -81,25 +82,25 @@ export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave, rea
             resultSignature = currentResults;
             resultRoot.replaceChildren();
             if (round) {
+                const retry = combinationIds => runToNode?.(node.id, { batchSweepRetry: { roundId: round.id, combinationIds } });
                 const completed = round.combinations.filter(item => item.status === 'completed').length;
                 const failed = round.combinations.filter(item => item.status === 'failed').length;
                 resultRoot.append(create('p', `${completed}/${round.combinations.length} 已完成 · ${failed} 失败`));
                 const grid = create('div'); grid.className = 'batch-sweep-thumbnails';
                 for (const item of round.combinations) for (const result of item.results) {
-                    const image = images[assets.indexOf(result.assetKey)];
+                    const image = images.length === assets.length ? images[assets.indexOf(result.assetKey)] : null;
                     if (!image || typeof image !== 'string') continue;
                     const thumbnail = create('img'); thumbnail.src = image; thumbnail.alt = item.prompt;
-                    const trigger = button('', () => openBatchContactSheet(node, { pushHistory, scheduleSave, readResultAsset, onChange, opener: trigger }));
+                    const trigger = button('', () => openBatchContactSheet(node, { pushHistory, scheduleSave, readResultAsset, onChange, opener: trigger, onRetry: retry }));
                     trigger.setAttribute('aria-label', `挑图：${item.prompt}`);
                     trigger.append(thumbnail); grid.append(trigger);
                 }
                 resultRoot.append(grid);
-                const open = button('挑图灯箱', () => openBatchContactSheet(node, { pushHistory, scheduleSave, readResultAsset, onChange, opener: open }));
+                const open = button('挑图灯箱', () => openBatchContactSheet(node, { pushHistory, scheduleSave, readResultAsset, onChange, opener: open, onRetry: retry }));
                 open.dataset.batchContactOpen = '';
                 resultRoot.append(open);
                 const recoverable = round.combinations.filter(item => ['waiting', 'running', 'cancelled', 'failed'].includes(item.status));
-                const canRecover = !state.isRunning && !node.isClone && node.executionMode !== 'freeze' && node.enabled !== false;
-                const retry = combinationIds => runToNode?.(node.id, { batchSweepRetry: { roundId: round.id, combinationIds } });
+                const canRecover = !state.isRunning && !node.isClone && !isNodeFrozen(node) && !isNodeDisabled(node);
                 if (recoverable.length) {
                     const resume = button('继续未完成组合', () => retry(recoverable.map(item => item.id)));
                     resume.disabled = !canRecover; resultRoot.append(resume);

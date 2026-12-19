@@ -55,7 +55,7 @@ export async function runBatchSweepRound(config, { models, providers, prompts = 
             combination.status = 'running'; onUpdate(round);
             try {
                 const requestIndices = retry ? batchSweepPendingRequests(combination) : undefined;
-                await execute({ ...combination, references, requestIndices }, async result => {
+                await execute({ ...combination, references, requestIndices, persistPrompt: prompt => { combination.resolvedPrompt = prompt; onUpdate(round); } }, async result => {
                     const requestIndex = result.requestIndex ?? combination.results.length;
                     const imageIndex = result.imageIndex ?? 0;
                     const identity = JSON.stringify([combination.id, requestIndex, imageIndex]);
@@ -113,7 +113,8 @@ export async function executeBatchSweepImageCombination(node, combination, provi
     };
     const groupRun = createSeedreamRunResults((image, requestIndex, metadata) => publish(image, { ...metadata, requestIndex: combination.requestIndices?.[requestIndex] ?? requestIndex }), () => {});
     await generateSavedImages(createBatchSweepGenerationNode(node, combination), { prompt: combination.prompt, referenceImages: combination.references },
-        { ...providerContext, publishImage: publish, groupRun, includeRequestIdentity: true, requestIndices: combination.requestIndices });
+        { ...providerContext, publishImage: publish, groupRun, includeRequestIdentity: true, requestIndices: combination.requestIndices,
+            promptSnapshot: combination.resolvedPrompt, onPromptResolved: combination.persistPrompt });
 }
 
 export function createBatchSweepGenerationNode(node, combination) {

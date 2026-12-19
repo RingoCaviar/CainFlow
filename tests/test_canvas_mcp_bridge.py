@@ -83,7 +83,7 @@ PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP
 
 
 @contextmanager
-def image_provider(holds=None, formats=None):
+def image_provider(holds=None, formats=None, fail_once=None):
     holds = holds or {}
     formats = formats or {}
     requests = []
@@ -92,6 +92,9 @@ def image_provider(holds=None, formats=None):
         def do_POST(self):
             payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             requests.append((self.path, payload))
+            if fail_once and payload.get('prompt') == fail_once and sum(item[1].get('prompt') == fail_once for item in requests) == 1:
+                self.send_error(500)
+                return
             hold = holds.get(payload.get('prompt'))
             if hold:
                 requested, release = hold
@@ -570,6 +573,48 @@ class CanvasMcpServiceTests(unittest.TestCase):
             denied = self.wait_for_run(port, scope['workflowId'], waiting['runId'])
             self.assertEqual(denied['status'], 'stopped', denied)
             self.assertEqual(len(requests), 1)
+
+    def test_batch_sweep_retry_uses_saved_round_and_revision(self):
+        from backend.services import canvas_mcp_app_data as app
+        with running_server() as port, image_provider(fail_once='bad') as (endpoint, requests):
+            app.storage_service.put_document('session', {
+                'models': [{'id': 'model', 'name': 'Image', 'modelId': 'gpt-image-1', 'protocol': 'openai',
+                            'taskType': 'image', 'providerIds': ['provider']}],
+                'providers': [{'id': 'provider', 'name': 'Image Provider', 'endpoint': endpoint, 'apikey': 'local-test-key'}],
+            })
+            created = self.call(port, 'create_workflow')
+            scope = {key: created[key] for key in ('workflowId', 'revision')}
+            config = {'models': [{'modelId': 'model', 'providerId': 'provider', 'axes': {}}], 'prompts': ['one', 'bad'], 'axes': {}, 'excluded': []}
+            edited = self.call(port, 'edit_canvas', {**scope, 'plan': {'version': 1, 'steps': [
+                {'id': 'matrix', 'type': 'BatchSweep', 'parameters': {'batchSweep': config}, 'execute': False}
+            ]}})
+            scope['revision'] = edited['revision']
+            waiting = self.call(port, 'run_workflow', scope)
+            self.assertEqual(waiting['status'], 'awaiting_confirmation')
+            confirmation = waiting['costConfirmation']
+            self.call(port, 'confirm_run_cost', {'workflowId': scope['workflowId'], 'runId': waiting['runId'],
+                'revision': confirmation['revision'], 'confirmationId': confirmation['id'], 'allow': True})
+            initial = self.wait_for_run(port, scope['workflowId'], waiting['runId'])
+            self.assertEqual(initial['status'], 'completed', initial)
+            current = self.call(port, 'read_canvas', {'workflowId': scope['workflowId']})
+            node = next(item for item in current['nodes'] if item['type'] == 'BatchSweep')
+            round_data = node['batchSweepRound']
+            bad = next(item for item in round_data['combinations'] if item['status'] == 'failed')
+            retry = {'roundId': round_data['id'], 'combinationIds': [bad['id']]}
+            arguments = {'workflowId': scope['workflowId'], 'targetNodeId': node['id'], 'batchSweepRetry': retry}
+            status, _ = external(port, 'run_workflow', {**arguments, 'revision': 'stale'})
+            self.assertNotEqual(status, 200)
+            arguments['revision'] = current['revision']
+            self.assertEqual(self.call(port, 'estimate_run', arguments)['estimate']['calls'], 1)
+            waiting = self.call(port, 'run_workflow', arguments)
+            self.assertEqual(waiting['status'], 'awaiting_confirmation')
+            self.assertEqual(len(requests), 2)
+            confirmation = waiting['costConfirmation']
+            self.call(port, 'confirm_run_cost', {'workflowId': scope['workflowId'], 'runId': waiting['runId'],
+                'revision': confirmation['revision'], 'confirmationId': confirmation['id'], 'allow': True})
+            result = self.wait_for_run(port, scope['workflowId'], waiting['runId'])
+            self.assertEqual(result['status'], 'completed', result)
+            self.assertEqual(len(requests), 3)
 
     def test_gif_and_svg_results_keep_their_bytes_in_history_and_mcp(self):
         from backend.services import canvas_mcp_app_data as app

@@ -500,7 +500,7 @@ class CanvasMcpService:
             nodes = list(current['document']['nodes'])
             index = next((i for i, item in enumerate(nodes) if item['id'] == node['id']), None)
             if (index is None or result['nodeId'] != node['id'] or nodes[index]['type'] != node['type']
-                    or node['type'] not in ('ImageGenerate', 'VideoGenerate') or not published.issubset(staged)):
+                    or node['type'] not in ('ImageGenerate', 'BatchSweep', 'VideoGenerate') or not published.issubset(staged)):
                 raise CanvasMcpError(400, '生成结果与当前节点不匹配。', 'invalid_arguments')
             nodes[index] = node
             document = {**current['document'], 'nodes': nodes}
@@ -512,7 +512,7 @@ class CanvasMcpService:
                 raise
             staged[:] = [owner for owner in staged if owner not in published]
             history_saved += len(result['mediaAssetKeys'])
-            image_count = len(result['mediaAssetKeys']) if node['type'] == 'ImageGenerate' else 0
+            image_count = len(result['mediaAssetKeys']) if node['type'] in ('ImageGenerate', 'BatchSweep') else 0
             committed_results.append({**result, 'images': [None] * image_count})
 
         try:

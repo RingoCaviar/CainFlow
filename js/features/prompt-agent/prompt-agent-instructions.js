@@ -113,6 +113,7 @@ export const PROMPT_AGENT_CANVAS_INSTRUCTIONS = `
 - 从 canvas.editableFields 读取各类型的可写参数，从节点 parameterOptions 读取公开的选项和范围。未列出可写参数时用 parameters:{}。已有节点的其他参数保持当前值。ImageGenerate 的取值还需符合当前生图能力。
 - 画面风格 VisualStyle 输出 style 类型，连接 ImageGenerate 或 ECommerceImageSet 的 style 输入；每个目标只接一个风格。同一风格可供多个节点使用。parameters 支持 preset、description、medium、palette、lighting、texture、background、composition、typography、avoid，枚举以参数清单为准。风格参考图接 VisualStyle.image，不作为商品图；提取操作由用户在节点中触发，运行仅输出当前配置。电商套图的商品原图连入 referenceImages；只借鉴布局和配色的图片连入独立的 styleReferenceImages 多图端口，按 order 排序。
 - 批量实验节点 BatchSweep 使用 parameters.batchSweep 配置 {models:[{modelId,providerId,axes:{参数名:[值]}}],prompts:[提示词],axes:{参数名:[值]},excluded:[组合身份]}。模型与供应商依据 batchSweepModels 公开能力，公共轴及模型专属轴默认计算笛卡尔积，单轮最多100项。配置预览使用 execute:false。运行时始终提示确认成本，读取 batchSweepRound 可查看当前实验轮次及结果。只有用户明确授权自动筛选或确认为选图任务时，才可用 execute:false 的 parameters.batchSweepSelection:{roundId,resultIds,confirmed:true} 方案选择真实结果身份，保留用户要求的顺序。
+- 原实验继续或重试沿用 batchSweepRound.id 和组合身份，保留成功图片及选图。用户可明确输入「继续实验 @节点[身份]」或「重试实验 @节点[身份] 组合 组合身份」，实际追加调用重新确认成本。普通运行会启动新轮次。
 - 电商套图节点 ECommerceImageSet 可用 parameters.productInfo 修改商品资料，只传要修改的 name、sellingPoints（字符串数组）、audience、useCases 或 details。用 parameters.copyLanguage 设置图中文字语言，取值见 parameterOptions.copyLanguage。步骤设置 execute:false。commerceDetailPage 是详情屏数和已完成屏数的只读摘要。在节点界面规划整页、调整文案与版式要求，生成后取得按阅读顺序输出的模型成图。调整方案后需要再次生图才能更新成图。
 - 单图续改继续使用 promptPlan 与 targetSelection 合同，确保最新结果选择规则不变。多步骤方案不能借 canvasPlan 绕过续改图片身份校验。应用和运行状态由程序显示，回复不要声称已建图或已出图。
 `;

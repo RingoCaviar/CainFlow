@@ -1,6 +1,7 @@
 import { blueprintArguments, dispatchBlueprintAction } from '../subflow-blueprints/subflow-blueprint-actions.js';
 import { assetKitArguments, dispatchAssetKitAction } from '../workflow/asset-kit-actions.js';
 import { resolveBatchSweepRetry } from '../batch-sweep/batch-sweep-runner.js';
+import { isNodeDisabled, isNodeFrozen } from '../../nodes/execution-mode.js';
 
 const appActionArguments = {
     ...blueprintArguments,
@@ -36,7 +37,7 @@ export function canvasRevisionFingerprint(context) {
 export function resolveCanvasRunInput(context, { nodeIds, targetNodeId, groupId, batchSweepRetry } = {}) {
     if (batchSweepRetry !== undefined) {
         const target = context.nodes.find(node => node.id === targetNodeId);
-        if (nodeIds !== undefined || groupId !== undefined || target?.type !== 'BatchSweep' || target.executionMode === 'freeze' || target.executionMode === 'disabled') throw new Error('请选择一个未锁定的实验节点继续');
+        if (nodeIds !== undefined || groupId !== undefined || target?.type !== 'BatchSweep' || target.isClone || isNodeFrozen(target) || isNodeDisabled(target)) throw new Error('请选择一个未锁定的实验节点继续');
         const combinationIds = resolveBatchSweepRetry(target.batchSweepRound, batchSweepRetry);
         return { mode: 'target-node', targetNodeId, batchSweepRetry: { roundId: batchSweepRetry.roundId, combinationIds } };
     }

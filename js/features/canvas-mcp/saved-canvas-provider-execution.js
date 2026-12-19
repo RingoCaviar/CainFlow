@@ -112,12 +112,14 @@ async function waitForAsyncImage(createResult, { model, provider, protocol, requ
     throw savedExecutionError('timeout');
 }
 
-export async function generateSavedImages(node, inputs, { state, signal, requestProvider, resolveMentions, publishImage, groupRun, readAttachment, includeRequestIdentity = false, requestIndices }) {
+export async function generateSavedImages(node, inputs, { state, signal, requestProvider, resolveMentions, publishImage, groupRun, readAttachment, includeRequestIdentity = false, requestIndices, promptSnapshot, onPromptResolved }) {
     const { model, provider } = modelConfiguration(state, node, 'image');
     const settings = readImageGenerationSettings(node);
-    const promptText = buildImageRequestPrompt({ state, nodeId: node.id, settings, inputs });
-    const resolved = await resolveMentions(node, inputs, [promptText], { signal });
+    const resolved = promptSnapshot === undefined
+        ? await resolveMentions(node, inputs, [buildImageRequestPrompt({ state, nodeId: node.id, settings, inputs })], { signal })
+        : { inputs, prompts: [promptSnapshot] };
     const [prompt] = resolved.prompts;
+    onPromptResolved?.(prompt);
     inputs = resolved.inputs;
     if (!prompt && !isSeedreamLayerMode(getEffectiveProtocol(model, provider), settings.protocolParams)) throw savedExecutionError('input');
     if (validateUniversalImageInputs({ state, node, inputs })) throw savedExecutionError('input');

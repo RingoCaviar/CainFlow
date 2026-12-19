@@ -112,6 +112,7 @@ export function estimateWorkflowCost(state, plan, { documentRef, isFixedTextChat
                 const ids = resolveBatchSweepRetry(data.batchSweepRound, plan.batchSweepRetry);
                 for (const combination of data.batchSweepRound.combinations.filter(item => ids.includes(item.id))) {
                     const count = batchSweepPendingRequests(combination).length;
+                    if (!count) continue;
                     const parameters = { ...combination.parameters, count };
                     const usage = batchSweepCombinationUsage(parameters);
                     addRow(node, { ...parameters, modelId: combination.modelId, providerId: combination.providerId }, usage.request, usage);

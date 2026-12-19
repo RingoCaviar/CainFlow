@@ -1178,7 +1178,7 @@ export function createExecutionCoreApi({
         const batchSweepRetry = runInput.batchSweepRetry;
         if (batchSweepRetry) {
             const target = state.nodes.get(targetNodeId);
-            if (mode !== 'target-node' || target?.type !== 'BatchSweep' || target.executionMode === 'freeze' || target.enabled === false) throw new Error('请选择未锁定的批量实验节点继续');
+            if (mode !== 'target-node' || target?.type !== 'BatchSweep' || target.isClone || isNodeFrozen(target) || isNodeDisabled(target)) throw new Error('请选择未锁定的批量实验节点继续');
             resolveBatchSweepRetry(target.data.batchSweepRound, batchSweepRetry);
         }
         return {
