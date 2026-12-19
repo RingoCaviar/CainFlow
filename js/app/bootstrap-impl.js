@@ -113,6 +113,7 @@ import { createStartupControllerApi } from '../features/app/startup-controller.j
 import { createUpdateManager } from '../features/update/update-manager.js';
 import { createHelpPanelApi } from '../features/help/help-panel.js';
 import { createWorkflowManagerApi } from '../features/workflow/workflow-manager.js';
+import { createInteractiveStarter } from '../features/workflow/interactive-starter.js';
 import { createWorkflowRuntimeManager } from '../features/workflow/workflow-runtime-manager.js';
 import { createPromptLibraryApi } from '../features/prompts/prompt-library.js';
 import { createPromptAgentController } from '../features/prompt-agent/prompt-agent-controller.js';
@@ -1631,6 +1632,7 @@ const promptAgentController = createPromptAgentController({
 registry.promptAgentController = promptAgentController;
 
 function saveState() {
+    registry.interactiveStarter?.onConfigurationChanged();
     return getSessionManagerApi().saveState();
 }
 
@@ -2981,6 +2983,8 @@ registerGlobalBridges({
 });
 
 await startupPromise;
+registry.interactiveStarter = createInteractiveStarter({ document, state, workflow: workflowManagerApi, storage: diskStorage, showToast });
+void registry.interactiveStarter.initialize().catch(error => console.warn('首次体验初始化失败', error));
 sessionRestorationComplete = true;
 retiredSaveCleanupReady = true;
 await offerRetiredSaveNodeCleanup({ reset: true });

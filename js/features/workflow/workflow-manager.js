@@ -3162,7 +3162,7 @@ export function createWorkflowManagerApi({
             || state.isRunStarting || state.dragging || state.resizing;
     }
 
-    async function createEmptyWorkflow({ name, isCurrent = () => true } = {}) {
+    async function createEmptyWorkflow({ name, initialGraph, isCurrent = () => true } = {}) {
         const requestedName = typeof name === 'string' ? name.trim() : '';
         if (name !== undefined && (!requestedName || requestedName.length > 120
             || /[\\/:*?"<>|\x00-\x1F\x7F]|\.$/.test(requestedName)
@@ -3190,6 +3190,11 @@ export function createWorkflowManagerApi({
             }
             if (!canContinue()) throw new Error('画布状态已变化，请重新发起操作。');
             const data = getNewWorkflowData({ inheritCurrentCanvas: false });
+            if (initialGraph) {
+                data.nodes = structuredClone(initialGraph.nodes || []);
+                data.connections = structuredClone(initialGraph.connections || []);
+                if (initialGraph.canvas) data.canvas = structuredClone(initialGraph.canvas);
+            }
             const workflowId = ensureWorkflowDocumentIdentity({ data }, createWorkflowId);
             const saved = await saveWorkflowToFile(label, data, {
                 returnOutcome: true, createOnly: true, isCurrent: canContinue
