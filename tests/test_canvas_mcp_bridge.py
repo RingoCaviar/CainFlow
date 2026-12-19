@@ -615,6 +615,22 @@ class CanvasMcpServiceTests(unittest.TestCase):
             result = self.wait_for_run(port, scope['workflowId'], waiting['runId'])
             self.assertEqual(result['status'], 'completed', result)
             self.assertEqual(len(requests), 3)
+            recovered = self.call(port, 'read_canvas', {'workflowId': scope['workflowId']})
+            recovered_node = next(item for item in recovered['nodes'] if item['type'] == 'BatchSweep')
+            recovered_round = recovered_node['batchSweepRound']
+            result_ids = [item['id'] for combination in recovered_round['combinations'] for item in combination['results'] if item.get('assetKey')]
+            selected = self.call(port, 'edit_canvas', {'workflowId': scope['workflowId'], 'revision': recovered['revision'], 'plan': {'version': 1, 'steps': [
+                {'id': 'selected', 'nodeId': recovered_node['id'], 'type': 'BatchSweep', 'execute': False,
+                 'parameters': {'batchSweepSelection': {'roundId': recovered_round['id'], 'resultIds': result_ids[::-1], 'confirmed': True}}}
+            ]}})
+            snapshot_scope = {'workflowId': scope['workflowId'], 'revision': selected['revision']}
+            snapshot = self.call(port, 'create_snapshot', {**snapshot_scope, 'name': '实验结果'})
+            derived = self.call(port, 'derive_snapshot', {**snapshot_scope, 'snapshotId': snapshot['id'], 'name': '实验副本'})
+            copy = self.call(port, 'read_canvas', {'workflowId': derived['workflowId']})
+            copy_round = next(item for item in copy['nodes'] if item['type'] == 'BatchSweep')['batchSweepRound']
+            self.assertEqual(copy_round['id'], recovered_round['id'])
+            self.assertEqual(copy_round['selectedResultIds'], result_ids[::-1])
+            self.assertEqual(len(requests), 3)
 
     def test_gif_and_svg_results_keep_their_bytes_in_history_and_mcp(self):
         from backend.services import canvas_mcp_app_data as app

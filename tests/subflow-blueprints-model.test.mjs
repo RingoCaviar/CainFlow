@@ -8,8 +8,19 @@ import {
     expandSubflowBlueprintGraph,
     serializeBlueprintExportBundle,
     parseBlueprintImportBundle,
-    mergeImportedBlueprints
+    mergeImportedBlueprints,
+    sanitizeNodeForBlueprint
 } from '../js/features/subflow-blueprints/subflow-blueprint-model.js';
+
+test('batch experiment blueprint keeps its matrix while stripping the round and confirmed results', () => {
+    const batchSweep = { models: [{ modelId: 'm', providerId: 'p', axes: { count: [1, 2] } }], prompts: ['one'], axes: {}, excluded: [] };
+    const batchSweepRound = { id: 'round', selectedResultIds: ['id'], referenceIdentities: [{ assetKey: 'media:reference' }], combinations: [{ id: 'combination', results: [{ assetKey: 'media:result' }] }] };
+    const clean = sanitizeNodeForBlueprint({ id: 'matrix', type: 'BatchSweep', batchSweep, batchSweepRound, mediaAssetKeys: ['media:result'], executionMode: 'freeze' });
+    assert.deepEqual(clean.batchSweep, batchSweep);
+    assert.equal(clean.executionMode, 'active');
+    assert.equal('batchSweepRound' in clean, false);
+    assert.equal(JSON.stringify(clean).includes('media:'), false);
+});
 
 test('extractSubflowBlueprintGraph strips runtime results, external wires, absolute paths and resets freeze to active', () => {
     const nodes = [

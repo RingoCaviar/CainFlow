@@ -9,6 +9,15 @@ import {
 } from '../js/features/media/workflow-media-ownership-commit.js';
 import { getSnapshotMediaKeys } from '../js/features/persistence/snapshot-media-keys.js';
 
+test('batch experiments retain every result and the original reference independently of selection', () => {
+    const node = { id: 'matrix', type: 'BatchSweep', mediaAssetKeys: ['media:one', 'media:two'], batchSweepRound: {
+        id: 'round', referenceIdentities: [{ assetKey: 'media:reference' }], selectedResultIds: ['second']
+    } };
+    assert.deepEqual(collectWorkflowMediaOwnerLists({ nodes: [node] }), [{ ownerType: 'workflow-node', ownerId: 'matrix', assetKeys: ['media:one', 'media:two', 'media:reference'] }]);
+    assert.deepEqual(getSnapshotMediaKeys(node), ['media:one', 'media:two', 'media:reference']);
+    assert.deepEqual(collectWorkflowMediaOwnerLists({ nodes: [{ ...node, mediaAssetKeys: [], batchSweepRound: undefined }] }), [{ ownerType: 'workflow-node', ownerId: 'matrix', assetKeys: [] }]);
+});
+
 test('mixed Save owners retain ordered image and video assets without duplicating the compatibility video', () => {
     const videos = [{ assetKey: 'media:v1' }, { assetKey: 'media:v2' }, { assetKey: 'media:v2' }];
     assert.deepEqual(collectWorkflowMediaOwnerLists({ nodes: [

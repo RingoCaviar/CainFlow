@@ -24,7 +24,7 @@ STRIPPED_NODE_KEYS = frozenset({
     'videos', 'video', 'videoUrl', 'videoAssetKey', 'mediaAssetKeys', 'imageAssetKey', 'imageImportAssetKey',
     'imageAssetReady', 'imageCount', 'mediaIntegrity', 'mediaOwnershipTemporaryOwners',
     'lastText', 'lastResponse', 'texts', 'isSucceeded', 'executionFailure', 'concurrentRequestStatus',
-    'seedreamResults', 'seedreamLastFailure', 'compareImageA', 'compareImageB',
+    'seedreamResults', 'seedreamLastFailure', 'compareImageA', 'compareImageB', 'batchSweepRound',
     'productRetouchAnalysis', 'productRetouchComparison', 'videoEnhancedPrompt', 'imageHydratedAt', 'lastDuration',
     'isClone', 'cloneSourceId', 'agentReferenceSource', 'imageUrl', 'imageResultPersistence',
     'videoId', 'videoStatus', 'videoStatusText', 'videoCreateHttpStatus', 'videoCreateStatus',

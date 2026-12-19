@@ -2044,6 +2044,7 @@ export function createNodeLifecycleApi({
                 if (normalizedType === 'ImageGenerate' && sourceImages.length > 0) {
                     nodeData.generationCompletedCount = sourceImages.length;
                 }
+                if (normalizedType === 'BatchSweep') nodeData.refreshBatchSweep?.();
                 // Older workflows used their persisted node ID as an asset key.
                 // An Agent-created node may have initial parameters but has no such ID yet.
                 const fallbackAssetKey = recoverableImageAssetKey || effectiveRestoreData?.id;

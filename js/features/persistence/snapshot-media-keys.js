@@ -14,5 +14,9 @@ export function getSnapshotMediaKeys(node, { includeCommerceHistory = true } = {
     if (node?.type === 'ECommerceImageSet' && includeCommerceHistory) {
         keys.push(...getCommerceImageSetHistoryAssetKeys(node.commerceImageSet ?? node.data?.commerceImageSet));
     }
+    if (node?.type === 'BatchSweep') {
+        const round = node.batchSweepRound ?? node.data?.batchSweepRound;
+        keys.push(...(round?.referenceIdentities || []).map(reference => reference.assetKey));
+    }
     return [...new Set(keys.filter(key => typeof key === 'string' && key.startsWith('media:')))];
 }
