@@ -369,7 +369,7 @@ export function createCanvasMcpActions({ canvasAdapter, getImageDefaults = () =>
         }
         const record = { workflowId, runId: crypto.randomUUID(), status: 'running' };
         runs.set(record.runId, record);
-        void Promise.resolve().then(() => runWorkflow(input, {
+        void Promise.resolve().then(() => runWorkflow({ ...(input || { mode: 'all' }), requestSource: 'mcp' }, {
             waitForCompletion: true,
             captureTextResults: true,
             validateBeforeRun: () => requireRevision(args, isCurrent)

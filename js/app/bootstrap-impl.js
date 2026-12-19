@@ -1534,7 +1534,7 @@ const cainflowAppActions = createCainflowAppActions({
     prepareApplyPrompt: createPrepareApplyPrompt({ promptLibrary: getPromptLibraryApi }),
     runCanvas: (input, { context, isCurrent }) => {
         const fingerprint = canvasRevisionFingerprint(context);
-        return runWorkflow(input, {
+        return runWorkflow({ ...(input || { mode: 'all' }), requestSource: 'agent' }, {
             validateBeforeRun: () => {
                 if (!isCurrent() || canvasRevisionFingerprint(promptAgentCanvasAdapter.context()) !== fingerprint) {
                     throw new Error('画布已变化，请重新发起运行。');

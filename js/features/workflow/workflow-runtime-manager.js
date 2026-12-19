@@ -2383,7 +2383,7 @@ export function createWorkflowRuntimeManager({
         };
         context.executionStarted = false;
         context.workflowHandle = getWorkflowDesk?.().workflow(context.workflowId);
-        context.state.requestSource = runInput?.requestSource === 'agent' || runInput?.agentSequential ? 'agent' : 'canvas';
+        context.state.requestSource = runInput?.requestSource === 'mcp' ? 'mcp' : runInput?.requestSource === 'agent' || runInput?.agentSequential ? 'agent' : 'canvas';
         if (runInput?.agentSequential || runInput?.imageBatch || runInput?.commerceAction === 'select-candidate') context.state.autoRetry = false;
         if (typeof createRunContext === 'function') {
             const dispose = context.dispose?.bind(context) || (() => {});

@@ -1190,7 +1190,7 @@ export function createExecutionCoreApi({
             ...(refreshTextChat ? { refreshTextChatNodeId } : {}),
             ...(runInput.agentSequential === true ? { agentSequential: true } : {}),
             ...(mode === 'selected-only' && runInput.imageBatch === true ? { imageBatch: true } : {}),
-            ...(runInput.requestSource === 'agent' ? { requestSource: 'agent' } : {}),
+            ...(['agent', 'mcp'].includes(runInput.requestSource) ? { requestSource: runInput.requestSource } : {}),
             ...(commerceTargeted ? {
                 commerceNodeId, commerceAction,
                 ...(typeof commerceShotId === 'string' ? { commerceShotId } : {}),

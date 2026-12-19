@@ -486,7 +486,7 @@ test('applies a selected image batch once and starts only its newly bound genera
     assert.deepEqual(applied.connections.filter(edge => edge.to.port === 'referenceImages').map(edge => edge.from.ref), original.selectedIds);
     assert.notEqual(batch.revision, canvas.revision);
     assert.equal(batch.nodeIds.length, 24);
-    assert.deepEqual(runInput, { mode: 'selected-only', selectedNodeIds: batch.nodeIds, imageBatch: true });
+    assert.deepEqual(runInput, { mode: 'selected-only', selectedNodeIds: batch.nodeIds, imageBatch: true, requestSource: 'mcp' });
     assert.equal((await dispatch('get_workflow_run', batch.run)).status, 'completed');
 });
 
