@@ -13,7 +13,8 @@ const visualSession = {
         { id: 'n_frozen', type: 'TextChat', x: 380, y: 120, executionMode: 'freeze', isSucceeded: true, lastText: 'locked', apiConfigId: 'chat', providerId: 'p' },
         { id: 'n_bypass', type: 'Text', x: 720, y: 120, executionMode: 'bypass', text: 'skip' },
         { id: 'n_idle', type: 'Text', x: 1060, y: 120, text: 'idle' },
-        { id: 'n_disabled', type: 'Text', x: 40, y: 420, executionMode: 'disabled', text: 'off' }
+        { id: 'n_disabled', type: 'Text', x: 40, y: 420, executionMode: 'disabled', text: 'off' },
+        { id: 'n_unconnected', type: 'Text', x: 380, y: 420, executionMode: 'bypass', text: 'unconnected' }
     ],
     connections: [
         { id: 'e_pruned', from: { nodeId: 'n_pruned_src', port: 'text' }, to: { nodeId: 'n_frozen', port: 'prompt' }, type: 'text' },
@@ -22,7 +23,34 @@ const visualSession = {
     ]
 };
 
-test('Variant B renders external top ribbons (hidden when idle), Bypass bridge arc, edge badges, birdseye LOD < 50%, and animations-disabled fallback', { timeout: 45000 }, async () => {
+test('multi-input bypass connects the chosen input instead of the other connected port', { timeout: 30000 }, async () => {
+    await withAppBrowser({
+        autoCheckUpdatesOnLoad: false,
+        nodes: [
+            { id: 'a', type: 'ImageImport', x: 40, y: 60 },
+            { id: 'b', type: 'ImageImport', x: 40, y: 420 },
+            { id: 'compare', type: 'ImageCompare', x: 390, y: 170, executionMode: 'bypass' },
+            { id: 'preview', type: 'ImagePreview', x: 740, y: 170 }
+        ],
+        connections: [
+            { id: 'b_edge', from: { nodeId: 'b', port: 'image' }, to: { nodeId: 'compare', port: 'imageB' }, type: 'image' },
+            { id: 'a_edge', from: { nodeId: 'a', port: 'image' }, to: { nodeId: 'compare', port: 'imageA' }, type: 'image' },
+            { id: 'out_edge', from: { nodeId: 'compare', port: 'image' }, to: { nodeId: 'preview', port: 'image' }, type: 'image' }
+        ]
+    }, async app => {
+        await app.waitFor("Boolean(document.querySelector('#compare > .bypass-bridge-overlay path'))");
+        assert.ok(await app.evaluate(`(() => {
+            const bridge = document.querySelector('#compare > .bypass-bridge-overlay path');
+            const screenPoint = (path, end) => path.getPointAtLength(end ? path.getTotalLength() : 0).matrixTransform(path.getScreenCTM());
+            const endpoint = (id, end) => screenPoint(document.querySelector('path[data-conn-id=' + id + ']'), end);
+            const near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < 2;
+            return near(screenPoint(bridge, false), endpoint('a_edge', true))
+                && near(screenPoint(bridge, true), endpoint('out_edge', false));
+        })()`));
+    });
+});
+
+test('Variant B renders external top ribbons, port-aligned Bypass bridges, edge badges, birdseye LOD and animations-disabled fallback', { timeout: 45000 }, async () => {
     await withAppBrowser(visualSession, async app => {
         await app.waitFor("document.getElementById('n_frozen')?.dataset.visualState === 'freeze'");
 
@@ -41,9 +69,20 @@ test('Variant B renders external top ribbons (hidden when idle), Bypass bridge a
         })()`);
         assert.equal(aboveCard, true, 'external top ribbon must sit above the node card with zero occlusion');
 
-        // 2. Bypass cross-body arched dashed bridge (↷ 直通) rendered
-        await app.waitFor("Boolean(document.querySelector('#execution-visuals-overlay path[data-bypass-bridge-for=\"n_bypass\"]'))");
-        assert.ok(await app.evaluate("document.querySelector('#execution-visuals-overlay').textContent.includes('直通')"));
+        // 2. A bypass bridge joins the actual incoming and outgoing connection endpoints.
+        await app.waitFor("Boolean(document.querySelector('#n_bypass > .bypass-bridge-overlay path'))");
+        const endpointsMatch = `(() => {
+            const bridge = document.querySelector('#n_bypass > .bypass-bridge-overlay path');
+            const incoming = document.querySelector('path[data-conn-id="e_freeze_out"]');
+            const outgoing = document.querySelector('path[data-conn-id="e_bypass_out"]');
+            const screenPoint = (path, end) => path.getPointAtLength(end ? path.getTotalLength() : 0).matrixTransform(path.getScreenCTM());
+            const near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < 2;
+            return near(screenPoint(bridge, false), screenPoint(incoming, true))
+                && near(screenPoint(bridge, true), screenPoint(outgoing, false));
+        })()`;
+        assert.equal(await app.evaluate(endpointsMatch), true, 'bridge joins the real connection endpoints');
+        assert.ok(await app.evaluate("document.querySelector('#n_bypass > .node-execution-ribbon').textContent.includes('直通')"));
+        assert.equal(await app.evaluate("Boolean(document.querySelector('#n_unconnected > .bypass-bridge-overlay'))"), false, 'unconnected bypass has no artificial bridge');
 
         // 3. Edge visual states applied to SVG paths
         assert.equal(await app.evaluate("document.querySelector('#connections-svg path[data-conn-id=\"e_pruned\"]')?.dataset.edgeVisualState"), 'pruned');
@@ -57,6 +96,7 @@ test('Variant B renders external top ribbons (hidden when idle), Bypass bridge a
             }
         })()`);
         await app.waitFor("document.getElementById('canvas-container').classList.contains('canvas-lod-birdseye')");
+        assert.equal(await app.evaluate(endpointsMatch), true, 'bridge stays attached at birdseye zoom');
         const lodMetrics = await app.evaluate(`(() => {
             const ribbonDisplay = getComputedStyle(document.querySelector('#n_frozen > .node-execution-ribbon')).display;
             const lodDisplay = getComputedStyle(document.querySelector('#n_frozen > .node-lod-status-card')).display;

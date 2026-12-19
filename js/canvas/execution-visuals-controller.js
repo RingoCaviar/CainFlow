@@ -1,12 +1,13 @@
 /**
  * 拓扑数据流运行态与连线可视化渲染控制器（Variant B）。
- * 负责节点外挂顶部状态缎带、连线视觉态与中点徽章、Bypass 跨体直通弧线以及鸟瞰 LOD 同步。
+ * 负责节点外挂顶部状态缎带、连线视觉态与中点徽章、Bypass 端口直通线以及鸟瞰 LOD 同步。
  */
 import {
     deriveExecutionVisualGraph,
     EDGE_VISUAL_STATES,
     NODE_VISUAL_STATES
 } from './execution-visual-state.js';
+import { findMatchingBypassIncomingEdge, getNodeBypassPassthrough } from '../nodes/execution-mode.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -228,30 +229,48 @@ export function createExecutionVisualsController({
             }
         }
 
-        // 3. Bypass cross-body arched dashed bridges (↷ 直通)
+        // 3. Join the real incoming and outgoing wire endpoints inside the bypassed node.
+        const pathById = new Map([...paths].map(path => [path.getAttribute('data-conn-id'), path]));
+        const bridgedNodeIds = new Set();
         for (const bridge of bypassBridges) {
             const node = state.nodes.get(bridge.nodeId);
-            if (!node || node.el?.classList?.contains('group-member-hidden')) continue;
-            const width = Number(node.width) || node.el?.offsetWidth || 240;
-            const x1 = Number(node.x) - 10;
-            const x2 = Number(node.x) + width + 10;
-            const y = Number(node.y) + 18;
-            const arcTop = Number(node.y) - 34;
-            const midX = (x1 + x2) / 2;
-            const arcPath = `M ${x1} ${y} Q ${midX} ${arcTop} ${x2} ${y}`;
-
-            overlay.appendChild(createSvgElement(documentRef, 'path', {
-                d: arcPath,
-                class: bridge.active ? 'bypass-bridge-arc is-active' : 'bypass-bridge-arc',
-                'data-bypass-bridge-for': bridge.nodeId
-            }));
-            overlay.appendChild(renderBadgeGroup(
-                documentRef,
-                midX,
-                (y + arcTop) / 2,
-                '↷ 直通',
-                bridge.active ? 'edge-badge--bypass-active' : 'edge-badge--bypass'
-            ));
+            if (!node?.el || node.el.classList.contains('group-member-hidden')) continue;
+            const outgoing = new Map();
+            for (const edge of state.connections) {
+                if (edge.from?.nodeId === node.id && !outgoing.has(edge.from.port)) outgoing.set(edge.from.port, edge);
+            }
+            const bridgePaths = [];
+            for (const [outputPort, outgoingEdge] of outgoing) {
+                const spec = getNodeBypassPassthrough(node.type, outputPort);
+                if (!spec) continue;
+                const incomingEdge = findMatchingBypassIncomingEdge(state.connections, node.id, spec);
+                const inputWire = pathById.get(incomingEdge?.id);
+                const outputWire = pathById.get(outgoingEdge.id);
+                if (!inputWire?.getAttribute('d') || !outputWire?.getAttribute('d')) continue;
+                const input = inputWire.getPointAtLength(inputWire.getTotalLength());
+                const output = outputWire.getPointAtLength(0);
+                const originX = node.x + node.el.clientLeft;
+                const originY = node.y + node.el.clientTop;
+                const x1 = input.x - originX, y1 = input.y - originY;
+                const x2 = output.x - originX, y2 = output.y - originY;
+                const midX = (x1 + x2) / 2;
+                bridgePaths.push(createSvgElement(documentRef, 'path', {
+                    d: `M ${x1} ${y1} C ${midX} ${y1} ${midX} ${y2} ${x2} ${y2}`,
+                    class: bridge.active ? 'bypass-bridge-arc is-active' : 'bypass-bridge-arc',
+                    'data-bypass-bridge-for': bridge.nodeId
+                }));
+            }
+            if (!bridgePaths.length) continue;
+            let nodeOverlay = node.el.querySelector(':scope > .bypass-bridge-overlay');
+            if (!nodeOverlay) {
+                nodeOverlay = createSvgElement(documentRef, 'svg', { class: 'bypass-bridge-overlay', 'aria-hidden': 'true' });
+                node.el.appendChild(nodeOverlay);
+            }
+            nodeOverlay.replaceChildren(...bridgePaths);
+            bridgedNodeIds.add(node.id);
+        }
+        for (const [id, node] of state.nodes) {
+            if (!bridgedNodeIds.has(id)) node.el?.querySelector(':scope > .bypass-bridge-overlay')?.remove();
         }
         onRefresh?.();
     }

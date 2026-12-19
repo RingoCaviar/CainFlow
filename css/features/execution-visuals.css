@@ -157,7 +157,8 @@
 .canvas-lod-birdseye .node-lod-status-card[data-state="pruned"] { color: var(--text-dim); }
 
 .canvas-lod-birdseye #connections-svg path[data-conn-id],
-.canvas-lod-birdseye #execution-visuals-overlay path {
+.canvas-lod-birdseye #execution-visuals-overlay path,
+.canvas-lod-birdseye .bypass-bridge-overlay path {
     vector-effect: non-scaling-stroke;
 }
 
@@ -220,13 +221,23 @@
     animation: edge-flow-dash 0.9s linear infinite;
 }
 
-/* Bypass 跨体直通弧线 */
+/* Bypass 直通线与节点一起移动，连接实际输入和输出端口。 */
+.bypass-bridge-overlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+    z-index: 2;
+}
+
 .bypass-bridge-arc {
     fill: none;
     stroke: var(--accent-orange);
     stroke-width: 2;
     stroke-dasharray: 6 4;
-    opacity: 0.78;
+    opacity: 1;
 }
 
 .bypass-bridge-arc.is-active {

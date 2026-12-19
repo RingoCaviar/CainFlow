@@ -244,7 +244,7 @@ function getNodeByIdFromMap(nodes, nodeId) {
     return nodes[nodeId] || null;
 }
 
-function findMatchingBypassIncomingEdge(connections, nodeId, spec) {
+export function findMatchingBypassIncomingEdge(connections, nodeId, spec) {
     const incoming = (connections || []).filter(edge => edge?.to?.nodeId === nodeId);
     if (!incoming.length) return null;
 
