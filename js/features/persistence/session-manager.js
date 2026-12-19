@@ -84,7 +84,7 @@ export function createSessionManagerApi({
             const comparison = readProductRetouchComparison(original);
             const auxiliaryKey = comparison && comparison.originalAssetKey !== comparison.resultAssetKey ? comparison.originalAssetKey : '';
             // Commerce history owns media without contributing images to the current output.
-            const commerceOutputs = node.type === 'ECommerceImageSet'
+            const commerceOutputs = ['ECommerceImageSet', 'BatchSweep'].includes(node.type)
                 ? (original.data?.mediaAssetKeys ?? original.mediaAssetKeys) : null;
             const outputKeys = Array.isArray(commerceOutputs) ? commerceOutputs
                 : getSnapshotMediaKeys(original, { includeCommerceHistory: false });
@@ -94,6 +94,24 @@ export function createSessionManagerApi({
             for (const holder of [node, node.data].filter(Boolean)) {
                 if (incompleteComparison) delete holder.productRetouchComparison;
                 const commerce = holder.commerceImageSet;
+                if (node.type === 'BatchSweep' && holder.batchSweepRound) {
+                    const round = structuredClone(holder.batchSweepRound);
+                    for (const reference of round.referenceIdentities || []) {
+                        if (reference.assetKey && !available.has(reference.assetKey)) {
+                            reference.missingAssetKey = reference.assetKey;
+                            reference.assetKey = null;
+                        }
+                    }
+                    for (const combination of round.combinations || []) {
+                        for (const result of combination.results || []) if (result.assetKey && !available.has(result.assetKey)) {
+                            result.missingAssetKey = result.assetKey;
+                            result.assetKey = null;
+                            result.status = 'missing';
+                            combination.status = 'failed';
+                        }
+                    }
+                    holder.batchSweepRound = round;
+                }
                 if (node.type === 'ECommerceImageSet' && commerce) {
                     // Retained output keys are all available; old missing positions no longer apply.
                     delete holder.mediaIntegrity;

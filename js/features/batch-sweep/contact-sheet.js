@@ -22,11 +22,13 @@ export function openBatchContactSheet(node, { pushHistory, scheduleSave, readRes
     const status = create('p'); status.setAttribute('role', 'status');
     const draft = [...(round().selectedResultIds || [])];
     const imageCache = new Map();
+    const missingAssets = new Set((node.data.mediaIntegrity?.missingItems || []).map(item => item.assetKey));
     const objectUrls = [];
     let comparison = false, zoomId = '';
     const compare = button('并排对比', () => { comparison = !comparison; zoomId = ''; render(); });
     const confirm = button('确认选图', () => {
         try {
+            if (batchSweepResults(round()).some(result => draft.includes(result.id) && missingAssets.has(result.assetKey))) throw new Error('所选实验图片缺失，请重新挑选');
             const next = confirmBatchSweepSelection(round(), { roundId, resultIds: draft, confirmed: true });
             selectedBatchSweepAssets({ ...node, data: { ...node.data, batchSweepRound: next } });
             saveRound(next); dialog.close();
@@ -50,6 +52,10 @@ export function openBatchContactSheet(node, { pushHistory, scheduleSave, readRes
             }).catch(() => null));
             void imageCache.get(result.assetKey).then(url => {
                 if (dialog.open && imageElement.isConnected && url) imageElement.src = url;
+                if (dialog.open && !url && !missingAssets.has(result.assetKey)) {
+                    missingAssets.add(result.assetKey);
+                    render();
+                }
             });
         }
     }
@@ -70,11 +76,12 @@ export function openBatchContactSheet(node, { pushHistory, scheduleSave, readRes
         grid.classList.toggle('is-zoomed', Boolean(zoomId));
         compare.textContent = comparison ? '返回网格' : '并排对比'; compare.disabled = !comparison && draft.length < 2;
         confirm.disabled = disabled || !draft.length;
-        status.textContent = `已选 ${draft.length} 张图片 · ${results.filter(result => result.assetKey).length} 张成功结果`;
+        status.textContent = `已选 ${draft.length} 张图片 · ${results.filter(result => result.assetKey && !missingAssets.has(result.assetKey)).length} 张成功结果`;
         for (const result of visible) {
             const card = create('article'); card.className = 'batch-contact-card';
             card.classList.toggle('is-rejected', rejected.includes(result.id));
-            if (result.assetKey) {
+            const available = result.assetKey && !missingAssets.has(result.assetKey);
+            if (available) {
                 const image = create('img'); image.alt = result.prompt; imageFor(result, image);
                 const enlarge = button('', () => { zoomId = zoomId ? '' : result.id; comparison = false; render(); }); enlarge.className = 'batch-contact-image';
                 enlarge.setAttribute('aria-label', zoomId ? '返回网格' : '放大图片'); enlarge.append(image); card.append(enlarge);
@@ -82,7 +89,7 @@ export function openBatchContactSheet(node, { pushHistory, scheduleSave, readRes
             card.append(create('p', `${result.modelId} · ${result.prompt}`));
             const actions = create('div'); actions.className = 'batch-contact-actions';
             const selection = create('input'); selection.type = 'checkbox'; selection.checked = draft.includes(result.id);
-            selection.disabled = disabled || !result.assetKey; selection.dataset.contactKey = `${result.id}:select`;
+            selection.disabled = disabled || (!available && !selection.checked); selection.dataset.contactKey = `${result.id}:select`;
             selection.addEventListener('change', () => {
                 if (selection.checked) draft.push(result.id); else draft.splice(draft.indexOf(result.id), 1);
                 render();
@@ -91,7 +98,7 @@ export function openBatchContactSheet(node, { pushHistory, scheduleSave, readRes
             for (const [mark, ids, text] of [['starred', stars, '星标'], ['rejected', rejected, '淘汰']]) {
                 const active = ids.includes(result.id);
                 const action = button(active ? `取消${text}` : text, () => { saveRound(updateBatchSweepReview(round(), result.id, mark)); render(); });
-                action.disabled = disabled || !result.assetKey; action.dataset.contactKey = `${result.id}:${mark}`;
+                action.disabled = disabled || !available; action.dataset.contactKey = `${result.id}:${mark}`;
                 action.setAttribute('aria-pressed', String(active)); actions.append(action);
             }
             card.append(actions); grid.append(card);

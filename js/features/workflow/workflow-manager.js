@@ -153,7 +153,9 @@ export function createWorkflowManagerApi({
                 : mediaKeys?.length > 0 ? mediaKeys : [importKey];
             const history = node.type === 'ECommerceImageSet'
                 ? getCommerceImageSetHistoryAssetKeys(node.commerceImageSet ?? node.data?.commerceImageSet) : [];
-            for (const key of new Set([...keys, ...history].filter(key => typeof key === 'string' && key.startsWith('media:')))) {
+            const experimentReferences = node.type === 'BatchSweep'
+                ? (node.batchSweepRound ?? node.data?.batchSweepRound)?.referenceIdentities?.map(reference => reference.assetKey) || [] : [];
+            for (const key of new Set([...keys, ...history, ...experimentReferences].filter(key => typeof key === 'string' && key.startsWith('media:')))) {
                 if (!await referenceMediaAsset(ownerType, `${workflowId}:${node.id}`, key)) {
                     await Promise.all(appliedRefs.map(({ ownerType: appliedOwnerType, ownerId, assetKey }) =>
                         removeMediaReference(appliedOwnerType, ownerId, assetKey)));
