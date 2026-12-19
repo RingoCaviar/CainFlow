@@ -867,8 +867,10 @@ function requestCommerceJson({
     const providerHeaders = { 'Content-Type': 'application/json',
         ...(request.protocol === 'openai' ? { Authorization: `Bearer ${provider.apikey}` } : {}) };
     const headers = getProxyHeaders?.(request.url, request.method, providerHeaders);
-    return runRequest(request, async () => {
-        const { text: reply } = await requestChatCompletion(request, { fetchRef, headers, signal });
+    return runRequest(request, async onObserved => {
+        const completion = await requestChatCompletion(request, { fetchRef, headers, signal });
+        onObserved?.(completion);
+        const { text: reply } = completion;
         signal?.throwIfAborted();
         let raw;
         try { raw = JSON.parse(reply.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')); }

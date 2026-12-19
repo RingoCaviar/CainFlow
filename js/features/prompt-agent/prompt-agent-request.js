@@ -9,7 +9,7 @@ export async function trackAgentRequest(plan, execute, { recordRequest = () => {
         record(true, result);
         return result;
     } catch (error) {
-        record(false, null, error?.details?.status ?? error?.serverResponse?.status ?? null);
+        record(false, null, error?.details?.status ?? error?.serverResponse?.status ?? null, error?.name === 'AbortError' ? 'cancelled' : 'failed');
         throw error;
     }
 }

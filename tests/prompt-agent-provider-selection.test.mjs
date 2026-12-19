@@ -13,13 +13,39 @@ const providers = [{ id: 'a', name: '甲', endpoint: 'https://first.test/v1', ap
     { id: 'b', name: '乙', endpoint: 'https://second.test/v1', apikey: 'second-key' }];
 const model = { id: 'chat', name: 'chat', modelId: 'test-model', protocol: 'openai', providerIds: ['a', 'b'] };
 const response = value => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(value) } }] }));
-function statistics(raw = {}) {
+function statistics(raw = {}, options = {}) {
     const memory = new Map(Object.entries(raw));
     const storage = { getItem: key => memory.get(key), setItem: (key, value) => memory.set(key, value) };
     const state = {};
-    const api = createRequestStatisticsApi({ state, documentRef: { getElementById: () => null }, localStorageRef: storage });
+    const api = createRequestStatisticsApi({ state, documentRef: { getElementById: () => null }, localStorageRef: storage, ...options });
     return { api, state, storage };
 }
+
+test('async task completion updates original statistics without counting polling or replacing its price', () => {
+    const { api, state } = statistics();
+    api.recordRequest({ id: 'submission', taskId: 'task', workflowId: 'workflow', nodeId: 'video', success: true, outcome: 'submitted', status: 200,
+        priceSnapshot: [{ currency: 'USD', unit: 'videoSecond', price: { amount: 2 } }], usage: { request: 1 } });
+    api.recordRequest({ taskId: 'task', workflowId: 'workflow', nodeId: 'video', updateOnly: true, success: false, outcome: 'cancelled' });
+    assert.equal(api.getTodaySummary().total, 1);
+    assert.equal(api.getTodaySummary().failed, 1);
+    assert.equal(state.requestStatistics[0].outcome, 'cancelled');
+    api.recordRequest({ taskId: 'task', workflowId: 'workflow', nodeId: 'video', updateOnly: true, success: true, usage: { videoSecond: 3 } });
+    assert.deepEqual(api.getTodaySummary().cost, { totals: { USD: 6 }, unknown: 0 });
+    assert.equal(api.getTodaySummary().total, 1);
+    assert.equal(api.getTodaySummary().success, 1);
+});
+
+test('a delayed backend refresh cannot overwrite a newer MCP request outcome', async () => {
+    const pending = [];
+    const { api } = statistics({}, { loadBackendRecords: () => new Promise(resolve => pending.push(resolve)) });
+    const first = api.refreshBackendRecords();
+    const second = api.refreshBackendRecords();
+    const record = { id: 'mcp', timestamp: Date.now(), source: 'mcp', success: true, usage: { request: 1 } };
+    pending[1]([record]); await second;
+    pending[0]([{ ...record, success: false }]); await first;
+    assert.equal(api.getTodaySummary().sources.mcp, 1);
+    assert.equal(api.getTodaySummary().success, 1);
+});
 
 test('historical cost keeps dispatch-time conditional prices, known usage and unknown legacy costs', () => {
     const { api, state, storage } = statistics();

@@ -1482,12 +1482,12 @@ export function createExecutionCoreApi({
     async function runTrackedProviderRequest(node, apiCfg, modelCfg, url, requestFn, { onOutcome, ...options } = {}) {
         await reserveRunCost(state, node, modelCfg, apiCfg, options.costUsage);
         const recordOutcome = createHistoricalRequestRecorder({ node, model: modelCfg, provider: apiCfg, url,
-            overrides: options.costUsage, recordRequest: recordNodeRequest });
+            workflowId: getActiveWorkflowId(), overrides: options.costUsage, recordRequest: recordNodeRequest });
         let result;
         try {
             result = await requestFn();
         } catch (error) {
-            recordOutcome(false, options.observedResult?.(), getProviderRequestFailureStatus(error));
+            recordOutcome(false, options.observedResult?.(), getProviderRequestFailureStatus(error), error?.name === 'AbortError' ? 'cancelled' : 'failed');
             onOutcome?.(false, error);
             throw error;
         }
@@ -1991,7 +1991,8 @@ export function createExecutionCoreApi({
                     description: commerceDetailDirection,
                     runRequest: (request, execute, shot) => {
                         const onOutcome = startCommerceRequestLog(node, request, { action: commerceAction, shot, signal });
-                        return runTrackedProviderRequest(node, request.provider, request.model, sanitizeRequestUrl(request.url), execute, { onOutcome, costUsage: { signal, requestBody: request.requestBody } });
+                        let observed;
+                        return runTrackedProviderRequest(node, request.provider, request.model, sanitizeRequestUrl(request.url), () => execute(result => { observed = result; }), { onOutcome, costUsage: { signal, requestBody: request.requestBody }, observedResult: () => observed });
                     } });
                 signal?.throwIfAborted();
                 const current = normalizeCommerceImageSetState(node.data?.commerceImageSet);
@@ -2447,11 +2448,12 @@ export function createExecutionCoreApi({
             const onOutcome = startWorkflowImageRequestLog(node, requestForLog, {
                 title: `产品精修 · 分析原图 · ${analysisModel.name || analysisModel.modelId}`, operation: 'analyze', signal
             });
+            let observedAnalysis;
             const analysis = await runTrackedProviderRequest(node, analysisProvider, analysisModel, sanitizeRequestUrl(request.url), async () => {
-                const { text } = await requestChatCompletion(request, { fetchRef, headers, signal });
+                observedAnalysis = await requestChatCompletion(request, { fetchRef, headers, signal });
                 signal?.throwIfAborted();
-                return parseProductRetouchAnalysis(text);
-            }, { onOutcome });
+                return parseProductRetouchAnalysis(observedAnalysis.text);
+            }, { onOutcome, costUsage: { signal, requestBody: request.requestBody }, observedResult: () => observedAnalysis });
             signal?.throwIfAborted();
             node.productRetouchStage = 'retouching';
             node.data.productRetouchAnalysis = analysis;
@@ -2572,7 +2574,8 @@ export function createExecutionCoreApi({
                         const onOutcome = startWorkflowImageRequestLog(node, request, {
                             title: `画面风格 · 提取风格 · ${request.model.name || request.model.modelId}`, operation: 'analyze-style', signal
                         });
-                        return runTrackedProviderRequest(node, request.provider, request.model, sanitizeRequestUrl(request.url), execute, { onOutcome, costUsage: { signal, requestBody: request.requestBody } });
+                        let observed;
+                        return runTrackedProviderRequest(node, request.provider, request.model, sanitizeRequestUrl(request.url), () => execute(result => { observed = result; }), { onOutcome, costUsage: { signal, requestBody: request.requestBody }, observedResult: () => observed });
                     } });
                 if (visualStyleKey(node.data.visualStyle) !== before) throw new Error('风格已编辑，请重新提取。');
                 node.data.visualStyle = style;
@@ -2750,6 +2753,7 @@ export function createExecutionCoreApi({
                     const runSingleGeneration = async (nextGenerationIndex) => {
                         let finishRequestLog;
                         const requestUrl = prepared ? sanitizeRequestUrl(url) : url;
+                        let observedResponse;
                         return runTrackedProviderRequest(node, apiCfg, modelCfg, requestUrl, async () => {
                             const requestBody = requestPlan.buildBody(attachments);
                             if (!prepared) showToast(
@@ -2815,6 +2819,7 @@ export function createExecutionCoreApi({
                                 result = await parseJsonResponseOrThrow(response, { apiCfg, modelCfg, url, requestBody: loggedRequestBody });
                             }
                             if (!result) throw new Error('API 返回了空的 JSON 响应');
+                            observedResponse = result;
 
                             let imageData = '';
                             const imageResult = extractImageResult(apiCfg, result, modelCfg, requestBody.output_format);
@@ -2845,6 +2850,7 @@ export function createExecutionCoreApi({
                         }, {
                             nodeType: 'ImageGenerate',
                             costUsage: { signal, settings },
+                            observedResult: () => observedResponse,
                             onOutcome: prepared ? (success, error) => finishRequestLog?.(success, error) : undefined
                         });
                     };

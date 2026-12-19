@@ -6,9 +6,8 @@ import math
 import re
 import sqlite3
 import uuid
-import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -51,9 +50,12 @@ def record_model_request(record):
     if not update_only and (not isinstance(record.get('id'), str) or not record['id']):
         return False
     record = {key: record[key] for key in ('id', 'timestamp', 'source', 'workflowId', 'nodeId', 'nodeType',
-              'providerId', 'providerName', 'modelId', 'modelName', 'status', 'success', 'priceSnapshot', 'usage', 'taskId') if key in record}
+              'providerId', 'providerName', 'modelId', 'modelName', 'status', 'success', 'priceSnapshot', 'usage', 'taskId', 'outcome') if key in record}
     record['source'] = 'mcp'
-    cutoff = int(time.time() * 1000) - 365 * 24 * 60 * 60 * 1000
+    settings = storage_service.get_document('request_statistics', {})['value'] or {}
+    retention = settings.get('retentionDays', 7) if isinstance(settings, dict) else 7
+    retention = max(1, min(365, retention)) if type(retention) is int else 7
+    cutoff = int((datetime.now().replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=retention - 1)).timestamp() * 1000)
     for _ in range(8):
         document = storage_service.get_document(_REQUEST_STATISTICS_DOCUMENT, [])
         records = document['value'] if isinstance(document['value'], list) else []
@@ -65,6 +67,9 @@ def record_model_request(record):
                 return False
             existing['usage'] = {**existing.get('usage', {}), **record.get('usage', {})}
             existing['success'] = record.get('success') is True
+            existing['outcome'] = record.get('outcome') or ('succeeded' if existing['success'] else 'failed')
+            if record.get('status') is not None:
+                existing['status'] = record['status']
         else:
             if any(item.get('id') == record['id'] for item in retained):
                 return True

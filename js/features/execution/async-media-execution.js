@@ -125,14 +125,14 @@ export function createAsyncMediaExecutionApi({
         if (options.polling) return requestFn();
         await reserveRunCost(state, node, modelCfg, apiCfg, options.costUsage);
         const recordOutcome = createHistoricalRequestRecorder({ node, model: modelCfg, provider: apiCfg, url,
-            overrides: options.costUsage, recordRequest: recordNodeRequest });
+            workflowId: state.activeWorkflowId, overrides: options.costUsage, recordRequest: recordNodeRequest });
         try {
             const result = await requestFn();
-            recordOutcome(true, result);
+            recordOutcome(true, result, result?.responseStatus, result?.imageTaskId || result?.videoId ? 'submitted' : 'succeeded');
             return result;
         } catch (error) {
             const status = Number(error?.serverResponse?.status);
-            recordOutcome(false, null, Number.isFinite(status) ? status : undefined);
+            recordOutcome(false, null, Number.isFinite(status) ? status : undefined, error?.name === 'AbortError' ? 'cancelled' : 'failed');
             throw error;
         }
     }
@@ -351,7 +351,16 @@ export function createAsyncMediaExecutionApi({
         });
     }
 
-    async function pollVideoGeneration({
+    async function pollVideoGeneration(options) {
+        try { return await pollVideoGenerationStatus(options); }
+        catch (error) {
+            recordNodeRequest({ nodeId: options.node.id, workflowId: state.activeWorkflowId, taskId: options.videoId,
+                updateOnly: true, success: false, outcome: options.signal?.aborted ? 'cancelled' : 'failed' });
+            throw error;
+        }
+    }
+
+    async function pollVideoGenerationStatus({
         node,
         apiCfg,
         modelCfg,
@@ -486,12 +495,12 @@ export function createAsyncMediaExecutionApi({
             const completedStatuses = protocolPlan?.asyncTask?.completedStatuses || ['completed', 'succeeded', 'success'];
             const failedStatuses = protocolPlan?.asyncTask?.failedStatuses || ['failed', 'error', 'cancelled', 'canceled'];
             if (failedStatuses.includes(status)) {
-                recordNodeRequest({ nodeId: node.id, taskId: videoId, updateOnly: true, success: false, usage: readObservedRequestUsage(result, modelCfg) });
+                recordNodeRequest({ nodeId: node.id, workflowId: state.activeWorkflowId, taskId: videoId, updateOnly: true, success: false, usage: readObservedRequestUsage(result, modelCfg) });
                 const detail = protocol === ARK_VIDEO_PROTOCOL_ID ? String(result?.error?.message || '').trim() : '';
                 throw new Error(`视频生成失败，当前状态：${status}${detail ? `。${detail}` : ''}`);
             }
             if (completedStatuses.includes(status) || extracted.url) {
-                recordNodeRequest({ nodeId: node.id, taskId: videoId, updateOnly: true, success: true, usage: readObservedRequestUsage(result, modelCfg) });
+                recordNodeRequest({ nodeId: node.id, workflowId: state.activeWorkflowId, taskId: videoId, updateOnly: true, success: true, usage: readObservedRequestUsage(result, modelCfg) });
                 let finalUrl = extracted.url;
                 if (protocol === ARK_VIDEO_PROTOCOL_ID && !finalUrl) throw new Error('方舟视频任务已完成，但未返回视频下载链接。');
                 if (finalUrl) {
@@ -535,7 +544,16 @@ export function createAsyncMediaExecutionApi({
         throw new Error('视频生成轮询超时，请稍后在供应商后台确认任务状态');
     }
 
-    async function pollAsyncImageGeneration({
+    async function pollAsyncImageGeneration(options) {
+        try { return await pollAsyncImageGenerationStatus(options); }
+        catch (error) {
+            recordNodeRequest({ nodeId: options.node.id, workflowId: state.activeWorkflowId, taskId: options.imageTaskId,
+                updateOnly: true, success: false, outcome: options.signal?.aborted ? 'cancelled' : 'failed' });
+            throw error;
+        }
+    }
+
+    async function pollAsyncImageGenerationStatus({
         node,
         apiCfg,
         modelCfg,
@@ -638,7 +656,7 @@ export function createAsyncMediaExecutionApi({
                 });
             }, { nodeType: 'ImageGenerate', polling: true });
             if (result?.imageData) {
-                recordNodeRequest({ nodeId: node.id, taskId: imageTaskId, updateOnly: true, success: true, usage: { image: 1 } });
+                recordNodeRequest({ nodeId: node.id, workflowId: state.activeWorkflowId, taskId: imageTaskId, updateOnly: true, success: true, usage: { image: 1 } });
                 return result;
             }
             addLog('info', `图片异步轮询响应: ${modelCfg.name} (${attempt}/${maxAttempts})`, '已收到服务器返回', {
@@ -657,7 +675,8 @@ export function createAsyncMediaExecutionApi({
                 if (!extracted.url) {
                     throw new Error('图片异步任务已完成，但接口没有返回图片链接');
                 }
-                recordNodeRequest({ nodeId: node.id, taskId: imageTaskId, updateOnly: true, success: true, usage: { ...readObservedRequestUsage(result, modelCfg), image: 1 } });
+                const observedUsage = readObservedRequestUsage(result, modelCfg);
+                recordNodeRequest({ nodeId: node.id, workflowId: state.activeWorkflowId, taskId: imageTaskId, updateOnly: true, success: true, usage: { ...observedUsage, image: observedUsage.image ?? 1 } });
                 addLog('info', `图片异步结果链接: ${modelCfg.name}`, '已获取图片直链', {
                     imageTaskId,
                     imageUrl: extracted.url,
@@ -674,7 +693,7 @@ export function createAsyncMediaExecutionApi({
             }
 
             if (status === 'failed' || status === 'error' || status === 'cancelled' || status === 'canceled') {
-                recordNodeRequest({ nodeId: node.id, taskId: imageTaskId, updateOnly: true, success: false, usage: readObservedRequestUsage(result, modelCfg) });
+                recordNodeRequest({ nodeId: node.id, workflowId: state.activeWorkflowId, taskId: imageTaskId, updateOnly: true, success: false, usage: readObservedRequestUsage(result, modelCfg) });
                 const message = result?.error?.message || result?.error || result?.data?.error?.message || '';
                 throw new Error(`图片异步生成失败，当前状态：${status || 'unknown'}${message ? `，原因：${message}` : ''}`);
             }

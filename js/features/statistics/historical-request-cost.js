@@ -44,13 +44,14 @@ export function createHistoricalRequestRecorder({ node, model, provider, source,
     const timestamp = Date.now();
     const priceSnapshot = captureRequestPrices(node, model, provider, overrides);
     let recorded = false;
-    const finish = (success, result, status) => {
+    const finish = (success, result, status, outcome) => {
         if (recorded || !recordRequest) return;
         recorded = true;
         const usage = readObservedRequestUsage(result, model);
+        const taskId = providerRequestTaskId(result);
         try { return Promise.resolve(recordRequest({ id, timestamp, source, workflowId, purpose, nodeId: node?.id, nodeType: node?.type, url,
             modelId: model?.id, modelName: model?.name || model?.modelId, providerId: provider?.id, providerName: provider?.name,
-            status, success, priceSnapshot, usage, taskId: providerRequestTaskId(result) })).catch(() => {}); } catch { /* Statistics cannot invalidate a provider response. */ }
+            status, success, priceSnapshot, usage, taskId, outcome: outcome || (success ? 'succeeded' : 'failed') })).catch(() => {}); } catch { /* Statistics cannot invalidate a provider response. */ }
     };
     finish.id = id;
     return finish;

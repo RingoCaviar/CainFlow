@@ -107,7 +107,7 @@ async function waitForAsyncImage(createResult, { model, provider, protocol, requ
         const result = extractAsyncImageResult(payload);
         const status = extractAsyncImageStatus(payload);
         if (['failed', 'error', 'cancelled', 'canceled'].includes(status)) { await onOutcome?.(taskId, false, payload); throw savedExecutionError('provider_request_failed'); }
-        if (result.url || ['completed', 'succeeded', 'success'].includes(status)) { await onOutcome?.(taskId, true, payload, { image: 1 }); return result; }
+        if (result.url || ['completed', 'succeeded', 'success'].includes(status)) { await onOutcome?.(taskId, true, payload, { image: readObservedRequestUsage(payload, model).image ?? 1 }); return result; }
         await delay(5000, undefined, { signal });
     }
     throw savedExecutionError('timeout');
@@ -154,15 +154,24 @@ export async function generateSavedImages(node, inputs, { state, signal, request
             continue;
         }
         const responseBody = await response.json();
-        const result = asyncImage ? await waitForAsyncImage(responseBody, { model, provider, protocol, requestProvider, signal,
-            onOutcome: (taskId, success, payload, usage) => recordSavedTaskOutcome(state, node, model, taskId, success, payload, usage) })
-            : extractImageResult(provider, responseBody, model, body.output_format);
+        let result;
+        try {
+            result = asyncImage ? await waitForAsyncImage(responseBody, { model, provider, protocol, requestProvider, signal,
+                onOutcome: (taskId, success, payload, usage) => recordSavedTaskOutcome(state, node, model, taskId, success, payload, usage, response.requestStatisticsId) })
+                : extractImageResult(provider, responseBody, model, body.output_format);
+        } catch (error) {
+            await recordSavedTaskOutcome(state, node, model, '', false, null, {}, response.requestStatisticsId, signal?.aborted ? 'cancelled' : 'failed');
+            throw error;
+        }
         let dataUrl = result?.dataUrl;
         if (!dataUrl && result?.url) {
             const image = await inlineImage(result.url, requestProvider, signal, { allowRemote: true });
             dataUrl = await blobDataUrl(image);
         }
-        if (!imageDataPattern.test(dataUrl || '')) throw savedExecutionError('no_image_in_response');
+        if (!imageDataPattern.test(dataUrl || '')) {
+            await recordSavedTaskOutcome(state, node, model, '', false, responseBody, {}, response.requestStatisticsId);
+            throw savedExecutionError('no_image_in_response');
+        }
         const metadata = protocol === 'seedream' ? seedreamResultMetadata(responseBody, response.headers) : undefined;
         await publishImage(dataUrl, includeRequestIdentity ? { ...metadata, requestIndex: index, image_index: 0 } : metadata);
         if (!asyncImage && readObservedRequestUsage(responseBody, model).image === undefined) {
@@ -272,9 +281,18 @@ export async function generateSavedVideos(node, inputs, { state, signal, request
         const response = await submitSavedProvider(state, node, model, provider, { signal, settings: node.data }, requestProvider, { ...request, signal });
         const creation = await response.json();
         const id = plan ? plan.parseTaskId(creation) : extractVideoTaskId(creation, protocol);
-        if (!id) throw savedExecutionError('no_video_in_response');
-        const result = await waitForVideoResult(id, { model, provider, protocol, requestProvider, signal, plan,
-            onOutcome: (taskId, success, payload) => recordSavedTaskOutcome(state, node, model, taskId, success, payload) });
+        if (!id) {
+            await recordSavedTaskOutcome(state, node, model, '', false, creation, {}, response.requestStatisticsId);
+            throw savedExecutionError('no_video_in_response');
+        }
+        let result;
+        try {
+            result = await waitForVideoResult(id, { model, provider, protocol, requestProvider, signal, plan,
+                onOutcome: (taskId, success, payload) => recordSavedTaskOutcome(state, node, model, taskId, success, payload, {}, response.requestStatisticsId) });
+        } catch (error) {
+            await recordSavedTaskOutcome(state, node, model, id, false, null, {}, response.requestStatisticsId, signal?.aborted ? 'cancelled' : 'failed');
+            throw error;
+        }
         const download = await providerResponse(requestProvider, { ...result, method: 'GET', signal });
         const video = await download.blob();
         if (!video.size || !/^video\/[\w.+-]+$/i.test(video.type)) throw savedExecutionError('no_video_in_response');
@@ -292,16 +310,16 @@ async function submitSavedProvider(state, node, model, provider, overrides, requ
         const payload = response.headers?.get('content-type')?.includes('json') ? await response.clone().json().catch(() => null) : null;
         const protocol = getEffectiveProtocol(model, provider);
         const taskId = payload && (protocol === 'newapi-image-async' ? extractAsyncImageTaskId(payload) : model.taskType === 'video' ? extractVideoTaskId(payload, protocol) : '');
-        await record(true, taskId ? { payload, imageTaskId: taskId } : payload, response.status);
+        await record(true, taskId ? { payload, imageTaskId: taskId } : payload, response.status, taskId ? 'submitted' : 'succeeded');
         response.requestStatisticsId = record.id;
         return response;
     } catch (error) {
-        await record(false, null, error?.serverResponse?.status ?? error?.status);
+        await record(false, null, error?.serverResponse?.status ?? error?.status, overrides.signal?.aborted ? 'cancelled' : 'failed');
         throw error;
     }
 }
 
-async function recordSavedTaskOutcome(state, node, model, taskId, success, payload, usage = {}, id) {
-    try { await state.recordModelRequest?.({ id, updateOnly: true, nodeId: node.id, workflowId: state.activeWorkflowId, taskId, success,
+async function recordSavedTaskOutcome(state, node, model, taskId, success, payload, usage = {}, id, outcome) {
+    try { await state.recordModelRequest?.({ id, updateOnly: true, nodeId: node.id, workflowId: state.activeWorkflowId, taskId, success, outcome,
         usage: { ...readObservedRequestUsage(payload, model), ...usage } }); } catch { /* The submission already has a durable record. */ }
 }

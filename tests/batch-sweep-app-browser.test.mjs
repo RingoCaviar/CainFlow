@@ -88,5 +88,8 @@ test('batch matrix uses the ordinary run entry and publishes results only after 
         await app.evaluate("document.querySelector('#matrix [data-batch-contact-open]').click()");
         await app.waitFor("document.querySelectorAll('.batch-contact-sheet .batch-contact-card input:checked').length===2");
         assert.equal(await app.evaluate('window.batchTestRequests.length'), 0);
+        await app.evaluate("[...document.querySelectorAll('.batch-contact-sheet button')].find(button=>button.textContent==='关闭').click();document.getElementById('btn-toggle-statistics').click()");
+        await app.waitFor("document.getElementById('statistics-total-requests').textContent==='3'");
+        assert.match(await app.evaluate("document.getElementById('statistics-source-counts').textContent"), /画布 3/);
     }, { initScript });
 });

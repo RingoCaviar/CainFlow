@@ -78,6 +78,7 @@ function normalizeRecord(raw = {}) {
         timestamp,
         dayKey: safeText(raw.dayKey, getLocalDayKey(timestamp)),
         success: raw.success === true,
+        outcome: safeText(raw.outcome, raw.success === true ? 'succeeded' : 'failed'),
         status: raw.status != null && Number.isFinite(Number(raw.status)) ? Number(raw.status) : null,
         source: ['agent', 'mcp'].includes(raw.source) ? raw.source : 'canvas',
         purpose: safeText(raw.purpose, 'node'),
@@ -123,6 +124,7 @@ export function createRequestStatisticsApi({
     let sortBy = 'requestCount';
     let retentionDays = DEFAULT_RETENTION_DAYS;
     let selectedDayKey = getLocalDayKey();
+    let backendRefresh = 0;
 
     function getRecords() {
         state.requestStatistics = Array.isArray(state.requestStatistics)
@@ -194,7 +196,7 @@ export function createRequestStatisticsApi({
         modelName = '',
         url = '',
         status = null,
-        success = false, priceSnapshot, usage, timestamp = Date.now(), taskId = '', updateOnly = false
+        success = false, priceSnapshot, usage, timestamp = Date.now(), taskId = '', updateOnly = false, outcome
     } = {}) {
         initialize();
         if (updateOnly) {
@@ -202,7 +204,10 @@ export function createRequestStatisticsApi({
             if (!existing) return null;
             existing.usage = { ...existing.usage, ...usage };
             existing.success = success;
+            existing.outcome = outcome || (success ? 'succeeded' : 'failed');
+            if (status !== null) existing.status = status;
             persist();
+            if (documentRef.getElementById('statistics-sidebar')?.classList.contains('active')) render();
             return existing;
         }
         const normalizedProviderId = safeText(providerId, safeText(providerName, 'unknown'));
@@ -218,7 +223,7 @@ export function createRequestStatisticsApi({
             providerId: normalizedProviderId,
             providerName: safeText(providerName, normalizedProviderId),
             modelName,
-            url, priceSnapshot, usage, taskId
+            url, priceSnapshot, usage, taskId, outcome
         });
         if (!record) return null;
         const existing = getRecords().find(item => item.id === record.id);
@@ -237,9 +242,10 @@ export function createRequestStatisticsApi({
     async function refreshBackendRecords() {
         initialize();
         if (!loadBackendRecords) return;
+        const refresh = ++backendRefresh;
         try {
             const records = await loadBackendRecords(retentionDays);
-            if (!Array.isArray(records)) return;
+            if (refresh !== backendRefresh || !Array.isArray(records)) return;
             const byId = new Map(getRecords().map(record => [record.id, record]));
             for (const raw of records) {
                 const record = normalizeRecord(raw);
