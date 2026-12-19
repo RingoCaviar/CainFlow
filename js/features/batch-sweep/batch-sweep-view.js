@@ -6,7 +6,7 @@ import { openBatchContactSheet } from './contact-sheet.js';
 const fieldLabels = { aspectRatio: '宽高比', resolution: '分辨率', customWidth: '宽度', customHeight: '高度', count: '生成次数',
     quality: '质量', moderation: '内容审核', background: '背景', search: '联网搜索' };
 
-export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave, readResultAsset, onChange }) {
+export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave, readResultAsset, onChange, runToNode }) {
     const root = node.el.querySelector('[data-batch-sweep-settings]');
     const summary = node.el.querySelector('[data-batch-sweep-summary]');
     const resultRoot = node.el.querySelector('[data-batch-sweep-results]');
@@ -76,7 +76,7 @@ export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave, rea
         const round = node.data.batchSweepRound;
         const assets = node.data.mediaAssetKeys || [];
         const images = node.data.imageList || node.data.images || node.imageDataList || [];
-        const currentResults = JSON.stringify([round, assets, images.map(image => typeof image === 'string' ? image.length : 0)]);
+        const currentResults = JSON.stringify([round, assets, images.map(image => typeof image === 'string' ? image.length : 0), Boolean(state.isRunning), node.executionMode]);
         if (resultRoot && currentResults !== resultSignature) {
             resultSignature = currentResults;
             resultRoot.replaceChildren();
@@ -97,8 +97,21 @@ export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave, rea
                 const open = button('挑图灯箱', () => openBatchContactSheet(node, { pushHistory, scheduleSave, readResultAsset, onChange, opener: open }));
                 open.dataset.batchContactOpen = '';
                 resultRoot.append(open);
+                const recoverable = round.combinations.filter(item => ['waiting', 'running', 'cancelled', 'failed'].includes(item.status));
+                const canRecover = !state.isRunning && !node.isClone && node.executionMode !== 'freeze' && node.enabled !== false;
+                const retry = combinationIds => runToNode?.(node.id, { batchSweepRetry: { roundId: round.id, combinationIds } });
+                if (recoverable.length) {
+                    const resume = button('继续未完成组合', () => retry(recoverable.map(item => item.id)));
+                    resume.disabled = !canRecover; resultRoot.append(resume);
+                }
                 const details = create('details'); details.append(create('summary', '组合状态'));
-                for (const item of round.combinations) details.append(create('p', `${item.prompt} · ${item.status}${item.error ? ` · ${item.error}` : ''}`));
+                for (const item of round.combinations) {
+                    const row = create('p', `${item.prompt} · ${item.status}${item.error ? ` · ${item.error}` : ''}`);
+                    if (item.status === 'failed') {
+                        const retryButton = button('重试组合', () => retry([item.id])); retryButton.disabled = !canRecover; row.append(retryButton);
+                    }
+                    details.append(row);
+                }
                 resultRoot.append(details);
             }
         }

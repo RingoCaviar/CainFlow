@@ -689,6 +689,13 @@ export function createWorkflowRunnerApi({
             }
 
             clearNodeExecutionFailure(node);
+            if (plan.batchSweepRetry && plan.targetNodeId === nid) {
+                node.isSucceeded = false;
+                getRunningNodeIds().add(nid);
+                setNodeRunningLock(node, true);
+                emitNodeRunState({ nodeId: nid, status: 'waiting' });
+                continue;
+            }
             const preserveSeedream = node.type === 'ImageGenerate' && node.data?.mediaAssetKeys?.length > 0 &&
                 state.models?.find(model => model.id === readImageGenerationSettings(node, documentRef).apiConfigId)?.protocol === 'seedream';
             if (preserveSeedream && plan.imageRetryNodeId !== nid) {
@@ -2105,6 +2112,10 @@ export function createWorkflowRunnerApi({
     }
 
     async function executeNodeWithInputBatches(node, inputs, signal, connections = [], plan, recipe) {
+        if (node?.type === 'BatchSweep' && plan?.batchSweepRetry) {
+            await executeNode(node, inputs, signal, { batchSweepRetry: plan.batchSweepRetry });
+            return inputs;
+        }
         if (node?.type === 'VisualStyle') {
             await executeNode(node, inputs, signal, { visualStyleFields: plan?.targetNodeId === node.id ? plan.visualStyleFields : undefined });
             return inputs;

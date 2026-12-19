@@ -1,18 +1,23 @@
 import { splitTextForTextSplitNode } from '../../core/common-utils.js';
 import { getCanonicalImageList } from '../execution/execution-data-utils.js';
 import { orderInputConnections } from '../../nodes/reference-image-ports.js';
+import { selectedBatchSweepAssets } from './batch-sweep-selection.js';
 
 export function projectBatchSweepSource(node) {
     const data = { ...node.data, ...node };
     const control = name => node.el?.ownerDocument?.getElementById(`${node.id}-${name}`);
+    let assetKeys = data.mediaAssetKeys ?? [];
+    if (node.type === 'BatchSweep') {
+        try { assetKeys = selectedBatchSweepAssets(node); } catch { assetKeys = []; }
+    }
     return {
         id: node.id, type: node.type, enabled: node.enabled,
         text: control('text')?.value ?? data.text ?? data.lastText,
         texts: data.texts, parts: data.parts, delimiter: control('delimiter')?.value ?? data.delimiter,
         outputCount: control('output-count')?.value ?? data.outputCount,
         mergeOutputEnabled: data.mergeOutputEnabled, removeEmptyLines: data.removeEmptyLines,
-        assetKeys: data.mediaAssetKeys ?? [],
-        imageCount: Math.max(data.mediaAssetKeys?.length || 0, getCanonicalImageList(node).length, Number(data.imageCount) || 0)
+        assetKeys,
+        imageCount: node.type === 'BatchSweep' ? assetKeys.length : Math.max(assetKeys.length, getCanonicalImageList(node).length, Number(data.imageCount) || 0)
     };
 }
 

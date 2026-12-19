@@ -8,6 +8,7 @@ import { planSavedWorkflowExecution, fixedChat } from '../canvas-mcp/saved-canva
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
 import { countPromptText } from '../prompt-agent/prompt-agent-token-budget.js';
 import { batchSweepCombinationUsage, buildBatchSweep, readBatchSweep } from '../batch-sweep/batch-sweep.js';
+import { batchSweepPendingRequests, resolveBatchSweepRetry } from '../batch-sweep/batch-sweep-runner.js';
 
 const paidTypes = new Set(['ImageGenerate', 'BatchSweep', 'VideoGenerate', 'TextChat', 'ArkInference', 'ECommerceImageSet', 'ProductRetouch']);
 const unknown = Symbol('unknown-input');
@@ -107,6 +108,16 @@ export function estimateWorkflowCost(state, plan, { documentRef, isFixedTextChat
         const data = { ...node.data, ...node };
         const settings = settingsFor(node, documentRef);
         if (node.type === 'BatchSweep') {
+            if (plan.batchSweepRetry && plan.targetNodeId === nodeId) {
+                const ids = resolveBatchSweepRetry(data.batchSweepRound, plan.batchSweepRetry);
+                for (const combination of data.batchSweepRound.combinations.filter(item => ids.includes(item.id))) {
+                    const count = batchSweepPendingRequests(combination).length;
+                    const parameters = { ...combination.parameters, count };
+                    const usage = batchSweepCombinationUsage(parameters);
+                    addRow(node, { ...parameters, modelId: combination.modelId, providerId: combination.providerId }, usage.request, usage);
+                }
+                continue;
+            }
             const config = readBatchSweep(data.batchSweep);
             const incoming = plan.inputConnectionsByNode[nodeId] || [];
             const known = incoming.filter(edge => !hasDynamicAncestor(state.nodes.get(edge.from.nodeId)));
@@ -151,7 +162,7 @@ export function estimateWorkflowCost(state, plan, { documentRef, isFixedTextChat
 
 export function estimateSavedWorkflowCost(document, models, providers, runOptions) {
     const { document: saved, nodes, plan } = planSavedWorkflowExecution({ document,
-        nodeIds: runOptions?.groupId ? undefined : runOptions?.selectedNodeIds, targetNodeId: runOptions?.targetNodeId, groupId: runOptions?.groupId });
+        nodeIds: runOptions?.groupId ? undefined : runOptions?.selectedNodeIds, targetNodeId: runOptions?.targetNodeId, groupId: runOptions?.groupId, batchSweepRetry: runOptions?.batchSweepRetry });
     const state = { nodes, connections: saved.connections, groups: saved.groups, models, providers };
     return estimateWorkflowCost(state, plan, { isFixedTextChatWithCachedResult: fixedChat });
 }

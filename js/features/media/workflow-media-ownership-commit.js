@@ -7,7 +7,7 @@ const MEDIA_OWNER_TYPES = Object.freeze({
 });
 const MEDIA_OWNER_NODE_TYPES = new Set([
     'ImageGenerate', 'ImagePreview', 'ImageImport', 'ImageResize', 'ImageSave', 'ImageCompare', 'ImageMerge', 'VideoGenerate',
-    'ECommerceImageSet', 'ProductRetouch'
+    'ECommerceImageSet', 'ProductRetouch', 'BatchSweep'
 ]);
 
 function readMediaAssetKeys(node) {
@@ -23,6 +23,12 @@ function readMediaAssetKeys(node) {
         const live = new Set(result);
         for (const key of getCommerceImageSetHistoryAssetKeys(node.commerceImageSet ?? node.data?.commerceImageSet)) {
             if (!live.has(key)) result.push(key);
+        }
+    }
+    if (node?.type === 'BatchSweep') {
+        const round = node.batchSweepRound ?? node.data?.batchSweepRound;
+        for (const key of (round?.referenceIdentities || []).map(reference => reference.assetKey)) {
+            if (typeof key === 'string' && key.startsWith('media:') && !result.includes(key)) result.push(key);
         }
     }
     const videos = node?.data?.videos ?? node?.videos;

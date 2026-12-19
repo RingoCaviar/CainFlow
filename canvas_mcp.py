@@ -56,6 +56,13 @@ class BatchSweepSelection(BaseModel):
     confirmed: Literal[True]
 
 
+class BatchSweepRetry(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+
+    roundId: StrictStr
+    combinationIds: list[StrictStr] | None = None
+
+
 CanvasPlanParameters = dict[str, CanvasScalar | dict[str, CanvasScalar | list[StrictStr]] | BatchSweepParameters | BatchSweepSelection]
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 EDIT = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False)
@@ -413,12 +420,12 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
 
     @mcp.tool(annotations=READ_ONLY)
     async def estimate_run(workflowId: str, revision: str, nodeIds: NodeIds | None = None,
-                           targetNodeId: str | None = None, groupId: str | None = None) -> dict[str, Any]:
+                           targetNodeId: str | None = None, groupId: str | None = None, batchSweepRetry: BatchSweepRetry | None = None) -> dict[str, Any]:
         """Estimate model submissions and reference cost without running the selected workflow scope."""
         if sum(value is not None for value in (nodeIds, targetNodeId, groupId)) > 1:
             raise ToolError('Provide at most one of nodeIds, targetNodeId, or groupId, or omit all to estimate the workflow.')
         return await call('estimate_run', workflowId=workflowId, revision=revision,
-                          **{key: value for key, value in {'nodeIds': nodeIds, 'targetNodeId': targetNodeId, 'groupId': groupId}.items() if value is not None})
+                          **{key: value for key, value in {'nodeIds': nodeIds, 'targetNodeId': targetNodeId, 'groupId': groupId, 'batchSweepRetry': batchSweepRetry.model_dump(exclude_none=True) if batchSweepRetry else None}.items() if value is not None})
 
     @mcp.tool(annotations=RUN)
     async def generate_image_batch(
@@ -445,12 +452,12 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
 
     @mcp.tool(annotations=RUN)
     async def run_workflow(workflowId: str, revision: str, nodeIds: NodeIds | None = None,
-                           targetNodeId: str | None = None, groupId: str | None = None) -> dict[str, Any]:
+                           targetNodeId: str | None = None, groupId: str | None = None, batchSweepRetry: BatchSweepRetry | None = None) -> dict[str, Any]:
         """Run the specified saved workflow, only nodeIds, up to targetNodeId, or only the members of groupId. Poll get_workflow_run for the result."""
         if sum(value is not None for value in (nodeIds, targetNodeId, groupId)) > 1:
             raise ToolError('Provide at most one of nodeIds, targetNodeId, or groupId, or omit all to run the workflow.')
         return await call('run_workflow', workflowId=workflowId, revision=revision,
-                          **{key: value for key, value in {'nodeIds': nodeIds, 'targetNodeId': targetNodeId, 'groupId': groupId}.items() if value is not None})
+                          **{key: value for key, value in {'nodeIds': nodeIds, 'targetNodeId': targetNodeId, 'groupId': groupId, 'batchSweepRetry': batchSweepRetry.model_dump(exclude_none=True) if batchSweepRetry else None}.items() if value is not None})
 
     @mcp.tool(annotations=EDIT)
     async def confirm_run_cost(workflowId: str, revision: str, runId: str, confirmationId: str, allow: StrictBool) -> dict[str, Any]:

@@ -112,7 +112,7 @@ async function waitForAsyncImage(createResult, { model, provider, protocol, requ
     throw savedExecutionError('timeout');
 }
 
-export async function generateSavedImages(node, inputs, { state, signal, requestProvider, resolveMentions, publishImage, groupRun, readAttachment, includeRequestIdentity = false }) {
+export async function generateSavedImages(node, inputs, { state, signal, requestProvider, resolveMentions, publishImage, groupRun, readAttachment, includeRequestIdentity = false, requestIndices }) {
     const { model, provider } = modelConfiguration(state, node, 'image');
     const settings = readImageGenerationSettings(node);
     const promptText = buildImageRequestPrompt({ state, nodeId: node.id, settings, inputs });
@@ -127,7 +127,7 @@ export async function generateSavedImages(node, inputs, { state, signal, request
         readImage: (value, requestSignal) => inlineImage(value, requestProvider, requestSignal, { allowRemote: true }) });
     const body = requestPlan.buildBody(attachments);
 
-    for (let index = 0; index < settings.generationCount; index++) {
+    for (const index of requestIndices ?? Array.from({ length: settings.generationCount }, (_, index) => index)) {
         signal?.throwIfAborted();
         const payload = edit
             ? await buildOpenAiImageEditFormData(body, inputs, model.modelId, value => inlineImage(value))

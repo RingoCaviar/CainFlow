@@ -150,7 +150,7 @@ def publish_generated_history(document, node_results, *, published_owner_ids, re
         node = nodes.get(node_id)
         if not node:
             continue
-        if result.get('succeeded') is not True and not (node['type'] == 'ImageGenerate' and result.get('partialGeneration') is True):
+        if result.get('succeeded') is not True and not (node['type'] in ('ImageGenerate', 'BatchSweep') and result.get('partialGeneration') is True):
             continue
         data = node.get('data') if isinstance(node.get('data'), dict) else {}
         fields = {**data, **node}

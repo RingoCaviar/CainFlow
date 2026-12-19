@@ -2,7 +2,7 @@ import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl, original
 import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileMime, modelFileRejection, prepareModelFileAttachments, previewFileAttachments } from './model-file-attachments.js';
 import { normalizeVisualStyle, resolveVisualStyle, visualStyleKey, VISUAL_STYLE_FIELDS } from '../visual-style/visual-style.js';
 import { reserveRunCost } from './run-cost-guard.js';
-import { batchSweepResultKeys, batchSweepRoundFields, executeBatchSweepImageCombination, runBatchSweepRound } from '../batch-sweep/batch-sweep-runner.js';
+import { batchSweepResultKeys, batchSweepRoundFields, captureBatchSweepReferences, executeBatchSweepImageCombination, loadBatchSweepReferences, resolveBatchSweepRetry, runBatchSweepRound } from '../batch-sweep/batch-sweep-runner.js';
 import { selectedBatchSweepImages } from '../batch-sweep/batch-sweep-selection.js';
 import { projectBatchSweepSource, readBatchSweepInputs } from '../batch-sweep/batch-sweep-inputs.js';
 import { resolveCommerceImageSetStyle } from '../ecommerce-image-set/commerce-art-direction.js';
@@ -1175,6 +1175,12 @@ export function createExecutionCoreApi({
             throw new Error('找不到要重试的图片，请重新打开生成结果。');
         }
 
+        const batchSweepRetry = runInput.batchSweepRetry;
+        if (batchSweepRetry) {
+            const target = state.nodes.get(targetNodeId);
+            if (mode !== 'target-node' || target?.type !== 'BatchSweep' || target.executionMode === 'freeze' || target.enabled === false) throw new Error('请选择未锁定的批量实验节点继续');
+            resolveBatchSweepRetry(target.data.batchSweepRound, batchSweepRetry);
+        }
         return {
             mode,
             targetNodeId,
@@ -1193,6 +1199,7 @@ export function createExecutionCoreApi({
             } : {}),
             ...(visualStyleFields ? { visualStyleFields: [...new Set(visualStyleFields)] } : {}),
             ...(imageRetry ? { imageRetryNodeId, imageRetryIndex, imageRetryBatchId } : {}),
+            ...(batchSweepRetry ? { batchSweepRetry } : {}),
             ...(Array.isArray(runInput.includedAutoSaveNodeIds) ? {
                 includedAutoSaveNodeIds: [...new Set(runInput.includedAutoSaveNodeIds.filter((id) => (
                     typeof id === 'string' && state.nodes.has(id)
@@ -2540,10 +2547,12 @@ export function createExecutionCoreApi({
     }
 
     const nodeHandlers = {
-        BatchSweep: async (node, inputs, signal) => {
+        BatchSweep: async (node, inputs, signal, { batchSweepRetry } = {}) => {
             const workflowId = getActiveWorkflowId();
-            const images = new Map();
-            const references = normalizeImageList(inputs.referenceImages);
+            const existingRound = batchSweepRetry ? node.data.batchSweepRound : undefined;
+            const oldKeys = existingRound ? batchSweepResultKeys(existingRound) : [];
+            const images = new Map(await Promise.all(oldKeys.map(async key => [key, await getImageAsset(key)])));
+            const references = existingRound ? await loadBatchSweepReferences(existingRound, getImageAsset) : normalizeImageList(inputs.referenceImages);
             const prompts = [inputs.prompt].flat().filter(value => typeof value === 'string');
             const publishRound = round => {
                 const fields = batchSweepRoundFields(round);
@@ -2552,8 +2561,15 @@ export function createExecutionCoreApi({
                 onNodeResultUpdated(node.id);
                 scheduleSave();
             };
-            const referenceIdentities = readBatchSweepInputs(new Map([...state.nodes.values()].map(source => [source.id, projectBatchSweepSource(source)])), state.connections, node.id).references;
+            const projectedReferences = readBatchSweepInputs(new Map([...state.nodes.values()].map(source => [source.id, projectBatchSweepSource(source)])), state.connections, node.id).references;
+            const referenceIdentities = existingRound?.referenceIdentities ?? await captureBatchSweepReferences(references, projectedReferences, async image => {
+                const asset = await saveWorkflowNodeMediaAsset(image, workflowId, node.id, node.activeMediaOperationId);
+                if (!asset?.asset_key) throw new Error('实验原始参考图未能保存');
+                rememberWorkflowMediaOperation(node, [asset]);
+                return asset.asset_key;
+            });
             const round = await runBatchSweepRound(node.data.batchSweep, { models: state.models, providers: state.providers, prompts, references, referenceIdentities, signal,
+                existingRound, retry: batchSweepRetry,
                 onUpdate: publishRound,
                 execute: async (combination, publish) => {
                     const publishImage = async (image, metadata) => {

@@ -1,4 +1,5 @@
 import { resolveWorkflowExecutionPlan } from '../execution/workflow-execution-plan.js';
+import { resolveBatchSweepRetry } from '../batch-sweep/batch-sweep-runner.js';
 import { migrateLegacyWorkflowData } from '../persistence/legacy-node-migration.js';
 
 export function savedExecutionError(failureCategory) {
@@ -28,7 +29,7 @@ function collectRunOptions(nodes, groups, nodeIds, targetNodeId, groupId, imageB
     return { mode: 'all', imageBatch };
 }
 
-export function planSavedWorkflowExecution({ document, nodeIds, targetNodeId, groupId, imageBatch = false }) {
+export function planSavedWorkflowExecution({ document, nodeIds, targetNodeId, groupId, imageBatch = false, batchSweepRetry }) {
     const saved = migrateLegacyWorkflowData(structuredClone(document));
     if (!Array.isArray(saved?.nodes) || !Array.isArray(saved.connections)) throw savedExecutionError('input');
     const nodes = new Map(saved.nodes.map(node => {
@@ -37,6 +38,12 @@ export function planSavedWorkflowExecution({ document, nodeIds, targetNodeId, gr
     }));
     const groups = Array.isArray(saved.groups) ? saved.groups : [];
     const options = collectRunOptions(nodes, groups, nodeIds, targetNodeId, groupId, imageBatch);
+    if (batchSweepRetry) {
+        const node = nodes.get(targetNodeId);
+        if (options.mode !== 'target-node' || node?.type !== 'BatchSweep' || node.enabled === false || node.executionMode === 'freeze') throw savedExecutionError('input');
+        resolveBatchSweepRetry(node.data.batchSweepRound, batchSweepRetry);
+        options.batchSweepRetry = batchSweepRetry;
+    }
     const plan = resolveWorkflowExecutionPlan({ nodes, connections: saved.connections, groups }, options, { isFixedTextChatWithCachedResult: fixedChat });
     const enabledNodeIds = plan?.executionOrder.filter(id => nodes.get(id).enabled !== false) ?? [];
     return { document: saved, nodes, plan, enabledNodeIds };

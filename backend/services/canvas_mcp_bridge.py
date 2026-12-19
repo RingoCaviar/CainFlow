@@ -22,7 +22,7 @@ RUN_SCOPE = {'workflowId', 'runId'}
 METHOD_ARGUMENTS = {
     'list_workflows': {'offset', 'limit'},
     'read_canvas': REVISION_SCOPE | {'nodeIds', 'offset', 'connectionOffset', 'textOffset', 'assetOffset'},
-    'estimate_run': REVISION_SCOPE | {'nodeIds', 'targetNodeId', 'groupId'},
+    'estimate_run': REVISION_SCOPE | {'nodeIds', 'targetNodeId', 'groupId', 'batchSweepRetry'},
     'list_models': set(),
     'create_workflow': {'name'},
     'list_history': {'id', 'offset', 'limit'},
@@ -42,7 +42,7 @@ METHOD_ARGUMENTS = {
     'apply_prompt': REVISION_SCOPE | {'nodeId', 'promptId', 'name', 'target'},
     'edit_canvas': REVISION_SCOPE | {'plan'},
     'generate_image_batch': REVISION_SCOPE | {'prompt', 'sourceNodeIds', 'parameters', 'modelId', 'providerId', 'run'},
-    'run_workflow': REVISION_SCOPE | {'nodeIds', 'targetNodeId', 'groupId'},
+    'run_workflow': REVISION_SCOPE | {'nodeIds', 'targetNodeId', 'groupId', 'batchSweepRetry'},
     'stop_workflow': REVISION_SCOPE | {'nodeIds'},
     'undo_canvas': REVISION_SCOPE,
     'redo_canvas': REVISION_SCOPE,
@@ -412,7 +412,7 @@ class CanvasMcpService:
 
     def _start_run(self, saved, args):
         workflow_id = saved['document']['workflowId']
-        input_args = {key: args[key] for key in ('nodeIds', 'targetNodeId', 'groupId') if key in args}
+        input_args = {key: args[key] for key in ('nodeIds', 'targetNodeId', 'groupId', 'batchSweepRetry') if key in args}
         validation = self._worker('validate_run', {**input_args, 'imageBatch': args.get('imageBatch', False)}, saved)
         worker = CanvasWorker()
         run_id = uuid.uuid4().hex

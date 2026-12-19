@@ -141,6 +141,7 @@ async function main() {
             saveMedia: async (dataUrl, nodeId) => (await rpc('stageMedia', { dataUrl, nodeId })).assetKeys[0],
             async commitGeneration(node, result) {
                 const keys = new Set(result.mediaAssetKeys);
+                if (node.type === 'BatchSweep') for (const reference of (node.batchSweepRound?.referenceIdentities || [])) if (reference.assetKey) keys.add(reference.assetKey);
                 const owners = (stagedOwners.get(node.id) || []).filter(owner => owner.assetKeys.every(key => keys.has(key)));
                 stagedOwners.delete(node.id);
                 const data = { ...node.data, mediaOwnershipTemporaryOwners: [...(node.data?.mediaOwnershipTemporaryOwners || []), ...owners] };

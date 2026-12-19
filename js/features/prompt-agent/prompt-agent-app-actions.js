@@ -57,6 +57,8 @@ export function parseAgentAppRequest(value) {
     if (snapshot) return snapshot;
     const blueprint = parseBlueprintRequest(actionText);
     if (blueprint) return blueprint;
+    const experiment = actionText.match(/^(继续实验|重试实验)\s*(「[^」]+」|『[^』]+』|“[^”]+”|"[^"]+"|@[^@\[\]\r\n]+\[[^\]\r\n]+\])(?:\s+组合\s+(.+))?$/);
+    if (experiment) return { method: 'run_canvas', args: { experiment: experiment[2], retryFailed: experiment[1] === '重试实验', combinationId: experiment[3] } };
     if (/^(?:运行|执行|启动)\s*(?:当前)?工作流$/.test(actionText)) return { method: 'run_canvas', args: {} };
     if (/^(?:运行|执行)\s*(?:我)?选中(?:的)?节点$/.test(actionText)) return { method: 'run_canvas', args: { selected: true } };
     const runGroup = actionText.match(/^(?:仅|只)?(?:运行|执行)\s*(?:节点)?分组\s*(.+)$/);
@@ -122,6 +124,14 @@ function findTargetGroup(context, selector) {
 }
 
 function canvasSource(args, context) {
+    if (args.experiment) {
+        const targetNodeId = findTargetNode(context, args.experiment);
+        const node = context.nodes.find(item => item.id === targetNodeId);
+        const round = node?.batchSweepRound;
+        if (!round) throw new Error('该节点没有可继续的实验轮次。');
+        const combinationIds = args.combinationId ? [args.combinationId] : args.retryFailed ? round.combinations.filter(item => item.status === 'failed').map(item => item.id) : undefined;
+        return { targetNodeId, batchSweepRetry: { roundId: round.id, ...(combinationIds ? { combinationIds } : {}) } };
+    }
     if (args.selected) return { nodeIds: context?.summary.selectedIds || [] };
     if (args.group) return { groupId: findTargetGroup(context, args.group) };
     if (args.target) return { targetNodeId: findTargetNode(context, args.target) };

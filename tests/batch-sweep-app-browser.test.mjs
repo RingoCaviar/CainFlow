@@ -40,7 +40,7 @@ test('batch experiment is discoverable and creatable through the normal node pic
 test('batch matrix uses the ordinary run entry and publishes results only after confirmation', { timeout: 45000 }, async () => {
     const batchSweep = { models: [{ modelId: 'model', providerId: 'provider', axes: {} }], prompts: ['one', 'two'], axes: {}, excluded: [] };
     const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5E8AAAAASUVORK5CYII=';
-    const initScript = `window.batchTestRequests=[];const originalBatchFetch=window.fetch.bind(window);window.fetch=(url,options)=>{if(String(url)==='/proxy'){batchTestRequests.push(JSON.parse(options.body).prompt);return Promise.resolve(Response.json({data:[{b64_json:${JSON.stringify(pixel)}}]}));}return originalBatchFetch(url,options)}`;
+    const initScript = `window.batchTestRequests=[];const originalBatchFetch=window.fetch.bind(window);window.fetch=(url,options)=>{if(String(url)==='/proxy'){const prompt=JSON.parse(options.body).prompt;const firstFailure=prompt==='two'&&!batchTestRequests.includes(prompt);batchTestRequests.push(prompt);return Promise.resolve(firstFailure?Response.json({error:'fixture failure'},{status:500}):Response.json({data:[{b64_json:${JSON.stringify(pixel)}}]}));}return originalBatchFetch(url,options)}`;
     await withAppBrowser({ autoCheckUpdatesOnLoad: false,
         models: [{ id: 'model', modelId: 'gpt-image-1', name: 'Model', protocol: 'openai', taskType: 'image', providerIds: ['provider'] }],
         providers: [{ id: 'provider', name: 'Provider', type: 'openai', endpoint: 'https://fixture.test/v1', apikey: 'fixture' }],
@@ -53,8 +53,15 @@ test('batch matrix uses the ordinary run entry and publishes results only after 
         await app.waitFor("document.querySelector('#app-action-dialog:not(.hidden)')?.textContent.includes('确认运行成本')");
         assert.equal(await app.evaluate('window.batchTestRequests.length'), 0);
         await app.evaluate("document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]').click()");
-        await app.waitFor("document.querySelector('#matrix [data-batch-sweep-results]')?.textContent.includes('2/2 已完成')");
+        await app.waitFor("document.querySelector('#matrix [data-batch-sweep-results]')?.textContent.includes('1/2 已完成')");
         assert.equal(await app.evaluate('window.batchTestRequests.length'), 2);
+        await app.waitFor("[...document.querySelectorAll('#matrix [data-batch-sweep-results] button')].some(button=>button.textContent==='继续未完成组合'&&!button.disabled)");
+        await app.evaluate("[...document.querySelectorAll('#matrix [data-batch-sweep-results] button')].find(button=>button.textContent==='继续未完成组合').click()");
+        await app.waitFor("document.querySelector('#app-action-dialog:not(.hidden)')?.textContent.includes('确认运行成本')");
+        assert.equal(await app.evaluate('window.batchTestRequests.length'), 2);
+        await app.evaluate("document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]').click()");
+        await app.waitFor("document.querySelector('#matrix [data-batch-sweep-results]')?.textContent.includes('2/2 已完成')");
+        assert.equal(await app.evaluate('window.batchTestRequests.length'), 3);
         await app.evaluate("document.querySelector('#matrix [data-batch-contact-open]').click()");
         await app.waitFor("document.querySelector('.batch-contact-sheet[open] .batch-contact-grid')?.children.length === 2");
         await app.evaluate("document.querySelector('.batch-contact-image').click()");

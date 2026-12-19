@@ -24,6 +24,28 @@ test('batch round keeps independent failure positions and publishes each success
     assert.deepEqual(result.selectedResultIds, []);
 });
 
+test('cancelled combinations can continue the same round without rerunning successful positions', async () => {
+    const controller = new AbortController();
+    const expanded = { ...config, prompts: Array.from({ length: 9 }, (_, index) => `prompt ${index}`) };
+    const dispatched = [];
+    const first = await runBatchSweepRound(expanded, { models, providers, signal: controller.signal,
+        execute: async (combination, publish) => {
+            dispatched.push(combination.id);
+            await publish({ assetKey: `media:${combination.prompt}`, requestIndex: 0 });
+            controller.abort();
+        } });
+    assert.ok(dispatched.length < first.combinations.length);
+    assert.ok(first.combinations.some(item => item.status === 'cancelled'));
+    assert.ok(first.combinations.every(item => item.results.length));
+    const pending = first.combinations.filter(item => item.status === 'cancelled').map(item => item.id);
+    const continuedIds = [];
+    const next = await runBatchSweepRound({ ...expanded, prompts: ['changed'] }, { models, providers, existingRound: first, retry: { roundId: first.id },
+        execute: async (combination, publish) => { continuedIds.push(combination.id); await publish({ assetKey: `media:${combination.prompt}`, requestIndex: 0 }); } });
+    assert.deepEqual(continuedIds, pending);
+    assert.equal(next.id, first.id);
+    assert.ok(next.combinations.every(item => item.status === 'completed'));
+});
+
 test('saved batch execution confirms costs, dispatches each combination, and retains successful media', async () => {
     const document = { workflowId: 'batch', nodes: [{ id: 'matrix', type: 'BatchSweep', batchSweep: config }], connections: [] };
     const configured = [{ id: 'p', endpoint: 'https://controlled.test/v1', apikey: 'fixture', protocol: 'openai' }];
@@ -43,6 +65,26 @@ test('saved batch execution confirms costs, dispatches each combination, and ret
     assert.deepEqual(round.combinations.map(item => item.status), ['completed', 'failed', 'completed']);
     assert.equal(run.document.nodes[0].mediaAssetKeys.length, 2);
     assert.deepEqual(round.selectedResultIds, []);
+    round.selectedResultIds = [round.combinations[0].results[0].id];
+    round.starredResultIds = [...round.selectedResultIds];
+    run.document.nodes[0].batchSweep = { ...config, prompts: ['new prompt'] };
+    const retry = { roundId: round.id, combinationIds: [round.combinations[1].id] };
+    const retryCalls = [], retryApprovals = [];
+    const continued = await executeSavedWorkflow({ document: run.document, models, providers: configured, targetNodeId: 'matrix', batchSweepRetry: retry,
+        loadMedia: async () => `data:image/png;base64,${pixel}`, authorizeCost: async value => { retryApprovals.push(value.calls); return true; },
+        requestProvider: async ({ body }) => { retryCalls.push(JSON.parse(body).prompt); return Response.json({ data: [{ b64_json: pixel }] }); },
+        saveMedia: async () => `media:image-${++images}` });
+    assert.equal(continued.outcome, 'completed');
+    assert.deepEqual(retryCalls, ['bad']);
+    assert.deepEqual(retryApprovals, [1]);
+    const recovered = continued.document.nodes[0].batchSweepRound;
+    assert.equal(recovered.id, round.id);
+    assert.deepEqual(recovered.selectedResultIds, round.selectedResultIds);
+    assert.deepEqual(recovered.starredResultIds, round.starredResultIds);
+    assert.deepEqual(recovered.combinations.map(item => item.status), ['completed', 'completed', 'completed']);
+    assert.equal(recovered.combinations[1].results[0].id, round.combinations[1].results[0].id);
+    assert.equal(recovered.combinations[0].results[0].assetKey, round.combinations[0].results[0].assetKey);
+    await assert.rejects(() => executeSavedWorkflow({ document: continued.document, models, providers: configured, targetNodeId: 'matrix', batchSweepRetry: retry }), /尚未完成/);
 });
 
 test('connected prompt batches are not subject to the reference image count limit', async () => {
