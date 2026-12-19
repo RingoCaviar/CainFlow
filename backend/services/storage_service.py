@@ -530,6 +530,12 @@ class StorageService(UndoMediaMixin):
             return nodes
         seen = set()
         for message in [*(conversation.get('archivedMessages') or []), *(conversation.get('messages') or [])]:
+            group = message.get('proposalGroup') if isinstance(message, dict) else None
+            if isinstance(group, dict) and group.get('id'):
+                group_id = f"proposal:{group['id']}"
+                if group_id not in seen:
+                    seen.add(group_id)
+                    nodes.append({'id': group_id, 'type': 'PromptAgentResult', 'data': group})
             for run in (message.get('runs') or []) if isinstance(message, dict) else []:
                 if not isinstance(run, dict) or not run.get('runId') or run['runId'] in seen:
                     continue

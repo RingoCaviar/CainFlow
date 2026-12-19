@@ -69,7 +69,10 @@ export function collectWorkflowMediaOwnerLists(workflow) {
             assetKeys
         }];
     });
-    return [...nodes, ...getPromptAgentResultRuns(workflow).map((run) => ({
+    const conversation = workflow?.promptAgent;
+    const groups = new Map([...(conversation?.archivedMessages || []), ...(conversation?.messages || [])]
+        .map(message => message.proposalGroup).filter(group => group?.id).map(group => [group.id, group]));
+    return [...nodes, ...[...groups.values()].map(group => ({ ownerType: 'prompt-agent-result', ownerId: `proposal:${group.id}`, assetKeys: readMediaAssetKeys(group) })), ...getPromptAgentResultRuns(workflow).map((run) => ({
         ownerType: 'prompt-agent-result', ownerId: run.runId, assetKeys: readMediaAssetKeys(run)
     }))];
 }
