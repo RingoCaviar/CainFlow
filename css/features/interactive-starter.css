@@ -22,3 +22,7 @@
     flex-wrap: wrap;
     gap: 0.3rem;
 }
+.interactive-starter-highlight {
+    outline: 3px solid var(--accent-primary, var(--primary-color, currentColor));
+    outline-offset: 4px;
+}

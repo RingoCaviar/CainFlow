@@ -677,6 +677,18 @@ export function createWorkflowManagerApi({
         return Array.isArray(workflows) ? workflows : fallback;
     }
 
+    async function findWorkflowNameById(workflowId) {
+        const tab = (state.workflowTabs || []).find(item => item.workflowId === workflowId);
+        if (tab) return tab.name;
+        const names = await fetchWorkflows({ fallback: null });
+        if (!names) return null;
+        for (const name of names) {
+            const data = await loadWorkflowFromFileService(name, { fresh: true }).catch(() => null);
+            if (data?.workflowId === workflowId) return name;
+        }
+        return null;
+    }
+
     async function fetchWorkflowEntries() {
         return fetchWorkflowEntriesService();
     }
@@ -3466,6 +3478,7 @@ export function createWorkflowManagerApi({
         },
         initWorkflow,
         fetchWorkflows,
+        findWorkflowNameById,
         refreshWorkflowList: renderWorkflowList,
         isActiveWorkflowRunning: () => isWorkflowRunning(getActiveWorkflowTab()),
         createNewWorkflow,

@@ -11,6 +11,7 @@ const steps = [
     ['生成与预览', '由你确认并执行生成，完成后打开预览查看图片。'],
     ['继续创作', '可在成图上选择 Agent 审图，或在 Agent 中请求多方向创作方案。']
 ];
+const stepTargets = ['#starter-prompt', '#starter-generate', '#starter-generate .node-port', '.canvas-run-scope-trigger', '#starter-preview', '#btn-prompt-agent'];
 
 export function selectStarterModel(state) {
     for (const model of state.models || []) {
@@ -61,14 +62,23 @@ export function createInteractiveStarter({ document, state, workflow, storage, s
     let busy = false;
     let panel = null;
     let offered = false;
+    let guideTimer = null;
+    let highlighted = null;
+    let resultNotice = null;
     const save = () => storage.setItem(storageKey, JSON.stringify(record));
-    const close = () => { panel?.remove(); panel = null; document.getElementById('btn-interactive-starter')?.focus(); };
+    function stopGuide() {
+        clearInterval(guideTimer); guideTimer = null;
+        highlighted?.classList.remove('interactive-starter-highlight'); highlighted = null;
+        resultNotice = null;
+    }
+    const close = () => { stopGuide(); panel?.remove(); panel = null; document.getElementById('btn-interactive-starter')?.focus(); };
     const button = (label, action, primary = false) => {
         const el = document.createElement('button');
         el.type = 'button'; el.className = 'btn ' + (primary ? 'btn-primary' : 'btn-ghost'); el.textContent = label;
         el.addEventListener('click', action); return el;
     };
     function render(title, body, actions) {
+        stopGuide();
         panel?.remove();
         panel = document.createElement('section'); panel.id = 'interactive-starter'; panel.setAttribute('role', 'region'); panel.setAttribute('aria-label', title);
         const heading = document.createElement('strong'); heading.textContent = title;
@@ -76,6 +86,7 @@ export function createInteractiveStarter({ document, state, workflow, storage, s
         const footer = document.createElement('div'); footer.className = 'starter-actions'; footer.append(...actions);
         panel.append(heading, detail, footer); document.body.append(panel);
         panel.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
+        footer.querySelector('button')?.focus({ preventScroll: true });
     }
     const finish = status => { record.status = status; save(); close(); };
     function guide() {
@@ -85,20 +96,41 @@ export function createInteractiveStarter({ document, state, workflow, storage, s
             button(record.step === steps.length - 1 ? '完成体验' : '下一步', () => {
                 if (record.step === steps.length - 1) finish('completed');
                 else { record.step++; save(); guide(); }
-            }, true), button('跳过', () => finish('skipped')), button('关闭', close)
+            }, true), ...(record.step === 5 ? [button('打开 Agent', () => document.getElementById('btn-prompt-agent')?.click())] : []),
+            button('结束体验', () => finish('completed')), button('跳过', () => finish('skipped')), button('关闭', close)
         ]);
+        resultNotice = document.createElement('p');
+        resultNotice.setAttribute('role', 'status'); resultNotice.hidden = true; panel.append(resultNotice);
+        function observeStep() {
+            if (workflow.getActiveWorkflowId() !== record.workflowId) { close(); return; }
+            const target = document.querySelector(stepTargets[record.step]);
+            if (target !== highlighted) {
+                highlighted?.classList.remove('interactive-starter-highlight');
+                highlighted = target;
+                highlighted?.classList.add('interactive-starter-highlight');
+            }
+            const preview = state.nodes?.get('starter-preview');
+            const hasResult = Boolean(preview?.data?.imageAssetKey || preview?.data?.mediaAssetKeys?.length || preview?.data?.imageList?.length);
+            if (resultNotice && hasResult && record.step === 4) {
+                resultNotice.hidden = false;
+                resultNotice.textContent = '已获得实际预览结果。你可以继续体验 Agent，也可以完成体验。';
+            }
+        }
+        observeStep();
+        if (panel) guideTimer = setInterval(observeStep, 400);
     }
     async function open({ restart = false } = {}) {
         if (busy) return;
         busy = true;
         try {
             if (record.workflowId && !restart) {
-                const tab = (state.workflowTabs || []).find(item => item.workflowId === record.workflowId);
-                const name = tab?.name || record.name;
-                if (workflow.getActiveWorkflowId() !== record.workflowId && !await workflow.openWorkflow(name, { expectedWorkflowId: record.workflowId })) {
+                const name = await workflow.findWorkflowNameById(record.workflowId);
+                if (workflow.getActiveWorkflowId() !== record.workflowId && (!name || !await workflow.openWorkflow(name, { expectedWorkflowId: record.workflowId }))) {
                     throw new Error('示例工作流已移动或删除。可选择重新体验以创建新副本。');
                 }
-                if (record.status !== 'in-progress') { record.status = 'in-progress'; record.step = 0; save(); }
+                if (name) record.name = name;
+                if (record.status !== 'in-progress') { record.status = 'in-progress'; record.step = 0; }
+                save();
                 guide(); return;
             }
             const config = selectStarterModel(state);

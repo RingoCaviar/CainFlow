@@ -38,3 +38,34 @@ test('existing canvas is not automatically interrupted and text-only model opens
         assert.equal(await app.evaluate("Boolean(document.getElementById('starter-reference'))"), false);
     });
 });
+
+test('guidance resumes its real step, confirms cost, and completes only on explicit user action', { timeout: 45000 }, async () => {
+    const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5E8AAAAASUVORK5CYII=';
+    const initScript = `window.starterRequests=0; const original=window.fetch.bind(window); window.fetch=(url,options)=>String(url)==='/proxy' ? (starterRequests++,Promise.resolve(Response.json({data:[{b64_json:${JSON.stringify(pixel)}}]}))) : original(url,options);`;
+    const click = (app, text) => app.evaluate(`[...document.querySelectorAll('#interactive-starter button')].find(button=>button.textContent===${JSON.stringify(text)}).click()`);
+    await withAppBrowser({ ...configured, models: [{ ...configured.models[0], modelId: 'dall-e-3' }] }, async app => {
+        await app.waitFor("document.querySelector('#interactive-starter')?.textContent.includes('开始体验')");
+        await click(app, '开始体验');
+        await app.waitFor("document.querySelector('#starter-prompt.interactive-starter-highlight')");
+        await click(app, '下一步');
+        await app.waitFor("document.querySelector('#starter-generate.interactive-starter-highlight')");
+        await click(app, '下一步');
+        await click(app, '关闭');
+        await reloadAppBrowser(app);
+        await app.waitFor("document.getElementById('starter-generate')");
+        await app.evaluate("document.getElementById('btn-interactive-starter').click()");
+        await click(app, '继续体验');
+        await app.waitFor("document.querySelector('#interactive-starter')?.textContent.includes('认识连线')");
+        await click(app, '下一步');
+        assert.equal(await app.evaluate('starterRequests'), 0);
+        await app.evaluate("document.querySelector('.canvas-run-scope-trigger').click(); document.querySelector('.canvas-run-cost-limits').open=true;const input=document.querySelector('[data-cost-limits] input');input.value='0';input.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('[data-confirm-run-scope]').click()");
+        await app.waitFor("document.querySelector('#app-action-dialog:not(.hidden)')?.textContent.includes('确认运行成本')");
+        assert.equal(await app.evaluate('starterRequests'), 0);
+        await app.evaluate("document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]').click()");
+        await app.waitFor("starterRequests===1 && document.querySelector('#starter-preview img[src]')");
+        await click(app, '下一步');
+        await app.waitFor("document.querySelector('#interactive-starter [role=status]')?.textContent.includes('已获得实际预览结果')");
+        await click(app, '结束体验');
+        await app.waitFor("!document.querySelector('#interactive-starter')");
+    }, { initScript });
+});
