@@ -52,6 +52,7 @@ export function createCanvasOrgControllerApi({
 }) {
     const groupEls = new Map();
     const noteEls = new Map();
+    const dragBadges = new Map();
     let activeDrag = null;
     let activeResize = null;
     let noteInputUndoPushed = new WeakSet();
@@ -131,6 +132,52 @@ export function createCanvasOrgControllerApi({
         noteEls.get(noteId)?.classList.add('is-selected');
     }
 
+    // Keep the original edges as minimum bounds. Never move the drop boundary
+    // while the pointer is deciding which group owns a member.
+    function expandedBounds(group) {
+        if (group.collapsed) return null;
+        const rects = [];
+        for (const id of group.nodeIds) {
+            const node = state.nodes.get(id);
+            const rect = getNodeRect(node);
+            if (!rect) continue;
+            rect.width = node.el?.offsetWidth || rect.width;
+            rect.height = node.el?.offsetHeight || rect.height;
+            rects.push(rect);
+        }
+        for (const id of group.noteIds) {
+            const note = state.notes.get(id);
+            if (note) rects.push(note);
+        }
+        if (!rects.length) return null;
+        const bounds = computeGroupBoundsFromRects(rects, {
+            minWidth: 0, minHeight: 0, paddingTop: 100, paddingBottom: 52
+        });
+        const x = Math.min(group.x, bounds.x);
+        const y = Math.min(group.y, bounds.y);
+        const right = Math.max(group.x + group.width, bounds.x + bounds.width);
+        const bottom = Math.max(group.y + group.height, bounds.y + bounds.height);
+        if (x === group.x && y === group.y && right === group.x + group.width && bottom === group.y + group.height) return null;
+        return { x, y, width: right - x, height: bottom - y };
+    }
+
+    function fitGroup(group, bounds = expandedBounds(group)) {
+        if (!bounds) return false;
+        Object.assign(group, bounds);
+        updateGroupElement(group);
+        return true;
+    }
+
+    const memberSizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
+        if (state.dragging || activeDrag || activeResize) return;
+        const changed = new Set(entries.map(entry => entry.target.id));
+        let grew = false;
+        for (const group of state.groups.values()) {
+            if (group.nodeIds.some(id => changed.has(id)) && fitGroup(group)) grew = true;
+        }
+        if (grew) scheduleSave();
+    });
+
     function syncMemberVisibility() {
         const hiddenNodeIds = new Set();
         const hiddenNoteIds = new Set();
@@ -144,6 +191,15 @@ export function createCanvasOrgControllerApi({
         }
         for (const [noteId, el] of noteEls.entries()) {
             el.classList.toggle('group-member-hidden', hiddenNoteIds.has(noteId));
+        }
+        memberSizes?.disconnect();
+        for (const group of state.groups.values()) {
+            if (group.collapsed) continue;
+            fitGroup(group);
+            for (const id of group.nodeIds) {
+                const el = state.nodes.get(id)?.el;
+                if (el) memberSizes?.observe(el);
+            }
         }
     }
 
@@ -305,6 +361,7 @@ export function createCanvasOrgControllerApi({
         const runBtn = el.querySelector('[data-group-action="run"]');
         const collapseBtn = el.querySelector('[data-group-action="toggle-collapse"]');
         const resizeHandle = el.querySelector('.canvas-group-resize-handle');
+        resizeHandle.title = '调整边框越过节点或便签中心时，松开加入或移出分组';
 
         runBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
         runBtn.addEventListener('click', (e) => {
@@ -467,8 +524,54 @@ export function createCanvasOrgControllerApi({
     }
 
     function clearDropTargets() {
-        for (const el of groupEls.values()) {
-            el.classList.remove('is-drop-target');
+        previewMembership([]);
+    }
+
+    function membershipChanges(ids, isNote = false) {
+        const changes = [];
+        if (!state.groups.size) return changes;
+        for (const id of ids) {
+            const item = (isNote ? state.notes : state.nodes).get(id);
+            if (!item) continue;
+            const center = isNote ? getNoteCenter(item) : getNodeCenter(item);
+            const target = findContainingGroupForPoint(state.groups, center);
+            const owner = isNote ? findGroupIdForNote : findGroupIdForNode;
+            const source = state.groups.get(owner(state.groups, id));
+            if (source?.id === target?.id) continue;
+            const action = !target ? 'leave' : source ? 'transfer' : 'join';
+            const label = !target ? '移出' : source ? '转入' : '加入';
+            const text = `${label}「${(target || source).title}」`;
+            changes.push({ id, source, target, action, text, el: isNote ? noteEls.get(id) : item.el });
+        }
+        return changes;
+    }
+
+    function previewMembership(changes) {
+        const sources = new Set(), targets = new Set(), active = new Set();
+        for (const { source, target, action, text, el } of changes) {
+            if (source) sources.add(source.id);
+            if (target) targets.add(target.id);
+            if (!el) continue;
+            active.add(el);
+            let badge = dragBadges.get(el);
+            if (!badge) {
+                badge = documentRef.createElement('span');
+                badge.className = 'group-drag-badge';
+                el.append(badge);
+                dragBadges.set(el, badge);
+            }
+            if (badge.dataset.action !== action) badge.dataset.action = action;
+            const message = '松开' + text;
+            if (badge.textContent !== message) badge.textContent = message;
+        }
+        for (const [el, badge] of dragBadges) {
+            if (active.has(el)) continue;
+            badge.remove();
+            dragBadges.delete(el);
+        }
+        for (const [id, el] of groupEls) {
+            el.classList.toggle('is-drop-source', sources.has(id));
+            el.classList.toggle('is-drop-target', targets.has(id));
         }
     }
 
@@ -505,6 +608,79 @@ export function createCanvasOrgControllerApi({
         windowRef.addEventListener('pointercancel', onPointerUp);
     }
 
+    function resizeCandidates(group) {
+        const candidates = [];
+        for (const [items, isNote] of [[state.nodes, false], [state.notes, true]]) {
+            const owners = new Map();
+            for (const owner of state.groups.values()) {
+                for (const id of (isNote ? owner.noteIds : owner.nodeIds)) owners.set(id, owner.id);
+            }
+            for (const [id, item] of items) {
+                const owner = owners.get(id);
+                if (owner && owner !== group.id) continue;
+                const center = isNote ? getNoteCenter(item) : getNodeCenter(item);
+                const inside = Boolean(findContainingGroupForPoint([group], center));
+                // A deliberate exclusion inside the old frame survives unrelated edge changes.
+                if (inside !== (owner === group.id)) continue;
+                candidates.push({ id, isNote, center, inside, el: isNote ? noteEls.get(id) : item.el });
+            }
+        }
+        return candidates;
+    }
+
+    function previewGroupResize(resize, width, height) {
+        const draft = { ...resize.entity, width, height };
+        resize.draft = draft;
+        updateGroupElement(draft);
+        let added = 0, removed = 0;
+        for (const candidate of resize.candidates) {
+            const inside = Boolean(findContainingGroupForPoint([draft], candidate.center));
+            candidate.changed = inside !== candidate.inside;
+            if (candidate.changed) {
+                if (inside) added++; else removed++;
+                if (!candidate.badge && candidate.el) {
+                    const badge = documentRef.createElement('span');
+                    badge.className = 'group-resize-badge';
+                    badge.textContent = inside ? '＋ 加入' : '− 移出';
+                    badge.dataset.action = inside ? 'join' : 'leave';
+                    candidate.el.append(badge);
+                    candidate.badge = badge;
+                }
+            } else if (candidate.badge) {
+                candidate.badge.remove();
+                candidate.badge = null;
+            }
+        }
+        resize.hint.textContent = added || removed ? `松开后 · 加入 ${added} · 移出 ${removed}` : '边框越过中心时改变归属';
+    }
+
+    function finishGroupResize(resize, cancelled) {
+        resize.hint.remove();
+        for (const item of resize.candidates) item.badge?.remove();
+        const group = resize.entity;
+        if (state.groups.get(group.id) !== group) return;
+        const draft = resize.draft;
+        if (!cancelled && draft && !group.collapsed && (group.width !== draft.width || group.height !== draft.height)) {
+            pushHistory();
+            group.width = draft.width;
+            group.height = draft.height;
+            for (const { id, isNote, changed, inside } of resize.candidates) {
+                if (!changed || !(isNote ? state.notes : state.nodes).has(id)) continue;
+                const owner = isNote ? findGroupIdForNote(state.groups, id) : findGroupIdForNode(state.groups, id);
+                if (inside && owner === group.id) {
+                    (isNote ? removeNoteFromAllGroups : removeNodeFromAllGroups)(state.groups, id);
+                } else if (!inside && !owner) {
+                    (isNote ? assignNotesToGroup : assignNodesToGroup)(state.groups, group.id, [id]);
+                }
+            }
+            syncMemberVisibility();
+            updateAllConnections();
+            refreshAllAnchorBadges();
+            scheduleSave();
+        }
+        updateGroupElement(group);
+    }
+
     function startResize(kind, id, event) {
         const entity = kind === 'group' ? state.groups.get(id) : state.notes.get(id);
         if (!entity) return;
@@ -519,9 +695,32 @@ export function createCanvasOrgControllerApi({
             moved: false,
             historyPushed: false
         };
+        if (kind === 'group') {
+            activeResize.candidates = resizeCandidates(entity);
+            activeResize.hint = documentRef.createElement('div');
+            activeResize.hint.className = 'group-resize-hint';
+            activeResize.hint.textContent = '边框越过中心时改变归属';
+            documentRef.body.append(activeResize.hint);
+            placeResizeHint(event);
+            windowRef.addEventListener('blur', onPointerUp);
+            windowRef.addEventListener('keydown', cancelGroupResize, true);
+        }
         windowRef.addEventListener('pointermove', onPointerMove);
         windowRef.addEventListener('pointerup', onPointerUp);
         windowRef.addEventListener('pointercancel', onPointerUp);
+    }
+
+    function cancelGroupResize(event) {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        onPointerUp(event);
+    }
+
+    function placeResizeHint(event) {
+        const hint = activeResize.hint;
+        hint.style.left = `${Math.max(8, Math.min(event.clientX + 14, windowRef.innerWidth - 210))}px`;
+        hint.style.top = `${Math.max(8, Math.min(event.clientY + 16, windowRef.innerHeight - 44))}px`;
     }
 
     function onPointerMove(event) {
@@ -556,9 +755,7 @@ export function createCanvasOrgControllerApi({
                 updateAllConnections();
             } else {
                 updateNoteElement(activeDrag.entity);
-                clearDropTargets();
-                const hoveredGroup = findContainingGroupForPoint(state.groups, getNoteCenter(activeDrag.entity));
-                if (hoveredGroup) groupEls.get(hoveredGroup.id)?.classList.add('is-drop-target');
+                previewMembership(membershipChanges([activeDrag.id], true));
             }
             return;
         }
@@ -568,24 +765,27 @@ export function createCanvasOrgControllerApi({
             const dx = Math.round(current.x - activeResize.startCanvas.x);
             const dy = Math.round(current.y - activeResize.startCanvas.y);
             if (!activeResize.moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+            if (activeResize.kind === 'group') {
+                activeResize.moved = true;
+                placeResizeHint(event);
+                previewGroupResize(activeResize, Math.max(MIN_GROUP_WIDTH, activeResize.origWidth + dx),
+                    Math.max(MIN_GROUP_HEIGHT, activeResize.origHeight + dy));
+                return;
+            }
             if (!activeResize.historyPushed) {
                 pushHistory();
                 activeResize.historyPushed = true;
             }
             activeResize.moved = true;
-            const minW = activeResize.kind === 'group' ? MIN_GROUP_WIDTH : MIN_NOTE_WIDTH;
-            const minH = activeResize.kind === 'group' ? MIN_GROUP_HEIGHT : MIN_NOTE_HEIGHT;
-            activeResize.entity.width = Math.max(minW, activeResize.origWidth + dx);
-            activeResize.entity.height = Math.max(minH, activeResize.origHeight + dy);
-            if (activeResize.kind === 'group') {
-                updateGroupElement(activeResize.entity);
-            } else {
-                updateNoteElement(activeResize.entity);
-            }
+            activeResize.entity.width = Math.max(MIN_NOTE_WIDTH, activeResize.origWidth + dx);
+            activeResize.entity.height = Math.max(MIN_NOTE_HEIGHT, activeResize.origHeight + dy);
+            updateNoteElement(activeResize.entity);
         }
     }
 
-    function onPointerUp() {
+    function onPointerUp(event) {
+        windowRef.removeEventListener('blur', onPointerUp);
+        windowRef.removeEventListener('keydown', cancelGroupResize, true);
         windowRef.removeEventListener('pointermove', onPointerMove);
         windowRef.removeEventListener('pointerup', onPointerUp);
         windowRef.removeEventListener('pointercancel', onPointerUp);
@@ -596,15 +796,15 @@ export function createCanvasOrgControllerApi({
             clearDropTargets();
             if (drag.moved) {
                 if (drag.kind === 'note') {
-                    const targetGroup = findContainingGroupForPoint(state.groups, getNoteCenter(drag.entity));
-                    const prevGroupId = findGroupIdForNote(state.groups, drag.id);
-                    if (targetGroup && targetGroup.id !== prevGroupId) {
-                        assignNotesToGroup(state.groups, targetGroup.id, [drag.id]);
+                    const [change] = membershipChanges([drag.id], true);
+                    if (change) {
+                        if (change.target) assignNotesToGroup(state.groups, change.target.id, [drag.id]);
+                        else removeNoteFromAllGroups(state.groups, drag.id);
                         for (const g of state.groups.values()) updateGroupElement(g);
-                    } else if (!targetGroup && prevGroupId) {
-                        removeNoteFromAllGroups(state.groups, drag.id);
-                        for (const g of state.groups.values()) updateGroupElement(g);
+                        showToast('已' + change.text, 'info');
                     }
+                    const group = state.groups.get(findGroupIdForNote(state.groups, drag.id));
+                    if (group) fitGroup(group);
                 }
                 scheduleSave();
             }
@@ -613,13 +813,18 @@ export function createCanvasOrgControllerApi({
         if (activeResize) {
             const resize = activeResize;
             activeResize = null;
-            if (resize.moved) {
+            if (resize.kind === 'group') {
+                finishGroupResize(resize, event.type !== 'pointerup');
+            } else if (resize.moved) {
+                const group = state.groups.get(findGroupIdForNote(state.groups, resize.entity.id));
+                if (group) fitGroup(group);
                 scheduleSave();
             }
         }
     }
 
     function loadGroupsAndNotes(rawGroups = [], rawNotes = []) {
+        clearDropTargets();
         const groupsLayer = getGroupsLayer();
         const notesLayer = getNotesLayer();
         groupEls.forEach((el) => el.remove());
@@ -952,14 +1157,7 @@ export function createCanvasOrgControllerApi({
     }
 
     function handleNodeDragMove(draggedNodeIds = []) {
-        clearDropTargets();
-        for (const nodeId of draggedNodeIds) {
-            const center = getNodeCenter(state.nodes.get(nodeId));
-            const target = findContainingGroupForPoint(state.groups, center);
-            if (target) {
-                groupEls.get(target.id)?.classList.add('is-drop-target');
-            }
-        }
+        previewMembership(membershipChanges(draggedNodeIds));
     }
 
     function handleNodeDragEnd(draggedNodeIds = [], { promoteHistory = null } = {}) {
@@ -967,26 +1165,30 @@ export function createCanvasOrgControllerApi({
         if (!Array.isArray(draggedNodeIds) || draggedNodeIds.length === 0 || state.groups.size === 0) {
             return false;
         }
-        const pendingUpdates = [];
-        for (const nodeId of draggedNodeIds) {
-            const node = state.nodes.get(nodeId);
-            if (!node) continue;
-            const center = getNodeCenter(node);
-            const targetGroup = findContainingGroupForPoint(state.groups, center);
-            const currentGroupId = findGroupIdForNode(state.groups, nodeId);
-            const nextGroupId = targetGroup ? targetGroup.id : null;
-            if (nextGroupId !== currentGroupId) {
-                pendingUpdates.push({ nodeId, nextGroupId });
+        const pendingUpdates = membershipChanges(draggedNodeIds);
+        if (pendingUpdates.length === 0) {
+            const dragged = new Set(draggedNodeIds);
+            let grew = false;
+            for (const group of state.groups.values()) {
+                if (!group.nodeIds.some(id => dragged.has(id))) continue;
+                const bounds = expandedBounds(group);
+                if (!bounds) continue;
+                if (!grew) {
+                    try { promoteHistory?.(); } catch { return false; }
+                }
+                fitGroup(group, bounds);
+                grew = true;
             }
+            if (grew) scheduleSave();
+            return grew;
         }
-        if (pendingUpdates.length === 0) return false;
 
         if (typeof promoteHistory === 'function') {
             try { promoteHistory(); } catch { /* Best effort. */ }
         }
-        for (const { nodeId, nextGroupId } of pendingUpdates) {
-            if (nextGroupId) {
-                assignNodesToGroup(state.groups, nextGroupId, [nodeId]);
+        for (const { id: nodeId, target } of pendingUpdates) {
+            if (target) {
+                assignNodesToGroup(state.groups, target.id, [nodeId]);
             } else {
                 removeNodeFromAllGroups(state.groups, nodeId);
             }
@@ -996,11 +1198,14 @@ export function createCanvasOrgControllerApi({
         updateAllConnections();
         refreshAllAnchorBadges();
         scheduleSave();
+        showToast(pendingUpdates.length === 1 ? '已' + pendingUpdates[0].text : `已更新 ${pendingUpdates.length} 个节点的分组`, 'info');
         return true;
     }
 
     function handleNodeDeleted(nodeId) {
         if (!removeNodeFromAllGroups(state.groups, nodeId)) return false;
+        const el = state.nodes.get(nodeId)?.el;
+        if (el) memberSizes?.unobserve(el);
         for (const g of state.groups.values()) updateGroupElement(g);
         refreshAllAnchorBadges();
         return true;

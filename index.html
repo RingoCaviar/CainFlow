@@ -66,7 +66,6 @@
     <link rel="stylesheet" href="css/features/menu-dialog-theme-skin.css">
     <link rel="stylesheet" href="css/features/node-canvas-theme-skin.css">
     <link rel="stylesheet" href="css/features/image-first-canvas.css">
-    <link rel="stylesheet" href="css/features/interactive-starter.css">
     <link rel="stylesheet" href="css/features/text-node-reader.css">
     <link rel="stylesheet" href="css/features/product-retouch.css">
     <link rel="stylesheet" href="css/features/visual-style.css">
@@ -280,7 +279,6 @@
                         <button id="btn-toggle-statistics" class="btn btn-ghost" type="button" title="今日请求统计"><svg class="icon-sm"><use href="#icon-statistics" /></svg>请求统计</button>
                         <button id="btn-logs" class="btn btn-ghost" type="button" title="执行日志"><svg class="icon-sm"><use href="#icon-logs" /></svg>执行日志</button>
                         <span class="toolbar-menu-heading">帮助与维护</span>
-                        <button id="btn-interactive-starter" class="btn btn-ghost" type="button">新手首次体验</button>
                         <button id="btn-help" class="btn btn-ghost" type="button" title="操作帮助与快捷键"><svg class="icon-sm"><use href="#icon-help" /></svg>帮助与快捷键</button>
                 <button id="btn-hard-reload" class="btn btn-ghost" type="button" title="强制刷新 (Ctrl+F5)" aria-label="强制刷新">
                     <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -700,12 +698,19 @@
                 <div class="asset-kit-controls">
                     <input id="asset-kit-search" type="search" placeholder="搜索名称或标签" aria-label="搜索素材">
                     <select id="asset-kit-filter" class="ui-select" aria-label="筛选分组"><option value="*">全部分组</option></select>
-                    <input id="asset-kit-group" placeholder="收入分组（可选）" aria-label="收入分组">
                     <button id="asset-kit-add" class="btn btn-ghost" type="button">选择文件</button>
-                    <button id="asset-kit-insert" class="btn btn-primary" type="button">插入画布</button>
+                    <input id="asset-kit-group" placeholder="新素材收入分组（可选）" aria-label="收入分组">
                     <p id="asset-kit-status" role="status"></p>
                 </div>
+                <div class="asset-kit-selection">
+                    <label><input type="checkbox" id="asset-kit-all" disabled>全选当前</label>
+                    <span id="asset-kit-count" role="status">已选 0 项</span>
+                    <button id="asset-kit-clear" class="btn btn-ghost" type="button" disabled>清空全部</button>
+                </div>
                 <div id="asset-kit-items" class="drawer-content asset-kit-items"></div>
+                <div class="asset-kit-footer">
+                    <button id="asset-kit-insert" class="btn btn-primary" type="button" disabled>插入画布</button>
+                </div>
             </aside>
             <!-- History Sidebar -->
             <div id="history-sidebar" class="drawer">
@@ -894,17 +899,12 @@
                 <div class="statistics-metric">
                     <span class="statistics-metric-label">请求总数</span>
                     <strong id="statistics-total-requests" class="statistics-metric-value">0</strong>
-                    <span id="statistics-source-counts" class="statistics-metric-label">画布 0 · Agent 0 · MCP 0</span>
+                    <span id="statistics-source-counts" class="statistics-metric-label">画布 0 · Agent 0</span>
                 </div>
                 <div class="statistics-metric">
                     <span class="statistics-metric-label">成功率</span>
                     <strong id="statistics-success-rate" class="statistics-metric-value" title="成功 0 次，失败 0 次">0%</strong>
                 </div>
-            </section>
-            <section class="statistics-ranking-section">
-                <div class="statistics-section-header"><h4>历史参考费用</h4></div>
-                <p id="statistics-reference-cost" class="statistics-provider-meta"></p>
-                <div id="statistics-source-costs" class="statistics-provider-meta"></div>
             </section>
             <section class="statistics-ranking-section">
                 <div class="statistics-section-header">

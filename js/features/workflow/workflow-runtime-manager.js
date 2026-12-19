@@ -1,4 +1,4 @@
-import { setNodeRunningLock } from '../../nodes/node-controls.js';
+import { setNodeRunningLock, syncNodeFreezeButton } from '../../nodes/node-controls.js';
 import { getNodeExecutionMode } from '../../nodes/execution-mode.js';
 import { normalizeVisualStyle, normalizeVisualStyleDetailLevel } from '../visual-style/visual-style.js';
 import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl, stripOriginalFileCopies } from './file-import.js';
@@ -12,9 +12,6 @@ import { createCameraControlNodeApi } from '../camera/camera-control-node-proxy.
 import { createExecutionCoreApi } from '../execution/execution-core.js';
 import { getCommerceRunBlocker, usesCommerceInputPort } from '../execution/commerce-run-preflight.js';
 import { createWorkflowRunnerApi, clearNodeExecutionFailure, showNodeExecutionFailure } from '../execution/workflow-runner.js';
-import { createRunCostGuard, costGuardReasons } from '../execution/run-cost-guard.js';
-import { estimateWorkflowCost, formatWorkflowCost, prepareCostEstimateTokenCounter } from '../execution/workflow-cost-estimate.js';
-import { confirmAction } from '../ui/app-dialogs.js';
 import {
     normalizeConcurrentRequestStatusPayload,
     removeConcurrentRequestStatusPanel,
@@ -438,6 +435,7 @@ export function serializeRuntimeNode(node, doc) {
     }
     if (node.type === 'ImageMerge' || node.type === 'TextMerge') {
         serialized.inputCount = Math.max(1, parseInt(node.data?.inputCount || '1', 10) || 1);
+        if (node.type === 'TextMerge' && node.data?.texts?.length) serialized.texts = node.data.texts.slice();
         if (node.type === 'ImageMerge' && node.mergeInputState) {
             serialized.mergeInputState = node.mergeInputState;
             serialized.mergeMessage = node.mergeMessage || '';
@@ -449,10 +447,6 @@ export function serializeRuntimeNode(node, doc) {
             serialized.texts = node.data.texts.slice();
             serialized.textPreviewIndex = Math.max(0, parseInt(node.textPreviewIndex || '0', 10) || 0);
         }
-    }
-    if (node.type === 'BatchSweep') {
-        serialized.batchSweep = clonePlainValue(node.data?.batchSweep);
-        if (node.data?.batchSweepRound) serialized.batchSweepRound = clonePlainValue(node.data.batchSweepRound);
     }
     if (node.type === 'TextSplit') {
         serialized.text = node.data?.text || '';
@@ -1032,12 +1026,6 @@ export function createWorkflowRuntimeManager({
         } else delete node.imageGenerationRequestImages;
 
         if (runtimeNode.data?.visualStyleSnapshot !== undefined) node.data.visualStyleSnapshot = clonePlainValue(runtimeNode.data.visualStyleSnapshot);
-        if (runtimeNode.type === 'BatchSweep') {
-            for (const field of ['batchSweepRound', 'mediaAssetKeys', 'imageAssetKey', 'imageCount', 'imageAssetReady', 'imageList']) {
-                if (runtimeNode.data?.[field] !== undefined) node.data[field] = clonePlainValue(runtimeNode.data[field]);
-            }
-            node.refreshBatchSweep?.();
-        }
         if (runtimeNode.type === 'VisualStyle') {
             node.data.visualStyle = clonePlainValue(runtimeNode.data.visualStyle);
             node.refreshVisualStyle?.();
@@ -1222,10 +1210,21 @@ export function createWorkflowRuntimeManager({
                 const preview = node.el?.querySelector?.(`#${runtimeNodeId}-merge-preview`);
                 if (preview) { preview.dataset.mergeState = 'stale'; preview.dataset.mergeMessage = node.mergeMessage; }
             }
+        } else if (runtimeNode.type === 'TextSplit') {
+            node.fileDerivedText = runtimeNode.fileDerivedText === true;
+            node.data.text = runtimeNode.data?.text || '';
+            node.data.parts = runtimeNode.data?.parts?.slice() || [];
+            for (const key of Object.keys(node.data)) if (/^part_\d+$/.test(key)) delete node.data[key];
+            node.data.parts.forEach((part, i) => { node.data[`part_${i + 1}`] = part; });
+            if (runtimeNode.data?.texts) node.data.texts = runtimeNode.data.texts.slice();
+            else delete node.data.texts;
         } else if (runtimeNode.type === 'TextMerge') {
+            node.fileDerivedText = runtimeNode.fileDerivedText === true;
+            const texts = getTextInputList(runtimeNode?.data?.texts);
+            node.data.texts = texts.slice();
+            node.data.text = runtimeNode.data?.text || '';
             const summary = documentRef.getElementById(`${runtimeNodeId}-merge-summary`);
             if (summary) {
-                const texts = getTextInputList(runtimeNode?.data?.texts);
                 summary.textContent = texts.length > 0
                     ? `已合并 ${texts.length} 段文本`
                     : '连接多个文本输入后，输出合并后的多文本数据';
@@ -1245,7 +1244,10 @@ export function createWorkflowRuntimeManager({
         }
 
         scheduleVisibleNodeFit(runtimeNodeId);
-        if (isActiveWorkflow(reference) && state.nodes.get(runtimeNodeId) === node) onVisibleNodeChanged(runtimeNodeId);
+        if (isActiveWorkflow(reference) && state.nodes.get(runtimeNodeId) === node) {
+            syncNodeFreezeButton(node);
+            onVisibleNodeChanged(runtimeNodeId);
+        }
         return true;
     }
 
@@ -1513,6 +1515,7 @@ export function createWorkflowRuntimeManager({
             if (timeContainer) timeContainer.style.display = 'flex';
             if (timeBadge) timeBadge.textContent = 'Err';
         }
+        syncNodeFreezeButton(node);
         connectionProjection?.nodeAppearanceChanged(nodeId);
         onVisibleNodeChanged(nodeId);
     }
@@ -2383,7 +2386,7 @@ export function createWorkflowRuntimeManager({
         };
         context.executionStarted = false;
         context.workflowHandle = getWorkflowDesk?.().workflow(context.workflowId);
-        context.state.requestSource = runInput?.requestSource === 'mcp' ? 'mcp' : runInput?.requestSource === 'agent' || runInput?.agentSequential ? 'agent' : 'canvas';
+        context.state.requestSource = runInput?.requestSource === 'agent' || runInput?.agentSequential ? 'agent' : 'canvas';
         if (runInput?.agentSequential || runInput?.imageBatch || runInput?.commerceAction === 'select-candidate') context.state.autoRetry = false;
         if (typeof createRunContext === 'function') {
             const dispose = context.dispose?.bind(context) || (() => {});
@@ -2453,14 +2456,6 @@ export function createWorkflowRuntimeManager({
                 ? AbortSignal.any([context.stopController.signal, context.commercePrimaryController.signal, commercePanelSignal])
                 : context.stopController.signal;
             try {
-                if (!resumeNodeId && runnableNodeIds.some(id => context.state.nodes.get(id)?.type === 'TextChat')) await prepareCostEstimateTokenCounter(context.state.models);
-                const estimate = resumeNodeId ? { calls: 0, unknownCalls: 0, unknownCosts: 0, totals: {}, rows: [] } : estimateWorkflowCost(context.state, plan);
-                const batchCostConfirmation = runnableNodeIds.some(id => context.state.nodes.get(id)?.type === 'BatchSweep');
-                context.state.runCostGuard = createRunCostGuard({ estimate, limits: state.runCostLimits,
-                    batch: batchCostConfirmation,
-                    authorize: (next, reasons) => confirmAction({ documentRef, title: '确认运行成本', message: `${formatWorkflowCost(next)}\n${reasons.join('；')}`, confirmLabel: '确认运行', signal }) });
-                if (estimate && (estimate.calls || estimate.unknownCalls)) showToast(formatWorkflowCost(estimate), 'info');
-                if (costGuardReasons(estimate, state.runCostLimits, { batch: batchCostConfirmation }).length) await context.state.runCostGuard.start();
                 if (signal.aborted) throw new Error('运行已取消');
                 if (plan.commerceAction !== 'select-candidate') {
                     await context.waitForImageRestores(getPlanImageRestoreNodeIds(plan, context.state));

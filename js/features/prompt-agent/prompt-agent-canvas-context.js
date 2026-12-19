@@ -16,8 +16,6 @@ import {
 } from '../../nodes/execution-mode.js';
 import { fileImportOutput, isOriginalFileImport, normalizeFileImport, normalizeImportNodeType } from '../workflow/file-import.js';
 import { getDynamicNodePorts } from '../../nodes/node-view-factory.js';
-import { readBatchSweep } from '../batch-sweep/batch-sweep.js';
-import { projectBatchSweepSource } from '../batch-sweep/batch-sweep-inputs.js';
 import { getImageEditGuideLabel } from '../../nodes/universal-input-policy.js';
 import { DOUBAO_VIDEO_RATIO_OPTIONS } from '../execution/provider-request-utils.js';
 import { commerceOutputStatus, projectCommerceReferences } from '../ecommerce-image-set/commerce-reference-revision.js';
@@ -41,7 +39,6 @@ export const CANVAS_SCALAR_RULES = Object.freeze({
 });
 
 export const CANVAS_FIELDS = Object.freeze({
-    BatchSweep: ['batchSweep', 'batchSweepSelection'],
     ImageImport: [], ImageGenerate: ['prompt', 'aspect', 'resolution', 'customWidth', 'customHeight', 'quality', 'moderation', 'background', 'generationCount', 'search', 'protocolParams'],
     ImageResize: ['resizeMode', 'scalePercent', 'targetWidth', 'targetHeight', 'keepAspect', 'quality'],
     ImageMerge: ['inputCount'], ImagePreview: [], ImageCompare: [], Text: ['text'],
@@ -156,11 +153,6 @@ export function projectCanvasNode(node, running = false, { groupId = null } = {}
     const readableFields = node.type === 'TextSplit' ? [...fields, 'text'] : fields;
     const parameters = Object.fromEntries(readableFields.filter(key =>
         isParameterValue(node[key])).map(key => [key, node[key]]));
-    if (type === 'BatchSweep') {
-        parameters.batchSweep = readBatchSweep(node.batchSweep ?? node.data?.batchSweep);
-        const round = node.batchSweepRound ?? node.data?.batchSweepRound;
-        if (round) parameters.batchSweepSelection = { roundId: round.id, resultIds: [...(round.selectedResultIds || [])], confirmed: Boolean(round.selectedResultIds?.length) };
-    }
     if (node.type === 'VisualStyle') {
         const { version, ...style } = normalizeVisualStyle(node.visualStyle ?? node.data?.visualStyle);
         Object.assign(parameters, style, { styleDetailLevel: normalizeVisualStyleDetailLevel(node.styleDetailLevel ?? node.data?.styleDetailLevel) });
@@ -205,7 +197,6 @@ export function projectCanvasNode(node, running = false, { groupId = null } = {}
         hasReusableResult,
         running, editable: CANVAS_TYPES.includes(type) && node.isClone !== true,
         patchable: definition?.type === type && node.isClone !== true, parameters,
-        ...(type === 'BatchSweep' && (node.batchSweepRound || node.data?.batchSweepRound) ? { batchSweepRound: cloneCanvasValue(node.batchSweepRound || node.data.batchSweepRound) } : {}),
         ...(commerceDetailPage ? { commerceDetailPage } : {}),
         ...(seedream ? { seedream } : {}),
         ...(fileImport ? { fileImport: {
@@ -224,7 +215,7 @@ export function projectCanvasNode(node, running = false, { groupId = null } = {}
     };
 }
 
-export function createCanvasContext({ workflowId, nodes, connections, groups = [], notes = [], selectedIds = [], mentionedIds = [], runningIds = [], getGenerationContext = null, batchSweepModels = [], estimateRun = null, prepareRunEstimate = null,
+export function createCanvasContext({ workflowId, nodes, connections, groups = [], notes = [], selectedIds = [], mentionedIds = [], runningIds = [], getGenerationContext = null,
     getVideoAspects = null }) {
     const runningNodeIds = new Set(runningIds);
     const validNodeIds = new Set(nodes.map(node => node.id));
@@ -321,7 +312,7 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
             type: source?.type || '', name: source?.name || input.from.nodeId, text, connected: true, active: Boolean(text.trim()),
             editable: source?.type === 'Text' && source.editable && source.enabled && !source.running } : null);
     }
-    const read = ({ offset = 0, nodeIds = [], connectionOffset = 0, textOffset = 0, assetOffset = 0, redactUnsharedNotes = false, runEstimate } = {}) => {
+    const read = ({ offset = 0, nodeIds = [], connectionOffset = 0, textOffset = 0, assetOffset = 0, redactUnsharedNotes = false } = {}) => {
         if (![offset, connectionOffset, textOffset, assetOffset].every(value => Number.isInteger(value) && value >= 0) || !Array.isArray(nodeIds)) throw new Error('画布读取参数无效');
         const candidates = nodeIds.length ? projected.filter(node => nodeIds.includes(node.id)) : projected;
         const page = []; let size = 0;
@@ -349,7 +340,6 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
         const ids = new Set(page.map(node => node.id));
         const related = links.filter(link => ids.has(link.from.nodeId) || ids.has(link.to.nodeId));
         return { nodes: page, connections: related.slice(connectionOffset, connectionOffset + 120),
-            ...(runEstimate !== undefined && estimateRun ? { runEstimate: estimateRun(runEstimate) } : {}),
             groups: cloneCanvasValue(redactUnsharedNotes ? summaryGroups : projectedGroups),
             notes: cloneCanvasValue(redactUnsharedNotes ? summaryNotes : projectedNotes),
             connectionsOmitted: Math.max(0, related.length - connectionOffset - 120),
@@ -358,16 +348,15 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
             total: candidates.length, nextOffset: offset + page.length < candidates.length ? offset + page.length : null };
     };
     const summaryPage = read({ redactUnsharedNotes: true });
-    return { workflowId, nodes: projected, connections: links, groups: projectedGroups, notes: projectedNotes, read, prepareRunEstimate, commerceRunSettings, batchSweepModels,
-        batchSweepSources: nodes.map(projectBatchSweepSource),
+    return { workflowId, nodes: projected, connections: links, groups: projectedGroups, notes: projectedNotes, read, commerceRunSettings,
         summary: { workflowId, totalNodes: projected.length, totalConnections: links.length,
             totalGroups: projectedGroups.length, totalNotes: summaryNotes.length,
             groups: cloneCanvasValue(summaryGroups),
             notes: cloneCanvasValue(summaryNotes),
             orgColors: [...CANVAS_ORG_COLORS],
             types: projected.reduce((counts, node) => ({ ...counts, [node.type]: (counts[node.type] || 0) + 1 }), {}),
-            selectedIds, mentionedIds, page: summaryPage, readOnlyTool: 'canvasRead: {offset?:number,nodeIds?:string[],connectionOffset?:number,textOffset?:number,assetOffset?:number,images?:{nodeId:string,index:number}[],runEstimate?:{nodeIds?:string[],targetNodeId?:string,groupId?:string}}',
-            editableTypes: CANVAS_TYPES, editableFields: CANVAS_FIELDS, creatableTypes: CANVAS_CREATABLE_TYPES, batchSweepModels,
+            selectedIds, mentionedIds, page: summaryPage, readOnlyTool: 'canvasRead: {offset?:number,nodeIds?:string[],connectionOffset?:number,textOffset?:number,assetOffset?:number,images?:{nodeId:string,index:number}[]}',
+            editableTypes: CANVAS_TYPES, editableFields: CANVAS_FIELDS, creatableTypes: CANVAS_CREATABLE_TYPES,
             nodePatchFields: CANVAS_NODE_PATCH_FIELDS, unread: summaryPage.nextOffset !== null || summaryPage.connectionsOmitted > 0 } };
 }
 

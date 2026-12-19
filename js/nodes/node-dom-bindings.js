@@ -1,7 +1,6 @@
 import { imageSizeControlsForVariant } from './image-generation-settings.js';
 import { imageVariantId } from '../features/execution/seedream.js';
 import { bindVisualStyleNode } from './visual-style-view.js';
-import { bindBatchSweepNode } from '../features/batch-sweep/batch-sweep-view.js';
 import { formatSystemPromptPreview } from './types/text-chat.js';
 import { createThinkingControl } from '../features/execution/thinking-control.js';
 import { bindTextNodeReader } from './text-node-reader.js';
@@ -3495,9 +3494,6 @@ ${escapeHtml(part)}</pre>
         }
         else if (type === 'VisualStyle') {
             bindVisualStyleNode(state.nodes.get(id), { state, runToNode, scheduleSave, pushHistory, fitNodeToContent });
-        }
-        else if (type === 'BatchSweep') {
-            bindBatchSweepNode(state.nodes.get(id), { state, scheduleSave, pushHistory, readResultAsset, createImageResultActions, onChange: onConnectionsChanged, runToNode });
         }
         else if (type === 'CameraControl') {
             setupCameraControlNode?.(id, el);

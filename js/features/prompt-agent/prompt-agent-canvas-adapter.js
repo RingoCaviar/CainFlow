@@ -1,8 +1,4 @@
 import { snapshotAssetKey } from './prompt-agent-result-reference.js';
-import { listBatchSweepModels, readBatchSweep } from '../batch-sweep/batch-sweep.js';
-import { confirmBatchSweepSelection, selectedBatchSweepAssets } from '../batch-sweep/batch-sweep-selection.js';
-import { estimateSavedWorkflowCost, prepareCostEstimateTokenCounter } from '../execution/workflow-cost-estimate.js';
-import { resolveCanvasRunInput } from '../canvas-mcp/cainflow-app-actions.js';
 import { imageVariantId } from '../execution/seedream.js';
 import { connectionTopologyChange } from '../../canvas/connection-projection.js';
 import { normalizeVisualStyle, normalizeVisualStyleDetailLevel } from '../visual-style/visual-style.js';
@@ -59,29 +55,22 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
         const controlId = nativeVideoField || controlFields[field];
         return documentRef && getPromptAgentControl(documentRef, node, `${node?.id}-${controlId}`);
     }
-    const context = (mentionedIds = [], { includeSelection = true, selectedIds } = {}) => {
-        const document = { workflowId: getWorkflowId(), nodes: serializeNodes().map(node => {
-            const live = state.nodes?.get(node.id);
-            if (arkVideo(live)) return projectArkVideoCanvasParameters(node);
-            return node.fileImport ? { ...node, fileImportStatus: live?.fileImportStatus } : node;
-        }), connections: cloneCanvasValue(state.connections), groups: Array.from(state.groups?.values?.() || []).map(serializeGroupRecord) };
-        const models = cloneCanvasValue(state.models || []), providers = cloneCanvasValue(state.providers || []);
-        const captured = createCanvasContext({ ...document,
-            batchSweepModels: listBatchSweepModels(models, providers),
-            prepareRunEstimate: () => prepareCostEstimateTokenCounter(models),
-            estimateRun: scope => {
-                if (!scope || typeof scope !== 'object' || Array.isArray(scope) || Object.keys(scope).some(key => !['nodeIds', 'targetNodeId', 'groupId'].includes(key))) {
-                    throw new Error('运行估算范围无效');
-                }
-                return estimateSavedWorkflowCost(document, models, providers, resolveCanvasRunInput(captured, scope));
-            },
+    const context = (mentionedIds = [], { includeSelection = true, selectedIds } = {}) => ({
+        resolveSceneReferenceId: nodeAdapter?.resolveSceneReferenceId,
+        ...createCanvasContext({ workflowId: getWorkflowId(),
+            nodes: serializeNodes().map(node => {
+                const live = state.nodes?.get(node.id);
+                if (arkVideo(live)) return projectArkVideoCanvasParameters(node);
+                return node.fileImport ? { ...node, fileImportStatus: live?.fileImportStatus } : node;
+            }),
+            connections: state.connections,
+            groups: Array.from(state.groups?.values?.() || []).map(serializeGroupRecord),
             notes: Array.from(state.notes?.values?.() || []).map(serializeNoteRecord),
             selectedIds: selectedIds ?? (includeSelection ? [...state.selectedNodes] : []), mentionedIds, runningIds: [...(state.runningNodeIds || [])],
             getGenerationContext: id => nodeAdapter?.getContext(id),
             getVideoAspects: id => Array.from(parameterControl(state.nodes?.get(id), 'aspect')?.options || [])
-                .filter(option => !option.disabled && !option.hidden).map(option => option.value) });
-        return { resolveSceneReferenceId: nodeAdapter?.resolveSceneReferenceId, ...captured };
-    };
+                .filter(option => !option.disabled && !option.hidden).map(option => option.value) })
+    });
     function prepare(plan) {
         normalizePlanInputs(plan);
         return plan;
@@ -391,19 +380,6 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
                         state.nodes.get(nodeId).data.thinking = cloneCanvasValue(selected[id].thinking);
                         state.nodes.get(nodeId).el?._thinkingControl?.refresh();
                         if (!nodeAdapter.applyPromptPlan(patch)) throw new Error('生图参数不兼容');
-                    } else if (step.type === 'BatchSweep') {
-                        if (Object.hasOwn(step.parameters, 'batchSweep')) {
-                            const node = state.nodes.get(nodeId);
-                            node.data.batchSweep = readBatchSweep(step.parameters.batchSweep);
-                            node.refreshBatchSweep?.();
-                        }
-                        if (Object.hasOwn(step.parameters, 'batchSweepSelection')) {
-                            const node = state.nodes.get(nodeId);
-                            const round = confirmBatchSweepSelection(node.data.batchSweepRound, step.parameters.batchSweepSelection);
-                            selectedBatchSweepAssets({ ...node, data: { ...node.data, batchSweepRound: round } });
-                            node.data.batchSweepRound = round;
-                            node.refreshBatchSweep?.();
-                        }
                     } else if (step.type === 'VisualStyle') {
                         if (state.isRunning) throw new Error('请等待工作流运行结束后修改画面风格。');
                         const node = state.nodes.get(nodeId);

@@ -22,9 +22,54 @@ test('asset kit displays managed images and inserts an independently owned file 
             return (await response.json()).result;
         };
         const { entry } = await call('add', { assetKey: key, name: 'Reusable red', group: 'References' });
+        const extras = [];
+        for (const color of ['blue', 'green', 'orange', 'yellow']) {
+            const image = await readFile(new URL(`./fixtures/reference-${color}.png`, import.meta.url));
+            const result = await fetch(app.server.baseUrl + '/api/storage/media-assets', {
+                method: 'PUT', headers: { 'Content-Type': 'image/png',
+                    'X-CainFlow-Media-Owner-Type': 'test-fixture', 'X-CainFlow-Media-Owner-Id': 'kit-' + color }, body: image
+            }).then(response => response.json());
+            extras.push((await call('add', { assetKey: result.asset.asset_key, name: color, group: 'Palette' })).entry);
+        }
         await app.evaluate("document.getElementById('btn-asset-kit').click()");
+        await app.waitFor("document.querySelectorAll('#asset-kit-items img').length === 5");
+        assert.equal(await app.evaluate(`(() => {
+            const [first, second] = document.querySelectorAll('.asset-kit-item');
+            return first.offsetTop === second.offsetTop && first.scrollWidth <= first.clientWidth;
+        })()`), true);
+        await app.evaluate(`document.querySelector('.asset-kit-item img').click();
+            document.querySelectorAll('.asset-kit-item')[2].dispatchEvent(new MouseEvent('click',{shiftKey:true,bubbles:true}))`);
+        assert.equal(await app.evaluate("document.querySelectorAll('.asset-kit-item.selected input:checked').length"), 3);
+        assert.equal(await app.evaluate("document.getElementById('asset-kit-all').indeterminate"), true);
+        await app.waitFor("document.querySelector('.asset-kit-item img').getBoundingClientRect().right < innerWidth");
+        await new Promise(resolve => setTimeout(resolve, 200));
+        const { x, y } = await app.evaluate("document.querySelector('.asset-kit-item img').getBoundingClientRect().toJSON()");
+        await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: x + 45, y: y + 32, button: 'left', clickCount: 1 });
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 39, y: y + 32, buttons: 1, button: 'left' });
+        await app.waitFor("document.querySelector('.asset-kit-drag b')?.textContent === '3 项'");
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 266, y: 218, buttons: 1, button: 'left' });
+        assert.equal(await app.evaluate("document.querySelector('.asset-kit-drag').getBoundingClientRect().left"), 276);
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 266, y: 218, button: 'left', clickCount: 1 });
+        await app.waitFor("document.querySelectorAll('#nodes-layer .node').length === 3 && !document.querySelector('.asset-kit-drag')");
+        const rect = await app.evaluate("document.querySelector('#nodes-layer .node').getBoundingClientRect().toJSON()");
+        assert.ok(Math.abs(rect.x - 266) < 3 && Math.abs(rect.y - 218) < 3, JSON.stringify(rect));
+        assert.equal(await app.evaluate("document.querySelectorAll('.asset-kit-item.selected').length"), 3);
+        await app.waitFor("document.querySelector('#toast-container')?.textContent.includes('已插入素材')");
+        await app.evaluate("document.getElementById('asset-kit-close').click()");
+        await app.evaluate("document.getElementById('canvas-container').dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true,cancelable:true}))");
+        await app.waitFor("document.querySelectorAll('#nodes-layer .node').length === 0");
+        await app.evaluate("document.getElementById('btn-asset-kit').click()");
+        await app.evaluate("document.getElementById('asset-kit-all').click();document.getElementById('asset-kit-all').click()");
+        assert.equal(await app.evaluate("document.querySelectorAll('.asset-kit-item.selected').length"), 0);
+        await app.evaluate("document.getElementById('asset-kit-all').click()");
+        await app.evaluate("{const filter=document.getElementById('asset-kit-filter');filter.value='References';filter.dispatchEvent(new Event('change'))}");
+        await app.waitFor("document.getElementById('asset-kit-count').textContent.includes('已选 5 项（含其他筛选下的 4 项）')");
+        await app.evaluate("document.getElementById('asset-kit-clear').click()");
+        assert.equal(await app.evaluate("document.getElementById('asset-kit-insert').disabled"), true);
+        for (const extra of extras) await call('delete', { id: extra.id });
         await app.waitFor("document.querySelector('#asset-kit-items .asset-kit-item')?.textContent.includes('Reusable red')");
         await app.evaluate("document.querySelector('#asset-kit-items input[type=checkbox]').click();document.getElementById('asset-kit-insert').click()");
+        await app.waitFor("document.querySelectorAll('#nodes-layer .node').length === 1");
         await app.waitFor("document.querySelector('#toast-container')?.textContent.includes('已插入素材')");
         assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer .node').length"), 1);
         await app.evaluate("document.querySelector('#nodes-layer .node').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:200,clientY:200}))");

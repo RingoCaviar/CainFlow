@@ -199,7 +199,8 @@ export function createClipboardControllerApi({
         const mousePos = options.position && Number.isFinite(options.position.x) && Number.isFinite(options.position.y)
             ? options.position
             : state.mouseCanvas;
-        const clip = state.clipboard;
+        const clip = state.clipboard.nodes?.some(node => node.type === 'BatchSweep')
+            ? migrateLegacyWorkflowData(state.clipboard) : state.clipboard;
         const canvasOrgApi = getCanvasOrgApi?.();
 
         if (clip.kind === 'group' && clip.group && canvasOrgApi) {

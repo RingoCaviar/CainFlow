@@ -259,11 +259,16 @@ html:root #canvas-container .node.image-first-card {
     min-height: 0;
 }
 
+/* Reserve the external title row even before hover so status stays still. */
+.node:is(.image-first-card, .node-text) {
+    --node-title-row: 28px;
+}
+
 html:root #canvas-container .node:is(.image-first-card, .node-text) > :is(.node-header, .image-first-card-name) {
     position: absolute;
     inset: auto 0 100%;
     display: none;
-    min-height: 28px;
+    min-height: var(--node-title-row);
     height: auto;
     box-sizing: border-box;
     padding: 2px 8px;
@@ -1761,34 +1766,6 @@ html:root #canvas-container .node.node-generate.image-first-card > .node-body { 
 
 /* Compact editors reuse the original controls and leave canvas-card geometry alone. */
 .image-parameter-panel .node-field { gap: 4px; margin: 0; }
-.batch-sweep-settings { display: grid; gap: 12px; padding: 4px; }
-.batch-sweep-settings section.node-field { display: grid; gap: 6px; }
-.batch-sweep-settings label { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.batch-sweep-settings label:has(textarea) { align-items: stretch; flex-direction: column; }
-.batch-sweep-settings label input[type="text"] { flex: 1; min-width: 0; }
-.batch-sweep-settings details { min-width: 0; }
-.batch-sweep-settings details > summary { cursor: pointer; margin-block: 4px; }
-.batch-sweep-settings :is(p, span) { overflow-wrap: anywhere; }
-.batch-sweep-summary { padding: 12px; color: var(--text-secondary); }
-.batch-sweep-results { padding: 4px 12px; color: var(--text-secondary); }
-.batch-sweep-thumbnails { display: flex; gap: 4px; overflow-x: auto; }
-.batch-sweep-thumbnails img { flex: 0 0 56px; width: 56px; height: 56px; object-fit: cover; border-radius: 6px; }
-.batch-contact-sheet { width: min(94vw, 1100px); max-height: 90dvh; padding: 16px; border: 1px solid var(--panel-border); border-radius: 12px; background: var(--panel-bg); color: var(--text-primary); overflow: auto; }
-.batch-contact-sheet::backdrop { background: var(--overlay-backdrop); }
-.batch-contact-sheet :is(header, footer, .batch-contact-toolbar) { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 8px 0; }
-.batch-contact-sheet h2 { margin: 0; font-size: 18px; }
-.batch-contact-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
-.batch-contact-card { max-width: 100%; min-width: 0; border-radius: 8px; background: var(--panel-control-bg); padding: 8px; }
-.batch-contact-card p { overflow-wrap: anywhere; }
-.batch-contact-card.is-rejected .batch-contact-image { opacity: .5; }
-.batch-sweep-thumbnails button { padding: 0; background: transparent; border: 0; cursor: zoom-in; }
-.batch-contact-image { display: block; width: 100%; padding: 0; background: transparent; border: 0; cursor: zoom-in; }
-.batch-contact-image img { width: 100%; height: 180px; object-fit: contain; display: block; }
-.batch-contact-grid.is-comparison { display: flex; overflow-x: auto; }
-.batch-contact-grid.is-comparison .batch-contact-card { flex: 1 0 min(42vw, 420px); }
-.batch-contact-grid.is-zoomed { grid-template-columns: 1fr; }
-.batch-contact-grid.is-zoomed img { height: min(60dvh, 640px); }
-.batch-contact-actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .image-parameter-panel .node-parameter-grid { gap: 10px 12px; }
 .image-parameter-panel .node-advanced-parameters { padding: 0; border: 0; background: transparent; }
 .image-parameter-panel .image-parameter-setting-bar button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

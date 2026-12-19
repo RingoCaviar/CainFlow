@@ -20,6 +20,39 @@ async function pressCtrlK(app) {
     await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'k', code: 'KeyK', modifiers: 2 });
 }
 
+test('palette opens real panels and workflow file actions', { timeout: 45000 }, async () => {
+    await withAppBrowser(baseSession, async app => {
+        async function run(command, query) {
+            await pressCtrlK(app);
+            await app.waitFor("document.activeElement.classList.contains('command-palette-input')");
+            await app.send('Input.insertText', { text: query });
+            await app.evaluate(`document.querySelector('[data-command-id="action:${command}"]').click()`);
+        }
+        await app.evaluate(`document.addEventListener('click', e => {
+            if (e.target.matches('#import-file, a[download]')) {
+                e.preventDefault();
+                window.fileAction = e.target.download || e.target.id;
+            }
+        }, true)`);
+        await run('import-workflow', '导入工作流');
+        assert.equal(await app.evaluate('window.fileAction'), 'import-file');
+        await run('export-workflow', '导出当前工作流');
+        assert.match(await app.evaluate('window.fileAction'), /^CainFlow_Project_.*\.json$/);
+        for (let i = 0; i < 2; i++) {
+            await run('open-asset-kit', '素材夹');
+            assert.equal(await app.evaluate("document.getElementById('asset-kit-drawer').classList.contains('active')"), true);
+        }
+        await run('open-history', '生成历史');
+        await app.waitFor("document.querySelector('#history-sidebar.active')");
+        await run('open-help', '快捷键');
+        await app.waitFor("document.querySelector('#help-panel.active')");
+        await run('open-agent', 'Agent');
+        await app.waitFor("document.querySelector('#prompt-agent-panel.active')");
+        await run('open-settings', '设置');
+        await app.waitFor("!document.querySelector('#settings-modal').classList.contains('hidden')");
+    });
+});
+
 test('Ctrl+K opens from canvas and text inputs, toggles closed with focus restore, ignores composition and higher modals', { timeout: 45000 }, async () => {
     await withAppBrowser(baseSession, async app => {
         // 1. Open from inside a node textarea, toggle close restores focus to that textarea

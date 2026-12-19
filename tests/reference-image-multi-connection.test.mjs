@@ -28,6 +28,23 @@ const requestUtilsSource = await readFile(new URL('../js/features/execution/prov
 const contextMenuSource = await readFile(new URL('../js/features/ui/context-menu-controller.js', import.meta.url), 'utf8');
 const indexSource = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 
+test('retired experiments keep saved images in isolated previews without publishing them downstream', () => {
+    const original = { nodes: [
+        { id: 'empty', type: 'BatchSweep' },
+        { id: 'done', type: 'BatchSweep', mediaAssetKeys: ['media:a', 'media:b'] },
+        { id: 'out', type: 'ImagePreview' }
+    ], groups: [{ nodeIds: ['empty', 'done'] }],
+    connections: [{ from: { nodeId: 'done', port: 'image' }, to: { nodeId: 'out', port: 'image' } }] };
+    const migrated = migrateLegacyWorkflowData(original);
+    assert.deepEqual(migrated.nodes.map(node => node.type), ['ImagePreview', 'ImagePreview']);
+    assert.deepEqual(migrated.nodes[0].mediaAssetKeys, ['media:a', 'media:b']);
+    assert.equal(migrated.nodes[0].executionMode, 'freeze');
+    assert.deepEqual(migrated.groups[0].nodeIds, ['done']);
+    assert.equal(migrated.connections.length, 0);
+    assert.deepEqual(migrateLegacyWorkflowData(migrated), migrated);
+    assert.equal(original.nodes[1].type, 'BatchSweep');
+});
+
 test('reference image nodes expose one ordered multi-connection input', () => {
     assert.deepEqual(getReferenceImageInputPorts({}, 'ImageGenerate'), [
         { name: 'referenceImages', type: 'image', label: '参考图', multiple: true }

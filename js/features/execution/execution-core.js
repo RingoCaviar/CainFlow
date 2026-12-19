@@ -1,11 +1,6 @@
 import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl, originalFileRequestHeaders } from '../workflow/file-import.js';
 import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileMime, modelFileRejection, prepareModelFileAttachments, previewFileAttachments } from './model-file-attachments.js';
 import { normalizeVisualStyle, resolveVisualStyle, visualStyleKey, VISUAL_STYLE_FIELDS } from '../visual-style/visual-style.js';
-import { reserveRunCost } from './run-cost-guard.js';
-import { batchSweepResultKeys, batchSweepRoundFields, captureBatchSweepReferences, executeBatchSweepImageCombination, loadBatchSweepReferences, resolveBatchSweepRetry, runBatchSweepRound } from '../batch-sweep/batch-sweep-runner.js';
-import { createHistoricalRequestRecorder } from '../statistics/historical-request-cost.js';
-import { selectedBatchSweepImages } from '../batch-sweep/batch-sweep-selection.js';
-import { projectBatchSweepSource, readBatchSweepInputs } from '../batch-sweep/batch-sweep-inputs.js';
 import { resolveCommerceImageSetStyle } from '../ecommerce-image-set/commerce-art-direction.js';
 import { analyzeVisualStyle } from '../visual-style/visual-style-analysis.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
@@ -628,7 +623,7 @@ export function createExecutionCoreApi({
                         body.layer_decomposition && item.z_index > 0 ? 'png' : body.output_format);
                     return result.dataUrl || (result.url && await blobToDataUrl(await downloadGeneratedImage(result.url, signal)));
                 } });
-            }, { nodeType: 'ImageGenerate', onOutcome: finish, costUsage: { signal, requestBody: body } }).finally(async () => {
+            }, { nodeType: 'ImageGenerate', onOutcome: finish }).finally(async () => {
                 if (run.unpublished.size) {
                     const assets = [...run.unpublished.keys()];
                     await releaseWorkflowNodeMediaAssets(assets, workflowId, id);
@@ -1176,12 +1171,6 @@ export function createExecutionCoreApi({
             throw new Error('找不到要重试的图片，请重新打开生成结果。');
         }
 
-        const batchSweepRetry = runInput.batchSweepRetry;
-        if (batchSweepRetry) {
-            const target = state.nodes.get(targetNodeId);
-            if (mode !== 'target-node' || target?.type !== 'BatchSweep' || target.isClone || isNodeFrozen(target) || isNodeDisabled(target)) throw new Error('请选择未锁定的批量实验节点继续');
-            resolveBatchSweepRetry(target.data.batchSweepRound, batchSweepRetry);
-        }
         return {
             mode,
             targetNodeId,
@@ -1190,7 +1179,7 @@ export function createExecutionCoreApi({
             ...(refreshTextChat ? { refreshTextChatNodeId } : {}),
             ...(runInput.agentSequential === true ? { agentSequential: true } : {}),
             ...(mode === 'selected-only' && runInput.imageBatch === true ? { imageBatch: true } : {}),
-            ...(['agent', 'mcp'].includes(runInput.requestSource) ? { requestSource: runInput.requestSource } : {}),
+            ...(runInput.requestSource === 'agent' ? { requestSource: 'agent' } : {}),
             ...(commerceTargeted ? {
                 commerceNodeId, commerceAction,
                 ...(typeof commerceShotId === 'string' ? { commerceShotId } : {}),
@@ -1200,7 +1189,6 @@ export function createExecutionCoreApi({
             } : {}),
             ...(visualStyleFields ? { visualStyleFields: [...new Set(visualStyleFields)] } : {}),
             ...(imageRetry ? { imageRetryNodeId, imageRetryIndex, imageRetryBatchId } : {}),
-            ...(batchSweepRetry ? { batchSweepRetry } : {}),
             ...(Array.isArray(runInput.includedAutoSaveNodeIds) ? {
                 includedAutoSaveNodeIds: [...new Set(runInput.includedAutoSaveNodeIds.filter((id) => (
                     typeof id === 'string' && state.nodes.has(id)
@@ -1274,9 +1262,6 @@ export function createExecutionCoreApi({
 
     function getCachedOutputValue(node, portName, resolvedInputs) {
         if (!node || isNodeDisabled(node)) return undefined;
-        if (node.type === 'BatchSweep' && portName === 'image') {
-            try { return selectedBatchSweepImages(node, getCanonicalImageList(node)); } catch { return undefined; }
-        }
         if (isNodeBypassed(node)) {
             const resolved = resolveBypassUpstreamEdge(state, node, portName);
             if (resolved.status === 'resolved') {
@@ -1474,24 +1459,53 @@ export function createExecutionCoreApi({
         return { modelCfg, apiCfg, protocol };
     }
 
+    function recordProviderNodeRequest(node, apiCfg, modelCfg, url, responseOrOptions = {}, options = {}) {
+        const response = responseOrOptions && typeof responseOrOptions === 'object' && 'ok' in responseOrOptions
+            ? responseOrOptions
+            : null;
+        const finalOptions = response ? options : responseOrOptions;
+        recordNodeRequest({
+            nodeId: node?.id || '',
+            nodeType: node?.type || finalOptions?.nodeType || '',
+            providerId: apiCfg?.id || '',
+            providerName: apiCfg?.name || apiCfg?.id || '',
+            modelName: modelCfg?.name || modelCfg?.modelId || '',
+            modelId: modelCfg?.id || '',
+            url,
+            status: response ? response.status : finalOptions?.status,
+            success: response ? response.ok : finalOptions?.success === true
+        });
+    }
+
+    function createProviderRequestOutcomeRecorder(node, apiCfg, modelCfg, url, options = {}) {
+        let recorded = false;
+        return (success, extra = {}) => {
+            if (recorded) return;
+            recorded = true;
+            recordProviderNodeRequest(node, apiCfg, modelCfg, url, {
+                ...options,
+                ...extra,
+                success: success === true
+            });
+        };
+    }
+
     function getProviderRequestFailureStatus(error) {
         const status = Number(error?.serverResponse?.status ?? error?.details?.status);
         return Number.isFinite(status) ? status : undefined;
     }
 
     async function runTrackedProviderRequest(node, apiCfg, modelCfg, url, requestFn, { onOutcome, ...options } = {}) {
-        await reserveRunCost(state, node, modelCfg, apiCfg, options.costUsage);
-        const recordOutcome = createHistoricalRequestRecorder({ node, model: modelCfg, provider: apiCfg, url,
-            workflowId: getActiveWorkflowId(), overrides: options.costUsage, recordRequest: recordNodeRequest });
+        const recordOutcome = createProviderRequestOutcomeRecorder(node, apiCfg, modelCfg, url, options);
         let result;
         try {
             result = await requestFn();
         } catch (error) {
-            recordOutcome(false, options.observedResult?.(), getProviderRequestFailureStatus(error), error?.name === 'AbortError' ? 'cancelled' : 'failed');
+            recordOutcome(false, { status: getProviderRequestFailureStatus(error) });
             onOutcome?.(false, error);
             throw error;
         }
-        recordOutcome(true, options.observedResult?.() ?? result);
+        recordOutcome(true);
         onOutcome?.(true);
         return result;
     }
@@ -1991,8 +2005,7 @@ export function createExecutionCoreApi({
                     description: commerceDetailDirection,
                     runRequest: (request, execute, shot) => {
                         const onOutcome = startCommerceRequestLog(node, request, { action: commerceAction, shot, signal });
-                        let observed;
-                        return runTrackedProviderRequest(node, request.provider, request.model, sanitizeRequestUrl(request.url), () => execute(result => { observed = result; }), { onOutcome, costUsage: { signal, requestBody: request.requestBody }, observedResult: () => observed });
+                        return runTrackedProviderRequest(node, request.provider, request.model, sanitizeRequestUrl(request.url), execute, { onOutcome });
                     } });
                 signal?.throwIfAborted();
                 const current = normalizeCommerceImageSetState(node.data?.commerceImageSet);
@@ -2448,12 +2461,11 @@ export function createExecutionCoreApi({
             const onOutcome = startWorkflowImageRequestLog(node, requestForLog, {
                 title: `产品精修 · 分析原图 · ${analysisModel.name || analysisModel.modelId}`, operation: 'analyze', signal
             });
-            let observedAnalysis;
             const analysis = await runTrackedProviderRequest(node, analysisProvider, analysisModel, sanitizeRequestUrl(request.url), async () => {
-                observedAnalysis = await requestChatCompletion(request, { fetchRef, headers, signal });
+                const { text } = await requestChatCompletion(request, { fetchRef, headers, signal });
                 signal?.throwIfAborted();
-                return parseProductRetouchAnalysis(observedAnalysis.text);
-            }, { onOutcome, costUsage: { signal, requestBody: request.requestBody }, observedResult: () => observedAnalysis });
+                return parseProductRetouchAnalysis(text);
+            }, { onOutcome });
             signal?.throwIfAborted();
             node.productRetouchStage = 'retouching';
             node.data.productRetouchAnalysis = analysis;
@@ -2520,49 +2532,6 @@ export function createExecutionCoreApi({
     }
 
     const nodeHandlers = {
-        BatchSweep: async (node, inputs, signal, { batchSweepRetry } = {}) => {
-            const workflowId = getActiveWorkflowId();
-            const existingRound = batchSweepRetry ? node.data.batchSweepRound : undefined;
-            const oldKeys = existingRound ? batchSweepResultKeys(existingRound) : [];
-            const images = new Map(await Promise.all(oldKeys.map(async key => [key, await getImageAsset(key)])));
-            const references = existingRound ? await loadBatchSweepReferences(existingRound, getImageAsset) : normalizeImageList(inputs.referenceImages);
-            const prompts = [inputs.prompt].flat().filter(value => typeof value === 'string');
-            const publishRound = round => {
-                const fields = batchSweepRoundFields(round);
-                Object.assign(node.data, fields, { imageList: fields.mediaAssetKeys.map(key => images.get(key)).filter(Boolean) });
-                node.refreshBatchSweep?.();
-                onNodeResultUpdated(node.id);
-                scheduleSave();
-            };
-            const projectedReferences = readBatchSweepInputs(new Map([...state.nodes.values()].map(source => [source.id, projectBatchSweepSource(source)])), state.connections, node.id).references;
-            const referenceIdentities = existingRound?.referenceIdentities ?? await captureBatchSweepReferences(references, projectedReferences, async image => {
-                const asset = await saveWorkflowNodeMediaAsset(image, workflowId, node.id, node.activeMediaOperationId);
-                if (!asset?.asset_key) throw new Error('实验原始参考图未能保存');
-                rememberWorkflowMediaOperation(node, [asset]);
-                return asset.asset_key;
-            });
-            const round = await runBatchSweepRound(node.data.batchSweep, { models: state.models, providers: state.providers, prompts, references, referenceIdentities, signal,
-                existingRound, retry: batchSweepRetry,
-                onUpdate: publishRound,
-                execute: async (combination, publish) => {
-                    const publishImage = async (image, metadata) => {
-                        signal?.throwIfAborted();
-                        await saveImageGenerationHistoryEntry({ nodeId: node.id, image, prompt: combination.prompt, model: combination.modelId });
-                        const asset = await saveWorkflowNodeMediaAsset(image, workflowId, node.id, node.activeMediaOperationId);
-                        if (!asset?.asset_key) throw new Error('实验图片未能保存');
-                        rememberWorkflowMediaOperation(node, [asset]);
-                        images.set(asset.asset_key, image);
-                        return publish({ assetKey: asset.asset_key, requestIndex: metadata?.requestIndex, imageIndex: metadata?.image_index, ...(metadata?.group ? { group: metadata.group } : {}) });
-                    };
-                    await executeBatchSweepImageCombination(node, combination, {
-                        state: { ...state, recordModelRequest: recordNodeRequest }, signal, resolveMentions: resolveRequestMentions,
-                        requestProvider: request => fetchRef('/proxy', { method: 'POST', headers: getProxyHeaders(request.url, request.method, request.headers), body: request.body, signal: request.signal })
-                    }, publishImage);
-                }
-            });
-            if (!batchSweepResultKeys(round).length && !signal?.aborted) throw new Error('批量实验尚无成功结果');
-            return { image: [] };
-        },
         ECommerceImageSet: executeCommerceImageSet,
         VisualStyle: async (node, inputs, signal, { visualStyleFields } = {}) => {
             if (visualStyleFields) {
@@ -2574,8 +2543,7 @@ export function createExecutionCoreApi({
                         const onOutcome = startWorkflowImageRequestLog(node, request, {
                             title: `画面风格 · 提取风格 · ${request.model.name || request.model.modelId}`, operation: 'analyze-style', signal
                         });
-                        let observed;
-                        return runTrackedProviderRequest(node, request.provider, request.model, sanitizeRequestUrl(request.url), () => execute(result => { observed = result; }), { onOutcome, costUsage: { signal, requestBody: request.requestBody }, observedResult: () => observed });
+                        return runTrackedProviderRequest(node, request.provider, request.model, sanitizeRequestUrl(request.url), execute, { onOutcome });
                     } });
                 if (visualStyleKey(node.data.visualStyle) !== before) throw new Error('风格已编辑，请重新提取。');
                 node.data.visualStyle = style;
@@ -2753,7 +2721,6 @@ export function createExecutionCoreApi({
                     const runSingleGeneration = async (nextGenerationIndex) => {
                         let finishRequestLog;
                         const requestUrl = prepared ? sanitizeRequestUrl(url) : url;
-                        let observedResponse;
                         return runTrackedProviderRequest(node, apiCfg, modelCfg, requestUrl, async () => {
                             const requestBody = requestPlan.buildBody(attachments);
                             if (!prepared) showToast(
@@ -2819,7 +2786,6 @@ export function createExecutionCoreApi({
                                 result = await parseJsonResponseOrThrow(response, { apiCfg, modelCfg, url, requestBody: loggedRequestBody });
                             }
                             if (!result) throw new Error('API 返回了空的 JSON 响应');
-                            observedResponse = result;
 
                             let imageData = '';
                             const imageResult = extractImageResult(apiCfg, result, modelCfg, requestBody.output_format);
@@ -2849,8 +2815,6 @@ export function createExecutionCoreApi({
                             return imageData;
                         }, {
                             nodeType: 'ImageGenerate',
-                            costUsage: { signal, settings },
-                            observedResult: () => observedResponse,
                             onOutcome: prepared ? (success, error) => finishRequestLog?.(success, error) : undefined
                         });
                     };
@@ -3044,8 +3008,8 @@ export function createExecutionCoreApi({
                             throw err;
                         }
 
-                        return { imageData, payload: result, metadata: protocol === 'seedream' ? seedreamResultMetadata(result, response.headers) : undefined };
-                    }, { nodeType: 'ImageGenerate', costUsage: { signal, settings, requestBody } });
+                        return { imageData, metadata: protocol === 'seedream' ? seedreamResultMetadata(result, response.headers) : undefined };
+                    }, { nodeType: 'ImageGenerate' });
 
                     const imageData = requestResult.imageData;
                     await saveImageGenerationHistoryEntry({
@@ -3239,7 +3203,7 @@ export function createExecutionCoreApi({
                             throw err;
                         }
                         return resultText;
-                    }, { nodeType: 'TextChat', costUsage: { signal, requestBody }, observedResult: () => jsonResponse });
+                    }, { nodeType: 'TextChat' });
                 } else {
                     const headers = getProxyHeaders(url, 'POST', {
                         ...diagnosticHeaders,
@@ -3281,7 +3245,7 @@ export function createExecutionCoreApi({
                             throw err;
                         }
                         return resultText;
-                    }, { nodeType: 'TextChat', costUsage: { signal, requestBody }, observedResult: () => jsonResponse });
+                    }, { nodeType: 'TextChat' });
                 }
 
                 if (!responseText) {

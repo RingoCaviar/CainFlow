@@ -174,6 +174,7 @@ test('the same anchored picker searches the catalog and compatible connection ta
         await app.evaluate("document.getElementById('canvas-container').focus()");
         await key('n', 1);
         await app.waitFor(`document.activeElement.matches('${input}')`);
+        assert.equal(await app.evaluate("document.querySelector('#btn-interactive-starter, #interactive-starter, .node-picker-result[data-type=BatchSweep]') === null"), true);
         await app.send('Input.insertText', { text: 'TextSplit' });
         assert.deepEqual(await app.evaluate(`[...document.querySelectorAll('${picker} .node-picker-result')].map(row=>row.dataset.type)`), ['TextSplit']);
         await key('Escape');
@@ -231,7 +232,7 @@ test('dragging an image output onto blank canvas creates a node with an immediat
     });
 });
 
-const allTypes = ['ImageImport', 'ImageCompare', 'ImageMerge', 'ImageResize', 'ColorReset', 'ImageGenerate', 'BatchSweep', 'ECommerceImageSet', 'ProductRetouch', 'VideoGenerate', 'CameraControl', 'CustomParams', 'TextChat', 'ArkInference', 'Text', 'TextMerge', 'TextSplit', 'ImagePreview', 'VisualStyle'];
+const allTypes = ['ImageImport', 'ImageCompare', 'ImageMerge', 'ImageResize', 'ColorReset', 'ImageGenerate', 'ECommerceImageSet', 'ProductRetouch', 'VideoGenerate', 'CameraControl', 'CustomParams', 'TextChat', 'ArkInference', 'Text', 'TextMerge', 'TextSplit', 'ImagePreview', 'VisualStyle'];
 
 test('an original image can be wired through the canvas universal image input', { timeout: 30000 }, async () => {
     await withAppBrowser({ ...session, nodes: [
@@ -262,12 +263,12 @@ test('a connection created under a hovered node loses emphasis when the pointer 
 });
 
 const inputCandidates = {
-    image: ['ImageCompare', 'ImageMerge', 'ImageResize', 'ColorReset', 'ImageGenerate', 'BatchSweep', 'ECommerceImageSet', 'ProductRetouch', 'VideoGenerate', 'CameraControl', 'TextChat', 'ImagePreview', 'VisualStyle'],
-    text: ['ImageGenerate', 'BatchSweep', 'VideoGenerate', 'TextChat', 'ArkInference', 'Text', 'TextMerge', 'TextSplit'],
+    image: ['ImageCompare', 'ImageMerge', 'ImageResize', 'ColorReset', 'ImageGenerate', 'ECommerceImageSet', 'ProductRetouch', 'VideoGenerate', 'CameraControl', 'TextChat', 'ImagePreview', 'VisualStyle'],
+    text: ['ImageGenerate', 'VideoGenerate', 'TextChat', 'ArkInference', 'Text', 'TextMerge', 'TextSplit'],
     params: ['ImageGenerate', 'VideoGenerate', 'TextChat', 'ArkInference'], video: [], style: ['ImageGenerate', 'ECommerceImageSet']
 };
 const outputCandidates = {
-    image: ['ImageImport', 'ImageCompare', 'ImageMerge', 'ImageResize', 'ColorReset', 'ImageGenerate', 'BatchSweep', 'ECommerceImageSet', 'ProductRetouch', 'ImagePreview'],
+    image: ['ImageImport', 'ImageCompare', 'ImageMerge', 'ImageResize', 'ColorReset', 'ImageGenerate', 'ECommerceImageSet', 'ProductRetouch', 'ImagePreview'],
     text: ['CameraControl', 'TextChat', 'ArkInference', 'Text', 'TextMerge', 'TextSplit'],
     params: ['CustomParams'], video: ['VideoGenerate'], style: ['VisualStyle'], file: [], any: allTypes
 };

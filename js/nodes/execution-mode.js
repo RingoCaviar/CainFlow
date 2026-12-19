@@ -3,8 +3,6 @@
  * 供节点生命周期、执行计划、运行器、内置 Agent、Canvas MCP 与运行态可视化共用。
  */
 
-import { selectedBatchSweepAssets } from '../features/batch-sweep/batch-sweep-selection.js';
-
 export const NODE_EXECUTION_MODES = Object.freeze({
     ACTIVE: 'active',
     DISABLED: 'disabled',
@@ -129,10 +127,6 @@ export function supportsNodeFreeze(type) {
 
 export function hasNodeMissingFrozenAsset(node) {
     if (!node || typeof node !== 'object') return false;
-    if (node.type === 'BatchSweep') {
-        try { selectedBatchSweepAssets(node); return false; }
-        catch { return true; }
-    }
     if (node.data?.mediaAssetMissing === true) return true;
     if (Array.isArray(node.data?.mediaIntegrity?.missingItems) && node.data.mediaIntegrity.missingItems.length > 0) {
         return true;
@@ -164,8 +158,9 @@ function hasNonEmptyImageResult(node) {
 
 function hasNonEmptyVideoResult(node) {
     const data = node.data || {};
-    if (hasNonEmptyString(data.video)) return true;
-    if (Array.isArray(data.videos) && data.videos.some(hasNonEmptyString)) return true;
+    const hasVideo = value => hasNonEmptyString(value) || hasNonEmptyString(value?.url) || hasNonEmptyString(value?.assetKey);
+    if (hasVideo(data.video) || hasNonEmptyString(data.videoUrl)) return true;
+    if (Array.isArray(data.videos) && data.videos.some(hasVideo)) return true;
     if (hasNonEmptyString(data.videoAssetKey)) return true;
     if (Array.isArray(data.mediaAssetKeys) && data.mediaAssetKeys.some(hasNonEmptyString)) return true;
     return false;
@@ -188,10 +183,6 @@ function hasNonEmptyStyleResult(node) {
 
 export function hasNodeReusableResult(node) {
     if (!node || !supportsNodeFreeze(node.type)) return false;
-    if (node.type === 'BatchSweep') {
-        try { return selectedBatchSweepAssets(node).length > 0; }
-        catch { return false; }
-    }
     if (hasNodeMissingFrozenAsset(node)) return false;
     if (node.isFailed === true) return false;
     const succeededOrFrozen = node.isSucceeded === true || isNodeFrozen(node);
@@ -205,8 +196,9 @@ export function hasNodeReusableResult(node) {
         case 'ImageCompare':
         case 'ImageMerge':
         case 'ImagePreview':
-        case 'ImageSave':
             return succeededOrFrozen && hasNonEmptyImageResult(node);
+        case 'ImageSave':
+            return succeededOrFrozen && (hasNonEmptyImageResult(node) || hasNonEmptyVideoResult(node));
         case 'VideoGenerate':
             return succeededOrFrozen && hasNonEmptyVideoResult(node);
         case 'TextChat':

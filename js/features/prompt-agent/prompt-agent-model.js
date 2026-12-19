@@ -18,7 +18,6 @@ import { seedreamParameterMode, imageRequestProtocolFields, normalizePromptAgent
 import { getAgentSearchAvailability, normalizeAgentSearch, getConversationSearchSources } from './prompt-agent-search-data.js';
 import { searchPromptAgent } from './prompt-agent-search.js';
 import { normalizeCanvasPlan } from './prompt-agent-canvas-plan.js';
-import { normalizeProposalGroup, requestedProposalCount } from './prompt-agent-proposal-group.js';
 import { hasMutatingOrgOperations } from './prompt-agent-canvas-org-plan.js';
 import { CANVAS_CREATABLE_TYPES } from './prompt-agent-canvas-context.js';
 import { buildCanvasImageBatch, selectedCanvasImageBatchSources } from './prompt-agent-canvas-image-batch.js';
@@ -511,7 +510,7 @@ export async function createPromptAgentModelReply({
     autoCompactTokenLimit,
     model, models = [], imageModels = models, providers = [], providerId = '', recordRequest, workflowId, fetchRef = fetch, headers = {}, getHeaders = null, signal,
     searchSettings = { mode: 'auto', modelId: '' }, searchRef = searchPromptAgent, onSearchStatus = () => {}, canvasContext = null,
-    getCanvasImage = async () => null, onContextImages = () => {}, authorizeReviewCost, proposalRetry = false
+    getCanvasImage = async () => null, onContextImages = () => {}
 } = {}) {
     // Capture all configuration once, including provider order and endpoints.
     [model, models, imageModels, providers, searchSettings] = JSON.parse(JSON.stringify([model, models, imageModels, providers, searchSettings]));
@@ -525,7 +524,7 @@ export async function createPromptAgentModelReply({
     }
     if (isVisualReviewRequest(message, referenceImages)) {
         return requestVisualReview({ message, canvasContext, referenceImages, model, provider, workflowId, getCanvasImage, fetchRef, headers, getHeaders, signal, recordRequest,
-            authorizeCost: authorizeReviewCost, onContextImages });
+            onContextImages });
     }
     const batch = canvasImageBatchRequest(canvasContext, message, referenceImages);
     // A batch targets the selected original assets, independent of any earlier
@@ -650,8 +649,12 @@ export async function createPromptAgentModelReply({
         const input = createPromptAgentInput(request);
         if (round === 0) onContextImages(input.images.filter(image => image.reference.dataUrl && image.origins.some(origin =>
             ['节点输入', '节点生成结果', '本轮 @节点原图'].includes(origin))).map(image => image.reference));
-        const proposalCount = canvasContext ? (proposalRetry ? 1 : requestedProposalCount(message)) : 0;
-        const plan = createChatRequestPlan({ provider, model, protocol: model.protocol, systemPrompt: getPromptAgentInstructions(canvasContext) + (proposalCount ? `\n本轮用户请求 ${proposalCount} 套独立方向，不执行生成，不修改已有节点。仅输出 JSON，字段 message 和 proposals（长度 ${proposalCount}，每项 title、rationale、canvasPlan；canvasPlan 沿用已定义结构，使用新增步骤与共享原图引用）。可在新增 ImageGenerate 步骤建议 modelId 和 providerId，用户应用时确认。可用生图模型：${JSON.stringify(imageModels.map(item => ({ id: item.id, name: item.name, providerIds: item.providerIds })))}` : ''),
+        const askDirection = !choiceAnswer && !/(?:不要|不用|不必|无需|别)(?:再)?(?:给我|提供|做|生成|出)?多/.test(message)
+            && /(?:多|几|[2-9两二三四五六七八九十]|\d{2,})\s*(?:套|个|种)?(?:不同的?)?(?:方案|方向)|并行提案|\b(?:multiple|alternative|[2-9])\s+(?:proposals|concepts)/i.test(message);
+        const directionInstruction = askDirection
+            ? '\n本轮只询问创作方向，输出 intent 为 clarify、message 为一个问题、choices 为 2 至 4 个互斥的简短方向。不要编写方案或提示词。'
+            : '';
+        const plan = createChatRequestPlan({ provider, model, protocol: model.protocol, systemPrompt: getPromptAgentInstructions(canvasContext) + directionInstruction,
             messages: input.messages, media: input.media, capabilities: model.capabilities || {} });
         let response, payload;
         try {
@@ -665,9 +668,14 @@ export async function createPromptAgentModelReply({
             if (!search) throw error;
             return { intent: 'chat', message: `检索结果已保留，但整理回复失败：${error.message}`, promptPlan: null, search };
         }
+        if (askDirection || (Array.isArray(payload?.proposals) && payload.proposals.length)) {
+            const choices = normalizePromptAgentChoices(payload?.choices)
+                || normalizePromptAgentChoices(Array.isArray(payload?.proposals) ? payload.proposals.slice(0, 4).map(item => item?.title) : []);
+            return { intent: 'clarify', message: '你想优先尝试哪个方向？选定后我会只做这一份方案。',
+                ...(choices ? { choices } : {}), promptPlan: null };
+        }
         if (payload?.canvasRead) {
             if (!canvasContext || canvasReads.length >= 6) throw new Error('本轮画布读取已达预算，请缩小节点范围后继续；未读取内容不能确认。');
-            if (payload.canvasRead.runEstimate !== undefined) await canvasContext.prepareRunEstimate?.();
             const detail = canvasContext.read({ ...payload.canvasRead, redactUnsharedNotes: true });
             const requestedImages = payload.canvasRead.images || [];
             if (!Array.isArray(requestedImages) || requestedImages.length > 4) throw new Error('每次画布读取最多查看四张指定原图');
@@ -745,10 +753,6 @@ export async function createPromptAgentModelReply({
             taskConfirmationRetry = true;
             onSearchStatus('正在整理本轮创作方案…');
             continue;
-        }
-        if (proposalCount) {
-            const proposalGroup = normalizeProposalGroup(payload.proposals, { count: proposalCount, context: canvasContext, message, images: input.images, models: imageModels, providers, referencePolicy: { intent: 'generate', selection: payload.targetSelection, previousAssetKeys } });
-            return { intent: 'generate', message: String(payload.message || '已整理多方向提案，请选择。'), proposalGroup };
         }
         let reply;
         let canvasEditTargetId;

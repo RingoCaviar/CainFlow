@@ -2,6 +2,7 @@ import { isSeedreamLayerMode } from '../execution/seedream-layers.js';
 import { consumeSeedreamResults } from '../execution/seedream-group-response.js';
 import { isSeedreamMultiResult } from '../execution/seedream-groups.js';
 import { imageVariantId, seedreamResultMetadata } from '../execution/seedream.js';
+import { setTimeout as delay } from 'node:timers/promises';
 import { getPrimaryTextInput } from '../execution/execution-data-utils.js';
 import { buildImageRequestPrompt, createImageRequestPlan } from '../execution/image-request-plan.js';
 import { buildOpenAiImageEditFormData } from '../execution/openai-image-edit-form.js';
@@ -22,27 +23,9 @@ import { resolveVideoExecutionInputRecord } from '../../nodes/video-execution-in
 
 const imageDataPattern = /^data:(image\/(?:png|jpeg|webp|gif|svg\+xml));base64,([A-Za-z0-9+/]+={0,2})$/i;
 
-import { savedExecutionError } from './saved-canvas-planning.js';
-import { reserveRunCost } from '../execution/run-cost-guard.js';
-import { createHistoricalRequestRecorder, readObservedRequestUsage } from '../statistics/historical-request-cost.js';
-export { savedExecutionError } from './saved-canvas-planning.js';
-
-function delay(ms, _value, { signal } = {}) {
-    signal?.throwIfAborted();
-    return new Promise((resolve, reject) => {
-        const abort = () => { clearTimeout(timer); reject(signal.reason); };
-        const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve(); }, ms);
-        signal?.addEventListener('abort', abort, { once: true });
-    });
+export function savedExecutionError(failureCategory) {
+    return Object.assign(new Error(failureCategory), { failureCategory });
 }
-
-async function blobDataUrl(blob) {
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    let binary = '';
-    for (let offset = 0; offset < bytes.length; offset += 16384) binary += String.fromCharCode(...bytes.subarray(offset, offset + 16384));
-    return `data:${blob.type};base64,${btoa(binary)}`;
-}
-
 
 function providerFailure(status) {
     if (status === 401) return savedExecutionError('invalid_api_key');
@@ -87,7 +70,7 @@ async function providerResponse(requestProvider, request, attachments) {
 
 async function inlineImage(value, requestProvider, signal, { allowRemote = false } = {}) {
     const match = typeof value === 'string' && value.match(imageDataPattern);
-    if (match) return new Blob([Uint8Array.from(atob(match[2]), value => value.charCodeAt(0))], { type: match[1].toLowerCase() });
+    if (match) return new Blob([Buffer.from(match[2], 'base64')], { type: match[1].toLowerCase() });
     if (!allowRemote || typeof value !== 'string' || !/^https?:\/\//i.test(value)) throw savedExecutionError('input');
     const response = await providerResponse(requestProvider, { url: value, method: 'GET', headers: {}, signal });
     const blob = await response.blob();
@@ -95,7 +78,7 @@ async function inlineImage(value, requestProvider, signal, { allowRemote = false
     return blob;
 }
 
-async function waitForAsyncImage(createResult, { model, provider, protocol, requestProvider, signal, onOutcome }) {
+async function waitForAsyncImage(createResult, { model, provider, protocol, requestProvider, signal }) {
     const taskId = extractAsyncImageTaskId(createResult);
     if (!taskId) throw savedExecutionError('no_image_in_response');
     const url = resolveProviderUrl(provider, model, 'image', { action: 'query', imageTaskId: taskId });
@@ -106,21 +89,19 @@ async function waitForAsyncImage(createResult, { model, provider, protocol, requ
         const payload = await response.json();
         const result = extractAsyncImageResult(payload);
         const status = extractAsyncImageStatus(payload);
-        if (['failed', 'error', 'cancelled', 'canceled'].includes(status)) { await onOutcome?.(taskId, false, payload); throw savedExecutionError('provider_request_failed'); }
-        if (result.url || ['completed', 'succeeded', 'success'].includes(status)) { await onOutcome?.(taskId, true, payload, { image: readObservedRequestUsage(payload, model).image ?? 1 }); return result; }
+        if (['failed', 'error', 'cancelled', 'canceled'].includes(status)) throw savedExecutionError('provider_request_failed');
+        if (result.url || ['completed', 'succeeded', 'success'].includes(status)) return result;
         await delay(5000, undefined, { signal });
     }
     throw savedExecutionError('timeout');
 }
 
-export async function generateSavedImages(node, inputs, { state, signal, requestProvider, resolveMentions, publishImage, groupRun, readAttachment, includeRequestIdentity = false, requestIndices, promptSnapshot, onPromptResolved }) {
+export async function generateSavedImages(node, inputs, { state, signal, requestProvider, resolveMentions, publishImage, groupRun, readAttachment }) {
     const { model, provider } = modelConfiguration(state, node, 'image');
     const settings = readImageGenerationSettings(node);
-    const resolved = promptSnapshot === undefined
-        ? await resolveMentions(node, inputs, [buildImageRequestPrompt({ state, nodeId: node.id, settings, inputs })], { signal })
-        : { inputs, prompts: [promptSnapshot] };
+    const promptText = buildImageRequestPrompt({ state, nodeId: node.id, settings, inputs });
+    const resolved = await resolveMentions(node, inputs, [promptText], { signal });
     const [prompt] = resolved.prompts;
-    onPromptResolved?.(prompt);
     inputs = resolved.inputs;
     if (!prompt && !isSeedreamLayerMode(getEffectiveProtocol(model, provider), settings.protocolParams)) throw savedExecutionError('input');
     if (validateUniversalImageInputs({ state, node, inputs })) throw savedExecutionError('input');
@@ -130,53 +111,36 @@ export async function generateSavedImages(node, inputs, { state, signal, request
         readImage: (value, requestSignal) => inlineImage(value, requestProvider, requestSignal, { allowRemote: true }) });
     const body = requestPlan.buildBody(attachments);
 
-    for (const index of requestIndices ?? Array.from({ length: settings.generationCount }, (_, index) => index)) {
+    for (let index = 0; index < settings.generationCount; index++) {
         signal?.throwIfAborted();
         const payload = edit
             ? await buildOpenAiImageEditFormData(body, inputs, model.modelId, value => inlineImage(value))
             : JSON.stringify(body);
-        const response = await submitSavedProvider(state, node, model, provider, { signal, settings, requestBody: body }, requestProvider,
-            { url, method: 'POST', headers: headersFor(provider, protocol, !edit), body: payload, signal }, attachments);
+        const response = await providerResponse(requestProvider, { url, method: 'POST', headers: headersFor(provider, protocol, !edit), body: payload, signal }, attachments);
         if (protocol === 'seedream' && isSeedreamMultiResult(body)) {
             const group = groupRun.beginRequest();
             const history = { prompt, model: model.name || model.modelId };
-            let imageCount = 0;
             await consumeSeedreamResults(response, body, { requestIndex: group.requestIndex, signal, modelId: imageVariantId(model, protocol),
-                onUpdate: members => { imageCount = members.length; return group.onUpdate(members.map(member => ({ ...member, history }))); },
+                onUpdate: members => group.onUpdate(members.map(member => ({ ...member, history }))),
                 async resolveImage(item) {
                     const result = extractImageResult(provider, { data: [item] }, model, body.layer_decomposition && item.z_index > 0 ? 'png' : body.output_format);
                     if (result?.dataUrl) return result.dataUrl;
                     const blob = await inlineImage(result.url, requestProvider, signal, { allowRemote: true });
-                    return blobDataUrl(blob);
+                    return `data:${blob.type};base64,${Buffer.from(await blob.arrayBuffer()).toString('base64')}`;
                 }
             });
-            await recordSavedTaskOutcome(state, node, model, '', true, null, { image: imageCount }, response.requestStatisticsId);
             continue;
         }
         const responseBody = await response.json();
-        let result;
-        try {
-            result = asyncImage ? await waitForAsyncImage(responseBody, { model, provider, protocol, requestProvider, signal,
-                onOutcome: (taskId, success, payload, usage) => recordSavedTaskOutcome(state, node, model, taskId, success, payload, usage, response.requestStatisticsId) })
-                : extractImageResult(provider, responseBody, model, body.output_format);
-        } catch (error) {
-            await recordSavedTaskOutcome(state, node, model, '', false, null, {}, response.requestStatisticsId, signal?.aborted ? 'cancelled' : 'failed');
-            throw error;
-        }
+        const result = asyncImage ? await waitForAsyncImage(responseBody, { model, provider, protocol, requestProvider, signal })
+            : extractImageResult(provider, responseBody, model, body.output_format);
         let dataUrl = result?.dataUrl;
         if (!dataUrl && result?.url) {
             const image = await inlineImage(result.url, requestProvider, signal, { allowRemote: true });
-            dataUrl = await blobDataUrl(image);
+            dataUrl = `data:${image.type};base64,${Buffer.from(await image.arrayBuffer()).toString('base64')}`;
         }
-        if (!imageDataPattern.test(dataUrl || '')) {
-            await recordSavedTaskOutcome(state, node, model, '', false, responseBody, {}, response.requestStatisticsId);
-            throw savedExecutionError('no_image_in_response');
-        }
-        const metadata = protocol === 'seedream' ? seedreamResultMetadata(responseBody, response.headers) : undefined;
-        await publishImage(dataUrl, includeRequestIdentity ? { ...metadata, requestIndex: index, image_index: 0 } : metadata);
-        if (!asyncImage && readObservedRequestUsage(responseBody, model).image === undefined) {
-            await recordSavedTaskOutcome(state, node, model, '', true, responseBody, { image: 1 }, response.requestStatisticsId);
-        }
+        if (!imageDataPattern.test(dataUrl || '')) throw savedExecutionError('no_image_in_response');
+        await publishImage(dataUrl, protocol === 'seedream' ? seedreamResultMetadata(responseBody, response.headers) : undefined);
     }
 }
 
@@ -194,17 +158,11 @@ export async function runSavedConversation(node, inputs, { state, signal, reques
         messages: [{ role: 'user', content: prompt }], thinking: node.data.thinking,
         searchEnabled: node.data.search === true, customParams: inputs.params, attachments,
         media: getOpenAiImageContents(inputs).map(item => ({ type: 'image', url: item.image_url.url })) });
-    let statisticsId;
-    const completion = await requestChatCompletion(plan, {
-        fetchRef: async (_path, request) => {
-            const response = await submitSavedProvider(state, node, model, provider, { signal }, requestProvider, { ...request, url: plan.url }, attachments);
-            statisticsId = response.requestStatisticsId;
-            return response;
-        },
+    const { text } = await requestChatCompletion(plan, {
+        fetchRef: (_path, request) => providerResponse(requestProvider, { ...request, url: plan.url }, attachments),
         headers: headersFor(provider, protocol), signal
     });
-    await recordSavedTaskOutcome(state, node, model, '', true, completion, {}, statisticsId);
-    return completion.text;
+    return text;
 }
 
 async function resolveVideoRequest(node, inputs, { state, model, provider, protocol, signal, resolveMentions }) {
@@ -243,7 +201,7 @@ async function resolveVideoRequest(node, inputs, { state, model, provider, proto
         headers: headersFor(provider, protocol), body: JSON.stringify(body) } };
 }
 
-async function waitForVideoResult(id, { model, provider, protocol, requestProvider, signal, plan, onOutcome }) {
+async function waitForVideoResult(id, { model, provider, protocol, requestProvider, signal, plan }) {
     const url = plan ? plan.queryUrl(id) : resolveProviderUrl(provider, model, 'video', { action: 'query', videoId: id });
     const headers = { ...(plan?.create.headers || headersFor(provider, protocol)), Accept: 'application/json' };
     const completed = plan?.asyncTask.completedStatuses || ['completed', 'succeeded', 'success'];
@@ -260,11 +218,10 @@ async function waitForVideoResult(id, { model, provider, protocol, requestProvid
         const payload = await response.json();
         const status = plan ? plan.parseStatus(payload) : extractVideoStatus(payload, protocol);
         const resultUrl = plan ? plan.parseResultUrl(payload) : extractVideoResult(payload, protocol).url;
-        if (failed.includes(status)) { await onOutcome?.(id, false, payload); throw savedExecutionError('provider_request_failed'); }
-        if (resultUrl) { await onOutcome?.(id, true, payload); return { url: resultUrl, headers: {} }; }
+        if (failed.includes(status)) throw savedExecutionError('provider_request_failed');
+        if (resultUrl) return { url: resultUrl, headers: {} };
         if (completed.includes(status)) {
             if (protocol !== 'veo-openai') throw savedExecutionError('no_video_in_response');
-            await onOutcome?.(id, true, payload);
             return { url: resolveProviderUrl(provider, model, 'video', { action: 'download', videoId: id }), headers: headersFor(provider, protocol, false) };
         }
         await delay(10000, undefined, { signal });
@@ -278,48 +235,15 @@ export async function generateSavedVideos(node, inputs, { state, signal, request
     const count = Math.max(1, parseInt(node.data.generationCount, 10) || 1);
     for (let index = 0; index < count; index++) {
         signal?.throwIfAborted();
-        const response = await submitSavedProvider(state, node, model, provider, { signal, settings: node.data }, requestProvider, { ...request, signal });
+        const response = await providerResponse(requestProvider, { ...request, signal });
         const creation = await response.json();
         const id = plan ? plan.parseTaskId(creation) : extractVideoTaskId(creation, protocol);
-        if (!id) {
-            await recordSavedTaskOutcome(state, node, model, '', false, creation, {}, response.requestStatisticsId);
-            throw savedExecutionError('no_video_in_response');
-        }
-        let result;
-        try {
-            result = await waitForVideoResult(id, { model, provider, protocol, requestProvider, signal, plan,
-                onOutcome: (taskId, success, payload) => recordSavedTaskOutcome(state, node, model, taskId, success, payload, {}, response.requestStatisticsId) });
-        } catch (error) {
-            await recordSavedTaskOutcome(state, node, model, id, false, null, {}, response.requestStatisticsId, signal?.aborted ? 'cancelled' : 'failed');
-            throw error;
-        }
+        if (!id) throw savedExecutionError('no_video_in_response');
+        const result = await waitForVideoResult(id, { model, provider, protocol, requestProvider, signal, plan });
         const download = await providerResponse(requestProvider, { ...result, method: 'GET', signal });
         const video = await download.blob();
         if (!video.size || !/^video\/[\w.+-]+$/i.test(video.type)) throw savedExecutionError('no_video_in_response');
-        const dataUrl = await blobDataUrl(video);
+        const dataUrl = `data:${video.type};base64,${Buffer.from(await video.arrayBuffer()).toString('base64')}`;
         await publishVideo({ dataUrl, id, status: 'completed', prompt });
     }
-}
-
-async function submitSavedProvider(state, node, model, provider, overrides, requestProvider, request, attachments) {
-    await reserveRunCost(state, node, model, provider, overrides);
-    const record = createHistoricalRequestRecorder({ node, model, provider, overrides, source: state.requestStatisticsSource,
-        workflowId: state.activeWorkflowId, recordRequest: state.recordModelRequest });
-    try {
-        const response = await providerResponse(requestProvider, request, attachments);
-        const payload = response.headers?.get('content-type')?.includes('json') ? await response.clone().json().catch(() => null) : null;
-        const protocol = getEffectiveProtocol(model, provider);
-        const taskId = payload && (protocol === 'newapi-image-async' ? extractAsyncImageTaskId(payload) : model.taskType === 'video' ? extractVideoTaskId(payload, protocol) : '');
-        await record(true, taskId ? { payload, imageTaskId: taskId } : payload, response.status, taskId ? 'submitted' : 'succeeded');
-        response.requestStatisticsId = record.id;
-        return response;
-    } catch (error) {
-        await record(false, null, error?.serverResponse?.status ?? error?.status, overrides.signal?.aborted ? 'cancelled' : 'failed');
-        throw error;
-    }
-}
-
-async function recordSavedTaskOutcome(state, node, model, taskId, success, payload, usage = {}, id, outcome) {
-    try { await state.recordModelRequest?.({ id, updateOnly: true, nodeId: node.id, workflowId: state.activeWorkflowId, taskId, success, outcome,
-        usage: { ...readObservedRequestUsage(payload, model), ...usage } }); } catch { /* The submission already has a durable record. */ }
 }

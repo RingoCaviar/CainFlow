@@ -21,9 +21,9 @@ import {
     getExecutionModeForCopy,
     getNodeExecutionMode,
     normalizeNodeExecutionMode,
-    supportsNodeBypass,
-    supportsNodeFreeze
+    supportsNodeBypass
 } from './execution-mode.js';
+import { syncNodeFreezeButton } from './node-controls.js';
 import { normalizePromptImageMentions } from './prompt-image-mentions.js';
 import {
     normalizeConcurrentRequestStatusPayload,
@@ -43,7 +43,6 @@ import { isImageFirstCardNode, rememberImageFirstRestoredSize, getImageFirstRest
 import { normalizeRestoredNodeSize } from './node-size-persistence.js';
 import { captureNodePersistenceExtensions } from './node-persistence-extensions.js';
 import { readGenerationRevision } from './image-generation-revision.js';
-import { readBatchSweep } from '../features/batch-sweep/batch-sweep.js';
 import { isPendingImagePreview, syncNodeMediaAspect } from './node-media-aspect.js';
 import { renderPorts } from './node-view-factory.js';
 
@@ -1679,6 +1678,10 @@ export function createNodeLifecycleApi({
         if (effectiveRestoreData?.lastText) {
             nodeData.data.text = effectiveRestoreData.lastText;
         }
+        if (normalizedType === 'TextMerge' && Array.isArray(effectiveRestoreData?.texts)) {
+            nodeData.data.texts = effectiveRestoreData.texts.filter(item => typeof item === 'string');
+            nodeData.data.text = nodeData.data.texts.at(-1) || '';
+        }
         if (normalizedType === 'Text') {
             if (Array.isArray(effectiveRestoreData?.texts) && effectiveRestoreData.texts.length > 0) {
                 nodeData.data.texts = effectiveRestoreData.texts.filter((item) => typeof item === 'string');
@@ -1914,10 +1917,6 @@ export function createNodeLifecycleApi({
                 nodeData.data[`part_${index + 1}`] = part;
             });
         }
-        if (normalizedType === 'BatchSweep') {
-            nodeData.data.batchSweep = readBatchSweep(effectiveRestoreData?.batchSweep ?? effectiveRestoreData?.data?.batchSweep);
-            nodeData.data.batchSweepRound = effectiveRestoreData?.batchSweepRound ?? effectiveRestoreData?.data?.batchSweepRound;
-        }
         if (normalizedType === 'CustomParams') {
             const restoredParams = Array.isArray(effectiveRestoreData?.params)
                 ? effectiveRestoreData.params
@@ -2044,7 +2043,6 @@ export function createNodeLifecycleApi({
                 if (normalizedType === 'ImageGenerate' && sourceImages.length > 0) {
                     nodeData.generationCompletedCount = sourceImages.length;
                 }
-                if (normalizedType === 'BatchSweep') nodeData.refreshBatchSweep?.();
                 // Older workflows used their persisted node ID as an asset key.
                 // An Agent-created node may have initial parameters but has no such ID yet.
                 const fallbackAssetKey = recoverableImageAssetKey || effectiveRestoreData?.id;
@@ -2169,6 +2167,7 @@ export function createNodeLifecycleApi({
                     }
                     scheduleNodeContentVisibleChecks(id, restoreLayoutOptions);
                 }
+                syncNodeFreezeButton(nodeData);
             }, { nodeId: id });
         }
 
@@ -2507,19 +2506,7 @@ export function createNodeLifecycleApi({
                 ? (isBypassed ? '取消跳过 (B)' : '跳过节点 (B)')
                 : '该节点不支持跳过，请改用「停用」';
         }
-        const freezeBtn = node.el.querySelector('.node-mode-freeze-btn');
-        if (freezeBtn) {
-            const supported = supportsNodeFreeze(node.type);
-            const isFrozen = mode === NODE_EXECUTION_MODES.FREEZE;
-            const eligibility = isFrozen ? { ok: true } : canEnableNodeFreeze(node);
-            freezeBtn.classList.toggle('hidden', !supported);
-            freezeBtn.disabled = !supported || (!isFrozen && !eligibility.ok);
-            freezeBtn.classList.toggle('is-active', isFrozen);
-            freezeBtn.setAttribute('aria-pressed', String(isFrozen));
-            freezeBtn.title = !supported
-                ? '该节点类型不支持结果锁定'
-                : (isFrozen ? '解除结果锁定 (L)' : (eligibility.ok ? '锁定结果 (L)' : eligibility.reason));
-        }
+        syncNodeFreezeButton(node);
         if (node.type === 'TextChat' && mode === NODE_EXECUTION_MODES.FREEZE) {
             node.data = node.data || {};
             node.data.fixed = true;

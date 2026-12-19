@@ -153,9 +153,7 @@ export function createWorkflowManagerApi({
                 : mediaKeys?.length > 0 ? mediaKeys : [importKey];
             const history = node.type === 'ECommerceImageSet'
                 ? getCommerceImageSetHistoryAssetKeys(node.commerceImageSet ?? node.data?.commerceImageSet) : [];
-            const experimentReferences = node.type === 'BatchSweep'
-                ? (node.batchSweepRound ?? node.data?.batchSweepRound)?.referenceIdentities?.map(reference => reference.assetKey) || [] : [];
-            for (const key of new Set([...keys, ...history, ...experimentReferences].filter(key => typeof key === 'string' && key.startsWith('media:')))) {
+            for (const key of new Set([...keys, ...history].filter(key => typeof key === 'string' && key.startsWith('media:')))) {
                 if (!await referenceMediaAsset(ownerType, `${workflowId}:${node.id}`, key)) {
                     await Promise.all(appliedRefs.map(({ ownerType: appliedOwnerType, ownerId, assetKey }) =>
                         removeMediaReference(appliedOwnerType, ownerId, assetKey)));
@@ -675,18 +673,6 @@ export function createWorkflowManagerApi({
     async function fetchWorkflows({ fallback = [] } = {}) {
         const workflows = await fetchWorkflowsService();
         return Array.isArray(workflows) ? workflows : fallback;
-    }
-
-    async function findWorkflowNameById(workflowId) {
-        const tab = (state.workflowTabs || []).find(item => item.workflowId === workflowId);
-        if (tab) return tab.name;
-        const names = await fetchWorkflows({ fallback: null });
-        if (!names) return null;
-        for (const name of names) {
-            const data = await loadWorkflowFromFileService(name, { fresh: true }).catch(() => null);
-            if (data?.workflowId === workflowId) return name;
-        }
-        return null;
     }
 
     async function fetchWorkflowEntries() {
@@ -3174,7 +3160,7 @@ export function createWorkflowManagerApi({
             || state.isRunStarting || state.dragging || state.resizing;
     }
 
-    async function createEmptyWorkflow({ name, initialGraph, isCurrent = () => true } = {}) {
+    async function createEmptyWorkflow({ name, isCurrent = () => true } = {}) {
         const requestedName = typeof name === 'string' ? name.trim() : '';
         if (name !== undefined && (!requestedName || requestedName.length > 120
             || /[\\/:*?"<>|\x00-\x1F\x7F]|\.$/.test(requestedName)
@@ -3202,11 +3188,6 @@ export function createWorkflowManagerApi({
             }
             if (!canContinue()) throw new Error('画布状态已变化，请重新发起操作。');
             const data = getNewWorkflowData({ inheritCurrentCanvas: false });
-            if (initialGraph) {
-                data.nodes = structuredClone(initialGraph.nodes || []);
-                data.connections = structuredClone(initialGraph.connections || []);
-                if (initialGraph.canvas) data.canvas = structuredClone(initialGraph.canvas);
-            }
             const workflowId = ensureWorkflowDocumentIdentity({ data }, createWorkflowId);
             const saved = await saveWorkflowToFile(label, data, {
                 returnOutcome: true, createOnly: true, isCurrent: canContinue
@@ -3478,7 +3459,6 @@ export function createWorkflowManagerApi({
         },
         initWorkflow,
         fetchWorkflows,
-        findWorkflowNameById,
         refreshWorkflowList: renderWorkflowList,
         isActiveWorkflowRunning: () => isWorkflowRunning(getActiveWorkflowTab()),
         createNewWorkflow,

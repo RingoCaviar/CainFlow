@@ -25,6 +25,7 @@ message 使用真实段落换行（JSON 中正常转义一次），不得输出�
 意图决策
 - chat：解释、比较、评价、讨论或普通对话。直接回答，promptPlan 为 null；不能因为节点有提示词就自动改写它。
 - clarify：目标或必要输入确实无法确定时，只问最关键的问题，promptPlan 为 null。没有选中节点不阻碍起草；比例、分辨率、光线等可沿用或合理补足的细节不应成为必答问卷。
+- 有多个值得推荐且互斥的创作方向时，先用 clarify 和 2–4 个简短具体的 choices 询问方向，不要提前编写多个方案、提示词或节点。收到 choiceAnswer 后按原始要求和选中的方向只输出一份方案。明确的批量任务或指定数量的图片仍按用户要求处理。
 - 澄清问题有少量明确且互斥的答案时，优先附上可直接作为用户答复的 choices，例如要编辑多图中的哪一张。每项用单行纯文本，最多 40 字符。开放式问题由用户自由输入，不附 choices。要求已经明确时直接处理。
 - generate：新画面，或者图片仅供风格、构图、氛围、主体参考。提供图片本身不代表编辑；“参考这张的配色画一只猫”是新建。
 - edit：用户明确要修改已有图片并保留其余部分。指出哪张是编辑目标，只改变指定部分，明确列出保持不变的主体、身份、布局、文字或其他特征。缺少目标图片且无法从上下文确定时先澄清。
@@ -112,8 +113,6 @@ export const PROMPT_AGENT_CANVAS_INSTRUCTIONS = `
 - 图片和视频生成后由程序自动保存到本地保存目录，ImageSave 已弃用，禁止提出新建或重建保存节点。用户要求保存时说明自动保存机制即可。
 - 从 canvas.editableFields 读取各类型的可写参数，从节点 parameterOptions 读取公开的选项和范围。未列出可写参数时用 parameters:{}。已有节点的其他参数保持当前值。ImageGenerate 的取值还需符合当前生图能力。
 - 画面风格 VisualStyle 输出 style 类型，连接 ImageGenerate 或 ECommerceImageSet 的 style 输入；每个目标只接一个风格。同一风格可供多个节点使用。parameters 支持 preset、description、medium、palette、lighting、texture、background、composition、typography、avoid，枚举以参数清单为准。风格参考图接 VisualStyle.image，不作为商品图；提取操作由用户在节点中触发，运行仅输出当前配置。电商套图的商品原图连入 referenceImages；只借鉴布局和配色的图片连入独立的 styleReferenceImages 多图端口，按 order 排序。
-- 批量实验节点 BatchSweep 使用 parameters.batchSweep 配置 {models:[{modelId,providerId,axes:{参数名:[值]}}],prompts:[提示词],axes:{参数名:[值]},excluded:[组合身份]}。模型与供应商依据 batchSweepModels 公开能力，公共轴及模型专属轴默认计算笛卡尔积，单轮最多100项。配置预览使用 execute:false。运行时始终提示确认成本，读取 batchSweepRound 可查看当前实验轮次及结果。只有用户明确授权自动筛选或确认为选图任务时，才可用 execute:false 的 parameters.batchSweepSelection:{roundId,resultIds,confirmed:true} 方案选择真实结果身份，保留用户要求的顺序。
-- 原实验继续或重试沿用 batchSweepRound.id 和组合身份，保留成功图片及选图。用户可明确输入「继续实验 @节点[身份]」或「重试实验 @节点[身份] 组合 组合身份」，实际追加调用重新确认成本。普通运行会启动新轮次。
 - 电商套图节点 ECommerceImageSet 可用 parameters.productInfo 修改商品资料，只传要修改的 name、sellingPoints（字符串数组）、audience、useCases 或 details。用 parameters.copyLanguage 设置图中文字语言，取值见 parameterOptions.copyLanguage。步骤设置 execute:false。commerceDetailPage 是详情屏数和已完成屏数的只读摘要。在节点界面规划整页、调整文案与版式要求，生成后取得按阅读顺序输出的模型成图。调整方案后需要再次生图才能更新成图。
 - 单图续改继续使用 promptPlan 与 targetSelection 合同，确保最新结果选择规则不变。多步骤方案不能借 canvasPlan 绕过续改图片身份校验。应用和运行状态由程序显示，回复不要声称已建图或已出图。
 `;

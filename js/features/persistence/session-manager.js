@@ -84,7 +84,7 @@ export function createSessionManagerApi({
             const comparison = readProductRetouchComparison(original);
             const auxiliaryKey = comparison && comparison.originalAssetKey !== comparison.resultAssetKey ? comparison.originalAssetKey : '';
             // Commerce history owns media without contributing images to the current output.
-            const commerceOutputs = ['ECommerceImageSet', 'BatchSweep'].includes(node.type)
+            const commerceOutputs = node.type === 'ECommerceImageSet'
                 ? (original.data?.mediaAssetKeys ?? original.mediaAssetKeys) : null;
             const outputKeys = Array.isArray(commerceOutputs) ? commerceOutputs
                 : getSnapshotMediaKeys(original, { includeCommerceHistory: false });
@@ -94,24 +94,6 @@ export function createSessionManagerApi({
             for (const holder of [node, node.data].filter(Boolean)) {
                 if (incompleteComparison) delete holder.productRetouchComparison;
                 const commerce = holder.commerceImageSet;
-                if (node.type === 'BatchSweep' && holder.batchSweepRound) {
-                    const round = structuredClone(holder.batchSweepRound);
-                    for (const reference of round.referenceIdentities || []) {
-                        if (reference.assetKey && !available.has(reference.assetKey)) {
-                            reference.missingAssetKey = reference.assetKey;
-                            reference.assetKey = null;
-                        }
-                    }
-                    for (const combination of round.combinations || []) {
-                        for (const result of combination.results || []) if (result.assetKey && !available.has(result.assetKey)) {
-                            result.missingAssetKey = result.assetKey;
-                            result.assetKey = null;
-                            result.status = 'missing';
-                            combination.status = 'failed';
-                        }
-                    }
-                    holder.batchSweepRound = round;
-                }
                 if (node.type === 'ECommerceImageSet' && commerce) {
                     // Retained output keys are all available; old missing positions no longer apply.
                     delete holder.mediaIntegrity;
@@ -763,6 +745,18 @@ export function createSessionManagerApi({
         }
     }
 
+    async function restoreGraphWithMedia(snapshot, intent, saveOptions) {
+        const currentNodeIds = new Set([...state.nodes.keys()].map(String));
+        await applySnapshotGraph(snapshot);
+        onBeforeSave({
+            ...saveOptions,
+            mediaOwnershipRestoreIntent: intent,
+            mediaOwnershipRestoreOwnerIds: (snapshot.nodes || [])
+                .filter(node => !currentNodeIds.has(String(node.id)))
+                .map(node => `${node.type === 'ImageImport' ? 'workflow-import' : 'workflow-node'}:${node.id}`)
+        });
+    }
+
     async function applyHistorySnapshot(sourceStack, destinationStack, { intent, label, strictRevision = false, isCurrent = () => true }) {
         if (sourceStack.length === 0 || !isCurrent()) return;
         if (state.isRunStarting || state.runningNodeIds?.size > 0) {
@@ -798,17 +792,7 @@ export function createSessionManagerApi({
             throw error;
         }
         const saveOptions = strictRevision ? { skipWorkflowAutosave: true } : { dirty: true };
-        const currentNodeIds = new Set([...state.nodes.keys()].map(String));
-        await applySnapshotGraph(snapshot);
-        onBeforeSave({
-            ...saveOptions,
-            mediaOwnershipRestoreIntent: intent,
-            mediaOwnershipRestoreOwnerIds: (snapshot.nodes || [])
-                .filter((node) => !currentNodeIds.has(String(node.id)))
-                .map((node) => (
-                `${node.type === 'ImageImport' ? 'workflow-import' : 'workflow-node'}:${node.id}`
-                ))
-        });
+        await restoreGraphWithMedia(snapshot, intent, saveOptions);
         let persistence;
         try {
             persistence = await persistHistoryTransition({ strictRevision });
@@ -854,7 +838,7 @@ export function createSessionManagerApi({
         return transitionHistory(getRedoStack(), state.undoStack, { intent: 'redo', label: '重做', strictRevision, isCurrent });
     }
 
-    async function applyCanvasBatch(mutate, persist, { rollbackAdditions, persistCapturesWorkflow = false } = {}) {
+    async function applyCanvasBatch(mutate, persist, { rollbackAdditions, persistCapturesWorkflow = false, restoringSnapshot = false } = {}) {
         if (historyTransition || state.canvasPlanApplying || (!rollbackAdditions && (state.runningNodeIds?.size || state.isRunStarting))) throw new Error('画布正在修改或运行，请稍后再应用');
         clearTimeout(saveTimer);
         saveTimer = null;
@@ -874,7 +858,9 @@ export function createSessionManagerApi({
         } catch (error) {
             if (rollbackAdditions) await rollbackAdditions();
             else await applySnapshotGraph(before);
-            onBeforeSave(persistCapturesWorkflow ? { skipWorkflowAutosave: true } : { dirty: true });
+            const rollbackOptions = persistCapturesWorkflow ? { skipWorkflowAutosave: true } : { dirty: true };
+            if (restoringSnapshot) rollbackOptions.mediaOwnershipClearRestoreMarkers = true;
+            onBeforeSave(rollbackOptions);
             await undoMedia.release(before);
             throw error;
         } finally {
@@ -890,16 +876,16 @@ export function createSessionManagerApi({
             // Prepare before opening the undo transaction. If the canvas changes
             // during preparation, stop without rolling back somebody else's edit.
             await protect();
-            const restored = await discardMissingSnapshotMedia(structuredClone(snapshot), { keepMissingMarkers: true });
+            const restored = await discardMissingSnapshotMedia(migrateLegacyWorkflowData(structuredClone(snapshot)), { keepMissingMarkers: true });
             verify();
             const locked = [...documentRef.body.children].map(element => [element, element.inert]);
             locked.forEach(([element]) => { element.inert = true; });
             try {
                 verify();
                 return await applyCanvasBatch(async () => {
-                    await applySnapshotGraph(restored.snapshot);
+                    await restoreGraphWithMedia(restored.snapshot, 'undo', { skipWorkflowAutosave: true });
                     return { missingCount: restored.missingCount };
-                }, persist, { persistCapturesWorkflow: true });
+                }, persist, { persistCapturesWorkflow: true, restoringSnapshot: true });
             } finally {
                 locked.forEach(([element, inert]) => { element.inert = inert; });
             }

@@ -30,6 +30,7 @@ export function createPromptAgentModelMenus({ documentRef, selects, parent = nul
     let current = null;
     const cleanups = [];
     const refreshers = [];
+    const openers = new Map();
     const close = (restoreFocus = false) => {
         if (!current) return;
         const { trigger, menu, overview } = current;
@@ -250,6 +251,7 @@ export function createPromptAgentModelMenus({ documentRef, selects, parent = nul
             });
             menu.addEventListener('wheel', event => event.stopPropagation(), { passive: true });
         };
+        openers.set(select, open);
         trigger.addEventListener('click', open);
         trigger.addEventListener('keydown', event => {
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); open(); }
@@ -273,6 +275,6 @@ export function createPromptAgentModelMenus({ documentRef, selects, parent = nul
     documentRef.addEventListener?.('pointerdown', outside, true);
     windowRef?.addEventListener('resize', position);
     windowRef?.addEventListener('scroll', position, true);
-    return { close, refresh: () => refreshers.forEach(sync => sync()), destroy: () => { close(); cleanups.forEach(cleanup => cleanup()); documentRef.removeEventListener?.('pointerdown', outside, true);
+    return { close, open: select => openers.get(select)?.(), refresh: () => refreshers.forEach(sync => sync()), destroy: () => { close(); openers.clear(); cleanups.forEach(cleanup => cleanup()); documentRef.removeEventListener?.('pointerdown', outside, true);
         windowRef?.removeEventListener('resize', position); windowRef?.removeEventListener('scroll', position, true); } };
 }

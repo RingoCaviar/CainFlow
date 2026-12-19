@@ -83,7 +83,7 @@ PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP
 
 
 @contextmanager
-def image_provider(holds=None, formats=None, fail_once=None):
+def image_provider(holds=None, formats=None):
     holds = holds or {}
     formats = formats or {}
     requests = []
@@ -92,9 +92,6 @@ def image_provider(holds=None, formats=None, fail_once=None):
         def do_POST(self):
             payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             requests.append((self.path, payload))
-            if fail_once and payload.get('prompt') == fail_once and sum(item[1].get('prompt') == fail_once for item in requests) == 1:
-                self.send_error(500)
-                return
             hold = holds.get(payload.get('prompt'))
             if hold:
                 requested, release = hold
@@ -150,13 +147,8 @@ class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(created.is_error)
                 self.assertIn('workflowId', created.structured_content)
                 source = {key: created.structured_content[key] for key in ('workflowId', 'revision')}
-                self.assertIn('estimate_run', tools)
-                estimate = await client.call_tool('estimate_run', source)
-                self.assertFalse(estimate.is_error)
-                self.assertIsNotNone(estimate.structured_content, estimate.content)
-                self.assertEqual(estimate.structured_content['estimate']['calls'], 0)
-                stale = await client.call_tool('estimate_run', {**source, 'revision': 'stale'})
-                self.assertTrue(stale.is_error)
+                self.assertNotIn('estimate_run', tools)
+                self.assertNotIn('confirm_run_cost', tools)
                 checkpoint = await client.call_tool('create_snapshot', {**source, 'name': 'stdio checkpoint'})
                 self.assertFalse(checkpoint.is_error)
                 page = await client.call_tool('list_snapshots', source)
@@ -422,22 +414,10 @@ class CanvasMcpServiceTests(unittest.TestCase):
                 self.assertEqual(self.call(port, 'list_prompts')['prompts'][0]['id'], preset['id'])
                 self.assertEqual(self.call(port, 'read_canvas', {'workflowId': created['workflowId']})['revision'], created['revision'])
 
-    def test_proposal_save_rejects_duplicate_id_and_derives_media(self):
+    def test_parallel_proposal_tools_removed(self):
         with running_server() as port:
-            workflow = self.call(port, 'create_workflow', {'name': '提案测试'})
-            scope = {'workflowId': workflow['workflowId'], 'revision': workflow['revision']}
-            candidates = [{'title': title, 'canvasPlan': {'version': 1, 'steps': [
-                {'id': 'text', 'type': 'Text', 'parameters': {'text': title}}
-            ], 'connections': []}} for title in ['甲', '乙']]
-            group = self.call(port, 'preview_proposals', {**scope, 'request': '两套方向', 'candidates': candidates})['proposalGroup']
-            forged = {**group, 'mediaAssetKeys': ['media:forged'], 'unknownField': 'ignored'}
-            saved = self.call(port, 'save_proposals', {**scope, 'proposalGroup': forged})
-            self.assertEqual(saved['proposalGroup']['mediaAssetKeys'], [])
-            self.assertNotIn('unknownField', saved['proposalGroup'])
-            scope['revision'] = saved['revision']
-            duplicate = {**group, 'candidates': [group['candidates'][0], group['candidates'][0]]}
-            self.assertNotEqual(external(port, 'apply_proposals', {**scope, 'proposalGroup': duplicate, 'selectedIds': [group['candidates'][0]['id']]})[0], 200)
-            self.assertEqual(self.call(port, 'read_proposals', scope)['proposalGroups'][0]['id'], group['id'])
+            for method in ('preview_proposals', 'apply_proposals', 'refresh_proposal', 'save_proposals', 'read_proposals'):
+                self.assertNotEqual(external(port, method, {})[0], 200)
 
     def prepare_history_pair(self, port):
         from backend.services import canvas_mcp_app_data as app
@@ -588,120 +568,6 @@ class CanvasMcpServiceTests(unittest.TestCase):
             self.assertEqual(state['nodes'][0]['assets'], run['nodeResults'][0]['mediaAssetKeys'])
             self.assertEqual(len(state['nodes'][0]['assets']), 1)
             self.assertNotIn('local-test-key', json.dumps(state))
-
-    def test_cost_confirmation_prevents_saved_provider_dispatch_until_authorized(self):
-        from backend.services import canvas_mcp_app_data as app
-        with running_server() as port, image_provider() as (endpoint, requests):
-            app.storage_service.put_document('session', {
-                'models': [{'id': 'model', 'name': 'Image', 'modelId': 'gpt-image-1', 'protocol': 'openai',
-                            'taskType': 'image', 'providerIds': ['provider']}],
-                'providers': [{'id': 'provider', 'name': 'Image Provider', 'endpoint': endpoint, 'apikey': 'local-test-key'}],
-                'settings': {'runCostLimits': {'maxCalls': 0, 'amounts': {}}},
-            })
-            created = self.call(port, 'create_workflow', {'name': '成本确认'})
-            scope = {key: created[key] for key in ('workflowId', 'revision')}
-            edited = self.call(port, 'edit_canvas', {**scope, 'plan': {'version': 1, 'steps': [
-                {'id': 'gen', 'type': 'ImageGenerate', 'parameters': {'prompt': 'photo'}, 'modelId': 'model', 'providerId': 'provider', 'execute': False}
-            ]}})
-            scope['revision'] = edited['revision']
-            waiting = self.call(port, 'run_workflow', scope)
-            self.assertEqual(waiting['status'], 'awaiting_confirmation')
-            self.assertEqual(requests, [])
-            confirmation = waiting['costConfirmation']
-            self.assertEqual(confirmation['estimate']['calls'], 1)
-            bad_status, _ = external(port, 'confirm_run_cost', {'workflowId': scope['workflowId'], 'runId': waiting['runId'],
-                    'revision': confirmation['revision'], 'confirmationId': 'expired', 'allow': True})
-            self.assertNotEqual(bad_status, 200)
-            self.assertEqual(requests, [])
-            self.call(port, 'confirm_run_cost', {'workflowId': scope['workflowId'], 'runId': waiting['runId'],
-                    'revision': confirmation['revision'], 'confirmationId': confirmation['id'], 'allow': True})
-            result = self.wait_for_run(port, scope['workflowId'], waiting['runId'])
-            self.assertEqual(result['status'], 'completed', result)
-            self.assertEqual(len(requests), 1)
-            current = self.call(port, 'read_canvas', {'workflowId': scope['workflowId']})
-            waiting = self.call(port, 'run_workflow', {'workflowId': scope['workflowId'], 'revision': current['revision']})
-            confirmation = waiting['costConfirmation']
-            self.call(port, 'confirm_run_cost', {'workflowId': scope['workflowId'], 'runId': waiting['runId'],
-                    'revision': confirmation['revision'], 'confirmationId': confirmation['id'], 'allow': False})
-            denied = self.wait_for_run(port, scope['workflowId'], waiting['runId'])
-            self.assertEqual(denied['status'], 'stopped', denied)
-            self.assertEqual(len(requests), 1)
-
-    def test_batch_sweep_retry_uses_saved_round_and_revision(self):
-        from backend.services import canvas_mcp_app_data as app
-        with running_server() as port, image_provider(fail_once='bad') as (endpoint, requests):
-            app.storage_service.put_document('session', {
-                'models': [{'id': 'model', 'name': 'Image', 'modelId': 'gpt-image-1', 'protocol': 'openai',
-                            'taskType': 'image', 'providerIds': ['provider'], 'referencePrices': [
-                                {'providerId': 'provider', 'unit': 'request', 'currency': 'USD', 'amount': 1}]}],
-                'providers': [{'id': 'provider', 'name': 'Image Provider', 'endpoint': endpoint, 'apikey': 'local-test-key'}],
-            })
-            created = self.call(port, 'create_workflow')
-            scope = {key: created[key] for key in ('workflowId', 'revision')}
-            config = {'models': [{'modelId': 'model', 'providerId': 'provider', 'axes': {}}], 'prompts': ['one', 'bad'], 'axes': {}, 'excluded': []}
-            edited = self.call(port, 'edit_canvas', {**scope, 'plan': {'version': 1, 'steps': [
-                {'id': 'matrix', 'type': 'BatchSweep', 'parameters': {'batchSweep': config}, 'execute': False}
-            ]}})
-            scope['revision'] = edited['revision']
-            waiting = self.call(port, 'run_workflow', scope)
-            self.assertEqual(waiting['status'], 'awaiting_confirmation')
-            confirmation = waiting['costConfirmation']
-            self.call(port, 'confirm_run_cost', {'workflowId': scope['workflowId'], 'runId': waiting['runId'],
-                'revision': confirmation['revision'], 'confirmationId': confirmation['id'], 'allow': True})
-            initial = self.wait_for_run(port, scope['workflowId'], waiting['runId'])
-            self.assertEqual(initial['status'], 'completed', initial)
-            current = self.call(port, 'read_canvas', {'workflowId': scope['workflowId']})
-            node = next(item for item in current['nodes'] if item['type'] == 'BatchSweep')
-            round_data = node['batchSweepRound']
-            bad = next(item for item in round_data['combinations'] if item['status'] == 'failed')
-            retry = {'roundId': round_data['id'], 'combinationIds': [bad['id']]}
-            arguments = {'workflowId': scope['workflowId'], 'targetNodeId': node['id'], 'batchSweepRetry': retry}
-            status, _ = external(port, 'run_workflow', {**arguments, 'revision': 'stale'})
-            self.assertNotEqual(status, 200)
-            arguments['revision'] = current['revision']
-            self.assertEqual(self.call(port, 'estimate_run', arguments)['estimate']['calls'], 1)
-            waiting = self.call(port, 'run_workflow', arguments)
-            self.assertEqual(waiting['status'], 'awaiting_confirmation')
-            self.assertEqual(len(requests), 2)
-            confirmation = waiting['costConfirmation']
-            self.call(port, 'confirm_run_cost', {'workflowId': scope['workflowId'], 'runId': waiting['runId'],
-                'revision': confirmation['revision'], 'confirmationId': confirmation['id'], 'allow': True})
-            result = self.wait_for_run(port, scope['workflowId'], waiting['runId'])
-            self.assertEqual(result['status'], 'completed', result)
-            self.assertEqual(len(requests), 3)
-            recovered = self.call(port, 'read_canvas', {'workflowId': scope['workflowId']})
-            recovered_node = next(item for item in recovered['nodes'] if item['type'] == 'BatchSweep')
-            recovered_round = recovered_node['batchSweepRound']
-            result_ids = [item['id'] for combination in recovered_round['combinations'] for item in combination['results'] if item.get('assetKey')]
-            review_scope = {'workflowId': scope['workflowId'], 'revision': recovered['revision']}
-            targets = [{'sourceNodeId': recovered_node['id'], 'roundId': recovered_round['id'],
-                        'resultId': item['id'], 'assetKey': item['assetKey']}
-                       for combination in recovered_round['combinations'] for item in combination['results'] if item.get('assetKey')][::-1]
-            reviewed = self.call(port, 'read_visual_review', {**review_scope, 'targets': targets})
-            self.assertEqual([item['resultId'] for item in reviewed['snapshot']['targets']], result_ids[::-1])
-            self.assertFalse(recovered_round.get('selectedResultIds'))
-            wrong_round = {**targets[0], 'roundId': 'wrong'}
-            status, _ = external(port, 'get_visual_review_image', {**review_scope, 'target': wrong_round})
-            self.assertNotEqual(status, 200)
-            self.assertTrue(self.call(port, 'get_visual_review_image', {**review_scope, 'target': targets[0]})['data'])
-            selected = self.call(port, 'edit_canvas', {'workflowId': scope['workflowId'], 'revision': recovered['revision'], 'plan': {'version': 1, 'steps': [
-                {'id': 'selected', 'nodeId': recovered_node['id'], 'type': 'BatchSweep', 'execute': False,
-                 'parameters': {'batchSweepSelection': {'roundId': recovered_round['id'], 'resultIds': result_ids[::-1], 'confirmed': True}}}
-            ]}})
-            snapshot_scope = {'workflowId': scope['workflowId'], 'revision': selected['revision']}
-            snapshot = self.call(port, 'create_snapshot', {**snapshot_scope, 'name': '实验结果'})
-            derived = self.call(port, 'derive_snapshot', {**snapshot_scope, 'snapshotId': snapshot['id'], 'name': '实验副本'})
-            copy = self.call(port, 'read_canvas', {'workflowId': derived['workflowId']})
-            copy_round = next(item for item in copy['nodes'] if item['type'] == 'BatchSweep')['batchSweepRound']
-            self.assertEqual(copy_round['id'], recovered_round['id'])
-            self.assertEqual(copy_round['selectedResultIds'], result_ids[::-1])
-            self.assertEqual(len(requests), 3)
-            records = app.storage_service.get_document('request_statistics_mcp')['value']
-            self.assertEqual(len(records), 3)
-            self.assertEqual(len({record['id'] for record in records}), 3)
-            self.assertEqual(sum(record['success'] for record in records), 2)
-            self.assertTrue(all(record['source'] == 'mcp' and record['usage']['request'] == 1 for record in records))
-            self.assertTrue(all(record['priceSnapshot'][0]['price']['amount'] == 1 for record in records))
 
     def test_gif_and_svg_results_keep_their_bytes_in_history_and_mcp(self):
         from backend.services import canvas_mcp_app_data as app

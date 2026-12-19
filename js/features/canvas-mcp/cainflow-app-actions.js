@@ -1,7 +1,5 @@
 import { blueprintArguments, dispatchBlueprintAction } from '../subflow-blueprints/subflow-blueprint-actions.js';
 import { assetKitArguments, dispatchAssetKitAction } from '../workflow/asset-kit-actions.js';
-import { resolveBatchSweepRetry } from '../batch-sweep/batch-sweep-runner.js';
-import { isNodeDisabled, isNodeFrozen } from '../../nodes/execution-mode.js';
 
 const appActionArguments = {
     ...blueprintArguments,
@@ -13,7 +11,7 @@ const appActionArguments = {
     list_prompts: ['query', 'offset', 'limit'],
     save_prompt: ['name', 'content'],
     apply_prompt: ['nodeId', 'promptId', 'name', 'target'],
-    run_canvas: ['nodeIds', 'targetNodeId', 'groupId', 'batchSweepRetry'],
+    run_canvas: ['nodeIds', 'targetNodeId', 'groupId'],
     stop_workflow: ['nodeIds'],
     undo_canvas: [],
     redo_canvas: []
@@ -34,13 +32,7 @@ export function canvasRevisionFingerprint(context) {
     return JSON.stringify([context.workflowId, nodes, context.connections, context.groups || [], context.notes || [], context.summary.selectedIds, context.commerceRunSettings]);
 }
 
-export function resolveCanvasRunInput(context, { nodeIds, targetNodeId, groupId, batchSweepRetry } = {}) {
-    if (batchSweepRetry !== undefined) {
-        const target = context.nodes.find(node => node.id === targetNodeId);
-        if (nodeIds !== undefined || groupId !== undefined || target?.type !== 'BatchSweep' || target.isClone || isNodeFrozen(target) || isNodeDisabled(target)) throw new Error('请选择一个未锁定的实验节点继续');
-        const combinationIds = resolveBatchSweepRetry(target.batchSweepRound, batchSweepRetry);
-        return { mode: 'target-node', targetNodeId, batchSweepRetry: { roundId: batchSweepRetry.roundId, combinationIds } };
-    }
+export function resolveCanvasRunInput(context, { nodeIds, targetNodeId, groupId } = {}) {
     const provided = [nodeIds !== undefined, targetNodeId !== undefined, groupId !== undefined].filter(Boolean).length;
     if (provided > 1) {
         throw new Error('nodeIds、targetNodeId 与 groupId 只能三选一，不能同时传入。');

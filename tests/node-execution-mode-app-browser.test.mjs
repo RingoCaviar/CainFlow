@@ -12,6 +12,34 @@ const baseSession = {
     providers: [{ id: 'p', name: '受控供应商', endpoint: 'https://controlled.test/v1', apikey: 'test' }]
 };
 
+test('freeze becomes clickable when a fresh result completes', { timeout: 45000 }, async () => {
+    await withAppBrowser({
+        ...baseSession,
+        nodes: [
+            { id: 'source', type: 'Text', x: 120, y: 200, text: '雨夜里的霓虹街道' },
+            { id: 'merged', type: 'TextMerge', x: 560, y: 200 }
+        ],
+        connections: [{ id: 'wire', from: { nodeId: 'source', port: 'text' }, to: { nodeId: 'merged', port: 'text_1' }, type: 'text' }]
+    }, async app => {
+        const lock = "document.querySelector('#merged .node-mode-freeze-btn')";
+        assert.equal(await app.evaluate(lock + '.disabled'), true);
+        await app.evaluate(runWorkflowShortcut);
+        await app.waitFor("document.querySelector('#merged.completed:not(.running-locked)')");
+        assert.equal(await app.evaluate(lock + '.disabled'), false);
+        await app.evaluate(lock + '.click()');
+        await app.waitFor("document.getElementById('merged').dataset.executionMode === 'freeze'");
+        await app.waitFor(`(async () => {
+            const session = await fetch('/api/storage/documents/session').then(r => r.json());
+            const node = session.value?.nodes?.find(n => n.id === 'merged');
+            return node?.executionMode === 'freeze' && node.texts?.[0] === '雨夜里的霓虹街道';
+        })()`);
+        await reloadAppBrowser(app);
+        await app.evaluate(lock + '.click()');
+        await app.waitFor("document.getElementById('merged').dataset.executionMode === 'active'");
+        assert.equal(await app.evaluate(lock + '.disabled'), false);
+    });
+});
+
 test('legacy enabled:false and TextChat.fixed:true migrate to executionMode and persist across reload', { timeout: 45000 }, async () => {
     await withAppBrowser({
         ...baseSession,

@@ -50,7 +50,7 @@ function normalizeReferenceImages(images = []) {
             dataUrl: image.dataUrl,
             ...(image.description ? { description: String(image.description).trim().slice(0, 2000) } : {}),
             ...(image.referenceId ? { referenceId: String(image.referenceId) } : {}),
-            ...(image.visualReviewTarget ? { visualReviewTarget: true, ...(image.historyId ? { historyId: String(image.historyId), historyVersion: String(image.historyVersion || ''), historyPrompt: String(image.historyPrompt || ''), historyModel: String(image.historyModel || '') } : {}), ...(image.resultId ? { resultId: String(image.resultId), roundId: String(image.roundId || '') } : {}) } : {}),
+            ...(image.visualReviewTarget ? { visualReviewTarget: true, ...(image.historyId ? { historyId: String(image.historyId), historyVersion: String(image.historyVersion || ''), historyPrompt: String(image.historyPrompt || ''), historyModel: String(image.historyModel || '') } : {}) } : {}),
             ...(image.visualReviewReference ? { visualReviewReference: true } : {}),
             ...(typeof image.assetKey === 'string' && image.assetKey.startsWith('media:') ? { assetKey: image.assetKey } : {}),
             ...(/^@图片\d+$/.test(image.mentionToken || '') ? {
@@ -531,11 +531,6 @@ export function createPromptAgentConversationStore() {
             const message = [...archivedMessages, ...messages].find(item => item.canvasPlan?.id === id);
             if (!message) return false;
             message.canvasPlan = clone(plan); return true;
-        },
-        updateProposalGroup: (id, group) => {
-            const message = [...archivedMessages, ...messages].find(item => item.proposalGroup?.id === id);
-            if (!message) return false;
-            message.proposalGroup = clone(group); return true;
         },
         hasCanvasPlan, getSearchSettings: () => ({ ...searchSettings }), setSearchSettings };
 }

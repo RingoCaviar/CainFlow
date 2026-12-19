@@ -23,6 +23,34 @@ const visualSession = {
     ]
 };
 
+test('execution ribbon clears external titles on hover and selection', { timeout: 30000 }, async () => {
+    await withAppBrowser({
+        ...visualSession,
+        nodes: [
+            { id: 'image', type: 'ImageGenerate', x: 160, y: 240, executionMode: 'disabled', customTitle: '海报插画' },
+            { id: 'n_bypass', type: 'Text', x: 680, y: 240, executionMode: 'bypass', text: '海报文案' }
+        ],
+        connections: []
+    }, async app => {
+        const mouse = (type, x, y) => app.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+        const bounds = (id, selector) => app.evaluate(`(() => {
+            const node = document.getElementById('${id}');
+            const title = node.querySelector('${selector}').getBoundingClientRect();
+            const ribbon = node.querySelector('.node-execution-ribbon').getBoundingClientRect();
+            return [title.height, ribbon.height, title.top - ribbon.bottom, node.getBoundingClientRect().right - ribbon.right];
+        })()`);
+        await mouse('mousePressed', 712, 256);
+        await mouse('mouseReleased', 712, 256);
+        await mouse('mouseMoved', 200, 270);
+        await app.waitFor("document.querySelector('#n_bypass.selected .node-header')?.offsetHeight");
+        for (const [id, selector] of [['n_bypass', '.node-header'], ['image', '.image-first-card-name']]) {
+            const [title, ribbon, gap, right] = await bounds(id, selector);
+            assert.ok(Math.abs(right) <= 2, 'status aligns to the right edge, away from the name');
+            assert.ok(title && ribbon && gap >= 2, JSON.stringify({ id, title, ribbon, gap }));
+        }
+    });
+});
+
 test('multi-input bypass connects the chosen input instead of the other connected port', { timeout: 30000 }, async () => {
     await withAppBrowser({
         autoCheckUpdatesOnLoad: false,

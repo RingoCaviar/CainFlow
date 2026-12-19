@@ -81,6 +81,10 @@ test('chained bypass resolution traverses multiple bypassed nodes and stops on d
 });
 
 test('freeze eligibility rejects static sources and nodes without succeeded results', () => {
+    for (const type of ['VideoGenerate', 'ImageSave']) {
+        assert.equal(canEnableNodeFreeze({ type, isSucceeded: true, data: { video: { url: 'https://example.test/example.mp4' } } }).ok, true);
+        assert.equal(canEnableNodeFreeze({ type, isSucceeded: true, data: { video: { id: 'pending' } } }).ok, false);
+    }
     assert.equal(supportsNodeFreeze('ImageImport'), false);
     assert.equal(supportsNodeFreeze('CustomParams'), false);
     assert.equal(supportsNodeFreeze('ImageGenerate'), true);

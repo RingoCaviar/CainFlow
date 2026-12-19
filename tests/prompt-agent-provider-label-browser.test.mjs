@@ -16,6 +16,66 @@ test('Agent model labels follow configured Provider order without exposing conne
     assert.equal(getAgentModelLabel({ modelId: 'fallback', providerIds: ['missing'] }, providers), 'fallback · 请选择供应商');
 });
 
+test('Agent replaces a deleted sole binding and sends with the replacement after restoring the workflow', { timeout: 45000 }, async () => {
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false, models, providers }, async app => {
+        await app.evaluate(`(async () => {
+            const {state, registry} = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
+            window.agent = registry.promptAgentController;
+            window.chat = state.models.find(m => m.id === 'chat');
+            const stale = {chatModelId:'chat', imageModelId:'image',
+                providerSettings:{chat:{chat:'a'}, image:{image:'a'}}, messages:[]};
+            agent.restoreWorkflow(stale);
+            document.getElementById('btn-prompt-agent').click();
+            state.providers = state.providers.filter(p => p.id !== 'a');
+            state.providers.find(p => p.id === 'b').endpoint = 'https://replacement.test/v1';
+            chat.providerIds = [];
+            agent.refreshModels();
+            window.rebind = () => { chat.providerIds = ['b']; agent.refreshModels(); };
+            window.reopen = () => agent.restoreWorkflow(stale);
+            window.targets = [];
+            const original = window.fetch;
+            window.fetch = (url, options) => {
+                if (String(url) !== '/proxy') return original(url, options);
+                targets.push(atob(new Headers(options.headers).get('x-target-url-b64')));
+                return Promise.resolve(Response.json({ choices: [{ message: { content: JSON.stringify({ intent: 'chat', message: '已连接新供应商' }) } }] }));
+            };
+        })()`);
+        const hidden = "document.getElementById('prompt-agent-model-hint').hidden";
+        const choice = "agent.snapshotWorkflow().providerSettings.chat.chat";
+        assert.equal(await app.evaluate(hidden), false);
+        await app.evaluate('rebind()');
+        assert.equal(await app.evaluate(choice), 'b');
+        await app.evaluate('reopen()');
+        assert.equal(await app.evaluate(hidden), true);
+        assert.equal(await app.evaluate(choice), 'b');
+        assert.equal(await app.evaluate('agent.snapshotWorkflow().providerSettings.image.image'), 'b');
+        await app.evaluate(`document.getElementById('prompt-agent-input').value='你好';
+            document.getElementById('prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))`);
+        await app.waitFor("targets.length > 0");
+        assert.equal(await app.evaluate('new URL(targets[0]).hostname'), 'replacement.test');
+        await app.waitFor("document.body.textContent.includes('已连接新供应商')");
+    });
+});
+
+test('Agent asks for an explicit choice when several replacements are bound', { timeout: 45000 }, async () => {
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false, models: [{...models[0], providerIds:['a','b']}], providers }, async app => {
+        await app.evaluate(`(async () => {
+            window.agent = (await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp()).registry.promptAgentController;
+            agent.restoreWorkflow({chatModelId:'chat', providerSettings:{chat:{chat:'removed'}}, messages:[]});
+            document.getElementById('btn-prompt-agent').click();
+        })()`);
+        const choice = "agent.snapshotWorkflow().providerSettings.chat.chat";
+        assert.equal(await app.evaluate(choice), 'removed');
+        assert.equal(await app.evaluate("document.getElementById('prompt-agent-add-model').textContent"), '选择供应商');
+        await app.evaluate("document.getElementById('prompt-agent-add-model').click()");
+        const option = "document.querySelector('#prompt-agent-model-menu [data-provider-id=b]')";
+        await app.waitFor(option);
+        await app.evaluate(option + '.click(); agent.refreshModels()');
+        assert.equal(await app.evaluate(choice), 'b');
+        assert.equal(await app.evaluate("document.getElementById('prompt-agent-model-hint').hidden"), true);
+    });
+});
+
 test('Agent chat, image, search and step menus expose Provider names and keep manual selections', { timeout: 60000 }, async () => {
     await withAppBrowser({ autoCheckUpdatesOnLoad: false, models, providers }, async ({ evaluate }) => {
         await evaluate(`document.getElementById('btn-prompt-agent').click()`);

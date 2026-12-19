@@ -2,8 +2,8 @@
 
 .node-execution-ribbon {
     position: absolute;
-    left: 0;
-    bottom: calc(100% + 6px);
+    right: 0;
+    bottom: calc(100% + var(--node-title-row, 0px) + 6px);
     display: inline-flex;
     align-items: center;
     gap: 5px;

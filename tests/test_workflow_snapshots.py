@@ -9,6 +9,46 @@ from backend.services.workflow_snapshot_service import WorkflowSnapshots, conten
 
 
 class WorkflowSnapshotTests(unittest.TestCase):
+    def test_startup_repairs_only_snapshot_restores_proven_by_the_saved_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            storage = StorageService(database_path=str(root / 'data.db'), assets_dir=str(root / 'assets'),
+                                     temp_dir=str(root / 'temp'), exports_dir=str(root / 'exports'))
+            snapshots = WorkflowSnapshots(storage)
+            epoch = storage.get_storage_safety_status()['storageEpoch']
+            key = storage.put_media_asset(b'image', 'image/png', 'transition', 'source')['asset_key']
+            node = {'type': 'ImageImport', 'id': 'old', 'mediaAssetKeys': [key]}
+            doc = {'workflowId': 'wf', 'nodes': [node], 'connections': []}
+            snapshots.create('wf', doc)
+            def manifest(keys):
+                return [dict(ownerType='workflow-import', ownerId=i, assetKeys=keys) for i in ('old', 'unrelated')]
+            storage.record_media_workflow_revision('wf', 1, epoch, manifest([]))
+            for item in manifest([]):
+                storage.replace_media_owner_references(
+                    workflow_id='wf', owner_type='workflow-import', owner_id=item['ownerId'],
+                    operation_id='delete', idempotency_key=item['ownerId'], expected_generation=0,
+                    document_revision=1, storage_epoch=epoch, asset_keys=[], intent='delete')
+            snapshots.create('wf', dict(doc, nodes=[]), kind='auto_safety')
+            storage.record_media_workflow_revision('wf', 2, epoch, manifest([key]))
+            disk = dict(doc, nodes=[node, dict(node, id='unrelated')], mediaOwnershipRevision=2)
+            def owner(name):
+                return storage.get_media_owner_reference_list('wf', 'workflow-import', name)
+            storage.recover_workflow_operation_owners([dict(disk, mediaOwnershipRevision=3)])
+            storage.recover_workflow_operation_owners([dict(disk, nodes=[dict(node, mediaAssetKeys=[])])])
+            self.assertTrue(owner('old')['tombstoned'])
+            storage.recover_workflow_operation_owners([disk])
+            self.assertFalse(owner('old')['tombstoned'])
+            self.assertEqual(owner('old')['assetKeys'], [key])
+            self.assertTrue(owner('unrelated')['tombstoned'])
+            storage.recover_workflow_operation_owners([disk])
+            self.assertEqual(owner('old')['generation'], 2)
+            storage.record_media_workflow_revision('wf', 3, epoch, manifest([key]))
+            saved = storage.replace_media_owner_references(
+                workflow_id='wf', owner_type='workflow-import', owner_id='old',
+                operation_id='save', idempotency_key='save', expected_generation=2,
+                document_revision=3, storage_epoch=epoch, asset_keys=[key])
+            self.assertEqual(saved['status'], 'committed')
+
     def test_manual_soft_limit_does_not_evict(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

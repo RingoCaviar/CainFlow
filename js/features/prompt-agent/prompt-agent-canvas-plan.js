@@ -1,7 +1,4 @@
 import { isMultiConnectionInput } from '../../nodes/reference-image-ports.js';
-import { readBatchSweep, validateBatchSweepConfig } from '../batch-sweep/batch-sweep.js';
-import { confirmBatchSweepSelection } from '../batch-sweep/batch-sweep-selection.js';
-import { readBatchSweepInputs, projectBatchSweepSource } from '../batch-sweep/batch-sweep-inputs.js';
 import { hasKeyedCanvasSnapshot, recordedReferenceAssetKey } from './prompt-agent-result-reference.js';
 import { FILE_ATTACHMENTS_PORT } from '../execution/model-file-attachments.js';
 import { parseArkInferenceParams } from '../execution/ark-inference.js';
@@ -515,15 +512,6 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
         }
         if (step.type === 'ECommerceImageSet' && execute) fail('电商套图编辑请使用 execute: false。');
         for (const [key, value] of Object.entries(parameters)) {
-            if (step.type === 'BatchSweep' && key === 'batchSweep') {
-                parameters = { ...parameters, batchSweep: readBatchSweep(value) };
-                continue;
-            }
-            if (step.type === 'BatchSweep' && key === 'batchSweepSelection') {
-                if (execute || !existing || existing.executionMode === 'freeze' || !object(value) || Object.keys(value).some(field => !['roundId', 'resultIds', 'confirmed'].includes(field))) fail('请选择已有未锁定的实验轮次，并单独确认选图');
-                confirmBatchSweepSelection(existing.batchSweepRound, value);
-                continue;
-            }
             if (step.type === 'ECommerceImageSet' && key === 'productInfo') {
                 validateCommerceProductInfo(value);
                 continue;
@@ -727,21 +715,6 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
     if (dynamicPorts.length) plan.dynamicPorts = dynamicPorts;
     const graphNodes = new Map(context.nodes.map(node => [node.id, node]));
     const retainedLinks = validateCanvasPlanGraph(plan, { connections: context.connections, getNode: id => graphNodes.get(id), identity });
-    const sweepSteps = plan.steps.filter(step => step.type === 'BatchSweep');
-    if (sweepSteps.length) {
-        const sources = new Map((context.batchSweepSources || []).map(source => [source.id, source]));
-        for (const step of plan.steps) {
-            const id = identity(step.id);
-            const existing = sources.get(id);
-            sources.set(id, projectBatchSweepSource({ ...existing, ...step.parameters, type: step.type, id }));
-        }
-        const links = projectPlanConnections(plan, context.connections, identity);
-        for (const step of sweepSteps) {
-            const id = identity(step.id);
-            const config = step.parameters.batchSweep ?? graphNodes.get(id)?.parameters.batchSweep;
-            validateBatchSweepConfig(config, context.batchSweepModels || [], readBatchSweepInputs(sources, links, id));
-        }
-    }
     if ([...retainedDisabled].some(edge => !retainedLinks.includes(edge))) fail('已禁用来源只能原位保留，不能作为新增输入或改变顺序。');
     assertCanvasPlanPromptInputs(plan, context);
     return plan;

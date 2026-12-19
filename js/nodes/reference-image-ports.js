@@ -34,7 +34,6 @@ export function getReferenceImageInputPorts(restoreData = {}, nodeType = '') {
 
 export function isMultiConnectionInput(nodeType = '', portName = '') {
     return REFERENCE_IMAGE_NODE_TYPES.has(String(nodeType || '')) && portName === REFERENCE_IMAGES_PORT
-        || nodeType === 'BatchSweep' && (portName === REFERENCE_IMAGES_PORT || portName === 'prompt')
         || nodeType === 'ECommerceImageSet' && portName === 'styleReferenceImages'
         || FILE_ATTACHMENT_NODE_TYPES.has(nodeType) && portName === FILE_ATTACHMENTS_PORT;
 }

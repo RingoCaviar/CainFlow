@@ -131,8 +131,6 @@ async function main() {
         const { document, ...result } = await executeSavedWorkflow({
             ...command, ...command.args, signal: abort.signal, getNodeSignal: id => nodeAbortController(id).signal,
             isNodeStopped: id => nodeAbortController(id).signal.aborted,
-            authorizeCost: (estimate, reasons) => rpc('confirmCost', { estimate, reasons }),
-            recordModelRequest: record => rpc('recordModelRequest', { record }),
             loadMedia: assetKey => rpc('loadMedia', { assetKey }),
             loadFileValue: (nodeId, referenceId, kind, version) => rpc('loadFileText', { nodeId, referenceId, kind, version }),
             getHistoryEntry: async (id, { fileVersion }) => {
@@ -142,7 +140,6 @@ async function main() {
             saveMedia: async (dataUrl, nodeId) => (await rpc('stageMedia', { dataUrl, nodeId })).assetKeys[0],
             async commitGeneration(node, result) {
                 const keys = new Set(result.mediaAssetKeys);
-                if (node.type === 'BatchSweep') for (const reference of (node.batchSweepRound?.referenceIdentities || [])) if (reference.assetKey) keys.add(reference.assetKey);
                 const owners = (stagedOwners.get(node.id) || []).filter(owner => owner.assetKeys.every(key => keys.has(key)));
                 stagedOwners.delete(node.id);
                 const data = { ...node.data, mediaOwnershipTemporaryOwners: [...(node.data?.mediaOwnershipTemporaryOwners || []), ...owners] };
@@ -171,13 +168,6 @@ async function main() {
                 throw Object.assign(new Error('该节点分组内没有可执行的节点。'), { code: 'no_enabled_nodes' });
             }
             response.result.nodeIds = enabledNodeIds;
-            const { estimateSavedWorkflowCost, prepareCostEstimateTokenCounter } = await import('../execution/workflow-cost-estimate.js');
-            await prepareCostEstimateTokenCounter(command.models);
-            const { costGuardReasons } = await import('../execution/run-cost-guard.js');
-            const estimate = estimateSavedWorkflowCost(command.document, command.models, command.providers, response.result.input);
-            const batch = command.document.nodes.some(node => enabledNodeIds.includes(node.id) && node.type === 'BatchSweep');
-            response.result.costEstimate = estimate;
-            response.result.costReasons = costGuardReasons(estimate, command.costLimits, { batch });
         }
     }
     if (response.document) {

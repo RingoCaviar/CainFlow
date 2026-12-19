@@ -3,7 +3,6 @@ import { imageSizeControlsForVariant, readImageGenerationSettings } from '../../
 import { validateUniversalImageInputs } from '../../nodes/universal-input-policy.js';
 import { getProtocolVariantDraftKey } from '../../nodes/protocol-variant-drafts.js';
 import { confirmAction } from '../ui/app-dialogs.js';
-import { createReferencePricingEditor } from './reference-pricing-editor.js';
 /**
  * Handles model rendering, fetched model workflows, request previews, and node model dropdown refresh.
  */
@@ -676,9 +675,6 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
                     </div></details>
                 </div>
             `;
-            el.querySelector('.card-collapsible').append(createReferencePricingEditor(documentRef, mod, state.providers, {
-                save: saveState, onError: message => showToast(message, 'warning')
-            }));
             modelsList.appendChild(el);
         });
 

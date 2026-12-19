@@ -5,7 +5,6 @@ import { createPromptAgentModelReply } from '../js/features/prompt-agent/prompt-
 import { createPromptAgentCompaction } from '../js/features/prompt-agent/prompt-agent-compaction.js';
 import { createPromptAgentConversationStore } from '../js/features/prompt-agent/prompt-agent-conversation-store.js';
 import { createRequestStatisticsApi } from '../js/features/statistics/request-statistics.js';
-import { createHistoricalRequestRecorder } from '../js/features/statistics/historical-request-cost.js';
 import { getAgentSearchAvailability } from '../js/features/prompt-agent/prompt-agent-search-data.js';
 import { createCanvasContext } from '../js/features/prompt-agent/prompt-agent-canvas-context.js';
 
@@ -13,64 +12,13 @@ const providers = [{ id: 'a', name: '甲', endpoint: 'https://first.test/v1', ap
     { id: 'b', name: '乙', endpoint: 'https://second.test/v1', apikey: 'second-key' }];
 const model = { id: 'chat', name: 'chat', modelId: 'test-model', protocol: 'openai', providerIds: ['a', 'b'] };
 const response = value => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(value) } }] }));
-function statistics(raw = {}, options = {}) {
+function statistics(raw = {}) {
     const memory = new Map(Object.entries(raw));
     const storage = { getItem: key => memory.get(key), setItem: (key, value) => memory.set(key, value) };
     const state = {};
-    const api = createRequestStatisticsApi({ state, documentRef: { getElementById: () => null }, localStorageRef: storage, ...options });
+    const api = createRequestStatisticsApi({ state, documentRef: { getElementById: () => null }, localStorageRef: storage });
     return { api, state, storage };
 }
-
-test('async task completion updates original statistics without counting polling or replacing its price', () => {
-    const { api, state } = statistics();
-    api.recordRequest({ id: 'submission', taskId: 'task', workflowId: 'workflow', nodeId: 'video', success: true, outcome: 'submitted', status: 200,
-        priceSnapshot: [{ currency: 'USD', unit: 'videoSecond', price: { amount: 2 } }], usage: { request: 1 } });
-    api.recordRequest({ taskId: 'task', workflowId: 'workflow', nodeId: 'video', updateOnly: true, success: false, outcome: 'cancelled' });
-    assert.equal(api.getTodaySummary().total, 1);
-    assert.equal(api.getTodaySummary().failed, 1);
-    assert.equal(state.requestStatistics[0].outcome, 'cancelled');
-    api.recordRequest({ taskId: 'task', workflowId: 'workflow', nodeId: 'video', updateOnly: true, success: true, usage: { videoSecond: 3 } });
-    assert.deepEqual(api.getTodaySummary().cost, { totals: { USD: 6 }, unknown: 0 });
-    assert.equal(api.getTodaySummary().total, 1);
-    assert.equal(api.getTodaySummary().success, 1);
-});
-
-test('a delayed backend refresh cannot overwrite a newer MCP request outcome', async () => {
-    const pending = [];
-    const { api } = statistics({}, { loadBackendRecords: () => new Promise(resolve => pending.push(resolve)) });
-    const first = api.refreshBackendRecords();
-    const second = api.refreshBackendRecords();
-    const record = { id: 'mcp', timestamp: Date.now(), source: 'mcp', success: true, usage: { request: 1 } };
-    pending[1]([record]); await second;
-    pending[0]([{ ...record, success: false }]); await first;
-    assert.equal(api.getTodaySummary().sources.mcp, 1);
-    assert.equal(api.getTodaySummary().success, 1);
-});
-
-test('historical cost keeps dispatch-time conditional prices, known usage and unknown legacy costs', () => {
-    const { api, state, storage } = statistics();
-    const priced = { id: 'm', taskType: 'image', referencePrices: [
-        { providerId: 'a', currency: 'CNY', unit: 'image', amount: 2, conditions: { resolution: 'high' } },
-        { providerId: 'a', currency: 'USD', unit: 'request', amount: 0 },
-        { providerId: 'a', currency: 'USD', unit: 'inputToken', amount: 10 },
-        { providerId: 'a', currency: 'USD', unit: 'outputToken', amount: 20 },
-        { providerId: 'a', currency: 'EUR', unit: 'videoSecond', amount: 1 }
-    ] };
-    const finish = createHistoricalRequestRecorder({ node: { id: 'matrix', type: 'BatchSweep', data: { resolution: 'high' } }, model: priced,
-        provider: { id: 'a' }, source: 'canvas', workflowId: 'wf', recordRequest: api.recordRequest });
-    priced.referencePrices[0].amount = 100;
-    finish(true, { data: [{ b64_json: 'img' }, { b64_json: 'img' }], usage: { prompt_tokens: 100000, completion_tokens: 50000 } });
-    finish(false);
-    const recorded = state.requestStatistics[0];
-    api.recordRequest({ ...recorded, success: false });
-    api.recordRequest({ source: 'mcp', id: 'legacy', success: true, providerId: 'a' });
-    const summary = api.getTodaySummary();
-    assert.equal(summary.total, 2);
-    assert.deepEqual(summary.cost, { totals: { CNY: 4, USD: 2 }, unknown: 2 });
-    assert.deepEqual(summary.sources, { canvas: 1, agent: 0, mcp: 1 });
-    const restored = statistics({ cainflow_request_statistics: storage.getItem('cainflow_request_statistics') });
-    assert.deepEqual(restored.api.getTodaySummary().cost, summary.cost);
-});
 
 test('explicit provider is strict; missing selection blocks requests; unavailable choices never fall back', () => {
     assert.throws(() => resolveAgentProvider(model, providers), /请选择供应商/);
@@ -101,7 +49,7 @@ test('second provider supplies actual URL/auth and one durable Agent request; re
             assert.equal(init.headers.Authorization, 'second-key'); return response({ intent: 'chat', message: 'hello' }); } };
     await createPromptAgentModelReply(options);
     assert.equal(sent, 1); assert.equal(api.getTodaySummary().total, 1);
-    assert.deepEqual(api.getTodaySummary().sources, { agent: 1, canvas: 0, mcp: 0 });
+    assert.deepEqual(api.getTodaySummary().sources, { agent: 1, canvas: 0 });
     assert.equal(state.requestStatistics[0].workflowId, 'workflow-origin'); assert.equal(state.requestStatistics[0].providerId, 'b');
     api.recordRequest(state.requestStatistics[0]); assert.equal(api.getTodaySummary().total, 1, 'idempotent identity');
     await assert.rejects(createPromptAgentModelReply({ ...options, fetchRef: async () => response({ invalid: 'reply' }) }));

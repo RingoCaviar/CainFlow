@@ -20,7 +20,7 @@ import { normalizeProductRetouchSettings, readProductRetouchAnalysis } from '../
 import { readProductRetouchComparison } from '../features/product-retouch/product-retouch-comparison.js';
 import { readGenerationRevision } from './image-generation-revision.js';
 import { normalizePromptImageMentions } from './prompt-image-mentions.js';
-import { getNodeExecutionMode } from './execution-mode.js';
+import { getNodeExecutionMode, hasNodeReusableResult } from './execution-mode.js';
 import { serializeNodeSize } from './node-size-persistence.js';
 import { serializeGroupRecord, serializeNoteRecord } from '../features/canvas-organization/group-note-model.js';
 
@@ -64,6 +64,7 @@ export function createNodeSerializer({ state, documentRef }) {
                 enabled: getNodeExecutionMode(node) !== 'disabled',
                 lastDuration: node.lastDuration || null
             };
+            if (node.isSucceeded === true && hasNodeReusableResult(node)) serialized.isSucceeded = true;
             if (node.data?.thinking) serialized.thinking = JSON.parse(JSON.stringify(node.data.thinking));
             if (node.data?.imagePromptMentions?.length) serialized.imagePromptMentions = normalizePromptImageMentions(node.data.imagePromptMentions);
             if (node.isClone === true && typeof node.cloneSourceId === 'string' && node.cloneSourceId) {
@@ -285,6 +286,7 @@ export function createNodeSerializer({ state, documentRef }) {
             }
             if (node.type === 'TextMerge') {
                 serialized.inputCount = Math.max(1, parseInt(node.data?.inputCount || '1', 10) || 1);
+                if (node.data?.texts?.length) serialized.texts = node.data.texts.slice();
             }
             if (node.type === 'Text') {
                 serialized.text = documentRef.getElementById(`${id}-text`)?.value || '';
@@ -312,10 +314,6 @@ export function createNodeSerializer({ state, documentRef }) {
                 serialized.styleModelId = node.data.styleModelId || '';
                 serialized.styleProviderId = node.data.styleProviderId || '';
                 serialized.styleDetailLevel = normalizeVisualStyleDetailLevel(node.data.styleDetailLevel);
-            }
-            if (node.type === 'BatchSweep') {
-                serialized.batchSweep = node.data.batchSweep;
-                if (node.data.batchSweepRound) serialized.batchSweepRound = node.data.batchSweepRound;
             }
             if (node.type === 'CustomParams') {
                 serialized.params = Array.from(documentRef.querySelectorAll(`#${id}-params-list [data-param-row]`))

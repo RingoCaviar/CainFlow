@@ -25,7 +25,7 @@ test('review makes one explicitly authorized multimodal call and returns structu
     const model = { id: 'chat', modelId: 'gpt-4o', taskType: 'chat', protocol: 'openai', providerIds: ['p'], capabilities: { imageInput: true } };
     const provider = { id: 'p', endpoint: 'https://fixture.test/v1', apikey: 'fake' };
     const result = await requestVisualReview({ message: 'Agent 审图：看是否清楚', canvasContext: context, referenceImages: [target], model, provider, workflowId: 'review',
-        getCanvasImage: async () => image, authorizeCost: async () => true,
+        getCanvasImage: async () => image,
         recordRequest: record => records.push(record), fetchRef: async (_, request) => {
             received.push(JSON.parse(request.body));
             return Response.json({ choices: [{ message: { content: JSON.stringify({ matches: ['颜色一致'], issues: ['主体不够清楚'], directions: ['提高主体对比'], refinement: '提高对比度' }) } }] });
@@ -53,7 +53,7 @@ test('refinement previews independent regeneration and explicit edit without cha
     await assert.rejects(buildVisualRefinementPlan(changed, review, { strategy: 'in-place' }), /重新审图/);
 });
 
-test('ordered comparison retains the captured original when a result changes and cancelled approval sends nothing', async () => {
+test('ordered comparison retains the captured original when a result changes and aborted request sends nothing', async () => {
     const first = { ...target, sourceImageIndex: 0, assetKey: 'media:a' };
     const historical = { historyId: 'old', historyVersion: '1', historyPrompt: '旧海报', historyModel: 'old-model', assetKey: 'media:h', dataUrl: image, visualReviewTarget: true };
     const snapshot = buildVisualReviewSnapshot(context, [target, first, historical]);
@@ -67,21 +67,20 @@ test('ordered comparison retains the captured original when a result changes and
     await assert.rejects(requestVisualReview({ message: 'Agent 审图', canvasContext: context, referenceImages: [target],
         model: { id: 'chat', modelId: 'gpt-4o', protocol: 'openai', capabilities: { imageInput: true } },
         provider: { id: 'p', endpoint: 'https://fixture.test/v1', apikey: 'test' }, workflowId: 'review',
-        authorizeCost: async () => false, fetchRef: async () => { called = true; } }), { name: 'AbortError' });
+        signal: AbortSignal.abort(), fetchRef: async () => { called = true; } }), { name: 'AbortError' });
     assert.equal(called, false);
 });
 
-test('experiment review uses the pinned round prompt and references before downstream confirmation', () => {
-    const experimentContext = { ...context, nodes: [...context.nodes, {
-        id: 'sweep', type: 'BatchSweep', assets: [], name: '矩阵', enabled: true, parameters: {},
-        batchSweepRound: { id: 'round', referenceIdentities: [{ nodeId: 'old-reference', index: 0, assetKey: 'media:original' }], selectedResultIds: [],
-            combinations: [{ modelId: 'image', providerId: 'p', prompt: '输入', resolvedPrompt: '实际运行提示词', parameters: { count: 1 },
-                results: [{ id: 'r1', assetKey: 'media:result' }] }] }
-    }] };
-    const selected = { sourceNodeId: 'sweep', sourceImageIndex: 0, assetKey: 'media:result', resultId: 'r1', roundId: 'round' };
-    const result = buildVisualReviewSnapshot(experimentContext, [selected]);
-    assert.equal(result.targets[0].prompt, '实际运行提示词');
-    assert.deepEqual(result.targets[0].references, [{ sourceNodeId: 'old-reference', sourceImageIndex: 0, assetKey: 'media:original' }]);
-    assert.equal(result.targets[0].providerId, 'p');
-    assert.throws(() => buildVisualReviewSnapshot(experimentContext, [{ ...selected, roundId: 'old' }]), /原图|结果/);
+test('a matching image passes without an invented change or a plan', async () => {
+    const result = await requestVisualReview({ message: 'Agent 审图', canvasContext: context, referenceImages: [target],
+        model: { id: 'chat', modelId: 'gpt-4o', protocol: 'openai', capabilities: { imageInput: true } },
+        provider: { id: 'p', endpoint: 'https://fixture.test/v1', apikey: 'test' }, workflowId: 'review',
+        getCanvasImage: async () => image,
+        fetchRef: async () => Response.json({ choices: [{ message: { content: JSON.stringify({
+            matches: ['主体完整，包装文字清晰'], issues: [], directions: ['换背景'], refinement: '换成橘色'
+        }) } }] }) });
+    assert.match(result.message, /审图通过/);
+    assert.doesNotMatch(result.message, /换背景|换成橘色/);
+    assert.equal(result.visualReview.diagnosis.refinement, '');
+    assert.equal(result.canvasPlan, undefined);
 });

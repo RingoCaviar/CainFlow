@@ -1,3 +1,18 @@
+import { canEnableNodeFreeze, isNodeFrozen, supportsNodeFreeze } from './execution-mode.js';
+
+export function syncNodeFreezeButton(node) {
+    const button = node?.el?.querySelector?.('.node-mode-freeze-btn');
+    if (!button) return;
+    const supported = supportsNodeFreeze(node.type);
+    const frozen = isNodeFrozen(node);
+    const eligibility = frozen ? { ok: true } : canEnableNodeFreeze(node);
+    button.classList.toggle('hidden', !supported);
+    button.disabled = !supported || !eligibility.ok || button.dataset?.runningLockApplied === '1';
+    button.classList.toggle('is-active', frozen);
+    button.setAttribute('aria-pressed', String(frozen));
+    button.title = frozen ? '解除结果锁定 (L)' : (eligibility.ok ? '锁定结果 (L)' : eligibility.reason);
+}
+
 // These elements belong to the node even when a layout moves them outside its form.
 const movableRoots = new WeakMap();
 
@@ -37,4 +52,6 @@ export function setNodeRunningLock(node, locked) {
             delete control.dataset.runningLockPrevDisabled;
         }
     }
+    // The pre-run disabled state may refer to a previous or missing result.
+    if (!locked) syncNodeFreezeButton(node);
 }

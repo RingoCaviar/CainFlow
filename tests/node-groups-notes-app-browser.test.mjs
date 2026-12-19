@@ -10,6 +10,174 @@ const baseSession = {
     providers: [{ id: 'p', name: '受控供应商', endpoint: 'https://controlled.test/v1', apikey: 'test' }]
 };
 
+test('group resize previews center crossings and commits membership in one undo step', { timeout: 45000 }, async () => {
+    await withAppBrowser({
+        ...baseSession,
+        nodes: [
+            { id: 'left', type: 'Text', x: 140, y: 215, text: '海报标题' },
+            { id: 'right', type: 'Text', x: 505, y: 215, text: '海报文案' }
+        ],
+        connections: [],
+        groups: [{ id: 'poster', title: '海报创作', x: 90, y: 100, width: 760, height: 430, nodeIds: ['left', 'right'], noteIds: [], color: 'teal' }]
+    }, async app => {
+        const count = "document.querySelector('.canvas-group-meta')?.textContent";
+        const handle = "document.querySelector('.canvas-group-resize-handle').getBoundingClientRect().toJSON()";
+        const { x, y } = await app.evaluate(handle);
+        const mouse = (type, dx) => app.send('Input.dispatchMouseEvent', {
+            type, x: x + 6 + dx, y: y + 6, buttons: type === 'mouseReleased' ? 0 : 1, button: 'left', clickCount: 1
+        });
+        await mouse('mousePressed', 0);
+        await mouse('mouseMoved', -125);
+        assert.equal(await app.evaluate("document.querySelector('.group-resize-badge')"), null);
+        await mouse('mouseMoved', -285);
+        await app.waitFor("document.querySelector('#right .group-resize-badge')?.dataset.action === 'leave'");
+        assert.equal(await app.evaluate(count), '2 节点');
+        await mouse('mouseReleased', -285);
+        await app.waitFor(count + " === '1 节点'");
+        await mouse('mousePressed', -285);
+        await mouse('mouseMoved', 0);
+        await app.waitFor("document.querySelector('#right .group-resize-badge')?.dataset.action === 'join'");
+        await mouse('mouseReleased', 0);
+        await app.waitFor(count + " === '2 节点'");
+        await app.evaluate("document.getElementById('canvas-container').dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true,cancelable:true}))");
+        await app.waitFor(count + " === '1 节点'");
+        assert.equal((await app.evaluate(handle)).x, x - 285);
+        await mouse('mousePressed', -285);
+        await mouse('mouseMoved', 0);
+        await app.waitFor("document.querySelector('.group-resize-badge')?.dataset.action === 'join'");
+        await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+        await mouse('mouseReleased', 0);
+        assert.equal(await app.evaluate(count), '1 节点');
+        assert.equal((await app.evaluate(handle)).x, x - 285);
+        assert.equal(await app.evaluate("document.querySelector('.group-resize-badge')"), null);
+    });
+});
+
+test('node crossings preview membership before release and clear on return', { timeout: 45000 }, async () => {
+    await withAppBrowser({
+        ...baseSession,
+        nodes: [{ id: 'member', type: 'Text', x: 150, y: 240, text: '海报文案' }],
+        connections: [],
+        groups: [
+            { id: 'first', title: '海报创作', x: 70, y: 110, width: 370, height: 420, nodeIds: ['member'], noteIds: [], color: 'teal' },
+            { id: 'second', title: '定稿', x: 710, y: 110, width: 340, height: 420, nodeIds: [], noteIds: [], color: 'blue' }
+        ]
+    }, async app => {
+        const { x, y } = await app.evaluate("document.getElementById('member').getBoundingClientRect().toJSON()");
+        const mouse = (type, dx) => app.send('Input.dispatchMouseEvent', {
+            type, x: x + 32 + dx, y: y + 16, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1
+        });
+        const label = "document.querySelector('#member .group-drag-badge')?.textContent";
+        const counts = "Array.from(document.querySelectorAll('.canvas-group-meta'), el => el.textContent)";
+        const clear = "!document.querySelector('.group-drag-badge, .is-drop-source, .is-drop-target')";
+        await mouse('mousePressed', 0);
+        await mouse('mouseMoved', 300);
+        await app.waitFor(label + " === '松开移出「海报创作」' && document.querySelector('.is-drop-source')");
+        await mouse('mouseMoved', 20);
+        await app.waitFor(clear);
+        await mouse('mouseMoved', 600);
+        await app.waitFor(label + " === '松开转入「定稿」' && document.querySelector('.is-drop-target')");
+        assert.deepEqual(await app.evaluate(counts), ['1 节点', '0 节点']);
+        await mouse('mouseReleased', 600);
+        await app.waitFor(clear);
+        assert.deepEqual(await app.evaluate(counts), ['0 节点', '1 节点']);
+        await mouse('mousePressed', 600);
+        await mouse('mouseMoved', 300);
+        await mouse('mouseReleased', 300);
+        assert.deepEqual(await app.evaluate(counts), ['0 节点', '0 节点']);
+        await mouse('mousePressed', 300);
+        await mouse('mouseMoved', 50);
+        await app.waitFor(label + " === '松开加入「海报创作」'");
+        await mouse('mouseReleased', 50);
+        await app.waitFor(clear);
+        assert.deepEqual(await app.evaluate(counts), ['1 节点', '0 节点']);
+    });
+});
+
+test('group grows on drop to uncover its resize handle and undo restores both bounds and node', { timeout: 45000 }, async () => {
+    await withAppBrowser({
+        ...baseSession,
+        nodes: [
+            { id: 'headline', type: 'Text', x: 145, y: 225, text: '夏日海报 · 标题' },
+            { id: 'copy', type: 'Text', x: 450, y: 225, text: '夏日海报 · 正文' }
+        ],
+        connections: [],
+        groups: [{ id: 'poster', title: '海报创作', x: 90, y: 100, width: 680, height: 430,
+            nodeIds: ['headline', 'copy'], noteIds: [], color: 'teal' }]
+    }, async app => {
+        const group = "document.querySelector('.canvas-group').getBoundingClientRect()";
+        const member = "document.getElementById('copy').getBoundingClientRect()";
+        const initial = await app.evaluate(group + '.toJSON()');
+        const { x, y } = await app.evaluate(member + '.toJSON()');
+        const mouse = (type, dx, dy) => app.send('Input.dispatchMouseEvent', {
+            type, x: x + 32 + dx, y: y + 16 + dy, buttons: type === 'mouseReleased' ? 0 : 1, button: 'left', clickCount: 1
+        });
+        await mouse('mousePressed', 0, 0);
+        await mouse('mouseMoved', 155, 165);
+        await app.waitFor(member + '.x > ' + (x + 130));
+        assert.equal(await app.evaluate(group + '.width'), initial.width);
+        await mouse('mouseReleased', 155, 165);
+        const grown = await app.evaluate(group + '.toJSON()');
+        const moved = await app.evaluate(member + '.toJSON()');
+        assert.ok(grown.right >= moved.right + 20 && grown.bottom >= moved.bottom + 20);
+        assert.equal(grown.left, initial.left);
+        assert.equal(grown.top, initial.top);
+        assert.equal(await app.evaluate("document.querySelector('.canvas-group-meta').textContent"), '2 节点');
+        await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'z', code: 'KeyZ', modifiers: 2, windowsVirtualKeyCode: 90 });
+        await app.waitFor(member + '.x === ' + x);
+        assert.deepEqual(await app.evaluate(group + '.toJSON()'), initial);
+    });
+});
+
+test('undersized saved groups fit on load and follow member resizing across reload', { timeout: 45000 }, async () => {
+    await withAppBrowser({
+        ...baseSession,
+        nodes: [{ id: 'member', type: 'Text', x: 200, y: 220, text: '海报文案' }],
+        connections: [],
+        groups: [{ id: 'group', title: '海报创作', x: 195, y: 200, width: 220, height: 150, nodeIds: ['member'], noteIds: [], color: 'teal' }]
+    }, async app => {
+        const group = "document.querySelector('.canvas-group').getBoundingClientRect()";
+        const member = "document.getElementById('member').getBoundingClientRect()";
+        const bounds = await app.evaluate(group + '.toJSON()');
+        const original = await app.evaluate(member + '.toJSON()');
+        assert.ok(bounds.left < original.left && bounds.top < original.top - 50);
+        assert.ok(bounds.right > original.right && bounds.bottom > original.bottom);
+        const handle = await app.evaluate("document.querySelector('#member .node-resize-handle--bottom-right').getBoundingClientRect().toJSON()");
+        const x = handle.x + handle.width / 2, y = handle.y + handle.height / 2;
+        await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 100, y: y + 80, buttons: 1 });
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + 100, y: y + 80, button: 'left', clickCount: 1 });
+        await app.waitFor(group + '.right > ' + (bounds.right + 60));
+        const grown = await app.evaluate(group + '.toJSON()');
+        assert.ok(grown.bottom > bounds.bottom + 40);
+        await reloadAppBrowser(app);
+        await app.waitFor("document.querySelector('.canvas-group')");
+        assert.deepEqual(await app.evaluate(group + '.toJSON()'), grown);
+    });
+});
+
+test('dragging a member keeps the group fill stable', { timeout: 45000 }, async () => {
+    await withAppBrowser({
+        ...baseSession,
+        nodes: [{ id: 'member', type: 'Text', x: 200, y: 220, text: '海报文案' }],
+        connections: [],
+        groups: [{ id: 'group', title: '海报创作', x: 90, y: 100, width: 780, height: 520, nodeIds: ['member'], noteIds: [], color: 'teal' }]
+    }, async app => {
+        const group = "document.querySelector('.canvas-group')";
+        const fill = 'getComputedStyle(' + group + ').backgroundColor';
+        const initial = await app.evaluate(fill);
+        const { x, y } = await app.evaluate("document.getElementById('member').getBoundingClientRect().toJSON()");
+        await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: x + 32, y: y + 16, button: 'left', clickCount: 1 });
+        assert.equal(await app.evaluate(fill), initial);
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 120, y: y + 60, buttons: 1, button: 'left' });
+        await app.waitFor(`document.getElementById('member').getBoundingClientRect().x > ${x + 20}`);
+        assert.equal(await app.evaluate(group + ".classList.contains('is-drop-target')"), false);
+        assert.equal(await app.evaluate(fill), initial);
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + 120, y: y + 60, button: 'left', clickCount: 1 });
+        assert.equal(await app.evaluate(fill), initial);
+    });
+});
+
 test('Ctrl+G grouping, 6-color semantic tokens, sticky notes, undo/redo and persistence across reload', { timeout: 60000 }, async () => {
     await withAppBrowser({
         ...baseSession,

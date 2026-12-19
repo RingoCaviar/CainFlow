@@ -12,17 +12,12 @@ import {
     appendReferenceImages, coerceCustomParamValue, getImageImportMediaAssetReferences, getPrimaryTextInput,
     getTextInputList, normalizeImageList
 } from '../execution/execution-data-utils.js';
-import { planSavedWorkflowExecution, fixedChat } from './saved-canvas-planning.js';
-import { estimateWorkflowCost, prepareCostEstimateTokenCounter } from '../execution/workflow-cost-estimate.js';
-import { batchSweepResultKeys, batchSweepRoundFields, captureBatchSweepReferences, executeBatchSweepImageCombination, loadBatchSweepReferences, runBatchSweepRound } from '../batch-sweep/batch-sweep-runner.js';
-import { projectBatchSweepSource, readBatchSweepInputs } from '../batch-sweep/batch-sweep-inputs.js';
-import { selectedBatchSweepAssets } from '../batch-sweep/batch-sweep-selection.js';
-import { createRunCostGuard, reserveRunCost } from '../execution/run-cost-guard.js';
-export { planSavedWorkflowExecution } from './saved-canvas-planning.js';
+import { resolveWorkflowExecutionPlan } from '../execution/workflow-execution-plan.js';
 import { buildInputBatches, shouldRunNodeForEachInput } from '../execution/workflow-runner.js';
 import { createReferenceImageCatalog } from '../media/reference-image-catalog.js';
 import { createFileImportRunReader, fileImportOutput, findImageFileSource, getFileDerivedInputConnection, hasOriginalFileInput, isOriginalFileImport, originalFileValue } from '../workflow/file-import.js';
 import { FILE_ATTACHMENTS_PORT } from '../execution/model-file-attachments.js';
+import { migrateLegacyWorkflowData } from '../persistence/legacy-node-migration.js';
 import { normalizeVisualStyle } from '../visual-style/visual-style.js';
 import { executeArkInference } from '../execution/ark-inference.js';
 import { getResolvedProviderForModel, normalizeModelTaskType } from '../execution/provider-request-utils.js';
@@ -30,7 +25,7 @@ import { generateSavedImages, generateSavedVideos, runSavedConversation, savedEx
 
 export const SAVED_EXECUTABLE_TYPES = Object.freeze([
     'Text', 'TextMerge', 'TextSplit', 'CustomParams', 'TextChat', 'ImageImport', 'ImagePreview', 'ImageMerge',
-    'ImageCompare', 'VisualStyle', 'CameraControl', 'ImageGenerate', 'BatchSweep', 'VideoGenerate', 'ArkInference'
+    'ImageCompare', 'VisualStyle', 'CameraControl', 'ImageGenerate', 'VideoGenerate', 'ArkInference'
 ]);
 
 const imageData = /^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/i;
@@ -65,6 +60,10 @@ function writeNode(node, fields) {
     if (node.saved.data && typeof node.saved.data === 'object') Object.assign(node.saved.data, fields);
 }
 
+function fixedChat(node) {
+    return node?.type === 'TextChat' && node.data.fixed === true && node.data.isSucceeded === true
+        && typeof node.data.lastText === 'string' && node.data.lastText.trim().length > 0;
+}
 
 function textSplit(node, text) {
     const { delimiter = '', removeEmptyLines, mergeOutputEnabled, outputCount } = node.data;
@@ -73,22 +72,46 @@ function textSplit(node, text) {
     return count ? parts.slice(0, count) : parts;
 }
 
-
-export async function executeSavedWorkflow({ document, models = [], providers = [], nodeIds, targetNodeId, groupId, batchSweepRetry, costLimits, authorizeCost, recordModelRequest,
-    signal, getNodeSignal, isNodeStopped = () => false, imageBatch = false, loadMedia, loadFileValue, getHistoryEntry, saveMedia, commitGeneration, requestProvider }) {
-    const { document: saved, nodes, plan, enabledNodeIds } = planSavedWorkflowExecution({ document, nodeIds, targetNodeId, groupId, imageBatch, batchSweepRetry });
-    if (!plan) return { outcome: 'no-execution', nodeResults: [], document: saved };
-    const state = { nodes, groups: saved.groups, connections: saved.connections, models, providers, activeWorkflowId: saved.workflowId, recordModelRequest, requestStatisticsSource: 'mcp' };
-    if (authorizeCost) {
-        if (enabledNodeIds.some(id => nodes.get(id)?.type === 'TextChat')) await prepareCostEstimateTokenCounter(models);
-        state.runCostGuard = createRunCostGuard({ estimate: estimateWorkflowCost(state, plan, { isFixedTextChatWithCachedResult: fixedChat }),
-            limits: costLimits, batch: enabledNodeIds.some(id => nodes.get(id)?.type === 'BatchSweep'), authorize: authorizeCost });
-        try { await state.runCostGuard.start(); }
-        catch (error) {
-            if (error.name !== 'AbortError') throw error;
-            return { outcome: 'stopped', nodeResults: [], document: saved };
+function collectRunOptions(nodes, groups, nodeIds, targetNodeId, groupId, imageBatch) {
+    const provided = [nodeIds !== undefined, targetNodeId !== undefined, groupId !== undefined].filter(Boolean).length;
+    if (provided > 1) throw savedExecutionError('input');
+    if (groupId !== undefined) {
+        if (typeof groupId !== 'string' || !groupId.trim() || !groups.some(group => group?.id === groupId)) {
+            throw savedExecutionError('input');
         }
+        return { mode: 'selected-only', groupId, imageBatch };
     }
+    if (nodeIds !== undefined) {
+        if (!Array.isArray(nodeIds) || !nodeIds.length || nodeIds.some(id => !nodes.has(id))) throw savedExecutionError('input');
+        return { mode: 'selected-only', selectedNodeIds: [...new Set(nodeIds)], imageBatch };
+    }
+    if (targetNodeId !== undefined) {
+        if (!nodes.has(targetNodeId)) throw savedExecutionError('input');
+        return { mode: 'target-node', targetNodeId, imageBatch };
+    }
+    return { mode: 'all', imageBatch };
+}
+
+export function planSavedWorkflowExecution({ document, nodeIds, targetNodeId, groupId, imageBatch = false }) {
+    const saved = migrateLegacyWorkflowData(structuredClone(document));
+    if (!Array.isArray(saved?.nodes) || !Array.isArray(saved.connections)) throw savedExecutionError('input');
+    const nodes = new Map(saved.nodes.map(node => {
+        const fields = { ...node.data, ...node };
+        return [node.id, { ...fields, data: fields, saved: node }];
+    }));
+    const groups = Array.isArray(saved.groups) ? saved.groups : [];
+    const options = collectRunOptions(nodes, groups, nodeIds, targetNodeId, groupId, imageBatch);
+    const plan = resolveWorkflowExecutionPlan({ nodes, connections: saved.connections, groups }, options,
+        { isFixedTextChatWithCachedResult: fixedChat });
+    const enabledNodeIds = plan?.executionOrder.filter(id => nodes.get(id).enabled !== false) ?? [];
+    return { document: saved, nodes, plan, enabledNodeIds };
+}
+
+export async function executeSavedWorkflow({ document, models = [], providers = [], nodeIds, targetNodeId, groupId,
+    signal, getNodeSignal, isNodeStopped = () => false, imageBatch = false, loadMedia, loadFileValue, getHistoryEntry, saveMedia, commitGeneration, requestProvider }) {
+    const { document: saved, nodes, plan, enabledNodeIds } = planSavedWorkflowExecution({ document, nodeIds, targetNodeId, groupId, imageBatch });
+    if (!plan) return { outcome: 'no-execution', nodeResults: [], document: saved };
+    const state = { nodes, connections: saved.connections, models, providers, activeWorkflowId: saved.workflowId };
 
     const outcomes = new Map();
     const publishedSeedreamGroups = new Map();
@@ -121,7 +144,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
     }
 
     async function readAsset(assetKey) {
-        if (!assetKey.startsWith('media:') || !media.has(assetKey) && typeof loadMedia !== 'function') return null;
+        if (!assetKey.startsWith('media:') || typeof loadMedia !== 'function') return null;
         if (!media.has(assetKey)) media.set(assetKey, Promise.resolve().then(() => loadMedia(assetKey)));
         const dataUrl = await media.get(assetKey);
         return imageData.test(dataUrl || '') ? dataUrl : null;
@@ -156,13 +179,6 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
 
     async function outputFor(node, port, resolvingParams) {
         if (isOriginalFileImport(node)) return readOriginal(node, port);
-        if (node.type === 'BatchSweep' && port === 'image') {
-            const selected = selectedBatchSweepAssets(node);
-            if (!selected.length) throw Object.assign(savedExecutionError('batch_sweep_selection_required'), { message: '请先确认批量实验选图' });
-            const images = await Promise.all(selected.map(readAsset));
-            if (images.some(image => !image)) throw savedExecutionError('input');
-            return images;
-        }
         const output = outputs.get(node.id);
         if (output) return output[port];
         const original = port === 'image' ? findImageFileSource(node, state) : null;
@@ -213,8 +229,6 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             const { port } = edge.to;
             if (port === FILE_ATTACHMENTS_PORT && value !== undefined) {
                 (inputs[port] ||= []).push(value);
-            } else if (node.type === 'BatchSweep' && port === 'prompt') {
-                (inputs.prompt ||= []).push(...getTextInputList(value));
             } else if (isMultiConnectionInput(node.type, port)) {
                 if (!normalizeImageList(value).length) throw savedExecutionError('input');
                 inputs[port] = appendReferenceImages(inputs[port], value, MAX_REFERENCE_IMAGE_COUNT);
@@ -298,9 +312,6 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             case 'ArkInference': {
                 const model = state.models.find(item => item.id === node.data.apiConfigId && normalizeModelTaskType(item.taskType, item) === 'inference');
                 const provider = model && getResolvedProviderForModel(model, state.providers, node.data.providerId);
-                if (state.runCostGuard && model && provider) {
-                    await reserveRunCost(state, node, model, provider, { signal: nodeSignal });
-                }
                 const payload = await executeArkInference({
                     model, provider, signal: nodeSignal,
                     requestProvider: model?.protocol === 'ark-audio'
@@ -377,26 +388,6 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 writeNode(node, { generationRevision: node.data.generationRevision, isSucceeded: true });
                 return output;
             }
-            case 'BatchSweep': {
-                const existingRound = batchSweepRetry ? node.data.batchSweepRound : undefined;
-                const references = existingRound ? await loadBatchSweepReferences(existingRound, readAsset) : normalizeImageList(inputs.referenceImages);
-                const prompts = [inputs.prompt].flat().filter(value => typeof value === 'string');
-                const projectedReferences = readBatchSweepInputs(new Map([...nodes.values()].map(source => [source.id, projectBatchSweepSource(source)])), state.connections, node.id).references;
-                const referenceIdentities = existingRound?.referenceIdentities ?? await captureBatchSweepReferences(references, projectedReferences, async image => (await storeImages(node, [image], nodeSignal))[0]);
-                const round = await runBatchSweepRound(node.data.batchSweep, { models, providers, prompts, references, referenceIdentities, signal: nodeSignal,
-                    existingRound, retry: batchSweepRetry,
-                    onUpdate: current => writeNode(node, batchSweepRoundFields(current)),
-                    async execute(combination, publish) {
-                        const publishImage = async (image, metadata) => {
-                            const [assetKey] = await storeImages(node, [image], nodeSignal);
-                            return publish({ assetKey, requestIndex: metadata?.requestIndex, imageIndex: metadata?.image_index, ...(metadata?.group ? { group: metadata.group } : {}) });
-                        };
-                        await executeBatchSweepImageCombination(node, combination, providerContext, publishImage);
-                    }
-                });
-                if (!batchSweepResultKeys(round).length && !nodeSignal?.aborted) throw savedExecutionError('no_image_in_response');
-                return { image: [] };
-            }
             case 'VideoGenerate': {
                 const batches = shouldRunNodeForEachInput(node, inputs) ? buildInputBatches(node, inputs) : [inputs];
                 const videos = [];
@@ -419,9 +410,8 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
         const node = nodes.get(id);
         const branchSignal = getNodeSignal?.(id);
         const nodeSignal = signal && branchSignal ? AbortSignal.any([signal, branchSignal]) : branchSignal || signal;
-        const generates = ['ImageGenerate', 'BatchSweep', 'VideoGenerate'].includes(node.type);
+        const generates = node.type === 'ImageGenerate' || node.type === 'VideoGenerate';
         const prior = generates && commitGeneration ? structuredClone(node.saved) : null;
-        const priorRound = node.data.batchSweepRound;
         let result, output, failureReport;
         try {
             nodeSignal?.throwIfAborted();
@@ -436,12 +426,10 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             const original = isOriginalFileImport(node);
             const texts = original || (['Text', 'TextSplit', 'TextMerge'].includes(node.type) && hasOriginalFileInput(node, state)) ? [] :
                 getTextInputList(output.text ?? entriesForNumberedPorts(output, 'part_').map(([, value]) => value));
-            const images = node.type === 'BatchSweep' ? await savedImages(node) : original || (['ImagePreview', 'ImageMerge', 'ImageCompare'].includes(node.type) && hasOriginalFileInput(node, state))
+            const images = original || (['ImagePreview', 'ImageMerge', 'ImageCompare'].includes(node.type) && hasOriginalFileInput(node, state))
                 ? [] : normalizeImageList(output.image);
             const mediaAssetKeys = node.type === 'ImageImport' ? getImageImportMediaAssetReferences(node) : node.data.mediaAssetKeys || [];
-            const sweepHistory = node.type === 'BatchSweep' ? node.data.batchSweepRound?.combinations.flatMap(combination => combination.results.filter(item => item.assetKey).map(() => ({ prompt: combination.prompt, model: combination.modelId }))) : null;
             result = { nodeId: id, succeeded: true, texts, images, mediaAssetKeys,
-                ...(sweepHistory ? { generatedHistory: sweepHistory } : {}),
                 ...(publishedSeedreamGroups.has(id) ? { generatedHistory: publishedSeedreamGroups.get(id).generatedHistory } : {}) };
         } catch (error) {
             failureReport = error?.seedreamReport;
@@ -451,17 +439,10 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 ...(error?.archiveDependency ? { archiveDependency: true } : {}),
                 ...(error?.commerceSourceId ? { commerceSourceId: error.commerceSourceId } : {}),
                 ...(error?.fileImportFailure ? { fileImportFailure: true, failureMessage: error.message } : {}) };
-            if (node.type === 'BatchSweep' && node.data.batchSweepRound && node.data.batchSweepRound !== priorRound) {
-                result.partialGeneration = true;
-                result.mediaAssetKeys = batchSweepResultKeys(node.data.batchSweepRound);
-                result.generatedHistory = node.data.batchSweepRound.combinations.flatMap(combination => combination.results.filter(item => item.assetKey).map(() => ({ prompt: combination.prompt, model: combination.modelId })));
-            }
         }
         if (prior && (result.succeeded || result.partialGeneration)) {
             try {
-                const previousKeys = batchSweepRetry && node.type === 'BatchSweep' ? new Set(prior.mediaAssetKeys || []) : null;
-                const fresh = previousKeys ? result.mediaAssetKeys.map((key, index) => ({ key, metadata: result.generatedHistory?.[index] })).filter(item => !previousKeys.has(item.key)) : null;
-                await commitGeneration(node.saved, fresh ? { ...result, mediaAssetKeys: fresh.map(item => item.key), generatedHistory: fresh.map(item => item.metadata) } : result);
+                await commitGeneration(node.saved, result);
             } catch (error) {
                 if (error.code !== 'history_save_failed') throw error;
                 result = { nodeId: id, succeeded: false, failureCategory: 'history_save_failed' };
@@ -497,9 +478,8 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
     }
 
     const nodeResults = enabledNodeIds.map(id => outcomes.get(id)).filter(Boolean);
-    const selectionRequired = nodeResults.some(item => item.failureCategory === 'batch_sweep_selection_required');
-    const failed = nodeResults.some(item => !item.succeeded && !['cancelled', 'batch_sweep_selection_required'].includes(item.failureCategory));
-    const outcome = signal?.aborted ? 'stopped' : failed ? 'failed' : selectionRequired ? 'paused' : nodeResults.some(item => item.failureCategory === 'cancelled')
+    const failed = nodeResults.some(item => !item.succeeded && item.failureCategory !== 'cancelled');
+    const outcome = signal?.aborted ? 'stopped' : failed ? 'failed' : nodeResults.some(item => item.failureCategory === 'cancelled')
         ? 'cancelled' : nodeResults.length ? 'completed' : 'no-execution';
     return { outcome, nodeResults, document: saved };
 }

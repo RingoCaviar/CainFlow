@@ -4,7 +4,6 @@
 
 export const NODE_SEARCH_ALIASES = Object.freeze({
     ImageGenerate: Object.freeze(['生图', '绘图', '出图', '文生图', '图生图', 'AI生图', '画图']),
-    BatchSweep: Object.freeze(['批量矩阵实验', '矩阵实验', '模型对比', '参数实验']),
     ImageImport: Object.freeze(['导图', '上传', '导入', '素材', '原图', '文件导入', '参考图']),
     ImageCompare: Object.freeze(['对比', '比对', '前后对比', 'AB对比']),
     ImageMerge: Object.freeze(['拼图', '合并图片', '多图拼接', '网格拼图']),

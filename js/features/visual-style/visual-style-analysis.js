@@ -18,10 +18,8 @@ export async function analyzeVisualStyle({ node, references, fields, models, pro
         media: references.map(url => ({ type: 'image', url })) });
     const headers = getProxyHeaders?.(request.url, request.method, { 'Content-Type': 'application/json',
         ...(request.protocol === 'openai' ? { Authorization: `Bearer ${provider.apikey}` } : {}) });
-    return runRequest(request, async onObserved => {
-        const completion = await requestChatCompletion(request, { fetchRef, headers, signal });
-        onObserved?.(completion);
-        const { text } = completion;
+    return runRequest(request, async () => {
+        const { text } = await requestChatCompletion(request, { fetchRef, headers, signal });
         signal?.throwIfAborted();
         let raw;
         try { raw = JSON.parse(text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')); }

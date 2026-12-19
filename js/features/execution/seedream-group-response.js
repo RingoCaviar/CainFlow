@@ -52,7 +52,7 @@ export function createSeedreamRunResults(store, publish) {
                 const next = [];
                 for (const member of members) {
                     const index = member.metadata.image_index;
-                    if (!saved.has(index)) saved.set(index, await store(member.image, requestIndex, member.metadata));
+                    if (!saved.has(index)) saved.set(index, await store(member.image, requestIndex));
                     next.push({ ...member, asset: saved.get(index) });
                 }
                 groups[requestIndex] = next;

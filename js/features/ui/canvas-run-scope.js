@@ -1,8 +1,6 @@
 import { getNodeDefinition } from '../../nodes/registry.js';
 import { getCommerceRunPreflight } from '../execution/commerce-run-preflight.js';
 import { getSurfaceCoordinator } from './surface-coordinator.js';
-import { formatWorkflowCost, groupWorkflowCostRows } from '../execution/workflow-cost-estimate.js';
-import { normalizeRunCostLimits } from '../execution/run-cost-guard.js';
 
 export function projectCanvasRunScope({ state, plan, isFixedTextChatWithCachedResult }) {
     const candidates = plan.executionOrder.filter(id => state.nodes.get(id)?.enabled !== false);
@@ -30,7 +28,7 @@ function nodeTitle(state, id) {
     return node?.customTitle || getNodeDefinition(node?.type)?.title || node?.type || id;
 }
 
-export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, getPreview, runWorkflow, openNodeSettings, saveCostLimits = () => {} }) {
+export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, getPreview, runWorkflow, openNodeSettings }) {
     const navigation = documentRef.getElementById('canvas-navigation');
     if (!navigation) return null;
     const windowRef = documentRef.defaultView;
@@ -64,7 +62,6 @@ export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, ge
                 <div class="canvas-run-scope-commerce-rows" aria-live="polite"></div>
             </section>
             <div class="canvas-run-scope-summary" role="status" aria-live="polite"></div>
-            <details class="canvas-run-cost-limits"><summary>单次运行成本阈值</summary><div data-cost-limits></div></details>
         </div>
         <button type="button" data-confirm-run-scope>运行此范围</button>`;
     documentRef.body.append(panel);
@@ -73,27 +70,6 @@ export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, ge
     const target = panel.querySelector('[value="target-node"]');
     const all = panel.querySelector('[value="all"]');
     const summary = panel.querySelector('.canvas-run-scope-summary');
-    const limitFields = panel.querySelector('[data-cost-limits]');
-    function renderCostLimits() {
-        const limits = normalizeRunCostLimits(state.runCostLimits);
-        const currencies = [...new Set(['CNY', 'USD', ...Object.keys(limits.amounts), ...(state.models || []).flatMap(model => (model.referencePrices || []).map(price => price.currency))])];
-        limitFields.replaceChildren();
-        const field = (name, value, apply, integer = false) => {
-            const label = documentRef.createElement('label'); label.textContent = name;
-            const input = documentRef.createElement('input'); input.type = 'number'; input.min = '0'; input.step = integer ? '1' : 'any';
-            input.placeholder = '不限制'; input.value = value ?? '';
-            input.addEventListener('change', () => {
-                const amount = input.value.trim() === '' ? null : Number(input.value);
-                if (amount !== null && (!Number.isFinite(amount) || amount < 0 || (integer && !Number.isSafeInteger(amount)))) { input.value = value ?? ''; return; }
-                apply(amount); state.runCostLimits = normalizeRunCostLimits(limits); saveCostLimits();
-            });
-            label.append(input); limitFields.append(label);
-        };
-        field('调用次数', limits.maxCalls, amount => { limits.maxCalls = amount; }, true);
-        for (const currency of currencies.filter(Boolean)) field(`${currency} 金额`, limits.amounts[currency], amount => {
-            if (amount === null) delete limits.amounts[currency]; else limits.amounts[currency] = amount;
-        });
-    }
     const commerceSection = panel.querySelector('.canvas-run-scope-commerce');
     const commerceRows = commerceSection.querySelector('.canvas-run-scope-commerce-rows');
     const confirm = panel.querySelector('[data-confirm-run-scope]');
@@ -247,22 +223,11 @@ export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, ge
 
     function renderPreview(preview = getPreview(runInput()), changed = false) {
         const { runIds, reusedIds, message, commerce = [] } = preview;
-        previewSignature = JSON.stringify([preview.scopeKey, message, preview.estimate]);
+        previewSignature = JSON.stringify([preview.scopeKey, message]);
         markRoute(preview);
         summary.replaceChildren();
         appendSummary('将执行', runIds, 'run');
         appendSummary('尝试读取已有输出', reusedIds, 'reuse');
-        if (preview.estimate) {
-            const detail = documentRef.createElement('details');
-            const heading = documentRef.createElement('summary'); heading.textContent = formatWorkflowCost(preview.estimate); detail.append(heading);
-            for (const row of groupWorkflowCostRows(preview.estimate.rows)) {
-                const line = documentRef.createElement('p');
-                line.textContent = `${row.modelName} · ${row.providerName} · ${formatWorkflowCost(row)}`;
-                detail.append(line);
-            }
-            summary.append(detail);
-            trigger.title = `预览并选择运行范围 · ${formatWorkflowCost(preview.estimate)}`;
-        }
         if ((message && !commerce.some(row => row.issue?.message === message)) || changed) {
             const messageElement = documentRef.createElement('p');
             messageElement.textContent = message || '画布已变化，请核对更新后的运行范围。';
@@ -294,7 +259,6 @@ export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, ge
     trigger.addEventListener('mousedown', event => event.stopPropagation());
     function open(from = trigger) {
         if (isOpen()) { close({ focus: true }); return; }
-        renderCostLimits();
         const ids = selectedIds();
         const workflowId = getWorkflowId();
         if (trigger.hidden || !workflowId || surfaces.topModal()) return;

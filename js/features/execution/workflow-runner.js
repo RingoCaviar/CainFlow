@@ -2,7 +2,6 @@ import { setNodeRunningLock } from '../../nodes/node-controls.js';
 import { isSeedreamMultiResult } from './seedream-groups.js';
 import { runReadyWorkflowNodes } from './workflow-node-scheduler.js';
 import {
-    canEnableNodeFreeze,
     hasNodeMissingFrozenAsset,
     isNodeBypassed,
     isNodeDisabled,
@@ -25,13 +24,11 @@ import { readColorResetConfig } from '../media/color-reset-config.js';
 import { projectImageOutput, readPrimaryImageOutput } from '../../nodes/image-output-projection.js';
 import { validateUniversalImageInputs } from '../../nodes/universal-input-policy.js';
 import { getNodeRunTimeoutSeconds } from './async-media-execution.js';
-import { selectedBatchSweepAssets, selectedBatchSweepImages } from '../batch-sweep/batch-sweep-selection.js';
 import {
     appendReferenceImages,
     clearCanonicalImageOutput,
     getFirstNonEmptyImageList,
     getCanonicalImageList,
-    getTextInputList,
     getPrimaryImageImportMediaAssetReference,
     getImageImportMediaAssetReferences,
     setCanonicalImageOutput,
@@ -259,7 +256,7 @@ export function createWorkflowRunnerApi({
     focusCanvasNode = () => {},
     onWorkflowFailures = () => {}
 }) {
-    const mediaOperationNodeTypes = new Set(['ImageGenerate', 'BatchSweep', 'VideoGenerate', 'ECommerceImageSet', 'ProductRetouch']);
+    const mediaOperationNodeTypes = new Set(['ImageGenerate', 'VideoGenerate', 'ECommerceImageSet', 'ProductRetouch']);
     const recipeSourcesByInputs = new WeakMap();
     function isAbortLikeError(err) {
         if (!err) return false;
@@ -607,7 +604,6 @@ export function createWorkflowRunnerApi({
     }
 
     function getPreservedNodeDataForReset(node) {
-        if (node?.type === 'BatchSweep') return { batchSweep: node.data?.batchSweep };
         if (node?.type === 'ImageSave') return { ...(node.data || {}), filename: readImageSaveFilename(node) };
         if (['ImageMerge', 'ECommerceImageSet', 'ProductRetouch', 'VisualStyle'].includes(node?.type)) return { ...(node.data || {}) };
         if (node?.type === 'ImageCompare') return { ...(node.data || {}), comparePosition: node.comparePosition ?? node.data?.comparePosition ?? 50 };
@@ -689,13 +685,6 @@ export function createWorkflowRunnerApi({
             }
 
             clearNodeExecutionFailure(node);
-            if (plan.batchSweepRetry && plan.targetNodeId === nid) {
-                node.isSucceeded = false;
-                getRunningNodeIds().add(nid);
-                setNodeRunningLock(node, true);
-                emitNodeRunState({ nodeId: nid, status: 'waiting' });
-                continue;
-            }
             const preserveSeedream = node.type === 'ImageGenerate' && node.data?.mediaAssetKeys?.length > 0 &&
                 state.models?.find(model => model.id === readImageGenerationSettings(node, documentRef).apiConfigId)?.protocol === 'seedream';
             if (preserveSeedream && plan.imageRetryNodeId !== nid) {
@@ -1164,16 +1153,6 @@ export function createWorkflowRunnerApi({
 
     async function getEnabledNodeOutputValue(fromNode, toNode, portName, plan) {
         if (!fromNode || isNodeDisabled(fromNode)) return undefined;
-        if (fromNode.type === 'BatchSweep' && portName === 'image') {
-            const assets = selectedBatchSweepAssets(fromNode);
-            if (!assets.length) throw Object.assign(new Error('请先打开批量实验的挑图灯箱并确认选图'), { batchSweepSelectionRequired: true });
-            try { return selectedBatchSweepImages(fromNode, getCanonicalImageList(fromNode)); }
-            catch {
-                const images = await Promise.all(assets.map(key => getImageAsset(key)));
-                if (images.some(image => !image)) throw new Error('已确认的实验图片缺失，请重新挑选');
-                return images;
-            }
-        }
         if (isNodeBypassed(fromNode)) {
             const resolved = resolveBypassUpstreamEdge(state, fromNode, portName);
             if (resolved.status === 'resolved') {
@@ -1529,8 +1508,6 @@ export function createWorkflowRunnerApi({
             if (outputValue !== undefined) {
                 if (connection.to.port === FILE_ATTACHMENTS_PORT) {
                     (inputs[FILE_ATTACHMENTS_PORT] ||= []).push(outputValue);
-                } else if (node?.type === 'BatchSweep' && connection.to.port === 'prompt') {
-                    (inputs.prompt ||= []).push(...getTextInputList(outputValue));
                 } else if (isMultiConnectionInput(node?.type, connection.to.port)) {
                     inputs[connection.to.port] = appendReferenceImages(
                         inputs[connection.to.port],
@@ -2112,10 +2089,6 @@ export function createWorkflowRunnerApi({
     }
 
     async function executeNodeWithInputBatches(node, inputs, signal, connections = [], plan, recipe) {
-        if (node?.type === 'BatchSweep' && plan?.batchSweepRetry) {
-            await executeNode(node, inputs, signal, { batchSweepRetry: plan.batchSweepRetry });
-            return inputs;
-        }
         if (node?.type === 'VisualStyle') {
             await executeNode(node, inputs, signal, { visualStyleFields: plan?.targetNodeId === node.id ? plan.visualStyleFields : undefined });
             return inputs;
@@ -2963,7 +2936,6 @@ export function createWorkflowRunnerApi({
         const originalFailures = new Set();
         const blockedByOriginal = new Set();
         let terminatedByError = false;
-        let selectionRequired = false;
         const isRunActive = () => !session.stopped && !session.controller.signal.aborted;
 
         const markNodeBranchCanceled = (nodeId) => {
@@ -3097,12 +3069,6 @@ export function createWorkflowRunnerApi({
                             node.runStartedAt = null;
                             clearNodeRunning(nid, node, { status: 'completed', durationSec });
                             node.el.classList.add('completed');
-                            const freezeBtn = node.el?.querySelector?.('.node-mode-freeze-btn');
-                            if (freezeBtn && !freezeBtn.classList.contains('hidden')) {
-                                const eligibility = canEnableNodeFreeze(node);
-                                freezeBtn.disabled = !eligibility.ok;
-                                freezeBtn.title = eligibility.ok ? '锁定结果 (L)' : eligibility.reason;
-                            }
                             if (timeBadge) {
                                 timeBadge.textContent = `${durationSec}s`;
                                 timeBadge.style.color = '';
@@ -3115,13 +3081,6 @@ export function createWorkflowRunnerApi({
                             completedNodes.add(nid);
                         } catch (caughtError) {
                             const err = normalizeNodeRunError(caughtError, nodeTimeout, node);
-                            if (err.batchSweepSelectionRequired) {
-                                selectionRequired = true;
-                                session.stopped = true;
-                                clearNodeRunning(nid, node, { status: 'aborted' });
-                                showToast(err.message, 'info', 5000);
-                                return;
-                            }
                             if (isAbortLikeError(err)) {
                                 if (plan.commerceNodeId === nid && node.commerceShotTasks?.[plan.commerceShotId] === 'canceled') {
                                     session.abortReason = 'manual';
@@ -3303,10 +3262,10 @@ export function createWorkflowRunnerApi({
             return {
                 started,
                 executed,
-                reason: selectionRequired ? 'batch-sweep-selection-required' : terminatedByError
+                reason: terminatedByError
                     ? 'error'
                     : (completedRun || hasNodeBranchCancellation || wasTimedOut || wasManuallyStopped ? 'finished' : 'no-execution'),
-                outcome: selectionRequired ? 'paused' : terminatedByError
+                outcome: terminatedByError
                     ? 'failed'
                     : (wasTimedOut
                         ? 'timeout'

@@ -1,5 +1,4 @@
 import { createChatRequestPlan, requestChatCompletion } from '../execution/chat-request-plan.js';
-import { estimateReferenceCost } from '../execution/reference-pricing.js';
 import { trackAgentRequest } from './prompt-agent-request.js';
 import { orderInputConnections } from '../../nodes/reference-image-ports.js';
 import { normalizeCanvasPlan } from './prompt-agent-canvas-plan.js';
@@ -24,24 +23,20 @@ export function buildVisualReviewSnapshot(context, targets, { allowCaptured = fa
         const index = target.sourceImageIndex ?? 0;
         const node = nodes.get(target.sourceNodeId);
         const assetKey = target.assetKey || '';
-        const result = target.resultId && node?.batchSweepRound?.combinations?.flatMap(item => item.results.map(result => ({ ...result, combination: item }))).find(item => item.id === target.resultId);
-        const matches = target.resultId ? Boolean(result && result.assetKey === assetKey && (!target.roundId || target.roundId === node?.batchSweepRound?.id)) : node?.assets?.[index] === assetKey && Boolean(assetKey);
+        const matches = node?.assets?.[index] === assetKey && Boolean(assetKey);
         const history = target.historyId != null && String(target.historyId) !== '';
         if (!history && !matches && !(allowCaptured && typeof target.dataUrl === 'string')) throw new Error('审图结果原图已变化或不可用，请重新选择。');
         const available = matches && !node.missing;
-        const parameters = available ? plainFields(result?.combination?.parameters || node.parameters) : {};
-        const prompt = available ? result?.combination?.resolvedPrompt || result?.combination?.prompt || node.effectivePrompt || node.promptSource?.text || node.parameters?.prompt || '' : target.historyPrompt || '';
-        const references = available && result ? (node.batchSweepRound.referenceIdentities || []).map(reference => ({
-            sourceNodeId: reference.nodeId || '', sourceImageIndex: reference.index ?? 0, assetKey: reference.assetKey || ''
-        })) : available ? orderInputConnections(node.type, (context.connections || []).filter(edge => edge.to.nodeId === node.id &&
+        const parameters = available ? plainFields(node.parameters) : {};
+        const prompt = available ? node.effectivePrompt || node.promptSource?.text || node.parameters?.prompt || '' : target.historyPrompt || '';
+        const references = available ? orderInputConnections(node.type, (context.connections || []).filter(edge => edge.to.nodeId === node.id &&
             (edge.type === 'image' || nodes.get(edge.from.nodeId)?.outputs?.some(port => port.name === edge.from.port && port.type === 'image')))).flatMap(edge => {
             const source = nodes.get(edge.from.nodeId);
             return (source?.assets || []).map((key, sourceImageIndex) => ({ sourceNodeId: source.id, sourceImageIndex, assetKey: key }));
         }) : [];
         return { sourceNodeId: target.sourceNodeId || '', sourceImageIndex: index, assetKey, ...(history ? { historyId: String(target.historyId), historyVersion: target.historyVersion || '' } : {}),
-            ...(target.resultId ? { resultId: target.resultId, roundId: target.roundId || node?.batchSweepRound?.id || '' } : {}),
-            name: String(target.name || node?.name || '审图原图'), prompt, modelId: available ? result?.combination?.modelId || node.modelId || '' : target.historyModel || '',
-            ...(available && (result?.combination?.providerId || node.providerId) ? { providerId: result?.combination?.providerId || node.providerId } : {}), parameters, references,
+            name: String(target.name || node?.name || '审图原图'), prompt, modelId: available ? node.modelId || '' : target.historyModel || '',
+            ...(available && (node.providerId) ? { providerId: node.providerId } : {}), parameters, references,
             missing: [...(!prompt ? ['原始提示词'] : []), ...(!Object.keys(parameters).length ? ['生成参数'] : []), ...(!references.length ? ['原始参考图'] : [])] };
     });
     return { workflowId: context.workflowId, targets: selected };
@@ -101,20 +96,24 @@ export async function buildVisualRefinementPlan(context, review, { targetIndex =
     return plan;
 }
 
-export function visualReviewEstimate(model, provider) {
-    const cost = estimateReferenceCost(model?.referencePrices, provider?.id, {}, { request: 1 });
-    return { calls: 1, unknownCalls: 0, totals: cost.totals, unknownCosts: cost.unknown.length, rows: [{ modelId: model.id, providerId: provider.id, calls: 1, ...cost }] };
-}
-
 function normalizeDiagnosis(raw) {
     const items = key => Array.isArray(raw?.[key]) ? raw[key].filter(item => typeof item === 'string' && item.trim()).map(item => item.trim().slice(0, 4000)).slice(0, 20) : [];
     const diagnosis = { matches: items('matches'), issues: items('issues'), directions: items('directions'), refinement: String(raw?.refinement || '').trim().slice(0, 8000) };
-    if (!diagnosis.directions.length || !diagnosis.refinement) throw new Error('审图诊断格式无效，请重试。');
+    if (!Array.isArray(raw?.issues)) throw new Error('审图诊断格式无效，请重试。');
+    if (!diagnosis.issues.length) {
+        if (raw.issues.length || !diagnosis.matches.length) throw new Error('审图缺少判断依据，请重试。');
+        diagnosis.refinement = '';
+        diagnosis.directions = [];
+        diagnosis.verdict = raw.verdict === 'uncertain' ? 'uncertain' : 'pass';
+    } else {
+        if (!diagnosis.refinement) throw new Error('审图缺少具体修改建议，请重试。');
+        diagnosis.verdict = 'revise';
+    }
     return diagnosis;
 }
 
 export async function requestVisualReview({ message, canvasContext, referenceImages, model, provider, workflowId, getCanvasImage = async () => null,
-    fetchRef = fetch, headers = {}, getHeaders, signal, recordRequest, authorizeCost = async () => true, onContextImages = () => {} }) {
+    fetchRef = fetch, headers = {}, getHeaders, signal, recordRequest, onContextImages = () => {} }) {
     signal?.throwIfAborted();
     if (model?.capabilities?.imageInput === false) throw new Error('当前审图模型不支持图片输入，请切换多模态模型。');
     const targets = referenceImages.filter(image => image.visualReviewTarget);
@@ -137,9 +136,8 @@ export async function requestVisualReview({ message, canvasContext, referenceIma
     onContextImages(contextImages);
     signal?.throwIfAborted();
     const plan = createChatRequestPlan({ model, provider, protocol: model.protocol,
-        systemPrompt: '你是 CainFlow 的视觉审阅助手。仅根据指定成图、可用原始参考和用户目标进行诊断。明确指出上下文缺失。多图审阅时按指定图片顺序比较差异，并在 directions 中给出选图建议。不要执行生成或修改画布。返回 JSON 对象，字段 matches、issues、directions 为简洁字符串数组，refinement 为具体可操作的微调建议文本。',
+        systemPrompt: '对照用户明确目标、原始提示词和实际提供的参考图检查成图。仅指出影响目标的可见偏差，给出图号、具体位置和证据。不要主观挑刺或强行提出修改。多图按顺序比较。不要执行生成或修改画布。返回 JSON 对象，matches 为判断依据字符串数组，issues 为具体偏差字符串数组。符合目标时 verdict 为 pass，issues 和 directions 为空数组，refinement 为空字符串。目标缺失或无法判断时 verdict 为 uncertain，在 matches 说明缺什么，不要编造。确有问题时 verdict 为 revise，directions 为修正方向字符串数组，refinement 为可直接使用的微调指令，点明改什么和保留什么。',
         messages: [{ role: 'user', content: `${message}\n上下文（图片先按审图目标顺序，然后为可用参考图）：${JSON.stringify(snapshot)}` }], media, capabilities: model.capabilities || {} });
-    if (!await authorizeCost(visualReviewEstimate(model, provider), signal)) throw new DOMException('已取消审图成本确认', 'AbortError');
     signal?.throwIfAborted();
     const response = await trackAgentRequest(plan, () => requestChatCompletion(plan, { fetchRef, headers: getHeaders?.(plan) || headers, signal }),
         { recordRequest, workflowId, purpose: 'visual-review', signal });
@@ -147,6 +145,8 @@ export async function requestVisualReview({ message, canvasContext, referenceIma
     try { raw = JSON.parse(response.text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')); }
     catch { throw new Error('审图诊断未返回有效结果，请重试。'); }
     const diagnosis = normalizeDiagnosis(raw);
-    const sections = [['符合原始意图的部分', diagnosis.matches], ['存在的问题', diagnosis.issues], ['建议修改方向', diagnosis.directions], ['微调建议', [diagnosis.refinement]]];
-    return { intent: 'chat', message: sections.map(([heading, lines]) => `**${heading}**\n${lines.length ? lines.map(line => `- ${line}`).join('\n') : '- 未发现明确项'}`).join('\n\n'), visualReview: { snapshot, diagnosis } };
+    const heading = { pass: '审图通过 · 建议保留原图', uncertain: '暂时无法判断 · 请补充目标或参考图', revise: '建议调整' }[diagnosis.verdict];
+    const sections = [['判断依据', diagnosis.matches], ['与目标的偏差', diagnosis.issues], ['修改方向', diagnosis.directions]];
+    const text = sections.filter(([, lines]) => lines.length).map(([label, lines]) => '**' + label + '**\n' + lines.map(line => '- ' + line).join('\n'));
+    return { intent: 'chat', message: ['**' + heading + '**', ...text].join('\n\n'), visualReview: { snapshot, diagnosis } };
 }

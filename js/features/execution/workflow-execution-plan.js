@@ -22,7 +22,6 @@ export function resolveWorkflowExecutionPlan(state, runOptions, {
         function visitUpstream(nodeId) {
             if (scopeNodeSet.has(nodeId) || !nodes.has(nodeId)) return;
             scopeNodeSet.add(nodeId);
-            if (runOptions.batchSweepRetry && nodeId === targetNodeId) return;
             if (nodeId !== targetNodeId && isNodeSkippedByFreeze(nodes.get(nodeId))) return;
             for (const connection of connections) {
                 if (connection.to.nodeId === nodeId) visitUpstream(connection.from.nodeId);
@@ -73,7 +72,7 @@ export function resolveWorkflowExecutionPlan(state, runOptions, {
     }
 
     // Automatic saves are the only downstream work added to a bounded run.
-    if (!runOptions.imageRetryNodeId && !runOptions.batchSweepRetry && runOptions.commerceAction !== 'revise-detail-page') {
+    if (!runOptions.imageRetryNodeId && runOptions.commerceAction !== 'revise-detail-page') {
         for (const id of getIncludedAutoSaveNodeIds(state, scopeNodeSet, runOptions.includedAutoSaveNodeIds)) scopeNodeSet.add(id);
     }
 
@@ -82,7 +81,7 @@ export function resolveWorkflowExecutionPlan(state, runOptions, {
     const fileAttachmentSourceIds = new Set();
     for (const nodeId of scopeNodeSet) {
         const useFixedCache = nodeId !== forceRunNodeId && isNodeSkippedByFreeze(nodes.get(nodeId));
-        const incoming = useFixedCache || (runOptions.batchSweepRetry && nodeId === targetNodeId) ? [] : connections.filter(connection => (
+        const incoming = useFixedCache ? [] : connections.filter(connection => (
             connection.to.nodeId === nodeId && nodes.has(connection.from.nodeId)
         ));
         inputConnectionsByNode[nodeId] = incoming;

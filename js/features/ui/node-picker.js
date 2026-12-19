@@ -9,7 +9,7 @@ const commonStartTypes = ['ImageGenerate', 'ImageImport', 'Text'];
 const COMPATIBLE_RECOMMENDED_TYPES = Object.freeze({
     forward: Object.freeze({
         image: ['ImageGenerate', 'ProductRetouch', 'ImageCompare', 'ImageMerge', 'ImageResize', 'ImagePreview', 'VideoGenerate'],
-        text: ['ImageGenerate', 'BatchSweep', 'TextChat', 'VideoGenerate', 'TextMerge', 'TextSplit'],
+        text: ['ImageGenerate', 'TextChat', 'VideoGenerate', 'TextMerge', 'TextSplit'],
         style: ['ImageGenerate', 'ECommerceImageSet'],
         params: ['ImageGenerate', 'VideoGenerate', 'TextChat', 'ArkInference'],
         video: ['ImageSave'],

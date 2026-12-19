@@ -55,7 +55,7 @@ MEDIA_OPERATION_OWNER_GRACE_MS = 5 * 60 * 1000
 MEDIA_QUARANTINE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 DOCUMENT_NAMES = {
     'session', 'ui_bootstrap', 'prompt_library', 'subflow_blueprints', 'logs_state',
-    'request_statistics', 'request_statistics_mcp', 'update_state', 'network_detection',
+    'request_statistics', 'update_state', 'network_detection',
     'notice_state', 'export_settings', 'viewport_state'
 }
 
@@ -1560,19 +1560,18 @@ class StorageService(UndoMediaMixin):
         self.assert_storage_writable()
         self._ensure_document_name(name)
         if expected_updated_at is not None and (
-            name not in ('prompt_library', 'request_statistics_mcp') or type(expected_updated_at) is not int or expected_updated_at < 0
+            name != 'prompt_library' or type(expected_updated_at) is not int or expected_updated_at < 0
         ):
             raise StorageError('Invalid prompt library revision')
         serialized = json.dumps(value, ensure_ascii=False, separators=(',', ':'))
         updated_at = int(time.time() * 1000)
         with self._lock, self._connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            if name in ('prompt_library', 'request_statistics_mcp'):
+            if name == 'prompt_library':
                 previous = db.execute('SELECT updated_at FROM documents WHERE name=?', (name,)).fetchone()
                 previous_revision = previous['updated_at'] if previous else 0
                 if expected_updated_at is not None and previous_revision != expected_updated_at:
-                    message = 'The prompt library changed before it could be saved' if name == 'prompt_library' else 'The request statistics changed before they could be saved'
-                    raise StorageDocumentConflict(message)
+                    raise StorageDocumentConflict('The prompt library changed before it could be saved')
                 updated_at = max(updated_at, previous_revision + 1)
             if name == 'session':
                 desired = set()
@@ -2621,6 +2620,52 @@ class StorageService(UndoMediaMixin):
                 result['unresolved'] += 1
         return result
 
+    def _recover_snapshot_restores(self, workflow_id, revision, workflow):
+        """Older named restores saved the graph without the matching undo transition."""
+        with self._connect() as db:
+            candidates = db.execute('''
+                SELECT o.owner_type, o.owner_id, o.generation, o.updated_at AS deleted_at,
+                       m.target_digest, r.storage_epoch, r.updated_at AS saved_at
+                FROM media_workflow_owner_lists m
+                JOIN media_workflow_revisions r USING (workflow_id, document_revision)
+                JOIN media_asset_owners o USING (workflow_id, owner_type, owner_id)
+                WHERE m.workflow_id=? AND m.document_revision=? AND o.tombstoned=1
+                  AND o.document_revision < m.document_revision
+            ''', (workflow_id, revision)).fetchall()
+            if not candidates:
+                return
+            # Require both the original node and a later pre-restore safety snapshot
+            # without it. A reused node id alone never authorizes resurrection.
+            snapshots = []
+            for row in db.execute('''SELECT kind, created_at, record FROM workflow_snapshots
+                                     WHERE workflow_id=? ORDER BY created_at''', (workflow_id,)):
+                nodes = json.loads(row['record']).get('document', {}).get('nodes', [])
+                snapshots.append((row['kind'], row['created_at'] // 1000000,
+                                  {n.get('id'): n.get('type') for n in nodes}))
+        live = {n.get('id'): n for n in workflow.get('nodes', [])}
+        for row in candidates:
+            kind, node_id = row['owner_type'], row['owner_id']
+            node = live.get(node_id)
+            if not node or not node.get('type'):
+                continue
+            if kind != ('workflow-import' if node['type'] == 'ImageImport' else 'workflow-node'):
+                continue
+            keys = self._workflow_node_owned_keys(node)
+            if self._reference_list_digest(keys) != row['target_digest']:
+                continue
+            if not any(at <= row['deleted_at'] and nodes.get(node_id) == node['type']
+                       for _, at, nodes in snapshots):
+                continue
+            if not any(k == 'auto_safety' and row['deleted_at'] <= at <= row['saved_at']
+                       and node_id not in nodes for k, at, nodes in snapshots):
+                continue
+            self.replace_media_owner_references(
+                workflow_id=workflow_id, owner_type=kind, owner_id=node_id,
+                operation_id=f'workflow-undo:{revision}',
+                idempotency_key=f'{workflow_id}:workflow-undo:{revision}:{kind}:{node_id}',
+                expected_generation=row['generation'], document_revision=revision,
+                storage_epoch=row['storage_epoch'], asset_keys=keys, intent='undo')
+
     def recover_workflow_operation_owners(self, workflows):
         """Promote operation owners proven by durable workflow documents; retain all uncertain owners."""
         self.initialize()
@@ -2665,6 +2710,7 @@ class StorageService(UndoMediaMixin):
                             result['unresolved'] += 1
                             continue
                         recoverable.append((owner_type, node_id, temporary['ownerId'], temporary_keys, epochs.pop()))
+                self._recover_snapshot_restores(workflow_id, revision, workflow)
                 if not recoverable:
                     continue
                 epoch = str(self.get_storage_safety_status()['storageEpoch'])

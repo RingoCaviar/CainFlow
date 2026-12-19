@@ -5,7 +5,7 @@ function targetError(message) {
 }
 
 async function validateTarget(context, target, rpc) {
-    const keys = ['sourceNodeId', 'sourceImageIndex', 'assetKey', 'historyId', 'historyVersion', 'roundId', 'resultId'];
+    const keys = ['sourceNodeId', 'sourceImageIndex', 'assetKey', 'historyId', 'historyVersion'];
     if (!target || typeof target !== 'object' || Array.isArray(target) ||
         Object.keys(target).some(key => !keys.includes(key))) throw targetError('审图目标参数无效。');
     if (target.historyId != null) {
@@ -18,8 +18,7 @@ async function validateTarget(context, target, rpc) {
         return { ...target, name: item.filename, historyPrompt: item.prompt, historyModel: item.model };
     }
     if (typeof target.sourceNodeId !== 'string' || typeof target.assetKey !== 'string' || !target.assetKey ||
-        !Number.isSafeInteger(target.sourceImageIndex ?? 0) || (target.sourceImageIndex ?? 0) < 0 ||
-        Boolean(target.resultId) !== Boolean(target.roundId)) throw targetError('审图原图身份无效。');
+        !Number.isSafeInteger(target.sourceImageIndex ?? 0) || (target.sourceImageIndex ?? 0) < 0) throw targetError('审图原图身份无效。');
     // Only media identified by the current canvas projection may be read.
     buildVisualReviewSnapshot(context, [target]);
     if (!await rpc('hasMedia', { assetKey: target.assetKey })) throw targetError('审图原图已失效。');
@@ -55,8 +54,6 @@ export async function dispatchSavedVisualReview(method, { context, revision, arg
         if (args.strategy === 'edit' && selected.historyId != null) {
             const { mimeType, body } = await rpc('historyMedia', { id: selected.historyId, fileVersion: selected.historyVersion });
             capturedImages.push({ historyId: String(selected.historyId), assetKey: '', dataUrl: `data:${mimeType};base64,${body}` });
-        } else if (args.strategy === 'edit' && selected.resultId) {
-            capturedImages.push({ assetKey: selected.assetKey, dataUrl: await rpc('loadMedia', { assetKey: selected.assetKey }) });
         }
         if (args.strategy === 'regenerate') {
             for (const ref of snapshot.targets[index].references || []) {

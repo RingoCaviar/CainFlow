@@ -67,7 +67,7 @@ function withControlledImages(session, task) {
             if(window.failImage && !body.messages) return new Response(JSON.stringify({error:{message:window.failImageMessage||'受控失败：请检查模型配置'}}),{status:400,headers:{'Content-Type':'application/json'}});
             if(window.failChainTarget && body.contents && JSON.stringify(body.contents).includes('chain-target')) return new Response(JSON.stringify({error:{message:'受控下游失败'}}),{status:400,headers:{'Content-Type':'application/json'}});
             if(body.messages) {
-                if(JSON.stringify(body.messages).includes('Agent 审图')) return Response.json({choices:[{message:{content:JSON.stringify({matches:['主体保持'],issues:['对比不足'],directions:['提升对比'],refinement:'增强主体对比度'})}}]});
+                if(JSON.stringify(body.messages).includes('Agent 审图')) return Response.json({choices:[{message:{content:JSON.stringify(window.reviewPass ? {verdict:'pass',matches:['整张色卡为纯黄色，没有杂色或多余文字'],issues:[]} : {matches:['主体保持'],issues:['对比不足'],directions:['提升对比'],refinement:'增强主体对比度'})}}]});
                 const content=body.messages.at(-1).content,input=JSON.parse(Array.isArray(content)?content.find(p=>p.type==='text').text:content);
                 if(Array.isArray(input.records)) return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({summary:'用户要求保留参考来源、完整批次与顺序，仅优化提示词；画布方案仍待用户确认。'})}}]}),{headers:{'Content-Type':'application/json'}});
                 const plan=window.assistantChain ? {canvasPlan:{version:1,steps:[{id:'up',type:'ImageGenerate',title:'链路上游',parameters:{prompt:'chain-source'}},{id:'down',type:'ImageGenerate',title:'链路目标',parameters:{prompt:'chain-target'}}],connections:[{from:{ref:'up',port:'image'},to:{ref:'down',port:'referenceImages'},order:0}]}} : window.assistantPromptOnly ? {targetSelection:{mode:'prompt-only',evidence:'只改提示词'},promptPlan:{prompt:'多轮优化后的提示词',parameters:{},imageRoles:[]}} : window.assistantLegacy ? {promptPlan:{targetNodeId:window.assistantTargetId,prompt:'助手优化后的提示词',parameters:{},imageRoles:[]}} : window.assistantBatch ? {canvasPlan:{version:1,steps:[{id:'generate',type:'ImageGenerate',parameters:{prompt:'source-a',generationCount:3}}],connections:[]}} : window.assistantGenerate ? {promptPlan:{prompt:'source-a',parameters:{},imageRoles:input.images.filter(i=>i.origins.includes('本轮附件')).map(i=>({imageId:i.imageId,role:'reference',purpose:'保留主体'}))}} : {canvasPlan:{version:1,steps:[{id:'revise',type:'ImageGenerate',nodeId:window.assistantTargetId||'context-one',...(window.assistantEvidence?{evidence:window.assistantEvidence}:{}),parameters:{prompt:'助手优化后的提示词'}}],connections:[]}};
@@ -411,23 +411,41 @@ test('prepared node mention authorizes a previewed plan only after sending and e
     });
 });
 
+async function submitResultForReview(app) {
+    const { evaluate, waitFor } = app;
+    await generateReferenceSources(app);
+    const before = await evaluate("document.querySelectorAll('#nodes-layer .node').length");
+    await evaluate("document.querySelector('#source-a-image-results [data-result-action=more]').click()");
+    await evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent==='Agent 审图').click()");
+    await waitFor("document.querySelectorAll('#prompt-agent-references img').length===1");
+    assert.equal(await evaluate("document.querySelectorAll('#nodes-layer .node').length"), before);
+    await waitFor("document.querySelector('#prompt-agent-input').value.startsWith('Agent 审图')");
+    await evaluate("document.querySelector('#prompt-agent-form').requestSubmit()");
+    return before;
+}
+
+test('Agent reviews a matching result without offering a redundant edit', { timeout: 60000 }, async () => {
+    await withControlledImages(referenceSession(), async app => {
+        await app.evaluate('window.reviewPass = true');
+        const before = await submitResultForReview(app);
+        await app.waitFor("document.querySelector('#prompt-agent-messages').textContent.includes('审图通过')");
+        assert.equal(await app.evaluate("document.querySelectorAll('.prompt-agent-refinement, .prompt-agent-canvas-plan').length"), 0);
+        assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer .node').length"), before);
+    });
+});
+
 test('Agent reviews explicitly chosen result and previews a distinct refinement branch', { timeout: 60000 }, async () => {
     await withControlledImages(referenceSession(), async app => {
         const { evaluate, waitFor } = app;
-        await generateReferenceSources(app);
-        const before = await evaluate("document.querySelectorAll('#nodes-layer .node').length");
-        await evaluate("document.querySelector('#source-a-image-results [data-result-action=more]').click()");
-        await evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent==='Agent 审图').click()");
-        await waitFor("document.querySelectorAll('#prompt-agent-references img').length===1");
-        assert.equal(await evaluate("document.querySelectorAll('#nodes-layer .node').length"), before);
-        await waitFor("document.querySelector('#prompt-agent-input').value.startsWith('Agent 审图')");
-        await evaluate("document.querySelector('#prompt-agent-form').requestSubmit()");
-        await waitFor("document.querySelector('#prompt-agent-messages').textContent.includes('增强主体对比度')");
+        const before = await submitResultForReview(app);
+        await waitFor("document.querySelector('.prompt-agent-refinement textarea')?.value.includes('增强主体对比度')");
+        assert.equal(await evaluate("document.querySelector('.prompt-agent-refinement textarea').value"), '增强主体对比度');
+        await evaluate("document.querySelector('.prompt-agent-refinement textarea').value+='，保留背景'");
         await evaluate("[...document.querySelectorAll('#prompt-agent-messages button')].find(b=>b.textContent==='基于成图修改').click()");
         await waitFor("Boolean(document.querySelector('.prompt-agent-canvas-plan')) || document.querySelector('#prompt-agent-messages').textContent.includes('微调方案无法应用')");
         assert.ok(await evaluate("Boolean(document.querySelector('.prompt-agent-canvas-plan'))"), await evaluate("document.querySelector('#prompt-agent-messages').textContent"));
         assert.equal(await evaluate("document.querySelectorAll('#nodes-layer .node').length"), before);
-        assert.match(await evaluate("document.querySelector('.prompt-agent-canvas-plan').textContent"), /增强主体对比度/);
+        assert.match(await evaluate("document.querySelector('.prompt-agent-canvas-plan').textContent"), /增强主体对比度，保留背景/);
         await evaluate("document.querySelector('#prompt-agent-image-model + button').click();document.querySelector('#prompt-agent-image-model-menu [data-model-id=image][data-provider-id=p]').click()");
         await evaluate("[...document.querySelectorAll('.prompt-agent-canvas-actions button')].find(b=>b.textContent==='仅应用').click()");
         await waitFor(`document.querySelectorAll('#nodes-layer .node').length===${before + 2}`);
@@ -443,7 +461,7 @@ test('Agent reviews explicitly chosen result and previews a distinct refinement 
         await waitForAutosave(app);
         await reloadApp(app);
         await evaluate("if(!document.getElementById('prompt-agent-panel').classList.contains('active'))document.getElementById('btn-prompt-agent').click()");
-        await waitFor("document.querySelector('#prompt-agent-messages').textContent.includes('增强主体对比度')");
+        await waitFor("document.querySelector('.prompt-agent-refinement textarea')?.value.includes('增强主体对比度')");
         assert.equal(await evaluate("document.querySelectorAll('#nodes-layer .node').length"), before + 2);
         await evaluate("[...document.querySelectorAll('.prompt-agent-canvas-actions button')].find(b=>b.textContent==='运行').click()");
         await waitFor("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('执行结束')");

@@ -131,12 +131,6 @@
     font-variant-numeric: tabular-nums;
 }
 
-#statistics-source-costs {
-    display: block;
-    white-space: pre-line;
-    line-height: 1.6;
-}
-
 .statistics-provider-bar {
     height: 5px;
     margin: 8px 0 7px;

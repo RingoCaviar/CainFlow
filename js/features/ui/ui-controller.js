@@ -347,7 +347,6 @@ export function createUiControllerApi({
             }
         }
 
-        if (settings.runCostLimits !== undefined) state.runCostLimits = settings.runCostLimits;
         if (settings.autoRetry !== undefined) {
             state.autoRetry = !!settings.autoRetry;
             const retryToggle = documentRef.getElementById('toggle-retry');
@@ -494,7 +493,6 @@ export function createUiControllerApi({
                 notificationsEnabled: state.notificationsEnabled,
                 notificationVolume: state.notificationVolume,
                 autoRetry: state.autoRetry,
-                runCostLimits: state.runCostLimits,
                 maxRetries: state.maxRetries,
                 concurrentRequestMode: state.concurrentRequestMode,
                 imageAutoResizeEnabled: state.imageAutoResizeEnabled,
@@ -906,7 +904,6 @@ export function createUiControllerApi({
                         retentionSelect.value = String(requestStatisticsApi.getRetentionDays());
                     }
                     requestStatisticsApi?.render?.();
-                    void requestStatisticsApi?.refreshBackendRecords?.();
                 });
             });
         }

@@ -5,8 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 const providers = [{ id: 'a', name: '供应商甲', endpoint: 'https://first.test/v1', apikey: 'first-key' },
     { id: 'b', name: '供应商乙', endpoint: 'https://second.test/v1', apikey: 'second-key' }];
-const models = [{ id: 'chat', name: '对话模型', modelId: 'test-chat', taskType: 'chat', protocol: 'openai', providerIds: ['a','b'], agentSearch: 'images',
-    referencePrices: [{ providerId: 'b', unit: 'request', currency: 'USD', amount: 0.5 }] },
+const models = [{ id: 'chat', name: '对话模型', modelId: 'test-chat', taskType: 'chat', protocol: 'openai', providerIds: ['a','b'], agentSearch: 'images' },
     { id: 'other', name: '另一对话模型', modelId: 'other', taskType: 'chat', protocol: 'openai', providerIds: ['a','b'] },
     { id: 'image', name: '图片模型', modelId: 'gpt-image-1', taskType: 'image', protocol: 'openai', providerIds: ['a','b'] }];
 
@@ -77,7 +76,6 @@ test('four combined menus preserve model/provider identities; real requests and 
         await evaluate("document.getElementById('btn-toggle-statistics').click()");
         assert.equal(await evaluate("document.getElementById('statistics-total-requests').textContent"),'2');
         assert.match(await evaluate("document.getElementById('statistics-source-counts').textContent"),/画布 0 · Agent 2/);
-        assert.match(await evaluate("document.getElementById('statistics-reference-cost').textContent"), /USD 0\.5 · 未知费用 1 项/);
         await delay(1200); await reloadAppBrowser({ evaluate, send, waitFor });
         await evaluate("document.getElementById('btn-prompt-agent').click()");
         await waitFor("document.querySelector('#prompt-agent-model + button')?.textContent.includes('供应商乙')");
@@ -87,7 +85,6 @@ test('four combined menus preserve model/provider identities; real requests and 
         assert.equal(await evaluate("document.getElementById('prompt-agent-search-enabled').disabled"),false);
         await evaluate("document.getElementById('btn-toggle-statistics').click()");
         assert.equal(await evaluate("document.getElementById('statistics-total-requests').textContent"),'2');
-        assert.match(await evaluate("document.getElementById('statistics-reference-cost').textContent"), /USD 0\.5 · 未知费用 1 项/);
         await evaluate("document.getElementById('btn-settings').click();const key=document.querySelector('#providers-list input[data-id=b][data-field=apikey]');key.value='';key.dispatchEvent(new Event('change',{bubbles:true}));window.__cainflowSettingsModalApi.closeSettingsModal();document.getElementById('btn-prompt-agent').click()");
         await waitFor("document.getElementById('prompt-agent-model-hint').textContent.includes('密钥')");
         await waitFor("document.querySelector('#prompt-agent-model + button')?.textContent.includes('供应商乙')");

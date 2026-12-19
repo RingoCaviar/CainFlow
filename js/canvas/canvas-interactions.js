@@ -264,7 +264,6 @@ export function createCanvasInteractionsApi({
         }
         if (dragging.hasMotion) {
             queueGestureFrame(dragging, pos, applyNodeDragPosition);
-            onNodeDragMove?.(dragging.nodes);
         }
     }
 
@@ -343,6 +342,7 @@ export function createCanvasInteractionsApi({
         } else if (!dragProjection && !settling && moved) {
             updateDraggingConnections?.(dragging);
         }
+        if (!settling && (moved || cloned)) onNodeDragMove?.(dragging.nodes);
         if (!settling) renderShakeDetachProgress(dragging);
         return cloned;
     }
@@ -401,6 +401,7 @@ export function createCanvasInteractionsApi({
             if (captureTarget.hasPointerCapture(pointerId)) captureTarget.releasePointerCapture(pointerId);
         }
         if (!isCurrent) {
+            onNodeDragMove?.([]);
             projectionInteractionLeases.delete(CANVAS_INTERACTION_KIND.NODE_DRAG);
             return;
         }

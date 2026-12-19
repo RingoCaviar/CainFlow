@@ -2,7 +2,6 @@
  * 汇总并注册所有节点类型定义，提供统一的节点配置映射表。
  */
 import { imageGenerateNode } from './types/image-generate.js';
-import { batchSweepNode } from './types/batch-sweep.js';
 import { visualStyleNode } from './types/visual-style.js';
 import { commerceImageSetNode } from './types/commerce-image-set.js';
 import { productRetouchNode } from './types/product-retouch.js';
@@ -55,7 +54,6 @@ const nodeDefinitions = [
     imageResizeNode,
     colorResetNode,
     imageGenerateNode,
-    batchSweepNode,
     commerceImageSetNode,
     productRetouchNode,
     videoGenerateNode,

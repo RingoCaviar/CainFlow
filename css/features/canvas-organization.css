@@ -88,11 +88,44 @@
                 0 6px 18px color-mix(in srgb, var(--org-accent) 14%, transparent);
 }
 
+.canvas-group.is-drop-source {
+    border-style: dashed;
+    border-color: var(--org-tone-rose);
+}
 .canvas-group.is-drop-target {
     border-style: dashed;
     border-color: var(--org-group-border-active);
-    background: color-mix(in srgb, var(--org-accent) 18%, var(--bg-panel, var(--bg-card)));
 }
+
+.group-drag-badge, .group-resize-badge, .group-resize-hint {
+    pointer-events: none;
+    padding: 6px 12px;
+    border-radius: 8px;
+    color: var(--text-primary);
+    font-size: 13px;
+    background: var(--panel-bg);
+    box-shadow: 0 3px 14px #0002;
+    border: 1px solid var(--panel-border);
+}
+.group-drag-badge, .group-resize-badge {
+    position: absolute;
+    z-index: 20;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    border-color: var(--org-tone-teal);
+    font-weight: 600;
+}
+.group-drag-badge {
+    width: max-content;
+    box-sizing: border-box;
+    max-width: calc(100% - 12px);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+:is(.group-drag-badge, .group-resize-badge)[data-action=leave] { border-color: var(--org-tone-rose); }
+.group-resize-hint { position: fixed; z-index: var(--layer-critical); }
 
 .canvas-group.is-running {
     border-color: var(--accent-cyan, var(--accent-primary));

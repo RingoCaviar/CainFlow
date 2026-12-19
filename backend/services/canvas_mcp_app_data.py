@@ -7,7 +7,7 @@ import re
 import sqlite3
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -24,10 +24,9 @@ from backend.services.version_service import get_app_user_agent
 
 _MAX_BINARY_BYTES = 32 * 1024 * 1024
 _MAX_SAFE_INTEGER = 2**53 - 1
-_REQUEST_STATISTICS_DOCUMENT = 'request_statistics_mcp'
 _HISTORY_VERSION = re.compile(r'[0-9]{1,20}:-?[0-9]{1,20}(?::[0-9a-f]{64})?')
 _IMAGE_TYPES = frozenset(mime for mime in MIME_EXTENSIONS if mime.startswith('image/'))
-_GENERATED_MEDIA_TYPES = {'ImageGenerate': 'image/', 'BatchSweep': 'image/', 'VideoGenerate': 'video/'}
+_GENERATED_MEDIA_TYPES = {'ImageGenerate': 'image/', 'VideoGenerate': 'video/'}
 _HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9a-zA-Z-]+")
 _CONTROL = re.compile(r'[\x00-\x1f\x7f]')
 _ARK_HOST = re.compile(r'ark\.[a-z0-9-]+\.volces\.com', re.IGNORECASE)
@@ -40,47 +39,6 @@ _TRANSPORT_HEADERS = frozenset({
 
 def _text(value, limit):
     return value[:limit] if isinstance(value, str) else ''
-
-
-def record_model_request(record):
-    """Keep MCP submission records in the desktop storage, deduplicated by request ID."""
-    if not isinstance(record, dict):
-        return False
-    update_only = record.get('updateOnly') is True
-    if not update_only and (not isinstance(record.get('id'), str) or not record['id']):
-        return False
-    record = {key: record[key] for key in ('id', 'timestamp', 'source', 'workflowId', 'nodeId', 'nodeType',
-              'providerId', 'providerName', 'modelId', 'modelName', 'status', 'success', 'priceSnapshot', 'usage', 'taskId', 'outcome') if key in record}
-    record['source'] = 'mcp'
-    settings = storage_service.get_document('request_statistics', {})['value'] or {}
-    retention = settings.get('retentionDays', 7) if isinstance(settings, dict) else 7
-    retention = max(1, min(365, retention)) if type(retention) is int else 7
-    cutoff = int((datetime.now().replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=retention - 1)).timestamp() * 1000)
-    for _ in range(8):
-        document = storage_service.get_document(_REQUEST_STATISTICS_DOCUMENT, [])
-        records = document['value'] if isinstance(document['value'], list) else []
-        retained = [item for item in records if item.get('timestamp', 0) >= cutoff]
-        if update_only:
-            existing = next((item for item in retained if (record.get('id') and item.get('id') == record['id']) or
-                             (record.get('taskId') and all(item.get(key) == record.get(key) for key in ('taskId', 'nodeId', 'workflowId')))), None)
-            if not existing:
-                return False
-            existing['usage'] = {**existing.get('usage', {}), **record.get('usage', {})}
-            existing['success'] = record.get('success') is True
-            existing['outcome'] = record.get('outcome') or ('succeeded' if existing['success'] else 'failed')
-            if record.get('status') is not None:
-                existing['status'] = record['status']
-        else:
-            if any(item.get('id') == record['id'] for item in retained):
-                return True
-            retained.insert(0, record)
-        try:
-            storage_service.put_document(_REQUEST_STATISTICS_DOCUMENT, retained[:5000],
-                                         expected_updated_at=document['updatedAt'])
-            return True
-        except StorageDocumentConflict:
-            continue
-    return False
 
 
 def _number(value):
@@ -192,7 +150,7 @@ def publish_generated_history(document, node_results, *, published_owner_ids, re
         node = nodes.get(node_id)
         if not node:
             continue
-        if result.get('succeeded') is not True and not (node['type'] in ('ImageGenerate', 'BatchSweep') and result.get('partialGeneration') is True):
+        if result.get('succeeded') is not True and not (node['type'] == 'ImageGenerate' and result.get('partialGeneration') is True):
             continue
         data = node.get('data') if isinstance(node.get('data'), dict) else {}
         fields = {**data, **node}
@@ -362,8 +320,6 @@ def get_runtime_configuration():
     options = {key: [row for row in session.get(key, []) if isinstance(row, dict)]
                if isinstance(session.get(key), list) else [] for key in ('models', 'providers')}
     options['protocolOverrides'] = load_protocol_overrides()
-    settings = session.get('settings') if isinstance(session.get('settings'), dict) else {}
-    options['costLimits'] = settings.get('runCostLimits') if isinstance(settings.get('runCostLimits'), dict) else {}
     return options
 
 

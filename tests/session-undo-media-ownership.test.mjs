@@ -11,13 +11,37 @@ function moveHistoryFixture() {
     const protectedSnapshots=[],released=[],persist={ok:true,failProtection:false};
     const manager=createSessionManagerApi({state,storageKey:'session',
         nodeSerializer:{serializeNodes:()=>[...state.nodes.values()].map(({el,...n})=>n),buildStatePayload:()=>({})},
-        localStorageRef:{getItem:()=>null,setItem(){},length:0},documentRef:{getElementById:()=>null},showToast(){},
+        localStorageRef:{getItem:()=>null,setItem(){},length:0},documentRef:{body:{children:[]},getElementById:()=>null},showToast(){},
         updateAllConnections(){},updatePortStyles(){},persistHistoryTransition:async()=>persist.ok,
         addNode(type,x,y,data){state.nodes.set(data.id,{...data,type,x,y,el:{style:{},remove(){},querySelectorAll:()=>[]}})},
         undoMedia:{protect(s){if(persist.failProtection)throw Error('protection unavailable');protectedSnapshots.push(structuredClone(s))},release:async s=>released.push(s),end:async()=>{}},
     });
     return {node,state,manager,protectedSnapshots,released,persist};
 }
+
+test('named snapshot marks returning consumers before saving and clears intent on rollback', async () => {
+    const { manager, state } = moveHistoryFixture();
+    const snapshot = { nodes: [
+        { id: 'image', type: 'ImageImport' },
+        { id: 'old', type: 'ImageImport' },
+        { id: 'result', type: 'ImageGenerate' }
+    ], connections: [] };
+    const saves = [];
+    manager.setBeforeSave(options => saves.push(options));
+    const persist = async () => {
+        assert.deepEqual(saves.at(-1)?.mediaOwnershipRestoreOwnerIds, ['workflow-import:old', 'workflow-node:result']);
+        assert.equal(saves.at(-1).skipWorkflowAutosave, true);
+        return { committed: false };
+    };
+    await assert.rejects(manager.restoreNamedSnapshot(snapshot, persist, async () => {}), /方案保存失败/);
+    assert.deepEqual([...state.nodes.keys()], ['image']);
+    assert.equal(saves.at(-1).mediaOwnershipClearRestoreMarkers, true);
+    await manager.restoreNamedSnapshot(snapshot, async () => {
+        assert.equal(saves.at(-1).mediaOwnershipRestoreIntent, 'undo');
+        return { committed: true };
+    }, async () => {});
+    assert.equal(state.nodes.size, 3);
+});
 
 test('position-only history never protects or restores media and keeps live node identity through undo redo', async()=>{
     const {node,state,manager,protectedSnapshots,released}=moveHistoryFixture();

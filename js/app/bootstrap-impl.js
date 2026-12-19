@@ -92,8 +92,6 @@ import { openDialogStyle1 } from '../features/ui/dialog-style-1.js';
 import { createRuntimeControllerApi } from '../features/ui/runtime-controller.js';
 import { createInlineNodeViewport } from '../features/ui/canvas-navigation.js';
 import { createCanvasRunScopeMenu, projectCanvasRunScope } from '../features/ui/canvas-run-scope.js';
-import { estimateWorkflowCost, prepareCostEstimateTokenCounter, formatWorkflowCost } from '../features/execution/workflow-cost-estimate.js';
-import { costGuardReasons } from '../features/execution/run-cost-guard.js';
 import { createThemeControllerApi } from '../features/ui/theme-controller.js';
 import { applyGlobalAnimationSetting as applyGlobalAnimationSettingService } from '../features/ui/animation-controller.js';
 import { applyCanvasUiSetting as applyCanvasUiSettingService } from '../features/ui/canvas-ui-controller.js';
@@ -114,7 +112,6 @@ import { createStartupControllerApi } from '../features/app/startup-controller.j
 import { createUpdateManager } from '../features/update/update-manager.js';
 import { createHelpPanelApi } from '../features/help/help-panel.js';
 import { createWorkflowManagerApi } from '../features/workflow/workflow-manager.js';
-import { createInteractiveStarter } from '../features/workflow/interactive-starter.js';
 import { createWorkflowRuntimeManager } from '../features/workflow/workflow-runtime-manager.js';
 import { createPromptLibraryApi } from '../features/prompts/prompt-library.js';
 import { createPromptAgentController } from '../features/prompt-agent/prompt-agent-controller.js';
@@ -623,22 +620,7 @@ function getRequestStatisticsApi() {
         registry.requestStatisticsApi = createRequestStatisticsApi({
             state,
             documentRef: document,
-            localStorageRef: diskStorage,
-            loadBackendRecords: async retentionDays => {
-                const path = '/api/storage/documents/request_statistics_mcp';
-                const cutoff = new Date(); cutoff.setHours(0, 0, 0, 0); cutoff.setDate(cutoff.getDate() - retentionDays + 1);
-                for (let attempt = 0; attempt < 4; attempt++) {
-                    const response = await fetch(path, { cache: 'no-store' });
-                    if (!response.ok) return [];
-                    const document = await response.json();
-                    const records = Array.isArray(document.value) ? document.value : [];
-                    const retained = records.filter(record => record.timestamp >= cutoff.getTime());
-                    if (retained.length === records.length) return retained;
-                    const committed = await diskStorage.writeDocument('request_statistics_mcp', retained, { expectedUpdatedAt: document.updatedAt });
-                    if (committed) return retained;
-                }
-                return [];
-            }
+            localStorageRef: diskStorage
         });
     }
     return registry.requestStatisticsApi;
@@ -1274,8 +1256,6 @@ function getCanvasRunScopePreview(runInput) {
     }
     if (!plan) return { runIds: new Set(), reusedIds: new Set(), routes: new Map(), message };
     const preview = projectCanvasRunScope({ state, plan, isFixedTextChatWithCachedResult: execution.isFixedTextChatWithCachedResult });
-    if (plan.executionOrder.some(id => state.nodes.get(id)?.type === 'TextChat')) void prepareCostEstimateTokenCounter(state.models);
-    preview.estimate = estimateWorkflowCost(state, plan, { documentRef: document, isFixedTextChatWithCachedResult: execution.isFixedTextChatWithCachedResult });
     message ||= preview.commerce?.find(row => row.issue)?.issue.message || '';
     if (!message) {
         for (const id of preview.runIds) {
@@ -1609,12 +1589,6 @@ const promptAgentController = createPromptAgentController({
             searchSettings: { ...request.searchSettings, providerId: searchProviders[request.searchSettings?.modelId] || '' },
             recordRequest: record => getRequestStatisticsApi().recordRequest(record),
             getCanvasImage: getImageAsset,
-            authorizeReviewCost: (estimate, signal) => {
-                const message = formatWorkflowCost(estimate);
-                const reasons = costGuardReasons(estimate, state.runCostLimits);
-                showToast(message, 'info');
-                return reasons.length ? confirmAction({ documentRef: document, title: '确认审图成本', message: `${message}\n${reasons.join('\n')}`, confirmLabel: '确认审图', signal }) : true;
-            },
             getHeaders: (plan) => getProxyHeaders(plan.url, 'POST', plan.model?.protocol === 'openai'
                 ? { Authorization: `Bearer ${plan.provider?.apikey || ''}` } : {})
         });
@@ -1639,7 +1613,6 @@ const promptAgentController = createPromptAgentController({
 registry.promptAgentController = promptAgentController;
 
 function saveState() {
-    registry.interactiveStarter?.onConfigurationChanged();
     return getSessionManagerApi().saveState();
 }
 
@@ -2824,7 +2797,7 @@ function copyToClipboard(text) {
     return uiUtils.copyToClipboard(text);
 }
 
-registry.assetKitApi = createAssetKitController({ panelManager, state,
+registry.assetKitApi = createAssetKitController({ panelManager, state, viewportApi,
     getWorkflowId: () => workflowManagerApi.getActiveWorkflowId(), insert: insertAssetKit, showToast });
 getGlobalInteractionsApi().initGlobalInteractions();
 
@@ -2868,8 +2841,8 @@ registry.commandPaletteApi = createCommandPalette({
     stopWorkflow: () => stopWorkflow(),
     undo: () => getSessionManagerApi().undo(),
     redo: () => getSessionManagerApi().redo(),
-    exportWorkflow: () => document.getElementById('btn-export')?.click(),
-    importWorkflow: () => document.getElementById('btn-import')?.click(),
+    exportWorkflow: () => projectIoFeature.exportWorkflow(),
+    importWorkflow: () => document.getElementById('import-file').click(),
     copySelectedNode,
     removeSelectedNodes: () => {
         const firstId = Array.from(state.selectedNodes)[0];
@@ -2884,10 +2857,18 @@ registry.commandPaletteApi = createCommandPalette({
     createNewWorkflow: () => workflowManagerApi.createNewWorkflow?.(),
     getThemes: () => getThemeControllerApi().THEMES || [],
     applyTheme: (themeId) => getThemeControllerApi().applyTheme(themeId),
-    openHistoryPanel: () => document.getElementById('btn-toggle-history')?.click(),
-    openAgentPanel: () => document.getElementById('btn-toggle-prompt-agent')?.click(),
+    openHistoryPanel: () => {
+        if (!document.getElementById('history-sidebar').classList.contains('active')) {
+            document.getElementById('btn-history').click();
+        }
+    },
+    openAgentPanel: () => promptAgentController.open(),
     openSettingsModal: () => document.getElementById('btn-settings')?.click(),
-    openHelpPanel: () => document.getElementById('btn-help')?.click(),
+    openHelpPanel: () => {
+        if (!document.getElementById('help-panel').classList.contains('active')) {
+            document.getElementById('btn-help').click();
+        }
+    },
     getExtraSelectionCommands: (selectedNodes) => registry.parameterBrushApi?.getCommandPaletteActions?.(selectedNodes) || [],
     getCanvasOrgApi,
     getBlueprintApi,
@@ -2900,7 +2881,6 @@ registry.inlineNodeViewport = createInlineNodeViewport({
 });
 registry.canvasRunScopeMenu = createCanvasRunScopeMenu({
     state, documentRef: document,
-    saveCostLimits: saveState,
     getWorkflowId: () => workflowManagerApi.getActiveWorkflowId(),
     getPreview: getCanvasRunScopePreview,
     openNodeSettings: (nodeId, action) => registry.imageFirstCanvasApi?.openNodeSettings(nodeId, action),
@@ -2990,8 +2970,6 @@ registerGlobalBridges({
 });
 
 await startupPromise;
-registry.interactiveStarter = createInteractiveStarter({ document, state, workflow: workflowManagerApi, storage: diskStorage, showToast });
-void registry.interactiveStarter.initialize().catch(error => console.warn('首次体验初始化失败', error));
 sessionRestorationComplete = true;
 retiredSaveCleanupReady = true;
 await offerRetiredSaveNodeCleanup({ reset: true });

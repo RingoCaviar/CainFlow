@@ -261,6 +261,8 @@ test('canvas run scope previews live paths without requests and only confirms th
 
         await nativeClick(app, '.canvas-run-scope-trigger');
         await app.waitFor("document.querySelector('#canvas-run-scope:popover-open') !== null");
+        assert.equal(await app.evaluate("document.querySelector('#canvas-run-scope [data-cost-limits], .model-reference-pricing, #statistics-reference-cost') === null"), true);
+        assert.doesNotMatch(await app.evaluate("document.querySelector('#canvas-run-scope').textContent"), /参考费用|预计调用|费用未知|成本上限/);
         const routes = () => app.evaluate(`Object.fromEntries(
             ['editor-first','editor-second','editor-unrelated'].map(id => [id, document.getElementById(id).dataset.canvasRunRoute || '']))`);
         assert.deepEqual(await routes(), { 'editor-first': 'reuse', 'editor-second': 'run', 'editor-unrelated': '' });

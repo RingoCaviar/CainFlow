@@ -1,7 +1,58 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/app-browser.mjs';
+
+test('restoring a deleted image node allows autosave, manual save and exit flush', { timeout: 60000 }, async () => {
+    const graph = { workflowId: 'snapshot-save', nodes: [
+        { id: 'original', type: 'ImageImport', x: 140, y: 160 },
+        { id: 'caption', type: 'Text', x: 620, y: 160, text: 'First' }
+    ], connections: [] };
+    const name = 'Snapshot save';
+    await withAppBrowser({ ...graph, activeWorkflowName: name, activeWorkflowId: graph.workflowId,
+        workflowTabs: [{ name, workflowId: graph.workflowId, data: graph }], autoCheckUpdatesOnLoad: false }, async app => {
+        const save = method => app.evaluate(`import('/js/app/bootstrap.js').then(async m =>
+            (await m.bootstrapCainFlowApp()).workflowManagerApi.${method})`);
+        const owner = async () => (await fetch(app.server.baseUrl + '/api/storage/media-owners?workflowId=snapshot-save')
+            .then(r => r.json())).owners.find(item => item.ownerId === 'original');
+        assert.equal(await save('saveActiveWorkflow()'), true);
+        await app.evaluate("document.getElementById('btn-workflow-snapshots').click()");
+        await app.waitFor("document.getElementById('workflow-snapshot-list').textContent.includes('暂无快照')");
+        await app.evaluate("document.getElementById('snapshot-name').value='Before'; document.getElementById('btn-create-snapshot').click()");
+        await app.waitFor("document.querySelector('#workflow-snapshot-list article')");
+        await app.evaluate("document.getElementById('btn-close-workflow-snapshots').click()");
+        const point = await app.evaluate("document.getElementById('original-drop').getBoundingClientRect().toJSON()");
+        for (const type of ['mousePressed', 'mouseReleased']) {
+            await app.send('Input.dispatchMouseEvent', { type, x: point.x + 20, y: point.y + 20, button: 'left', clickCount: 1 });
+        }
+        await app.waitFor("document.querySelector('#original.selected')");
+        await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Delete', code: 'Delete' });
+        await waitForAutosave(app);
+        assert.equal((await owner()).tombstoned, true);
+        await app.evaluate("document.getElementById('btn-workflow-snapshots').click()");
+        await app.waitFor("document.getElementById('workflow-snapshot-list').textContent.includes('原地恢复')");
+        await app.evaluate("[...document.querySelectorAll('#workflow-snapshot-list button')].find(b=>b.textContent==='原地恢复').click()");
+        await app.waitFor("document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]')");
+        await app.evaluate("document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]').click()");
+        await app.waitFor("document.getElementById('workflow-snapshot-list').textContent.includes('自动保护')");
+        assert.equal((await owner()).tombstoned, false);
+        await app.evaluate("document.getElementById('btn-close-workflow-snapshots').click()");
+        const edit = text => app.evaluate(`(() => { const t = document.getElementById('caption-text');
+            t.value = '${text}'; t.dispatchEvent(new Event('input',{bubbles:true}));
+            t.dispatchEvent(new Event('change',{bubbles:true})); })()`);
+        const readDisk = () => fetch(app.server.baseUrl + '/api/workflows/' + encodeURIComponent(name)).then(r => r.json());
+        await edit('Autosaved');
+        await waitForAutosave(app);
+        assert.equal((await readDisk()).nodes.find(n => n.id === 'caption').text, 'Autosaved');
+        assert.equal(await save('saveActiveWorkflow()'), true);
+        await edit('Closing');
+        const flush = await save('saveAllOpenWorkflows({dirtyOnly:true})');
+        assert.equal(flush.results[0].status, 'committed');
+        const disk = await readDisk();
+        assert.equal(disk.nodes.find(n => n.id === 'caption').text, 'Closing');
+        assert.ok(disk.nodes.some(n => n.id === 'original'));
+    });
+});
 
 test('named snapshot restores a canvas and supports undo and an independent workflow copy', { timeout: 60000 }, async () => {
     const graph = { workflowId: 'snapshot-browser', nodes: [{ id: 'snapshot-text', type: 'Text', text: 'First', x: 100, y: 100 }], connections: [] };
@@ -120,6 +171,40 @@ test('current workflow running blocks original recovery while allowing snapshot 
         })()`);
         await app.waitFor("document.getElementById('prompt-agent-messages').textContent.includes('已新建工作流「运行中 Agent 副本」')");
         await app.evaluate("window.finishSnapshotRequest()");
+    });
+});
+
+test('a retired experiment snapshot restores its images as a locked preview', { timeout: 30000 }, async () => {
+    const graph = { workflowId: 'archived-images', nodes: [], connections: [] };
+    const name = 'Archived images';
+    await withAppBrowser({ ...graph, activeWorkflowName: name, activeWorkflowId: graph.workflowId,
+        workflowTabs: [{ name, workflowId: graph.workflowId, data: graph }], autoCheckUpdatesOnLoad: false }, async app => {
+        const keys = [];
+        for (const color of ['red', 'blue']) {
+            const response = await fetch(app.server.baseUrl + '/api/storage/media-assets', {
+                method: 'PUT', headers: { 'Content-Type': 'image/png', 'X-CainFlow-Media-Owner-Type': 'test-fixture',
+                    'X-CainFlow-Media-Owner-Id': 'archive-' + color },
+                body: await readFile(new URL(`./fixtures/reference-${color}.png`, import.meta.url))
+            });
+            keys.push((await response.json()).asset.asset_key);
+        }
+        const result = await fetch(app.server.baseUrl + '/api/workflow-snapshots', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'create', workflowId: graph.workflowId, name, document: {
+                ...graph, nodes: [{ id: 'old-images', type: 'BatchSweep', x: 100, y: 100, mediaAssetKeys: keys }]
+            } })
+        });
+        assert.equal(result.status, 200);
+        await app.evaluate("document.getElementById('btn-workflow-snapshots').click()");
+        await app.waitFor("document.querySelectorAll('#workflow-snapshot-list article').length === 1");
+        await app.evaluate("[...document.querySelectorAll('#workflow-snapshot-list button')].find(button=>button.textContent==='原地恢复').click()");
+        await app.waitFor("document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]')");
+        await app.evaluate("document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]').click()");
+        await app.waitFor("document.querySelector('#old-images.node-preview')?.dataset.executionMode === 'freeze'");
+        await app.waitFor("document.querySelector('#old-images img')?.naturalWidth > 0");
+        const saved = await fetch(app.server.baseUrl + '/api/workflows/' + encodeURIComponent(name)).then(res => res.json());
+        assert.deepEqual(saved.nodes[0].mediaAssetKeys, keys);
+        assert.equal(saved.nodes[0].type, 'ImagePreview');
     });
 });
 

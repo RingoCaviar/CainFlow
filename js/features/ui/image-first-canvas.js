@@ -22,7 +22,7 @@ import { createCommerceImageSetView } from '../../nodes/commerce-image-set-view.
 import { createProductRetouchView } from '../../nodes/product-retouch-view.js';
 import { createImageGenerationBatchView } from './image-generation-batch.js';
 
-const nodeLabels = { VisualStyle: '画面风格', ImageGenerate: '图片生成', BatchSweep: '批量实验', TextChat: '智能对话', ECommerceImageSet: '电商套图', ProductRetouch: '产品精修', ImageImport: '导入', ImagePreview: '图片预览', ImageResize: '缩放图片', ColorReset: '复位颜色', ImageCompare: '图片对比', ImageMerge: '多图合一', ImageSave: '保存节点', CameraControl: '视角控制' };
+const nodeLabels = { VisualStyle: '画面风格', ImageGenerate: '图片生成', TextChat: '智能对话', ECommerceImageSet: '电商套图', ProductRetouch: '产品精修', ImageImport: '导入', ImagePreview: '图片预览', ImageResize: '缩放图片', ColorReset: '复位颜色', ImageCompare: '图片对比', ImageMerge: '多图合一', ImageSave: '保存节点', CameraControl: '视角控制' };
 const cameraFields = [['pitch', '俯仰角 Pitch'], ['yaw', '偏航角 Yaw'], ['distance', '距离 Distance'], ['fov', '视野角 FOV'], ['roll', '翻滚角 Roll']];
 // Only ordinary empty states get onboarding copy. The media renderer owns
 // loading, recovery and errors, including replacements of an existing element.
@@ -347,7 +347,6 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
     function refreshNode(nodeId) {
         const node = state.nodes.get(nodeId), view = views.get(node);
         if (!view) return;
-        if (node.type === 'BatchSweep') node.refreshBatchSweep?.();
         if (view.runIndicator) {
             const status = projectImageCardRunStatus(node, state.runningNodeIds?.has(nodeId));
             const { runIndicator } = view;
@@ -597,12 +596,6 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
 
     function open(node, group) {
         if (!views.has(node) || state.nodes.get(node.id) !== node) return;
-        if (node.type === 'BatchSweep' && node.batchSweepLayout === 'inline') {
-            if (current) close({ remember: false });
-            node.el.querySelector('.node-body').append(node.parameterRoot);
-            node.refreshBatchSweep?.();
-            return;
-        }
         const wasHidden = panel.hidden;
         const opening = current !== node || wasHidden;
         if (opening) entrance.settle();
@@ -1080,30 +1073,6 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         node.el.classList.add('image-first-media');
         registerView(node, { form, fragment: documentRef.createDocumentFragment(), sections: [] }, []);
     }
-    function installBatchSweep(node) {
-        const form = documentRef.createElement('div');
-        form.className = 'node-body image-first-parameter-content';
-        form.dataset.nodeId = node.id;
-        const layoutControl = documentRef.createElement('label');
-        layoutControl.className = 'node-field';
-        layoutControl.textContent = '参数布局';
-        const layoutSelect = documentRef.createElement('select');
-        layoutSelect.setAttribute('aria-label', '参数布局');
-        for (const [value, title] of [['floating', '浮层'], ['docked', '停靠'], ['inline', '内嵌']]) {
-            const option = documentRef.createElement('option'); option.value = value; option.textContent = title;
-            layoutSelect.append(option);
-        }
-        node.batchSweepLayout = 'floating';
-        layoutSelect.addEventListener('change', () => {
-            node.batchSweepLayout = layoutSelect.value;
-            open(node);
-        });
-        layoutControl.append(layoutSelect);
-        form.append(layoutControl);
-        form.append(node.el.querySelector('[data-batch-sweep-settings]'));
-        node.el.classList.add('image-first-media');
-        registerView(node, { form, fragment: documentRef.createDocumentFragment(), sections: [] }, []);
-    }
     function installTextChat(node) {
         const body = node.el.querySelector('.node-body');
         const result = body.querySelector('.node-chat-result-section');
@@ -1186,7 +1155,6 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const node = state.nodes.get(nodeId);
         if (node?.type === 'TextChat' && !views.has(node)) { installTextChat(node); return; }
         if (!isImageFirstCardNode(node) || views.has(node)) return;
-        if (node.type === 'BatchSweep') { installBatchSweep(node); return; }
         if (node.type === 'ECommerceImageSet') { installCommerce(node); return; }
         if (node.type === 'ProductRetouch') { installProductRetouch(node); return; }
         if (node.type === 'VisualStyle') { installVisualStyle(node); return; }

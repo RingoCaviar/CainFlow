@@ -10,7 +10,7 @@ const MAX_RUN_STATUS_BYTES = 2 * 1024 * 1024;
 const MAX_STATUS_PAGE_BYTES = 720_000;
 const MAX_IMAGE_DATA_LENGTH = 6_000_000;
 const MAX_IMAGE_CACHE_LENGTH = 12_000_000;
-const RUN_OUTCOMES = new Set(['completed', 'stopped', 'failed', 'timeout', 'cancelled', 'paused', 'no-execution']);
+const RUN_OUTCOMES = new Set(['completed', 'stopped', 'failed', 'timeout', 'cancelled', 'no-execution']);
 const IMAGE_DATA_PREFIX = /^data:(image\/(?:png|jpeg|webp|gif|svg\+xml));base64,/i;
 const RUN_ERRORS = new Map([
     ['stale_editor', 'CainFlow 编辑器已变化，请重新读取画布。'],
@@ -369,7 +369,7 @@ export function createCanvasMcpActions({ canvasAdapter, getImageDefaults = () =>
         }
         const record = { workflowId, runId: crypto.randomUUID(), status: 'running' };
         runs.set(record.runId, record);
-        void Promise.resolve().then(() => runWorkflow({ ...(input || { mode: 'all' }), requestSource: 'mcp' }, {
+        void Promise.resolve().then(() => runWorkflow(input, {
             waitForCompletion: true,
             captureTextResults: true,
             validateBeforeRun: () => requireRevision(args, isCurrent)
@@ -405,7 +405,6 @@ export function createCanvasMcpActions({ canvasAdapter, getImageDefaults = () =>
                 creatableTypes: (context.summary.creatableTypes || context.summary.editableTypes).slice(),
                 nodePatchFields: context.summary.nodePatchFields,
                 editableFields: context.summary.editableFields,
-                batchSweepModels: context.summary.batchSweepModels || [],
                 ...context.read(args)
             };
         }

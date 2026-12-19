@@ -407,7 +407,7 @@ export function createCommandPalette({
             badgeExtra: name === activeName ? '当前' : '',
             aliases: ['工作流', '切换工作流', 'workflow'],
             run: () => {
-                if (name !== activeName) void openWorkflow?.(name);
+                if (name !== activeName) return openWorkflow?.(name);
             }
         }));
         items.push({
@@ -416,7 +416,7 @@ export function createCommandPalette({
             title: '新建工作流',
             subtitle: '创建空白本地工作流',
             aliases: ['新建', '工作流', 'new workflow'],
-            run: () => { void createNewWorkflow?.(); }
+            run: () => createNewWorkflow?.()
         });
         return items;
     }
@@ -459,7 +459,7 @@ export function createCommandPalette({
                     category: 'action',
                     title: '打开工作流片段库',
                     aliases: ['工作流片段', '片段库', '蓝图', 'blueprint', 'subflow'],
-                    run: () => { void blueprintApi.openLibrary(); }
+                    run: () => blueprintApi.openLibrary()
                 },
                 ...(blueprintApi.hasSaveableSelection?.()
                     ? [{
@@ -467,7 +467,7 @@ export function createCommandPalette({
                         category: 'action',
                         title: state.selectedGroupId ? '将当前分组保存为工作流片段' : '将当前选区保存为工作流片段',
                         aliases: ['保存片段', '保存工作流片段', 'save blueprint', 'subflow'],
-                        run: () => { void blueprintApi.openSaveDialog(); }
+                        run: () => blueprintApi.openSaveDialog()
                     }]
                     : []),
                 ...(blueprintApi.getCachedBlueprints?.() || []).map((bp) => ({
@@ -476,7 +476,7 @@ export function createCommandPalette({
                     title: `插入片段：${bp.name}`,
                     subtitle: bp.description || `${bp.summary?.nodeCount || 0} 节点`,
                     aliases: ['插入片段', '工作流片段', 'blueprint', bp.name, ...(bp.tags || [])],
-                    run: () => { void blueprintApi.insertBlueprint(bp.id); }
+                    run: () => blueprintApi.insertBlueprint(bp.id)
                 }))
             ]
             : [];
@@ -489,7 +489,11 @@ export function createCommandPalette({
                 category: 'action',
                 title: '打开素材夹',
                 aliases: ['素材夹', '参考素材', 'asset kit'],
-                run: () => documentRef.getElementById('btn-asset-kit')?.click()
+                run: () => {
+                    if (!documentRef.getElementById('asset-kit-drawer').classList.contains('active')) {
+                        documentRef.getElementById('btn-asset-kit').click();
+                    }
+                }
             },
             {
                 id: 'action:open-workflow-snapshots',
@@ -615,12 +619,12 @@ export function createCommandPalette({
         ];
     }
 
-    function executeItem(item) {
+    async function executeItem(item) {
         if (!item) return;
         recordRecent(item.id);
         close({ restoreFocus: false });
         try {
-            item.run?.();
+            await item.run();
         } catch (error) {
             showToast?.(`执行命令失败：${error?.message || error}`, 'error');
         }

@@ -7,10 +7,6 @@ import { expandSubflowBlueprintGraph, extractSubflowBlueprintGraph } from '../su
 import { applyNodeExecutionModeToObject, NODE_EXECUTION_MODES, normalizeNodeExecutionMode } from '../../nodes/execution-mode.js';
 import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
 import { createCanvasContext, projectArkVideoCanvasParameters } from '../prompt-agent/prompt-agent-canvas-context.js';
-import { normalizeProposalGroup, replaceProposalCandidate, selectProposalPlan, sourceChanged, validatePublicProposalGroup } from '../prompt-agent/prompt-agent-proposal-group.js';
-import { listBatchSweepModels } from '../batch-sweep/batch-sweep.js';
-import { confirmBatchSweepSelection, selectedBatchSweepAssets } from '../batch-sweep/batch-sweep-selection.js';
-import { estimateSavedWorkflowCost, prepareCostEstimateTokenCounter } from '../execution/workflow-cost-estimate.js';
 import { createPrepareApplyPrompt, isPromptLibraryWrite, validatePromptLibraryWrite } from '../prompt-agent/prompt-agent-apply-library-prompt.js';
 import { getAvailablePromptAgentImageModels } from '../prompt-agent/prompt-agent-node-adapter.js';
 import { imageParameterCapabilities } from '../prompt-agent/prompt-agent-model.js';
@@ -105,7 +101,6 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
     }
     const context = () => createCanvasContext({
         workflowId: document.workflowId,
-        batchSweepModels: listBatchSweepModels(models, providers),
         nodes: document.nodes.map(node => {
             const snapshot = { ...node.data, ...node };
             return arkVideo(node) ? projectArkVideoCanvasParameters(snapshot) : snapshot;
@@ -168,13 +163,6 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
                     }
                 } else if (step.type === 'ImageGenerate') {
                     applyImageParameters(node, parameters, plan, step, models, providers);
-                } else if (step.type === 'BatchSweep') {
-                    if (parameters.batchSweep) node.batchSweep = parameters.batchSweep;
-                    if (parameters.batchSweepSelection) {
-                        const round = confirmBatchSweepSelection(node.batchSweepRound ?? node.data?.batchSweepRound, parameters.batchSweepSelection);
-                        selectedBatchSweepAssets({ ...node, batchSweepRound: round });
-                        node.batchSweepRound = round;
-                    }
                 } else if (step.type === 'VisualStyle') {
                     const { styleDetailLevel, ...style } = parameters;
                     if (styleDetailLevel !== undefined) node.styleDetailLevel = styleDetailLevel;
@@ -326,65 +314,7 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
                 });
                 return { result, ...(updatedDocument ? { document: updatedDocument } : {}) };
             }
-            if (method === 'preview_proposals') {
-                const candidates = args.candidates;
-                if (!Array.isArray(candidates) || candidates.length < 2 || candidates.length > 10) throw new Error('请选择 2 至 10 个候选方案');
-                return { result: { workflowId: document.workflowId, revision, proposalGroup: normalizeProposalGroup(candidates, { count: candidates.length, context: context(), message: args.request || '', models, providers }) } };
-            }
-            if (method === 'read_proposals') {
-                const messages = [...(document.promptAgent?.archivedMessages || []), ...(document.promptAgent?.messages || [])];
-                const proposalGroups = messages.filter(message => message.proposalGroup).map(message => ({
-                    ...message.proposalGroup,
-                    applications: (message.proposalGroup.applications || []).map(application => {
-                        const plan = messages.find(entry => entry.canvasPlan?.id === application.planId)?.canvasPlan;
-                        const bindings = plan?.bindings || application.bindings || {};
-                        return { ...application, bindings, nodeIds: Object.fromEntries(Object.entries(application.branches).map(([id, steps]) => [id, steps.map(step => bindings[step]).filter(Boolean)])), runs: plan?.runs || [] };
-                    })
-                }));
-                return { result: { workflowId: document.workflowId, revision, proposalGroups } };
-            }
-            if (method === 'refresh_proposal') {
-                const messages = [...(document.promptAgent?.archivedMessages || []), ...(document.promptAgent?.messages || [])];
-                const previous = messages.find(message => message.proposalGroup?.id === args.proposalGroup?.id)?.proposalGroup;
-                const group = validatePublicProposalGroup(args.proposalGroup, { context: context(), models, providers, previous });
-                if (sourceChanged(group, context())) throw new Error('提案组原始创作上下文已变化，请重新确认');
-                const replacement = normalizeProposalGroup([args.candidate], { count: 1, context: context(), message: group.request, models, providers }).candidates[0];
-                return { result: { workflowId: document.workflowId, revision, proposalGroup: replaceProposalCandidate(group, args.candidateId, replacement) } };
-            }
-            if (method === 'save_proposals') {
-                const existingConversation = structuredClone(document.promptAgent || { version: 1, messages: [] });
-                const existing = [...(existingConversation.archivedMessages || []), ...(existingConversation.messages || [])].find(message => message.proposalGroup?.id === args.proposalGroup?.id);
-                const group = validatePublicProposalGroup(args.proposalGroup, { context: context(), models, providers, previous: existing?.proposalGroup });
-                if (existing) existing.proposalGroup = group;
-                else existingConversation.messages = [...(existingConversation.messages || []), { role: 'agent', text: '多方向提案', proposalGroup: group }];
-                document = updatedDocument = { ...document, promptAgent: existingConversation };
-                return { result: { workflowId: document.workflowId, revision, proposalGroup: group }, document: updatedDocument };
-            }
-            if (method === 'apply_proposals') {
-                const messages = [...(document.promptAgent?.archivedMessages || []), ...(document.promptAgent?.messages || [])];
-                const previous = messages.find(message => message.proposalGroup?.id === args.proposalGroup?.id)?.proposalGroup;
-                const group = validatePublicProposalGroup(args.proposalGroup, { context: context(), models, providers, previous });
-                const plan = selectProposalPlan(group, args.selectedIds, context(), { models, providers });
-                const steps = plan.steps.map(step => {
-                    const modelId = plan.modelOverrides?.[step.id];
-                    return { ...step, ...(modelId ? { modelId, providerId: plan.providerOverrides?.[step.id]?.[modelId] } : {}) };
-                });
-                const result = await actions.dispatch('edit_canvas', { ...args, plan: { version: 1, steps, connections: plan.connections, groupOperations: plan.groupOperations } });
-                const conversation = updatedDocument.promptAgent || { version: 1, messages: [] };
-                const existing = [...(conversation.archivedMessages || []), ...(conversation.messages || [])].find(message => message.proposalGroup?.id === args.proposalGroup.id);
-                group.selectedIds = [...new Set(args.selectedIds)];
-                group.applications = [...(existing?.proposalGroup?.applications || []), { planId: plan.id, branches: plan.proposalBranches, bindings: result.bindings }];
-                if (existing) existing.proposalGroup = group;
-                else conversation.messages = [...(conversation.messages || []), { role: 'agent', text: '多方向提案', proposalGroup: group }];
-                updatedDocument.promptAgent = conversation;
-                result.proposalGroup = group;
-                return { result, ...(updatedDocument ? { document: updatedDocument } : {}) };
-            }
             if (method === 'validate_run') return { result: { input: resolveCanvasRunInput(context(), args) } };
-            if (method === 'estimate_run') {
-                await prepareCostEstimateTokenCounter(models);
-                return { result: { workflowId: document.workflowId, revision, estimate: estimateSavedWorkflowCost(document, models, providers, resolveCanvasRunInput(context(), args)) } };
-            }
             const result = await actions.dispatch(method, args);
             return { result, ...(updatedDocument ? { document: updatedDocument } : {}) };
         }

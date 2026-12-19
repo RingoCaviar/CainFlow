@@ -29,41 +29,7 @@ HistoryVersion = Annotated[str, Field(min_length=1, max_length=41)]
 PromptName = Annotated[str, Field(min_length=1, max_length=80)]
 CanvasScalar = StrictStr | StrictBool | StrictInt | StrictFloat
 CanvasParameters = dict[str, CanvasScalar | dict[str, CanvasScalar]]
-
-
-class BatchSweepModelAxis(BaseModel):
-    model_config = ConfigDict(extra='forbid', strict=True)
-
-    modelId: StrictStr
-    providerId: StrictStr
-    axes: dict[str, list[CanvasScalar]] = Field(default_factory=dict)
-
-
-class BatchSweepParameters(BaseModel):
-    model_config = ConfigDict(extra='forbid', strict=True)
-
-    models: list[BatchSweepModelAxis] = Field(default_factory=list)
-    prompts: list[StrictStr] = Field(default_factory=list)
-    axes: dict[str, list[CanvasScalar]] = Field(default_factory=dict)
-    excluded: list[StrictStr] = Field(default_factory=list)
-
-
-class BatchSweepSelection(BaseModel):
-    model_config = ConfigDict(extra='forbid', strict=True)
-
-    roundId: StrictStr
-    resultIds: list[StrictStr]
-    confirmed: Literal[True]
-
-
-class BatchSweepRetry(BaseModel):
-    model_config = ConfigDict(extra='forbid', strict=True)
-
-    roundId: StrictStr
-    combinationIds: list[StrictStr] | None = None
-
-
-CanvasPlanParameters = dict[str, CanvasScalar | dict[str, CanvasScalar | list[StrictStr]] | BatchSweepParameters | BatchSweepSelection]
+CanvasPlanParameters = dict[str, CanvasScalar | dict[str, CanvasScalar | list[StrictStr]]]
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 EDIT = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False)
 CREATE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False)
@@ -82,8 +48,6 @@ class CanvasVisualReviewTarget(BaseModel):
     sourceNodeId: str
     sourceImageIndex: Annotated[StrictInt, Field(ge=0)] = 0
     assetKey: str
-    roundId: str | None = None
-    resultId: str | None = None
 
 
 class HistoryVisualReviewTarget(BaseModel):
@@ -118,8 +82,7 @@ class CanvasPlanStep(BaseModel):
         description=(
             'Editable parameters from read_canvas. ECommerceImageSet supports partial productInfo edits with '
             'sellingPoints as a string array. Set copyLanguage using parameterOptions.copyLanguage. Use execute '
-            'false for these edits. BatchSweep supports the structured batchSweep configuration using model/provider '
-            'identities from read_canvas batchSweepModels. A new ImageGenerate step needs prompt unless creating an empty node with execute false.'
+            'false for these edits. A new ImageGenerate step needs prompt unless creating an empty node with execute false.'
         ),
     )
     assetKey: str | None = Field(
@@ -438,40 +401,6 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
         return await call('edit_canvas', workflowId=workflowId, revision=revision,
                           plan=plan.model_dump(by_alias=True, exclude_none=True))
 
-    @mcp.tool(annotations=READ_ONLY)
-    async def estimate_run(workflowId: str, revision: str, nodeIds: NodeIds | None = None,
-                           targetNodeId: str | None = None, groupId: str | None = None, batchSweepRetry: BatchSweepRetry | None = None) -> dict[str, Any]:
-        """Estimate model submissions and reference cost without running the selected workflow scope."""
-        if sum(value is not None for value in (nodeIds, targetNodeId, groupId)) > 1:
-            raise ToolError('Provide at most one of nodeIds, targetNodeId, or groupId, or omit all to estimate the workflow.')
-        return await call('estimate_run', workflowId=workflowId, revision=revision,
-                          **{key: value for key, value in {'nodeIds': nodeIds, 'targetNodeId': targetNodeId, 'groupId': groupId, 'batchSweepRetry': batchSweepRetry.model_dump(exclude_none=True) if batchSweepRetry else None}.items() if value is not None})
-
-    @mcp.tool(annotations=READ_ONLY)
-    async def preview_proposals(workflowId: str, revision: str, request: str, candidates: list[dict[str, Any]]) -> dict[str, Any]:
-        """Validate and estimate 2–10 independent additive candidate canvas plans without applying or executing them."""
-        return await call('preview_proposals', workflowId=workflowId, revision=revision, request=request, candidates=candidates)
-
-    @mcp.tool(annotations=READ_ONLY)
-    async def read_proposals(workflowId: str, revision: str) -> dict[str, Any]:
-        """Read saved proposal identities, selections, and applied branch bindings."""
-        return await call('read_proposals', workflowId=workflowId, revision=revision)
-
-    @mcp.tool(annotations=EDIT)
-    async def save_proposals(workflowId: str, revision: str, proposalGroup: dict[str, Any]) -> dict[str, Any]:
-        """Save a previewed or refreshed proposal group without applying it or running generation."""
-        return await call('save_proposals', workflowId=workflowId, revision=revision, proposalGroup=proposalGroup)
-
-    @mcp.tool(annotations=READ_ONLY)
-    async def refresh_proposal(workflowId: str, revision: str, proposalGroup: dict[str, Any], candidateId: str, candidate: dict[str, Any]) -> dict[str, Any]:
-        """Validate a single replacement direction while preserving the other proposal identities."""
-        return await call('refresh_proposal', workflowId=workflowId, revision=revision, proposalGroup=proposalGroup, candidateId=candidateId, candidate=candidate)
-
-    @mcp.tool(annotations=EDIT)
-    async def apply_proposals(workflowId: str, revision: str, proposalGroup: dict[str, Any], selectedIds: list[str]) -> dict[str, Any]:
-        """Apply selected candidates from a previewed proposal group as one transaction, without executing generation."""
-        return await call('apply_proposals', workflowId=workflowId, revision=revision, proposalGroup=proposalGroup, selectedIds=selectedIds)
-
     @mcp.tool(annotations=RUN)
     async def generate_image_batch(
         workflowId: str, revision: str,
@@ -497,17 +426,12 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
 
     @mcp.tool(annotations=RUN)
     async def run_workflow(workflowId: str, revision: str, nodeIds: NodeIds | None = None,
-                           targetNodeId: str | None = None, groupId: str | None = None, batchSweepRetry: BatchSweepRetry | None = None) -> dict[str, Any]:
+                           targetNodeId: str | None = None, groupId: str | None = None) -> dict[str, Any]:
         """Run the specified saved workflow, only nodeIds, up to targetNodeId, or only the members of groupId. Poll get_workflow_run for the result."""
         if sum(value is not None for value in (nodeIds, targetNodeId, groupId)) > 1:
             raise ToolError('Provide at most one of nodeIds, targetNodeId, or groupId, or omit all to run the workflow.')
         return await call('run_workflow', workflowId=workflowId, revision=revision,
-                          **{key: value for key, value in {'nodeIds': nodeIds, 'targetNodeId': targetNodeId, 'groupId': groupId, 'batchSweepRetry': batchSweepRetry.model_dump(exclude_none=True) if batchSweepRetry else None}.items() if value is not None})
-
-    @mcp.tool(annotations=EDIT)
-    async def confirm_run_cost(workflowId: str, revision: str, runId: str, confirmationId: str, allow: StrictBool) -> dict[str, Any]:
-        """Confirm or decline a pending run cost estimate using its exact confirmation identity and revision."""
-        return await call('confirm_run_cost', workflowId=workflowId, revision=revision, runId=runId, confirmationId=confirmationId, allow=allow)
+                          **{key: value for key, value in {'nodeIds': nodeIds, 'targetNodeId': targetNodeId, 'groupId': groupId}.items() if value is not None})
 
     @mcp.tool(annotations=EDIT)
     async def stop_workflow(workflowId: str, revision: str, nodeIds: NodeIds | None = None) -> dict[str, Any]:
@@ -540,7 +464,7 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
     async def read_visual_review(workflowId: str, revision: str,
                                  targets: Annotated[list[VisualReviewTarget], Field(min_length=1, max_length=20)]) -> dict[str, Any]:
         """Read ordered visual review context for user-selected images. Pin canvas assetKey and sourceNodeId to read_canvas;
-        for experiment results include roundId and resultId, including unconfirmed results. For history use historyId and
+        for history use historyId and
         historyVersion from list_history. Missing original context is reported explicitly. Fetch each original using
         get_visual_review_image with the same pinned target."""
         return await call('read_visual_review', workflowId=workflowId, revision=revision,
