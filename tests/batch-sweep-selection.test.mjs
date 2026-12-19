@@ -48,6 +48,9 @@ test('saved workflow blocks an unconfirmed downstream and passes only the confir
     const saved = createSavedCanvasDocument({ document, revision: 'r1' });
     const plan = { version: 1, steps: [{ id: 'select', nodeId: 'matrix', type: 'BatchSweep', execute: false,
         parameters: { batchSweepSelection: { roundId: 'round', resultIds: ['b', 'a'], confirmed: true } } }] };
+    const rejected = structuredClone(plan);
+    rejected.steps[0].parameters.batchSweepSelection.confirmed = false;
+    await assert.rejects(() => saved.dispatch('edit_canvas', { workflowId, revision: 'r1', plan: rejected }), /确认/);
     const edit = await saved.dispatch('edit_canvas', { workflowId, revision: 'r1', plan });
     const a = 'data:image/png;base64,AAAA', b = 'data:image/png;base64,BBBB';
     let count = 0;
