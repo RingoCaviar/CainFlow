@@ -57,6 +57,15 @@ test('batch matrix uses the ordinary run entry and publishes results only after 
         assert.equal(await app.evaluate('window.batchTestRequests.length'), 2);
         await app.evaluate("document.querySelector('#matrix [data-batch-contact-open]').click()");
         await app.waitFor("document.querySelector('.batch-contact-sheet[open] .batch-contact-grid')?.children.length === 2");
+        await app.evaluate("document.querySelector('.batch-contact-image').click()");
+        await app.waitFor("document.querySelector('.batch-contact-grid.is-zoomed')?.children.length===1");
+        await app.evaluate("document.querySelector('.batch-contact-image').click()");
+        await app.evaluate("[...document.querySelectorAll('.batch-contact-card button')].find(button=>button.textContent==='星标').click();[...document.querySelectorAll('.batch-contact-card button')].find(button=>button.textContent==='淘汰').click()");
+        await app.evaluate("{const filter=document.querySelector('.batch-contact-toolbar select');filter.value='rejected';filter.dispatchEvent(new Event('change'))}");
+        await app.waitFor("document.querySelectorAll('.batch-contact-grid .batch-contact-card').length===1");
+        await app.evaluate("[...document.querySelectorAll('.batch-contact-card button')].find(button=>button.textContent==='取消淘汰').click()");
+        await app.waitFor("document.querySelector('.batch-contact-grid').children.length===0");
+        await app.evaluate("{const filter=document.querySelector('.batch-contact-toolbar select');filter.value='all';filter.dispatchEvent(new Event('change'))}");
         await app.evaluate("document.querySelectorAll('.batch-contact-sheet .batch-contact-card input[type=checkbox]')[1].click();document.querySelectorAll('.batch-contact-sheet .batch-contact-card input[type=checkbox]')[0].click()");
         await app.evaluate("[...document.querySelectorAll('.batch-contact-sheet button')].find(button=>button.textContent==='并排对比').click()");
         await app.waitFor("document.querySelector('.batch-contact-grid.is-comparison')?.children.length===2");

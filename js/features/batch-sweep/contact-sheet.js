@@ -1,19 +1,21 @@
 import { batchSweepResults, confirmBatchSweepSelection, selectedBatchSweepAssets, updateBatchSweepReview } from './batch-sweep-selection.js';
+import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 
 export function openBatchContactSheet(node, { pushHistory, scheduleSave, readResultAsset, onChange, opener }) {
     const document = node.el.ownerDocument;
     const roundId = node.data.batchSweepRound?.id;
     if (!roundId || document.querySelector('.batch-contact-sheet[open]')) return;
     const round = () => node.data.batchSweepRound;
-    const dialog = document.createElement('dialog'); dialog.className = 'batch-contact-sheet';
+    const surfaces = getSurfaceCoordinator(document);
+    const dialog = document.createElement('dialog'); dialog.className = 'dialog-style-1 batch-contact-sheet';
     dialog.setAttribute('aria-label', '挑图灯箱');
     const create = (tag, text = '') => { const element = document.createElement(tag); element.textContent = text; return element; };
-    const button = (text, action) => { const control = create('button', text); control.type = 'button'; control.addEventListener('click', action); return control; };
+    const button = (text, action) => { const control = create('button', text); control.type = 'button'; control.className = 'btn btn-secondary'; control.addEventListener('click', action); return control; };
     const heading = create('h2', '挑图灯箱');
     const header = create('header'); header.append(heading, button('关闭', () => dialog.close()));
     const toolbar = create('div'); toolbar.className = 'batch-contact-toolbar';
-    const filter = create('select'); filter.setAttribute('aria-label', '筛选实验结果');
-    for (const [value, title] of [['all', '全部结果'], ['starred', '星标'], ['rejected', '已淘汰']]) {
+    const filter = create('select'); filter.className = 'ui-select'; filter.setAttribute('aria-label', '筛选实验结果');
+    for (const [value, title] of [['all', '全部结果'], ['remaining', '未淘汰'], ['starred', '星标'], ['rejected', '已淘汰']]) {
         const option = create('option', title); option.value = value; filter.append(option);
     }
     const grid = create('section'); grid.className = 'batch-contact-grid';
@@ -30,6 +32,7 @@ export function openBatchContactSheet(node, { pushHistory, scheduleSave, readRes
             saveRound(next); dialog.close();
         } catch (error) { status.textContent = error.message; }
     });
+    confirm.className = 'btn btn-primary';
     function saveRound(next) {
         pushHistory(); node.data.batchSweepRound = next; node.refreshBatchSweep?.(); onChange?.(); scheduleSave();
     }
@@ -41,7 +44,7 @@ export function openBatchContactSheet(node, { pushHistory, scheduleSave, readRes
         else if (readResultAsset) {
             if (!imageCache.has(result.assetKey)) imageCache.set(result.assetKey, Promise.resolve(readResultAsset(result.assetKey)).then(asset => {
                 if (typeof asset === 'string') return asset;
-                if (asset instanceof Blob) { const url = URL.createObjectURL(asset); objectUrls.push(url); return url; }
+                if (asset instanceof Blob && dialog.open) { const url = URL.createObjectURL(asset); objectUrls.push(url); return url; }
                 return null;
             }).catch(() => null));
             void imageCache.get(result.assetKey).then(url => {
@@ -55,7 +58,7 @@ export function openBatchContactSheet(node, { pushHistory, scheduleSave, readRes
         const disabled = node.isClone || node.executionMode === 'freeze' || node.el.classList.contains('running');
         const stars = current.starredResultIds || [], rejected = current.rejectedResultIds || [];
         const results = batchSweepResults(current);
-        let visible = results.filter(result => filter.value === 'starred' ? stars.includes(result.id) : filter.value === 'rejected' ? rejected.includes(result.id) : true);
+        let visible = results.filter(result => filter.value === 'starred' ? stars.includes(result.id) : filter.value === 'rejected' ? rejected.includes(result.id) : filter.value === 'remaining' ? !rejected.includes(result.id) : true);
         if (comparison) visible = draft.map(id => results.find(result => result.id === id)).filter(Boolean);
         if (zoomId) visible = results.filter(result => result.id === zoomId);
         const focus = document.activeElement?.dataset?.contactKey;
@@ -67,6 +70,7 @@ export function openBatchContactSheet(node, { pushHistory, scheduleSave, readRes
         status.textContent = `已选 ${draft.length} 张图片 · ${results.filter(result => result.assetKey).length} 张成功结果`;
         for (const result of visible) {
             const card = create('article'); card.className = 'batch-contact-card';
+            card.classList.toggle('is-rejected', rejected.includes(result.id));
             if (result.assetKey) {
                 const image = create('img'); image.alt = result.prompt; imageFor(result, image);
                 const enlarge = button('', () => { zoomId = zoomId ? '' : result.id; comparison = false; render(); }); enlarge.className = 'batch-contact-image';
@@ -96,6 +100,7 @@ export function openBatchContactSheet(node, { pushHistory, scheduleSave, readRes
     const footer = create('footer'); footer.append(status, confirm);
     dialog.append(header, toolbar, grid, footer);
     document.body.append(dialog);
-    dialog.addEventListener('close', () => { objectUrls.forEach(url => URL.revokeObjectURL(url)); dialog.remove(); (opener?.isConnected ? opener : node.el.querySelector('[data-batch-contact-open]'))?.focus({ preventScroll: true }); }, { once: true });
+    const unregisterEscape = surfaces?.registerEscape(dialog, () => dialog.close());
+    dialog.addEventListener('close', () => { unregisterEscape?.(); objectUrls.forEach(url => URL.revokeObjectURL(url)); dialog.remove(); (opener?.isConnected ? opener : node.el.querySelector('[data-batch-contact-open]'))?.focus({ preventScroll: true }); }, { once: true });
     dialog.showModal(); render();
 }

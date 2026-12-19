@@ -88,7 +88,10 @@ export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave, rea
                 for (const item of round.combinations) for (const result of item.results) {
                     const image = images[assets.indexOf(result.assetKey)];
                     if (!image || typeof image !== 'string') continue;
-                    const thumbnail = create('img'); thumbnail.src = image; thumbnail.alt = item.prompt; grid.append(thumbnail);
+                    const thumbnail = create('img'); thumbnail.src = image; thumbnail.alt = item.prompt;
+                    const trigger = button('', () => openBatchContactSheet(node, { pushHistory, scheduleSave, readResultAsset, onChange, opener: trigger }));
+                    trigger.setAttribute('aria-label', `挑图：${item.prompt}`);
+                    trigger.append(thumbnail); grid.append(trigger);
                 }
                 resultRoot.append(grid);
                 const open = button('挑图灯箱', () => openBatchContactSheet(node, { pushHistory, scheduleSave, readResultAsset, onChange, opener: open }));

@@ -485,8 +485,9 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
     }
 
     const nodeResults = enabledNodeIds.map(id => outcomes.get(id)).filter(Boolean);
-    const failed = nodeResults.some(item => !item.succeeded && item.failureCategory !== 'cancelled');
-    const outcome = signal?.aborted ? 'stopped' : failed ? 'failed' : nodeResults.some(item => item.failureCategory === 'cancelled')
+    const selectionRequired = nodeResults.some(item => item.failureCategory === 'batch_sweep_selection_required');
+    const failed = nodeResults.some(item => !item.succeeded && !['cancelled', 'batch_sweep_selection_required'].includes(item.failureCategory));
+    const outcome = signal?.aborted ? 'stopped' : failed ? 'failed' : selectionRequired ? 'paused' : nodeResults.some(item => item.failureCategory === 'cancelled')
         ? 'cancelled' : nodeResults.length ? 'completed' : 'no-execution';
     return { outcome, nodeResults, document: saved };
 }

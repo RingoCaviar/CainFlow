@@ -1159,7 +1159,7 @@ export function createWorkflowRunnerApi({
         if (!fromNode || isNodeDisabled(fromNode)) return undefined;
         if (fromNode.type === 'BatchSweep' && portName === 'image') {
             const assets = selectedBatchSweepAssets(fromNode);
-            if (!assets.length) throw new Error('请先打开批量实验的挑图灯箱并确认选图');
+            if (!assets.length) throw Object.assign(new Error('请先打开批量实验的挑图灯箱并确认选图'), { batchSweepSelectionRequired: true });
             try { return selectedBatchSweepImages(fromNode, getCanonicalImageList(fromNode)); }
             catch {
                 const images = await Promise.all(assets.map(key => getImageAsset(key)));
@@ -2952,6 +2952,7 @@ export function createWorkflowRunnerApi({
         const originalFailures = new Set();
         const blockedByOriginal = new Set();
         let terminatedByError = false;
+        let selectionRequired = false;
         const isRunActive = () => !session.stopped && !session.controller.signal.aborted;
 
         const markNodeBranchCanceled = (nodeId) => {
@@ -3103,6 +3104,13 @@ export function createWorkflowRunnerApi({
                             completedNodes.add(nid);
                         } catch (caughtError) {
                             const err = normalizeNodeRunError(caughtError, nodeTimeout, node);
+                            if (err.batchSweepSelectionRequired) {
+                                selectionRequired = true;
+                                session.stopped = true;
+                                clearNodeRunning(nid, node, { status: 'aborted' });
+                                showToast(err.message, 'info', 5000);
+                                return;
+                            }
                             if (isAbortLikeError(err)) {
                                 if (plan.commerceNodeId === nid && node.commerceShotTasks?.[plan.commerceShotId] === 'canceled') {
                                     session.abortReason = 'manual';
@@ -3284,10 +3292,10 @@ export function createWorkflowRunnerApi({
             return {
                 started,
                 executed,
-                reason: terminatedByError
+                reason: selectionRequired ? 'batch-sweep-selection-required' : terminatedByError
                     ? 'error'
                     : (completedRun || hasNodeBranchCancellation || wasTimedOut || wasManuallyStopped ? 'finished' : 'no-execution'),
-                outcome: terminatedByError
+                outcome: selectionRequired ? 'paused' : terminatedByError
                     ? 'failed'
                     : (wasTimedOut
                         ? 'timeout'
