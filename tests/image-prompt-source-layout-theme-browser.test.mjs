@@ -30,7 +30,7 @@ test('upstream prompt text and its local draft fit desktop and narrow panels in 
                         title: source.querySelector('summary').textContent,
                         text: body.textContent, size: getComputedStyle(body).fontSize,
                         scrollable: body.scrollHeight > body.clientHeight && body.scrollWidth <= body.clientWidth + 1,
-                        visible: body.checkVisibility() && !field.querySelector(':scope > label').checkVisibility(),
+                        visible: body.checkVisibility() && !field.querySelector(':scope > label')?.checkVisibility(),
                         draftOpen: draft.open, draftLabel: draft.querySelector('summary').textContent,
                         fits: panel.left >= -1 && panel.right <= innerWidth + 1
                     };
