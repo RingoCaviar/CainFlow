@@ -311,6 +311,7 @@
     "tests/auto-compact-preference.test.mjs": {"tier": "browser", "groups": ["agent", "settings", "media", "nodes"]},
     "tests/backend-browser-port.test.mjs": {"tier": "integration", "groups": ["desktop"]},
     "tests/background-update-check-browser.test.mjs": {"tier": "browser", "groups": ["update"]},
+    "tests/bug-board-browser.test.mjs": {"tier": "browser", "groups": ["ui"], "sources": [".agents/skills/bug-board/SKILL.md", ".agents/skills/bug-board/agents/openai.yaml", ".agents/skills/bug-board/assets/index.html", ".agents/skills/bug-board/assets/board.css", ".agents/skills/bug-board/assets/board.js", ".agents/skills/bug-board/scripts/board.py", ".agents/skills/bug-board/scripts/check_board.py"]},
     "tests/bootstrap-readiness.test.mjs": {"tier": "fast", "groups": ["ui"]},
     "tests/cache-usage-media-distribution.test.mjs": {"tier": "browser", "groups": ["media"]},
     "tests/camera-control-state.test.mjs": {"tier": "fast", "groups": ["nodes"]},

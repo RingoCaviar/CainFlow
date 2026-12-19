@@ -1,5 +1,9 @@
 ## Agent skills
 
+### 问题反馈板
+
+用户输入 `/bugs`、`$bug-board`、要求打开问题反馈板或粘贴该板导出的修复清单时，使用 [.agents/skills/bug-board/SKILL.md](.agents/skills/bug-board/SKILL.md)。`/bugs` 是本项目的对话口令。反馈板用于收集和复审，代码修复仍遵循本项目的票据、测试与提交规范。只提交能力框架，问题、导出清单和运行缓存保留在本地。
+
 ### Issue tracker
 
 Issues and specs use the local tracker under `.scratch/`. See `docs/agents/issue-tracker.md` before creating, reading, updating, or closing an issue.

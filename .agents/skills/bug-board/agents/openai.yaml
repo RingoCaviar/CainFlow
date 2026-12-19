@@ -1,0 +1,4 @@
+interface:
+  display_name: "问题反馈板"
+  short_description: "逐项记录项目问题，复制修复清单，跟踪处理状态并复审修复结果"
+  default_prompt: "使用 $bug-board 打开当前项目的问题反馈板。"

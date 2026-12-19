@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>问题反馈板</title>
+<link rel="stylesheet" href="/board.css">
+<script defer src="/board.js"></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+ <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+ <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></symbol>
+ <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+ <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+ <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+</svg>
+<header><div class="wrap bar">
+ <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#e75530"/><path d="M7 19l9 5 9-5M7 14l9 5 9-5M7 9l9 5 9-5" fill="none" stroke="white" stroke-width="2.5" stroke-linejoin="round"/></svg>反馈板</div>
+ <span class="slash">/</span><strong id="project"></strong>
+ <span id="sync" role="status">连接中</span>
+</div></header>
+<main class="wrap">
+ <div class="bar head"><div><h1>问题清单</h1><p id="intro">记录遇到的问题，跟踪修复，逐项验收。</p></div>
+ <div class="actions"><button id="export"><svg><use href="#copy"/></svg>复制 / 导出</button><button class="primary" data-new><svg><use href="#plus"/></svg>新建问题</button></div></div>
+ <div class="filters"><nav id="states" aria-label="按状态筛选"></nav><label class="search"><svg><use href="#search"/></svg><input type="search" id="query" placeholder="搜索编号、标题或内容" aria-label="搜索问题"></label></div>
+ <div class="bar selection" hidden><label><input type="checkbox" id="all"> 全选当前</label><span id="count"></span><button id="clear" class="text">取消选择</button><button id="quickCopy" class="text">复制所选</button></div>
+ <section id="cards" aria-label="问题卡片"></section>
+ <section class="empty" hidden>
+  <svg class="drawing" viewBox="0 0 216 146" aria-hidden="true">
+   <ellipse cx="108" cy="132" rx="78" ry="6" fill="#e9e5da"/>
+   <g stroke="#403e36" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="67" y="24" width="103" height="101" rx="9" fill="#f2bb60" transform="rotate(11 118 74)"/>
+    <rect x="44" y="30" width="108" height="94" rx="9" fill="#f7edda" transform="rotate(-10 98 77)"/>
+    <rect x="55" y="37" width="108" height="94" rx="9" fill="#fffefb"/>
+    <path d="M72 59h47" stroke-width="5"/><path d="M72 76h73M72 88h52M72 100h36" stroke="#d3cfc6" stroke-width="4"/>
+    <circle cx="153" cy="112" r="20" fill="#e75530"/><path d="M153 103v18m-9-9h18" stroke="white" stroke-width="3"/>
+    <path d="M31 26l-7-4m19-6-3-9m141 54 10-4m-10 15 9 3"/>
+   </g>
+  </svg>
+  <h2 id="emptyTitle">记录第一个问题</h2>
+  <p id="emptyText">一张卡片记录一个问题，修复说明和复审意见会保存在一起。</p>
+  <button data-new><svg><use href="#plus"/></svg>新建问题</button>
+  <button id="reset" hidden>清除筛选</button>
+ </section>
+ <footer>仅保存在当前项目的本机目录 <span>·</span> 复制清单后，粘贴到 Codex 对话中开始修复</footer>
+</main>
+
+<dialog id="editor" aria-labelledby="editorTitle">
+ <form id="issueForm">
+  <div class="bar modalhead"><h2 id="editorTitle">新建问题</h2><button type="button" data-close aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+  <div class="body">
+   <div class="bar" id="meta" hidden><span id="badge"></span><button class="text" type="button" id="edit">编辑问题</button><button type="button" class="text" id="copyOne">复制此项</button></div>
+   <div id="fields">
+    <label>问题标题<input name="title" required maxlength="160" placeholder="用一句话描述遇到的问题"></label>
+    <label>问题描述<textarea name="description" rows="4" maxlength="12000" placeholder="在哪里发生？看到了什么异常？"></textarea></label>
+    <label>复现步骤<textarea name="steps" rows="3" maxlength="6000" placeholder="按顺序写下触发问题的操作（选填）"></textarea></label>
+    <label>预期结果<textarea name="expected" rows="2" maxlength="6000" placeholder="希望它如何工作？（选填）"></textarea></label>
+    <label>优先级<select name="priority"><option>普通</option><option>重要</option><option>紧急</option></select></label>
+   </div>
+   <div id="detail" hidden></div>
+   <div id="workflow" hidden>
+    <label id="noteLabel"><span>复审意见</span><textarea name="note" rows="3" maxlength="6000"></textarea></label>
+   </div>
+   <p class="error" role="alert"></p>
+  </div>
+  <div class="actions bottom" id="formButtons"></div>
+ </form>
+</dialog>
+<dialog id="handoff" aria-labelledby="handoffTitle">
+ <div class="bar modalhead"><h2 id="handoffTitle">交付问题清单</h2><button data-close aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+ <div class="body">
+  <label>导出范围<select id="scope"><option value="todo">需要修复（未处理、需修改）</option><option value="chosen">已勾选</option><option value="visible">当前筛选</option><option value="all">全部问题</option></select></label>
+  <label><span id="previewLabel"></span><textarea id="preview" rows="13" readonly></textarea></label>
+  <p class="hint">请检查是否包含密码或隐私信息。复制和导出不会更改处理状态。</p>
+ </div>
+ <div class="actions bottom"><button id="downloadBtn"><svg><use href="#download"/></svg>导出 Markdown</button><button class="primary" id="copyBtn"><svg><use href="#copy"/></svg>复制给 Codex</button></div>
+</dialog>
+<div id="notice" role="status" popover="manual"></div>
+</body></html>
