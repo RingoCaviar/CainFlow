@@ -172,6 +172,7 @@ export function estimateSavedWorkflowCost(document, models, providers, runOption
     const { document: saved, nodes, plan } = planSavedWorkflowExecution({ document,
         nodeIds: runOptions?.groupId ? undefined : runOptions?.selectedNodeIds, targetNodeId: runOptions?.targetNodeId, groupId: runOptions?.groupId, batchSweepRetry: runOptions?.batchSweepRetry });
     const state = { nodes, connections: saved.connections, groups: saved.groups, models, providers };
+    if (!plan && !saved.nodes.length) return { calls: 0, unknownCalls: 0, totals: {}, unknownCosts: 0, rows: [] };
     return estimateWorkflowCost(state, plan, { isFixedTextChatWithCachedResult: fixedChat });
 }
 

@@ -50,6 +50,8 @@ function normalizeReferenceImages(images = []) {
             dataUrl: image.dataUrl,
             ...(image.description ? { description: String(image.description).trim().slice(0, 2000) } : {}),
             ...(image.referenceId ? { referenceId: String(image.referenceId) } : {}),
+            ...(image.visualReviewTarget ? { visualReviewTarget: true, ...(image.historyId ? { historyId: String(image.historyId), historyVersion: String(image.historyVersion || ''), historyPrompt: String(image.historyPrompt || ''), historyModel: String(image.historyModel || '') } : {}), ...(image.resultId ? { resultId: String(image.resultId), roundId: String(image.roundId || '') } : {}) } : {}),
+            ...(image.visualReviewReference ? { visualReviewReference: true } : {}),
             ...(typeof image.assetKey === 'string' && image.assetKey.startsWith('media:') ? { assetKey: image.assetKey } : {}),
             ...(/^@图片\d+$/.test(image.mentionToken || '') ? {
                 mentionToken: image.mentionToken,
@@ -167,6 +169,8 @@ function normalizeMessage(message = {}, options = {}) {
         ...(Array.isArray(message.workSummary) ? { workSummary: message.workSummary.map(String) } : {}),
         ...(message.promptPlan ? { promptPlan: normalizePromptPlan(message.promptPlan) } : {}),
         ...(message.canvasPlan ? { canvasPlan: normalizeCanvasPlan(message.canvasPlan, options) } : {}),
+        ...(message.proposalGroup?.version === 1 && Array.isArray(message.proposalGroup.candidates) ? { proposalGroup: clone(message.proposalGroup) } : {}),
+        ...(message.visualReview?.snapshot && message.visualReview?.diagnosis ? { visualReview: clone(message.visualReview) } : {}),
         ...(message.nodeMentions ? { nodeMentions: clone(message.nodeMentions) } : {}),
         ...(Array.isArray(message.runs) ? { runs: message.runs.map((run) => normalizeRun(run, options)).filter(Boolean) } : {})
     };
@@ -192,7 +196,7 @@ export function createPromptAgentConversationStore() {
 
     function append(message) {
         const normalized = normalizeMessage(message);
-        if (!normalized.text && !normalized.promptPlan && !normalized.canvasPlan && !normalized.referenceImages?.length && !normalized.runs?.length) return;
+        if (!normalized.text && !normalized.promptPlan && !normalized.canvasPlan && !normalized.proposalGroup && !normalized.referenceImages?.length && !normalized.runs?.length) return;
         messages.push(normalized);
         return archivedMessages.length + messages.length - 1;
     }
@@ -463,7 +467,7 @@ export function createPromptAgentConversationStore() {
         const removed = new Set(nodeIds);
         let changed = false;
         const prune = (images, keepSnapshots = false) => {
-            const next = images.filter((image) => !removed.has(image.sourceNodeId) || keepSnapshots && hasKeyedCanvasSnapshot(image));
+            const next = images.filter((image) => !removed.has(image.sourceNodeId) || (keepSnapshots || image.visualReviewTarget || image.visualReviewReference) && hasKeyedCanvasSnapshot(image));
             changed ||= next.length !== images.length;
             return next;
         };
@@ -527,6 +531,11 @@ export function createPromptAgentConversationStore() {
             const message = [...archivedMessages, ...messages].find(item => item.canvasPlan?.id === id);
             if (!message) return false;
             message.canvasPlan = clone(plan); return true;
+        },
+        updateProposalGroup: (id, group) => {
+            const message = [...archivedMessages, ...messages].find(item => item.proposalGroup?.id === id);
+            if (!message) return false;
+            message.proposalGroup = clone(group); return true;
         },
         hasCanvasPlan, getSearchSettings: () => ({ ...searchSettings }), setSearchSettings };
 }

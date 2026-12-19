@@ -5,6 +5,7 @@ import { getImageGenerateExtraProtocol, getImageParameterValues, OPENAI_GIF_FRAM
 import { resolveImageGenerationInputContract } from '../../nodes/universal-input-policy.js';
 import { resolveAgentProvider } from './prompt-agent-provider.js';
 import { trackAgentRequest } from './prompt-agent-request.js';
+import { isVisualReviewRequest, requestVisualReview } from './prompt-agent-visual-review.js';
 import { createChatRequestPlan, requestChatCompletion } from '../execution/chat-request-plan.js';
 import { getOpenAIChatCapabilities } from '../execution/openai-chat-capabilities.js';
 import { getEffectiveProtocol, getModelsForTask, getModelProviders } from '../execution/provider-request-utils.js';
@@ -17,6 +18,7 @@ import { seedreamParameterMode, imageRequestProtocolFields, normalizePromptAgent
 import { getAgentSearchAvailability, normalizeAgentSearch, getConversationSearchSources } from './prompt-agent-search-data.js';
 import { searchPromptAgent } from './prompt-agent-search.js';
 import { normalizeCanvasPlan } from './prompt-agent-canvas-plan.js';
+import { normalizeProposalGroup, requestedProposalCount } from './prompt-agent-proposal-group.js';
 import { hasMutatingOrgOperations } from './prompt-agent-canvas-org-plan.js';
 import { CANVAS_CREATABLE_TYPES } from './prompt-agent-canvas-context.js';
 import { buildCanvasImageBatch, selectedCanvasImageBatchSources } from './prompt-agent-canvas-image-batch.js';
@@ -507,12 +509,12 @@ export async function createPromptAgentModelReply({
     message = '', choiceAnswer = null, confirmedNewTask = false, context = null, conversation = null, workflowMemory = '', sizeSettings = {},
     imageSizeCapabilities = null, imageParameterCapabilities = null, referenceImages = [], workflowReferenceImages = [],
     autoCompactTokenLimit,
-    model, models = [], providers = [], providerId = '', recordRequest, workflowId, fetchRef = fetch, headers = {}, getHeaders = null, signal,
+    model, models = [], imageModels = models, providers = [], providerId = '', recordRequest, workflowId, fetchRef = fetch, headers = {}, getHeaders = null, signal,
     searchSettings = { mode: 'auto', modelId: '' }, searchRef = searchPromptAgent, onSearchStatus = () => {}, canvasContext = null,
-    getCanvasImage = async () => null, onContextImages = () => {}
+    getCanvasImage = async () => null, onContextImages = () => {}, authorizeReviewCost, proposalRetry = false
 } = {}) {
     // Capture all configuration once, including provider order and endpoints.
-    [model, models, providers, searchSettings] = JSON.parse(JSON.stringify([model, models, providers, searchSettings]));
+    [model, models, imageModels, providers, searchSettings] = JSON.parse(JSON.stringify([model, models, imageModels, providers, searchSettings]));
     const assertActive = () => { if (signal?.aborted) throw new DOMException('请求已取消', 'AbortError'); };
     assertActive();
     if (!model) throw new Error('请先配置对话模型和供应商。');
@@ -520,6 +522,10 @@ export async function createPromptAgentModelReply({
     if (!model || !provider) throw new Error('请先在设置中配置一个可用的对话模型和 Provider');
     if (getOpenAIChatCapabilities({ model, provider })?.imageInput === false) {
         model.capabilities = { ...model.capabilities, imageInput: false };
+    }
+    if (isVisualReviewRequest(message, referenceImages)) {
+        return requestVisualReview({ message, canvasContext, referenceImages, model, provider, workflowId, getCanvasImage, fetchRef, headers, getHeaders, signal, recordRequest,
+            authorizeCost: authorizeReviewCost, onContextImages });
     }
     const batch = canvasImageBatchRequest(canvasContext, message, referenceImages);
     // A batch targets the selected original assets, independent of any earlier
@@ -644,7 +650,8 @@ export async function createPromptAgentModelReply({
         const input = createPromptAgentInput(request);
         if (round === 0) onContextImages(input.images.filter(image => image.reference.dataUrl && image.origins.some(origin =>
             ['节点输入', '节点生成结果', '本轮 @节点原图'].includes(origin))).map(image => image.reference));
-        const plan = createChatRequestPlan({ provider, model, protocol: model.protocol, systemPrompt: getPromptAgentInstructions(canvasContext),
+        const proposalCount = canvasContext ? (proposalRetry ? 1 : requestedProposalCount(message)) : 0;
+        const plan = createChatRequestPlan({ provider, model, protocol: model.protocol, systemPrompt: getPromptAgentInstructions(canvasContext) + (proposalCount ? `\n本轮用户请求 ${proposalCount} 套独立方向，不执行生成，不修改已有节点。仅输出 JSON，字段 message 和 proposals（长度 ${proposalCount}，每项 title、rationale、canvasPlan；canvasPlan 沿用已定义结构，使用新增步骤与共享原图引用）。可在新增 ImageGenerate 步骤建议 modelId 和 providerId，用户应用时确认。可用生图模型：${JSON.stringify(imageModels.map(item => ({ id: item.id, name: item.name, providerIds: item.providerIds })))}` : ''),
             messages: input.messages, media: input.media, capabilities: model.capabilities || {} });
         let response, payload;
         try {
@@ -738,6 +745,10 @@ export async function createPromptAgentModelReply({
             taskConfirmationRetry = true;
             onSearchStatus('正在整理本轮创作方案…');
             continue;
+        }
+        if (proposalCount) {
+            const proposalGroup = normalizeProposalGroup(payload.proposals, { count: proposalCount, context: canvasContext, message, images: input.images, models: imageModels, providers, referencePolicy: { intent: 'generate', selection: payload.targetSelection, previousAssetKeys } });
+            return { intent: 'generate', message: String(payload.message || '已整理多方向提案，请选择。'), proposalGroup };
         }
         let reply;
         let canvasEditTargetId;

@@ -41,6 +41,11 @@ METHOD_ARGUMENTS = {
     'save_prompt': {'name', 'content'},
     'apply_prompt': REVISION_SCOPE | {'nodeId', 'promptId', 'name', 'target'},
     'edit_canvas': REVISION_SCOPE | {'plan'},
+    'preview_proposals': REVISION_SCOPE | {'request', 'candidates'},
+    'read_proposals': REVISION_SCOPE,
+    'save_proposals': REVISION_SCOPE | {'proposalGroup'},
+    'refresh_proposal': REVISION_SCOPE | {'proposalGroup', 'candidateId', 'candidate'},
+    'apply_proposals': REVISION_SCOPE | {'proposalGroup', 'selectedIds'},
     'generate_image_batch': REVISION_SCOPE | {'prompt', 'sourceNodeIds', 'parameters', 'modelId', 'providerId', 'run'},
     'run_workflow': REVISION_SCOPE | {'nodeIds', 'targetNodeId', 'groupId', 'batchSweepRetry'},
     'stop_workflow': REVISION_SCOPE | {'nodeIds'},
@@ -49,9 +54,13 @@ METHOD_ARGUMENTS = {
     'get_workflow_run': RUN_SCOPE | {'offset'},
     'confirm_run_cost': RUN_SCOPE | {'revision', 'confirmationId', 'allow'},
     'get_run_image': RUN_SCOPE | {'nodeId', 'index'},
+    'read_visual_review': REVISION_SCOPE | {'targets'},
+    'get_visual_review_image': REVISION_SCOPE | {'target'},
+    'preview_visual_refinement': REVISION_SCOPE | {'targets', 'targetIndex', 'strategy', 'refinement', 'modelId', 'providerId'},
+    'apply_visual_refinement': REVISION_SCOPE | {'targets', 'targetIndex', 'strategy', 'refinement', 'modelId', 'providerId'},
 }
-EDITS = {'edit_canvas', 'generate_image_batch', 'import_history', 'apply_prompt', 'insert_blueprint', 'insert_asset_kit'}
-REQUIRE_REVISION = EDITS | {'save_blueprint', 'create_snapshot', 'derive_snapshot', 'run_workflow', 'estimate_run', 'confirm_run_cost', 'stop_workflow', 'undo_canvas', 'redo_canvas'}
+EDITS = {'edit_canvas', 'apply_proposals', 'save_proposals', 'generate_image_batch', 'import_history', 'apply_prompt', 'insert_blueprint', 'insert_asset_kit', 'apply_visual_refinement'}
+REQUIRE_REVISION = EDITS | {'save_blueprint', 'create_snapshot', 'derive_snapshot', 'run_workflow', 'estimate_run', 'preview_proposals', 'read_proposals', 'refresh_proposal', 'confirm_run_cost', 'stop_workflow', 'undo_canvas', 'redo_canvas', 'read_visual_review', 'get_visual_review_image', 'preview_visual_refinement'}
 SCOPED = REQUIRE_REVISION | {'read_canvas', 'list_snapshots', 'get_workflow_run', 'get_run_image'}
 OFFSET_KEYS = {'offset', 'textOffset', 'connectionOffset', 'assetOffset', 'index'}
 IMAGE_PREFIX = re.compile(r'^data:(image/(?:png|jpeg|webp|gif|svg\+xml));base64,', re.IGNORECASE)
@@ -208,7 +217,7 @@ class CanvasMcpService:
                 if method != 'derive_snapshot':
                     result.update(workflowId=saved['workflowId'], revision=saved['revision'])
                 return result
-        if method in ('read_canvas', 'estimate_run'):
+        if method in ('read_canvas', 'estimate_run', 'preview_proposals', 'read_proposals', 'refresh_proposal', 'read_visual_review', 'get_visual_review_image', 'preview_visual_refinement'):
             saved = self._read(workflow_id, args.get('revision'))
             return self._worker(method, args, saved)['result']
 
@@ -284,7 +293,7 @@ class CanvasMcpService:
 
         def stage_media(parameters):
             self._require_open()
-            if staged is None or not saved or method not in ('execute', 'import_history'):
+            if staged is None or not saved or method not in ('execute', 'import_history', 'apply_visual_refinement'):
                 raise ValueError('No media write context')
             owner = storage.stage_workflow_media(workflow_id, parameters['nodeId'], [parameters['dataUrl']])
             staged.append(owner['ownerId'])

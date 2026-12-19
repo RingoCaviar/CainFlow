@@ -1,7 +1,9 @@
 /** A result's source position and its original asset are separate identities. */
 export function createImageResultReferenceIdentity(reference, { fallbackIdentity = '' } = {}) {
     const index = Number.isInteger(reference.sourceImageIndex) && reference.sourceImageIndex >= 0 ? reference.sourceImageIndex : 0;
-    const point = reference.sourceNodeId
+    const point = reference.resultId && reference.roundId
+        ? ['experiment', reference.workflowId || '', reference.sourceNodeId || '', reference.roundId, reference.resultId, index]
+        : reference.sourceNodeId
         ? ['node', reference.workflowId || '', reference.sourceNodeId, reference.sourcePort || 'image', index]
         : reference.runId ? ['run', reference.workflowId || '', reference.runId, index]
             : reference.historyId ? ['history', String(reference.historyId)] : ['original'];

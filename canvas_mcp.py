@@ -76,6 +76,26 @@ class HistoryImportItem(BaseModel):
     fileVersion: HistoryVersion
 
 
+class CanvasVisualReviewTarget(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+
+    sourceNodeId: str
+    sourceImageIndex: Annotated[StrictInt, Field(ge=0)] = 0
+    assetKey: str
+    roundId: str | None = None
+    resultId: str | None = None
+
+
+class HistoryVisualReviewTarget(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+
+    historyId: HistoryId
+    historyVersion: HistoryVersion
+
+
+VisualReviewTarget = CanvasVisualReviewTarget | HistoryVisualReviewTarget
+
+
 class CanvasNodePatch(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
 
@@ -427,6 +447,31 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
         return await call('estimate_run', workflowId=workflowId, revision=revision,
                           **{key: value for key, value in {'nodeIds': nodeIds, 'targetNodeId': targetNodeId, 'groupId': groupId, 'batchSweepRetry': batchSweepRetry.model_dump(exclude_none=True) if batchSweepRetry else None}.items() if value is not None})
 
+    @mcp.tool(annotations=READ_ONLY)
+    async def preview_proposals(workflowId: str, revision: str, request: str, candidates: list[dict[str, Any]]) -> dict[str, Any]:
+        """Validate and estimate 2–10 independent additive candidate canvas plans without applying or executing them."""
+        return await call('preview_proposals', workflowId=workflowId, revision=revision, request=request, candidates=candidates)
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def read_proposals(workflowId: str, revision: str) -> dict[str, Any]:
+        """Read saved proposal identities, selections, and applied branch bindings."""
+        return await call('read_proposals', workflowId=workflowId, revision=revision)
+
+    @mcp.tool(annotations=EDIT)
+    async def save_proposals(workflowId: str, revision: str, proposalGroup: dict[str, Any]) -> dict[str, Any]:
+        """Save a previewed or refreshed proposal group without applying it or running generation."""
+        return await call('save_proposals', workflowId=workflowId, revision=revision, proposalGroup=proposalGroup)
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def refresh_proposal(workflowId: str, revision: str, proposalGroup: dict[str, Any], candidateId: str, candidate: dict[str, Any]) -> dict[str, Any]:
+        """Validate a single replacement direction while preserving the other proposal identities."""
+        return await call('refresh_proposal', workflowId=workflowId, revision=revision, proposalGroup=proposalGroup, candidateId=candidateId, candidate=candidate)
+
+    @mcp.tool(annotations=EDIT)
+    async def apply_proposals(workflowId: str, revision: str, proposalGroup: dict[str, Any], selectedIds: list[str]) -> dict[str, Any]:
+        """Apply selected candidates from a previewed proposal group as one transaction, without executing generation."""
+        return await call('apply_proposals', workflowId=workflowId, revision=revision, proposalGroup=proposalGroup, selectedIds=selectedIds)
+
     @mcp.tool(annotations=RUN)
     async def generate_image_batch(
         workflowId: str, revision: str,
@@ -490,6 +535,45 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
         """Read a captured image from a completed MCP-started run, by zero-based image index."""
         image = await call('get_run_image', workflowId=workflowId, runId=runId, nodeId=nodeId, index=index)
         return ImageContent(type='image', mime_type=image['mimeType'], data=image['data'])
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def read_visual_review(workflowId: str, revision: str,
+                                 targets: Annotated[list[VisualReviewTarget], Field(min_length=1, max_length=20)]) -> dict[str, Any]:
+        """Read ordered visual review context for user-selected images. Pin canvas assetKey and sourceNodeId to read_canvas;
+        for experiment results include roundId and resultId, including unconfirmed results. For history use historyId and
+        historyVersion from list_history. Missing original context is reported explicitly. Fetch each original using
+        get_visual_review_image with the same pinned target."""
+        return await call('read_visual_review', workflowId=workflowId, revision=revision,
+                          targets=[target.model_dump(exclude_none=True) for target in targets])
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_visual_review_image(workflowId: str, revision: str, target: VisualReviewTarget) -> ImageContent:
+        """Read the exact original image of a pinned visual review target. Reject changed or unavailable sources."""
+        image = await call('get_visual_review_image', workflowId=workflowId, revision=revision,
+                           target=target.model_dump(exclude_none=True))
+        return ImageContent(type='image', mime_type=image['mimeType'], data=image['data'])
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def preview_visual_refinement(
+        workflowId: str, revision: str, targets: Annotated[list[VisualReviewTarget], Field(min_length=1, max_length=20)],
+        strategy: Literal['regenerate', 'edit', 'in-place'], refinement: Annotated[str, Field(min_length=1, max_length=8000)],
+        targetIndex: Offset = 0, modelId: str | None = None, providerId: str | None = None,
+    ) -> dict[str, Any]:
+        """Preview a refinement from a pinned review target and an explicit strategy. Does not edit or execute the workflow."""
+        return await call('preview_visual_refinement', workflowId=workflowId, revision=revision, strategy=strategy,
+                          refinement=refinement, targetIndex=targetIndex,
+                          modelId=modelId, providerId=providerId, targets=[target.model_dump(exclude_none=True) for target in targets])
+
+    @mcp.tool(annotations=EDIT)
+    async def apply_visual_refinement(
+        workflowId: str, revision: str, targets: Annotated[list[VisualReviewTarget], Field(min_length=1, max_length=20)],
+        strategy: Literal['regenerate', 'edit', 'in-place'], refinement: Annotated[str, Field(min_length=1, max_length=8000)],
+        targetIndex: Offset = 0, modelId: str | None = None, providerId: str | None = None,
+    ) -> dict[str, Any]:
+        """Apply a previewed visual refinement as an undoable edit after user confirmation. This does not run generation."""
+        return await call('apply_visual_refinement', workflowId=workflowId, revision=revision, strategy=strategy,
+                          refinement=refinement, targetIndex=targetIndex,
+                          modelId=modelId, providerId=providerId, targets=[target.model_dump(exclude_none=True) for target in targets])
 
     return mcp
 

@@ -21,6 +21,8 @@ import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 import { createAgentSearchMenu, renderAgentSearch } from './prompt-agent-search-ui.js';
 import { AGENT_RESULT_DRAG_TYPE, beginAgentResultDrag, takeAgentResultDrag, endAgentResultDrag } from './prompt-agent-result-drag.js';
 import { renderBlueprintPreview, renderSnapshotPreview, renderAssetKitPreview, renderCanvasPlan, createCanvasMentions } from './prompt-agent-canvas-ui.js';
+import { renderProposalGroup } from './prompt-agent-proposal-ui.js';
+import { replaceProposalCandidate, selectProposalPlan, sourceChanged } from './prompt-agent-proposal-group.js';
 import { bindImageMentionPicker } from '../ui/image-mention-picker.js';
 import { assetKitRequest } from '../workflow/asset-kit-controller.js';
 import { publicCanvasLabel } from '../canvas-mcp/public-canvas-label.js';
@@ -28,7 +30,8 @@ import { canvasRevisionFingerprint } from '../canvas-mcp/cainflow-app-actions.js
 import { createSelectedReferenceClearReply, isSelectedReferenceClearRequest, promptPlanToCanvas } from './prompt-agent-canvas-plan.js';
 import { createPromptAgentInput } from './prompt-agent-input.js';
 import { renderAgentBody } from './prompt-agent-body.js';
-import { createImageResultReferenceIdentity } from './prompt-agent-result-reference.js';
+import { createImageResultReferenceIdentity, snapshotAssetKey } from './prompt-agent-result-reference.js';
+import { buildVisualRefinementPlan } from './prompt-agent-visual-review.js';
 import { createUserMessageActions } from './prompt-agent-message-actions.js';
 import { parseAgentAppRequest, runAgentAppRequest } from './prompt-agent-app-actions.js';
 import { agentRequestFailureText, getAgentRequestFailure } from './prompt-agent-request.js';
@@ -894,7 +897,7 @@ export function createPromptAgentController({
             const item = documentRef.createElement('span');
             item.className = 'prompt-agent-reference';
             if (reference.sourceNodeId && (snapshot || removable || !hasKeyedCanvasSnapshot(reference))) {
-                item.dataset.sourceNodeId = reference.sourceNodeId;
+                if (!reference.visualReviewTarget && !reference.visualReviewReference) item.dataset.sourceNodeId = reference.sourceNodeId;
             }
             const image = documentRef.createElement('img');
             image.src = reference.dataUrl || reference.previewUrl || '';
@@ -1608,12 +1611,12 @@ export function createPromptAgentController({
             && pendingReferenceImages.some(image => image.selectionKey === request.referenceId);
         host.hidden = !current;
         if (!current) { preparedImageRequest = null; return; }
-        host.querySelector('span').textContent = `原图已加入附件：${request.name}。现有草稿保持，可主动插入修改请求。`;
+        host.querySelector('span').textContent = `原图已加入附件：${request.name}。现有草稿保持，可主动插入${request.review ? '审图' : '修改'}请求。`;
         const action = documentRef.getElementById('prompt-agent-insert-image-request');
         action.disabled = getElements().input.value.includes(request.text);
     }
 
-    async function prepareImageContext(reference, { edit = false } = {}) {
+    async function prepareImageContext(reference, { edit = false, review = false } = {}) {
         if (reference?.workflowId !== getWorkflowId() || !referenceSource || !/^data:image\//i.test(reference.image || '')) return false;
         const revision = workflowRevision, input = getElements().input;
         const textBefore = input?.value || '', emptyBefore = composerIsEmpty();
@@ -1628,6 +1631,24 @@ export function createPromptAgentController({
         const candidate = { ...createImageResultReferenceIdentity(reference, { fallbackIdentity: identity }),
             historyVersion: reference.historyVersion,
             name: reference.name || '结果原图', resolvedImage: { name: reference.name || '结果原图', dataUrl: reference.image } };
+        if (review) {
+            const assetKey = stableAsset || await snapshotAssetKey(reference.image);
+            if (revision !== workflowRevision || reference.workflowId !== getWorkflowId()) return false;
+            const pending = { ...candidate, selectionKey: candidate.referenceId, dataUrl: reference.image, visualReviewTarget: true,
+                assetKey, sourceNodeId: reference.sourceNodeId, sourcePort: reference.sourcePort || 'image', sourceImageIndex: reference.sourceImageIndex ?? 0,
+                historyId: reference.historyId, historyPrompt: reference.historyPrompt, historyModel: reference.historyModel, roundId: reference.roundId, resultId: reference.resultId };
+            const previous = pendingReferenceImages.find(item => getPromptAgentReferenceKey(item) === candidate.referenceId);
+            if (previous) Object.assign(previous, pending); else pendingReferenceImages.push(pending);
+            renderPendingReferences();
+            const text = 'Agent 审图：请分析指定成图与原始意图的符合情况、问题和微调建议。';
+            if (input && !textBefore.trim()) {
+                input.value = text; input.dispatchEvent(new Event('input', { bubbles: true }));
+            } else if (!textBefore.startsWith('Agent 审图')) {
+                preparedImageRequest = { workflowId: reference.workflowId, revision, text, review: true, referenceId: candidate.referenceId, name: candidate.name };
+            }
+            renderPreparedImageRequest(); input?.focus();
+            return true;
+        }
         await toggleImportedReference(candidate, { toggle: false });
         if (revision !== workflowRevision || reference.workflowId !== getWorkflowId()) return false;
         const pending = pendingReferenceImages.find(image => image.selectionKey === candidate.referenceId);
@@ -1748,7 +1769,7 @@ export function createPromptAgentController({
         if (feedback) message.appendChild(feedback);
     }
 
-    function appendMessage(role, text, workSummary = [], { record = true, promptPlan = null, canvasPlan = null, nodeMentions = [], referenceImages = [], contextImages = [], intent, search, choices, requestFailure, requestSnapshot, batch = null } = {}) {
+    function appendMessage(role, text, workSummary = [], { record = true, promptPlan = null, canvasPlan = null, proposalGroup = null, visualReview = null, nodeMentions = [], referenceImages = [], contextImages = [], intent, search, choices, requestFailure, requestSnapshot, batch = null } = {}) {
         const messages = batch?.target || getElements().messages;
         if (!messages) return null;
         const followLatest = !batch && messages.scrollHeight - messages.clientHeight - messages.scrollTop <= 32;
@@ -1828,6 +1849,74 @@ export function createPromptAgentController({
                 }
             }));
         }
+        if (visualReview && canvasAdapter) {
+            const revision = workflowRevision;
+            const actions = documentRef.createElement('div');
+            actions.className = 'prompt-agent-message-actions';
+            for (const [targetIndex, target] of visualReview.snapshot.targets.entries()) {
+                const row = documentRef.createElement('div');
+                const title = documentRef.createElement('span');
+                title.textContent = target.name;
+                row.append(title);
+                for (const [strategy, label] of [['regenerate', '新建重新生成分支'], ['edit', '基于成图修改'], ['in-place', '原地修改生成节点']]) {
+                    const button = documentRef.createElement('button');
+                    button.type = 'button'; button.textContent = label;
+                    button.disabled = strategy !== 'edit' && (!target.prompt || (strategy === 'in-place' && !target.sourceNodeId));
+                    button.addEventListener('click', async () => {
+                        if (revision !== workflowRevision || !message.isConnected) return;
+                        button.disabled = true;
+                        try {
+                            const capturedImages = conversationStore.getMessages(0, conversationStore.getLatestMessageIndex() + 1).flatMap(item => [...(item.referenceImages || []), ...(item.contextImages || [])]);
+                            const plan = await buildVisualRefinementPlan(canvasAdapter.context(), visualReview, { targetIndex, strategy, capturedImages });
+                            if (revision !== workflowRevision || !message.isConnected) return;
+                            canvasAdapter.prepare(plan);
+                            const item = appendMessage('agent', '请确认微调方案。', [], { canvasPlan: plan });
+                            appendCanvasPlan(item, plan);
+                        } catch (error) { appendMessage('agent', `微调方案无法应用：${error.message}`); }
+                        finally { button.disabled = false; }
+                    });
+                    row.append(button);
+                }
+                actions.append(row);
+            }
+            message.append(actions);
+        }
+        if (proposalGroup && canvasAdapter) {
+            const revision = workflowRevision;
+            message.append(renderProposalGroup(documentRef, proposalGroup, {
+                readApplication: (application, candidateId) => {
+                    const snapshot = conversationStore.snapshot();
+                    const plan = [...(snapshot.archivedMessages || []), ...snapshot.messages].find(item => item.canvasPlan?.id === application.planId)?.canvasPlan;
+                    const bindings = plan?.bindings || application.bindings || {};
+                    const nodeIds = application.branches[candidateId].map(step => bindings[step]).filter(Boolean);
+                    return nodeIds.length ? { nodeIds, runs: plan?.runs?.length || 0 } : null;
+                },
+                onSelect: group => {
+                    if (revision !== workflowRevision || getWorkflowId() !== group.workflowId) return;
+                    if (conversationStore.updateProposalGroup(group.id, group)) { conversationRevision += 1; onStateChange(); }
+                },
+                onRetry: candidate => {
+                    if (revision !== workflowRevision || getWorkflowId() !== proposalGroup.workflowId) return;
+                    if (sourceChanged(proposalGroup, canvasAdapter.context())) {
+                        appendMessage('agent', '本组原始创作上下文已变化。请重新确认原始参考图与节点后发送创作请求，现有候选及已应用结果已保留。');
+                        return;
+                    }
+                    void submit({ proposalRetry: { group: proposalGroup, candidateId: candidate.id, title: candidate.title } });
+                },
+                onPreview: ids => {
+                    try {
+                        if (revision !== workflowRevision || getWorkflowId() !== proposalGroup.workflowId) throw new Error('工作流已变化');
+                        const plan = selectProposalPlan(proposalGroup, ids, canvasAdapter.context(), { models: getImageModels(), providers: getProviders(), allowStoredReferences: true });
+                        canvasAdapter.prepare(plan);
+                        proposalGroup.previewPlanId = plan.id;
+                        proposalGroup.applications = [...(proposalGroup.applications || []), { planId: plan.id, branches: plan.proposalBranches }];
+                        conversationStore.updateProposalGroup(proposalGroup.id, proposalGroup);
+                        const item = appendMessage('agent', '请确认选中方向的画布方案。', [], { canvasPlan: plan });
+                        appendCanvasPlan(item, plan);
+                    } catch (error) { appendMessage('agent', `提案无法应用：${error.message}`); }
+                }
+            }));
+        }
         messages.appendChild(message);
         if (!batch) {
             contentObserver?.observe?.(message);
@@ -1835,7 +1924,7 @@ export function createPromptAgentController({
             else updateScrollBottomButton();
         }
         if (record) {
-            message.promptAgentMessageIndex = conversationStore.append({ role, text, workSummary, promptPlan, canvasPlan, nodeMentions, referenceImages, ...(contextImages.length ? { contextImages } : {}), intent, search, choices, requestFailure });
+            message.promptAgentMessageIndex = conversationStore.append({ role, text, workSummary, promptPlan, canvasPlan, proposalGroup, visualReview, nodeMentions, referenceImages, ...(contextImages.length ? { contextImages } : {}), intent, search, choices, requestFailure });
             refreshChoiceButtons();
             conversationRevision += 1;
             onStateChange();
@@ -2050,7 +2139,7 @@ export function createPromptAgentController({
             activeOperation.removedReferenceNodeIds ||= new Set();
             nodeIds.forEach((id) => activeOperation.removedReferenceNodeIds.add(id));
         }
-        pendingReferenceImages.filter(image => removed.has(image.sourceNodeId)).forEach(removePendingReference);
+        pendingReferenceImages.filter(image => removed.has(image.sourceNodeId) && !image.visualReviewTarget).forEach(removePendingReference);
         for (const [token, { image }] of undoneImageMentions) {
             if (removed.has(image.sourceNodeId)) undoneImageMentions.delete(token);
         }
@@ -2537,10 +2626,10 @@ export function createPromptAgentController({
         }
     }
 
-    async function submit({ resendMessage = null, resendMessageIndex, choice = null, retry = null, onRetryBlocked = () => {} } = {}) {
+    async function submit({ resendMessage = null, resendMessageIndex, choice = null, retry = null, onRetryBlocked = () => {}, proposalRetry = null } = {}) {
         const { input } = getElements();
         const savedRequest = resendMessage?.requestSnapshot;
-        const text = retry?.imageOnly ? '' : choice?.label ?? (resendMessage ? (savedRequest?.text ?? String(resendMessage.text || '')) : input?.value?.trim());
+        const text = proposalRetry ? `${proposalRetry.group.request}\n只重新提案方向「${proposalRetry.title}」，保留其他方向。` : retry?.imageOnly ? '' : choice?.label ?? (resendMessage ? (savedRequest?.text ?? String(resendMessage.text || '')) : input?.value?.trim());
         if (!choice && !resendMessage && text?.startsWith('/')) {
             await executeCommand(text.toLowerCase());
             return;
@@ -2549,7 +2638,7 @@ export function createPromptAgentController({
         if (!choice && !resendMessage && mentionReplacementOperations.size) return;
         const localAction = !choice && !resendMessage && localAppRequest(text);
         if (localAction) return runLocalAppAction(localAction, input);
-        const attachments = choice ? [] : resendMessage ? resendMessage.referenceImages || [] : pendingReferenceImages;
+        const attachments = proposalRetry ? (proposalRetry.group.source?.images || []).map(image => image.reference).filter(Boolean) : choice ? [] : resendMessage ? resendMessage.referenceImages || [] : pendingReferenceImages;
         const latestIndex = conversationStore.getLatestMessageIndex();
         const questionIndex = resendMessage ? (resendMessageIndex ?? 0) - 1 : latestIndex;
         const question = (choice || (!attachments.length && text === '否')) ? conversationStore.getMessage(questionIndex) : null;
@@ -2616,10 +2705,10 @@ export function createPromptAgentController({
         const stagedReferences = attachments.slice();
         // Capture selection and explicit mentions at Send, before compression
         // or media reads can yield to a later canvas selection.
-        const nodeMentions = confirmedRequest ? confirmedRequest.nodeMentions || []
+        const nodeMentions = proposalRetry ? (proposalRetry.group.source?.mentionedIds || []).map(id => ({ id, name: canvasAdapter?.context().nodes.find(node => node.id === id)?.name || id })) : confirmedRequest ? confirmedRequest.nodeMentions || []
             : resendMessage ? resendMessage.nodeMentions || [] : choice ? [] : canvasMentions?.read() || [];
         const includeSelection = !resendMessage && !confirmedNewTask && !choiceAnswer;
-        const originalSelection = retry?.selectedIds ?? savedRequest?.selectedIds;
+        const originalSelection = proposalRetry?.group.source?.selectedIds ?? retry?.selectedIds ?? savedRequest?.selectedIds;
         const originalContextId = retry?.contextNodeId ?? savedRequest?.contextNodeId;
         const mentionedIds = nodeMentions.map(item => item.id);
         const canvasContext = canvasAdapter?.context(mentionedIds, { includeSelection, selectedIds: originalSelection }) || null;
@@ -2660,7 +2749,7 @@ export function createPromptAgentController({
         operation.text = text;
         operation.confirmedNewTask = confirmedNewTask;
         operation.choiceAnswer = choiceAnswer;
-        operation.consumeDraft = !resendMessage && !choice;
+        operation.consumeDraft = !resendMessage && !choice && !proposalRetry;
         operation.referenceImages = (confirmedRequest?.referenceImages || stagedReferences).map(image => ({ ...image }));
         operation.stagedReferenceKeys = new Set(stagedReferences.map(getPromptAgentReferenceKey));
         const initialConversation = operation.store.getCompactionContext(retry?.messageIndex);
@@ -2703,7 +2792,7 @@ export function createPromptAgentController({
                 && !await autoCompact(operation, replyModelId, requestText)) return;
             if (!isLiveOperation(operation)) return;
             const remainingKeys = new Set(operation.store.getDraft().referenceImages.map(getPromptAgentReferenceKey));
-            let referenceImages = operation.referenceImages.filter(image => (resendMessage || confirmedRequest || remainingKeys.has(getPromptAgentReferenceKey(image)))
+            let referenceImages = operation.referenceImages.filter(image => (proposalRetry || resendMessage || confirmedRequest || remainingKeys.has(getPromptAgentReferenceKey(image)))
                 && !operation.removedReferenceNodeIds?.has(image.sourceNodeId))
                 .map(image => image.sourceNodeId && operation.sceneDescriptions.has(image.sourceNodeId)
                     ? { ...image, description: operation.sceneDescriptions.get(image.sourceNodeId) } : image);
@@ -2713,12 +2802,12 @@ export function createPromptAgentController({
             // Snapshot before appending the current turn: preserve assistant drafts
             // and role boundaries without duplicating the new user request.
             let conversation = operation.store.getCompactionContext(retry?.messageIndex);
-            let workflowReferenceImages = uniqueReferenceImages([
+            let workflowReferenceImages = uniqueReferenceImages(proposalRetry ? referenceImages : [
                 ...operation.store.getReferenceImages(retry?.messageIndex),
                 ...referenceImages,
                 ...operation.contextReferences
             ]);
-            if (referenceSource?.hydrateLatestResults) {
+            if (!proposalRetry && referenceSource?.hydrateLatestResults) {
                 const readRevision = conversationRevision;
                 workflowReferenceImages = await referenceSource.hydrateLatestResults(workflowReferenceImages, {
                     isCurrent: () => isLiveOperation(operation) && (operation.workflowId || conversationRevision === readRevision)
@@ -2726,7 +2815,7 @@ export function createPromptAgentController({
                 if (!isLiveOperation(operation)) return;
                 if (!workflowReferenceImages) throw new Error('读取图片期间对话已更新，请重试。');
             }
-            if (mentionsImage && !resendMessage && !confirmedRequest) {
+            if (mentionsImage && !resendMessage && !confirmedRequest && !proposalRetry) {
                 const latestDraft = isCurrentOperation(operation) ? pendingReferenceImages : operation.store.getDraft().referenceImages;
                 const latestMentions = new Map(latestDraft.filter(image => image.mentionToken)
                     .map(image => [image.mentionToken, getPromptAgentReferenceKey(image)]));
@@ -2784,6 +2873,7 @@ export function createPromptAgentController({
             const reply = await createReply({
                 canvasContext,
                 message: requestText,
+                proposalRetry: Boolean(proposalRetry),
                 confirmedNewTask,
                 choiceAnswer,
                 context,
@@ -2797,7 +2887,7 @@ export function createPromptAgentController({
                     // Keep distinct automatic batch slots, even with equal pixels.
                     const attachmentSources = new Set(referenceImages.map(image => image.dataUrl).filter(Boolean));
                     const snapshots = images.filter(image => {
-                        if (operation.removedReferenceNodeIds?.has(image.sourceNodeId) || shown.has(slotKey(image))
+                        if ((!image.visualReviewReference && operation.removedReferenceNodeIds?.has(image.sourceNodeId)) || shown.has(slotKey(image))
                             || (image.dataUrl && attachmentSources.has(image.dataUrl))) return false;
                         shown.add(slotKey(image)); return true;
                     });
@@ -2830,6 +2920,14 @@ export function createPromptAgentController({
             });
             pendingReply = null;
             if (!isLiveOperation(operation)) return;
+            if (proposalRetry && reply?.proposalGroup?.candidates?.length === 1) {
+                const group = proposalRetry.group;
+                const candidate = reply.proposalGroup.candidates[0];
+                replaceProposalCandidate(group, proposalRetry.candidateId, candidate);
+                mutateOperationConversation(operation, store => store.updateProposalGroup(group.id, group));
+                reply.proposalGroup = null;
+                if (isCurrentOperation(operation)) { transcriptNeedsRender = true; ensureConversationRendered(); }
+            }
             completedSearch = reply?.search || null;
             if (reply?.confirmNewTask) {
                 if (confirmedNewTask) throw new Error('已确认开始新任务，但模型尚未给出方案。请重新发送刚才的回复。');
@@ -2861,7 +2959,7 @@ export function createPromptAgentController({
                 ensureConversationRendered({ showActiveOperation: false });
             }
             const agentMessage = appendOperationMessage(operation, 'agent', reply?.message || '已整理本轮回复。', reply?.workSummary || [], {
-                promptPlan: reply?.promptPlan || null, canvasPlan: reply?.canvasPlan, intent: reply?.intent, search: reply?.search, choices: reply?.choices
+                promptPlan: reply?.promptPlan || null, canvasPlan: reply?.canvasPlan, proposalGroup: reply?.proposalGroup, visualReview: reply?.visualReview, intent: reply?.intent, search: reply?.search, choices: reply?.choices
             }).element;
             if (agentMessage) {
                 if (reply?.canvasPlan) {
@@ -3384,6 +3482,8 @@ export function createPromptAgentController({
             search: item.search,
             requestFailure: item.requestFailure,
             requestSnapshot: item.requestSnapshot,
+            proposalGroup: item.proposalGroup,
+            visualReview: item.visualReview,
             referenceImages: item.referenceImages || [],
             contextImages: item.contextImages || []
         }));

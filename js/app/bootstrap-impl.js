@@ -92,7 +92,8 @@ import { openDialogStyle1 } from '../features/ui/dialog-style-1.js';
 import { createRuntimeControllerApi } from '../features/ui/runtime-controller.js';
 import { createInlineNodeViewport } from '../features/ui/canvas-navigation.js';
 import { createCanvasRunScopeMenu, projectCanvasRunScope } from '../features/ui/canvas-run-scope.js';
-import { estimateWorkflowCost, prepareCostEstimateTokenCounter } from '../features/execution/workflow-cost-estimate.js';
+import { estimateWorkflowCost, prepareCostEstimateTokenCounter, formatWorkflowCost } from '../features/execution/workflow-cost-estimate.js';
+import { costGuardReasons } from '../features/execution/run-cost-guard.js';
 import { createThemeControllerApi } from '../features/ui/theme-controller.js';
 import { applyGlobalAnimationSetting as applyGlobalAnimationSettingService } from '../features/ui/animation-controller.js';
 import { applyCanvasUiSetting as applyCanvasUiSettingService } from '../features/ui/canvas-ui-controller.js';
@@ -1481,7 +1482,7 @@ const promptAgentResultPersistence = createPromptAgentResultPersistence({
 const readAgentWebImage = createAgentWebImageReader();
 const captureAgentRequestConfig = (modelId) => {
     const models = getAvailablePromptAgentModels(state.models || [], state.providers || []);
-    return JSON.parse(JSON.stringify({ workflowId: workflowManagerApi.getActiveWorkflowId(), models, model: models.find(item => item.id === modelId), providers: state.providers || [] }));
+    return JSON.parse(JSON.stringify({ workflowId: workflowManagerApi.getActiveWorkflowId(), models, imageModels: (state.models || []).filter(item => item.taskType === 'image'), model: models.find(item => item.id === modelId), providers: state.providers || [] }));
 };
 window.addEventListener('cainflow:storage-error', event => showToast(event.detail?.message || '媒体文件操作失败', 'error'));
 window.addEventListener('cainflow:media-directory-changed', () => {
@@ -1601,13 +1602,19 @@ const promptAgentController = createPromptAgentController({
     getSelectedCompactionModelId: () => readCompactionModelId(diskStorage),
     getSelectedCompactionProviderId: modelId => readCompactionProviderId(diskStorage, modelId),
     createReply: (request) => {
-        const { model, models, providers, providerId, workflowId, searchProviders = {} } = request.config || captureAgentRequestConfig(request.modelId);
+        const { model, models, imageModels, providers, providerId, workflowId, searchProviders = {} } = request.config || captureAgentRequestConfig(request.modelId);
         return createPromptAgentModelReply({
             ...request,
-            model, models, providers, providerId, workflowId,
+            model, models, imageModels, providers, providerId, workflowId,
             searchSettings: { ...request.searchSettings, providerId: searchProviders[request.searchSettings?.modelId] || '' },
             recordRequest: record => getRequestStatisticsApi().recordRequest(record),
             getCanvasImage: getImageAsset,
+            authorizeReviewCost: (estimate, signal) => {
+                const message = formatWorkflowCost(estimate);
+                const reasons = costGuardReasons(estimate, state.runCostLimits);
+                showToast(message, 'info');
+                return reasons.length ? confirmAction({ documentRef: document, title: '确认审图成本', message: `${message}\n${reasons.join('\n')}`, confirmLabel: '确认审图', signal }) : true;
+            },
             getHeaders: (plan) => getProxyHeaders(plan.url, 'POST', plan.model?.protocol === 'openai'
                 ? { Authorization: `Bearer ${plan.provider?.apikey || ''}` } : {})
         });

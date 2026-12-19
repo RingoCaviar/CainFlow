@@ -153,6 +153,7 @@ class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn('estimate_run', tools)
                 estimate = await client.call_tool('estimate_run', source)
                 self.assertFalse(estimate.is_error)
+                self.assertIsNotNone(estimate.structured_content, estimate.content)
                 self.assertEqual(estimate.structured_content['estimate']['calls'], 0)
                 stale = await client.call_tool('estimate_run', {**source, 'revision': 'stale'})
                 self.assertTrue(stale.is_error)
@@ -420,6 +421,23 @@ class CanvasMcpServiceTests(unittest.TestCase):
             with running_server(data_dir=directory) as port:
                 self.assertEqual(self.call(port, 'list_prompts')['prompts'][0]['id'], preset['id'])
                 self.assertEqual(self.call(port, 'read_canvas', {'workflowId': created['workflowId']})['revision'], created['revision'])
+
+    def test_proposal_save_rejects_duplicate_id_and_derives_media(self):
+        with running_server() as port:
+            workflow = self.call(port, 'create_workflow', {'name': '提案测试'})
+            scope = {'workflowId': workflow['workflowId'], 'revision': workflow['revision']}
+            candidates = [{'title': title, 'canvasPlan': {'version': 1, 'steps': [
+                {'id': 'text', 'type': 'Text', 'parameters': {'text': title}}
+            ], 'connections': []}} for title in ['甲', '乙']]
+            group = self.call(port, 'preview_proposals', {**scope, 'request': '两套方向', 'candidates': candidates})['proposalGroup']
+            forged = {**group, 'mediaAssetKeys': ['media:forged'], 'unknownField': 'ignored'}
+            saved = self.call(port, 'save_proposals', {**scope, 'proposalGroup': forged})
+            self.assertEqual(saved['proposalGroup']['mediaAssetKeys'], [])
+            self.assertNotIn('unknownField', saved['proposalGroup'])
+            scope['revision'] = saved['revision']
+            duplicate = {**group, 'candidates': [group['candidates'][0], group['candidates'][0]]}
+            self.assertNotEqual(external(port, 'apply_proposals', {**scope, 'proposalGroup': duplicate, 'selectedIds': [group['candidates'][0]['id']]})[0], 200)
+            self.assertEqual(self.call(port, 'read_proposals', scope)['proposalGroups'][0]['id'], group['id'])
 
     def prepare_history_pair(self, port):
         from backend.services import canvas_mcp_app_data as app
