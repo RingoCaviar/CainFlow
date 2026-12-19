@@ -22,6 +22,7 @@ import {
 } from './provider-request-utils.js';
 import { getProtocolSnapshot } from './protocols/index.js';
 import { reserveRunCost } from './run-cost-guard.js';
+import { createHistoricalRequestRecorder, readObservedRequestUsage } from '../statistics/historical-request-cost.js';
 import { ARK_VIDEO_PROTOCOL_ID, compileVideoProtocol, isDeclaredVideoProtocol } from './protocols/video-protocol-compiler.js';
 import { buildMultipartFormData } from './protocols/multipart-transport-adapter.js';
 import { getPrimaryTextInput } from './execution-data-utils.js';
@@ -120,49 +121,18 @@ export function createAsyncMediaExecutionApi({
     onNodeResultUpdated = () => {},
     requestNodeFit = () => {}
 }) {
-    function recordProviderNodeRequest(node, apiCfg, modelCfg, url, responseOrOptions = {}, options = {}) {
-        const response = responseOrOptions && typeof responseOrOptions === 'object' && 'ok' in responseOrOptions
-            ? responseOrOptions
-            : null;
-        const finalOptions = response ? options : responseOrOptions;
-        recordNodeRequest({
-            nodeId: node?.id || '',
-            nodeType: node?.type || finalOptions?.nodeType || '',
-            providerId: apiCfg?.id || '',
-            providerName: apiCfg?.name || apiCfg?.id || '',
-            modelName: modelCfg?.name || modelCfg?.modelId || '',
-            modelId: modelCfg?.id || '',
-            url,
-            status: response ? response.status : finalOptions?.status,
-            success: response ? response.ok : finalOptions?.success === true
-        });
-    }
-
-    function createProviderRequestOutcomeRecorder(node, apiCfg, modelCfg, url, options = {}) {
-        let recorded = false;
-        return (success, extra = {}) => {
-            if (recorded) return;
-            recorded = true;
-            recordProviderNodeRequest(node, apiCfg, modelCfg, url, {
-                ...options,
-                ...extra,
-                success: success === true
-            });
-        };
-    }
-
     async function runTrackedProviderRequest(node, apiCfg, modelCfg, url, requestFn, options = {}) {
-        if (!options.polling) await reserveRunCost(state, node, modelCfg, apiCfg, options.costUsage);
-        const recordOutcome = createProviderRequestOutcomeRecorder(node, apiCfg, modelCfg, url, options);
+        if (options.polling) return requestFn();
+        await reserveRunCost(state, node, modelCfg, apiCfg, options.costUsage);
+        const recordOutcome = createHistoricalRequestRecorder({ node, model: modelCfg, provider: apiCfg, url,
+            overrides: options.costUsage, recordRequest: recordNodeRequest });
         try {
             const result = await requestFn();
-            recordOutcome(true);
+            recordOutcome(true, result);
             return result;
         } catch (error) {
             const status = Number(error?.serverResponse?.status);
-            recordOutcome(false, {
-                status: Number.isFinite(status) ? status : undefined
-            });
+            recordOutcome(false, null, Number.isFinite(status) ? status : undefined);
             throw error;
         }
     }
@@ -516,10 +486,12 @@ export function createAsyncMediaExecutionApi({
             const completedStatuses = protocolPlan?.asyncTask?.completedStatuses || ['completed', 'succeeded', 'success'];
             const failedStatuses = protocolPlan?.asyncTask?.failedStatuses || ['failed', 'error', 'cancelled', 'canceled'];
             if (failedStatuses.includes(status)) {
+                recordNodeRequest({ nodeId: node.id, taskId: videoId, updateOnly: true, success: false, usage: readObservedRequestUsage(result, modelCfg) });
                 const detail = protocol === ARK_VIDEO_PROTOCOL_ID ? String(result?.error?.message || '').trim() : '';
                 throw new Error(`视频生成失败，当前状态：${status}${detail ? `。${detail}` : ''}`);
             }
             if (completedStatuses.includes(status) || extracted.url) {
+                recordNodeRequest({ nodeId: node.id, taskId: videoId, updateOnly: true, success: true, usage: readObservedRequestUsage(result, modelCfg) });
                 let finalUrl = extracted.url;
                 if (protocol === ARK_VIDEO_PROTOCOL_ID && !finalUrl) throw new Error('方舟视频任务已完成，但未返回视频下载链接。');
                 if (finalUrl) {
@@ -665,7 +637,10 @@ export function createAsyncMediaExecutionApi({
                     requestBody: null
                 });
             }, { nodeType: 'ImageGenerate', polling: true });
-            if (result?.imageData) return result;
+            if (result?.imageData) {
+                recordNodeRequest({ nodeId: node.id, taskId: imageTaskId, updateOnly: true, success: true, usage: { image: 1 } });
+                return result;
+            }
             addLog('info', `图片异步轮询响应: ${modelCfg.name} (${attempt}/${maxAttempts})`, '已收到服务器返回', {
                 url,
                 method: 'GET',
@@ -682,6 +657,7 @@ export function createAsyncMediaExecutionApi({
                 if (!extracted.url) {
                     throw new Error('图片异步任务已完成，但接口没有返回图片链接');
                 }
+                recordNodeRequest({ nodeId: node.id, taskId: imageTaskId, updateOnly: true, success: true, usage: { ...readObservedRequestUsage(result, modelCfg), image: 1 } });
                 addLog('info', `图片异步结果链接: ${modelCfg.name}`, '已获取图片直链', {
                     imageTaskId,
                     imageUrl: extracted.url,
@@ -698,6 +674,7 @@ export function createAsyncMediaExecutionApi({
             }
 
             if (status === 'failed' || status === 'error' || status === 'cancelled' || status === 'canceled') {
+                recordNodeRequest({ nodeId: node.id, taskId: imageTaskId, updateOnly: true, success: false, usage: readObservedRequestUsage(result, modelCfg) });
                 const message = result?.error?.message || result?.error || result?.data?.error?.message || '';
                 throw new Error(`图片异步生成失败，当前状态：${status || 'unknown'}${message ? `，原因：${message}` : ''}`);
             }

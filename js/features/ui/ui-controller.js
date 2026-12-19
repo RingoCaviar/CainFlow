@@ -906,6 +906,7 @@ export function createUiControllerApi({
                         retentionSelect.value = String(requestStatisticsApi.getRetentionDays());
                     }
                     requestStatisticsApi?.render?.();
+                    void requestStatisticsApi?.refreshBackendRecords?.();
                 });
             });
         }

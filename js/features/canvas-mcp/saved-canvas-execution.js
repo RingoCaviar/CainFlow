@@ -74,11 +74,11 @@ function textSplit(node, text) {
 }
 
 
-export async function executeSavedWorkflow({ document, models = [], providers = [], nodeIds, targetNodeId, groupId, batchSweepRetry, costLimits, authorizeCost,
+export async function executeSavedWorkflow({ document, models = [], providers = [], nodeIds, targetNodeId, groupId, batchSweepRetry, costLimits, authorizeCost, recordModelRequest,
     signal, getNodeSignal, isNodeStopped = () => false, imageBatch = false, loadMedia, loadFileValue, getHistoryEntry, saveMedia, commitGeneration, requestProvider }) {
     const { document: saved, nodes, plan, enabledNodeIds } = planSavedWorkflowExecution({ document, nodeIds, targetNodeId, groupId, imageBatch, batchSweepRetry });
     if (!plan) return { outcome: 'no-execution', nodeResults: [], document: saved };
-    const state = { nodes, groups: saved.groups, connections: saved.connections, models, providers, activeWorkflowId: saved.workflowId };
+    const state = { nodes, groups: saved.groups, connections: saved.connections, models, providers, activeWorkflowId: saved.workflowId, recordModelRequest, requestStatisticsSource: 'mcp' };
     if (authorizeCost) {
         state.runCostGuard = createRunCostGuard({ estimate: estimateWorkflowCost(state, plan, { isFixedTextChatWithCachedResult: fixedChat }),
             limits: costLimits, batch: enabledNodeIds.some(id => nodes.get(id)?.type === 'BatchSweep'), authorize: authorizeCost });

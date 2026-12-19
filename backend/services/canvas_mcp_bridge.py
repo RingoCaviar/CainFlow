@@ -312,6 +312,7 @@ class CanvasMcpService:
             'stageMedia': stage_media, 'listHistory': app.list_history,
             'historyMedia': app.history_media, 'getPrompt': app.get_prompt,
             'requestProvider': lambda parameters: app.request_provider(parameters, configuration['providers']),
+            'recordModelRequest': lambda parameters: app.record_model_request(parameters['record']),
         }
         if method in ('list_blueprints', 'get_blueprint', 'save_blueprint', 'insert_blueprint'):
             from backend.services import subflow_blueprint_service as blueprints

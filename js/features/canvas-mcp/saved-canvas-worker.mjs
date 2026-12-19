@@ -132,6 +132,7 @@ async function main() {
             ...command, ...command.args, signal: abort.signal, getNodeSignal: id => nodeAbortController(id).signal,
             isNodeStopped: id => nodeAbortController(id).signal.aborted,
             authorizeCost: (estimate, reasons) => rpc('confirmCost', { estimate, reasons }),
+            recordModelRequest: record => rpc('recordModelRequest', { record }),
             loadMedia: assetKey => rpc('loadMedia', { assetKey }),
             loadFileValue: (nodeId, referenceId, kind, version) => rpc('loadFileText', { nodeId, referenceId, kind, version }),
             getHistoryEntry: async (id, { fileVersion }) => {

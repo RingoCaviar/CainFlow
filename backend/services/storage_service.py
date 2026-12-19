@@ -55,7 +55,7 @@ MEDIA_OPERATION_OWNER_GRACE_MS = 5 * 60 * 1000
 MEDIA_QUARANTINE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 DOCUMENT_NAMES = {
     'session', 'ui_bootstrap', 'prompt_library', 'subflow_blueprints', 'logs_state',
-    'request_statistics', 'update_state', 'network_detection',
+    'request_statistics', 'request_statistics_mcp', 'update_state', 'network_detection',
     'notice_state', 'export_settings', 'viewport_state'
 }
 
@@ -1554,18 +1554,19 @@ class StorageService(UndoMediaMixin):
         self.assert_storage_writable()
         self._ensure_document_name(name)
         if expected_updated_at is not None and (
-            name != 'prompt_library' or type(expected_updated_at) is not int or expected_updated_at < 0
+            name not in ('prompt_library', 'request_statistics_mcp') or type(expected_updated_at) is not int or expected_updated_at < 0
         ):
             raise StorageError('Invalid prompt library revision')
         serialized = json.dumps(value, ensure_ascii=False, separators=(',', ':'))
         updated_at = int(time.time() * 1000)
         with self._lock, self._connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            if name == 'prompt_library':
+            if name in ('prompt_library', 'request_statistics_mcp'):
                 previous = db.execute('SELECT updated_at FROM documents WHERE name=?', (name,)).fetchone()
                 previous_revision = previous['updated_at'] if previous else 0
                 if expected_updated_at is not None and previous_revision != expected_updated_at:
-                    raise StorageDocumentConflict('The prompt library changed before it could be saved')
+                    message = 'The prompt library changed before it could be saved' if name == 'prompt_library' else 'The request statistics changed before they could be saved'
+                    raise StorageDocumentConflict(message)
                 updated_at = max(updated_at, previous_revision + 1)
             if name == 'session':
                 desired = set()

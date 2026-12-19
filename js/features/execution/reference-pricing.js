@@ -52,6 +52,10 @@ export function estimateReferenceCost(prices, providerId, settings, usage) {
     let rules;
     try { rules = applicableReferencePrices(prices, providerId, settings); }
     catch { return { totals: {}, unknown: [{ currency: null, unit: null, reason: 'invalid-price' }] }; }
+    return estimateReferenceCostFromRules(rules, usage);
+}
+
+export function estimateReferenceCostFromRules(rules, usage) {
     const totals = {}, unknown = [];
     if (!rules.length) unknown.push({ currency: null, unit: null, reason: 'missing-price' });
     for (const { currency, unit, price, reason } of rules) {

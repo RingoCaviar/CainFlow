@@ -6,6 +6,7 @@ import math
 import re
 import sqlite3
 import uuid
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from http.client import HTTPException
@@ -24,6 +25,7 @@ from backend.services.version_service import get_app_user_agent
 
 _MAX_BINARY_BYTES = 32 * 1024 * 1024
 _MAX_SAFE_INTEGER = 2**53 - 1
+_REQUEST_STATISTICS_DOCUMENT = 'request_statistics_mcp'
 _HISTORY_VERSION = re.compile(r'[0-9]{1,20}:-?[0-9]{1,20}(?::[0-9a-f]{64})?')
 _IMAGE_TYPES = frozenset(mime for mime in MIME_EXTENSIONS if mime.startswith('image/'))
 _GENERATED_MEDIA_TYPES = {'ImageGenerate': 'image/', 'BatchSweep': 'image/', 'VideoGenerate': 'video/'}
@@ -39,6 +41,41 @@ _TRANSPORT_HEADERS = frozenset({
 
 def _text(value, limit):
     return value[:limit] if isinstance(value, str) else ''
+
+
+def record_model_request(record):
+    """Keep MCP submission records in the desktop storage, deduplicated by request ID."""
+    if not isinstance(record, dict):
+        return False
+    update_only = record.get('updateOnly') is True
+    if not update_only and (not isinstance(record.get('id'), str) or not record['id']):
+        return False
+    record = {key: record[key] for key in ('id', 'timestamp', 'source', 'workflowId', 'nodeId', 'nodeType',
+              'providerId', 'providerName', 'modelId', 'modelName', 'status', 'success', 'priceSnapshot', 'usage', 'taskId') if key in record}
+    record['source'] = 'mcp'
+    cutoff = int(time.time() * 1000) - 365 * 24 * 60 * 60 * 1000
+    for _ in range(8):
+        document = storage_service.get_document(_REQUEST_STATISTICS_DOCUMENT, [])
+        records = document['value'] if isinstance(document['value'], list) else []
+        retained = [item for item in records if item.get('timestamp', 0) >= cutoff]
+        if update_only:
+            existing = next((item for item in retained if (record.get('id') and item.get('id') == record['id']) or
+                             (record.get('taskId') and all(item.get(key) == record.get(key) for key in ('taskId', 'nodeId', 'workflowId')))), None)
+            if not existing:
+                return False
+            existing['usage'] = {**existing.get('usage', {}), **record.get('usage', {})}
+            existing['success'] = record.get('success') is True
+        else:
+            if any(item.get('id') == record['id'] for item in retained):
+                return True
+            retained.insert(0, record)
+        try:
+            storage_service.put_document(_REQUEST_STATISTICS_DOCUMENT, retained[:5000],
+                                         expected_updated_at=document['updatedAt'])
+            return True
+        except StorageDocumentConflict:
+            continue
+    return False
 
 
 def _number(value):

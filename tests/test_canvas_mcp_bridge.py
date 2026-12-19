@@ -579,7 +579,8 @@ class CanvasMcpServiceTests(unittest.TestCase):
         with running_server() as port, image_provider(fail_once='bad') as (endpoint, requests):
             app.storage_service.put_document('session', {
                 'models': [{'id': 'model', 'name': 'Image', 'modelId': 'gpt-image-1', 'protocol': 'openai',
-                            'taskType': 'image', 'providerIds': ['provider']}],
+                            'taskType': 'image', 'providerIds': ['provider'], 'referencePrices': [
+                                {'providerId': 'provider', 'unit': 'request', 'currency': 'USD', 'amount': 1}]}],
                 'providers': [{'id': 'provider', 'name': 'Image Provider', 'endpoint': endpoint, 'apikey': 'local-test-key'}],
             })
             created = self.call(port, 'create_workflow')
@@ -631,6 +632,12 @@ class CanvasMcpServiceTests(unittest.TestCase):
             self.assertEqual(copy_round['id'], recovered_round['id'])
             self.assertEqual(copy_round['selectedResultIds'], result_ids[::-1])
             self.assertEqual(len(requests), 3)
+            records = app.storage_service.get_document('request_statistics_mcp')['value']
+            self.assertEqual(len(records), 3)
+            self.assertEqual(len({record['id'] for record in records}), 3)
+            self.assertEqual(sum(record['success'] for record in records), 2)
+            self.assertTrue(all(record['source'] == 'mcp' and record['usage']['request'] == 1 for record in records))
+            self.assertTrue(all(record['priceSnapshot'][0]['price']['amount'] == 1 for record in records))
 
     def test_gif_and_svg_results_keep_their_bytes_in_history_and_mcp(self):
         from backend.services import canvas_mcp_app_data as app

@@ -3,6 +3,7 @@ import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileMime, modelFileRej
 import { normalizeVisualStyle, resolveVisualStyle, visualStyleKey, VISUAL_STYLE_FIELDS } from '../visual-style/visual-style.js';
 import { reserveRunCost } from './run-cost-guard.js';
 import { batchSweepResultKeys, batchSweepRoundFields, captureBatchSweepReferences, executeBatchSweepImageCombination, loadBatchSweepReferences, resolveBatchSweepRetry, runBatchSweepRound } from '../batch-sweep/batch-sweep-runner.js';
+import { createHistoricalRequestRecorder } from '../statistics/historical-request-cost.js';
 import { selectedBatchSweepImages } from '../batch-sweep/batch-sweep-selection.js';
 import { projectBatchSweepSource, readBatchSweepInputs } from '../batch-sweep/batch-sweep-inputs.js';
 import { resolveCommerceImageSetStyle } from '../ecommerce-image-set/commerce-art-direction.js';
@@ -1473,37 +1474,6 @@ export function createExecutionCoreApi({
         return { modelCfg, apiCfg, protocol };
     }
 
-    function recordProviderNodeRequest(node, apiCfg, modelCfg, url, responseOrOptions = {}, options = {}) {
-        const response = responseOrOptions && typeof responseOrOptions === 'object' && 'ok' in responseOrOptions
-            ? responseOrOptions
-            : null;
-        const finalOptions = response ? options : responseOrOptions;
-        recordNodeRequest({
-            nodeId: node?.id || '',
-            nodeType: node?.type || finalOptions?.nodeType || '',
-            providerId: apiCfg?.id || '',
-            providerName: apiCfg?.name || apiCfg?.id || '',
-            modelName: modelCfg?.name || modelCfg?.modelId || '',
-            modelId: modelCfg?.id || '',
-            url,
-            status: response ? response.status : finalOptions?.status,
-            success: response ? response.ok : finalOptions?.success === true
-        });
-    }
-
-    function createProviderRequestOutcomeRecorder(node, apiCfg, modelCfg, url, options = {}) {
-        let recorded = false;
-        return (success, extra = {}) => {
-            if (recorded) return;
-            recorded = true;
-            recordProviderNodeRequest(node, apiCfg, modelCfg, url, {
-                ...options,
-                ...extra,
-                success: success === true
-            });
-        };
-    }
-
     function getProviderRequestFailureStatus(error) {
         const status = Number(error?.serverResponse?.status ?? error?.details?.status);
         return Number.isFinite(status) ? status : undefined;
@@ -1511,16 +1481,17 @@ export function createExecutionCoreApi({
 
     async function runTrackedProviderRequest(node, apiCfg, modelCfg, url, requestFn, { onOutcome, ...options } = {}) {
         await reserveRunCost(state, node, modelCfg, apiCfg, options.costUsage);
-        const recordOutcome = createProviderRequestOutcomeRecorder(node, apiCfg, modelCfg, url, options);
+        const recordOutcome = createHistoricalRequestRecorder({ node, model: modelCfg, provider: apiCfg, url,
+            overrides: options.costUsage, recordRequest: recordNodeRequest });
         let result;
         try {
             result = await requestFn();
         } catch (error) {
-            recordOutcome(false, { status: getProviderRequestFailureStatus(error) });
+            recordOutcome(false, options.observedResult?.(), getProviderRequestFailureStatus(error));
             onOutcome?.(false, error);
             throw error;
         }
-        recordOutcome(true);
+        recordOutcome(true, options.observedResult?.() ?? result);
         onOutcome?.(true);
         return result;
     }
@@ -2582,7 +2553,7 @@ export function createExecutionCoreApi({
                         return publish({ assetKey: asset.asset_key, requestIndex: metadata?.requestIndex, imageIndex: metadata?.image_index, ...(metadata?.group ? { group: metadata.group } : {}) });
                     };
                     await executeBatchSweepImageCombination(node, combination, {
-                        state, signal, resolveMentions: resolveRequestMentions,
+                        state: { ...state, recordModelRequest: recordNodeRequest }, signal, resolveMentions: resolveRequestMentions,
                         requestProvider: request => fetchRef('/proxy', { method: 'POST', headers: getProxyHeaders(request.url, request.method, request.headers), body: request.body, signal: request.signal })
                     }, publishImage);
                 }
@@ -3067,7 +3038,7 @@ export function createExecutionCoreApi({
                             throw err;
                         }
 
-                        return { imageData, metadata: protocol === 'seedream' ? seedreamResultMetadata(result, response.headers) : undefined };
+                        return { imageData, payload: result, metadata: protocol === 'seedream' ? seedreamResultMetadata(result, response.headers) : undefined };
                     }, { nodeType: 'ImageGenerate', costUsage: { signal, settings, requestBody } });
 
                     const imageData = requestResult.imageData;
@@ -3262,7 +3233,7 @@ export function createExecutionCoreApi({
                             throw err;
                         }
                         return resultText;
-                    }, { nodeType: 'TextChat', costUsage: { signal } });
+                    }, { nodeType: 'TextChat', costUsage: { signal, requestBody }, observedResult: () => jsonResponse });
                 } else {
                     const headers = getProxyHeaders(url, 'POST', {
                         ...diagnosticHeaders,
@@ -3304,7 +3275,7 @@ export function createExecutionCoreApi({
                             throw err;
                         }
                         return resultText;
-                    }, { nodeType: 'TextChat', costUsage: { signal } });
+                    }, { nodeType: 'TextChat', costUsage: { signal, requestBody }, observedResult: () => jsonResponse });
                 }
 
                 if (!responseText) {

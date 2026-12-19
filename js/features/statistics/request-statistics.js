@@ -1,6 +1,8 @@
 /**
  * Tracks canvas and Agent provider requests and renders today's request statistics.
  */
+import { historicalRequestCost } from './historical-request-cost.js';
+import { roundReferenceCost } from '../execution/reference-pricing.js';
 const DEFAULT_STORAGE_KEY = 'cainflow_request_statistics';
 const DEFAULT_RETENTION_DAYS = 7;
 const MIN_RETENTION_DAYS = 1;
@@ -77,16 +79,19 @@ function normalizeRecord(raw = {}) {
         dayKey: safeText(raw.dayKey, getLocalDayKey(timestamp)),
         success: raw.success === true,
         status: raw.status != null && Number.isFinite(Number(raw.status)) ? Number(raw.status) : null,
-        source: raw.source === 'agent' ? 'agent' : 'canvas',
+        source: ['agent', 'mcp'].includes(raw.source) ? raw.source : 'canvas',
         purpose: safeText(raw.purpose, 'node'),
         modelId: safeText(raw.modelId),
         workflowId: safeText(raw.workflowId),
         nodeId: safeText(raw.nodeId),
         nodeType: safeText(raw.nodeType),
+        taskId: safeText(raw.taskId),
         providerId,
         providerName: safeText(raw.providerName, providerId),
         modelName: safeText(raw.modelName),
-        url: safeText(raw.url)
+        url: safeText(raw.url),
+        priceSnapshot: Array.isArray(raw.priceSnapshot) ? structuredClone(raw.priceSnapshot) : [],
+        usage: Object.fromEntries(Object.entries(raw.usage || {}).filter(([, value]) => Number.isFinite(value) && value >= 0))
     };
 }
 
@@ -111,7 +116,8 @@ export function createRequestStatisticsApi({
     state,
     documentRef = document,
     localStorageRef = localStorage,
-    storageKey = DEFAULT_STORAGE_KEY
+    storageKey = DEFAULT_STORAGE_KEY,
+    loadBackendRecords
 }) {
     let initialized = false;
     let sortBy = 'requestCount';
@@ -188,10 +194,17 @@ export function createRequestStatisticsApi({
         modelName = '',
         url = '',
         status = null,
-        success = false
+        success = false, priceSnapshot, usage, timestamp = Date.now(), taskId = '', updateOnly = false
     } = {}) {
         initialize();
-        const timestamp = Date.now();
+        if (updateOnly) {
+            const existing = getRecords().find(item => id ? item.id === id : taskId && item.taskId === taskId && item.nodeId === nodeId && item.workflowId === workflowId);
+            if (!existing) return null;
+            existing.usage = { ...existing.usage, ...usage };
+            existing.success = success;
+            persist();
+            return existing;
+        }
         const normalizedProviderId = safeText(providerId, safeText(providerName, 'unknown'));
         const record = normalizeRecord({
             id: id || `req_${timestamp}_${Math.random().toString(36).slice(2, 8)}`,
@@ -205,7 +218,7 @@ export function createRequestStatisticsApi({
             providerId: normalizedProviderId,
             providerName: safeText(providerName, normalizedProviderId),
             modelName,
-            url
+            url, priceSnapshot, usage, taskId
         });
         if (!record) return null;
         const existing = getRecords().find(item => item.id === record.id);
@@ -219,6 +232,36 @@ export function createRequestStatisticsApi({
             render();
         }
         return record;
+    }
+
+    async function refreshBackendRecords() {
+        initialize();
+        if (!loadBackendRecords) return;
+        try {
+            const records = await loadBackendRecords(retentionDays);
+            if (!Array.isArray(records)) return;
+            const byId = new Map(getRecords().map(record => [record.id, record]));
+            for (const raw of records) {
+                const record = normalizeRecord(raw);
+                if (record && (record.source === 'mcp' || !byId.has(record.id))) byId.set(record.id, record);
+            }
+            state.requestStatistics = [...byId.values()].sort((left, right) => right.timestamp - left.timestamp);
+            pruneExpiredRecords(); prune(); persist(); render();
+        } catch { /* Local statistics remain available if the backend is offline. */ }
+    }
+
+    function summarizeCosts(records) {
+        const totals = {}, unknown = { items: 0 };
+        for (const record of records) {
+            const cost = historicalRequestCost(record.priceSnapshot, record.usage);
+            for (const [currency, amount] of Object.entries(cost.totals)) totals[currency] = roundReferenceCost((totals[currency] || 0) + amount);
+            unknown.items += cost.unknown.length;
+        }
+        return { totals, unknown: unknown.items };
+    }
+
+    function formatCosts(cost) {
+        return [...Object.entries(cost.totals).map(([currency, amount]) => `${currency} ${amount}`), `未知费用 ${cost.unknown} 项`].join(' · ');
     }
 
     function getDaySummary(dayKey = selectedDayKey) {
@@ -241,18 +284,30 @@ export function createRequestStatisticsApi({
                 total: 0,
                 success: 0,
                 failed: 0,
-                successRate: 0
+                successRate: 0, records: []
             };
             current.total += 1;
+            current.records.push(record);
             if (record.success) current.success += 1;
             else current.failed += 1;
             current.successRate = calculateSuccessRate(current.success, current.total);
             providersById.set(key, current);
         });
 
+        const sources = Object.fromEntries(['canvas', 'agent', 'mcp'].map(source => [source, records.filter(record => record.source === source).length]));
+        const sourceCosts = Object.fromEntries(Object.keys(sources).map(source => [source, summarizeCosts(records.filter(record => record.source === source))]));
+        const providers = Array.from(providersById.values()).map(({ records: providerRecords, ...provider }) => {
+            const models = new Map();
+            for (const record of providerRecords) {
+                const key = record.modelId || record.modelName || 'unknown';
+                if (!models.has(key)) models.set(key, { name: record.modelName || record.modelId || '未知模型', rows: [] });
+                models.get(key).rows.push(record);
+            }
+            return { ...provider, cost: summarizeCosts(providerRecords), models: [...models.values()].map(({ name, rows }) => ({ name, total: rows.length, cost: summarizeCosts(rows) })) };
+        });
         return {
             total,
-            sources: { agent: records.filter(record => record.source === 'agent').length, canvas: records.filter(record => record.source !== 'agent').length },
+            sources, sourceCosts, cost: summarizeCosts(records),
             success,
             failed,
             successRate: calculateSuccessRate(success, total),
@@ -260,7 +315,7 @@ export function createRequestStatisticsApi({
             dayLabel: formatDayLabel(selectedDayKey),
             earliestDayKey: getEarliestViewableDayKey(retentionDays),
             todayKey: getLocalDayKey(),
-            providers: sortProviders(Array.from(providersById.values()), sortBy)
+            providers: sortProviders(providers, sortBy)
         };
     }
 
@@ -281,7 +336,11 @@ export function createRequestStatisticsApi({
         if (titleEl) titleEl.textContent = `${summary.dayLabel}请求统计`;
         if (totalEl) totalEl.textContent = String(summary.total);
         const sourcesEl = documentRef.getElementById('statistics-source-counts');
-        if (sourcesEl) sourcesEl.textContent = `画布 ${summary.sources.canvas} · Agent ${summary.sources.agent}`;
+        if (sourcesEl) sourcesEl.textContent = `画布 ${summary.sources.canvas} · Agent ${summary.sources.agent} · MCP ${summary.sources.mcp}`;
+        const costEl = documentRef.getElementById('statistics-reference-cost');
+        if (costEl) costEl.textContent = formatCosts(summary.cost);
+        const sourceCostsEl = documentRef.getElementById('statistics-source-costs');
+        if (sourceCostsEl) sourceCostsEl.textContent = [['canvas', '画布'], ['agent', 'Agent'], ['mcp', 'MCP']].map(([source, label]) => `${label}：${formatCosts(summary.sourceCosts[source])}`).join('\n');
         if (rateEl) {
             rateEl.textContent = summary.total ? `${summary.successRate}%` : '0%';
             rateEl.title = `成功 ${summary.success} 次，失败 ${summary.failed} 次`;
@@ -334,6 +393,8 @@ export function createRequestStatisticsApi({
                             <span>成功率 ${provider.successRate}%</span>
                             <span>成功 ${provider.success} / 失败 ${provider.failed}</span>
                         </div>
+                        <div class="statistics-provider-meta">${escapeHtml(formatCosts(provider.cost))}</div>
+                        <details><summary>模型统计</summary>${provider.models.map(model => `<div class="statistics-provider-meta">${escapeHtml(model.name)} · ${model.total} 次 · ${escapeHtml(formatCosts(model.cost))}</div>`).join('')}</details>
                     </div>
                 </div>
             `;
@@ -360,11 +421,13 @@ export function createRequestStatisticsApi({
         selectedDayKey = clampViewDayKey(selectedDayKey, retentionDays);
         persist();
         render();
+        void refreshBackendRecords();
         return retentionDays;
     }
 
     return {
         initialize,
+        refreshBackendRecords,
         recordRequest,
         recordNodeRequest: recordRequest,
         render,

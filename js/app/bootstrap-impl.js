@@ -621,7 +621,19 @@ function getRequestStatisticsApi() {
         registry.requestStatisticsApi = createRequestStatisticsApi({
             state,
             documentRef: document,
-            localStorageRef: diskStorage
+            localStorageRef: diskStorage,
+            loadBackendRecords: async retentionDays => {
+                const path = '/api/storage/documents/request_statistics_mcp';
+                const response = await fetch(path);
+                if (!response.ok) return [];
+                const document = await response.json();
+                const records = Array.isArray(document.value) ? document.value : [];
+                const cutoff = new Date(); cutoff.setHours(0, 0, 0, 0); cutoff.setDate(cutoff.getDate() - retentionDays + 1);
+                const retained = records.filter(record => record.timestamp >= cutoff.getTime());
+                if (retained.length !== records.length) await fetch(path, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ expectedUpdatedAt: document.updatedAt, value: retained }) });
+                return retained;
+            }
         });
     }
     return registry.requestStatisticsApi;
