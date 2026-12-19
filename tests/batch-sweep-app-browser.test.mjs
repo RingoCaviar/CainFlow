@@ -76,6 +76,14 @@ test('batch matrix uses the ordinary run entry and publishes results only after 
         await app.evaluate("document.querySelectorAll('.batch-contact-sheet .batch-contact-card input[type=checkbox]')[1].click();document.querySelectorAll('.batch-contact-sheet .batch-contact-card input[type=checkbox]')[0].click()");
         await app.evaluate("[...document.querySelectorAll('.batch-contact-sheet button')].find(button=>button.textContent==='并排对比').click()");
         await app.waitFor("document.querySelector('.batch-contact-grid.is-comparison')?.children.length===2");
+        await app.evaluate("[...document.querySelectorAll('.batch-contact-toolbar button')].find(button=>button.textContent==='Agent 对比审图').click()");
+        await app.waitFor("document.querySelectorAll('#prompt-agent-references .prompt-agent-reference').length===2");
+        assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#prompt-agent-references .prompt-agent-reference img')].map(image=>image.alt.split('：').at(-1))"), ['two', 'one']);
+        await app.waitFor("!document.querySelector('.batch-contact-sheet[open]')");
+        await app.evaluate("document.querySelector('#matrix [data-batch-contact-open]').click()");
+        await app.waitFor("document.querySelectorAll('.batch-contact-sheet .batch-contact-card input[type=checkbox]').length===2");
+        assert.equal(await app.evaluate("document.querySelectorAll('.batch-contact-sheet .batch-contact-card input:checked').length"), 0, 'visual review does not confirm downstream selection');
+        await app.evaluate("document.querySelectorAll('.batch-contact-sheet .batch-contact-card input[type=checkbox]')[1].click();document.querySelectorAll('.batch-contact-sheet .batch-contact-card input[type=checkbox]')[0].click()");
         await app.evaluate("[...document.querySelectorAll('.batch-contact-sheet button')].find(button=>button.textContent==='确认选图').click()");
         await app.waitFor("!document.querySelector('.batch-contact-sheet[open]')");
         await app.evaluate("document.querySelector('#matrix [data-batch-contact-open]').click()");

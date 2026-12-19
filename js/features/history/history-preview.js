@@ -349,7 +349,21 @@ export function createHistoryPreviewApi({
         if (!isVideo && actionHost && createImageResultActions) {
             const actions = createImageResultActions({
                 name: `历史图片 ${item.id}`, historyId: item.id, historyVersion: item.fileVersion, assetKey: item.imageAssetKey,
-                readOriginal: async () => (await getFullHistoryItem(item))?.image || '',
+                historyPrompt: item.prompt, historyModel: item.model,
+                readOriginal: async () => {
+                    if (item.fileVersion) {
+                        const blob = await getHistoryImageBlob(item.id, { fileVersion: item.fileVersion });
+                        if (!(blob instanceof Blob)) return '';
+                        return new Promise((resolve, reject) => {
+                            const reader = new windowRef.FileReader();
+                            reader.onload = () => resolve(reader.result);
+                            reader.onerror = reject;
+                            reader.readAsDataURL(blob);
+                        });
+                    }
+                    const original = await getFullHistoryItem(item);
+                    return original?.image || '';
+                },
                 isCurrent: () => token === previewState.loadToken && previewState.currentItem?.id === item.id,
                 beforeHandoff: () => { closeHistoryPreview(); onImageHandoff(); },
                 restoreFocus: () => actionHost.querySelector('[data-result-action=preview]')?.focus({ preventScroll: true })

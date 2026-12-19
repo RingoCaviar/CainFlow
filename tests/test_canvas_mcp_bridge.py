@@ -185,6 +185,8 @@ class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('imported[].nodeId', tools['import_history'].description)
         self.assertIn('list_workflows', tools)
         self.assertTrue({'list_snapshots', 'create_snapshot', 'derive_snapshot'}.issubset(tools))
+        for name in ('read_visual_review', 'get_visual_review_image', 'preview_visual_refinement', 'apply_visual_refinement'):
+            self.assertTrue({'workflowId', 'revision'}.issubset(tools[name].input_schema['required']))
         self.assertTrue({'restore_snapshot', 'delete_snapshot', 'prepare_restore_snapshot', 'update_snapshot'}.isdisjoint(tools))
         for name in ('create_snapshot', 'derive_snapshot'):
             self.assertTrue({'workflowId', 'revision'}.issubset(tools[name].input_schema['required']))
@@ -434,6 +436,39 @@ class CanvasMcpServiceTests(unittest.TestCase):
         keys = ['media:' + hashlib.sha256(original).hexdigest() for original in originals]
         return paths, originals, items, keys
 
+    def test_visual_review_pins_history_compares_in_order_and_applies_edit(self):
+        import base64
+        from backend.services import canvas_mcp_app_data as app
+        with running_server() as port:
+            app.storage_service.put_document('session', {
+                'models': [{'id': 'model', 'name': 'Image', 'modelId': 'gpt-image-1', 'protocol': 'openai',
+                            'taskType': 'image', 'providerIds': ['provider']}],
+                'providers': [{'id': 'provider', 'name': 'Image Provider', 'endpoint': 'https://fixture.test/v1', 'apikey': 'fixture'}],
+            })
+            created = self.call(port, 'create_workflow')
+            scope = {key: created[key] for key in ('workflowId', 'revision')}
+            paths, originals, items, keys = self.prepare_history_pair(port)
+            targets = [{'historyId': item['id'], 'historyVersion': item['fileVersion']} for item in items[::-1]]
+            result = self.call(port, 'read_visual_review', {**scope, 'targets': targets})
+            self.assertEqual([row['historyId'] for row in result['snapshot']['targets']], [str(item['id']) for item in items[::-1]])
+            self.assertIn('生成参数', result['snapshot']['targets'][0]['missing'])
+            image = self.call(port, 'get_visual_review_image', {**scope, 'target': targets[0]})
+            self.assertEqual(base64.b64decode(image['data']), originals[1])
+            arguments = {**scope, 'targets': targets, 'strategy': 'edit', 'targetIndex': 0, 'refinement': '突出轮廓'}
+            preview = self.call(port, 'preview_visual_refinement', arguments)
+            self.assertEqual(preview['plan']['steps'][0]['assetKey'], keys[1])
+            applied = self.call(port, 'apply_visual_refinement', arguments)
+            canvas = self.call(port, 'read_canvas', {'workflowId': scope['workflowId']})
+            imported = next(node for node in canvas['nodes'] if node['type'] == 'ImageImport')
+            self.assertEqual(imported['assets'], [keys[1]])
+            self.assertNotEqual(applied['revision'], scope['revision'])
+            scope['revision'] = applied['revision']
+            paths[1].write_bytes(originals[0])
+            status, _ = external(port, 'get_visual_review_image', {**scope, 'target': targets[0]})
+            self.assertNotEqual(status, 200)
+            self.assertEqual(self.call(port, 'get_visual_review_image', {**scope, 'target': {
+                'sourceNodeId': imported['id'], 'assetKey': keys[1]}})['data'], image['data'])
+
     def test_batch_history_import_reopens_with_each_original_owned_by_its_node(self):
         from backend.services import canvas_mcp_app_data as app
 
@@ -620,6 +655,17 @@ class CanvasMcpServiceTests(unittest.TestCase):
             recovered_node = next(item for item in recovered['nodes'] if item['type'] == 'BatchSweep')
             recovered_round = recovered_node['batchSweepRound']
             result_ids = [item['id'] for combination in recovered_round['combinations'] for item in combination['results'] if item.get('assetKey')]
+            review_scope = {'workflowId': scope['workflowId'], 'revision': recovered['revision']}
+            targets = [{'sourceNodeId': recovered_node['id'], 'roundId': recovered_round['id'],
+                        'resultId': item['id'], 'assetKey': item['assetKey']}
+                       for combination in recovered_round['combinations'] for item in combination['results'] if item.get('assetKey')][::-1]
+            reviewed = self.call(port, 'read_visual_review', {**review_scope, 'targets': targets})
+            self.assertEqual([item['resultId'] for item in reviewed['snapshot']['targets']], result_ids[::-1])
+            self.assertFalse(recovered_round.get('selectedResultIds'))
+            wrong_round = {**targets[0], 'roundId': 'wrong'}
+            status, _ = external(port, 'get_visual_review_image', {**review_scope, 'target': wrong_round})
+            self.assertNotEqual(status, 200)
+            self.assertTrue(self.call(port, 'get_visual_review_image', {**review_scope, 'target': targets[0]})['data'])
             selected = self.call(port, 'edit_canvas', {'workflowId': scope['workflowId'], 'revision': recovered['revision'], 'plan': {'version': 1, 'steps': [
                 {'id': 'selected', 'nodeId': recovered_node['id'], 'type': 'BatchSweep', 'execute': False,
                  'parameters': {'batchSweepSelection': {'roundId': recovered_round['id'], 'resultIds': result_ids[::-1], 'confirmed': True}}}

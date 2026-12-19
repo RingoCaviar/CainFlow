@@ -7,6 +7,23 @@ import { withAppBrowser } from './helpers/app-browser.mjs';
 
 const session = { autoCheckUpdatesOnLoad: false, nodes: [], connections: [], providers: [{ id: 'p', name: 'test', endpoint: 'https://controlled.test/v1', apikey: 'test' }], models: [{ id: 'chat', name: 'test', modelId: 'chat', protocol: 'openai', taskType: 'chat', providerIds: ['p'] }] };
 
+test('history visual review captures the pinned original without an originating workflow', { timeout: 30000 }, async () => {
+    await withAppBrowser(session, async app => {
+        const original = await readFile(new URL('./fixtures/reference-red.png', import.meta.url));
+        await writeFile(join(app.server.dataDir, 'exports', 'review-me.png'), original);
+        await app.evaluate("document.getElementById('btn-history').click()");
+        await app.waitFor("!!document.querySelector('#history-list .history-card')");
+        await app.evaluate("document.querySelector('#history-list .history-card').click()");
+        await app.waitFor("!!document.querySelector('#history-preview-modal:not(.hidden)')");
+        await app.evaluate("document.querySelector('#history-image-result-actions [data-result-action=more]').click()");
+        await app.evaluate("document.querySelector('.image-result-menu [data-result-action=review]').click()");
+        await app.waitFor("document.querySelectorAll('#prompt-agent-references .prompt-agent-reference img').length === 1");
+        assert.equal(await app.evaluate("document.querySelector('#prompt-agent-references .prompt-agent-reference img').src"),
+            'data:image/png;base64,' + original.toString('base64'));
+        assert.equal(await app.evaluate("document.getElementById('history-preview-modal').classList.contains('hidden')"), true);
+    });
+});
+
 test('history batch button toggles selection and toolbar fits narrow sidebars', { timeout: 30000 }, async () => {
     await withAppBrowser(session, async app => {
         await writeFile(join(app.server.dataDir, 'exports', 'select-me.png'), await readFile(new URL('./fixtures/reference-red.png', import.meta.url)));

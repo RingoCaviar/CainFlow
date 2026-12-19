@@ -7,7 +7,7 @@ import { isNodeDisabled, isNodeFrozen } from '../../nodes/execution-mode.js';
 const fieldLabels = { aspectRatio: '宽高比', resolution: '分辨率', customWidth: '宽度', customHeight: '高度', count: '生成次数',
     quality: '质量', moderation: '内容审核', background: '背景', search: '联网搜索' };
 
-export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave, readResultAsset, onChange, runToNode }) {
+export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave, readResultAsset, createImageResultActions, onChange, runToNode }) {
     const root = node.el.querySelector('[data-batch-sweep-settings]');
     const summary = node.el.querySelector('[data-batch-sweep-summary]');
     const resultRoot = node.el.querySelector('[data-batch-sweep-results]');
@@ -91,12 +91,12 @@ export function bindBatchSweepNode(node, { state, pushHistory, scheduleSave, rea
                     const image = images.length === assets.length ? images[assets.indexOf(result.assetKey)] : null;
                     if (!image || typeof image !== 'string') continue;
                     const thumbnail = create('img'); thumbnail.src = image; thumbnail.alt = item.prompt;
-                    const trigger = button('', () => openBatchContactSheet(node, { pushHistory, scheduleSave, readResultAsset, onChange, opener: trigger, onRetry: retry }));
+                    const trigger = button('', () => openBatchContactSheet(node, { pushHistory, scheduleSave, readResultAsset, createImageResultActions, onChange, opener: trigger, onRetry: retry }));
                     trigger.setAttribute('aria-label', `挑图：${item.prompt}`);
                     trigger.append(thumbnail); grid.append(trigger);
                 }
                 resultRoot.append(grid);
-                const open = button('挑图灯箱', () => openBatchContactSheet(node, { pushHistory, scheduleSave, readResultAsset, onChange, opener: open, onRetry: retry }));
+                const open = button('挑图灯箱', () => openBatchContactSheet(node, { pushHistory, scheduleSave, readResultAsset, createImageResultActions, onChange, opener: open, onRetry: retry }));
                 open.dataset.batchContactOpen = '';
                 resultRoot.append(open);
                 const recoverable = round.combinations.filter(item => ['waiting', 'running', 'cancelled', 'failed'].includes(item.status));

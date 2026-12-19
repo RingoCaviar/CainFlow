@@ -1,7 +1,7 @@
 import { batchSweepResults, confirmBatchSweepSelection, selectedBatchSweepAssets, updateBatchSweepReview } from './batch-sweep-selection.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 
-export function openBatchContactSheet(node, { pushHistory, scheduleSave, readResultAsset, onChange, opener, onRetry }) {
+export function openBatchContactSheet(node, { pushHistory, scheduleSave, readResultAsset, createImageResultActions, onChange, opener, onRetry }) {
     const document = node.el.ownerDocument;
     const roundId = node.data.batchSweepRound?.id;
     if (!roundId || document.querySelector('.batch-contact-sheet[open]')) return;
@@ -14,6 +14,7 @@ export function openBatchContactSheet(node, { pushHistory, scheduleSave, readRes
     const heading = create('h2', '挑图灯箱');
     const header = create('header'); header.append(heading, button('关闭', () => dialog.close()));
     const toolbar = create('div'); toolbar.className = 'batch-contact-toolbar';
+    const reviewSelection = create('div');
     const filter = create('select'); filter.className = 'ui-select'; filter.setAttribute('aria-label', '筛选实验结果');
     for (const [value, title] of [['all', '全部结果'], ['remaining', '未淘汰'], ['starred', '星标'], ['rejected', '已淘汰']]) {
         const option = create('option', title); option.value = value; filter.append(option);
@@ -59,6 +60,34 @@ export function openBatchContactSheet(node, { pushHistory, scheduleSave, readRes
             });
         }
     }
+    function reviewAction(results, label) {
+        if (!createImageResultActions || !results.length) return null;
+        const isCurrent = () => dialog.open && node.el.isConnected && round()?.id === roundId && results.every(result =>
+            batchSweepResults(round()).some(current => current.id === result.id && current.assetKey === result.assetKey));
+        const action = createImageResultActions({
+            name: label, sourceNodeId: node.id,
+            isCurrent, beforeHandoff: () => dialog.close(),
+            async readReviewBatch() {
+                const captured = [];
+                for (const result of results) {
+                    const index = batchSweepResults(round()).findIndex(current => current.id === result.id);
+                    const asset = await readResultAsset(result.assetKey);
+                    const image = asset instanceof Blob ? await new Promise((resolve, reject) => {
+                        const reader = new document.defaultView.FileReader();
+                        reader.onload = () => resolve(reader.result);
+                        reader.onerror = reject;
+                        reader.readAsDataURL(asset);
+                    }) : asset;
+                    captured.push({ name: result.prompt, sourceNodeId: node.id, sourcePort: 'image',
+                        sourceImageIndex: Math.max(index, 0), assetKey: result.assetKey, roundId, resultId: result.id, image });
+                }
+                return isCurrent() ? captured : [];
+            }
+        }, { compact: true });
+        const review = action.element.querySelector('[data-result-action="review"]');
+        if (review) review.textContent = label;
+        return review;
+    }
     function render() {
         if (round()?.id !== roundId) { status.textContent = '实验轮次已变化，请重新打开灯箱'; confirm.disabled = true; return; }
         const current = round();
@@ -67,6 +96,12 @@ export function openBatchContactSheet(node, { pushHistory, scheduleSave, readRes
         resume.disabled = disabled;
         const stars = current.starredResultIds || [], rejected = current.rejectedResultIds || [];
         const results = batchSweepResults(current);
+        reviewSelection.replaceChildren();
+        const selected = draft.map(id => results.find(result => result.id === id));
+        if (selected.length && selected.every(result => result?.assetKey && !missingAssets.has(result.assetKey))) {
+            const review = reviewAction(selected, selected.length > 1 ? 'Agent 对比审图' : 'Agent 审图');
+            if (review) reviewSelection.append(review);
+        }
         let visible = results.filter(result => filter.value === 'starred' ? stars.includes(result.id) : filter.value === 'rejected' ? rejected.includes(result.id) : filter.value === 'remaining' ? !rejected.includes(result.id) : true);
         if (comparison) visible = draft.map(id => results.find(result => result.id === id)).filter(Boolean);
         if (zoomId) visible = results.filter(result => result.id === zoomId);
@@ -88,6 +123,10 @@ export function openBatchContactSheet(node, { pushHistory, scheduleSave, readRes
             } else card.append(create('p', '缺失或失败的结果位置'));
             card.append(create('p', `${result.modelId} · ${result.prompt}`));
             const actions = create('div'); actions.className = 'batch-contact-actions';
+            if (available) {
+                const review = reviewAction([result], 'Agent 审图');
+                if (review) actions.append(review);
+            }
             const selection = create('input'); selection.type = 'checkbox'; selection.checked = draft.includes(result.id);
             selection.disabled = disabled || (!available && !selection.checked); selection.dataset.contactKey = `${result.id}:select`;
             selection.addEventListener('change', () => {
@@ -111,7 +150,7 @@ export function openBatchContactSheet(node, { pushHistory, scheduleSave, readRes
         if (focus) [...grid.querySelectorAll('[data-contact-key]')].find(control => control.dataset.contactKey === focus)?.focus({ preventScroll: true });
     }
     filter.addEventListener('change', () => { comparison = false; zoomId = ''; render(); });
-    toolbar.append(filter, compare);
+    toolbar.append(filter, compare, reviewSelection);
     const footer = create('footer'); footer.append(status, resume, confirm);
     dialog.append(header, toolbar, grid, footer);
     document.body.append(dialog);
