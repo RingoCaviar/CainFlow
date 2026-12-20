@@ -301,6 +301,7 @@ html:root #canvas-container .node:is(.image-first-card, .node-text) > .node-port
     inset: 0;
     display: grid;
     grid-template-columns: 62px 62px;
+    grid-template-rows: minmax(0, 1fr);
     justify-content: space-between;
     align-items: center;
     box-sizing: border-box;
@@ -314,7 +315,23 @@ html:root #canvas-container .node:is(.image-first-card, .node-text) > .node-port
 
 .node:is(.image-first-card, .node-text) > .node-ports-row .node-inputs-section { grid-column: 1; align-self: center; }
 .node:is(.image-first-card, .node-text) > .node-ports-row .node-outputs-section { grid-column: 2; width: 100%; align-self: center; }
-.node:is(.image-first-card, .node-text) > .node-ports-row .port-dot { pointer-events: auto; }
+/* Each column keeps its natural spacing until the card is shorter than its ports. */
+.node:is(.image-first-card, .node-text) > .node-ports-row :is(.node-inputs-section, .node-outputs-section) {
+    min-height: 0;
+    max-height: 100%;
+}
+.node:is(.image-first-card, .node-text) > .node-ports-row .node-port {
+    min-height: 0;
+    height: 40.4px; /* 36.4px dot plus vertical padding */
+    box-sizing: border-box;
+}
+.node:is(.image-first-card, .node-text) > .node-ports-row .port-dot {
+    pointer-events: auto;
+    max-height: 100%;
+}
+/* Clip at the seam even when the dot's height falls below its normal diameter. */
+.node:is(.image-first-card, .node-text) > .node-ports-row .input .port-dot { clip-path: inset(0 50% 0 0); }
+.node:is(.image-first-card, .node-text) > .node-ports-row .output .port-dot { clip-path: inset(0 0 0 50%); }
 .node:is(.image-first-card, .node-text) > .node-ports-row .port-label { white-space: normal; overflow-wrap: anywhere; }
 
 html:root #canvas-container .node.image-first-card > .node-body {

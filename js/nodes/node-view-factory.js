@@ -939,7 +939,7 @@ function renderTextChatBody(id, restoreData, models, providers) {
                 <summary><span>系统提示语</span><span class="node-chat-system-summary" id="${id}-system-summary">${escapeHtml(systemSummary)}</span></summary>
                 <textarea id="${id}-sysprompt" aria-label="系统提示语（可选）" placeholder="设定 AI 的角色或背景..." rows="4"${getTextareaHeightStyle(rd, 'sysprompt')}>${escapeHtml(systemPrompt)}</textarea></details>
             <details class="node-chat-option-guide" id="${id}-option-help"><summary>选项说明</summary>
-                <p>联网搜索：可随时开关，切换模型后保留选择。当前仅 Google 接口已接入联网搜索，仍需模型服务支持。</p>
+                <p>联网搜索：开启后会按当前接口发送搜索参数，实际搜索需要模型和供应商支持。切换模型后保留选择。</p>
                 <p>复用上次回复：运行工作流时复用成功回复并跳过上游；单独运行此节点可更新。首次仍会生成。</p>
             </details>
         </section>

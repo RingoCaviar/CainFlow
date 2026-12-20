@@ -245,14 +245,15 @@ test('saved NewAPI image generation submits, polls, and stores the returned orig
 });
 
 test('saved conversation exposes plain reply text and encodes the restored editor representation', async () => {
-    const node = { id: 'chat', type: 'TextChat', apiConfigId: 'chat-model', providerId: 'provider', prompt: 'Reply in plain text' };
+    const node = { id: 'chat', type: 'TextChat', apiConfigId: 'chat-model', providerId: 'provider', prompt: 'Reply in plain text', search: true };
     const run = await executeSavedWorkflow({ document: document([node]),
         models: [{ id: 'chat-model', modelId: 'gpt-4o', taskType: 'chat', protocol: 'openai', providerIds: ['provider'] }],
         providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
         async requestProvider({ url, body }) {
-            assert.equal(url, 'https://controlled.test/v1/chat/completions');
-            assert.equal(JSON.parse(body).messages[0].content, 'Reply in plain text');
-            return Response.json({ choices: [{ message: { content: '<b>Literal reply</b>\nNext line' } }] });
+            assert.equal(url, 'https://controlled.test/v1/responses');
+            assert.equal(JSON.parse(body).input[0].content[0].text, 'Reply in plain text');
+            assert.deepEqual(JSON.parse(body).tools, [{ type: 'web_search' }]);
+            return Response.json({ output: [{ type: 'web_search_call', status: 'completed' }], output_text: '<b>Literal reply</b>\nNext line' });
         }
     });
     assert.equal(run.outcome, 'completed', JSON.stringify(run.nodeResults.map(result => result.failureCategory)));

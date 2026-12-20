@@ -48,22 +48,41 @@ export function isArkChatProtocol(protocol) {
     return protocol === 'ark-chat' || protocol === 'ark-responses';
 }
 
-export function resolveChatRequestTarget({ provider, model, protocol, attachments = [] }) {
+export function resolveChatRequestTarget({ provider, model, protocol, attachments = [], searchEnabled = false }) {
     const arkProtocol = getArkModelProtocol(provider, 'chat', protocol) || protocol;
     const url = resolveProviderUrl(provider, { ...model, protocol: arkProtocol }, 'chat');
     if (isArkChatProtocol(arkProtocol)) {
         return { protocol: arkProtocol === 'ark-responses' ? 'responses' : 'openai', url, ark: true };
     }
     const target = URL.canParse(url) ? new URL(url) : null;
-    if (protocol === 'openai' && target?.origin === 'https://api.openai.com') {
-        const explicitResponses = /^\/v1\/responses\/?$/.test(target.pathname);
+    if (protocol === 'openai' && target && /\/responses\/?$/.test(target.pathname)) {
+        return { protocol: 'responses', url };
+    }
+    const official = target?.origin === 'https://api.openai.com';
+    if (searchEnabled && protocol === 'openai' && target) {
+        const searchModel = /^(?:gpt-5-search-api|gpt-4o(?:-mini)?-search-preview)(?:-\d{4}-\d{2}-\d{2})?$/.test(model.modelId);
+        // Standard GPT models need the hosted search tool, even through a relay.
+        if (!searchModel && provider.autoComplete === false && provider.responsesEndpoint) {
+            const endpoint = URL.canParse(provider.responsesEndpoint) ? new URL(provider.responsesEndpoint) : null;
+            if (!endpoint || !['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) {
+                throw new ChatRequestPlanError('invalid_configuration', '请检查供应商的 Responses 地址。');
+            }
+            return { protocol: 'responses', url: endpoint.href };
+        }
+        if (!searchModel && provider.autoComplete !== false && (official || /^gpt-/i.test(model.modelId))
+            && /\/chat\/completions\/?$/i.test(target.pathname)) {
+            target.pathname = target.pathname.replace(/\/chat\/completions\/?$/i, '/responses');
+            return { protocol: 'responses', url: target.href };
+        }
+    }
+    if (protocol === 'openai' && official) {
         const profile = getOpenAIChatCapabilities({ model, provider, protocol });
         const requiresResponses = attachments.some(file => {
             const mimeType = modelFileMime(file);
             return mimeType !== 'application/pdf' && !mimeType.startsWith('image/');
         });
-        if (explicitResponses || requiresResponses || (attachments.length && profile?.chatCompletions === false)) {
-            return { protocol: 'responses', url: explicitResponses ? url : new URL('/v1/responses', target).href };
+        if (requiresResponses || (attachments.length && profile?.chatCompletions === false)) {
+            return { protocol: 'responses', url: new URL('/v1/responses', target).href };
         }
     }
     return { protocol: protocol === 'google' ? 'google' : 'openai', url };
@@ -200,7 +219,32 @@ function applyOpenAIChatLimits(body, capabilities, protocol) {
     }
 }
 
-function buildGoogleBody({ messages, systemPrompt, media, attachments, searchEnabled }) {
+function applyChatSearch(body, protocol, url) {
+    if (protocol === 'openai') {
+        const host = URL.canParse(url) ? new URL(url).hostname : '';
+        if (/^dashscope(?:-intl|-us)?\.aliyuncs\.com$/.test(host)) body.enable_search = true;
+        else body.web_search_options ??= {};
+        return;
+    }
+    const tools = body.tools ?? [];
+    if (!Array.isArray(tools)) throw new ChatRequestPlanError('unsupported_parameter', '联网搜索需要 tools 参数为数组。');
+    if (protocol === 'google') {
+        if (!tools.some(tool => tool?.googleSearch || tool?.google_search)) body.tools = [...tools, { googleSearch: {} }];
+        return;
+    }
+    const search = tools.find(tool => /^web_search(?:_preview)?(?:_\d{4}_\d{2}_\d{2})?$/.test(tool?.type));
+    if (!search) {
+        const tool = { type: 'web_search' };
+        const options = body.web_search_options;
+        if (options?.search_context_size) tool.search_context_size = options.search_context_size;
+        if (options?.user_location?.approximate) tool.user_location = { ...options.user_location.approximate, type: 'approximate' };
+        body.tools = [...tools, tool];
+    }
+    delete body.web_search_options;
+    body.tool_choice ??= body.tools.length === 1 ? 'required' : { type: search?.type || 'web_search' };
+}
+
+function buildGoogleBody({ messages, systemPrompt, media, attachments }) {
     const lastUserIndex = messages.map((item) => item.role).lastIndexOf('user');
     const contents = messages.map((message, index) => ({
         role: message.role === 'assistant' ? 'model' : 'user',
@@ -215,7 +259,6 @@ function buildGoogleBody({ messages, systemPrompt, media, attachments, searchEna
     }));
     const body = { contents };
     if (systemPrompt) body.systemInstruction = { parts: [{ text: systemPrompt }] };
-    if (searchEnabled) body.tools = [{ googleSearch: {} }];
     return body;
 }
 
@@ -233,7 +276,7 @@ export function createChatRequestPlan({
     thinking
 }) {
     if (!provider || !model) throw new ChatRequestPlanError('invalid_configuration', '缺少对话模型或 Provider 配置');
-    const { protocol: effectiveProtocol, url, ark } = resolveChatRequestTarget({ provider, model, protocol, attachments });
+    const { protocol: effectiveProtocol, url, ark } = resolveChatRequestTarget({ provider, model, protocol, attachments, searchEnabled });
     const official = protocol === 'openai' ? getOpenAIChatCapabilities({ model, provider, protocol }) : null;
     if (official?.chatCompletions === false && effectiveProtocol !== 'responses') {
         throw new ChatRequestPlanError('unsupported_model', `${model.modelId} 仅支持 Responses API，请选择支持 Chat Completions 的对话模型。`);
@@ -258,12 +301,22 @@ export function createChatRequestPlan({
     if (attachments.length && messageField) {
         throw fileAttachmentError(`自定义 ${messageField} 会覆盖已连接的文件附件，请移除该参数。`);
     }
-    const bodyOptions = { model, messages: normalizedMessages, systemPrompt, media: normalizedMedia, attachments, ark, searchEnabled, systemRole: official?.systemRole };
+    const bodyOptions = { model, messages: normalizedMessages, systemPrompt, media: normalizedMedia, attachments, ark, systemRole: official?.systemRole };
     const baseBody = effectiveProtocol === 'google' ? buildGoogleBody(bodyOptions)
         : effectiveProtocol === 'responses' ? buildOpenAiResponsesBody(bodyOptions) : buildOpenAiBody(bodyOptions);
     const requestBody = { ...baseBody, ...(customParams && typeof customParams === 'object' ? customParams : {}) };
+    if (searchEnabled) applyChatSearch(requestBody, effectiveProtocol, url);
     if (effectiveProtocol === 'responses') {
         requestBody.model = baseBody.model;
+        if (searchEnabled && !ark) {
+            requestBody.instructions = [requestBody.instructions,
+                '请调用 web_search 查询本次问题，依据检索结果作答并附上来源链接。若无法检索，请明确说明，不要编造实时信息。'
+            ].filter(Boolean).join('\n\n');
+            if (requestBody.include != null && !Array.isArray(requestBody.include)) {
+                throw new ChatRequestPlanError('unsupported_parameter', '联网搜索需要 include 参数为数组。');
+            }
+            requestBody.include = [...new Set([...(requestBody.include ?? []), 'web_search_call.action.sources'])];
+        }
         migrateOpenAIResponsesParams(requestBody);
     } else if (official) {
         requestBody.model = baseBody.model;
@@ -282,6 +335,7 @@ export function createChatRequestPlan({
         method: 'POST',
         url,
         requestBody,
+        searchEnabled,
         provider,
         model,
         ...(ark ? { ark: true } : {})
@@ -314,12 +368,31 @@ export function executeChatRequestPlan(plan, { fetchRef = fetch, headers = {}, s
     });
 }
 
-export function readChatResponseText(payload, protocol) {
+export function getChatSearchNotice(payload) {
+    const output = Array.isArray(payload.output) ? payload.output : [];
+    const calls = output.filter(item => item?.type === 'web_search_call');
+    if (calls.some(call => call.status === 'completed')) return '';
+    if (calls.some(call => call.status === 'failed')) return '联网搜索失败，以下回答可能不含实时信息。';
+    if (calls.some(call => !call.status && call.action?.sources?.length)) return '';
+    const citations = annotations => Array.isArray(annotations) && annotations.some(note =>
+        note?.type === 'url_citation' && (note.url || note.url_citation?.url));
+    if (output.some(item => item?.type === 'message' && Array.isArray(item.content)
+        && item.content.some(part => citations(part?.annotations)))
+        || citations(payload.choices?.[0]?.message?.annotations)) return '';
+    return '供应商未返回搜索记录或引用，无法确认回答是否来自实时搜索。';
+}
+
+export function readChatResponseText(payload, protocol, searchEnabled = false) {
     if (protocol === 'responses') {
-        const output = payload.output || [];
+        const output = Array.isArray(payload.output) ? payload.output : [];
+        if (searchEnabled && (payload.error || payload.status === 'failed')) {
+            throw new ChatRequestPlanError('provider_request_failed', '供应商返回联网请求失败，请检查模型和线路的搜索支持。');
+        }
         return output.filter(item => item.type === 'message')
-            .flatMap(item => item.content || []).filter(part => part.type === 'output_text').map(part => part.text || '').join('')
+            .flatMap(item => item.content || []).map(part => typeof part === 'string' ? part
+                : part.type === 'output_text' ? part.text || '' : '').join('')
             || payload.output_text
+            || (searchEnabled && payload.choices?.length ? readChatResponseText(payload, 'openai') : '')
             || output.filter(item => item.type === 'transcription').flatMap(item => item.transcription || [])
                 .filter(part => part.type === 'transcription_text').map(part => part.text || '').join('\n');
     }
@@ -342,7 +415,8 @@ export async function requestChatCompletion(plan, { fetchRef = fetch, headers = 
         throw error;
     }
     const payload = await response.json();
-    const text = readChatResponseText(payload, plan.protocol);
+    const text = readChatResponseText(payload, plan.protocol, plan.searchEnabled);
     if (!text.trim()) throw new ChatRequestPlanError('empty_response', 'API 返回了空回复');
-    return { text, payload };
+    const searchNotice = plan.searchEnabled && plan.protocol === 'responses' ? getChatSearchNotice(payload) : '';
+    return { text, payload, ...(searchNotice ? { searchNotice } : {}) };
 }

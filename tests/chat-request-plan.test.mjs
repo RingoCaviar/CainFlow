@@ -17,6 +17,80 @@ function modelPlan(modelId, customParams, options = {}) {
     });
 }
 
+test('web search follows the selected Chat endpoint and preserves configured options', () => {
+    const search = endpoint => ({ provider: { ...provider, endpoint }, searchEnabled: true });
+    const relay = search('https://relay.test/');
+    const plan = modelPlan('chat', {}, relay);
+    assert.equal(plan.url, 'https://relay.test/v1/chat/completions');
+    assert.deepEqual(plan.preview.requestBody.web_search_options, {});
+    const options = { search_context_size: 'low' };
+    assert.deepEqual(modelPlan('chat', { web_search_options: options }, relay).requestBody.web_search_options, options);
+    const qwen = modelPlan('qwen-plus', {}, search('https://dashscope.aliyuncs.com/compatible-mode/v1'));
+    assert.equal(qwen.requestBody.enable_search, true);
+    assert.equal(qwen.requestBody.web_search_options, undefined);
+    assert.deepEqual(modelPlan('ep-test', {}, { ...search('https://ark.cn-beijing.volces.com/api/v3'), protocol: 'ark-chat' }).requestBody.web_search_options, {});
+    assert.deepEqual(modelPlan('gpt-5-search-api', {}, { searchEnabled: true }).requestBody.web_search_options, {});
+});
+
+test('GPT relays require hosted search and distinguish actual tool results from plain replies', async () => {
+    for (const model of ['gpt-5.6-sol', 'gpt-6.2-sol']) {
+        const provider = { endpoint: 'https://relay.test/', autoComplete: true };
+        const plan = modelPlan(model, {}, { provider, searchEnabled: true });
+        assert.equal(plan.url, 'https://relay.test/v1/responses');
+        assert.deepEqual(plan.preview.requestBody.tools, [{ type: 'web_search' }]);
+        assert.equal(plan.requestBody.tool_choice, 'required');
+        assert.match(plan.requestBody.instructions, /调用 web_search/);
+        const instructed = modelPlan(model, {}, { provider, searchEnabled: true, systemPrompt: '回答要简短' });
+        assert.match(instructed.requestBody.instructions, /^回答要简短\n\n请调用 web_search/);
+        assert.deepEqual(plan.requestBody.include, ['web_search_call.action.sources']);
+        assert.equal(modelPlan(model, {}, { provider }).url, 'https://relay.test/v1/chat/completions');
+        const reply = output => requestChatCompletion(plan, { fetchRef: async () => Response.json({ output, output_text: '杭州天气' }) });
+        const unconfirmed = await reply([]);
+        assert.equal(unconfirmed.text, '杭州天气');
+        assert.match(unconfirmed.searchNotice, /无法确认/);
+        assert.match((await reply([{ type: 'web_search_call', status: 'failed' }])).searchNotice, /搜索失败/);
+        assert.equal((await reply([{ type: 'web_search_call', status: 'completed' }])).searchNotice, undefined);
+        const relay = payload => requestChatCompletion(plan, { fetchRef: async () => Response.json(payload) });
+        const weather = await relay({ status: 'completed', output: [
+            { type: 'web_search_call', status: 'completed', action: { sources: [{ type: 'oai-weather' }] } },
+            { type: 'message', status: 'completed', content: [{ type: 'output_text', annotations: [], text: '杭州天气' }] }
+        ] });
+        assert.equal(weather.text, '杭州天气');
+        assert.equal(weather.searchNotice, undefined);
+        const chat = await relay({ choices: [{ message: { content: '中转回复' } }] });
+        assert.equal(chat.text, '中转回复');
+        assert.match(chat.searchNotice, /无法确认/);
+        await assert.rejects(relay({ status: 'failed', error: { code: 'tool_error' } }), { code: 'provider_request_failed' });
+        await assert.rejects(relay({ output: [] }), { code: 'empty_response' });
+        assert.equal((await reply([{ type: 'web_search_call', status: 'completed' }])).text, '杭州天气');
+        const manual = { endpoint: 'https://relay.test/chat', autoComplete: false, responsesEndpoint: 'https://relay.test/custom' };
+        assert.equal(modelPlan(model, {}, { provider: manual, searchEnabled: true }).url, manual.responsesEndpoint);
+        const custom = modelPlan(model, { web_search_options: { search_context_size: 'low' }, include: ['message.input_image.image_url'] },
+            { provider, searchEnabled: true }).requestBody;
+        assert.equal(custom.tools[0].search_context_size, 'low');
+        assert.equal(custom.web_search_options, undefined);
+        assert.deepEqual(custom.include, ['message.input_image.image_url', 'web_search_call.action.sources']);
+        assert.equal((await reply([{ type: 'message', content: [{ type: 'output_text', text: '已查询',
+            annotations: [{ type: 'url_citation', url: 'https://weather.test/' }] }] }])).text, '已查询');
+    }
+});
+
+test('Responses and Google search merge tools without mutating the original settings', () => {
+    const tools = [{ type: 'file_search', vector_store_ids: ['vs_test'] }];
+    const plan = modelPlan('gpt-5', { tools }, { searchEnabled: true });
+    assert.equal(plan.url, 'https://api.openai.com/v1/responses');
+    assert.equal(tools.length, 1);
+    assert.deepEqual(plan.requestBody.tools, [...tools, { type: 'web_search' }]);
+    assert.equal(plan.requestBody.web_search_options, undefined);
+    const explicit = modelPlan('chat', { tools: [{ type: 'web_search_preview' }] }, {
+        provider: { endpoint: 'https://relay.test/v1/responses', autoComplete: false }, searchEnabled: true
+    });
+    assert.deepEqual(explicit.requestBody.tools, [{ type: 'web_search_preview' }]);
+    assert.equal(explicit.requestBody.tool_choice, 'required');
+    const google = modelPlan('gemini', { tools: [{ codeExecution: {} }] }, { protocol: 'google', searchEnabled: true });
+    assert.deepEqual(google.requestBody.tools, [{ codeExecution: {} }, { googleSearch: {} }]);
+});
+
 test('Chat Completions sends a PDF as the original attachment alongside the question', () => {
     const plan = modelPlan('gpt-4.1-mini', {}, {
         attachments: [{ name: 'brief.pdf', mimeType: 'application/pdf', data: 'JVBERgD/' }]

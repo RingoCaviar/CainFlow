@@ -20,6 +20,60 @@ async function pointer(app, type, point, clickCount = 1) {
         buttons: type === 'mouseReleased' ? 0 : 1, clickCount });
 }
 
+test('dense port columns stay inside the card while resizing and after restore', async () => {
+    const chat = { id: 'dense-chat', type: 'TextChat', x: 150, y: 120, apiConfigId: 'chat', providerId: 'p',
+        width: 360, height: 310, chatLayoutVersion: 3, userResized: true };
+    await withAppBrowser({ ...session, nodes: [chat] }, async app => {
+        const bounds = () => app.evaluate(`(() => {
+            const card = document.getElementById('dense-chat');
+            const rect = card.getBoundingClientRect();
+            const column = side => [...card.querySelectorAll('.node-port.' + side + ' .port-dot')]
+                .filter(dot => dot.offsetHeight).map(dot => {
+                    const box = dot.getBoundingClientRect();
+                    const x = box.left + box.width / 2 + (side === 'input' ? -5 : 5);
+                    return [box.top - rect.top, box.bottom - rect.top,
+                        document.elementFromPoint(x, box.top + box.height / 2) === dot];
+                });
+            return { height: rect.height, input: column('input'), output: column('output') };
+        })()`);
+        const check = ({ height, input, output }) => {
+            for (const column of [input, output]) {
+                assert.ok(column.length > 0);
+                let previous = 0;
+                for (const [top, bottom, hittable] of column) {
+                    assert.ok(top >= previous && bottom <= height && hittable, JSON.stringify({ height, column }));
+                    previous = bottom;
+                }
+            }
+        };
+        const start = await app.evaluate(`(() => {
+            const rect = document.querySelector('#dense-chat .node-resize-handle--bottom').getBoundingClientRect();
+            return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+        })()`);
+        const end = { x: start.x, y: start.y - 220 };
+        const initial = await bounds();
+        await pointer(app, 'mousePressed', start);
+        await pointer(app, 'mouseMoved', end);
+        await pointer(app, 'mouseReleased', end);
+        const small = await bounds();
+        assert.ok(small.height < initial.height, JSON.stringify(small));
+        assert.ok(small.input.length >= 4 && small.height <= 160, JSON.stringify(small));
+        check(small);
+        // Exercise a dense output column with the same port markup as the input column.
+        await app.evaluate(`(() => {
+            const port = document.querySelector('#dense-chat .node-port.output');
+            for (let i = 1; i < 5; i++) port.after(port.cloneNode(true));
+        })()`);
+        const dense = await bounds();
+        assert.ok(dense.output.length >= 5);
+        check(dense);
+        await reloadAppBrowser(app);
+        const restored = await bounds();
+        assert.equal(restored.height, small.height);
+        check(restored);
+    });
+});
+
 async function clickPreview(app, clickCount = 1) {
     const point = await app.evaluate(`(()=>{const rect=document.querySelector('#gesture-image .image-node-result-preview').getBoundingClientRect();return {x:rect.x+rect.width/2,y:rect.y+rect.height/2}})()`);
     await pointer(app, 'mousePressed', point, clickCount);

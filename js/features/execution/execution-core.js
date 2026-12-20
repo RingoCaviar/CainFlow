@@ -32,7 +32,7 @@ import { imageVariantId, seedreamResultMetadata } from './seedream.js';
 import { buildImageRequestPrompt, createImageRequestPlan } from './image-request-plan.js';
 import { resolveCommerceImageGenerationSettings } from './commerce-run-preflight.js';
 import { getOpenAiImageCapabilities } from './openai-image-capabilities.js';
-import { createChatRequestPlan, executeChatRequestPlan, isArkChatProtocol, readChatResponseText, requestChatCompletion, resolveChatRequestTarget } from './chat-request-plan.js';
+import { createChatRequestPlan, executeChatRequestPlan, getChatSearchNotice, isArkChatProtocol, readChatResponseText, requestChatCompletion, resolveChatRequestTarget } from './chat-request-plan.js';
 import { createArkInferenceRequestPlan, executeArkInference } from './ark-inference.js';
 import {
     appendReferenceImages,
@@ -1725,7 +1725,10 @@ export function createExecutionCoreApi({
         const attachments = inputs[FILE_ATTACHMENTS_PORT];
         if (node.type === 'TextChat' && attachments?.length) {
             const { modelCfg, apiCfg, protocol } = resolveRequestNodeConfig(node);
-            const target = resolveChatRequestTarget({ provider: apiCfg, model: modelCfg, protocol, attachments });
+            const target = resolveChatRequestTarget({
+                provider: apiCfg, model: modelCfg, protocol, attachments,
+                searchEnabled: documentRef.getElementById(`${nodeId}-search`)?.checked === true
+            });
             return {
                 nodeId, nodeType: node.type, model: modelCfg.name || modelCfg.modelId,
                 provider: apiCfg.name || apiCfg.id || '', ...target, url: sanitizeRequestUrl(target.url), method: 'POST',
@@ -3238,7 +3241,18 @@ export function createExecutionCoreApi({
                             url,
                             requestBody: diagnosticBody
                         });
-                        const resultText = readChatResponseText(jsonResponse, protocol);
+                        const resultText = readChatResponseText(jsonResponse, protocol, chatPlan.searchEnabled);
+                        if (chatPlan.searchEnabled && protocol === 'responses' && resultText?.trim()) {
+                            const notice = getChatSearchNotice(jsonResponse);
+                            if (notice) {
+                                showToast(notice, 'warning', 8000);
+                                addLog('warning', '联网搜索', notice, {
+                                    nodeId: id, model: modelCfg.modelId,
+                                    outputTypes: Array.isArray(jsonResponse.output) ? jsonResponse.output.map(item => item.type) : [],
+                                    hasChoices: Boolean(jsonResponse.choices?.length)
+                                });
+                            }
+                        }
                         if (!String(resultText || '').trim()) {
                             const err = new Error('API 返回了空回复。');
                             err.serverResponse = JSON.stringify(jsonResponse, null, 2);
