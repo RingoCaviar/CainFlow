@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { withFixtureGateway } from './fixtures/model-api/consumer.mjs';
 import test from 'node:test';
 import {
-    commerceShotPlanKey, createCommerceImageSetPlan, normalizeCommerceImageSetState, preserveCommerceImageSetExportResults
+    commerceShotPlanKey, createCommerceImageSetPlan as plan, normalizeCommerceImageSetState, preserveCommerceImageSetExportResults
 } from '../js/features/ecommerce-image-set/commerce-image-set-plan.js';
+const createCommerceImageSetPlan = withFixtureGateway(plan);
 import { projectCommerceImageSetExport } from '../js/features/ecommerce-image-set/commerce-image-set-export.js';
 
 function fixture() {

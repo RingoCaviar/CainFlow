@@ -1,3 +1,4 @@
+import { requestAccess, requestMedia } from './provider-access.js';
 import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl, originalFileRequestHeaders } from '../workflow/file-import.js';
 import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileMime, modelFileRejection, prepareModelFileAttachments, previewFileAttachments } from './model-file-attachments.js';
 import { normalizeVisualStyle, resolveVisualStyle, visualStyleKey, VISUAL_STYLE_FIELDS } from '../visual-style/visual-style.js';
@@ -19,7 +20,7 @@ import {
     buildUnifiedVideoRequest,
     extractImageResult,
     getEffectiveProtocol,
-    getOpenAiImageContents,
+    getImageMedia,
     getOpenAiReferenceImages,
     getResolvedProviderForModel,
     getResolvedProviderIdForModel,
@@ -27,12 +28,15 @@ import {
 } from './provider-request-utils.js';
 import { isSeedreamLayerMode } from './seedream-layers.js';
 import { consumeSeedreamResults, createSeedreamRunResults } from './seedream-group-response.js';
+import { deliverImage } from './image-delivery.js';
+import { submittedTasks } from './media-task-runtime.js';
 import { isSeedreamMultiResult } from './seedream-groups.js';
 import { imageVariantId, seedreamResultMetadata } from './seedream.js';
 import { buildImageRequestPrompt, createImageRequestPlan } from './image-request-plan.js';
+import { videoParameters } from './media-input-plan.js';
 import { resolveCommerceImageGenerationSettings } from './commerce-run-preflight.js';
 import { getOpenAiImageCapabilities } from './openai-image-capabilities.js';
-import { createChatRequestPlan, executeChatRequestPlan, getChatSearchNotice, isArkChatProtocol, readChatResponseText, requestChatCompletion, resolveChatRequestTarget } from './chat-request-plan.js';
+import { createChatRequestPlan, requestChatCompletion } from './chat-request-plan.js';
 import { createArkInferenceRequestPlan, executeArkInference } from './ark-inference.js';
 import {
     appendReferenceImages,
@@ -151,6 +155,7 @@ export function createExecutionCoreApi({
     referenceImageCatalog = null,
     nodeConfigs,
     syncTextSplitNodeData = () => {},
+    showTextDraft = () => {},
     documentRef = document,
     windowRef = window,
     fetchRef = fetch,
@@ -328,6 +333,7 @@ export function createExecutionCoreApi({
     }
 
     function isRetryableRequestError(error) {
+        if (error?.deliveryStage || error?.modelApiFailure) return false;
         if (error?.serverResponse) return true;
         if (error?.name === 'TypeError') return true;
         const message = String(error?.message || '').toLowerCase();
@@ -442,6 +448,23 @@ export function createExecutionCoreApi({
                 if (!markNodeImageAssetReady(node, savedAssetKey, imageList.length, token)) return;
                 if (mediaAsset) node.data.mediaAssetKeys = [mediaAsset.asset_key];
                 else if (mediaAssets.length === imageList.length) node.data.mediaAssetKeys = mediaAssets.map((asset) => asset.asset_key);
+                    const task = node.data.mediaTaskBinding;
+                    if (task?.kind === 'image' && task.remoteTaskId === node.data.imageTaskId && task.publication === 'completed') {
+                        const members = submittedTasks(node);
+                        if (members.length === imageList.length) {
+                            for (const member of members) {
+                                if (member.publication === 'completed') member.assetId = node.data.mediaAssetKeys[member.index];
+                            }
+                        } else if (imageList.length === 1) task.assetId = savedAssetKey;
+                    }
+                    if (node.data.mediaResult?.items && node.data.mediaAssetKeys?.length) {
+                        let index = 0;
+                        node.data.mediaResult = { ...node.data.mediaResult, items: node.data.mediaResult.items.map(item => {
+                            if (item.status !== 'success') return item;
+                            const assetId = node.data.mediaAssetKeys[index++];
+                            return assetId ? { ...item, assetId, persistence: 'saved' } : item;
+                        }) };
+                    }
                 delete node.data.imageResultPersistence;
                 onNodeResultUpdated(node.id);
                 try {
@@ -549,12 +572,14 @@ export function createExecutionCoreApi({
         }
     }
 
-    async function runSeedreamGroup(node, body, { executionContext, prepared, singleRetry, prompt, modelCfg,
+    async function runSeedreamGroup(node, body, { executionContext, delivery, prepared, singleRetry, prompt, modelCfg,
         apiCfg, protocol, generationCount, headers, url, signal }) {
         const { id } = node;
         const run = executionContext.seedreamRun || {};
         const workflowId = getActiveWorkflowId();
         const collected = [];
+        // Never replace an earlier formal result with an in-flight group.
+        run.hasPrior ??= Boolean(node.data?.mediaAssetKeys?.length || getCanonicalImageList(node).length);
         run.unpublished ||= new Map();
         run.results ||= createSeedreamRunResults(async (image, requestIndex) => {
             signal?.throwIfAborted();
@@ -572,6 +597,12 @@ export function createExecutionCoreApi({
         }, async members => {
             if (prepared || singleRetry) return;
             if (state.nodes.get(id) !== node) throw new Error('原节点已移除。');
+            if (run.hasPrior && members.some(item => !item.metadata.group.result.publish)) {
+                node.receivingGroup = members.at(-1).metadata.group;
+                onNodeResultUpdated(id);
+                return;
+            }
+            delete node.receivingGroup;
             const newAssets = members.map(item => item.asset).filter(asset => run.unpublished.has(asset));
             if (newAssets.length) signal?.throwIfAborted();
             const images = members.map(item => item.image);
@@ -586,6 +617,7 @@ export function createExecutionCoreApi({
                 currentIndex: images.length - 1, imagePromptList: members.map(item => run.prompts[item.metadata.group.requestIndex] || '') });
             if (assets[0]) node.data.mediaAssetKeys = assets;
             delete node.data.seedreamLastFailure;
+            node.data.mediaResult = members.at(-1).metadata.group.result;
             node.data.seedreamResults = members.map(item => item.metadata);
             node.generationAttemptIncomplete = members.some(item => item.metadata.group.failure || item.metadata.group.errors.length > 0);
             node.preserveSeedreamResult = true;
@@ -602,7 +634,7 @@ export function createExecutionCoreApi({
             if (!prepared) logRequestToPanel('请求发送: ' + modelCfg.name, url, body, { nodeId: id, providerType: protocol });
             const results = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                 node.seedreamRequestSubmitted = true;
-                const response = await fetchRef('/proxy', { method: 'POST', headers, body: JSON.stringify(body), signal });
+                const response = await requestMedia(fetchRef, apiCfg, url, 'create', { method: 'POST', headers, body: JSON.stringify(body), signal });
                 if (!response.ok) {
                     const text = await response.text();
                     const context = buildProviderErrorContext(apiCfg, modelCfg, url);
@@ -611,7 +643,7 @@ export function createExecutionCoreApi({
                     applyUserFacingError(err, classifyProviderError(response.status, text, context));
                     throw err;
                 }
-                return consumeSeedreamResults(response, body, { ...request, signal, modelId: imageVariantId(modelCfg, protocol),
+                return consumeSeedreamResults(response, body, { ...request, signal, delivery, modelId: imageVariantId(modelCfg, protocol),
                     onFailure(report) {
                         if (!prepared && !singleRetry) {
                             node.data.seedreamLastFailure = report;
@@ -621,9 +653,13 @@ export function createExecutionCoreApi({
                     }, async resolveImage(item) {
                     const result = extractImageResult(apiCfg, { data: [item] }, modelCfg,
                         body.layer_decomposition && item.z_index > 0 ? 'png' : body.output_format);
-                    return result.dataUrl || (result.url && await blobToDataUrl(await downloadGeneratedImage(result.url, signal)));
+                    return result.dataUrl || (result.url && await blobToDataUrl(await downloadGeneratedImage(result.url, signal, apiCfg)));
                 } });
             }, { nodeType: 'ImageGenerate', onOutcome: finish }).finally(async () => {
+                if (node.receivingGroup) {
+                    delete node.receivingGroup;
+                    onNodeResultUpdated(id);
+                }
                 if (run.unpublished.size) {
                     const assets = [...run.unpublished.keys()];
                     await releaseWorkflowNodeMediaAssets(assets, workflowId, id);
@@ -728,7 +764,7 @@ export function createExecutionCoreApi({
             targetPort,
             modelId: modelCfg?.modelId || '',
             providerId: apiCfg?.id || '',
-            apiKeyShape: getApiKeyShape(apiCfg?.apikey),
+            apiKeyShape: getApiKeyShape(apiCfg?.modelAccess === undefined ? apiCfg?.apikey : undefined),
             proxyEnabled: proxy?.enabled === true,
             proxyHost: String(proxy?.ip || proxy?.host || '').trim(),
             proxyPort: String(proxy?.port || '').trim()
@@ -987,7 +1023,11 @@ export function createExecutionCoreApi({
         return new Blob([blob], { type: 'image/png' });
     }
 
-    async function downloadGeneratedImage(imgUrl, signal) {
+    async function downloadGeneratedImage(imgUrl, signal, provider) {
+        if (provider?.modelAccess !== undefined) {
+            const response = await requestAccess(provider, imgUrl, 'download', { signal }, fetchRef);
+            return ensureImageBlobType(await responseToImageBlob(response, '图片下载'), imgUrl);
+        }
         let directError = null;
         try {
             const directRes = await fetchRef(imgUrl, { signal });
@@ -1024,6 +1064,11 @@ export function createExecutionCoreApi({
         const signal = typeof AbortSignal !== 'undefined' && options instanceof AbortSignal
             ? options
             : options?.signal || null;
+        if (options?.provider?.modelAccess !== undefined) {
+            const res = await requestAccess(options.provider, videoUrl, 'download', { signal }, fetchRef);
+            if (!res.ok) { await res.body?.cancel(); throw new Error('视频下载失败 (' + res.status + ')'); }
+            return res.blob();
+        }
         let directError = null;
         try {
             const directRes = await fetchRef(videoUrl, { signal });
@@ -1453,6 +1498,7 @@ export function createExecutionCoreApi({
         if (!modelCfg) throw new Error('未找到选定的模型配置');
         const selectedProviderId = imageSettings?.providerId ?? (documentRef.getElementById(`${node.id}-provider`)?.value || node.providerId || '');
         const resolvedProviderId = getResolvedProviderIdForModel(modelCfg, state.providers, selectedProviderId);
+        if (modelCfg.modelApi !== undefined && !resolvedProviderId) throw new Error('模型部署已失效，请重新绑定供应商。');
         const apiCfg = getResolvedProviderForModel(modelCfg, state.providers, resolvedProviderId);
         if (!apiCfg) throw new Error('未找到绑定的 API 提供商');
         const protocol = getEffectiveProtocol(modelCfg, apiCfg);
@@ -1473,6 +1519,7 @@ export function createExecutionCoreApi({
             modelId: modelCfg?.id || '',
             url,
             status: response ? response.status : finalOptions?.status,
+            ...(finalOptions?.usage ? { usage: finalOptions.usage } : {}),
             success: response ? response.ok : finalOptions?.success === true
         });
     }
@@ -1491,7 +1538,7 @@ export function createExecutionCoreApi({
     }
 
     function getProviderRequestFailureStatus(error) {
-        const status = Number(error?.serverResponse?.status ?? error?.details?.status);
+        const status = Number(error?.serverResponse?.status ?? error?.details?.status ?? error?.status);
         return Number.isFinite(status) ? status : undefined;
     }
 
@@ -1505,7 +1552,7 @@ export function createExecutionCoreApi({
             onOutcome?.(false, error);
             throw error;
         }
-        recordOutcome(true);
+        recordOutcome(true, result?.usage ? { usage: result.usage } : {});
         onOutcome?.(true);
         return result;
     }
@@ -1541,7 +1588,7 @@ export function createExecutionCoreApi({
                 const message = String(error?.message || error || '请求失败');
                 finish('failed', {
                     status: getProviderRequestFailureStatus(error),
-                    error: provider.apikey ? message.replaceAll(provider.apikey, '[REDACTED]') : message
+                    error: provider.modelAccess === undefined && provider.apikey ? message.replaceAll(provider.apikey, '[REDACTED]') : message
                 });
             }
         };
@@ -1604,7 +1651,7 @@ export function createExecutionCoreApi({
 
     function renderVideoGenerateRequestPreview(node, inputs, prompt, { modelCfg, apiCfg, protocol, declaredProtocol }) {
         const { id } = node;
-        const protocolParams = node.data?.protocolParams || {};
+        const protocolParams = videoParameters({ model: modelCfg, provider: apiCfg, prompt, inputs, settings: node.data || {} });
         const declaredPlan = isDeclaredVideoProtocol(declaredProtocol)
             ? compileVideoProtocol({
                 protocol: declaredProtocol,
@@ -1613,7 +1660,7 @@ export function createExecutionCoreApi({
                 modelId: modelCfg.modelId,
                 parameters: { ...protocolParams, prompt },
                 inputs,
-                apiKey: apiCfg.apikey
+                apiKey: apiCfg.modelAccess === undefined ? apiCfg.apikey : ''
             })
             : null;
         if (declaredPlan) {
@@ -1674,7 +1721,6 @@ export function createExecutionCoreApi({
             nodeType: node.type,
             model: modelCfg.name || modelCfg.modelId,
             provider: apiCfg.name || apiCfg.id || '',
-            protocol,
             method: 'POST',
             url: resolveProviderUrl(apiCfg, modelCfg, 'video', { action: 'create' }),
             contentType: 'application/json',
@@ -1691,18 +1737,18 @@ export function createExecutionCoreApi({
         return [prompt, sysprompt];
     }
 
-    function createTextChatRequestPlan(node, inputs, [prompt, sysprompt]) {
+    function createTextChatRequestPlan(node, inputs, [prompt, sysprompt], attachments = [], config = resolveRequestNodeConfig(node)) {
         const { id } = node;
-        const { modelCfg, apiCfg, protocol } = resolveRequestNodeConfig(node);
+        const { modelCfg, apiCfg } = config;
         return createChatRequestPlan({
             provider: apiCfg,
             model: modelCfg,
-            protocol,
             systemPrompt: sysprompt,
             messages: [{ role: 'user', content: prompt }],
-            media: getOpenAiImageContents(inputs).map((item) => ({ type: 'image', url: item.image_url.url })),
+            media: getImageMedia(inputs),
             searchEnabled: documentRef.getElementById(`${id}-search`)?.checked === true,
             thinking: node.data?.thinking,
+            drafts: node.data?.modelDrafts, attachments,
             customParams: inputs.params
         });
     }
@@ -1711,7 +1757,9 @@ export function createExecutionCoreApi({
         return withRequestMentions(node, inputs, readTextChatPrompts(node, inputs), ({ inputs, prompts }) => ({
             nodeId: node.id,
             nodeType: node.type,
-            ...createTextChatRequestPlan(node, inputs, prompts).preview
+            ...createTextChatRequestPlan(node, inputs, prompts, (inputs[FILE_ATTACHMENTS_PORT] || []).map(file => ({
+                name: file.name, mimeType: modelFileMime(file), data: 'preview-only'
+            }))).preview
         }));
     }
 
@@ -1722,19 +1770,6 @@ export function createExecutionCoreApi({
         const inputs = collectCachedInputsForNode(nodeId, {
             requireCompleteReferences: node.type === 'ImageGenerate', deferredOriginalPorts
         });
-        const attachments = inputs[FILE_ATTACHMENTS_PORT];
-        if (node.type === 'TextChat' && attachments?.length) {
-            const { modelCfg, apiCfg, protocol } = resolveRequestNodeConfig(node);
-            const target = resolveChatRequestTarget({
-                provider: apiCfg, model: modelCfg, protocol, attachments,
-                searchEnabled: documentRef.getElementById(`${nodeId}-search`)?.checked === true
-            });
-            return {
-                nodeId, nodeType: node.type, model: modelCfg.name || modelCfg.modelId,
-                provider: apiCfg.name || apiCfg.id || '', ...target, url: sanitizeRequestUrl(target.url), method: 'POST',
-                contentType: 'application/json', requestBody: { attachments: previewFileAttachments(attachments) }
-            };
-        }
         if (node.type === 'ImageGenerate') return buildImageGenerateRequestPreview(node, inputs, deferredOriginalPorts);
         if (node.type === 'VideoGenerate') return buildVideoGenerateRequestPreview(node, inputs);
         if (node.type === 'TextChat') return buildTextChatRequestPreview(node, inputs);
@@ -2003,7 +2038,7 @@ export function createExecutionCoreApi({
                     : commerceAction === 'analyze' ? analyzeCommerceImageSetProduct : createCommerceImageSetPlan;
                 const updated = await operation({ settings, references, referenceRevision, models: state.models,
                     readReferenceAsset: getImageAsset, connectedStyleSlots,
-                    providers: state.providers, fetchRef, getProxyHeaders, signal,
+                    providers: state.providers, fetchRef, signal,
                     shotId: replanningShot || revisingDetailPage ? commerceShotId : undefined,
                     description: commerceDetailDirection,
                     runRequest: (request, execute, shot) => {
@@ -2452,20 +2487,12 @@ export function createExecutionCoreApi({
             const analysisModel = analysisOptions.models.find(item => item.id === settings.analysisModelId);
             const analysisProvider = analysisOptions.providers.find(item => item.id === settings.analysisProviderId);
             const request = createProductRetouchAnalysisRequest({ settings, reference, model: analysisModel, provider: analysisProvider });
-            const needsGoogleKey = request.protocol === 'google' && analysisProvider.autoComplete === false
-                && !/[?&](?:key|api[_-]?key)=[^&#\s]+/i.test(request.url);
-            const headers = getProxyHeaders(request.url, request.method, {
-                ...originalFileRequestHeaders(node, state),
-                'Content-Type': 'application/json',
-                ...(request.protocol === 'openai' ? { Authorization: `Bearer ${analysisProvider.apikey}` } : {}),
-                ...(needsGoogleKey ? { 'x-goog-api-key': analysisProvider.apikey } : {})
-            });
             const requestForLog = { ...request, requestBody: { model: analysisModel.modelId, referenceImageCount: 1 } };
             const onOutcome = startWorkflowImageRequestLog(node, requestForLog, {
                 title: `产品精修 · 分析原图 · ${analysisModel.name || analysisModel.modelId}`, operation: 'analyze', signal
             });
             const analysis = await runTrackedProviderRequest(node, analysisProvider, analysisModel, sanitizeRequestUrl(request.url), async () => {
-                const { text } = await requestChatCompletion(request, { fetchRef, headers, signal });
+                const { text } = await requestChatCompletion(request, { fetchRef, signal });
                 signal?.throwIfAborted();
                 return parseProductRetouchAnalysis(text);
             }, { onOutcome });
@@ -2541,7 +2568,7 @@ export function createExecutionCoreApi({
                 const before = visualStyleKey(node.data.visualStyle);
                 const references = normalizeImageList(inputs.image);
                 const style = await analyzeVisualStyle({ node, references, fields: visualStyleFields, models: state.models,
-                    providers: state.providers, fetchRef, getProxyHeaders, signal,
+                    providers: state.providers, fetchRef, signal,
                     runRequest: (request, execute) => {
                         const onOutcome = startWorkflowImageRequestLog(node, request, {
                             title: `画面风格 · 提取风格 · ${request.model.name || request.model.modelId}`, operation: 'analyze-style', signal
@@ -2655,7 +2682,7 @@ export function createExecutionCoreApi({
 
                 const [prompt] = resolved.prompts;
 
-                if (!apiCfg.apikey) throw new Error('API 提供商密钥未配置');
+                if (apiCfg.modelAccess === undefined && !apiCfg.apikey) throw new Error('API 提供商密钥未配置');
                 if (!prompt && !isSeedreamLayerMode(getEffectiveProtocol(modelCfg, apiCfg), settings.protocolParams)) throw new Error('请输入提示词');
 
                 const requestPlan = createImageRequestPlan({ model: modelCfg, provider: apiCfg, settings, prompt, inputs,
@@ -2666,7 +2693,7 @@ export function createExecutionCoreApi({
                 const isTtapiOpenAi = protocol === 'ttapi-openai';
                 const generationCount = singleRetry ? 1 : settings.generationCount;
                 targetGenerationCount = generationCount;
-                const attachments = await requestPlan.readAttachments({ signal, readImage: getReferenceImageBlob });
+                const attachments = await requestPlan.readAttachments({ signal, fetchRef, readImage: getReferenceImageBlob });
 
                 if (asyncImage) {
                     if (prepared) throw new Error('当前节点需要同步生图协议，请切换模型。');
@@ -2684,7 +2711,7 @@ export function createExecutionCoreApi({
                 }
 
                 const diagnosticHeaders = originalFileRequestHeaders(node, state);
-                const headers = isGoogle
+                const headers = apiCfg.modelAccess !== undefined ? {} : isGoogle
                     ? getProxyHeaders(url, 'POST', diagnosticHeaders)
                     : ((isTtapi || isTtapiOpenAi)
                         ? getProxyHeaders(url, 'POST', {
@@ -2699,10 +2726,23 @@ export function createExecutionCoreApi({
                         }));
                 const seedreamBody = protocol === 'seedream' && requestPlan.buildBody(attachments);
                 if (seedreamBody && isSeedreamMultiResult(seedreamBody)) {
-                    return await runSeedreamGroup(node, seedreamBody, { executionContext, prepared, singleRetry,
+                    return await runSeedreamGroup(node, seedreamBody, { executionContext, delivery: requestPlan.mediaPlan.profile.delivery, prepared, singleRetry,
                         prompt, modelCfg, apiCfg, protocol, generationCount, headers, url, signal });
                 }
                 const seedreamMetadata = [];
+                    function finishImage(imageResult, index, metadata) {
+                        const slot = executionContext.retrySlot ?? (executionContext.concurrentRequestStatus?.requestOffset ?? 0) + index;
+                        return deliverImage(node, slot, {
+                            acquire: async active => {
+                                const image = imageResult.dataUrl || await blobToDataUrl(await downloadGeneratedImage(imageResult.url, active, apiCfg));
+                                await prepared?.validateImage?.(image);
+                                return image;
+                            },
+                            save: image => saveImageGenerationHistoryEntry({ nodeId: id, image, prompt, model: modelCfg.name,
+                                generationDurationSeconds: getNodeGenerationDurationSeconds(node) }),
+                            publish: (_, image) => ({ image, prompt, metadata })
+                        }, signal);
+                    }
                 if (!prepared && !singleRetry && !executionContext.concurrentExecution) {
                     if (protocol === 'seedream') node.generationCompletedCount = 0;
                     else resetImageGenerateRunOutputs(node);
@@ -2759,7 +2799,7 @@ export function createExecutionCoreApi({
                                 );
                             }
 
-                            const response = await fetchRef('/proxy', {
+                            const response = await requestMedia(fetchRef, apiCfg, url, 'create', {
                                 method: 'POST',
                                 headers,
                                 body: requestPayload,
@@ -2790,11 +2830,8 @@ export function createExecutionCoreApi({
                             }
                             if (!result) throw new Error('API 返回了空的 JSON 响应');
 
-                            let imageData = '';
-                            const imageResult = extractImageResult(apiCfg, result, modelCfg, requestBody.output_format);
-                            if (imageResult?.dataUrl) {
-                                imageData = imageResult.dataUrl;
-                                if (imageResult.recovered) {
+                                const imageResult = extractImageResult(apiCfg, result, modelCfg, requestBody.output_format);
+                                if (imageResult?.recovered) {
                                     showToast('服务器响应异常，已从返回内容中恢复出图片。', 'warning', 6000);
                                     addLog('warning', '图片响应兜底恢复成功', '服务器返回内容无法按标准 JSON 解析，但后端恢复模块已从响应中提取出图片。', {
                                         nodeId: id,
@@ -2802,20 +2839,14 @@ export function createExecutionCoreApi({
                                         recoverySource: imageResult.recoverySource || 'backend'
                                     });
                                 }
-                            } else if (imageResult?.url) {
-                                const imgBlob = await downloadGeneratedImage(imageResult.url, signal);
-                                imageData = await blobToDataUrl(imgBlob);
-                            }
-
-                            if (!imageData) {
+                                if (!imageResult?.dataUrl && !imageResult?.url) {
                                 const err = new Error(getImageGenerationError(apiCfg, result, modelCfg));
                                 err.serverResponse = JSON.stringify(result, null, 2);
                                 throw err;
                             }
 
                             if (protocol === 'seedream') seedreamMetadata[nextGenerationIndex - 1] = seedreamResultMetadata(result, response.headers);
-                            await prepared?.validateImage?.(imageData);
-                            return imageData;
+                                return (await finishImage(imageResult, nextGenerationIndex - 1, seedreamMetadata[nextGenerationIndex - 1])).image;
                         }, {
                             nodeType: 'ImageGenerate',
                             onOutcome: prepared ? (success, error) => finishRequestLog?.(success, error) : undefined
@@ -2839,13 +2870,6 @@ export function createExecutionCoreApi({
                             signal
                         }).then(async (image) => {
                             if (prepared || singleRetry) signal?.throwIfAborted();
-                            await saveImageGenerationHistoryEntry({
-                                nodeId: id,
-                                image,
-                                prompt,
-                                model: modelCfg.name,
-                                generationDurationSeconds: getNodeGenerationDurationSeconds(node)
-                            });
                             generatedImages[index] = image;
                             if (protocol === 'seedream' && !prepared && !singleRetry) {
                                 delete node.data.seedreamLastFailure;
@@ -2941,7 +2965,7 @@ export function createExecutionCoreApi({
                     );
 
                     const requestResult = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
-                        const response = await fetchRef('/proxy', {
+                        const response = await requestMedia(fetchRef, apiCfg, url, 'create', {
                             method: 'POST',
                             headers,
                             body: requestPayload,
@@ -2988,40 +3012,26 @@ export function createExecutionCoreApi({
                         });
                         if (!result) throw new Error('API 返回了空的 JSON 响应');
 
-                        let imageData = '';
                         const imageResult = extractImageResult(apiCfg, result, modelCfg, requestBody.output_format);
-                        if (imageResult?.dataUrl) {
-                            imageData = imageResult.dataUrl;
-                            if (imageResult.recovered) {
+                        if (imageResult?.recovered) {
                                 showToast('服务器响应异常，已从返回内容中恢复出图片。', 'warning', 6000);
                                 addLog('warning', '图片响应兜底恢复成功', '服务器返回内容无法按标准 JSON 解析，但后端恢复模块已从响应中提取出图片。', {
                                     nodeId: id,
                                     model: modelCfg.name,
                                     recoverySource: imageResult.recoverySource || 'backend'
                                 });
-                            }
-                        } else if (imageResult?.url) {
-                            const imgBlob = await downloadGeneratedImage(imageResult.url, signal);
-                            imageData = await blobToDataUrl(imgBlob);
                         }
-
-                        if (!imageData) {
+                        if (!imageResult?.dataUrl && !imageResult?.url) {
                             const err = new Error(getImageGenerationError(apiCfg, result, modelCfg));
                             err.serverResponse = JSON.stringify(result, null, 2);
                             throw err;
                         }
 
-                        return { imageData, metadata: protocol === 'seedream' ? seedreamResultMetadata(result, response.headers) : undefined };
+                        return { imageResult, metadata: protocol === 'seedream' ? seedreamResultMetadata(result, response.headers) : undefined };
                     }, { nodeType: 'ImageGenerate' });
 
-                    const imageData = requestResult.imageData;
-                    await saveImageGenerationHistoryEntry({
-                        nodeId: id,
-                        image: imageData,
-                        prompt,
-                        model: modelCfg.name,
-                        generationDurationSeconds: getNodeGenerationDurationSeconds(node)
-                    });
+                    const { image: imageData } = await finishImage(requestResult.imageResult || { dataUrl: requestResult.imageData },
+                        currentRequestIndex, requestResult.metadata);
                     if (requestResult.metadata) {
                         seedreamMetadata[nextGenerationIndex - 1] = requestResult.metadata;
                         delete node.data.seedreamLastFailure;
@@ -3124,6 +3134,7 @@ export function createExecutionCoreApi({
             if (!modelCfg) throw new Error('未找到选定的模型配置');
             const selectedProviderId = documentRef.getElementById(`${id}-provider`)?.value || node.providerId || '';
             const resolvedProviderId = getResolvedProviderIdForModel(modelCfg, state.providers, selectedProviderId);
+            if (modelCfg.modelApi !== undefined && !resolvedProviderId) throw new Error('模型部署已失效，请重新绑定供应商。');
             const apiCfg = getResolvedProviderForModel(modelCfg, state.providers, resolvedProviderId);
             if (!apiCfg) throw new Error('未找到绑定的 API 提供商');
             node.providerId = resolvedProviderId;
@@ -3131,142 +3142,31 @@ export function createExecutionCoreApi({
             const resolved = await resolveRequestMentions(node, inputs, readTextChatPrompts(node, inputs), { signal });
             const [prompt, sysprompt] = resolved.prompts;
             inputs = resolved.inputs;
-            const linkedFile = hasOriginalFileInput(node, state);
-            const diagnosticHeaders = linkedFile ? { 'X-Cainflow-Private-Input': '1' } : {};
             const responseArea = documentRef.getElementById(`${id}-response`);
-            const requestProtocol = getEffectiveProtocol(modelCfg, apiCfg);
-
-            if (!apiCfg.apikey) throw new Error('API 提供商密钥未配置');
-            if (!prompt && !isArkChatProtocol(requestProtocol)) throw new Error('请输入提问内容');
-
             showToast(`正在调用 ${modelCfg.name}...`, 'info', 5000);
             responseArea.innerHTML = '<div class="chat-response-placeholder">正在生成回复...</div>';
             renderNodeApiGenerationProgress(node, { current: 0, total: 1 });
 
             try {
-                let jsonResponse = null;
-                let responseText = '';
                 const attachments = await prepareModelFileAttachments(inputs[FILE_ATTACHMENTS_PORT], {
                     task: 'chat'
                 }, { signal });
-                const chatPlan = createChatRequestPlan({
-                    provider: apiCfg,
-                    model: modelCfg,
-                    protocol: requestProtocol,
-                    systemPrompt: sysprompt,
-                    messages: [{ role: 'user', content: getPrimaryTextInput(prompt) }],
-                    media: getOpenAiImageContents(inputs).map((item) => ({ type: 'image', url: item.image_url.url })),
-                    searchEnabled: documentRef.getElementById(`${id}-search`)?.checked || false,
-                    thinking: node.data?.thinking,
-                    customParams: inputs.params,
-                    attachments
-                });
-                const { protocol, url, requestBody } = chatPlan;
-                const diagnosticBody = linkedFile ? { source: '文件导入' } : requestBody;
-
-                if (protocol === 'google') {
-                    const headers = getProxyHeaders(url, 'POST', diagnosticHeaders);
-                    logRequestToPanel(`请求发送: ${modelCfg.name}`, url, diagnosticBody, {
-                        nodeId: id,
-                        nodeType: 'TextChat',
-                        providerType: protocol
-                    });
-
-                    responseText = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
-                        const res = await executeChatRequestPlan(chatPlan, { fetchRef, headers, signal });
-                        if (!res.ok) {
-                            const rejection = modelFileRejection(attachments, res.status);
-                            if (rejection) throw fileAttachmentError(rejection);
-                            const t = linkedFile ? '' : await res.text();
-                            const errorContext = buildProviderErrorContext(apiCfg, modelCfg, url);
-                            const err = new Error(formatProxyErrorMessage(res.status, t, '请求失败', errorContext));
-                            err.serverResponse = {
-                                url,
-                                requestBody: diagnosticBody,
-                                status: res.status,
-                                body: t
-                            };
-                            applyUserFacingError(err, classifyProviderError(res.status, t, errorContext));
-                            throw err;
-                        }
-                        jsonResponse = await parseJsonResponseOrThrow(res, {
-                            apiCfg,
-                            modelCfg,
-                            url,
-                            requestBody: diagnosticBody
-                        });
-
-                        let resultText = jsonResponse.candidates?.[0]?.content?.parts?.filter(part => !part.thought).map(part => part.text || '').join('') || '';
-                        if (jsonResponse.candidates?.[0]?.groundingMetadata?.searchEntryPoint?.html) {
-                            resultText += `\n\n<div class="search-chips">${jsonResponse.candidates[0].groundingMetadata.searchEntryPoint.html}</div>`;
-                        }
-                        if (!String(resultText || '').trim()) {
-                            const err = new Error('API 返回了空回复。');
-                            err.serverResponse = JSON.stringify(jsonResponse, null, 2);
-                            throw err;
-                        }
-                        return resultText;
-                    }, { nodeType: 'TextChat' });
-                } else {
-                    const headers = getProxyHeaders(url, 'POST', {
-                        ...diagnosticHeaders,
-                        Authorization: `Bearer ${apiCfg.apikey}`
-                    });
-                    logRequestToPanel(`请求发送: ${modelCfg.name}`, url, diagnosticBody, {
-                        nodeId: id,
-                        nodeType: 'TextChat',
-                        providerType: protocol
-                    });
-
-                    responseText = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
-                        const res = await executeChatRequestPlan(chatPlan, { fetchRef, headers, signal });
-                        if (!res.ok) {
-                            const rejection = modelFileRejection(attachments, res.status);
-                            if (rejection) throw fileAttachmentError(rejection);
-                            const t = linkedFile ? '' : await res.text();
-                            const errorContext = buildProviderErrorContext(apiCfg, modelCfg, url);
-                            const err = new Error(formatProxyErrorMessage(res.status, t, '请求失败', errorContext));
-                            err.serverResponse = {
-                                url,
-                                requestBody: diagnosticBody,
-                                status: res.status,
-                                body: t
-                            };
-                            applyUserFacingError(err, classifyProviderError(res.status, t, errorContext));
-                            throw err;
-                        }
-                        jsonResponse = await parseJsonResponseOrThrow(res, {
-                            apiCfg,
-                            modelCfg,
-                            url,
-                            requestBody: diagnosticBody
-                        });
-                        const resultText = readChatResponseText(jsonResponse, protocol, chatPlan.searchEnabled);
-                        if (chatPlan.searchEnabled && protocol === 'responses' && resultText?.trim()) {
-                            const notice = getChatSearchNotice(jsonResponse);
-                            if (notice) {
-                                showToast(notice, 'warning', 8000);
-                                addLog('warning', '联网搜索', notice, {
-                                    nodeId: id, model: modelCfg.modelId,
-                                    outputTypes: Array.isArray(jsonResponse.output) ? jsonResponse.output.map(item => item.type) : [],
-                                    hasChoices: Boolean(jsonResponse.choices?.length)
-                                });
+                const chatPlan = createTextChatRequestPlan(node, inputs, [prompt, sysprompt], attachments, { modelCfg, apiCfg });
+                const { url } = chatPlan;
+                const completion = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, () =>
+                    requestChatCompletion(chatPlan, { fetchRef, signal, retries: Math.min(5, getConcurrentRequestRetryLimit()),
+                        onText: text => {
+                            if (!executionContext.concurrentExecution && !signal?.aborted) {
+                                const draft = documentRef.getElementById(`${id}-response`)?.querySelector?.('.chat-response-placeholder');
+                                if (draft) draft.textContent = text;
+                                showTextDraft(id, text);
                             }
                         }
-                        if (!String(resultText || '').trim()) {
-                            const err = new Error('API 返回了空回复。');
-                            err.serverResponse = JSON.stringify(jsonResponse, null, 2);
-                            throw err;
-                        }
-                        return resultText;
-                    }, { nodeType: 'TextChat' });
-                }
-
-                if (!responseText) {
-                    const err = new Error('API 未返回文本内容');
-                    if (jsonResponse) err.serverResponse = JSON.stringify(jsonResponse, null, 2);
-                    throw err;
-                }
+                    }), { nodeType: 'TextChat' });
+                signal?.throwIfAborted();
+                const responseText = completion.text;
+                if (completion.usage) (node.modelUsage ||= []).push(completion.usage);
+                if (completion.searchNotice) showToast(completion.searchNotice, 'warning', 8000);
                 const responseHtml = windowRef.marked && windowRef.marked.parse
                     ? windowRef.marked.parse(responseText)
                     : escapeHtml(responseText).replace(/\n/g, '<br>');
@@ -3293,6 +3193,8 @@ export function createExecutionCoreApi({
                 renderNodeApiGenerationProgress(node, { current: 0, total: 1 });
                 responseArea.innerHTML = `<div class="chat-response-placeholder" style="color:var(--accent-red)">失败: ${escapeHtml(err.message)}</div>`;
                 throw err;
+            } finally {
+                if (!executionContext.concurrentExecution) showTextDraft(id, null);
             }
         },
         ArkInference: async (node, inputs, signal) => {
@@ -3300,7 +3202,7 @@ export function createExecutionCoreApi({
             const { url } = createArkInferenceRequestPlan(options);
             const proxyTimeout = String(getNodeRunTimeoutSeconds(node, state));
             const payload = await runTrackedProviderRequest(node, options.provider, options.model, sanitizeRequestUrl(url),
-                () => executeArkInference({ ...options, signal, requestProvider: request => fetchRef('/proxy', {
+                () => executeArkInference({ ...options, signal, requestProvider: request => requestMedia(fetchRef, options.provider, request.url, request.method === 'POST' ? 'create' : 'poll', {
                     method: request.method,
                     headers: getProxyHeaders(request.url, request.method, { ...request.headers, 'x-proxy-timeout': proxyTimeout }),
                     body: request.body,
@@ -3529,7 +3431,7 @@ export function createExecutionCoreApi({
             throw new Error('URL 图片不支持连接到保存节点');
         }
 
-        if ((node.type === 'ImageGenerate' || node.type === 'VideoGenerate' || node.type === 'TextChat') && hasRemoteImageInput(inputs)) {
+        if ((node.type === 'ImageGenerate' || node.type === 'VideoGenerate') && hasRemoteImageInput(inputs)) {
             const configId = node.type === 'ImageGenerate' ? readImageGenerationSettings(node, documentRef).apiConfigId : documentRef.getElementById(`${node.id}-apiconfig`)?.value || '';
             const modelCfg = state.models.find((model) => model.id === configId);
             const selectedProviderId = node.type === 'ImageGenerate' ? readImageGenerationSettings(node, documentRef).providerId : documentRef.getElementById(`${node.id}-provider`)?.value || node.providerId || '';

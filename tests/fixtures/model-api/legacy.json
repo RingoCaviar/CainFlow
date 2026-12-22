@@ -1,0 +1,21 @@
+{
+  "providers": [
+    { "id": "p1", "endpoint": "https://one.invalid/v1", "apikey": "secret-demo-key" },
+    { "id": "p2", "endpoint": "https://two.invalid/exact", "autoComplete": false,
+      "responsesEndpoint": "https://two.invalid/responses", "headers": { "Authorization": "Bearer secret-demo-key" } }
+  ],
+  "models": [
+    { "id": "m", "modelId": "Alias-v01", "taskType": "chat", "protocol": "openai", "providerIds": ["p2", "p1", "p2"],
+      "capabilities": { "imageInput": true }, "overrides": { "temperature": 0 } },
+    { "id": "m2", "modelId": "ep-01", "protocol": "ark-chat", "providerId": "p1" }
+  ],
+  "workflows": [{ "id": "w", "nodes": [
+    { "id": "n1", "apiConfigId": "m", "providerId": "p1", "customParams": { "temperature": 0, "max_tokens": 16 } },
+    { "id": "n2", "apiConfigId": "m", "searchEnabled": false, "searchModelId": "obsolete" }
+  ] }],
+  "snapshots": [{ "id": "s", "nodes": [{ "id": "n", "data": { "apiConfigId": "m2" } }] }],
+  "blueprints": [{ "id": "b", "nodes": [{ "id": "n", "apiConfigId": "m", "providerId": "p2", "reasoning_effort": "high" }] }],
+  "history": [{ "id": "old", "modelId": "original", "providerId": "gone", "text": "previous answer",
+    "usage": { "input_tokens": 1, "output_tokens": 0 } }, { "id": "unknown", "content": "no model" }],
+  "archives": [{ "id": "saved", "messages": [{ "role": "assistant", "content": "saved answer" }] }]
+}

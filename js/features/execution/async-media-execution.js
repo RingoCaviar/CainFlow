@@ -1,3 +1,5 @@
+import { videoParameters } from './media-input-plan.js';
+import { requestMedia } from './provider-access.js';
 /**
  * 图片/视频异步任务执行模块。
  *
@@ -26,6 +28,10 @@ import { buildMultipartFormData } from './protocols/multipart-transport-adapter.
 import { getPrimaryTextInput } from './execution-data-utils.js';
 import { escapeHtml } from '../../core/common-utils.js';
 import { getVideoResultSource } from '../media/video/video-result-persistence.js';
+
+import { rememberMediaTask, resolveMediaTask, taskSession, taskStatus, taskDownload, saveTaskMedia, publishTask,
+    submittedTasks, pendingDelivery, interruptTask } from './media-task-runtime.js';
+export { rememberMediaTask, resolveMediaTask };
 
 export function getVideoRequestTimeoutSeconds(state = {}) {
     if (state.videoRequestTimeoutEnabled !== true) return 0;
@@ -246,14 +252,14 @@ export function createAsyncMediaExecutionApi({
         return safeResult;
     }
 
-    async function saveVideoGenerationToHistory(node, result, modelCfg, signal) {
+    async function saveVideoGenerationToHistory(node, result, modelCfg, signal, apiCfg) {
         if (!result?.videoUrl) return null;
         let videoBlob = null;
         try {
-            videoBlob = result.videoBlob instanceof Blob
+            videoBlob = await saveTaskMedia(node, () => result.videoBlob instanceof Blob
                 ? result.videoBlob
-                : await downloadGeneratedVideo(result.videoUrl, { signal });
-            await saveVideoGenerationHistoryEntry({
+                : downloadGeneratedVideo(result.videoUrl, { signal, provider: apiCfg }),
+            videoBlob => saveVideoGenerationHistoryEntry({
                 nodeId: node.id,
                 video: videoBlob,
                 videoBlob,
@@ -264,7 +270,7 @@ export function createAsyncMediaExecutionApi({
                 prompt: result.prompt || node.data?.prompt || '',
                 model: modelCfg?.name || '',
                 generationDurationSeconds: getNodeGenerationDurationSeconds(node)
-            });
+            }), signal, result);
             addLog('info', '视频自动保存完成', '视频结果已写入本地保存目录。', {
                 nodeId: node.id,
                 model: modelCfg?.name || '',
@@ -336,20 +342,6 @@ export function createAsyncMediaExecutionApi({
         return `<div><strong>视频创建响应</strong></div>${lines.join('')}<div style="margin-top:6px;color:var(--text-dim);">创建完成后将继续自动轮询视频状态。</div>`;
     }
 
-    function waitForPollInterval(intervalMs, signal) {
-        return new Promise((resolve, reject) => {
-            const timer = windowRef.setTimeout(resolve, intervalMs);
-            if (signal) {
-                signal.addEventListener('abort', () => {
-                    windowRef.clearTimeout(timer);
-                    const abortError = new Error('Node run aborted');
-                    abortError.name = 'AbortError';
-                    reject(abortError);
-                }, { once: true });
-            }
-        });
-    }
-
     function getVideoProxyHeaders(url, method, extraHeaders = {}) {
         return getProxyHeaders(url, method, {
             ...extraHeaders,
@@ -374,7 +366,7 @@ export function createAsyncMediaExecutionApi({
             modelId: modelCfg.modelId,
             parameters,
             inputs,
-            apiKey: apiCfg.apikey,
+            apiKey: apiCfg.modelAccess === undefined ? apiCfg.apikey : '',
             queryOnly
         });
     }
@@ -401,6 +393,7 @@ export function createAsyncMediaExecutionApi({
         });
         const maxAttempts = pollingBudget.maxAttempts;
         const max404Retries = 5;
+        const polling = taskSession(node, modelCfg, apiCfg, signal, intervalMs, maxAttempts, pollingBudget.remainingMs);
 
         for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
             if (signal?.aborted) {
@@ -414,7 +407,7 @@ export function createAsyncMediaExecutionApi({
                 videoId
             });
             const requestBody = null;
-            const headers = getVideoProxyHeaders(url, 'GET', {
+            const headers = apiCfg.modelAccess !== undefined ? {} : getVideoProxyHeaders(url, 'GET', {
                 ...originalFileRequestHeaders(node, state),
                 ...(protocolPlan?.create.headers || { Authorization: `Bearer ${apiCfg.apikey}` }),
                 Accept: 'application/json',
@@ -439,11 +432,9 @@ export function createAsyncMediaExecutionApi({
             );
 
             const pollResult = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
-                const response = await fetchRef('/proxy', {
-                    method: 'POST',
-                    headers,
-                    signal
-                });
+                const response = await polling.query(({ signal }) => requestMedia(fetchRef, apiCfg, url, 'poll', {
+                    method: 'POST', headers, signal
+                }));
 
                 if (!response.ok) {
                     const t = await response.text();
@@ -484,7 +475,6 @@ export function createAsyncMediaExecutionApi({
                 return { result, statusCode: response.status };
             }, { nodeType: 'VideoGenerate' }).catch(async (error) => {
                 if (protocol === 'veo-unified' && Number(error?.serverResponse?.status) === 404 && attempt < Math.min(maxAttempts, max404Retries)) {
-                    await waitForPollInterval(intervalMs, signal);
                     return null;
                 }
                 throw error;
@@ -492,6 +482,7 @@ export function createAsyncMediaExecutionApi({
             if (!pollResult) continue;
             const { result } = pollResult;
             const status = protocolPlan ? protocolPlan.parseStatus(result) : extractVideoStatus(result, protocol);
+            taskStatus(node, status);
             const extracted = protocolPlan
                 ? { url: protocolPlan.parseResultUrl(result), revisedPrompt: '' }
                 : extractVideoResult(result, protocol);
@@ -533,7 +524,7 @@ export function createAsyncMediaExecutionApi({
                         action: 'download',
                         videoId
                     });
-                    const blob = await downloadGeneratedVideo(downloadUrl, { signal });
+                    const blob = await taskDownload(node, () => downloadGeneratedVideo(downloadUrl, { signal, provider: apiCfg }));
                     finalUrl = URL.createObjectURL(blob);
                     return {
                         videoId,
@@ -555,7 +546,6 @@ export function createAsyncMediaExecutionApi({
                 };
             }
 
-            await waitForPollInterval(intervalMs, signal);
         }
 
         throw new Error('视频生成轮询超时，请稍后在供应商后台确认任务状态');
@@ -572,6 +562,7 @@ export function createAsyncMediaExecutionApi({
         const maxAttempts = 180;
         const intervalMs = 5000;
         const protocol = 'newapi-image-async';
+        const polling = taskSession(node, modelCfg, apiCfg, signal, intervalMs, maxAttempts);
 
         for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
             if (signal?.aborted) {
@@ -584,7 +575,7 @@ export function createAsyncMediaExecutionApi({
                 action: 'query',
                 imageTaskId
             });
-            const headers = getProxyHeaders(url, 'GET', {
+            const headers = apiCfg.modelAccess !== undefined ? {} : getProxyHeaders(url, 'GET', {
                 ...originalFileRequestHeaders(node, state),
                 Authorization: `Bearer ${apiCfg.apikey}`,
                 Accept: 'application/json',
@@ -609,11 +600,9 @@ export function createAsyncMediaExecutionApi({
             );
 
             const result = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
-                const response = await fetchRef('/proxy', {
-                    method: 'POST',
-                    headers,
-                    signal
-                });
+                const response = await polling.query(({ signal }) => requestMedia(fetchRef, apiCfg, url, 'poll', {
+                    method: 'POST', headers, signal
+                }));
 
                 if (!response.ok) {
                     const t = await response.text();
@@ -673,6 +662,7 @@ export function createAsyncMediaExecutionApi({
             });
 
             const status = extractAsyncImageStatus(result);
+            taskStatus(node, status);
             const extracted = extractAsyncImageResult(result);
             const progress = result?.progress ?? result?.data?.progress ?? '';
 
@@ -700,17 +690,18 @@ export function createAsyncMediaExecutionApi({
                 throw new Error(`图片异步生成失败，当前状态：${status || 'unknown'}${message ? `，原因：${message}` : ''}`);
             }
 
-            await waitForPollInterval(intervalMs, signal);
         }
 
         throw new Error('图片异步生成轮询超时，请稍后使用任务 ID 恢复进度');
     }
 
-    async function finalizeAsyncImageGeneration(node, finalResult, signal, { collectOnly = false } = {}) {
-        const imageData = finalResult.imageData || await (async () => {
-            const imageBlob = await downloadGeneratedImage(finalResult.imageUrl, signal);
-            return blobToDataUrl(imageBlob);
-        })();
+    async function finalizeAsyncImageGeneration(node, finalResult, signal, { collectOnly = false, apiCfg } = {}) {
+        const imageData = await saveTaskMedia(node, async () => finalResult.imageData ||
+            blobToDataUrl(await downloadGeneratedImage(finalResult.imageUrl, signal, apiCfg)),
+        image => saveImageGenerationHistoryEntry({
+            nodeId: node.id, image, prompt: finalResult.prompt || node.data?.prompt || '',
+            model: finalResult.modelName || '', generationDurationSeconds: getNodeGenerationDurationSeconds(node)
+        }), signal, finalResult);
         if (finalResult.recovered) {
             addLog('warning', '图片异步响应兜底恢复成功', '图片异步任务返回失败状态，但后端恢复模块已从响应中提取出图片。', {
                 nodeId: node.id,
@@ -719,13 +710,6 @@ export function createAsyncMediaExecutionApi({
             });
         }
         if (collectOnly) signal?.throwIfAborted();
-        await saveImageGenerationHistoryEntry({
-            nodeId: node.id,
-            image: imageData,
-            prompt: finalResult.prompt || node.data?.prompt || '',
-            model: finalResult.modelName || '',
-            generationDurationSeconds: getNodeGenerationDurationSeconds(node)
-        });
         if (collectOnly) return imageData;
         commitImageGenerateOutputs(node, [imageData], finalResult.prompt || node.data?.prompt || '');
         commitAsyncImageTaskState(node, {
@@ -736,6 +720,7 @@ export function createAsyncMediaExecutionApi({
             prompt: finalResult.prompt || node.data?.prompt || '',
             progress: finalResult.progress
         });
+        publishTask(node);
         await refreshDependentImageResizePreviews(node.id);
         if (getImageHistorySidebarActive()) renderHistoryList();
         connectionProjection?.nodeGeometryChanged(node.id);
@@ -767,7 +752,7 @@ export function createAsyncMediaExecutionApi({
             try {
                 concurrentRequestStatus?.markRequestStatus?.(index, 'running');
                 const requestBody = requestPlan.buildBody();
-                const headers = getProxyHeaders(url, 'POST', {
+                const headers = apiCfg.modelAccess !== undefined ? {} : getProxyHeaders(url, 'POST', {
                     ...originalFileRequestHeaders(node, state),
                     Authorization: `Bearer ${apiCfg.apikey}`,
                     'Content-Type': 'application/json',
@@ -792,7 +777,7 @@ export function createAsyncMediaExecutionApi({
                     requestBody
                 };
                 const createResultPayload = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
-                    const response = await fetchRef('/proxy', {
+                    const response = await requestMedia(fetchRef, apiCfg, url, 'create', {
                         method: 'POST',
                         headers,
                         body: JSON.stringify(requestBody),
@@ -863,7 +848,12 @@ export function createAsyncMediaExecutionApi({
                 }
                 const { createResult, imageTaskId, responseStatus } = createResultPayload;
 
-                if (!collectOnly) {
+                rememberMediaTask(node, imageTaskId, modelCfg, apiCfg, index);
+                if (collectOnly) {
+                    node.data.imageTaskId = imageTaskId;
+                    onNodeResultUpdated(id);
+                    scheduleSave();
+                } else {
                     const createStatus = extractAsyncImageStatus(createResult) || 'submitted';
                     const createProgress = createResult?.progress ?? createResult?.data?.progress ?? '';
                     commitAsyncImageTaskState(node, {
@@ -885,6 +875,7 @@ export function createAsyncMediaExecutionApi({
                         ${createProgress !== '' ? `<div>进度：${escapeHtml(String(createProgress))}</div>` : ''}
                         <div style="margin-top:6px;color:var(--text-dim);">创建完成后将继续自动轮询图片状态。</div>
                     `;
+                    onNodeResultUpdated(id);
                     scheduleSave();
                     updateAsyncImageGenerationStatus(
                         id,
@@ -906,7 +897,7 @@ export function createAsyncMediaExecutionApi({
                 const imageData = await finalizeAsyncImageGeneration(node, {
                     ...finalResult,
                     modelName: modelCfg.name
-                }, signal, { collectOnly });
+                }, signal, { collectOnly, apiCfg });
                 if (collectOnly) return { image: imageData, images: [imageData], prompt };
                 results.push({
                     imageData,
@@ -917,6 +908,11 @@ export function createAsyncMediaExecutionApi({
                 incrementNodeApiGenerationProgress(node, 1, { current: index + 1, total: generationCount });
                 concurrentRequestStatus?.markRequestStatus?.(index, 'success', null, imageData);
             } catch (error) {
+                if (node.remoteTaskSubmitted) {
+                    interruptTask(node);
+                    onNodeResultUpdated(node.id);
+                    scheduleSave();
+                }
                 if (!collectOnly) concurrentRequestStatus?.markRequestStatus?.(index, signal?.aborted ? 'canceled' : 'failed', error);
                 throw error;
             }
@@ -958,14 +954,9 @@ export function createAsyncMediaExecutionApi({
         }
 
         const configId = documentRef.getElementById(`${nodeId}-apiconfig`)?.value || '';
-        const modelCfg = state.models.find((model) => model.id === configId);
-        if (!modelCfg) throw new Error('未找到选定的图片模型配置');
-
         const selectedProviderId = documentRef.getElementById(`${nodeId}-provider`)?.value || node.providerId || '';
-        const resolvedProviderId = getResolvedProviderIdForModel(modelCfg, state.providers, selectedProviderId);
-        const apiCfg = getResolvedProviderForModel(modelCfg, state.providers, resolvedProviderId);
-        if (!apiCfg) throw new Error('未找到绑定的 API 提供商');
-        node.providerId = resolvedProviderId;
+        const { modelCfg, apiCfg } = resolveMediaTask(node, state, node.data?.imageTaskId, configId, selectedProviderId);
+        if (!node.data?.mediaTaskBinding) node.providerId = apiCfg.id;
 
         const protocol = getEffectiveProtocol(modelCfg, apiCfg);
         if (protocol !== 'newapi-image-async') {
@@ -989,7 +980,7 @@ export function createAsyncMediaExecutionApi({
         if (resumeBtn) resumeBtn.disabled = true;
 
         try {
-            const finalResult = await pollAsyncImageGeneration({
+            const finalResult = pendingDelivery(node) ?? await pollAsyncImageGeneration({
                 node,
                 apiCfg,
                 modelCfg,
@@ -1000,7 +991,7 @@ export function createAsyncMediaExecutionApi({
             const imageData = await finalizeAsyncImageGeneration(node, {
                 ...finalResult,
                 modelName: modelCfg.name
-            }, signal);
+            }, signal, { apiCfg });
             if (responseArea) {
                 responseArea.innerHTML = `<div><strong>图片异步任务完成</strong></div><div>任务 ID：${escapeHtml(imageTaskId)}</div><div style="margin-top:6px;"><a href="${escapeHtml(finalResult.imageUrl)}" target="_blank" rel="noreferrer">打开图片结果</a></div>`;
             }
@@ -1011,6 +1002,11 @@ export function createAsyncMediaExecutionApi({
                 image: imageData,
                 images: [imageData]
             };
+        } catch (error) {
+            interruptTask(node);
+            onNodeResultUpdated(node.id);
+            scheduleSave();
+            throw error;
         } finally {
             if (resumeBtn) resumeBtn.disabled = false;
         }
@@ -1020,13 +1016,9 @@ export function createAsyncMediaExecutionApi({
         const sourceNode = state.nodes.get(nodeId);
         if (!sourceNode || sourceNode.type !== 'ImageGenerate') throw new Error('未找到可恢复的图片生成节点');
         const configId = documentRef.getElementById(`${nodeId}-apiconfig`)?.value || '';
-        const modelCfg = state.models.find((model) => model.id === configId);
-        const providerId = getResolvedProviderIdForModel(
-            modelCfg, state.providers,
-            documentRef.getElementById(`${nodeId}-provider`)?.value || sourceNode.providerId || ''
-        );
-        const apiCfg = getResolvedProviderForModel(modelCfg, state.providers, providerId);
         const imageTaskId = String(sourceNode.data?.imageTaskId || '').trim();
+        const { modelCfg, apiCfg } = resolveMediaTask(sourceNode, state, imageTaskId, configId,
+            documentRef.getElementById(`${nodeId}-provider`)?.value || sourceNode.providerId || '');
         if (!modelCfg || !apiCfg || !imageTaskId || getEffectiveProtocol(modelCfg, apiCfg) !== 'newapi-image-async') {
             throw new Error('持久任务 identity 无法由当前模型配置恢复');
         }
@@ -1034,7 +1026,7 @@ export function createAsyncMediaExecutionApi({
         const result = await pollAsyncImageGeneration({
             node, apiCfg, modelCfg, imageTaskId, signal, prompt: String(node.data.prompt || '')
         });
-        return downloadGeneratedImage(result.imageUrl, signal);
+        return taskDownload(node, () => downloadGeneratedImage(result.imageUrl, signal, apiCfg));
     }
 
     async function resumeVideoGeneration(nodeId, signal = null) {
@@ -1044,14 +1036,9 @@ export function createAsyncMediaExecutionApi({
         }
 
         const configId = documentRef.getElementById(`${nodeId}-apiconfig`)?.value || '';
-        const modelCfg = state.models.find((model) => model.id === configId);
-        if (!modelCfg) throw new Error('未找到选定的视频模型配置');
-
         const selectedProviderId = documentRef.getElementById(`${nodeId}-provider`)?.value || node.providerId || '';
-        const resolvedProviderId = getResolvedProviderIdForModel(modelCfg, state.providers, selectedProviderId);
-        const apiCfg = getResolvedProviderForModel(modelCfg, state.providers, resolvedProviderId);
-        if (!apiCfg) throw new Error('未找到绑定的 API 提供商');
-        node.providerId = resolvedProviderId;
+        const { modelCfg, apiCfg } = resolveMediaTask(node, state, node.data?.videoId, configId, selectedProviderId);
+        if (!node.data?.mediaTaskBinding) node.providerId = apiCfg.id;
 
         const videoId = String(node.data?.videoId || '').trim();
         if (!videoId) throw new Error('当前节点没有可恢复的任务 ID');
@@ -1081,7 +1068,7 @@ export function createAsyncMediaExecutionApi({
         if (resumeBtn) resumeBtn.disabled = true;
 
         try {
-            const finalResult = await pollVideoGeneration({
+            const finalResult = pendingDelivery(node) ?? await pollVideoGeneration({
                 node,
                 apiCfg,
                 modelCfg,
@@ -1103,7 +1090,7 @@ export function createAsyncMediaExecutionApi({
                     })}<div style="margin-top:8px;"><a href="${escapeHtml(finalResult.videoUrl)}" target="_blank" rel="noreferrer">打开视频结果</a></div><div style="margin-top:6px;">正在下载并缓存视频，完成后会继续运行下游节点...</div>`;
                 }
             }
-            const cachedVideoBlob = await saveVideoGenerationToHistory(node, finalResult, modelCfg, signal);
+            const cachedVideoBlob = await saveVideoGenerationToHistory(node, finalResult, modelCfg, signal, apiCfg);
             const persistentKeys = await persistVideoGenerationResults(node, [cachedVideoBlob]);
             if (persistentKeys.length === 1) finalResult.videoAssetKey = persistentKeys[0];
             if (cachedVideoBlob instanceof Blob && !(finalResult.videoBlob instanceof Blob)) {
@@ -1111,6 +1098,7 @@ export function createAsyncMediaExecutionApi({
             }
             const safeFinalResult = stripVideoHistoryPayload(finalResult);
             commitVideoGenerateOutputs(node, safeFinalResult);
+            publishTask(node, safeFinalResult.videoAssetKey);
             if (safeFinalResult.videoUrl) {
                 node.data.videos = [{
                     id: safeFinalResult.videoId || videoId,
@@ -1145,6 +1133,11 @@ export function createAsyncMediaExecutionApi({
             connectionProjection?.nodeGeometryChanged(nodeId);
             scheduleSave();
             return safeFinalResult;
+        } catch (error) {
+            interruptTask(node);
+            onNodeResultUpdated(node.id);
+            scheduleSave();
+            throw error;
         } finally {
             if (resumeBtn) resumeBtn.disabled = false;
         }
@@ -1154,13 +1147,9 @@ export function createAsyncMediaExecutionApi({
         const sourceNode = state.nodes.get(nodeId);
         if (!sourceNode || sourceNode.type !== 'VideoGenerate') throw new Error('未找到可恢复的视频生成节点');
         const configId = documentRef.getElementById(`${nodeId}-apiconfig`)?.value || '';
-        const modelCfg = state.models.find((model) => model.id === configId);
-        const providerId = getResolvedProviderIdForModel(
-            modelCfg, state.providers,
-            documentRef.getElementById(`${nodeId}-provider`)?.value || sourceNode.providerId || ''
-        );
-        const apiCfg = getResolvedProviderForModel(modelCfg, state.providers, providerId);
         const videoId = String(sourceNode.data?.videoId || '').trim();
+        const { modelCfg, apiCfg } = resolveMediaTask(sourceNode, state, videoId, configId,
+            documentRef.getElementById(`${nodeId}-provider`)?.value || sourceNode.providerId || '');
         if (!modelCfg || !apiCfg || !videoId) throw new Error('持久任务 identity 无法由当前模型配置恢复');
         const protocol = getEffectiveProtocol(modelCfg, apiCfg);
         const prompt = String(sourceNode.data?.prompt || sourceNode.data?.protocolParams?.prompt || '').trim();
@@ -1171,7 +1160,7 @@ export function createAsyncMediaExecutionApi({
         const result = await pollVideoGeneration({
             node, apiCfg, modelCfg, protocol, videoId, signal, prompt, protocolPlan, projectUpdates: false
         });
-        return downloadGeneratedVideo(result.videoUrl, { signal });
+        return result.videoBlob || taskDownload(node, () => downloadGeneratedVideo(result.videoUrl, { signal, provider: apiCfg }));
     }
 
     async function runVideoGenerateNode(node, inputs, signal, executionInput) {
@@ -1200,7 +1189,7 @@ export function createAsyncMediaExecutionApi({
         const userPrompt = executionInput.prompt;
         const systemPrompt = String(controls.protocolParams?.systemPrompt || '').trim();
         const prompt = systemPrompt ? systemPrompt + '\n' + userPrompt : userPrompt;
-        const protocolParams = controls.protocolParams || {};
+        const protocolParams = videoParameters({ model: modelCfg, provider: apiCfg, prompt, inputs: executionInputs, settings: controls });
         const aspect = protocolParams.size || protocolParams.aspect_ratio || protocolParams.aspect || '16:9';
         const useVideoSizeParam = protocolParams.size !== undefined;
         const videoDuration = protocolParams.duration ?? '';
@@ -1218,7 +1207,7 @@ export function createAsyncMediaExecutionApi({
         const protocol = getEffectiveProtocol(modelCfg, apiCfg);
         const normalizedModelId = String(modelCfg.modelId || '').toLowerCase();
 
-        if (!apiCfg.apikey) throw new Error('API 提供商密钥未配置');
+        if (apiCfg.modelAccess === undefined && !apiCfg.apikey) throw new Error('API 提供商密钥未配置');
         if (!prompt.trim() && protocol !== ARK_VIDEO_PROTOCOL_ID) throw new Error('请输入提示词');
         if (protocol === 'doubao-video') {
             const durationValue = parseInt(doubaoDuration, 10);
@@ -1263,7 +1252,7 @@ export function createAsyncMediaExecutionApi({
                         inputs: executionInputs
                     })
                     : buildUnifiedVideoRequest({ modelCfg, prompt, aspectRatio: aspect, useSizeParam, duration: videoDuration, loop: videoLoop, enhancePrompt, enableUpsample, inputs: executionInputs })));
-            const headers = getVideoProxyHeaders(url, 'POST', {
+            const headers = apiCfg.modelAccess !== undefined ? {} : getVideoProxyHeaders(url, 'POST', {
                 ...originalFileRequestHeaders(node, state),
                 ...(protocolPlan ? {
                     ...protocolPlan.create.headers,
@@ -1292,7 +1281,7 @@ export function createAsyncMediaExecutionApi({
                 requestBody
             };
             const createResultPayload = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
-                const response = await fetchRef('/proxy', {
+                const response = await requestMedia(fetchRef, apiCfg, url, 'create', {
                     method: 'POST',
                     headers,
                     body: await buildVideoRequestPayload(protocolPlan, requestBody),
@@ -1324,6 +1313,7 @@ export function createAsyncMediaExecutionApi({
             }, { nodeType: 'VideoGenerate' });
             const { createResult, videoId, responseStatus } = createResultPayload;
             const createSummary = getVideoCreateResponseSummary(createResult, videoId);
+            rememberMediaTask(node, createSummary.videoId || videoId, modelCfg, apiCfg, index);
             commitVideoGenerateOutputs(node, {
                 videoId: createSummary.videoId || videoId,
                 videoUrl: '',
@@ -1365,7 +1355,7 @@ export function createAsyncMediaExecutionApi({
                 prompt,
                 protocolPlan
             });
-            const cachedVideoBlob = await saveVideoGenerationToHistory(node, finalResult, modelCfg, signal);
+            const cachedVideoBlob = await saveVideoGenerationToHistory(node, finalResult, modelCfg, signal, apiCfg);
             cachedVideoBlobs.push(cachedVideoBlob);
             results.push(stripVideoHistoryPayload(finalResult));
             incrementNodeApiGenerationProgress(node, 1, { current: index + 1, total: generationCount });
@@ -1379,6 +1369,9 @@ export function createAsyncMediaExecutionApi({
         }
         const lastResult = results[results.length - 1] || {};
         commitVideoGenerateOutputs(node, lastResult);
+        for (const task of submittedTasks(node)) {
+            publishTask(node, results[task.index]?.videoAssetKey, task);
+        }
         node.data.videos = results.map((result) => ({
             id: result.videoId || '',
             url: getVideoResultSource(result),

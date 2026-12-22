@@ -192,13 +192,19 @@ class ForcedProxyHandler(urllib.request.BaseHandler):
         return self.parent.open(request, timeout=request.timeout)
 
 
-def build_upstream_opener(proxy_enabled=None, proxy_host=None, proxy_port=None):
+def resolve_upstream_proxy(proxy_enabled=None, proxy_host=None, proxy_port=None):
     resolved_enabled = bool(state.ACTIVE_PROXY.get('enabled')) if proxy_enabled is None else bool(proxy_enabled)
     resolved_host = str(proxy_host if proxy_host is not None else state.ACTIVE_PROXY.get('ip') or '127.0.0.1').strip() or '127.0.0.1'
     resolved_port = str(proxy_port if proxy_port is not None else state.ACTIVE_PROXY.get('port') or '7890').strip() or '7890'
+    return resolved_enabled, resolved_host, resolved_port
+
+
+def build_upstream_opener(proxy_enabled=None, proxy_host=None, proxy_port=None, *, verify_tls=False):
+    resolved_enabled, resolved_host, resolved_port = resolve_upstream_proxy(proxy_enabled, proxy_host, proxy_port)
     context = ssl.create_default_context()
-    context.check_hostname = False
-    context.verify_mode = ssl.CERT_NONE
+    if not verify_tls:
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
     if resolved_enabled:
         proxy_url = f'http://{resolved_host}:{resolved_port}'
         proxy_handler = ForcedProxyHandler({'http': proxy_url, 'https': proxy_url})

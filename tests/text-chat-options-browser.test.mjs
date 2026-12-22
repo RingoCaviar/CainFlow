@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runUiFixture } from './helpers/ui-browser-fixture.mjs';
-import { withAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser } from './helpers/model-browser.mjs';
 import { runNode } from './helpers/image-first-integrated-fixture.mjs';
 
 test('TextChat search switch controls the outgoing compatible Chat request', async () => {
@@ -19,8 +19,8 @@ test('TextChat search switch controls the outgoing compatible Chat request', asy
             await app.waitFor(`document.getElementById('chat-response').textContent.includes('${count === 1 ? '搜索回答' : '测试回答'}')`);
         }
         const [enabled, disabled] = await app.evaluate('chatRequests');
-        assert.deepEqual(enabled.tools, [{ type: 'web_search' }]);
-        assert.equal(enabled.tool_choice, 'required');
+        assert.deepEqual(enabled.web_search_options, {});
+        assert.ok(enabled.messages);
         assert.ok(disabled.messages);
         assert.equal(disabled.tools, undefined);
         assert.equal('web_search_options' in disabled, false);
@@ -31,9 +31,9 @@ test('TextChat search switch controls the outgoing compatible Chat request', asy
             if (url !== '/proxy') return original(url, options);
             const body = JSON.parse(options.body);
             chatRequests.push(body);
-            if (body.input) return Promise.resolve(Response.json({
-                output: [{ type: 'message', content: [{ type: 'output_text', text: '搜索回答', annotations: [] }] }]
-            }));
+        if (body.web_search_options) return Promise.resolve(Response.json({
+            choices: [{ message: { content: '搜索回答' } }]
+        }));
             return Promise.resolve(Response.json({ choices: [{ message: { role: 'assistant', content: '测试回答' } }] }));
         };
     })()` });

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { withAppBrowser, delay, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser, delay, reloadAppBrowser } from './helpers/model-browser.mjs';
 const providers=[{id:'p',name:'受控供应商',endpoint:'https://controlled.test/v1',apikey:'test-key'}];
 const models=[{id:'chat',name:'对话',modelId:'chat',taskType:'chat',protocol:'openai',providerIds:['p']},
  {id:'image',name:'生图',modelId:'gpt-image-2',taskType:'image',protocol:'openai',providerIds:['p']}];

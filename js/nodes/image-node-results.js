@@ -68,7 +68,7 @@ export function createImageNodeResults({ state, documentRef, createActions = () 
         const count = !retained || ((running || stopped) && !retainedSeedream) ? 0 : outputCount;
         const index = count ? getCanonicalImageIndex(node, new Array(count)) : 0;
         const layerMetadata = node.data?.seedreamResults;
-        const lastFailure = node.data?.seedreamLastFailure;
+        const lastFailure = node.receivingGroup || node.data?.seedreamLastFailure;
         const previous = views.get(host);
         const sameBatch = previous?.node === node && previous.count === count && same(previous.assets, assets)
             && (assets.length > 0 || same(previous.images, images));
@@ -102,7 +102,8 @@ export function createImageNodeResults({ state, documentRef, createActions = () 
         host.replaceChildren(); host.hidden = count === 0 && !lastFailure;
         if (lastFailure) {
             const label = { cancelled: '已取消', interrupted: '连接中断', failed: '失败' }[lastFailure.status] || '失败';
-            host.append(groupDetails(lastFailure, lastFailure, `最近请求 · ${label} · ${lastFailure.completed ? '已收到终态' : '未收到终态'}`));
+            if (lastFailure.status === 'receiving') host.append(groupDetails(lastFailure, lastFailure, '接收中 · 保留上次结果'));
+            else host.append(groupDetails(lastFailure, lastFailure, `最近请求 · ${label} · ${lastFailure.completed ? '已收到终态' : '未收到终态'}`));
         }
         if (!count) { onLayout(nodeId); return; }
         const assetKey = assets[index], original = images[index], legacyKey = node.data?.imageAssetKey;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser } from './helpers/model-browser.mjs';
 
 const baseSession = {
     autoCheckUpdatesOnLoad: false,

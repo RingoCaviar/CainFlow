@@ -1,6 +1,6 @@
 import { buildVisualStylePrompt, normalizeVisualStyle, visualStyleKey } from '../visual-style/visual-style.js';
 import { generateId } from '../../core/common-utils.js';
-import { createChatRequestPlan, requestChatCompletion } from '../execution/chat-request-plan.js';
+import { parseModelJson, createChatRequestPlan, requestChatCompletion } from '../execution/chat-request-plan.js';
 import { getEffectiveProtocol, getModelsForTask } from '../execution/provider-request-utils.js';
 import { resolveAgentProvider } from '../prompt-agent/prompt-agent-provider.js';
 import { commerceArtDirectionForPlan, normalizeCommerceArtDirection, resolveCommerceImageSetStyle } from './commerce-art-direction.js';
@@ -850,30 +850,24 @@ const PRODUCT_ANALYSIS_INSTRUCTIONS = [
 ].join('\n');
 
 function requestCommerceJson({
-    settings, references, models, providers, fetchRef, getProxyHeaders, signal, systemPrompt, message,
+    settings, references, models, providers, fetchRef, signal, systemPrompt, message,
     responseError, validate, shot, runRequest = (_request, execute) => execute()
 }) {
     const model = getModelsForTask(models, 'chat').find(item => item.id === settings.plannerModelId);
     if (!model) throw new Error('请选择支持图片输入的规划模型。');
     const provider = resolveAgentProvider(model, providers, settings.plannerProviderId);
-    const protocol = getEffectiveProtocol(model, provider);
-    const request = createChatRequestPlan({
-        model, provider, protocol,
-        capabilities: { imageInput: model.capabilities?.imageInput !== false },
+    const request = createChatRequestPlan({ model, provider,
         systemPrompt,
         messages: [{ role: 'user', content: JSON.stringify(message) }],
         media: references.map(url => ({ type: 'image', url }))
     });
-    const providerHeaders = { 'Content-Type': 'application/json',
-        ...(request.protocol === 'openai' ? { Authorization: `Bearer ${provider.apikey}` } : {}) };
-    const headers = getProxyHeaders?.(request.url, request.method, providerHeaders);
     return runRequest(request, async onObserved => {
-        const completion = await requestChatCompletion(request, { fetchRef, headers, signal });
+        const completion = await requestChatCompletion(request, { fetchRef, signal });
         onObserved?.(completion);
         const { text: reply } = completion;
         signal?.throwIfAborted();
         let raw;
-        try { raw = JSON.parse(reply.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')); }
+        try { raw = parseModelJson(reply); }
         catch { throw new Error(responseError); }
         return validate(raw);
     }, shot);

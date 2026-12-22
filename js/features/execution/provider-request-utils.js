@@ -150,6 +150,7 @@ export function getResolvedProviderIdForModel(model = {}, providers = null, pref
         ? getModelProviders(model, providers).map((provider) => provider.id)
         : configuredProviderIds;
 
+    if (model?.modelApi !== undefined && preferredId && !availableProviderIds.includes(preferredId)) return '';
     if (preferredId && availableProviderIds.includes(preferredId)) {
         return preferredId;
     }
@@ -300,6 +301,11 @@ export function normalizeModelConfig(model = {}, index = 0, providers = null) {
         name: typeof model?.name === 'string' && model.name.trim() ? model.name.trim() : `导入模型 ${index + 1}`,
         modelId: typeof model?.modelId === 'string' ? model.modelId : '',
         providerIds,
+        ...(model?.modelApi !== undefined ? { modelApi: model.modelApi } : {}),
+        ...(model?.mediaProfiles ? { mediaProfiles: structuredClone(model.mediaProfiles) } : {}),
+        ...(taskType === 'chat' && Object.fromEntries(
+            ['overrides', 'capabilities', 'protocolVariant', 'protocolOverrides', 'variant', 'profileId']
+                .filter(key => model?.[key] !== undefined).map(key => [key, model[key]]))),
         ...(taskType === 'image' && typeof model.seedreamModelId === 'string' ? { seedreamModelId: model.seedreamModelId } : {}),
         ...(normalizeThinkingConfig(model?.thinking) ? { thinking: normalizeThinkingConfig(model.thinking) } : {}),
         providerId: providerIds[0] || '',
@@ -397,11 +403,10 @@ function hasOpenAiReferenceImages(inputs = {}) {
 }
 
 export function resolveProviderUrl(apiCfg, modelCfg, taskType, options = {}) {
+    if (taskType === 'chat') throw new Error('文本请求必须使用已绑定的模型部署。');
     const protocol = requireModelCompatibilityFormat({ ...modelCfg, taskType }, apiCfg);
     const arkOperation = getArkInferenceOperation(protocol);
     if (arkOperation) return resolveArkProviderUrl(apiCfg, arkOperation.path, { taskId: options.taskId });
-    if (protocol === 'ark-chat') return resolveArkProviderUrl(apiCfg, '/chat/completions');
-    if (protocol === 'ark-responses') return resolveArkProviderUrl(apiCfg, '/responses');
     if (protocol === 'ark-video') {
         return resolveArkProviderUrl(apiCfg, '/contents/generations/tasks', {
             taskId: options.action === 'query' ? options.videoId || options.taskId : undefined
@@ -443,7 +448,7 @@ export function resolveProviderUrl(apiCfg, modelCfg, taskType, options = {}) {
 
     const base = normalizeAutoCompleteBase(apiCfg?.endpoint, protocol);
     if (protocol === 'google') {
-        return `${base}/v1beta/models/${encodeURIComponent(modelCfg.modelId)}:generateContent?key=${apiCfg.apikey}`;
+        return `${base}/v1beta/models/${encodeURIComponent(modelCfg.modelId)}:generateContent${apiCfg.modelAccess === undefined ? '?key=' + apiCfg.apikey : ''}`;
     }
 
     if (taskType === 'image') {
@@ -482,7 +487,7 @@ export function resolveProviderUrl(apiCfg, modelCfg, taskType, options = {}) {
         return appendUnifiedVideoPath(base, '/video/create');
     }
 
-    return appendOpenAiPath(base, '/chat/completions');
+    throw new Error('该模型用途没有可用的媒体端点。');
 }
 
 export function getInputInlineParts(inputs = {}) {
@@ -498,14 +503,8 @@ export function getInputInlineParts(inputs = {}) {
     return parts;
 }
 
-export function getOpenAiImageContents(inputs = {}) {
-    const imageContents = [];
-    getImageInputKeys(inputs).forEach((key) => {
-        normalizeImageList(inputs[key]).forEach((imageUrl) => {
-            imageContents.push({ type: 'image_url', image_url: { url: imageUrl } });
-        });
-    });
-    return imageContents;
+export function getImageMedia(inputs = {}) {
+    return getImageInputKeys(inputs).flatMap(key => normalizeImageList(inputs[key]).map(url => ({ type: 'image', url })));
 }
 
 function getCustomRequestParams(inputs = {}) {
@@ -605,27 +604,6 @@ export function buildGoogleImageRequest({ modelId, prompt, inputs = {}, aspect, 
     if (Object.keys(imageConfig).length > 0) requestBody.generationConfig.imageConfig = imageConfig;
     if (searchEnabled && capability?.search !== false) requestBody.tools = [{ googleSearch: {} }];
     return { ...requestBody, ...customParams };
-}
-
-export function buildGoogleChatRequest({ prompt, inputs = {}, sysprompt, searchEnabled }) {
-    const parts = [{ text: prompt }, ...getInputInlineParts(inputs)];
-    const body = { contents: [{ parts }] };
-    if (sysprompt) body.systemInstruction = { parts: [{ text: sysprompt }] };
-    if (searchEnabled) body.tools = [{ googleSearch: {} }];
-    return applyCustomRequestParams(body, inputs);
-}
-
-export function buildOpenAiChatRequest({ modelCfg, prompt, inputs = {}, sysprompt }) {
-    const messages = [];
-    if (sysprompt) messages.push({ role: 'system', content: sysprompt });
-
-    const imageContents = getOpenAiImageContents(inputs);
-    const userContent = imageContents.length > 0
-        ? [{ type: 'text', text: prompt }, ...imageContents]
-        : prompt;
-
-    messages.push({ role: 'user', content: userContent });
-    return applyCustomRequestParams({ model: modelCfg.modelId, messages }, inputs);
 }
 
 function normalizeOpenAiImageSize(resolution) {

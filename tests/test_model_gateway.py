@@ -1,0 +1,257 @@
+import base64
+import json
+import os
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+from backend.services.model_credentials import CredentialStore, GatewayError
+from backend.services.model_gateway import ModelGateway
+
+
+class Upstream(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        self.close_connection = True
+        self.server.last_body = self.rfile.read(int(self.headers.get('content-length', '0')))
+        self.server.last_method = self.command
+        self.server.seen.append((self.path, self.headers))
+        path = self.path.split('?')[0]
+        if path == '/slow':
+            time.sleep(.3)
+            return
+        if path == '/disconnect':
+            self.close_connection = True
+            return
+        body = b'{"ok":true}'
+        if path == '/chat':
+            body = b'{"choices":[{"message":{"content":"done"},"finish_reason":"stop"}],"usage":{"total_tokens":7}}'
+        if path == '/echo':
+            body = b'prefix-demo-private-key'
+        if path == '/large':
+            body = b'x' * 100000
+        self.send_response(302 if path == '/redirect' else 200)
+        self.send_header('Location', '/other')
+        self.send_header('Connection', 'close')
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Set-Cookie', 'demo-private-key')
+        if path == '/upload':
+            self.send_header('X-Request-Id', 'upstream-42')
+            self.send_header('X-Tt-Logid', 'echo-demo-private-key')
+        self.send_header('Content-Length', str(len(body) + (4 if path == '/short' else 0)))
+        self.end_headers()
+        if path == '/idle':
+            time.sleep(.4)
+            self.close_connection = True
+            return
+        if path == '/echo':
+            self.wfile.write(body[:12])
+            self.wfile.flush()
+            time.sleep(.03)
+            body = body[12:]
+        self.wfile.write(body)
+        if path == '/short':
+            self.close_connection = True
+
+
+    do_GET = do_POST
+    do_OPTIONS = do_POST
+
+
+class GatewayTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(('127.0.0.1', 0), Upstream)
+        cls.server.seen = []
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.addClassCleanup(cls.server.server_close)
+        cls.addClassCleanup(cls.server.shutdown)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / 'test.db'
+        self.store = CredentialStore(self.path)
+        self.gateway = ModelGateway(self.store, first=.12, idle=.12)
+        self.addCleanup(lambda: [self.gateway.cancel(k) for k in list(self.gateway.active)])
+        self.enterContext(patch('backend.services.model_gateway.resolve_upstream_proxy', return_value=(False, '', '')))
+        if os.name != 'nt':
+            # Simulate an OS keystore on non-Windows test hosts.
+            values = {}
+            def protect(value, decrypt=False):
+                if decrypt:
+                    return values[value]
+                key = os.urandom(24)
+                values[key] = value
+                return key
+            self.enterContext(patch('backend.services.model_credentials._protect', protect))
+        self.base = 'http://127.0.0.1:' + str(self.server.server_port)
+        self.target = dict(deploymentId='d', providerId='p', endpointId='e', protocolId='chat')
+        self.packet = dict(self.target, attemptId='a', executionId='x', requestId='r', generation=1,
+                           method='POST', timeoutMs=2000, body={}, responseMode='json')
+        self.server.seen.clear()
+
+    def grant(self, path='/ok', kind='bearer', **kwargs):
+        self.packet['attemptId'] = 'a-' + str(self.packet.get('authorizationVersion', 0))
+        auth = {'type': kind}
+        if kind != 'none':
+            auth['value'] = 'demo-private-key'
+        if kind in ('header', 'query'):
+            auth['name'] = 'X-Key'
+        target = dict(self.target, url=self.base + path, auth=auth, **kwargs)
+        self.packet['authorizationVersion'] = self.store.prepare(target, self.packet.get('authorizationVersion', 0))
+
+    def consume(self):
+        data = b''
+        while True:
+            result = self.gateway.read(self.packet['attemptId'])
+            if result.get('done'):
+                return data
+            data += base64.b64decode(result['chunk'])
+
+    def test_cutover_replay_isolated_errors_and_protected_recovery(self):
+        target = dict(self.target, url=self.base + '/ok', operation='chat', authMethod='bearer')
+        del target['providerId']
+        targets = [target, dict(target, endpointId='bad', url='file:///invalid')]
+        staged = self.store.stage_migration('p', targets, 'secret-key')
+        self.assertEqual(staged[1], {'error': 'invalid_target'})
+        reopened = CredentialStore(self.path)
+        self.assertEqual(reopened.stage_migration('p', targets, ''), staged)
+        self.assertNotIn(b'secret-key', self.path.read_bytes())
+        with self.assertRaises(GatewayError):
+            reopened.stage_migration('p', [dict(target, url=self.base + '/other')], '')
+        self.assertEqual(reopened.status('d', 'e')['version'], staged[0]['version'])
+        self.assertFalse(self.server.seen)
+
+    def test_migration_rolls_back_on_interrupt_and_cannot_revive_revocations(self):
+        target = dict(self.target, url=self.base + '/ok', operation='chat', authMethod='bearer')
+        del target['providerId']
+        with self.assertRaises(GatewayError):
+            self.store.stage_migration('p', [target, target], 'secret-key')
+        self.assertFalse(self.store.status('d', 'e')['authorized'])
+        staged = self.store.stage_migration('p', [target], 'secret-key')
+        self.store.revoke('d', 'e', staged[0]['version'])
+        self.assertEqual(self.store.stage_migration('p', [target], ''), [{'error': 'reauthorization_required'}])
+        self.assertFalse(self.store.status('d', 'e')['authorized'])
+        self.assertFalse(self.server.seen)
+
+    def test_bound_media_and_settings_operations(self):
+        form = b'--abc\r\nContent-Disposition: form-data; name="file"\r\n\r\n\xff\r\n--abc--\r\n'
+        for operation, method, path, args in [
+            ('models', 'GET', '/models', {'pageToken': 'a&b'}),
+            ('protocol-test', 'OPTIONS', '/test', {}),
+            ('create', 'POST', '/upload', {'multipart': base64.b64encode(form).decode(),
+                                          'contentType': 'multipart/form-data; boundary=abc'}),
+            ('upload', 'POST', '/files', {'json': {'data': 'YWJj'}}),
+            ('poll', 'GET', '/videos/{taskId}', {'taskId': 'job-1'}),
+            ('download', 'GET', '/videos/{taskId}/content', {'taskId': 'job-1'})
+        ]:
+            self.grant(path, operation=operation)
+            self.packet.update(method=method, responseMode='bytes', body=dict(operation=operation, **args))
+            opened = self.gateway.open(self.packet)
+            self.assertEqual(opened['status'], 200)
+            if operation == 'create':
+                self.assertEqual(opened['headers']['x-request-id'], 'upstream-42')
+                self.assertNotIn('x-tt-logid', opened['headers'])
+            self.assertEqual(self.consume(), b'{"ok":true}')
+            actual, headers = self.server.seen[-1]
+            self.assertEqual(self.server.last_method, method)
+            self.assertEqual(actual, '/models?pageToken=a%26b' if operation == 'models' else path.replace('{taskId}', 'job-1'))
+            self.assertEqual(headers['Authorization'], 'Bearer demo-private-key')
+            if operation == 'create':
+                self.assertEqual(self.server.last_body, form)
+                self.assertEqual(headers['Content-Type'], args['contentType'])
+        for i, body in enumerate([dict(operation='poll', taskId='j'), dict(operation='download', taskId='../j'),
+                                  dict(operation='download', url='https://invalid.test')]):
+            with self.assertRaises(GatewayError):
+                self.gateway.open(dict(self.packet, attemptId='bad-' + str(i), body=body))
+        self.assertEqual(len(self.server.seen), 6)
+
+    def test_auth_methods_encrypted_readback_and_response_allowlist(self):
+        for kind in ('bearer', 'header', 'query', 'none'):
+            self.grant(kind=kind, headers={'X-Region': 'demo-static'})
+            opened = self.gateway.open(self.packet.copy())
+            self.assertEqual(opened['status'], 200)
+            self.assertEqual(opened['headers']['content-type'], 'application/json')
+            self.assertEqual(set(opened['headers']), {'date', 'content-type'})
+            self.assertEqual(self.consume(), b'{"ok":true}')
+            path, headers = self.server.seen[-1]
+            self.assertEqual(headers['X-Region'], 'demo-static')
+            self.assertEqual(headers.get('Authorization'), 'Bearer demo-private-key' if kind == 'bearer' else None)
+            self.assertEqual(headers.get('X-Key'), 'demo-private-key' if kind == 'header' else None)
+            self.assertEqual('X-Key=demo-private-key' in path, kind == 'query')
+        self.assertNotIn(b'demo-private-key', self.path.read_bytes())
+        self.assertNotIn('demo-private-key', json.dumps(self.store.status('d', 'e')))
+
+    def test_poll_revocation_after_submission_prevents_resume_request(self):
+        self.grant('/jobs/{taskId}', operation='poll')
+        self.packet.update(method='GET', responseMode='bytes', body={'operation': 'poll', 'taskId': 'job-1'})
+        self.gateway.open(self.packet)
+        self.consume()
+        self.store.revoke('d', 'e', self.packet['authorizationVersion'])
+        with self.assertRaisesRegex(GatewayError, 'revoked'):
+            self.gateway.open(dict(self.packet, attemptId='resume'))
+        self.assertEqual([row[0] for row in self.server.seen], ['/jobs/job-1'])
+
+    def test_stale_target_revocation_and_failed_replacement(self):
+        self.grant()
+        old = self.packet.copy()
+        with patch('backend.services.model_credentials._protect', side_effect=GatewayError('storage_failed')):
+            with self.assertRaises(GatewayError):
+                self.grant('/other')
+        self.assertEqual(self.store.authorize(old)['url'], self.base + '/ok')
+        self.grant('/new')
+        for bad in (old, dict(self.packet, url=self.base), dict(self.packet, providerId='other', attemptId='other')):
+            with self.assertRaises(GatewayError):
+                self.gateway.open(bad)
+        self.assertFalse(self.server.seen)
+        self.gateway.open(self.packet)
+        self.store.revoke('d', 'e', self.packet['authorizationVersion'])
+        with self.assertRaisesRegex(GatewayError, 'revoked'):
+            self.gateway.read(self.packet['attemptId'])
+        with self.assertRaisesRegex(GatewayError, 'revoked'):
+            self.gateway.open(dict(self.packet, attemptId='new-attempt'))
+        self.assertFalse(self.gateway.active)
+
+    def test_timing_disconnect_redirect_and_split_secret(self):
+        for path, code in [('/slow', 'first_byte_timeout'), ('/disconnect', 'disconnected'),
+                           ('/short', 'disconnected'), ('/idle', 'idle_timeout'),
+                           ('/redirect', 'redirect_denied'), ('/echo', 'sensitive_response')]:
+            with self.subTest(path=path):
+                self.grant(path)
+                with self.assertRaisesRegex(GatewayError, code) as caught:
+                    self.gateway.open(self.packet)
+                    self.consume()
+                self.assertNotIn('demo-private-key', str(caught.exception))
+                self.assertFalse(self.gateway.active)
+        self.assertEqual(len(self.server.seen), 6)
+
+    def test_header_restrictions_and_no_send_on_invalid_request(self):
+        for key in ('Host', 'Authorization', 'Transfer-Encoding', 'Proxy-Authorization', 'Bad\nHeader'):
+            with self.assertRaises(GatewayError):
+                self.grant(headers={key: 'invalid'})
+        self.grant()
+        with self.assertRaises(GatewayError):
+            self.gateway.open(dict(self.packet, headers={'Authorization': 'override'}))
+        self.assertFalse(self.server.seen)
+
+    def test_idempotency_requires_a_backend_grant_and_survives_an_attempt_change(self):
+        self.grant()
+        self.packet['idempotencyKey'] = 'stable-key'
+        with self.assertRaisesRegex(GatewayError, 'unsupported_idempotency'):
+            self.gateway.open(self.packet)
+        self.assertFalse(self.server.seen)
+        self.grant(idempotency=True)
+        for attempt in ('first', 'second'):
+            self.packet['attemptId'] = attempt
+            self.gateway.open(self.packet.copy())
+            self.consume()
+        self.assertEqual([headers['Idempotency-Key'] for _, headers in self.server.seen], ['stable-key'] * 2)

@@ -1,3 +1,4 @@
+import { canUseBoundModel } from '../execution/model-runtime.js';
 import { getModelProviders, normalizeProviderEndpointUrl } from '../execution/provider-request-utils.js';
 
 // Explicit Agent choices never use the canvas dropdown's fallback behavior.
@@ -11,9 +12,19 @@ export function resolveAgentProvider(model, providers = [], providerId = '', { r
         throw error;
     };
     if (!provider) fail(providerId ? '指定供应商已删除或解绑，请重新选择供应商' : '请选择供应商');
+    if (model.taskType === 'chat' || model.modelApi !== undefined) {
+        if (!canUseBoundModel(model, provider)) fail('请检查模型部署与端点授权', 'endpoint');
+        return provider;
+    }
     let url;
     try { url = new URL(normalizeProviderEndpointUrl(provider.endpoint)); } catch { /* report below */ }
     if (!url || !['http:', 'https:'].includes(url.protocol)) fail(`${provider.name || provider.id} 的地址未配置或无效`, 'endpoint');
+    if (provider.modelAccess !== undefined) {
+        if (!provider.modelAccess?.targets?.some(target => target.operation === 'create' && target.version > 0)) {
+            fail('请检查模型部署与供应商授权', 'endpoint');
+        }
+        return provider;
+    }
     if (requireCredentials && !String(provider.apikey || '').trim()) fail(`${provider.name || provider.id} 的密钥未配置`, 'apikey');
     return provider;
 }

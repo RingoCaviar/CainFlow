@@ -1,3 +1,4 @@
+import { aggregateMediaResult } from '../model-api/index.js';
 import { seedreamResultMetadata } from './seedream.js';
 import { orderedSeedreamLayers, seedreamLayerMetadata } from './seedream-layers.js';
 
@@ -55,6 +56,15 @@ export function createSeedreamRunResults(store, publish) {
                     if (!saved.has(index)) saved.set(index, await store(member.image, requestIndex));
                     next.push({ ...member, asset: saved.get(index) });
                 }
+                const result = next[0]?.metadata.group.result;
+                if (result) {
+                    const items = result.items.map(item => {
+                        const asset = saved.get(item.index);
+                        const assetId = typeof asset === 'string' ? asset : asset?.asset_key;
+                        return assetId ? { ...item, assetId, persistence: 'saved' } : item;
+                    });
+                    next[0].metadata.group.result = { ...result, items };
+                }
                 groups[requestIndex] = next;
                 await publish(groups.flat());
             } };
@@ -62,7 +72,7 @@ export function createSeedreamRunResults(store, publish) {
     };
 }
 
-export async function consumeSeedreamResults(response, body, { signal, resolveImage, onUpdate, onFailure, requestIndex = 0, modelId }) {
+export async function consumeSeedreamResults(response, body, { signal, delivery = {}, resolveImage, onUpdate, onFailure, requestIndex = 0, modelId }) {
     const members = new Map();
     const errors = new Map();
     const refs = Array.isArray(body.image) ? body.image.length : body.image ? 1 : 0;
@@ -70,10 +80,19 @@ export async function consumeSeedreamResults(response, body, { signal, resolveIm
         ? body.sequential_image_generation_options?.max_images ?? 15 : 1);
     let summary = seedreamResultMetadata({}, response.headers), completed = false, failure = '', providerError = false;
     let published = [];
+    const requestId = crypto.randomUUID();
+    const aggregate = terminal => aggregateMediaResult({
+        requestId, terminal, expected: delivery.expected, minimum: delivery.minimum,
+        policy: body.layer_decomposition ? 'requireAll' : delivery.policy, requiredIndexes: delivery.requiredIndexes,
+        members: [...Array.from(members, ([index, item]) => ({ index, status: 'success',
+            width: item.metadata.width, height: item.metadata.height, format: item.metadata.output_format, seed: item.metadata.seed })),
+            ...Array.from(errors, ([index, item]) => ({ index, status: 'failed', error: item.code }))]
+    });
     const snapshot = () => {
         const group = { requestIndex, completed, status: failure ? (signal?.aborted ? 'cancelled' : providerError || completed ? 'failed' : 'interrupted')
             : completed ? 'completed' : 'receiving', errors: [...errors.values()].sort((a, b) => a.image_index - b.image_index),
             ...(failure ? { failure } : {}) };
+        group.result = aggregate(group.status);
         return [...members.entries()].sort(([a], [b]) => a - b).map(([image_index, item]) => ({
             image: item.image, metadata: { ...item.metadata, ...summary, image_index, group }
         }));
@@ -116,7 +135,8 @@ export async function consumeSeedreamResults(response, body, { signal, resolveIm
                     await accept(event, event.image_index, event);
                     if (count !== members.size + errors.size && members.size) {
                         const next = snapshot();
-                        await onUpdate?.(next);
+                        try { await onUpdate?.(next); }
+                        catch (error) { throw Object.assign(error, { deliveryStage: 'save' }); }
                         published = next.map(member => member.metadata.image_index);
                     }
                 }
@@ -130,7 +150,10 @@ export async function consumeSeedreamResults(response, body, { signal, resolveIm
             }
             const items = body.layer_decomposition ? orderedSeedreamLayers(result, body, modelId) : result.data;
             if (!Array.isArray(items)) throw new Error('方舟响应中缺少图片列表。');
-            for (const [i, item] of items.entries()) await accept(item, i, result);
+            for (const [i, item] of items.entries()) {
+                signal?.throwIfAborted();
+                await accept(item, body.layer_decomposition ? i : item?.image_index ?? i, result);
+            }
             summary = seedreamResultMetadata({ ...result, data: [] }, response.headers);
             completed = true;
         }
@@ -138,13 +161,19 @@ export async function consumeSeedreamResults(response, body, { signal, resolveIm
             const reasons = [...errors.values()].map(item => `成员 ${item.image_index + 1} · ${item.code} ${item.message}`);
             throw new Error(reasons.join('；') || '方舟没有返回成功图片。');
         }
+        signal?.throwIfAborted();
+        if (!aggregate('completed').publish) throw Error('组图未达到交付要求，已保留成功成员。');
     } catch (error) {
         failure = error.message || String(error);
         const report = { ...summary, requestIndex, completed, failure,
             status: signal?.aborted ? 'cancelled' : providerError || completed || !body.stream ? 'failed' : 'interrupted',
             errors: [...errors.values()].sort((a, b) => a.image_index - b.image_index) };
+        report.result = aggregate(report.status);
         error.seedreamReport = report;
-        if (published.length) await onUpdate?.(snapshot().filter(member => published.includes(member.metadata.image_index)));
+        if (published.length || (members.size && !error.deliveryStage && !signal?.aborted && !providerError)) {
+            const retained = snapshot().filter(member => !signal?.aborted || published.includes(member.metadata.image_index));
+            if (retained.length) await onUpdate?.(retained);
+        }
         onFailure?.(report);
         throw error;
     }

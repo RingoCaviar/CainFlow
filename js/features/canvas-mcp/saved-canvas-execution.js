@@ -1,3 +1,5 @@
+import { submittedTasks, interruptTask, publishTask } from '../execution/media-task-runtime.js';
+import { aggregateMediaResult } from '../model-api/index.js';
 import { createSeedreamRunResults } from '../execution/seedream-group-response.js';
 import { runReadyWorkflowNodes } from '../execution/workflow-node-scheduler.js';
 import { canReuseCommerceOutput } from '../ecommerce-image-set/commerce-reference-revision.js';
@@ -16,8 +18,10 @@ import { resolveWorkflowExecutionPlan } from '../execution/workflow-execution-pl
 import { buildInputBatches, shouldRunNodeForEachInput } from '../execution/workflow-runner.js';
 import { createReferenceImageCatalog } from '../media/reference-image-catalog.js';
 import { createFileImportRunReader, fileImportOutput, findImageFileSource, getFileDerivedInputConnection, hasOriginalFileInput, isOriginalFileImport, originalFileValue } from '../workflow/file-import.js';
+import { savedMediaRequester } from '../execution/provider-access.js';
 import { FILE_ATTACHMENTS_PORT } from '../execution/model-file-attachments.js';
 import { migrateLegacyWorkflowData } from '../persistence/legacy-node-migration.js';
+import { restoreTextDraft } from '../model-api/index.js';
 import { normalizeVisualStyle } from '../visual-style/visual-style.js';
 import { executeArkInference } from '../execution/ark-inference.js';
 import { getResolvedProviderForModel, normalizeModelTaskType } from '../execution/provider-request-utils.js';
@@ -108,10 +112,11 @@ export function planSavedWorkflowExecution({ document, nodeIds, targetNodeId, gr
 }
 
 export async function executeSavedWorkflow({ document, models = [], providers = [], nodeIds, targetNodeId, groupId,
-    signal, getNodeSignal, isNodeStopped = () => false, imageBatch = false, loadMedia, loadFileValue, getHistoryEntry, saveMedia, commitGeneration, requestProvider }) {
+    signal, getNodeSignal, isNodeStopped = () => false, imageBatch = false, loadMedia, loadFileValue, getHistoryEntry, saveMedia, commitGeneration, requestProvider, transport }) {
     const { document: saved, nodes, plan, enabledNodeIds } = planSavedWorkflowExecution({ document, nodeIds, targetNodeId, groupId, imageBatch });
     if (!plan) return { outcome: 'no-execution', nodeResults: [], document: saved };
     const state = { nodes, connections: saved.connections, models, providers, activeWorkflowId: saved.workflowId };
+    for (const node of nodes.values()) node.data = restoreTextDraft(node.data, models);
 
     const outcomes = new Map();
     const publishedSeedreamGroups = new Map();
@@ -274,7 +279,12 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             const port = plan.fileAttachmentSourceIds.has(node.id) ? 'file' : fileImportOutput(node.data.fileImport).name;
             return { [port]: await readOriginal(node, port) };
         }
-        const providerContext = { state, signal: nodeSignal, requestProvider, resolveMentions, readAttachment };
+        const providerContext = { state, signal: nodeSignal, requestProvider, resolveMentions, readAttachment, transport,
+            async checkpointTask(source, field, remoteId) {
+                writeNode(source, { [field]: remoteId, mediaTaskBinding: source.data.mediaTaskBinding });
+                await commitGeneration?.(source.saved, { nodeId: source.id, succeeded: false, taskCheckpoint: true, mediaAssetKeys: [] });
+            }
+        };
         switch (node.type) {
             case 'Text': {
                 const texts = getTextInputList(inputs.text);
@@ -314,7 +324,8 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 const provider = model && getResolvedProviderForModel(model, state.providers, node.data.providerId);
                 const payload = await executeArkInference({
                     model, provider, signal: nodeSignal,
-                    requestProvider: model?.protocol === 'ark-audio'
+                    requestProvider: provider?.modelAccess !== undefined ? savedMediaRequester(provider, requestProvider, transport)
+                        : model?.protocol === 'ark-audio'
                         ? request => requestProvider({ ...request, timeoutSeconds: 1800 })
                         : requestProvider,
                     input: getPrimaryTextInput(inputs.prompt) || node.data.prompt,
@@ -362,14 +373,16 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 const batches = shouldRunNodeForEachInput(node, inputs) ? buildInputBatches(node, inputs) : [inputs];
                 const images = [], metadata = [];
                 let groupedOutput;
+                const hasPrior = Boolean(node.data.mediaAssetKeys?.length);
                 const groupRun = createSeedreamRunResults(async image => (await storeImages(node, [image], nodeSignal))[0], members => {
                     const keys = members.map(item => item.asset);
                     groupedOutput = { image: members.map(item => item.image) };
                     publishedSeedreamGroups.set(node.id, { partialGeneration: true,
                         generatedHistory: members.map(item => item.history), images: groupedOutput.image, mediaAssetKeys: keys });
+                    if (hasPrior && members.some(item => !item.metadata.group.result.publish)) return;
                     writeNode(node, { mediaAssetKeys: keys, imageAssetKey: keys[0], imageCount: keys.length, imageAssetReady: true,
                         imageMemoryReleased: true, imagePreviewIndex: Math.min(node.data.imagePreviewIndex || 0, keys.length - 1),
-                        seedreamResults: members.map(item => item.metadata) });
+                        mediaResult: members.at(-1).metadata.group.result, seedreamResults: members.map(item => item.metadata) });
                     delete node.saved.mediaIntegrity;
                     delete node.data.mediaIntegrity;
                     if (node.saved.data) delete node.saved.data.mediaIntegrity;
@@ -381,6 +394,10 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                     } });
                 }
                 const output = groupedOutput || await outputImages(node, images, nodeSignal);
+                if (!groupedOutput) writeNode(node, { mediaResult: aggregateMediaResult({
+                    requestId: crypto.randomUUID(), terminal: 'completed',
+                    members: images.map((_, index) => ({ index, status: 'success', assetId: node.data.mediaAssetKeys[index] }))
+                }) });
                 if (node.data.seedreamLastFailure) writeNode(node, { seedreamLastFailure: null });
                 if (!groupedOutput && (metadata.length || node.data.seedreamResults)) writeNode(node, { seedreamResults: metadata });
                 const partial = Boolean(groupedOutput && node.data.seedreamResults.some(item => item.group.errors.length > 0));
@@ -423,6 +440,13 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 archiveDependency: failedInput.failureCategory === 'history_save_failed' || failedInput.archiveDependency });
             output = await executeNode(node, await collectInputs(node), nodeSignal);
             nodeSignal?.throwIfAborted();
+            if (node.remoteTaskSubmitted) {
+                submittedTasks(node).forEach((task, index) => {
+                    Object.assign(task, { generation: 'completed', acquisition: 'completed', persistence: 'completed', remoteStatus: 'completed' });
+                    publishTask(node, node.data.mediaAssetKeys?.[index], task);
+                });
+                writeNode(node, { mediaTaskBinding: node.data.mediaTaskBinding });
+            }
             const original = isOriginalFileImport(node);
             const texts = original || (['Text', 'TextSplit', 'TextMerge'].includes(node.type) && hasOriginalFileInput(node, state)) ? [] :
                 getTextInputList(output.text ?? entriesForNumberedPorts(output, 'part_').map(([, value]) => value));
@@ -430,9 +454,11 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 ? [] : normalizeImageList(output.image);
             const mediaAssetKeys = node.type === 'ImageImport' ? getImageImportMediaAssetReferences(node) : node.data.mediaAssetKeys || [];
             result = { nodeId: id, succeeded: true, texts, images, mediaAssetKeys,
+                ...(node.modelUsage?.length ? { modelUsage: node.modelUsage } : {}),
                 ...(publishedSeedreamGroups.has(id) ? { generatedHistory: publishedSeedreamGroups.get(id).generatedHistory } : {}) };
         } catch (error) {
             failureReport = error?.seedreamReport;
+            if (node.remoteTaskSubmitted) interruptTask(node);
             if (failureReport) writeNode(node, { seedreamLastFailure: failureReport });
             const failureCategory = nodeSignal?.aborted || isNodeStopped(id) ? 'cancelled' : error?.failureCategory || 'execution_failed';
             result = { nodeId: id, succeeded: false, failureCategory, ...publishedSeedreamGroups.get(id),
@@ -446,6 +472,12 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             } catch (error) {
                 if (error.code !== 'history_save_failed') throw error;
                 result = { nodeId: id, succeeded: false, failureCategory: 'history_save_failed' };
+                if (node.remoteTaskSubmitted) {
+                    for (const task of submittedTasks(node)) {
+                        delete task.assetId;
+                        Object.assign(task, { persistence: 'failed', publication: 'pending', localStatus: 'interrupted' });
+                    }
+                }
             }
         }
         if (prior && !result.succeeded && !result.partialGeneration) {
@@ -454,6 +486,11 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             saved.nodes[saved.nodes.indexOf(node.saved)] = prior;
             const fields = { ...prior.data, ...prior };
             const restored = { ...fields, data: fields, saved: prior };
+            if (node.remoteTaskSubmitted) {
+                const task = node.data.mediaTaskBinding;
+                const field = task.kind === 'video' ? 'videoId' : 'imageTaskId';
+                writeNode(restored, { [field]: task.remoteTaskId, mediaTaskBinding: task });
+            }
             if (failureReport && result.failureCategory !== 'history_save_failed') writeNode(restored, { seedreamLastFailure: failureReport });
             nodes.set(id, restored);
         }

@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createPromptAgentModelReply, getAvailablePromptAgentModels, getPromptAgentCanvasImagePreview, imageParameterCapabilities } from '../js/features/prompt-agent/prompt-agent-model.js';
+import { bindChat, withFixtureGateway } from './fixtures/model-api/consumer.mjs';
+import { createPromptAgentModelReply as rawcreatePromptAgentModelReply, getAvailablePromptAgentModels, getPromptAgentCanvasImagePreview, imageParameterCapabilities } from '../js/features/prompt-agent/prompt-agent-model.js';
+const createPromptAgentModelReply = withFixtureGateway(rawcreatePromptAgentModelReply);
 import '../js/features/execution/protocols/google.js';
 import '../js/features/execution/protocols/openai.js';
 import { createCanvasContext } from '../js/features/prompt-agent/prompt-agent-canvas-context.js';
@@ -83,15 +85,14 @@ test('OpenAI and Google expose actual input usage without counting generated out
 
 test('Agent uses the configured Ark Responses model and retains its reported input usage', async () => {
     const arkProvider = { ...provider, endpoint: 'https://ark.cn-beijing.volces.com/api/v3' };
-    const arkModel = { ...model, modelId: 'ep-agent-model', protocol: 'ark-responses' };
+    const arkModel = bindChat({ ...model, modelId: 'ep-agent-model', protocol: 'ark-responses' }, [arkProvider]);
     assert.deepEqual(getAvailablePromptAgentModels([arkModel], [arkProvider]), [arkModel]);
 
     const reply = await createPromptAgentModelReply({ model: arkModel, providers: [arkProvider], providerId: arkProvider.id, message: '你好',
-        getHeaders: plan => ({ 'x-target-url': plan.url }),
         fetchRef: async (_, options) => {
             const headers = new Headers(options.headers);
-            assert.equal(headers.get('x-target-url'), `${arkProvider.endpoint}/responses`);
-            assert.equal(headers.get('authorization'), `Bearer ${arkProvider.apikey}`);
+            assert.equal(atob(headers.get('x-target-url-b64')), `${arkProvider.endpoint}/responses`);
+            assert.equal(headers.get('authorization'), null);
             assert.equal(JSON.parse(options.body).model, arkModel.modelId);
             return Response.json({
                 output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ intent: 'chat', message: '你好' }) }] }],
@@ -162,7 +163,7 @@ test('the complete latest plan survives compaction even when its text exceeds th
 
 test('Agent offers only configured chat models with a usable Provider', () => {
     const models = [
-        model,
+        bindChat(model, [provider]),
         { ...model, id: 'orphan', providerIds: ['missing'] },
         { ...model, id: 'incomplete', protocol: '' },
         { ...model, id: 'wrong-format', protocol: 'newapi-image-async' },
@@ -213,7 +214,7 @@ function replyHarness(payload, options = {}) {
     return { result, request: () => request };
 }
 
-test('a shared-prompt batch repairs source clarification using the captured selected image inputs', async () => {
+test('a shared-prompt batch runs once using the captured selected image inputs', async () => {
     const sources = Array.from({ length: 15 }, (_, index) => ({
         id: `source-${index}`, type: 'ImageImport', imageImportAssetKey: `media:original-${index}`
     }));
@@ -229,14 +230,12 @@ test('a shared-prompt batch repairs source clarification using the captured sele
             const { messages } = JSON.parse(init.body);
             const content = messages.at(-1).content;
             requests.push(JSON.parse(typeof content === 'string' ? content : content[0].text));
-            const payload = requests.length === 1
-                ? { intent: 'clarify', message: '请明确指定方案使用的画布参考图' }
-                : { intent: 'edit', canvasBatch: { prompt: '将背景改为冷色，保持商品细节。' } };
+            const payload = { intent: 'edit', canvasBatch: { prompt: '将背景改为冷色，保持商品细节。' } };
             return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(payload) } }] }) };
         }
     });
-    assert.equal(requests.length, 2);
-    assert.equal(requests[1].canvasBatchScope.sourceCount, 15);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].canvasBatchScope.sourceCount, 15);
     assert.equal(reply.canvasExecution, 'run');
     assert.equal(reply.canvasPlan.steps.filter(step => step.type === 'Text').length, 1);
     assert.equal(reply.canvasPlan.steps.filter(step => step.type === 'ImageGenerate').length, 15);
@@ -290,7 +289,7 @@ test('an additive canvas plan runs only when the current user expressly directs 
     assert.equal((await replyHarness(withExternalText, { canvasContext: textContext, message: '使用原有方案文本，直接创建生图节点，然后自动运行' }).result).canvasExecution, 'run');
 });
 
-test('the Agent repairs an empty canvas plan once and targets the captured node even with unrelated latest results', async () => {
+test('the Agent targets the captured node even with unrelated latest results', async () => {
     const canvasContext = createCanvasContext({ workflowId: 'edit', nodes: [
         { id: 'selected', type: 'Text', text: '原文' }, { id: 'other', type: 'Text', text: '保留' }
     ], selectedIds: ['selected'], connections: [] });
@@ -303,17 +302,16 @@ test('the Agent repairs an empty canvas plan once and targets the captured node 
         fetchRef: async (_url, { body }) => {
             const content = JSON.parse(body).messages.at(-1).content;
             requests.push(JSON.parse(typeof content === 'string' ? content : content[0].text));
-            const steps = requests.length === 1 ? [] : [{ id: 'revise', nodeId: 'selected', type: 'Text',
+            const steps = [{ id: 'revise', nodeId: 'selected', type: 'Text',
                 parameters: { text: '新内容' }, execute: false }];
             return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({
                 intent: 'edit', canvasPlan: { version: 1, steps }
             }) } }] }) };
         }
     });
-    assert.equal(requests.length, 2);
-    assert.match(requests[1].canvasPlanRetry.reason, /操作/);
-    assert.equal(requests[1].userRequest, message);
-    assert.deepEqual(requests[1].canvas.selectedIds, ['selected']);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].userRequest, message);
+    assert.deepEqual(requests[0].canvas.selectedIds, ['selected']);
     assert.equal(reply.canvasPlan.steps[0].nodeId, 'selected');
     assert.equal(reply.canvasPlan.applyInPlace, true);
     assert.equal(reply.canvasExecution, undefined);
@@ -727,7 +725,7 @@ test('image mentions map to their own source slots even when those slots share p
 test('text-only models receive explicit missing-vision metadata without image payloads', async () => {
     for (const configuration of [
         { model: { ...model, capabilities: { imageInput: false } } },
-        { model: { ...model, modelId: 'o3-mini' }, providers: [{ ...provider, endpoint: 'https://api.openai.com/v1' }] }
+        { model: { ...model, capabilities: { imageInput: false }, modelId: 'o3-mini' }, providers: [{ ...provider, endpoint: 'https://api.openai.com/v1' }] }
     ]) {
         const { result, request } = replyHarness({ intent: 'clarify', message: '当前模型无法看图，请描述要修改的对象。', promptPlan: null }, {
             ...configuration,

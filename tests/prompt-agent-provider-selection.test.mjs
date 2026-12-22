@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveAgentProvider } from '../js/features/prompt-agent/prompt-agent-provider.js';
-import { createPromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
-import { createPromptAgentCompaction } from '../js/features/prompt-agent/prompt-agent-compaction.js';
+import { bindChat, withFixtureGateway } from './fixtures/model-api/consumer.mjs';
+import { createPromptAgentModelReply as rawcreatePromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
+const createPromptAgentModelReply = withFixtureGateway(rawcreatePromptAgentModelReply);
+import { createPromptAgentCompaction as rawcreatePromptAgentCompaction } from '../js/features/prompt-agent/prompt-agent-compaction.js';
+const createPromptAgentCompaction = withFixtureGateway(rawcreatePromptAgentCompaction);
 import { createPromptAgentConversationStore } from '../js/features/prompt-agent/prompt-agent-conversation-store.js';
 import { createRequestStatisticsApi } from '../js/features/statistics/request-statistics.js';
 import { getAgentSearchAvailability } from '../js/features/prompt-agent/prompt-agent-search-data.js';
@@ -40,13 +43,13 @@ test('provider preferences restore by purpose/model and survive clear/compact, l
     restored.restore({}); assert.equal(restored.getProvider('chat', 'chat'), '');
 });
 
-test('second provider supplies actual URL/auth and one durable Agent request; response validation does not add requests', async () => {
+test('second provider selects the authorized target and one durable Agent request; response validation does not add requests', async () => {
     const { api, storage, state } = statistics();
     let sent = 0;
     const options = { model, providers, providerId: 'b', workflowId: 'workflow-origin', message: 'hello', recordRequest: api.recordRequest,
-        getHeaders: plan => ({ target: plan.url, Authorization: plan.provider.apikey }),
-        fetchRef: async (_, init) => { sent++; assert.equal(init.headers.target, 'https://second.test/v1/chat/completions');
-            assert.equal(init.headers.Authorization, 'second-key'); return response({ intent: 'chat', message: 'hello' }); } };
+        fetchRef: async (_, init) => { sent++;
+            assert.equal(atob(init.headers['X-Target-URL-B64']), 'https://second.test/v1/chat/completions');
+            assert.equal(init.headers.Authorization, undefined); return response({ intent: 'chat', message: 'hello' }); } };
     await createPromptAgentModelReply(options);
     assert.equal(sent, 1); assert.equal(api.getTodaySummary().total, 1);
     assert.deepEqual(api.getTodaySummary().sources, { agent: 1, canvas: 0 });
@@ -78,15 +81,13 @@ test('search uses the current conversation Provider and preserves its snapshot f
     const search = { ...model, id: 'search', agentSearch: 'web' };
     await createPromptAgentModelReply({ ...config, models: [config.model, search], providerId: 'b', message: 'search',
         searchSettings: { mode: 'auto', modelId: 'search', providerId: 'a' }, recordRequest: record => records.push(record),
-        getHeaders: plan => ({ target: plan.url, Authorization: plan.provider.apikey }), fetchRef: async (_, init) => {
+        fetchRef: async (_, init) => {
             calls.push(init.headers);
             config.providers[1].apikey = 'changed'; config.model.providerIds = ['a'];
-            if (calls.length === 1) return response({ searchRequest: { kind: 'web', query: 'facts' } });
-            if (calls.length === 2) return new Response(JSON.stringify({ output: [{ type: 'web_search_call', status: 'completed', action: { sources: [{ url: 'https://source.test', title: 'source' }] } }] }));
             return response({ intent: 'chat', message: 'done' });
         } });
-    assert.deepEqual(calls.map(call => call.Authorization), ['second-key', 'second-key', 'second-key']);
-    assert.deepEqual(records.map(record => [record.purpose, record.providerId]), [['chat', 'b'], ['web-search', 'b'], ['search-summary', 'b']]);
+    assert.deepEqual(calls.map(h => atob(h['X-Target-URL-B64'])), ['https://second.test/v1/chat/completions']);
+    assert.deepEqual(records.map(record => [record.purpose, record.providerId]), [['chat', 'b']]);
 });
 
 test('compaction snapshots provider and counts every actual batch even when summary validation fails', async () => {
@@ -105,20 +106,21 @@ test('canvas detail followups keep the selected provider and count independent r
     const records = [], headers = [];
     const canvasContext = createCanvasContext({ workflowId: 'w', nodes: [], connections: [] });
     await createPromptAgentModelReply({ model, providers, providerId: 'b', message: '解释画布', canvasContext,
-        recordRequest: record => records.push(record), getHeaders: plan => ({ key: plan.provider.apikey }),
+        recordRequest: record => records.push(record),
         fetchRef: async (_, init) => { headers.push(init.headers);
             return response(headers.length === 1 ? { canvasRead: { offset: 0 } } : { intent: 'chat', message: '空画布' }); } });
-    assert.deepEqual(headers.map(header => header.key), ['second-key', 'second-key']);
+    assert.deepEqual(headers.map(h => atob(h['X-Target-URL-B64'])), Array(2).fill('https://second.test/v1/chat/completions'));
     assert.deepEqual(records.map(record => record.purpose), ['chat', 'canvas-followup']);
 });
 
 test('provider thinking incompatibility and missing current credentials block without fallback or counting', async () => {
-    const thinkingModel = { ...model, agentSearch: 'web', thinking: { profile: 'openai-basic', providers: { b: 'none' }, default: { mode: 'level', value: 'high' } } };
+    const thinkingModel = bindChat({ ...model, agentSearch: 'web', thinking: { profile: 'openai-basic', providers: { b: 'none' }, default: { mode: 'level', value: 'high' } } }, providers);
+    thinkingModel.modelApi.catalog.deployments.find(d => d.providerId === 'b').capabilities['reasoning.effort'] = { status: 'unsupported' };
     const records = [];
     await assert.rejects(createPromptAgentModelReply({ model: thinkingModel, providers, providerId: 'b', message: 'hello',
-        recordRequest: record => records.push(record), fetchRef: () => assert.fail() }), /思考设置不可用/);
+        recordRequest: record => records.push(record), fetchRef: () => assert.fail() }), /reasoning/);
     assert.equal(records.length, 0);
-    assert.equal(getAgentSearchAvailability({ model: thinkingModel, providers, providerId: 'b' }).reason, 'thinking');
+    assert.equal(getAgentSearchAvailability({ model, providers, providerId: 'b' }).available, false);
     assert.equal(getAgentSearchAvailability({ model: thinkingModel, providers, providerId: 'a' }).provider.id, 'a');
     const selected = { ...model, id: 'search', agentSearch: 'web' };
     const availability = getAgentSearchAvailability({ model, models: [selected], providers: [providers[0]], settings: { modelId: 'search', providerId: 'b' } });

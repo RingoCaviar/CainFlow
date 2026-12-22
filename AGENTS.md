@@ -20,6 +20,10 @@ This repository uses the single-context domain documentation layout. See `docs/a
 
 新增或修改画布读取、编辑与运行能力时，同步检查内置 Agent 和 Canvas MCP 的入口、公共字段投影、参数校验和定向测试。两端共用画布方案与执行逻辑。权限和交互以 [画布能力规范](docs/adr/0025-scoped-canvas-automation.md) 为准。
 
+### 模型 API
+
+改动模型调用前阅读[四层架构规范](docs/architecture/model-api/README.md)和[切换范围](docs/architecture/model-api/migration.md)。分阶段迁移，新核心的调用方只依赖公共接口。不得把供应商分支、原始响应解析和已保存凭据引入业务层。协议或配置变更按[接入验收规范](docs/architecture/model-api/testing.md)补齐离线样本与对应入口测试。迁移期间保护现有数据和媒体执行能力。
+
 ### Git commits
 
 提交信息使用中文，并保留关联的本地 Issue ID。

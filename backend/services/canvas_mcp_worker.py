@@ -195,7 +195,7 @@ class CanvasWorker:
                     return frame['response']
                 if 'error' in frame:
                     raise CanvasWorkerError(frame['error'], frame.get('errorCode', 'runtime_failed'))
-                if frame.get('method') in ('requestProvider', 'readProviderChunk'):
+                if frame.get('method') in ('requestProvider', 'readProviderChunk', 'modelBridge'):
                     threading.Thread(target=self._reply, args=(callbacks, frame), daemon=True).start()
                 else:
                     self._reply(callbacks, frame)

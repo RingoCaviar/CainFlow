@@ -8,6 +8,10 @@ const MODEL_PROTOCOLS = Object.freeze({
     ...Object.fromEntries(Object.entries(ARK_INFERENCE_OPERATIONS).map(([id, operation]) => [id, {
         id, label: operation.label, defaultTaskTypes: ['inference'], helpText: operation.helpText
     }])),
+    responses: Object.freeze({
+        id: 'responses', label: 'OpenAI Responses', defaultTaskTypes: ['chat'],
+        helpText: '使用部署绑定的 Responses 端点。附件、搜索与思考档位由模型能力配置决定。'
+    }),
     'ark-chat': Object.freeze({
         id: 'ark-chat', label: '火山方舟 Chat Completions', defaultTaskTypes: ['chat'],
         helpText: '调用方舟 /api/v3/chat/completions。可使用模型 ID、推理接入点 ID 或供应商配置的别名。'

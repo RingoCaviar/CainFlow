@@ -6,7 +6,9 @@ import { createPromptAgentReferenceSource } from '../js/features/prompt-agent/pr
 import { createPromptAgentInput } from '../js/features/prompt-agent/prompt-agent-input.js';
 import { assertCanvasPlanCurrent, promptPlanToCanvas } from '../js/features/prompt-agent/prompt-agent-canvas-plan.js';
 import { createCanvasContext } from '../js/features/prompt-agent/prompt-agent-canvas-context.js';
-import { createPromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
+import { withFixtureGateway } from './fixtures/model-api/consumer.mjs';
+import { createPromptAgentModelReply as rawcreatePromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
+const createPromptAgentModelReply = withFixtureGateway(rawcreatePromptAgentModelReply);
 
 test('a manually imported search original replaces old connections and reaches the generation input', async () => {
     const { state, adapter } = harness();

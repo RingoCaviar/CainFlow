@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser } from './helpers/model-browser.mjs';
 
 const models = [
     { id: 'chat', modelId: 'main-chat', name: '日常对话', taskType: 'chat', protocol: 'openai', providerIds: ['a'] },
@@ -25,7 +25,7 @@ const setThreshold = (app, value) => app.evaluate(`(() => {
 })()`);
 
 async function interceptRequests(app) {
-    await app.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.compactCalls=[];const nativeFetch=fetch;window.fetch=async(url,options={})=>{if(String(url)==='/proxy'&&options.body){const body=JSON.parse(options.body);if(body.messages){compactCalls.push({body,headers:options.headers});const compact=body.messages[0].content.includes('你负责压缩');return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(compact?{summary:'保留创作目标与已有上下文'}:{intent:'chat',message:'继续创作'})}}]}),{headers:{'Content-Type':'application/json'}})}}return nativeFetch(url,options)};` });
+    await app.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.compactCalls=[];const nativeFetch=fetch;window.fetch=async(url,options={})=>{if(String(url)==='/proxy'&&options.body){const body=JSON.parse(options.body);if(body.messages){compactCalls.push({body,target:atob(new Headers(options.headers).get("x-target-url-b64"))});const compact=body.messages[0].content.includes('你负责压缩');return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(compact?{summary:'保留创作目标与已有上下文'}:{intent:'chat',message:'继续创作'})}}]}),{headers:{'Content-Type':'application/json'}})}}return nativeFetch(url,options)};` });
     await reloadAppBrowser(app);
 }
 
@@ -108,7 +108,7 @@ test('compaction chooses and retains its own supplier while follow-chat keeps th
         await command(app, '/compact');
         await app.waitFor("compactCalls.length===1&&document.getElementById('prompt-agent-cancel').hidden");
         assert.equal(await app.evaluate("compactCalls[0].body.model"), 'cheap-chat');
-        assert.equal(await app.evaluate("compactCalls[0].headers.Authorization"), 'Bearer c-test-key');
+        assert.equal(await app.evaluate("compactCalls[0].target"), 'https://c.test/v1/chat/completions');
         assert.match(await app.evaluate("document.querySelector('#prompt-agent-model + button').textContent"), /日常对话.*供应商a/);
         await reloadAppBrowser(app);
         await settings(app);
@@ -119,8 +119,8 @@ test('compaction chooses and retains its own supplier while follow-chat keeps th
         await openAgent(app);
         await command(app, '继续创作并保留目标');
         await app.waitFor("compactCalls.some(call=>call.body.model==='cheap-chat')&&document.getElementById('prompt-agent-cancel').hidden");
-        assert.equal(await app.evaluate("compactCalls.find(call=>call.body.model==='cheap-chat').headers.Authorization"), 'Bearer c-test-key', 'automatic compression shares the explicit manual supplier');
-        assert.equal(await app.evaluate("compactCalls.find(call=>call.body.model==='main-chat').headers.Authorization"), 'Bearer a-test-key', 'conversation requests retain their own supplier');
+        assert.equal(await app.evaluate("compactCalls.find(call=>call.body.model==='cheap-chat').target"), 'https://c.test/v1/chat/completions', 'automatic compression shares the explicit manual supplier');
+        assert.equal(await app.evaluate("compactCalls.find(call=>call.body.model==='main-chat').target"), 'https://a.test/v1/chat/completions', 'conversation requests retain their own supplier');
         await settings(app);
         await setThreshold(app, '1000000');
         await choose(app, 'setting-agent-compaction-model', '', '');
@@ -132,18 +132,20 @@ test('compaction chooses and retains its own supplier while follow-chat keeps th
         await command(app, '/compact');
         await app.waitFor("compactCalls.length===1&&document.getElementById('prompt-agent-cancel').hidden");
         assert.equal(await app.evaluate("compactCalls[0].body.model"), 'main-chat');
-        assert.equal(await app.evaluate("compactCalls[0].headers.Authorization"), 'Bearer a-test-key');
+        assert.equal(await app.evaluate("compactCalls[0].target"), 'https://a.test/v1/chat/completions');
         await settings(app);
         await choose(app, 'setting-agent-compaction-model', 'compact', 'c');
         await app.evaluate("document.querySelector('.modal-tab-btn[data-tab=api]').click()");
-        await app.evaluate("(()=>{const key=document.querySelector('#providers-list input[data-id=c][data-field=apikey]');key.value='';key.dispatchEvent(new Event('change',{bubbles:true}))})()");
+        await app.evaluate(`import('/js/app/bootstrap.js').then(m=>m.bootstrapCainFlowApp()).then(({ state }) => {
+            state.models.find(m=>m.id==='compact').modelApi.bindings.c.authorization.targets = [];
+        })`);
         await closeSettings(app);
         await openAgent(app);
         await command(app, '新增一条需要压缩的创作要求');
         await app.waitFor("compactCalls.length===2&&document.getElementById('prompt-agent-cancel').hidden");
         const transcript = await app.evaluate("document.getElementById('prompt-agent-messages').textContent");
         await command(app, '/compact');
-        await app.waitFor("document.getElementById('prompt-agent-command-status').textContent.includes('密钥未配置')&&document.getElementById('prompt-agent-cancel').hidden");
+        await app.waitFor("document.getElementById('prompt-agent-command-status').textContent.includes('授权')&&document.getElementById('prompt-agent-cancel').hidden");
         assert.equal(await app.evaluate('compactCalls.length'), 2, 'invalid explicit compression supplier cannot fall back to the other supplier or conversation model');
         assert.equal(await app.evaluate("document.getElementById('prompt-agent-messages').textContent"), transcript, 'failed compression retains the conversation');
     });

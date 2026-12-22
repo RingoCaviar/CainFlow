@@ -6,6 +6,7 @@ from backend import state
 from backend.services.http_helpers import read_json_body, write_bytes, write_error, write_json, write_text
 from backend.services.security_service import check_proxy_health, detect_available_proxy, is_safe_url, probe_network_target
 from backend.services.version_service import get_app_user_agent
+from backend.services.legacy_model_access import BlockCredentialRedirect, resolve_media_access
 
 
 def _get_provider_models(handler):
@@ -31,10 +32,16 @@ def _get_provider_models(handler):
         headers['Authorization'] = f'Bearer {apikey}'
 
     context = ssl.create_default_context()
-    context.check_hostname = False
-    context.verify_mode = ssl.CERT_NONE
 
-    request = urllib.request.Request(url, headers=headers, method='GET')
+    try:
+        upstream_url, upstream_headers, protected = resolve_media_access(url, headers)
+    except ValueError:
+        write_error(handler, 403, '请重新授权供应商')
+        return
+    if not protected:
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    request = urllib.request.Request(upstream_url, headers=upstream_headers, method='GET')
     if proxy_cfg.get('enabled'):
         proxy_host = str(proxy_cfg.get('ip') or state.ACTIVE_PROXY.get('ip') or '127.0.0.1')
         proxy_port = str(proxy_cfg.get('port') or state.ACTIVE_PROXY.get('port') or '7890')
@@ -43,6 +50,8 @@ def _get_provider_models(handler):
     else:
         proxy_handler = urllib.request.ProxyHandler({})
     opener = urllib.request.build_opener(proxy_handler, urllib.request.HTTPSHandler(context=context))
+    if protected:
+        opener.add_handler(BlockCredentialRedirect())
 
     try:
         response = opener.open(request, timeout=35.0)

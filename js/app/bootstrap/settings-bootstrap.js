@@ -131,6 +131,7 @@ export function createSettingsFeature({
     });
 
     const protocolDeveloperPanelApi = createProtocolDeveloperPanel({
+        getProviders: () => state.providers || [],
         documentRef,
         showToast,
         refreshImageGenerateNodes,

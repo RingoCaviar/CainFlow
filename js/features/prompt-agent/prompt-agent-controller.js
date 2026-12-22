@@ -7,7 +7,7 @@ import { sizeCapabilities, replaceAgentSizeFields, resolveDraftImageSize, parseS
 import { getPromptAgentCanvasImagePreview, imageParameterCapabilities, setAgentCanvasApplicationMode } from './prompt-agent-model.js';
 import { mergeAgentSizeAnswer, resolveAgentParameterPatch } from './prompt-agent-parameters.js';
 import { getEffectiveProtocol, getModelProviders } from '../execution/provider-request-utils.js';
-import { getOpenAIChatCapabilities } from '../execution/openai-chat-capabilities.js';
+import { canUseBoundModel } from '../execution/model-runtime.js';
 import { createAgentSizeSettings } from './prompt-agent-size-ui.js';
 import { createThinkingControl } from '../execution/thinking-control.js';
 import { resolveAgentProvider } from './prompt-agent-provider.js';
@@ -271,10 +271,9 @@ export function createPromptAgentController({
         const selected = conversationStore.getProvider(purpose, model.id);
         const providers = getProviders();
         const bound = getModelProviders(model, providers);
-        // Reconcile a stale workflow preference only when the binding is unambiguous.
-        // Never switch away from a still-bound provider because of a credential error.
+        // Stale chat preferences require explicit reassignment, even with a single remaining target.
         if (selected) {
-            if (bound.length === 1 && bound[0].id !== selected) {
+            if (purpose === 'image' && bound.length === 1 && bound[0].id !== selected) {
                 conversationStore.setProvider(purpose, model.id, bound[0].id);
             }
             return;
@@ -286,7 +285,7 @@ export function createPromptAgentController({
         if (provider) conversationStore.setProvider(purpose, model.id, provider.id);
     }
     function needsProviderChoice(model, error) {
-        return error?.configurationTarget?.field === 'providerIds' && getModelProviders(model, getProviders()).length > 1;
+        return error?.configurationTarget?.field === 'providerIds' && getModelProviders(model, getProviders()).length > 0;
     }
     function configureProvider(purpose, model) {
         const error = providerError(purpose, model);
@@ -309,7 +308,6 @@ export function createPromptAgentController({
         if (!config) return config;
         const snapshot = JSON.parse(JSON.stringify(config));
         snapshot.providerId = conversationStore.getProvider('chat', modelId);
-        snapshot.searchProviders = conversationStore.snapshot().providerSettings?.search || {};
         for (const model of [snapshot.model, ...(snapshot.models || [])]) if (thinking && model?.id === modelId) model.thinking = { ...model.thinking, default: thinking };
         return snapshot;
     }
@@ -1555,8 +1553,7 @@ export function createPromptAgentController({
         const sources = sendsToModel ? getPromptAgentCanvasImagePreview({ canvasContext: canvas, message,
             contextNodeId: promptTarget?.id, referenceImages: pendingReferenceImages }) : [];
         const model = getUsableChatModels().find(item => item.id === modelSelect?.value);
-        const textOnly = Boolean(model && (model.capabilities?.imageInput === false
-            || getOpenAIChatCapabilities({ model, provider: selectedProvider(model, 'chat') })?.imageInput === false));
+        const textOnly = Boolean(model && !canUseBoundModel(model, selectedProvider(model, 'chat'), 'image'));
         renderCanvasImagePreview(host, sources, textOnly);
     }
 
@@ -2694,8 +2691,7 @@ export function createPromptAgentController({
             return;
         }
         const configuredModel = replyConfig?.model || replyModel;
-        if (mentionsImage && configuredModel && (configuredModel.capabilities?.imageInput === false
-            || getOpenAIChatCapabilities({ model: configuredModel, provider: selectedProvider(configuredModel, 'chat') })?.imageInput === false)) {
+        if (mentionsImage && configuredModel && !canUseBoundModel(configuredModel, selectedProvider(configuredModel, 'chat'), 'image')) {
             if (retry) { onRetryBlocked('当前对话模型不支持图片输入，请切换到支持图片的模型。'); return; }
             referencePickerError = '当前对话模型不支持图片输入，请切换到支持图片的模型或移除图片提及。';
             renderPendingReferences();
@@ -2875,6 +2871,9 @@ export function createPromptAgentController({
                 confirmedNewTask,
                 choiceAnswer,
                 context,
+                onPreview: text => {
+                    if (isCurrentOperation(operation) && operation.processingLabel) operation.processingLabel.textContent = text;
+                },
                 onContextImages: images => {
                     if (!isLiveOperation(operation)) return;
                     const slotKey = image => image.sourceNodeId ? `${image.sourceNodeId}:${image.sourceImageIndex || 0}` : image.dataUrl;
@@ -2955,7 +2954,8 @@ export function createPromptAgentController({
                 if (reply?.canvasPlan) {
                     const view = appendCanvasPlan(agentMessage, reply.canvasPlan);
                     if (reply.canvasExecution && !resendMessage && !choiceAnswer) {
-                        await view?.start(reply.canvasExecution, () => isCurrentOperation(operation) && imageChoice() === imageChoiceAtSend);
+                        await view?.start(reply.canvasExecution, () => isCurrentOperation(operation) && imageChoice() === imageChoiceAtSend,
+                            reply.canvasPermit);
                     }
                 }
                 appendPromptPlan(agentMessage, reply?.promptPlan);

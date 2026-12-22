@@ -5,7 +5,9 @@ import { createPromptAgentCanvasAdapter } from '../js/features/prompt-agent/prom
 import { createPromptAgentConversationStore } from '../js/features/prompt-agent/prompt-agent-conversation-store.js';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { createPromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
+import { withFixtureGateway } from './fixtures/model-api/consumer.mjs';
+import { createPromptAgentModelReply as rawcreatePromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
+const createPromptAgentModelReply = withFixtureGateway(rawcreatePromptAgentModelReply);
 import { normalizeCanvasPlan, projectCanvasPlan, promptPlanToCanvas } from '../js/features/prompt-agent/prompt-agent-canvas-plan.js';
 
 function harness(options = {}) {

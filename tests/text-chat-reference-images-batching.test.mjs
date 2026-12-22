@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { bindChat, fixtureGateway } from './fixtures/model-api/consumer.mjs';
 import test from 'node:test';
 import { createExecutionCoreApi } from '../js/features/execution/execution-core.js';
 import {
@@ -46,16 +47,17 @@ test('TextChat sends the original referred to in either prompt field and reuses 
         models: [{ id: 'model', modelId: 'gpt-4o', name: 'Controlled', taskType: 'chat', protocol: 'openai', providerIds: ['provider'] }],
         providers: [{ id: 'provider', name: 'Controlled', endpoint: 'https://controlled.test/v1', apikey: 'fixture' }]
     };
+    state.models = state.models.map(m => bindChat(m, state.providers));
     const bodies = [];
     const noop = () => {};
     const api = createExecutionCoreApi({
         state, nodeConfigs: {}, referenceImageCatalog: { getUpstream: () => [], readImage: async () => history },
         documentRef: { getElementById: id => fields.get(id) || null, querySelectorAll: () => [] },
         windowRef: { requestAnimationFrame: callback => callback() },
-        fetchRef: async (_url, options) => {
+        fetchRef: fixtureGateway(state.models, async (_url, options) => {
             bodies.push(JSON.parse(options.body));
             return Response.json({ choices: [{ message: { content: '图像描述' } }] });
-        },
+        }),
         getProxyHeaders: () => ({}), addLog: noop, showToast: noop, logRequestToPanel: noop,
         recordNodeRequest: noop, fitNodeToContent: noop, scheduleSave: noop, getAbortMessage: () => ''
     });

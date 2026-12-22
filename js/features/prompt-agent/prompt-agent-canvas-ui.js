@@ -336,7 +336,7 @@ export function renderCanvasPlan({ confirmedParameters = () => {}, documentRef, 
         confirmedParameters(plan, patch, step.id);
         delete plan.appliedSignature; sync(); changed(plan); return true;
     }
-    async function act(generate, retryOnly = false, authorized = isCurrent, asCopy = false) {
+    async function act(generate, retryOnly = false, authorized = isCurrent, asCopy = false, permit) {
         const canApply = () => isCurrent() && authorized();
         if (busy || !canApply()) return;
         busy = true; sync(); status.textContent = '正在校验与应用…';
@@ -357,7 +357,10 @@ export function renderCanvasPlan({ confirmedParameters = () => {}, documentRef, 
                 if (source.thinking) ((instance.thinkingOverrides ||= {})[step.id] ||= {})[modelId] ??= source.thinking;
             }
             if (!retryOnly && instance !== plan) (plan.instances ||= []).push(instance);
-            await adapter.apply(instance, getModelId(), () => changed(instance), canApply); changed(instance);
+            const applyInstance = () => adapter.apply(instance, getModelId(), () => changed(instance), canApply);
+            if (permit) await permit('write', instance, canApply, changed, applyInstance);
+            else await applyInstance();
+            changed(instance);
             lastAppliedId = instance.id;
         } catch (error) {
             if (instance?.templateId && !instance.bindings?.[instance.order[0]]) {
@@ -373,7 +376,8 @@ export function renderCanvasPlan({ confirmedParameters = () => {}, documentRef, 
         const complete = async () => {
             try {
                 status.textContent = instance === plan ? '正在运行画布中的目标节点' : '新批次执行中，可继续运行或仅应用';
-                const completion = run(instance, retryOnly);
+                const completion = permit ? permit('paid', instance, canApply, changed, () => run(instance, retryOnly))
+                    : run(instance, retryOnly);
                 sync();
                 await completion;
                 if (isCurrent()) status.textContent = running().length ? '其他批次执行中，可继续创建' : '执行结束，结果见下方';
@@ -381,7 +385,7 @@ export function renderCanvasPlan({ confirmedParameters = () => {}, documentRef, 
             finally { adapter.discardExecutionConfig?.(instance); changed(instance); if (isCurrent()) sync(); }
         };
         const completion = complete();
-        if (authorized === isCurrent) await completion;
+        if (permit || authorized === isCurrent) await completion;
     }
     apply.addEventListener('click', () => act(false)); execute.addEventListener('click', () => act(true)); retry.addEventListener('click', () => act(true, true));
     copy?.addEventListener('click', () => { void act(false, false, isCurrent, true); });
@@ -394,10 +398,10 @@ export function renderCanvasPlan({ confirmedParameters = () => {}, documentRef, 
     sync();
     return {
         planId: plan.id, setInstances: instances => { plan.instances = instances; sync(); }, answerSize, sync,
-        start: (mode, authorized) => {
+        start: (mode, authorized, permit) => {
             sync();
             if ((mode === 'run' ? execute : apply).disabled) return;
-            return act(mode === 'run' && !execute.hidden, false, authorized);
+            return act(mode === 'run' && !execute.hidden, false, authorized, false, permit);
         },
         close: () => { modelMenus.close(); thinkingControls.forEach(control => control.close()); },
         destroy: () => { destroyed = true; clearInterval(refreshTimer); thinkingControls.forEach(control => control.destroy()); modelMenus.destroy(); }

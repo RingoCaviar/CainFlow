@@ -100,6 +100,10 @@ export function resolveWorkflowModelReferences(workflowData, currentState) {
                 const providerIds = getModelProviderIds(currentModel);
                 const availableProviderIds = providerIds.filter((providerId) => providerById.has(providerId));
                 const requestedProviderId = String(node?.providerId || '').trim();
+                if (currentModel.modelApi !== undefined && requestedProviderId && !availableProviderIds.includes(requestedProviderId)) {
+                    missingProviders.push({ providerId: requestedProviderId, modelId, modelName: currentModel.name || modelId });
+                    return node;
+                }
                 const nextProviderId = requestedProviderId && availableProviderIds.includes(requestedProviderId)
                     ? requestedProviderId
                     : (availableProviderIds[0] || '');
@@ -123,7 +127,7 @@ export function resolveWorkflowModelReferences(workflowData, currentState) {
 
             const legacyModel = getLegacyModel(workflowData, modelId);
             const matchedModel = findCurrentModelMatch(modelId, taskType, legacyModel, currentModels, currentProviders, legacyProviders);
-            if (matchedModel) {
+            if (matchedModel && !currentState?.modelMigration && matchedModel.modelApi === undefined) {
                 remappedModels.push({
                     from: modelId,
                     to: matchedModel.id,

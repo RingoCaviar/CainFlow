@@ -530,6 +530,7 @@ test('runs a selected live node and reports its own results after switching work
                 workflowId: 'wf-a', outcome: 'completed', started: true, executed: true,
                 nodeResults: input.selectedNodeIds.map(nodeId => ({
                     nodeId, succeeded: true, texts: [nodes.find(node => node.id === nodeId).text], error: 'hidden',
+                    modelUsage: [{ totalTokens: 9, inputTokens: -2, arbitrary: 'hidden' }],
                     images: ['data:image/png;base64,YQ=='], mediaAssetKeys: ['media:a']
                 }))
             };
@@ -544,7 +545,8 @@ test('runs a selected live node and reports its own results after switching work
     await new Promise(resolve => setImmediate(resolve));
     const result = await dispatch('get_workflow_run', run);
     assert.equal(result.status, 'completed');
-    assert.deepEqual(result.nodeResults, [{ nodeId: 'next', succeeded: true, texts: ['Second'], imageCount: 1, mediaAssetKeys: ['media:a'] }]);
+    assert.deepEqual(result.nodeResults, [{ nodeId: 'next', succeeded: true, texts: ['Second'], imageCount: 1,
+        mediaAssetKeys: ['media:a'], modelUsage: [{ totalTokens: 9 }] }]);
     await assert.rejects(dispatch('get_workflow_run', { ...run, workflowId: 'wf-b' }), { code: 'run_not_found' });
     await assert.rejects(dispatch('run_workflow', { workflowId: 'wf-a', revision }), { code: 'wrong_workflow' });
 });

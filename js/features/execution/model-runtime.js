@@ -1,0 +1,157 @@
+import { checkProviderConnection } from './provider-access.js';
+import {
+    createModelRegistry, createModelClient, createHttpBridge, createModelTransport, createModelExecution, grantVersion
+} from '../model-api/index.js';
+
+const plans = new WeakMap();
+const aliases = new Map(Object.entries({ top_p: 'topP', max_tokens: 'maxOutputTokens',
+    max_completion_tokens: 'maxOutputTokens', max_output_tokens: 'maxOutputTokens',
+    reasoning_effort: 'reasoning.effort', enable_thinking: 'reasoning.enabled' }));
+
+function binding(model, provider) {
+    checkProviderConnection(provider);
+    const config = model.modelApi;
+    const selected = config?.bindings?.[provider?.id];
+    if (!selected || !provider?.id) throw new Error('请在设置中完成本机凭据与部署迁移，或重新绑定供应商。');
+    const registry = createModelRegistry(config.catalog);
+    const deployment = registry.getDeployments(model.id).find(d => d.id === selected.deploymentId);
+    if (config.converted && (deployment?.upstreamModelId !== model.modelId || config.protocol !== model.protocol)) {
+        throw new Error('模型已变更，请更新部署。');
+    }
+    if (!deployment || deployment.providerId !== provider.id) throw new Error('模型部署与供应商不匹配。');
+    return { registry, selected, deployment };
+}
+
+function authorizedCandidates(model, provider) {
+    const { registry, selected, deployment } = binding(model, provider);
+    const { candidates } = registry.getCapabilities(deployment.id, selected.endpointId);
+    return candidates.filter(({ endpoint }) => grantVersion(selected.authorization, deployment, endpoint));
+}
+
+export function canUseBoundModel(model, provider, feature = 'chat') {
+    try {
+        return authorizedCandidates(model, provider).some(({ capabilities }) =>
+            capabilities.chat.status !== 'unsupported' && capabilities[feature]?.status !== 'unsupported');
+    } catch { return false; }
+}
+
+export function boundThinking(model, provider) {
+    try {
+        const candidates = authorizedCandidates(model, provider);
+        const levels = [...new Set(candidates.flatMap(({ capabilities: c }) =>
+            c['reasoning.effort'].status === 'unsupported' ? [] : c['reasoning.effort'].enum ?? []))];
+        const toggle = candidates.some(({ capabilities }) => capabilities['reasoning.enabled'].status === 'supported');
+        return { supported: toggle || !!levels.length, levels, on: toggle && !levels.length, off: toggle,
+            id: 'deployment', source: '模型能力配置', reason: toggle || levels.length ? '' : '当前部署未声明思考设置' };
+    } catch {
+        return { supported: false, reason: '请检查模型部署绑定。' };
+    }
+}
+
+function thinkingValue(value) {
+    if (!value || ['inherit', 'default'].includes(value.mode)) return;
+    if (value.mode === 'level') return { effort: value.value };
+    if (['on', 'off'].includes(value.mode)) return { enabled: value.mode === 'on' };
+    throw new Error('当前部署无法表达所选思考参数，请调整设置。');
+}
+
+function mediaBlock({ type = 'image', url, fileId, data, mimeType, name }) {
+    const inline = typeof url === 'string' && /^data:([^;,]+);base64,([\s\S]+)$/i.exec(url);
+    const source = fileId ? { kind: 'file', fileId, mimeType } : data || inline
+        ? { kind: 'inline', mimeType: mimeType || inline[1], data: data || inline[2] }
+        : { kind: 'url', url, mimeType };
+    return { type, source, id: name };
+}
+
+function intent(options, selected) {
+    const { messages, media = [], attachments = [], searchEnabled, systemPrompt, model, thinking } = options;
+    const index = messages.findLastIndex(m => m.role === 'user');
+    const parts = [...media.map(mediaBlock), ...attachments.map(file =>
+        mediaBlock({ ...file, type: file.mimeType?.startsWith('image/') ? 'image' : 'file' }))];
+    if (parts.length && index < 0) throw new Error('附件缺少用户消息。');
+    return {
+        deploymentId: selected.deploymentId, instructions: systemPrompt || undefined,
+        messages: messages.map((m, i) => {
+            if (i !== index || !parts.length) return { role: m.role, content: m.content };
+            const text = Array.isArray(m.content) ? m.content : m.content?.trim() ? [{ type: 'text', text: m.content }] : [];
+            return { role: 'user', content: [...text, ...parts] };
+        }),
+        reasoning: thinkingValue(thinking?.mode && thinking.mode !== 'inherit' ? thinking : model.thinking?.default),
+        search: options.search ?? { mode: searchEnabled ? 'auto' : 'off', kind: 'web' },
+        delivery: options.delivery ?? selected.delivery ?? 'auto', output: options.output, tools: options.tools
+    };
+}
+
+export function planBoundChat(options) {
+    const { model, provider, customParams = {} } = options;
+    const { registry, selected } = binding(model, provider);
+    const connected = Object.create(null);
+    for (const [key, value] of Object.entries(customParams)) {
+        const name = aliases.get(key) ?? key;
+        if (Object.hasOwn(connected, name)) throw new Error('同一参数存在重复连线值。');
+        connected[name] = value;
+    }
+    const request = structuredClone(intent(options, selected));
+    const context = { authorization: selected.authorization, endpointId: selected.endpointId,
+        defaults: selected.defaults, drafts: options.drafts, connected };
+    const preview = createModelClient({ registry }).preview(request, context);
+    if (!preview.body) {
+        const fault = preview.diagnostics.find(d => d.severity === 'error');
+        throw Object.assign(new Error('请求配置冲突，请检查 ' + fault.parameter + '（' + fault.code + '）'),
+        { code: fault.code, diagnostics: preview.diagnostics, failureCategory: 'input', modelApiFailure: true });
+    }
+    const plan = { model: { id: model.id, name: model.name, modelId: model.modelId },
+        provider: { id: provider.id, name: provider.name }, protocol: preview.selected.protocolId, method: preview.method,
+        url: preview.url, requestBody: preview.body, searchEnabled: request.search.mode !== 'off' };
+    plan.preview = { model: model.name || model.id, provider: provider.name || provider.id, protocol: plan.protocol,
+        method: plan.method, url: plan.url, contentType: 'application/json', requestBody: preview.body,
+        diagnostics: preview.diagnostics, sources: preview.selected.sources };
+    plans.set(plan, { registry, request, context: structuredClone(context), model,
+        bindingSnapshot: JSON.stringify([model.modelApi.catalog, selected]) });
+    return plan;
+}
+
+export async function runBoundChat(plan, { fetchRef, transport, signal, onText, onChunk, onAttempts, execution, retries = 0 } = {}) {
+    if (!plans.has(plan)) throw new Error('请求计划无效，请重新预览。');
+    const { registry, request, context, model, bindingSnapshot } = plans.get(plan);
+    signal?.throwIfAborted();
+    const selected = model.modelApi?.bindings?.[plan.provider.id];
+    if (model.id !== plan.model.id || bindingSnapshot !== JSON.stringify([model.modelApi?.catalog, selected])) {
+        throw new Error('模型绑定已变化，请重新执行。');
+    }
+    const client = createModelClient({ registry, transport: transport ?? createModelTransport(createHttpBridge(fetchRef)) });
+    const policy = execution ?? createModelExecution({ executionId: crypto.randomUUID(), signal, retries });
+    let result, text = '', published = 0, lastUpdate = -Infinity;
+    function publish() {
+        if (published === text.length) return;
+        lastUpdate = performance.now();
+        onChunk?.(text.slice(published));
+        onText?.(text);
+        published = text.length;
+    }
+    try {
+        for await (const event of client.stream(request, context, { signal, execution: policy })) {
+            signal?.throwIfAborted();
+            if (event.type === 'text.delta' && event.candidateIndex === 0) {
+                text += event.delta;
+                if (performance.now() - lastUpdate >= 1000 / 30) publish();
+            }
+            if (event.result) result = event.result;
+        }
+    } finally {
+        if (onAttempts) onAttempts(policy.report().attempts.map(({ start, end, code }) => ({
+            startedAt: start, finishedAt: end, code
+        })));
+    }
+    signal?.throwIfAborted();
+    publish();
+    signal?.throwIfAborted();
+    if (result?.status !== 'completed' || result.finishReason !== 'stop' || result.refusal || !result.text?.trim()) {
+        const code = result?.error?.code || (result?.finishReason === 'stop' ? 'empty_response' : result?.finishReason) || 'empty_response';
+        throw Object.assign(new Error('模型回复未通过验收（' + (result?.httpStatus >= 400 ? 'HTTP ' + result.httpStatus : code) + '）'), { code, status: result?.httpStatus,
+            modelApiFailure: true, failureCategory: 'provider_request_failed' });
+    }
+    const searchNotice = plan.searchEnabled && result.searchEvidence.status !== 'verified'
+        ? '本次回复没有可核验的联网搜索记录。' : '';
+    return { text: result.text, result, usage: result.usage.reported, searchNotice };
+}

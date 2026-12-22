@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { withAppBrowser, delay } from './helpers/app-browser.mjs';
+import { withAppBrowser, delay } from './helpers/model-browser.mjs';
 import { getAgentModelLabel } from '../js/features/prompt-agent/prompt-agent-model-menu.js';
 
 const providers = [{ id: 'a', name: '供应商甲', endpoint: 'https://controlled.test/v1', apikey: 'test' },
@@ -16,8 +16,9 @@ test('Agent model labels follow configured Provider order without exposing conne
     assert.equal(getAgentModelLabel({ modelId: 'fallback', providerIds: ['missing'] }, providers), 'fallback · 请选择供应商');
 });
 
-test('Agent replaces a deleted sole binding and sends with the replacement after restoring the workflow', { timeout: 45000 }, async () => {
-    await withAppBrowser({ autoCheckUpdatesOnLoad: false, models, providers }, async app => {
+test('Agent requires an explicit replacement after restoring a deleted sole binding', { timeout: 45000 }, async () => {
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false, models: [{ ...models[0], providerIds: ['a', 'b'] }, models[1]],
+        providers: [providers[0], { ...providers[1], endpoint: 'https://replacement.test/v1' }] }, async app => {
         await app.evaluate(`(async () => {
             const {state, registry} = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
             window.agent = registry.promptAgentController;
@@ -27,7 +28,6 @@ test('Agent replaces a deleted sole binding and sends with the replacement after
             agent.restoreWorkflow(stale);
             document.getElementById('btn-prompt-agent').click();
             state.providers = state.providers.filter(p => p.id !== 'a');
-            state.providers.find(p => p.id === 'b').endpoint = 'https://replacement.test/v1';
             chat.providerIds = [];
             agent.refreshModels();
             window.rebind = () => { chat.providerIds = ['b']; agent.refreshModels(); };
@@ -44,8 +44,12 @@ test('Agent replaces a deleted sole binding and sends with the replacement after
         const choice = "agent.snapshotWorkflow().providerSettings.chat.chat";
         assert.equal(await app.evaluate(hidden), false);
         await app.evaluate('rebind()');
-        assert.equal(await app.evaluate(choice), 'b');
+        assert.equal(await app.evaluate(choice), 'a');
         await app.evaluate('reopen()');
+        assert.equal(await app.evaluate(choice), 'a');
+        await app.evaluate("document.getElementById('prompt-agent-add-model').click()");
+        await app.waitFor("document.querySelector('#prompt-agent-model-menu [data-provider-id=b]')");
+        await app.evaluate("document.querySelector('#prompt-agent-model-menu [data-provider-id=b]').click()");
         assert.equal(await app.evaluate(hidden), true);
         assert.equal(await app.evaluate(choice), 'b');
         assert.equal(await app.evaluate('agent.snapshotWorkflow().providerSettings.image.image'), 'b');

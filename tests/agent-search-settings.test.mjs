@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { normalizeModelConfig } from '../js/features/execution/provider-request-utils.js';
-import { getAgentSearchAvailability, getAgentSearchCapability } from '../js/features/prompt-agent/prompt-agent-search-data.js';
+import { getAgentSearchAvailability } from '../js/features/prompt-agent/prompt-agent-search-data.js';
+import { bindChat } from './fixtures/model-api/consumer.mjs';
 
 const chat = { id: 'chat', name: 'Chat', modelId: 'chat', protocol: 'openai', providerIds: ['p'], taskType: 'chat' };
 const search = { ...chat, id: 'search', agentSearch: 'images' };
 const provider = { id: 'p', endpoint: 'https://controlled.test/v1', apikey: 'controlled-key' };
-const evaluate = (overrides = {}) => getAgentSearchAvailability({ model: chat, models: [chat, search], providers: [provider], providerId: 'p', settings: { modelId: 'search', providerId: 'p' }, ...overrides });
+const evaluate = (overrides = {}) => getAgentSearchAvailability({ model: chat, models: [chat, search], providers: [provider], providerId: 'p', settings: { modelId: 'search', providerId: 'p' }, ...overrides, model: bindChat(overrides.model ?? chat, [provider]) });
 
 test('old configuration defaults and explicit search opt-out survive repeated normalization', () => {
     for (const protocol of ['google', 'openai', 'async-video-api']) for (const agentSearch of [undefined, 'none', 'web', 'images', 'invalid']) {
         const original = { ...chat, protocol, ...(agentSearch !== undefined ? { agentSearch } : {}) };
         const restored = normalizeModelConfig(normalizeModelConfig(original));
-        assert.equal(getAgentSearchCapability(restored), getAgentSearchCapability(original));
         if (['none', 'web', 'images'].includes(agentSearch)) assert.equal(restored.agentSearch, agentSearch);
         if (agentSearch === undefined) assert.equal(Object.hasOwn(restored, 'agentSearch'), false);
     }

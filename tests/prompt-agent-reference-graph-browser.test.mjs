@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {withAppBrowser,delay,reloadAppBrowser} from './helpers/app-browser.mjs';
+import {withAppBrowser,delay,reloadAppBrowser} from './helpers/model-browser.mjs';
 test('Agent imported references have visible connections and reach the actual image request in order',{timeout:60000},async()=>{
  await withAppBrowser({autoCheckUpdatesOnLoad:false,models:[
   {id:'chat',modelId:'chat',protocol:'openai',taskType:'chat',providerIds:['p'],autoCompactTokenLimit:100000},

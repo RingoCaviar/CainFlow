@@ -20,7 +20,7 @@ async function startDelayedProvider() {
         await mayReply;
         response.writeHead(200, { 'Content-Type': 'application/json' });
         const content = JSON.stringify({ intent: 'chat', message: '浏览器探针已完成' });
-        response.end(JSON.stringify({ choices: [{ message: { content } }] }));
+        response.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content } }] }));
     });
     await new Promise((resolve, reject) => {
         server.once('error', reject);
@@ -172,10 +172,26 @@ test('browser: configured chat model completes a real conversation request', { s
         }
         const bootState = JSON.parse(await evaluate("JSON.stringify({ ready: window.__cainflowAppReady === true, error: window.__cainflowBootstrapError || '' })"));
         assert.equal(bootState.ready, true, `application must finish booting: ${bootState.error}`);
+        if (providerFixture) {
+            // Only the disposable local session may be migrated by the probe.
+            await evaluate("document.getElementById('btn-settings').click();document.getElementById('model-cutover').open=true");
+            for (let i = 0; i < 80 && !await evaluate("document.getElementById('cutover-provider').options.length > 1"); i++) await delay(50);
+            await evaluate("document.getElementById('cutover-preview').click()");
+            const result = "document.getElementById('cutover-result').textContent";
+            const preview = await evaluate(result);
+            assert.ok(preview.includes(providerFixture.endpoint + '/chat/completions'));
+            await evaluate("document.getElementById('cutover-apply').click()");
+            for (let i = 0; i < 160 && await evaluate(result) === preview; i++) await delay(50);
+            assert.match(await evaluate(result), /已完成/);
+            await evaluate("document.getElementById('settings-close').click()");
+        }
         await evaluate("document.getElementById('btn-prompt-agent').click()");
         const modelId = await evaluate(`(() => {
+            const toggle = document.getElementById('prompt-agent-model-settings-toggle');
+            if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
             document.querySelector('#prompt-agent-model + button').click();
             const menu = document.getElementById('prompt-agent-model-menu');
+            if (!menu) throw new Error(document.getElementById('prompt-agent-model-status').textContent || document.querySelector('#prompt-agent-model + button').textContent);
             const option = menu.querySelector('[aria-checked="true"][data-provider-id]') || menu.querySelector('[data-model-id][data-provider-id]:not(:disabled)');
             option?.click();
             return option?.dataset.modelId;
@@ -202,7 +218,7 @@ test('browser: configured chat model completes a real conversation request', { s
                 return { done: document.getElementById('prompt-agent-cancel').hidden, failed: last?.classList.contains('prompt-agent-message-error'),
                     text: last?.querySelector('.prompt-agent-message-body')?.textContent.trim() || '' };
             })()`);
-            assert.ok(!response.failed, 'the provider request must succeed');
+            assert.ok(!response.failed, providerFixture ? response.text : 'the provider request must succeed');
             if (response.done && response.text) {
                 if (providerFixture) assert.match(response.text, /浏览器探针已完成/);
                 completed = true;

@@ -374,7 +374,7 @@ export function canvasBaseline(context, ids, ignoreOutputIds = []) {
         // The new style input is visible in the live canvas. Its actual edges are compared below.
         const baselineInputs = node.type === 'ECommerceImageSet' ? inputs.filter(port => port.name !== 'styleReferenceImages') : inputs;
         return { ...node, parameters, inputs: baselineInputs, outputs: defaults?.outputs || [],
-            ...(ignoreOutputIds.includes(node.id) ? { assets: [], missing: false } : {}) };
+                ...(ignoreOutputIds.includes(node.id) ? { assets: [], missing: false, hasReusableResult: false } : {}) };
     }),
         connections: context.connections.filter(link => relevant.has(link.to.nodeId) || relevant.has(link.from.nodeId)) });
 }

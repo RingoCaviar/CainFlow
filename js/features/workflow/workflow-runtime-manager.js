@@ -252,6 +252,9 @@ export function serializeRuntimeNode(node, doc) {
         lastDuration: node.lastDuration || null
     };
     if (node.data?.thinking) serialized.thinking = JSON.parse(JSON.stringify(node.data.thinking));
+    if (node.data?.modelDrafts) serialized.modelDrafts = structuredClone(node.data.modelDrafts);
+    if (node.data?.mediaTaskBinding) serialized.mediaTaskBinding = structuredClone(node.data.mediaTaskBinding);
+    if (node.data?.mediaResult) serialized.mediaResult = structuredClone(node.data.mediaResult);
     if (node.data?.imagePromptMentions?.length) serialized.imagePromptMentions = normalizePromptImageMentions(node.data.imagePromptMentions);
     if (typeof node.data?.imageDescription === 'string' && node.data.imageDescription.trim()) {
         serialized.imageDescription = node.data.imageDescription.trim().slice(0, 2000);
@@ -898,6 +901,7 @@ export function createWorkflowRuntimeManager({
     function syncVisibleImageGenerateAsyncUi(runtimeNode, node) {
         if (!runtimeNode || !node) return;
         node.data = node.data || {};
+        node.receivingGroup = runtimeNode.receivingGroup;
         if (runtimeNode.data?.seedreamLastFailure) node.data.seedreamLastFailure = structuredClone(runtimeNode.data.seedreamLastFailure);
         else delete node.data.seedreamLastFailure;
         if (runtimeNode.data?.seedreamResults) node.data.seedreamResults = structuredClone(runtimeNode.data.seedreamResults);
@@ -1010,6 +1014,10 @@ export function createWorkflowRuntimeManager({
         if (!runtimeNode || !node) return false;
 
         node.data = node.data || {};
+        for (const key of ['mediaTaskBinding', 'mediaResult']) {
+            if (runtimeNode.data?.[key]) node.data[key] = structuredClone(runtimeNode.data[key]);
+            else delete node.data[key];
+        }
         node.isSucceeded = runtimeNode.isSucceeded === true;
         node.isFailed = runtimeNode.isFailed === true;
         if (Number.isFinite(runtimeNode.lastDuration)) node.lastDuration = runtimeNode.lastDuration;
@@ -1319,6 +1327,7 @@ export function createWorkflowRuntimeManager({
             mediaAssetKeys: includeImages && !hasOriginalMedia && Array.isArray(node.data?.mediaAssetKeys)
                 ? node.data.mediaAssetKeys.slice() : [],
             ...(texts.length ? { texts } : {}),
+            ...(includeText && node.modelUsage?.length ? { modelUsage: node.modelUsage } : {}),
             ...(node.executionFailure?.message ? { error: node.executionFailure.message } : {}),
             ...(includeText && node.executionFailure?.category ? { failureCategory: node.executionFailure.category } : {})
         };
@@ -2021,6 +2030,22 @@ export function createWorkflowRuntimeManager({
         const data = cloneWorkflowData(workflowData);
         const publishedCommerceSettings = new Map();
         const runtimeExecutionCoreApi = createExecutionCoreApi({
+            showTextDraft(id, text) {
+                if (!isActiveWorkflow({ workflowId, workflowName })) return;
+                const area = documentRef.getElementById(`${id}-response`);
+                if (!area) return;
+                if (text === null) {
+                    if (area.querySelector('.model-text-draft')) syncVisibleTextChatNode(runtimeState.nodes.get(id), state.nodes.get(id));
+                    return;
+                }
+                let draft = area.querySelector('.model-text-draft');
+                if (!draft) {
+                    draft = documentRef.createElement('div');
+                    draft.className = 'chat-response-placeholder model-text-draft';
+                    area.replaceChildren(draft);
+                }
+                draft.textContent = text;
+            },
             state: runtimeState,
             referenceImageCatalog,
             nodeConfigs,

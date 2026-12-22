@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
+import { withFixtureGateway } from './fixtures/model-api/consumer.mjs';
+import { createPromptAgentModelReply as rawcreatePromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
+const createPromptAgentModelReply = withFixtureGateway(rawcreatePromptAgentModelReply);
 import { createCanvasContext } from '../js/features/prompt-agent/prompt-agent-canvas-context.js';
 import '../js/features/execution/protocols/openai.js';
 

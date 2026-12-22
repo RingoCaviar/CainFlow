@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { withAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser } from './helpers/model-browser.mjs';
 import { configuration, originals } from './helpers/image-first-integrated-fixture.mjs';
 
 const session = { ...configuration, nodes: [], connections: [], autoCheckUpdatesOnLoad: false };

@@ -1,0 +1,102 @@
+import { createHttpBridge, createModelTransport } from '../model-api/index.js';
+
+const methods = { models: 'GET', 'protocol-test': 'OPTIONS', create: 'POST', upload: 'POST', poll: 'GET', download: 'GET' };
+
+export function providerConnection(provider) {
+    return JSON.stringify([provider.endpoint, provider.autoComplete !== false, provider.responsesEndpoint ?? '', provider.type]);
+}
+
+export function checkProviderConnection(provider) {
+    if (provider?.modelAccess?.connection && provider.modelAccess.connection !== providerConnection(provider)) {
+        throw new Error('连接目标已变化，请重新授权。');
+    }
+}
+
+function targetFor(provider, url, operation) {
+    checkProviderConnection(provider);
+    const matches = [];
+    for (const target of provider.modelAccess?.targets || []) {
+        if (target.operation !== operation || !target.url || !target.version) continue;
+        if (target.url === url) matches.push({ target });
+        else if (target.url.includes('{taskId}')) {
+            const [prefix, suffix] = target.url.split('{taskId}');
+            const taskId = url.slice(prefix.length, url.length - suffix.length);
+            if (/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,255}$/.test(taskId) && prefix + taskId + suffix === url) {
+                matches.push({ target, taskId });
+            }
+        }
+    }
+    if (matches.length !== 1) throw new Error('请检查供应商的端点授权（' + operation + '）。');
+    return matches[0];
+}
+
+async function encodeBody(operation, url, body) {
+    const args = { operation };
+    if (operation === 'models') {
+        const parsed = new URL(url);
+        const token = parsed.searchParams.get('pageToken');
+        if (token) {
+            args.pageToken = token;
+            parsed.searchParams.delete('pageToken');
+            url = parsed.href;
+        }
+    }
+    if (operation === 'create' || operation === 'upload') {
+        if (body instanceof FormData) {
+            const request = new Response(body);
+            args.contentType = request.headers.get('content-type');
+            const bytes = new Uint8Array(await request.arrayBuffer());
+            if (bytes.length > 12 * 1024 * 1024) throw new Error('上传数据超过网关限制。');
+            args.multipart = '';
+            for (let i = 0; i < bytes.length; i += 24576) {
+                args.multipart += btoa(String.fromCharCode(...bytes.subarray(i, i + 24576)));
+            }
+        } else args.json = typeof body === 'string' ? JSON.parse(body) : body;
+    }
+    return { args, url };
+}
+
+// No caller headers, URL or credentials cross this bridge. Only the backend grant selects the target.
+export async function requestAccess(provider, url, operation, { body, signal, attempt } = {}, fetchRef, transport) {
+    signal?.throwIfAborted();
+    const encoded = await encodeBody(operation, url, body);
+    const { target, taskId } = targetFor(provider, encoded.url, operation);
+    if (taskId) encoded.args.taskId = taskId;
+    const { deploymentId, endpointId, protocolId, version } = target;
+    const client = transport ?? createModelTransport(createHttpBridge(fetchRef));
+    const response = await client.open({ deploymentId, providerId: provider.id, endpointId, protocolId,
+        generation: 1, authorizationVersion: version, method: methods[operation], responseMode: 'bytes',
+        body: encoded.args, timeoutMs: operation === 'models' || operation === 'protocol-test' ? 30000 : attempt?.remainingMs ?? 1800000 },
+    attempt ?? { executionId: crypto.randomUUID(), requestId: crypto.randomUUID(), attemptId: crypto.randomUUID(), signal });
+    const { status, headers } = response;
+    const iterator = response.bytes();
+    if (status === 204 || status === 205) {
+        response.close();
+        return new Response(null, { status, headers });
+    }
+    const stream = new ReadableStream({
+        async pull(controller) {
+            try {
+                const { value, done } = await iterator.next();
+                signal?.throwIfAborted();
+                if (done) controller.close();
+                else controller.enqueue(value);
+            } catch (error) { response.close(); controller.error(error); }
+        },
+        cancel() { response.close(); }
+    });
+    return new Response(stream, { status, headers });
+}
+
+export function requestMedia(fetchRef, provider, url, operation, options) {
+    return provider?.modelAccess === undefined ? fetchRef('/proxy', options)
+        : requestAccess(provider, url, operation, options, fetchRef);
+}
+
+export function savedMediaRequester(provider, requestProvider, transport) {
+    if (provider.modelAccess === undefined) return requestProvider;
+    if (!transport) throw new Error('缺少模型网关。');
+    return request => requestAccess(provider, request.url,
+        request.method === 'POST' ? 'create' : request.operation === 'poll' ? 'poll' : 'download',
+        request, undefined, transport);
+}

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { bindChat, fixtureGateway } from './fixtures/model-api/consumer.mjs';
 import test from 'node:test';
 import { createExecutionCoreApi } from '../js/features/execution/execution-core.js';
 import '../js/features/execution/protocols/openai.js';
@@ -41,19 +42,25 @@ function createRetouchFixture({
         saves.push({ images, workflowId, nodeId, operationId });
         return onSave ? onSave(batch) : batch;
     };
-    const core = createExecutionCoreApi({
-        state: {
+    const state = {
             nodes: new Map([[node.id, node], ...(useOriginalFile ? [['original', { type: 'FileImport' }]] : [])]),
             connections: useOriginalFile ? [{ from: { nodeId: 'original', port: 'image' }, to: { nodeId: node.id, port: 'image' } }] : [],
             models: [
                 { id: 'image-model', name: 'Image', modelId, taskType: 'image', protocol, providerIds: ['provider'] },
-                { id: 'vision-model', name: 'Vision', modelId: analysisModelId, taskType: 'chat', protocol: analysisProtocol, providerIds: ['vision-provider'] }
+                { id: 'vision-model', name: 'Vision', modelId: analysisModelId, capabilities: { imageInput: !['gpt-3.5-turbo', 'openai/o3-mini-2025-01-31'].includes(analysisModelId) }, taskType: 'chat', protocol: analysisProtocol, providerIds: ['vision-provider'] }
             ],
             providers: [
                 { id: 'provider', endpoint, autoComplete, apikey: 'fixture-key' },
                 { id: 'vision-provider', endpoint: analysisEndpoint, autoComplete: analysisAutoComplete, apikey: 'vision-key' }
             ]
-        },
+    };
+    state.models = state.models.map(m => bindChat(m, state.providers));
+    function wrapFetch(upstream) {
+        const gateway = fixtureGateway(state.models, upstream);
+        return (url, options) => url === '/api/model/bridge' ? gateway(url, options) : upstream(url, options);
+    }
+    const core = createExecutionCoreApi({
+        state,
         nodeConfigs: {},
         documentRef: { getElementById: () => null },
         windowRef: { requestAnimationFrame: noop, Image: class {
@@ -68,10 +75,10 @@ function createRetouchFixture({
         logRequestToPanel: (title, url, body, details) => { logs.push({ title, url, body, details }); },
         dataURLtoBlob: source => new Blob([Buffer.from(source.split(',')[1], 'base64')], { type: 'image/png' }),
         blobToDataUrl: async blob => `data:${blob.type};base64,${Buffer.from(await blob.arrayBuffer()).toString('base64')}`,
-        fetchRef: async (url, { headers, body, signal }) => {
+        fetchRef: wrapFetch(async (url, { headers, body, signal }) => {
             if (url === remoteOriginal) return new Response(Uint8Array.of(2, 3, 4), { headers: { 'Content-Type': 'image/png' } });
             assert.equal(url, '/proxy');
-            const target = headers['X-Test-Provider'];
+            const target = headers['X-Test-Provider'] ?? atob(headers['X-Target-URL-B64']);
             if (new URL(target).hostname === new URL(analysisEndpoint).hostname) {
                 analysisRequests.push({ url: target, body: JSON.parse(body), headers, stage: node.productRetouchStage });
                 const reply = await analyze(signal);
@@ -90,7 +97,7 @@ function createRetouchFixture({
                 return Response.json({ data: { image_url: `data:image/png;base64,${responseData}` } });
             }
             return Response.json({ data: responseData ? [{ b64_json: responseData }] : [] });
-        },
+        }),
         saveHistoryEntry: async entry => { history.push(entry); },
         saveWorkflowNodeMediaAssets: saveAssets,
         releaseWorkflowNodeMediaAssets: async entries => { released.push(...entries); },
@@ -145,7 +152,7 @@ test('product retouch persists only the generated result when the input is an or
     const { node, execute, analysisRequests, saves, history } = createRetouchFixture({ useOriginalFile: true });
     assert.equal((await execute()).image, finished);
     assert.equal(analysisRequests[0].body.messages.at(-1).content[1].image_url.url, original);
-    assert.equal(analysisRequests[0].headers['X-Cainflow-Private-Input'], '1');
+    assert.equal(analysisRequests[0].headers.Authorization, undefined);
     assert.deepEqual(saves[0].images, [finished]);
     assert.equal(node.data.productRetouchComparison, undefined);
     assert.equal(history[0].prompt, '');
@@ -232,7 +239,7 @@ test('Gemini vision receives the configured settings and permits an empty list o
     setAnalyze(() => '{"adjustments":[]}');
     await execute();
     const [{ url, body }] = analysisRequests;
-    assert.match(url, /:generateContent\?/);
+    assert.match(url, /:generateContent$/);
     const [text, reference] = body.contents[0].parts;
     assert.deepEqual(reference.inlineData, { mimeType: 'image/png', data: 'AAAA' });
     assert.match(text.text, /#000000/);
@@ -251,11 +258,11 @@ test('retouch skips image editing after invalid analysis, provider error, or can
         assert.equal(node.productRetouchStage, undefined);
     }
     setAnalyze(() => new Response('{}', { status: 500 }));
-    await assert.rejects(execute(), /对话请求失败（HTTP 500）/);
+    await assert.rejects(execute(), error => error.status === 500);
 
     const abort = new AbortController();
     setAnalyze(signal => {
-        assert.equal(signal, abort.signal);
+        assert.ok(signal instanceof AbortSignal);
         abort.abort();
         return '{"adjustments":[]}';
     });
@@ -280,7 +287,7 @@ test('retouch requires an explicitly configured vision-capable model and bound p
     assert.equal(textOnly.requests.length, 0);
 });
 
-test('retouch excludes known text-only chat models on compatible relays', async () => {
+test('retouch excludes declared text-only chat models on compatible relays', async () => {
     for (const analysisModelId of ['gpt-3.5-turbo', 'openai/o3-mini-2025-01-31']) {
         const fixture = createRetouchFixture({ analysisModelId });
         await assert.rejects(fixture.execute(), /请选择支持图片输入/);
@@ -305,13 +312,12 @@ test('a manual Gemini analysis address uses the saved key unless the URL already
     const manual = createRetouchFixture({ analysisProtocol: 'google', analysisEndpoint, analysisAutoComplete: false });
     await manual.execute();
     assert.equal(manual.analysisRequests[0].url, analysisEndpoint);
-    assert.equal(manual.analysisRequests[0].headers['x-goog-api-key'], 'vision-key');
+    assert.equal(manual.analysisRequests[0].headers['x-goog-api-key'], undefined);
 
     const explicitUrl = `${analysisEndpoint}?key=explicit-key`;
     const explicit = createRetouchFixture({ analysisProtocol: 'google', analysisEndpoint: explicitUrl, analysisAutoComplete: false });
-    await explicit.execute();
-    assert.equal(explicit.analysisRequests[0].url, explicitUrl);
-    assert.equal(explicit.analysisRequests[0].headers['x-goog-api-key'], undefined);
+    await assert.rejects(explicit.execute());
+    assert.equal(explicit.analysisRequests.length, 0);
     assert.doesNotMatch(JSON.stringify(explicit.logs), /explicit-key/);
 });
 

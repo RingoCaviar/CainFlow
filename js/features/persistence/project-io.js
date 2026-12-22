@@ -132,7 +132,7 @@ export function createProjectIoApi({
             id: String(provider?.id || `prov_import_${index + 1}`),
             name: typeof provider?.name === 'string' && provider.name.trim() ? provider.name.trim() : `导入供应商 ${index + 1}`,
             type: normalizeProviderType(provider?.type, provider),
-            apikey: typeof provider?.apikey === 'string' ? provider.apikey : '',
+            apikey: provider?.modelAccess === undefined && typeof provider?.apikey === 'string' ? provider.apikey : '',
             endpoint: typeof provider?.endpoint === 'string' ? provider.endpoint : '',
             autoComplete: provider?.autoComplete !== false
         };
@@ -191,6 +191,8 @@ export function createProjectIoApi({
                     notes: Array.isArray(importedData.notes) ? importedData.notes : [],
                     providers: state.providers,
                     models: state.models,
+                    modelLibrary: state.modelLibrary,
+                    modelMigration: state.modelMigration,
                     nodeDefaults: normalizeNodeDefaults(currentState.nodeDefaults || state.nodeDefaults),
                     themeId: currentState.themeId !== undefined
                         ? currentState.themeId
@@ -306,6 +308,8 @@ export function createProjectIoApi({
                         state.models = normalizeStoredModels(data.models, state.providers);
                     }
                 }
+            state.modelLibrary = data.modelLibrary;
+            state.modelMigration = data.modelMigration;
             state.nodeDefaults = normalizeNodeDefaults(data.nodeDefaults);
             if (data.themeId !== undefined || data.themeMode !== undefined) {
                 applyTheme(data.themeId !== undefined ? data.themeId : data.themeMode);

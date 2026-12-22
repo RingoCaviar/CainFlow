@@ -1574,6 +1574,15 @@ class StorageService(UndoMediaMixin):
                     raise StorageDocumentConflict('The prompt library changed before it could be saved')
                 updated_at = max(updated_at, previous_revision + 1)
             if name == 'session':
+                if 'cf-local-ref-' in serialized:
+                    from backend.services.legacy_model_access import restore_session
+                    row = db.execute('SELECT value_json FROM documents WHERE name=?', (name,)).fetchone()
+                    restored = json.loads(serialized)
+                    try:
+                        restore_session(restored, json.loads(row[0]) if row else {})
+                    except ValueError as error:
+                        raise StorageError('供应商凭据已变化，请重新加载或重新授权') from error
+                    serialized = json.dumps(restored, ensure_ascii=False, separators=(',', ':'))
                 desired = set()
                 for reference in self._session_agent_references(value):
                     if db.execute('SELECT 1 FROM meta WHERE key=?',

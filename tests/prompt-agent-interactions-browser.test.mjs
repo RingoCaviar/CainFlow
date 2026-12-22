@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { withAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser } from './helpers/model-browser.mjs';
 import { runUiFixture } from './helpers/ui-browser-fixture.mjs';
 test('Agent model menus, canvas dismissal and toolbar chrome coexist in all themes', async () => {
     const result = await runUiFixture('tests/fixtures/prompt-agent-interactions.html');

@@ -4,7 +4,7 @@ const knownFields = new Set(`
     visualStyle styleModelId styleProviderId styleDetailLevel visualStyleSnapshot
     id type x y width height userResized collapsed collapsedExpandedHeight collapsedCollapsedExpandedHeight enabled lastDuration
     isClone cloneSourceId customTitle defaultTitle data thinking textareaHeights chatLayoutVersion commerceImageSet productRetouch productRetouchComparison imagePromptMentions
-    productRetouchAnalysis productRetouchStage
+    productRetouchAnalysis productRetouchStage modelDrafts mediaTaskBinding mediaResult
     prompt sysprompt negativePrompt apiConfigId providerId aspect aspectRatio resolution customWidth customHeight customResolution
     quality moderation background search fixed generationCount generationCompletedCount referenceImageCount referenceImageInputCount
     advancedExpanded imageSizeDrafts seedreamLastFailure seedreamResults protocolParams protocolVariantDrafts protocolVariantKey generationRevision generationDirty generationAttemptIncomplete
@@ -29,7 +29,7 @@ const knownFields = new Set(`
 const extensions = new WeakMap();
 const workflowFields = new Set(`
     canvas nodes connections promptAgent version workflowId mediaOwnershipRevision mediaOwnershipRestoreOwnerIds type
-    providers models apikey apiKey apiKeys apiEndpoint endpoint apiConfig apiConfigs apiSettings apiKeyMap modelApiKey
+    providers models modelLibrary modelMigration apikey apiKey apiKeys apiEndpoint endpoint apiConfig apiConfigs apiSettings apiKeyMap modelApiKey
     nodeDefaults themeId themeMode notificationsEnabled notificationVolume autoRetry maxRetries concurrentRequestMode
     imageAutoResizeEnabled imageSaveUsePromptFilename imageMaxPixels connectionLineType toolbarPinned sidebarPinned
     panelMotionFollowsSystem globalAnimationEnabled canvasGpuAccelerationEnabled connectionFlowAnimationEnabled canvasRender proxy requestTimeoutEnabled requestTimeoutSeconds

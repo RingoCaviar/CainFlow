@@ -1,9 +1,11 @@
 import { normalizeVisualStyle, visualStyleText, VISUAL_STYLE_DETAIL_LEVELS, VISUAL_STYLE_PRESETS, VISUAL_STYLE_CATEGORIES, normalizeVisualStyleDetailLevel } from '../features/visual-style/visual-style.js';
-import { getModelsForTask } from '../features/execution/provider-request-utils.js';
+import { getModelsForTask, getModelProviders } from '../features/execution/provider-request-utils.js';
+import { canUseBoundModel } from '../features/execution/model-runtime.js';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const modelOptions = (state, selected) => '<option value="">选择模型</option>' + getModelsForTask(state.models || [], 'chat')
-    .filter(model => model.capabilities?.imageInput !== false)
+    .filter(model => model.modelApi === undefined ? model.capabilities?.imageInput !== false
+        : getModelProviders(model, state.providers).some(provider => canUseBoundModel(model, provider, 'image')))
     .map(model => `<option value="${escape(model.id)}" ${selected === model.id ? 'selected' : ''}>${escape(model.name || model.modelId)}</option>`).join('');
 
 const presetOptions = category => '<option value="" disabled selected>选择预设，替换当前文本</option>' + Object.entries(VISUAL_STYLE_PRESETS)

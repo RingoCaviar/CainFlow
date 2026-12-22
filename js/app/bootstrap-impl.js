@@ -1461,8 +1461,13 @@ const promptAgentResultPersistence = createPromptAgentResultPersistence({
 });
 const readAgentWebImage = createAgentWebImageReader();
 const captureAgentRequestConfig = (modelId) => {
-    const models = getAvailablePromptAgentModels(state.models || [], state.providers || []);
-    return JSON.parse(JSON.stringify({ workflowId: workflowManagerApi.getActiveWorkflowId(), models, imageModels: (state.models || []).filter(item => item.taskType === 'image'), model: models.find(item => item.id === modelId), providers: state.providers || [] }));
+    const providers = (state.providers || []).map(({ apikey, ...provider }) => provider);
+    const models = getAvailablePromptAgentModels(state.models || [], providers);
+    return structuredClone({
+        workflowId: workflowManagerApi.getActiveWorkflowId(), models, providers,
+        imageModels: (state.models || []).filter(item => item.taskType === 'image'),
+        model: models.find(item => item.id === modelId)
+    });
 };
 window.addEventListener('cainflow:storage-error', event => showToast(event.detail?.message || '媒体文件操作失败', 'error'));
 window.addEventListener('cainflow:media-directory-changed', () => {
@@ -1582,15 +1587,12 @@ const promptAgentController = createPromptAgentController({
     getSelectedCompactionModelId: () => readCompactionModelId(diskStorage),
     getSelectedCompactionProviderId: modelId => readCompactionProviderId(diskStorage, modelId),
     createReply: (request) => {
-        const { model, models, imageModels, providers, providerId, workflowId, searchProviders = {} } = request.config || captureAgentRequestConfig(request.modelId);
+        const { model, models, imageModels, providers, providerId, workflowId } = request.config || captureAgentRequestConfig(request.modelId);
         return createPromptAgentModelReply({
             ...request,
             model, models, imageModels, providers, providerId, workflowId,
-            searchSettings: { ...request.searchSettings, providerId: searchProviders[request.searchSettings?.modelId] || '' },
             recordRequest: record => getRequestStatisticsApi().recordRequest(record),
             getCanvasImage: getImageAsset,
-            getHeaders: (plan) => getProxyHeaders(plan.url, 'POST', plan.model?.protocol === 'openai'
-                ? { Authorization: `Bearer ${plan.provider?.apikey || ''}` } : {})
         });
     },
     createCompaction: (request) => {
@@ -1600,8 +1602,6 @@ const promptAgentController = createPromptAgentController({
             model,
             providers, providerId, workflowId,
             recordRequest: record => getRequestStatisticsApi().recordRequest(record),
-            getHeaders: (plan) => getProxyHeaders(plan.url, 'POST', plan.model?.protocol === 'openai'
-                ? { Authorization: `Bearer ${plan.provider?.apikey || ''}` } : {})
         });
     },
     onStateChange: () => {
@@ -1995,13 +1995,7 @@ function getConversationExecutionServiceApi() {
         registry.conversationExecutionServiceApi = createConversationExecutionService({
             api: conversationApi,
             createPlan: createChatRequestPlan,
-            executePlan: (plan, options) => requestChatCompletion(plan, {
-                ...options,
-                fetchRef: fetch,
-                headers: getProxyHeaders(plan.url, 'POST', plan.protocol === 'openai'
-                    ? { Authorization: `Bearer ${plan.provider.apikey}` }
-                    : {})
-            }),
+            executePlan: requestChatCompletion,
             onStateChange: (conversationId, runState) => {
                 getConversationWorkbenchControllerApi().projectRunState(conversationId, runState);
             },

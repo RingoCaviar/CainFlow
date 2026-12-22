@@ -3,7 +3,7 @@ import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 import assert from 'node:assert/strict';
 import { join, dirname } from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/model-browser.mjs';
 import { uploadImageOriginal } from './helpers/image-upload.mjs';
 import { configuration, originals } from './helpers/image-first-integrated-fixture.mjs';
 

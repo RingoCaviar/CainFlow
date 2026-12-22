@@ -1,61 +1,23 @@
-// Official model pages specify the default reasoning effort. The API reference
-// and migration guides specify fields shared by Chat Completions models.
-const reasoning = (thinkingProfile, defaultEffort = 'medium', extra = {}) => ({
-    thinkingProfile, defaultEffort, systemRole: 'developer', imageInput: true, ...extra
-});
-const gpt5 = (thinkingProfile, defaultEffort, extra) => reasoning(thinkingProfile, defaultEffort, { verbosity: true, ...extra });
-const noReasoningTools = { functionCalling: 'without-reasoning' };
-const responsesTools = { functionCalling: 'responses-only' };
-const responsesOnly = { chatCompletions: false };
-const olderVision = { imageInput: true, thinkingProfile: null };
-const olderText = { imageInput: false, thinkingProfile: null };
-
-const profiles = new Map([
-    ['gpt-6-astra', gpt5('openai-max', 'medium', responsesTools)],
-    ['gpt-6.1-sol', gpt5('openai-max', 'medium', responsesTools)],
-    ['gpt-6.1-terra', gpt5('openai-none-max', 'medium', responsesTools)],
-    ['gpt-6-sol', gpt5('openai-none-max', 'medium', noReasoningTools)],
-    ['gpt-6-luna', gpt5('openai-none-max', 'medium', noReasoningTools)],
-    ['gpt-5.6', gpt5('openai-none-max', 'medium', noReasoningTools)],
-    ['gpt-5.6-sol', gpt5('openai-none-max', 'medium', noReasoningTools)],
-    ['gpt-5.6-terra', gpt5('openai-none-max', 'medium', noReasoningTools)],
-    ['gpt-5.6-luna', gpt5('openai-none-max', 'medium', noReasoningTools)],
-    ['gpt-5.5', gpt5('openai-none-xhigh', 'medium', noReasoningTools)],
-    ['gpt-5.4', gpt5('openai-none-xhigh', 'none', noReasoningTools)],
-    ['gpt-5.4-mini', gpt5('openai-none-xhigh', 'none', noReasoningTools)],
-    ['gpt-5.4-nano', gpt5('openai-none-xhigh', 'none', noReasoningTools)],
-    ['gpt-5.2', gpt5('openai-none-xhigh', 'none')],
-    ['gpt-5.1', gpt5('openai-none-high', 'none')],
-    ['gpt-5', gpt5('openai-gpt5', 'medium', { webSearchNeedsMoreThanMinimal: true })],
-    ['gpt-5-mini', gpt5('openai-gpt5')],
-    ['gpt-5-nano', gpt5('openai-gpt5')],
-    ['o1', reasoning('openai-basic')],
-    ['o3', reasoning('openai-basic', 'medium', { stop: false })],
-    ['o3-mini', reasoning('openai-basic', 'medium', { imageInput: false })],
-    ['o4-mini', reasoning('openai-basic', 'medium', { stop: false })],
-    ['gpt-5-pro', gpt5('openai-high', 'high', responsesOnly)],
-    ['gpt-5.2-pro', gpt5('openai-medium-xhigh', 'medium', responsesOnly)],
-    ['gpt-5.4-pro', gpt5('openai-medium-xhigh', 'medium', responsesOnly)],
-    ['gpt-5.5-pro', gpt5('openai-medium-xhigh', 'high', responsesOnly)],
-    ['o1-pro', responsesOnly],
-    ['o3-pro', responsesOnly],
-    ['gpt-4o', olderVision],
-    ['gpt-4o-mini', olderVision],
-    ['gpt-4.1', olderVision],
-    ['gpt-4.1-mini', olderVision],
-    ['gpt-4.1-nano', olderVision],
-    ['gpt-4-turbo', olderVision],
-    ['gpt-4', olderText],
-    ['gpt-3.5-turbo', olderText],
-]);
-
-export function getOpenAIChatModelProfile(modelId) {
-    const id = String(modelId || '').toLowerCase().replace(/-\d{4}-\d{2}-\d{2}$/, '');
-    const profile = profiles.get(id);
-    return profile ? { ...profile, systemRole: profile.systemRole || 'system' } : null;
+// Frozen migration hints for old thinking settings. Runtime capabilities come from the selected deployment.
+const profiles = new Map();
+function remember(thinkingProfile, ids, chatCompletions = true) {
+    for (const id of ids) profiles.set(id, { thinkingProfile, chatCompletions });
 }
 
-export function getOpenAIChatCapabilities({ model = {}, provider = {}, protocol = model.protocol } = {}) {
+remember('openai-max', ['gpt-6-astra', 'gpt-6.1-sol']);
+remember('openai-none-max', ['gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6',
+    'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna']);
+remember('openai-none-xhigh', ['gpt-5.5', 'gpt-5.4', 'gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-5.2']);
+remember('openai-none-high', ['gpt-5.1']);
+remember('openai-gpt5', ['gpt-5', 'gpt-5-mini', 'gpt-5-nano']);
+remember('openai-basic', ['o1', 'o3', 'o3-mini', 'o4-mini']);
+remember('openai-high', ['gpt-5-pro'], false);
+remember('openai-medium-xhigh', ['gpt-5.2-pro', 'gpt-5.4-pro', 'gpt-5.5-pro'], false);
+remember(undefined, ['o1-pro', 'o3-pro'], false);
+remember(null, ['gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-4.1-nano',
+    'gpt-4-turbo', 'gpt-4', 'gpt-3.5-turbo']);
+
+export function legacyOpenAIThinking({ model = {}, provider = {}, protocol = model.protocol } = {}) {
     if (!['openai', 'responses'].includes(protocol)) return null;
     const endpoint = protocol === 'responses' && provider.autoComplete === false ? provider.responsesEndpoint : provider.endpoint;
     try {
@@ -64,5 +26,6 @@ export function getOpenAIChatCapabilities({ model = {}, provider = {}, protocol 
     } catch {
         return null;
     }
-    return getOpenAIChatModelProfile(model.modelId);
+    const id = String(model.modelId || '').toLowerCase().replace(/-\d{4}-\d{2}-\d{2}$/, '');
+    return profiles.get(id) ?? null;
 }

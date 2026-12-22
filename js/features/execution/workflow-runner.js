@@ -1,3 +1,6 @@
+import { interruptTask } from './media-task-runtime.js';
+import { aggregateMediaResult } from '../model-api/index.js';
+import { resetImageDeliveries, retainImageSave, resumeImageDelivery } from './image-delivery.js';
 import { setNodeRunningLock } from '../../nodes/node-controls.js';
 import { isSeedreamMultiResult } from './seedream-groups.js';
 import { runReadyWorkflowNodes } from './workflow-node-scheduler.js';
@@ -80,7 +83,7 @@ export function showNodeExecutionFailure(node, error) {
     const message = error?.message || '未知错误';
     const inputPort = typeof error?.inputPort === 'string' ? error.inputPort : '';
     node.isFailed = true;
-    const category = inputPort ? 'input' : error?.userFacing?.category;
+        const category = inputPort ? 'input' : error?.failureCategory || error?.userFacing?.category;
     node.executionFailure = { message, inputPort, ...(typeof category === 'string' && { category }) };
     node.el?.classList.add('error');
     const indicator = node.el?.querySelector?.('.node-failure-indicator');
@@ -647,7 +650,10 @@ export function createWorkflowRunnerApi({
         }
 
         if (node.type === 'TextChat') {
-            return node.data.thinking ? { thinking: { ...node.data.thinking } } : {};
+            return {
+                ...(node.data.thinking && { thinking: { ...node.data.thinking } }),
+                ...(node.data.modelDrafts && { modelDrafts: structuredClone(node.data.modelDrafts) })
+            };
         }
 
         if (node.type === 'ImageGenerate') {
@@ -1578,7 +1584,12 @@ export function createWorkflowRunnerApi({
         const workflowId = getActiveWorkflowId();
         if (!workflowId || !node?.id || images.length === 0
             || getNodeImageResultPersistence(node.type) !== IMAGE_RESULT_PERSISTENCE.PERSISTENT) return false;
-        const assets = await saveWorkflowNodeMediaAssets(images, workflowId, node.id, node.activeMediaOperationId);
+        let assets;
+        try {
+            assets = await saveWorkflowNodeMediaAssets(images, workflowId, node.id, node.activeMediaOperationId);
+        } catch (cause) {
+            throw Object.assign(new Error('图片已生成，但本地媒体保存失败。', { cause }), { deliveryStage: 'save' });
+        }
         const keys = assets.map((asset) => asset?.asset_key).filter(Boolean);
         if (keys.length !== images.length || state.nodes.get(node.id) !== node || signal?.aborted) {
             if (assets.length) await releaseWorkflowNodeMediaAssets(assets, workflowId, node.id);
@@ -1611,7 +1622,7 @@ export function createWorkflowRunnerApi({
                 node.data.imageResultPersistence = 'transient';
                 delete node.data.mediaAssetKeys;
                 if (!(await persistConcurrentImageResults(node, images))) {
-                    throw new Error('图片已生成，但本地媒体保存失败，请重试。');
+                    throw Object.assign(new Error('图片已生成，但本地媒体保存失败，请重试。'), { deliveryStage: 'save' });
                 }
             }
             else clearCanonicalImageOutput(node);
@@ -1722,7 +1733,7 @@ export function createWorkflowRunnerApi({
                 const isRetryableRequestError = !!error?.serverResponse ||
                     error?.name === 'TypeError' ||
                     /failed to fetch|networkerror/i.test(String(error?.message || ''));
-                if (!isRetryableRequestError) {
+                if (node.remoteTaskSubmitted || error?.deliveryStage || !isRetryableRequestError) {
                     markRequestRange('failed', { onlyRunning: true, error });
                     throw error;
                 }
@@ -1842,6 +1853,8 @@ export function createWorkflowRunnerApi({
             if (!request) return;
             request.status = value;
             request.error = value === 'failed' ? formatErrorMessage(error) : '';
+            if (error?.deliveryStage) request.deliveryStage = error.deliveryStage;
+            if (value === 'success') delete request.deliveryStage;
             if (value !== 'success') delete request.resultIndex;
             if (images && image) {
                 images[index] = image;
@@ -1883,6 +1896,18 @@ export function createWorkflowRunnerApi({
                         .map(item => metadata[item.index] ?? null);
                     if (!metadata.some(Boolean)) delete node.data.seedreamResults;
                 }
+                if (images) {
+                    const terminal = status.requests.some(item => item.status === 'canceled') ? 'cancelled' :
+                        mapResults ? 'completed' : 'failed';
+                    node.data.mediaResult = aggregateMediaResult({
+                        requestId: status.batchId || crypto.randomUUID(), terminal, policy: 'allowPartial',
+                        members: status.requests.map(item => ({
+                            index: item.index, status: item.status === 'canceled' ? 'cancelled' : item.status,
+                            assetId: mapResults && item.status === 'success' ? node.data.mediaAssetKeys?.[item.resultIndex] : undefined,
+                            error: item.deliveryStage || (item.status === 'failed' ? 'generation_failed' : undefined)
+                        }))
+                    });
+                }
                 if (!mapResults) delete status.recipeFingerprint;
                 publish();
             }
@@ -1921,6 +1946,9 @@ export function createWorkflowRunnerApi({
     }
 
     async function executeTrackedImageBatches(node, batches, signal, recipe) {
+        node.deliveryBatchId = node.data?.concurrentRequestStatus?.batchId;
+        resetImageDeliveries(node);
+        node.deliveryBatchId = node.activeMediaOperationId;
         const tracker = createConcurrentRequestStatusTracker(node, getApiNodeRunCount(node, batches.length), {
             recipeFingerprint: recipe?.ready ? recipe.fingerprint : ''
         });
@@ -2000,7 +2028,9 @@ export function createWorkflowRunnerApi({
         const tracker = createConcurrentRequestStatusTracker(node, status.total, { previous: status, retained });
         tracker.mark(index, 'running');
         try {
-            const result = await executeNode(node, batches[Math.floor(index / requestsPerBatch)], signal, { imageRetry: true });
+            node.deliveryBatchId = status.batchId;
+            const result = request.deliveryStage ? await resumeImageDelivery(node, index, signal)
+                : await executeNode(node, batches[Math.floor(index / requestsPerBatch)], signal, { imageRetry: true, retrySlot: index });
             const image = normalizeImageList(result?.images || result?.image)[0];
             if (!image) throw new Error('供应商未返回图片，请重试。');
             const resultIndex = successful.filter(item => item.index < index).length;
@@ -2008,8 +2038,11 @@ export function createWorkflowRunnerApi({
             images.splice(resultIndex, 0, image);
             const prompts = successful.map(item => node.data.imagePromptList?.[item.resultIndex] || '');
             prompts.splice(resultIndex, 0, result.prompt || '');
-            if (!(await persistConcurrentImageResults(node, images, signal))) {
-                throw new Error('图片已生成，但本地媒体保存失败，请重试。');
+            try {
+                if (!(await persistConcurrentImageResults(node, images, signal))) throw Error('图片已生成，但本地媒体保存失败，请重试。');
+            } catch (error) {
+                retainImageSave(node, index, result);
+                throw Object.assign(error, { deliveryStage: 'save' });
             }
             setCanonicalImageOutput(node, images, { currentIndex: resultIndex, assetKey: node.data.mediaAssetKeys[0],
                 imageCount: images.length, imagePromptList: prompts, assetReady: true });
@@ -2089,6 +2122,7 @@ export function createWorkflowRunnerApi({
     }
 
     async function executeNodeWithInputBatches(node, inputs, signal, connections = [], plan, recipe) {
+        if (node?.type === 'TextChat') delete node.modelUsage;
         if (node?.type === 'VisualStyle') {
             await executeNode(node, inputs, signal, { visualStyleFields: plan?.targetNodeId === node.id ? plan.visualStyleFields : undefined });
             return inputs;
@@ -2527,6 +2561,8 @@ export function createWorkflowRunnerApi({
             } catch (caughtError) {
                 const err = normalizeNodeRunError(caughtError, nodeTimeout, currentNode);
                 if (isAbortLikeError(err)) {
+                        const warning = interruptTask(currentNode);
+                        if (warning) showToast(warning, 'warning', 5000);
                     currentNode.runStartedAt = null;
                     clearNodeRunning(nid, currentNode, { status: 'aborted' });
                     clearAbortedNodeFeedback(nid);
@@ -2757,7 +2793,7 @@ export function createWorkflowRunnerApi({
                         if (modelCfg) {
                             const selectedProviderId = documentRef.getElementById(`${id}-provider`)?.value || state.nodes.get(id)?.providerId || '';
                             const apiCfg = getResolvedProviderForModel(modelCfg, state.providers, selectedProviderId);
-                            if (apiCfg && !apiCfg.apikey.trim()) {
+                            if (apiCfg && node.type !== 'TextChat' && apiCfg.modelAccess === undefined && !apiCfg.apikey?.trim()) {
                                 missingKeysProviders.add(apiCfg.name);
                             }
                         }
@@ -3092,6 +3128,8 @@ export function createWorkflowRunnerApi({
                                 clearAbortedNodeFeedback(nid);
                                 if (session.abortReason) state.abortReason = session.abortReason;
                                 if (!session.canceledBranchNodeIds.has(nid)) {
+                        const warning = interruptTask(node);
+                        if (warning) showToast(warning, 'warning', 5000);
                                     addLog('warning', `节点已中止: ${nodeTitle}`, getAbortMessage(state));
                                 }
                                 return;
@@ -3115,7 +3153,7 @@ export function createWorkflowRunnerApi({
                                 originalFailures.add(nid);
                                 collectDownstreamNodeIds(plan, nid).forEach(id => blockedByOriginal.add(id));
                             }
-                            if (node.seedreamRequestSubmitted || err.fileImportFailure || plan.imageBatch || !state.autoRetry || plan.agentSequential || plan.imageRetryNodeId) {
+                            if (node.remoteTaskSubmitted || err.deliveryStage || node.seedreamRequestSubmitted || err.fileImportFailure || plan.imageBatch || !state.autoRetry || plan.agentSequential || plan.imageRetryNodeId) {
                                 showToast(`「${nodeTitle}」出错: ${errorMsg}`, 'error', 5000);
                                 terminatedByError = true;
                                 if (!plan.imageBatch && !err.fileImportFailure) session.stopped = true;
@@ -3129,6 +3167,7 @@ export function createWorkflowRunnerApi({
                             delete node.activeMediaOperationId;
                             delete node.activeMediaOperationIds;
                             delete node.seedreamRequestSubmitted;
+                    delete node.remoteTaskSubmitted;
                             delete node.productRetouchResultCommitted;
                             delete node.imageGenerationRetryActive;
                             runningNodes.delete(nid);

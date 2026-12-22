@@ -4,7 +4,9 @@ import { createPromptAgentNodeAdapter } from '../js/features/prompt-agent/prompt
 import { readPromptAgentParameterSchema } from '../js/features/prompt-agent/prompt-agent-parameters.js';
 import { registerProtocol } from '../js/features/execution/protocols/index.js';
 import { createCanvasContext } from '../js/features/prompt-agent/prompt-agent-canvas-context.js';
-import { createPromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
+import { withFixtureGateway } from './fixtures/model-api/consumer.mjs';
+import { createPromptAgentModelReply as rawcreatePromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
+const createPromptAgentModelReply = withFixtureGateway(rawcreatePromptAgentModelReply);
 
 function fixture(source = {}) {
  const target={id:'target',type:'ImageGenerate',apiConfigId:'image',providerId:'provider',data:{prompt:'local draft'}};

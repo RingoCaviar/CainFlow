@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
-import { delay, withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { delay, withAppBrowser, reloadAppBrowser } from './helpers/model-browser.mjs';
 import { uploadImageOriginal } from './helpers/image-upload.mjs';
 
 const image = async file => (await readFile(new URL(file, import.meta.url))).toString('base64');

@@ -56,7 +56,7 @@ export function importDeclarativeProtocolConfiguration(value) {
     return imported;
 }
 
-export function createProtocolDeveloperPanel({ documentRef, showToast, refreshImageGenerateNodes = null, onProtocolRegistryChange = null }) {
+export function createProtocolDeveloperPanel({ documentRef, showToast, getProviders = () => [], refreshImageGenerateNodes = null, onProtocolRegistryChange = null }) {
     const panelId = 'protocol-developer-panel';
     let currentEditingProtocol = null;
     let draftProtocol = null;
@@ -1521,13 +1521,12 @@ export function createProtocolDeveloperPanel({ documentRef, showToast, refreshIm
         }
         setSaveStatus('正在测试连通性…', 'saving');
         try {
-            const response = await fetch('/proxy', {
-                method: 'POST',
-                headers: {
-                    'x-target-url': encodeURIComponent(targetUrl),
-                    'x-target-method': 'OPTIONS'
-                }
-            });
+            const providers = getProviders().filter(provider => provider.modelAccess?.targets?.some(target =>
+                target.operation === 'protocol-test' && target.url === targetUrl && target.protocolId === data.id));
+            if (providers.length !== 1) throw new Error('请先为当前协议和测试地址配置唯一的连通性测试授权。');
+            const { requestAccess } = await import('../execution/provider-access.js');
+            const response = await requestAccess(providers[0], targetUrl, 'protocol-test');
+            await response.body?.cancel();
             if (!response.ok) {
                 setSaveStatus(`连通性测试失败：HTTP ${response.status}；草稿未保存`, 'error');
                 showToast(`供应商返回 HTTP ${response.status}；草稿未保存`, 'error');

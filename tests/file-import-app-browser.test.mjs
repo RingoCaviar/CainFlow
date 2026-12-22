@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { withAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser } from './helpers/model-browser.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 import { openParameters, runNode } from './helpers/image-first-integrated-fixture.mjs';
 import { commerceImageSetSourceKey, normalizeCommerceImageSetPlan } from '../js/features/ecommerce-image-set/commerce-image-set-plan.js';
@@ -435,7 +435,7 @@ test('a restored text file sends original content to a live conversation', { tim
         await runNode(app, 'chat', true);
         await app.waitFor("window.sentFileContents.length > 1");
         assert.deepEqual(await app.evaluate('window.sentFileContents'), ['运行前写入的新文本', '仅运行对话时读取']);
-        assert.deepEqual(await app.evaluate('window.privateFileRequests'), ['1', '1']);
+        assert.deepEqual(await app.evaluate('window.privateFileRequests'), [null, null]);
         await app.waitFor("document.querySelector('#file [data-file-import-preview]').value === '仅运行对话时读取'");
         await app.evaluate('window.sourceMissing = true; void 0');
         await app.waitFor(`(() => {
@@ -522,7 +522,7 @@ test('running selected nodes keeps a missing external original from stopping an 
 test('official OpenAI receives a TXT through Responses even when local preview is unavailable', { timeout: 45000 }, async () => {
     await withAppBrowser({
         autoCheckUpdatesOnLoad: false,
-        models: [{ id: 'model', modelId: 'gpt-4.1-mini', protocol: 'openai', taskType: 'chat', providerIds: ['p'] }],
+        models: [{ id: 'model', modelId: 'gpt-4.1-mini', protocol: 'responses', taskType: 'chat', providerIds: ['p'] }],
         providers: [{ id: 'p', endpoint: 'https://api.openai.com/v1', apikey: 'test' }],
         nodes: [
             { id: 'file', type: 'FileImport', x: 100, y: 200, fileImport: { id: 'b'.repeat(32), name: 'notes.txt', kind: 'text' } },

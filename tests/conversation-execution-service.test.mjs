@@ -151,7 +151,7 @@ test('stopping a streaming Conversation persists its partial assistant response'
     assert.equal(updates.at(-1).parts[0].text, '已经生成');
 });
 
-test('automatic retry retains every request attempt under one assistant response', async () => {
+test('the conversation delegates the retry budget to the execution policy once', async () => {
     const updates = [];
     const api = memoryApi();
     const originalUpdate = api.updateConversationMessage;
@@ -164,9 +164,10 @@ test('automatic retry retains every request attempt under one assistant response
         api,
         maxRetries: 1,
         createPlan: () => ({ requestBody: {} }),
-        executePlan: async () => {
+        executePlan: async (_, { retries, onAttempts }) => {
             calls += 1;
-            if (calls === 1) throw Object.assign(new Error('temporary'), { code: 'timeout' });
+            assert.equal(retries, 1);
+            onAttempts([{ startedAt: 100, finishedAt: 150, code: 'timeout' }, { startedAt: 200, finishedAt: 300 }]);
             return { text: 'retried' };
         }
     });
@@ -176,9 +177,9 @@ test('automatic retry retains every request attempt under one assistant response
         model: { id: 'm1', modelId: 'chat' }, provider: { id: 'p1' }
     });
     const attempts = updates.at(-1).execution.attempts;
-    assert.deepEqual(attempts.map(({ ordinal, status }) => ({ ordinal, status })), [
-        { ordinal: 1, status: 'failed' }, { ordinal: 2, status: 'completed' }
-    ]);
+    assert.equal(calls, 1);
+    assert.deepEqual(attempts.map(a => a.status), ['failed', 'completed']);
+    assert.deepEqual(attempts.map(a => a.ordinal), [1, 2]);
     assert.equal(attempts[0].error.code, 'timeout');
 });
 

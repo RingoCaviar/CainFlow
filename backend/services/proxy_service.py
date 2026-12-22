@@ -1,7 +1,6 @@
 ﻿import base64
 import select
 import socket
-import ssl
 import threading
 import urllib.error
 import urllib.request
@@ -20,6 +19,7 @@ from backend.services.log_service import (
 )
 from backend.services.security_service import build_upstream_opener, is_safe_url
 from backend.services.version_service import get_app_user_agent
+from backend.services.legacy_model_access import BlockCredentialRedirect, resolve_media_access
 
 
 def _is_connection_refused_error(error):
@@ -168,10 +168,6 @@ def handle_proxy_request(handler):
     if 'accept' not in [header.lower() for header in req_headers.keys()]:
         req_headers['Accept'] = 'application/json'
 
-    context = ssl.create_default_context()
-    context.check_hostname = False
-    context.verify_mode = ssl.CERT_NONE
-
     resolved_proxy_info = {
         'enabled': False,
         'host': '',
@@ -180,7 +176,12 @@ def handle_proxy_request(handler):
     }
 
     try:
-        request = urllib.request.Request(target_url, data=body, headers=req_headers, method=target_method)
+        try:
+            upstream_url, upstream_headers, protected = resolve_media_access(target_url, req_headers)
+        except ValueError:
+            write_error(handler, 403, '请重新授权供应商')
+            return
+        request = urllib.request.Request(upstream_url, data=body, headers=upstream_headers, method=target_method)
 
         header_proxy_enabled = handler.headers.get('x-proxy-enabled')
         if header_proxy_enabled is not None:
@@ -195,8 +196,11 @@ def handle_proxy_request(handler):
         opener, resolved_proxy_info = build_upstream_opener(
             proxy_enabled=proxy_enabled,
             proxy_host=proxy_host,
-            proxy_port=proxy_port
+            proxy_port=proxy_port,
+            verify_tls=protected,
         )
+        if protected:
+            opener.add_handler(BlockCredentialRedirect())
 
         try:
             raw_timeout = handler.headers.get('x-proxy-timeout', '300')

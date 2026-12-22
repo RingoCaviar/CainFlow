@@ -8,7 +8,8 @@ import { resolveDeclarativeProtocolVariant } from './protocols/declarative-proto
 import { buildVisualStylePrompt, resolveVisualStyle } from '../visual-style/visual-style.js';
 import { getPrimaryImageInput, getPrimaryTextInput } from './execution-data-utils.js';
 import { resolveImageRequestSize } from './image-generation-size.js';
-import { checkModelFileAttachments, FILE_ATTACHMENTS_PORT, prepareModelFileAttachments, previewFileAttachments } from './model-file-attachments.js';
+import { checkModelFileAttachments, FILE_ATTACHMENTS_PORT, previewFileAttachments } from './model-file-attachments.js';
+import { planGenerationInputs, prepareImageFiles } from './media-input-plan.js';
 import {
     buildGoogleImageRequest, buildNewApiAsyncImageRequest, buildOpenAiImageRequest,
     buildTtapiImageRequest, buildTtapiOpenAiImageRequest, getEffectiveProtocol, getOpenAiReferenceImages, resolveProviderUrl
@@ -43,6 +44,20 @@ export function buildImageRequestPrompt({ state, nodeId, settings, inputs, style
 }
 
 export function createImageRequestPlan({ model, provider, settings, prompt, inputs, thinking, referenceFirst }) {
+    const fileInput = inputs[FILE_ATTACHMENTS_PORT];
+    const files = Array.isArray(fileInput) ? fileInput : fileInput ? [fileInput] : [];
+    const mediaPlan = planGenerationInputs({ kind: 'image', model, provider, prompt, inputs, settings, files });
+    const original = { inputs, settings, model, provider };
+    const signature = () => JSON.stringify([original.inputs, original.settings, model.modelId, model.protocol,
+        model.mediaProfiles, provider.id, provider.endpoint, provider.modelAccess]);
+    const initial = signature();
+    function verify() {
+        if (signature() !== initial) throw Error('媒体输入、配置或授权已变化，请重新预览。');
+    }
+    inputs = structuredClone(inputs);
+    settings = structuredClone(settings);
+    const size = mediaPlan.request.output.size;
+    if (size.mode === 'preset') settings.resolution = size.value;
     const protocol = getEffectiveProtocol(model, provider);
     const asyncImage = protocol === 'newapi-image-async';
     const thinkingOptions = { model, provider, task: 'image', protocol };
@@ -57,8 +72,6 @@ export function createImageRequestPlan({ model, provider, settings, prompt, inpu
     const { quality, moderation, background, search: searchEnabled, protocolParams } = settings;
     const parameters = { modelCfg: model, prompt, resolution, aspect, inputs, quality, moderation, background,
         searchEnabled, protocolParams, protocol, url, edit, mask };
-    const fileInput = inputs[FILE_ATTACHMENTS_PORT];
-    const files = Array.isArray(fileInput) ? fileInput : fileInput ? [fileInput] : [];
     let seedreamBody;
     if (protocol === 'seedream') {
         const snapshot = getProtocolSnapshot(protocol);
@@ -69,6 +82,7 @@ export function createImageRequestPlan({ model, provider, settings, prompt, inpu
     }
 
     function buildBody(attachments = []) {
+        verify();
         if (seedreamBody) return seedreamBody;
         if (asyncImage) return buildNewApiAsyncImageRequest(parameters);
         let body;
@@ -91,6 +105,8 @@ export function createImageRequestPlan({ model, provider, settings, prompt, inpu
 
     function preview() {
         const metadata = previewFileAttachments(files);
+        const uploads = mediaPlan.steps.filter(step => step.action === 'upload');
+        uploads.forEach((step, i) => { metadata[i].fileUri = step.placeholder; });
         let note = edit ? '该节点实际发送时会把参考图转换为 multipart/form-data 文件字段。' : '';
         let requestBody;
         try {
@@ -110,11 +126,14 @@ export function createImageRequestPlan({ model, provider, settings, prompt, inpu
     }
 
     return {
-        protocol, asyncImage, edit, url, buildBody, preview,
+        mediaPlan, protocol, asyncImage, edit, url, buildBody, preview,
         async readAttachments(options = {}) {
+            verify();
             await validateRemoteSeedreamLayerSource(seedreamBody, options.readImage, options.signal);
             await validateRemoteSeedreamTransparency(seedreamBody, variantId, options.readImage, options.signal);
-            return prepareModelFileAttachments(files, { task: 'image', protocol }, options);
+            const attachments = await prepareImageFiles(mediaPlan, files, provider, protocol, options);
+            verify();
+            return attachments;
         }
     };
 }

@@ -1,8 +1,8 @@
 import { resolveImageGenerationInputContract } from '../../nodes/universal-input-policy.js';
 import { getModelsForTask, getModelProviders, resolveProviderUrl } from '../execution/provider-request-utils.js';
 import { getOpenAiImageCapabilities } from '../execution/openai-image-capabilities.js';
-import { getOpenAIChatCapabilities, getOpenAIChatModelProfile } from '../execution/openai-chat-capabilities.js';
-import { createChatRequestPlan } from '../execution/chat-request-plan.js';
+import { canUseBoundModel } from '../execution/model-runtime.js';
+import { parseModelJson, createChatRequestPlan } from '../execution/chat-request-plan.js';
 import { getProtocol } from '../execution/protocols/index.js';
 
 const retouchInstructions = {
@@ -98,7 +98,7 @@ export function parseProductRetouchAnalysis(reply) {
     const invalid = () => new Error('视觉模型未返回有效的精修建议，请重试。');
     let result;
     try {
-        result = JSON.parse(reply.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
+        result = parseModelJson(reply);
     } catch { throw invalid(); }
     if (!Array.isArray(result?.adjustments) || result.adjustments.length > maximumAdjustments) throw invalid();
     const lines = result.adjustments.map(item => {
@@ -126,7 +126,7 @@ function canEditProduct(state, model) {
 }
 
 function isConfiguredRetouchProvider(model, provider) {
-    if (!trimString(provider.endpoint) || !trimString(provider.apikey)) return false;
+    if (!trimString(provider.endpoint) || (provider.modelAccess === undefined && !trimString(provider.apikey))) return false;
     if (!['openai', 'ttapi-openai'].includes(model.protocol)) return true;
     // Auto-complete and the standard generations URL route to edits. A custom
     // text-to-image URL must be corrected before sending the original.
@@ -142,17 +142,8 @@ export function getProductRetouchModelOptions(state, settings) {
 
 export function getProductRetouchAnalysisModelOptions(state, settings) {
     const { analysisModelId, analysisProviderId } = normalizeProductRetouchSettings(settings);
-    const models = getModelsForTask(state.models, 'chat').filter(model => {
-        const id = trimString(model.modelId);
-        if (!id || !['openai', 'google'].includes(model.protocol) || model.capabilities?.imageInput === false) return false;
-        const profile = model.protocol === 'openai' ? getOpenAIChatModelProfile(id.replace(/^openai\//i, '')) : null;
-        return profile?.imageInput !== false;
-    });
-    return getConfiguredModelOptions(state, models, analysisModelId, analysisProviderId, (model, provider) => {
-        if (!trimString(provider.endpoint) || !trimString(provider.apikey)) return false;
-        const capabilities = getOpenAIChatCapabilities({ model, provider, protocol: model.protocol });
-        return capabilities?.imageInput !== false && capabilities?.chatCompletions !== false;
-    });
+    return getConfiguredModelOptions(state, getModelsForTask(state.models, 'chat'), analysisModelId, analysisProviderId,
+        (model, provider) => canUseBoundModel(model, provider, 'image'));
 }
 
 function getConfiguredModelOptions(state, models, modelId, providerId, supportsProvider) {

@@ -3,6 +3,8 @@
  */
 import { getModelProviderIds } from '../execution/provider-request-utils.js';
 import { createSettingsContext } from './settings-context.js';
+import { mountModelLibrary } from './model-library.js';
+import { mountModelCutover } from './model-cutover.js';
 import { createSettingsDialogs } from './settings-dialogs.js';
 import { createProviderSettings } from './provider-settings.js';
 import { createModelSettings } from './model-settings.js';
@@ -48,6 +50,13 @@ export function createSettingsControllerApi(options) {
 
     function initSettingsUI({ settingsModalApi, protocolDeveloperPanelApi }) {
         const { documentRef, settingsModal, modelsList, state, showToast, saveState, windowRef } = ctx;
+        const refreshModels = () => {
+            providerSettingsApi.renderProviders();
+            modelSettingsApi.renderModels();
+            modelSettingsApi.updateAllNodeModelDropdowns();
+        };
+        mountModelLibrary(ctx, refreshModels);
+        mountModelCutover(ctx, modelSettingsApi.getProviderModelListUrl, refreshModels);
         const backdropDismissal = createBackdropDismissalGuard({
             overlay: settingsModal,
             panel: settingsModal.querySelector('.modal-panel')

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { withAppBrowser, delay, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser, delay, reloadAppBrowser } from './helpers/model-browser.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 const providers = [{ id: 'a', name: '供应商甲', endpoint: 'https://first.test/v1', apikey: 'first-key' },
@@ -50,14 +50,17 @@ test('four combined menus preserve model/provider identities; real requests and 
         await waitFor("Boolean(document.querySelector('.prompt-agent-canvas-plan'))");
         assert.equal(await evaluate('calls.length'),1);
         const headers = await evaluate('calls[0].headers');
-        assert.ok(Buffer.from(headers['x-target-url-b64'], 'base64').toString().includes('second.test'));assert.ok(JSON.stringify(headers).includes('second-key'));
+        assert.equal(new URL(atob(new Headers(headers).get('x-target-url-b64'))).hostname, 'second.test');
+        assert.doesNotMatch(JSON.stringify(headers), /second-key/);
         const stepId=await evaluate("document.querySelector('select[id^=agent-step-model]').id");
         await evaluate("document.querySelector('.prompt-agent-step-settings').open=true");
         await choose(stepId,'image','a');
         await evaluate("[...document.querySelectorAll('.prompt-agent-canvas-actions button')].find(b=>b.textContent==='运行').click()");
         await waitFor("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('执行结束')");
         assert.equal(await evaluate('calls.length'),2);
-        assert.ok(await evaluate("JSON.stringify(calls[1].headers).includes('first-key')"));
+        const imageHeaders = new Headers(await evaluate('calls[1].headers'));
+        assert.equal(new URL(atob(imageHeaders.get('x-target-url-b64'))).hostname, 'first.test');
+        assert.doesNotMatch(imageHeaders.get('authorization') ?? '', /first-key/);
         const generatedId = await evaluate("document.querySelector('#nodes-layer .node-generate').id");
         const providerValue = `document.getElementById(${JSON.stringify(generatedId+'-provider')}).value`;
         assert.equal(await evaluate(providerValue),'a');
@@ -85,14 +88,17 @@ test('four combined menus preserve model/provider identities; real requests and 
         assert.equal(await evaluate("document.getElementById('prompt-agent-search-enabled').disabled"),false);
         await evaluate("document.getElementById('btn-toggle-statistics').click()");
         assert.equal(await evaluate("document.getElementById('statistics-total-requests').textContent"),'2');
-        await evaluate("document.getElementById('btn-settings').click();const key=document.querySelector('#providers-list input[data-id=b][data-field=apikey]');key.value='';key.dispatchEvent(new Event('change',{bubbles:true}));window.__cainflowSettingsModalApi.closeSettingsModal();document.getElementById('btn-prompt-agent').click()");
-        await waitFor("document.getElementById('prompt-agent-model-hint').textContent.includes('密钥')");
+        await evaluate(`import('/js/app/bootstrap.js').then(m=>m.bootstrapCainFlowApp()).then(({state, registry}) => {
+            state.models.find(m=>m.id==='chat').modelApi.bindings.b.authorization.targets = [];
+            registry.promptAgentController.refreshModels();
+        })`);
+        await waitFor("document.getElementById('prompt-agent-model-hint').textContent.includes('授权')");
         await waitFor("document.querySelector('#prompt-agent-model + button')?.textContent.includes('供应商乙')");
         assert.match(await evaluate("document.querySelector('#prompt-agent-model + button').textContent"),/供应商乙/);
         await evaluate("document.getElementById('prompt-agent-input').value='不要回退';document.getElementById('prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))");
         await delay(100);
         assert.equal(await evaluate('calls.length'),0, 'invalid supplier must not use first provider');
         await evaluate("document.getElementById('prompt-agent-add-model').click()");
-        await waitFor("document.activeElement?.dataset?.id==='b' && document.activeElement?.dataset?.field==='apikey'");
+        await waitFor("document.activeElement?.dataset?.id==='b' && document.activeElement?.dataset?.field==='endpoint'");
     });
 });

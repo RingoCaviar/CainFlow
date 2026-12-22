@@ -1,3 +1,4 @@
+import { requestAccess } from '../execution/provider-access.js';
 import { imageVariantId, seedreamModels, seedreamReplacements } from '../execution/seedream.js';
 import { imageSizeControlsForVariant, readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
 import { validateUniversalImageInputs } from '../../nodes/universal-input-policy.js';
@@ -152,7 +153,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
             const basePath = path.replace(openAiCompatPath, '').replace(/\/models$/i, '');
             const base = normalizeAutoCompleteBase(`${url.origin}${basePath}`, 'google');
             url.pathname = `${new URL(base).pathname.replace(/\/$/, '')}/v1beta/models`;
-            if (provider?.apikey) url.searchParams.set('key', provider.apikey);
+            if (provider?.modelAccess === undefined && provider?.apikey) url.searchParams.set('key', provider.apikey);
             return url.href;
         }
         if (protocol === 'ttapi' || protocol === 'ttapi-openai') return '';
@@ -298,7 +299,9 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
     }
 
     async function fetchProviderModelPayload(url, protocol, provider, timeoutMessage) {
-        const response = await fetchWithTimeout('/api/provider_models', {
+        const response = provider.modelAccess !== undefined
+            ? await requestAccess(provider, url, 'models', {}, fetchImpl)
+            : await fetchWithTimeout('/api/provider_models', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -458,18 +461,18 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
             if (protocol === 'ttapi' || protocol === 'ttapi-openai') throw new Error('TTAPI 请求格式暂不支持自动获取模型列表，请在模型卡片里手动填写模型 ID');
             if (!url) throw new Error('请先填写供应商 API 地址');
             const googleOnly = protocol === 'google' && new URL(url).hostname === 'generativelanguage.googleapis.com';
-            if (googleOnly && !provider.apikey) throw new Error('请先填写供应商 API 密钥');
+            if (googleOnly && provider.modelAccess === undefined && !provider.apikey) throw new Error('请先填写供应商 API 密钥');
 
             modelFetchDialogState.status = '正在请求供应商模型列表...';
             dialogs.renderProviderModelsDialog();
             const catalogs = [];
-            if (!googleOnly) {
+            if (!googleOnly && (provider.modelAccess === undefined || protocol !== 'google')) {
                 catalogs.push(fetchProviderModelPages(getProviderModelListUrl(provider, 'openai'), 'openai', provider, isCurrent));
             }
-            if (protocol === 'google' && provider.apikey) {
+            if (protocol === 'google' && (provider.modelAccess !== undefined || provider.apikey)) {
                 catalogs.push(fetchProviderModelPages(url, 'google', provider, isCurrent));
             }
-            if (!ark && shouldFetchVectorEnginePricing(provider, protocol)) {
+            if (provider.modelAccess === undefined && !ark && shouldFetchVectorEnginePricing(provider, protocol)) {
                 catalogs.push(fetchVectorEnginePricingModels(provider, protocol)
                     .then(models => ({ models }), error => ({ models: [], error })));
             }
@@ -528,6 +531,13 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
     function getModelRequestPreview(model) {
         const provider = providerSettings.getResolvedModelProvider(model);
         if (!provider) return '请先绑定供应商';
+        if (normalizeModelTaskType(model.taskType, model) === 'chat') {
+            const binding = model.modelApi?.bindings?.[provider.id];
+            const catalog = model.modelApi?.catalog;
+            const deployment = catalog?.deployments?.find(d => d.id === binding?.deploymentId);
+            const endpoint = catalog?.endpoints?.find(e => e.id === (binding?.endpointId || deployment?.defaultEndpointId));
+            return endpoint?.url ? dialogs.escapeHtml(endpoint.url) : '请先在本机凭据与部署迁移中绑定端点';
+        }
         if (!isKnownModelProtocol(model?.protocol) && !getArkModelProtocol(provider, model.taskType)) return '请先手动选择兼容格式';
 
         const base = (provider.endpoint || '').replace(/\/+$/, '');
@@ -893,6 +903,10 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
                     ? 'image'
                     : ({ VideoGenerate: 'video', TextChat: 'chat', ArkInference: 'inference' }[node.type]);
                 const models = getModelsForTask(state.models, taskType);
+                if (node.type === 'TextChat' && state.modelMigration && currentModelId && !models.some(m => m.id === currentModelId)) {
+                    modelSelect.replaceChildren(new Option('缺失模型 · ' + currentModelId, currentModelId));
+                    continue;
+                }
                 if (models.length === 0) {
                     modelSelect.innerHTML = '<option value="">-- 暂无可用模型 --</option>';
                     modelSelect.value = '';
@@ -927,7 +941,8 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
                     }
                 }
 
-                node.providerId = providerSettings.getResolvedModelProviderId(selectedModel, providerSelect?.value || currentProviderId);
+                node.providerId = providerSettings.getResolvedModelProviderId(selectedModel, providerSelect?.value || currentProviderId)
+                    || (selectedModel.modelApi !== undefined ? currentProviderId : '');
                 if (node.type === 'ImageGenerate') {
                     node.apiConfigId = node.data.apiConfigId = selectedModel.id;
                     syncImageGenerateResolutionOptions(id);

@@ -1566,6 +1566,55 @@
                             <button id="btn-add-model" class="btn btn-accent btn-sm hidden">+ 手动添加模型</button>
                         </div>
                         <div id="models-list" class="api-configs-list"></div>
+                        <details id="model-cutover" class="settings-section model-api-settings">
+                            <summary>本机凭据与部署迁移</summary>
+                            <div class="card-row">
+                                <div class="card-field"><label for="cutover-provider">授权范围</label><select id="cutover-provider"></select></div>
+                                <div class="card-field"><label for="cutover-secret">重新授权密钥</label><input id="cutover-secret" type="password" disabled autocomplete="new-password" placeholder="选择单个供应商后可替换"></div>
+                            </div>
+                            <div class="card-row">
+                                <button type="button" class="btn btn-ghost btn-sm" id="cutover-preview">检查迁移目标</button>
+                                <button type="button" class="btn btn-ghost btn-sm" id="cutover-backup" hidden>从备份重新预检</button>
+                                <button type="button" class="btn btn-accent btn-sm" id="cutover-apply" disabled>确认授权并切换</button>
+                            </div>
+                            <output id="cutover-result" role="status"></output>
+                        </details>
+                        <details id="model-library" class="settings-section model-api-settings">
+                            <summary>模型能力库与配置包</summary>
+                            <div class="card-field"><label for="library-item">编辑范围</label><select id="library-item"></select></div>
+                            <div class="card-row">
+                                <button type="button" class="btn btn-ghost btn-sm" id="library-new">新建配置</button>
+                                <button type="button" class="btn btn-ghost btn-sm" id="library-template">新建供应商模板</button>
+                                <button type="button" class="btn btn-ghost btn-sm" id="library-copy">展平副本</button>
+                                <button type="button" class="btn btn-ghost btn-sm" id="library-export">导出配置包</button>
+                                <button type="button" class="btn btn-ghost btn-sm" id="library-import">导入 JSON</button>
+                                <button type="button" class="btn btn-ghost btn-sm" id="library-undo">撤销上次变更</button>
+                            </div>
+                            <input hidden type="file" id="library-file" accept=".json,application/json">
+                            <div class="card-row" id="library-fields">
+                                <div class="card-field"><label for="library-profile">能力配置 ID</label><input type="text" list="library-ids" id="library-profile"><datalist id="library-ids"></datalist></div>
+                                <div class="card-field"><label for="library-stream">流式响应</label>
+                                    <select id="library-stream"><option value="">继承</option><option value="supported">支持</option><option value="unknown">未知</option><option value="unsupported">不支持</option></select>
+                                </div>
+                            </div>
+                            <div class="card-row" id="library-params">
+                                <div class="card-field"><label for="library-temperature">默认温度</label><input type="number" id="library-temperature" step="any" placeholder="继承"></div>
+                                <div class="card-field"><label for="library-maxOutputTokens">默认输出 Token 上限</label><input type="number" id="library-maxOutputTokens" min="1" step="1" placeholder="继承"></div>
+                            </div>
+                            <details><summary>高级 JSON 与导入草稿</summary>
+                                <div class="card-field"><textarea id="library-json" rows="12" aria-label="能力配置 JSON" spellcheck="false"></textarea></div>
+                            </details>
+                            <label><input id="library-overrides" type="checkbox"> 包含模板部署差异</label>
+                            <div id="library-conflicts" class="card-field"></div>
+                            <button type="button" class="btn btn-ghost btn-sm" id="library-subset" hidden>仅保留有效项并重新预检</button>
+                            <button type="button" class="btn btn-ghost btn-sm" id="library-restore" hidden>恢复完整导入草稿</button>
+                            <div class="card-row">
+                                <button type="button" class="btn btn-ghost btn-sm" id="library-preview">离线预检</button>
+                                <button type="button" class="btn btn-accent btn-sm" id="library-apply" disabled>确认应用</button>
+                            </div>
+                            <output id="library-report" role="status"></output>
+                            <details><summary>有效能力与字段来源</summary><pre id="library-sources"></pre></details>
+                        </details>
                     </div>
                 </div>
                 <div id="settings-tab-general" class="settings-tab-pane" role="tabpanel" aria-labelledby="settings-tab-button-general" hidden>

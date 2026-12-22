@@ -9,10 +9,10 @@ export async function trackAgentRequest(plan, execute, { recordRequest = () => {
     try {
         const result = await execute();
         if (signal?.aborted) throw new DOMException('请求已取消', 'AbortError');
-        record({ success: true });
+        record({ success: true, usage: result.usage });
         return result;
     } catch (error) {
-        record({ success: false, status: error?.details?.status ?? error?.serverResponse?.status ?? null });
+        record({ success: false, status: error?.status ?? error?.details?.status ?? error?.serverResponse?.status ?? null });
         throw error;
     }
 }
@@ -35,9 +35,12 @@ export function normalizeAgentRequestFailure(value) {
 }
 
 export function getAgentRequestFailure(error) {
-    const status = error?.details?.status ?? error?.serverResponse?.status;
+    const status = error?.details?.status ?? error?.serverResponse?.status ?? error?.status;
     if (status !== undefined) return normalizeAgentRequestFailure({ kind: 'http', status });
     if (error?.code === 'empty_response') return { kind: 'empty' };
+    if (error?.modelApiFailure && ['bridge_lost', 'disconnected', 'connect_timeout', 'first_byte_timeout', 'idle_timeout'].includes(error.code)) {
+        return { kind: 'connection' };
+    }
     if (error?.name === 'TypeError' && /failed to fetch|networkerror|network request failed|load failed/i.test(error.message)) {
         return { kind: 'connection' };
     }

@@ -1,6 +1,6 @@
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser } from './helpers/model-browser.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 
 const session = {
@@ -82,7 +82,7 @@ test('an original PDF connects to chat and Gemini image generation and sends its
         await app.evaluate(runWorkflowShortcut);
         await app.waitFor('Boolean(window.fileAttachmentRequest && window.nativeImageAttachmentRequest)');
         assert.match(await app.evaluate('window.readAttachmentUrl'), /[?&]v=v1(?:&|$)/);
-        assert.equal(await app.evaluate('window.fileAttachmentPrivate'), '1');
+        assert.equal(await app.evaluate('window.fileAttachmentPrivate'), null);
         assert.deepEqual(await app.evaluate('window.fileAttachmentRequest.messages[0].content'), [
             { type: 'text', text: 'Read the brief' },
             { type: 'file', file: { filename: 'brief.pdf', file_data: 'data:application/pdf;base64,JVBERgD/' } }

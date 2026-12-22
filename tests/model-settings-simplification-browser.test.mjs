@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/model-browser.mjs';
 
 test('a Google-configured relay lists and adds models from its OpenAI-compatible catalog', { timeout: 30000 }, async () => {
     await withAppBrowser({

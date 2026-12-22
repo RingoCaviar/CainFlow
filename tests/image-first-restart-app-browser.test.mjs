@@ -5,7 +5,7 @@ import { readFile, readdir, unlink, access } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join, resolve, sep } from 'node:path';
 import { startCainflowServer } from './helpers/browser-theme-fixture.mjs';
-import { withAppBrowser, reloadAppBrowser, delay, waitForAutosave } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser, delay, waitForAutosave } from './helpers/model-browser.mjs';
 import { uploadImageOriginal } from './helpers/image-upload.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');

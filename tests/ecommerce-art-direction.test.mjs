@@ -1,8 +1,10 @@
 import test from 'node:test';
+import { withFixtureGateway } from './fixtures/model-api/consumer.mjs';
 import assert from 'node:assert/strict';
-import { buildCommerceImageSetImagePrompt, commerceImageSetSourceKey, createCommerceImageSetPlan,
+import { buildCommerceImageSetImagePrompt, commerceImageSetSourceKey, createCommerceImageSetPlan as plan,
     getCommerceImageSetHistoryAssetKeys, getCommerceShotCandidates, normalizeCommerceImageSetState,
     rememberCommerceShotCandidate, restoreCommerceShotCandidateDraft } from '../js/features/ecommerce-image-set/commerce-image-set-plan.js';
+const createCommerceImageSetPlan = withFixtureGateway(plan);
 import { resolveCommerceImageSetStyle, updateCommerceArtDirection } from '../js/features/ecommerce-image-set/commerce-art-direction.js';
 import { updateCommerceShotReferences } from '../js/features/ecommerce-image-set/commerce-shot-references.js';
 

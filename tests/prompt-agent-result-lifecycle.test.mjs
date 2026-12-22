@@ -227,7 +227,7 @@ test('clear preserves model, size, provider, thinking and search preferences and
     const app = harness();
     const preferences = { imageModelId: 'image-model', sizeSettings: { 'image-model': { resolution: '2K', aspectRatio: '1:1' } },
         thinkingSettings: { chat: { model: { effort: 'high' } }, image: {} },
-        providerSettings: { chat: { model: 'provider' }, image: {}, search: {} }, searchSettings: { mode: 'off', modelId: '' } };
+        providerSettings: { chat: { model: 'provider' }, image: {}, search: {} }, searchSettings: { mode: 'auto', modelId: '' } };
     Object.assign(app.documents.get('a'), preferences, { memory: '电影感', contextSummary: '当前摘要', referenceImages: [
         { name: '参考图', dataUrl: images[0] }
     ] });

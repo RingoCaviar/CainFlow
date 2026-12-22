@@ -1,4 +1,14 @@
 import assert from 'node:assert/strict';
+import { bindChat, fixtureGateway } from './fixtures/model-api/consumer.mjs';
+import { createModelTransport, createHttpBridge } from '../js/features/model-api/index.js';
+
+function runChat(options) {
+    const models = (options.models ?? []).map(m => bindChat(m, options.providers));
+    const bridge = fixtureGateway(models, (_, init) => options.requestProvider({
+        ...init, url: atob(init.headers['X-Target-URL-B64'])
+    }));
+    return executeSavedWorkflow({ ...options, models, transport: createModelTransport(createHttpBridge(bridge)) });
+}
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { executeSavedWorkflow, planSavedWorkflowExecution } from '../js/features/canvas-mcp/saved-canvas-execution.js';
@@ -246,14 +256,14 @@ test('saved NewAPI image generation submits, polls, and stores the returned orig
 
 test('saved conversation exposes plain reply text and encodes the restored editor representation', async () => {
     const node = { id: 'chat', type: 'TextChat', apiConfigId: 'chat-model', providerId: 'provider', prompt: 'Reply in plain text', search: true };
-    const run = await executeSavedWorkflow({ document: document([node]),
-        models: [{ id: 'chat-model', modelId: 'gpt-4o', taskType: 'chat', protocol: 'openai', providerIds: ['provider'] }],
+    const run = await runChat({ document: document([node]),
+        models: [{ id: 'chat-model', modelId: 'gpt-4o', taskType: 'chat', protocol: 'responses', providerIds: ['provider'] }],
         providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
         async requestProvider({ url, body }) {
             assert.equal(url, 'https://controlled.test/v1/responses');
             assert.equal(JSON.parse(body).input[0].content[0].text, 'Reply in plain text');
             assert.deepEqual(JSON.parse(body).tools, [{ type: 'web_search' }]);
-            return Response.json({ output: [{ type: 'web_search_call', status: 'completed' }], output_text: '<b>Literal reply</b>\nNext line' });
+            return Response.json({ output: [{ type: 'web_search_call', status: 'completed' }, { type: 'message', content: [{ type: 'output_text', text: '<b>Literal reply</b>\nNext line' }] }] });
         }
     });
     assert.equal(run.outcome, 'completed', JSON.stringify(run.nodeResults.map(result => result.failureCategory)));
@@ -261,25 +271,18 @@ test('saved conversation exposes plain reply text and encodes the restored edito
     assert.equal(run.document.nodes[0].lastResponse, '&lt;b&gt;Literal reply&lt;/b&gt;<br>Next line');
 });
 
-test('saved Ark Responses transcribes native audio input without a text prompt', async () => {
+test('saved Ark Responses rejects raw upstream input before dispatch', async () => {
     const input = [{ role: 'user', content: [{ type: 'input_audio', file_id: 'file-opaque' }] }];
     const saved = document([
         { id: 'params', type: 'CustomParams', params: [{ key: 'input', value: JSON.stringify(input) }] },
         { id: 'chat', type: 'TextChat', apiConfigId: 'chat-model', providerId: 'provider' }
     ], [wire('params', 'params', 'chat', 'params', 'params')]);
-    const run = await executeSavedWorkflow({ document: saved, targetNodeId: 'chat',
+    const run = await runChat({ document: saved, targetNodeId: 'chat',
         models: [{ id: 'chat-model', modelId: 'ep-opaque-asr', protocol: 'ark-responses', providerIds: ['provider'] }],
-        providers: [{ id: 'provider', endpoint: 'ark.cn-beijing.volces.com/api/v3', apikey: 'test' }],
-        async requestProvider({ url, headers, body }) {
-            assert.equal(url, 'https://ark.cn-beijing.volces.com/api/v3/responses');
-            assert.equal(new Headers(headers).get('authorization'), 'Bearer test');
-            assert.equal(JSON.parse(body).model, 'ep-opaque-asr');
-            assert.deepEqual(JSON.parse(body).input, input);
-            return Response.json({ output: [{ type: 'transcription', transcription: [{ type: 'transcription_text', text: '你好。' }] }] });
-        }
+        providers: [{ id: 'provider', endpoint: 'https://ark.cn-beijing.volces.com/api/v3', apikey: 'test' }],
+        requestProvider: assert.fail
     });
-    assert.equal(run.outcome, 'completed');
-    assert.deepEqual(run.nodeResults.find(result => result.nodeId === 'chat').texts, ['你好。']);
+    assert.equal(run.outcome, 'failed');
 });
 
 test('a saved workflow reads an original Markdown file into the conversation prompt', async () => {
@@ -289,7 +292,7 @@ test('a saved workflow reads an original Markdown file into the conversation pro
         { id: 'chat', type: 'TextChat', apiConfigId: 'chat-model', providerId: 'provider', prompt: 'fallback' }
     ], [wire('file', 'text', 'relay', 'text'), wire('relay', 'text', 'chat', 'prompt')]);
     let calls = 0;
-    const run = await executeSavedWorkflow({ document: saved,
+    const run = await runChat({ document: saved,
         models: [{ id: 'chat-model', modelId: 'gpt-4o', taskType: 'chat', protocol: 'openai', providerIds: ['provider'] }],
         providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
         async loadFileValue(nodeId, referenceId, kind, version) {
@@ -321,7 +324,7 @@ test('saved canvas uploads the same pinned original directly to chat and Gemini 
     ], [wire('original', 'file', 'chat', 'fileAttachments', 'file'), wire('original', 'file', 'image', 'fileAttachments', 'file')]);
     const reads = [];
     const requests = [];
-    const run = await executeSavedWorkflow({ document: saved,
+    const run = await runChat({ document: saved,
         models: [
             { id: 'chat-model', modelId: 'gpt-4o', taskType: 'chat', protocol: 'openai', providerIds: ['openai'] },
             { id: 'image-model', modelId: 'gemini-nano-banana-2.1', taskType: 'image', protocol: 'google', providerIds: ['gemini'] }
@@ -363,8 +366,8 @@ test('saved OpenAI conversation uses one TXT version for its prompt and raw Resp
         { id: 'chat', type: 'TextChat', apiConfigId: 'chat-model', providerId: 'p', prompt: 'Read the notes' }
     ], [wire('original', 'text', 'chat', 'prompt'), wire('original', 'file', 'chat', 'fileAttachments', 'file')]);
     const requests = [];
-    const result = await executeSavedWorkflow({ document: saved,
-        models: [{ id: 'chat-model', modelId: 'gpt-4.1-mini', taskType: 'chat', protocol: 'openai', providerIds: ['p'] }],
+    const result = await runChat({ document: saved,
+        models: [{ id: 'chat-model', modelId: 'gpt-4.1-mini', taskType: 'chat', protocol: 'responses', providerIds: ['p'] }],
         providers: [{ id: 'p', endpoint: 'https://api.openai.com/v1', apikey: 'test' }],
         async loadFileValue(nodeId, referenceId, mode, version) {
             assert.deepEqual([nodeId, referenceId], ['original', reference]);
@@ -394,14 +397,14 @@ test('saved conversations use connected custom parameter values when running the
     const saved = document([
         { id: 'temperature', type: 'Text', text: '0.25' },
         { id: 'params', type: 'CustomParams', params: [
-            { key: 'temperature', value: '1' }, { key: 'metadata', value: '{"source":"cainflow"}' }
+            { key: 'temperature', value: '1' }, { key: 'top_p', value: '0.8' }
         ] },
         { id: 'chat', type: 'TextChat', apiConfigId: 'chat-model', providerId: 'provider', prompt: 'Reply in plain text' }
     ], [wire('temperature', 'text', 'params', 'param_temperature'), wire('params', 'params', 'chat', 'params', 'params')]);
 
     const requests = [];
     for (const nodeIds of [undefined, ['chat']]) {
-        const run = await executeSavedWorkflow({ document: saved, nodeIds,
+        const run = await runChat({ document: saved, nodeIds,
             models: [{ id: 'chat-model', modelId: 'configured-chat', taskType: 'chat', protocol: 'openai', providerIds: ['provider'] }],
             providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
             async requestProvider({ body }) {
@@ -411,8 +414,8 @@ test('saved conversations use connected custom parameter values when running the
         });
         assert.equal(run.outcome, 'completed', JSON.stringify(run.nodeResults));
     }
-    assert.deepEqual(requests.map(({ temperature, metadata }) => ({ temperature, metadata })), [
-        { temperature: 0.25, metadata: { source: 'cainflow' } }, { temperature: 0.25, metadata: { source: 'cainflow' } }
+    assert.deepEqual(requests.map(({ temperature, top_p }) => ({ temperature, top_p })), [
+        { temperature: 0.25, top_p: 0.8 }, { temperature: 0.25, top_p: 0.8 }
     ]);
 });
 
@@ -424,7 +427,7 @@ test('original images pass through a saved preview into the provider without med
     ], [wire('original', 'image', 'preview', 'image', 'image'), wire('preview', 'image', 'chat', 'image_1', 'image')]);
     const data = 'data:image/png;base64,YQ==';
     let reads = 0;
-    const run = await executeSavedWorkflow({ document: saved,
+    const run = await runChat({ document: saved,
         models: [{ id: 'chat-model', modelId: 'gpt-4o', taskType: 'chat', protocol: 'openai', providerIds: ['provider'] }],
         providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
         async loadFileValue(nodeId, reference, kind, version) {
@@ -450,7 +453,7 @@ test('a text split keeps its output count without saving any original content', 
         { id: 'original', type: 'FileImport', fileImport: { id: 'a'.repeat(32), name: 'notes.md' } },
         { id: 'split', type: 'TextSplit', delimiter: '|' }
     ], [wire('original', 'text', 'split', 'text')]);
-    const run = await executeSavedWorkflow({ document: saved, loadFileValue: async (_nodeId, _referenceId, kind) =>
+    const run = await runChat({ document: saved, loadFileValue: async (_nodeId, _referenceId, kind) =>
         kind === 'original' ? { kind: 'text', name: 'notes.md', version: 'v1' } : 'secret-one|secret-two' });
     assert.equal(run.outcome, 'completed');
     assert.equal(run.document.nodes.find(node => node.id === 'split').fileTextPartCount, 2);
@@ -484,8 +487,8 @@ test('a changed original is read once per saved run for multiple conversations',
             return Response.json({ choices: [{ message: { content: 'Read the file' } }] });
         }
     };
-    assert.equal((await executeSavedWorkflow(options)).outcome, 'completed');
-    assert.equal((await executeSavedWorkflow(options)).outcome, 'completed');
+    assert.equal((await runChat(options)).outcome, 'completed');
+    assert.equal((await runChat(options)).outcome, 'completed');
     assert.equal(readCount, 2);
     assert.deepEqual(requests, ['# First version', '# First version', '# Next version', '# Next version']);
 });
@@ -496,7 +499,7 @@ test('an unavailable original stops its branch while an independent text node co
         { id: 'dependent', type: 'Text' },
         { id: 'independent', type: 'Text', text: 'independent result' }
     ], [wire('original', 'text', 'dependent', 'text')]);
-    const run = await executeSavedWorkflow({ document: saved, loadFileValue: async () => { throw new Error('原件已变更，请重跑。'); } });
+    const run = await runChat({ document: saved, loadFileValue: async () => { throw new Error('原件已变更，请重跑。'); } });
     assert.equal(run.outcome, 'failed');
     assert.equal(run.nodeResults.find(node => node.nodeId === 'dependent').succeeded, false);
     assert.deepEqual(run.nodeResults.find(node => node.nodeId === 'independent').texts, ['independent result']);
@@ -526,7 +529,7 @@ test('saved conversations attach canvas and pinned history mentions and reject m
             return Response.json({ choices: [{ message: { content: 'ok' } }] });
         }
     };
-    const run = await executeSavedWorkflow({ ...runOptions, async getHistoryEntry(id, { fileVersion }) {
+    const run = await runChat({ ...runOptions, async getHistoryEntry(id, { fileVersion }) {
         historyReads.push([id, fileVersion]);
         return { fileVersion, image: blue };
     } });
@@ -536,7 +539,7 @@ test('saved conversations attach canvas and pinned history mentions and reject m
         { type: 'text', text: 'Compare 参考图 1 and 参考图 2' },
         { type: 'image_url', image_url: { url: red } }, { type: 'image_url', image_url: { url: blue } }
     ]);
-    const stale = await executeSavedWorkflow({ ...runOptions, getHistoryEntry: async () => ({ fileVersion: '100:201', image: blue }) });
+    const stale = await runChat({ ...runOptions, getHistoryEntry: async () => ({ fileVersion: '100:201', image: blue }) });
     assert.equal(stale.outcome, 'failed');
     assert.equal(stale.nodeResults[0].failureCategory, 'input');
     assert.equal(requests.length, 1);
@@ -585,14 +588,31 @@ test('saved video generation uses the registered declarative protocol and stores
     assert.deepEqual(run.document.nodes[0].mediaAssetKeys, ['media:video']);
     assert.deepEqual(run.document.nodes[0].data.mediaAssetKeys, ['media:video']);
     assert.equal(run.document.nodes[0].data.videoAssetKey, 'media:video');
+    assert.equal(run.document.nodes[0].mediaTaskBinding.assetId, 'media:video');
+    let checkpoints = 0;
     const failed = await execute(async (node, result) => {
         assert.equal(node.id, 'video');
+        if (result.taskCheckpoint) {
+            checkpoints++;
+            assert.equal(calls.at(-1)[0], 'POST');
+            assert.equal(node.videoId, 'video-id');
+            assert.equal(node.mediaTaskBinding.providerId, 'provider');
+            assert.deepEqual(node.mediaAssetKeys, ['media:previous']);
+            return;
+        }
         assert.deepEqual(result.mediaAssetKeys, ['media:video']);
         throw Object.assign(new Error('disk full'), { code: 'history_save_failed' });
     });
     assert.equal(failed.outcome, 'failed');
     assert.equal(failed.nodeResults[0].failureCategory, 'history_save_failed');
-    assert.deepEqual(failed.document.nodes[0], saved.nodes[0]);
+    assert.equal(checkpoints, 1);
+    const restored = failed.document.nodes[0];
+    assert.deepEqual(restored.mediaAssetKeys, saved.nodes[0].mediaAssetKeys);
+    assert.equal(restored.data.videoAssetKey, 'media:previous');
+    assert.equal(restored.videoId, 'video-id');
+    assert.equal(restored.mediaTaskBinding.persistence, 'failed');
+    assert.equal(restored.mediaTaskBinding.assetId, undefined);
+    assert.deepEqual(restored.mediaTaskBinding.counts, { generation: 1, poll: 1, download: 1 });
 });
 
 test('saved Ark video accepts reference media without prompt and downloads the task content video URL', async () => {

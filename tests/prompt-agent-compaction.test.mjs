@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createPromptAgentCompaction } from '../js/features/prompt-agent/prompt-agent-compaction.js';
+import { withFixtureGateway } from './fixtures/model-api/consumer.mjs';
+import { createPromptAgentCompaction as rawcreatePromptAgentCompaction } from '../js/features/prompt-agent/prompt-agent-compaction.js';
+const createPromptAgentCompaction = withFixtureGateway(rawcreatePromptAgentCompaction);
 import { createPromptAgentConversationStore } from '../js/features/prompt-agent/prompt-agent-conversation-store.js';
 
 const model = { id: 'chat-1', modelId: 'gpt-test', protocol: 'openai', providerIds: ['provider-1'] };
@@ -72,14 +74,9 @@ test('compaction summarizes only effective context and numbered image metadata w
     };
     const original = JSON.stringify(conversation);
     let request;
-    let headerPlan;
     const result = await compact({
         conversation, signal: controller.signal,
         headers: { 'ignored-static-header': 'unused' },
-        getHeaders: (plan) => {
-            headerPlan = plan;
-            return { 'x-target-url-b64': plan.url };
-        },
         fetchRef: async (url, init) => {
             request = { url, init, body: JSON.parse(init.body) };
             return response('{"summary":"写实风格；红色主体与蓝色背景。方案待应用，数量 2。"}');
@@ -88,9 +85,8 @@ test('compaction summarizes only effective context and numbered image metadata w
     assert.equal(result.summary, '写实风格；红色主体与蓝色背景。方案待应用，数量 2。');
     assert.equal(JSON.stringify(conversation), original);
     assert.equal(request.url, '/proxy');
-    assert.equal(request.init.signal, controller.signal);
-    assert.deepEqual(request.init.headers, { 'x-target-url-b64': headerPlan.url });
-    assert.equal(headerPlan.protocol, 'openai');
+    assert.ok(request.init.signal instanceof AbortSignal);
+    assert.equal('ignored-static-header' in request.init.headers, false);
     assert.deepEqual(request.body.messages.map((message) => message.role), ['system', 'user']);
     assert.match(request.body.messages[0].content, /待总结的数据/);
     assert.match(request.body.messages[0].content, /已应用|已生成/);
@@ -110,7 +106,7 @@ function conversationImage() {
     return { name: '主体.png', referenceId: 'import-1', sourceNodeId: 'node-import', sourceImageIndex: 0, dataUrl: 'data:image/png;base64,HIDDEN_PIXELS' };
 }
 
-test('compaction reuses Google chat protocol with text-only input and static headers', async () => {
+test('compaction reuses Google chat protocol with text-only input and ignores caller headers', async () => {
     let request;
     const result = await compact({
         model: { ...model, protocol: 'google' },
@@ -121,7 +117,7 @@ test('compaction reuses Google chat protocol with text-only input and static hea
         }
     });
     assert.equal(result.summary, '只替换背景，保留主体。');
-    assert.equal(request.init.headers['x-test-header'], 'yes');
+    assert.equal(request.init.headers['x-test-header'], undefined);
     assert.match(request.body.systemInstruction.parts[0].text, /摘要/);
     assert.deepEqual(request.body.contents.map((item) => item.role), ['user']);
     assert.equal(request.body.contents[0].parts.length, 1);
@@ -151,10 +147,10 @@ test('compaction accepts a 3000-character summary but rejects invalid, empty and
 });
 
 test('compaction preserves transport and empty-response failures instead of returning a success', async () => {
-    await assert.rejects(compact({ fetchRef: async () => ({ ok: false, status: 503, text: async () => 'unavailable' }) }), /503/);
+    await assert.rejects(compact({ fetchRef: async () => ({ ok: false, status: 503, text: async () => 'unavailable' }) }), e => e.status === 503);
     const networkError = new Error('network unavailable');
-    await assert.rejects(compact({ fetchRef: async () => { throw networkError; } }), (error) => error === networkError);
-    await assert.rejects(compact({ fetchRef: async () => response('') }), /空回复/);
+    await assert.rejects(compact({ fetchRef: async () => { throw networkError; } }), (error) => error.code === 'bridge_lost');
+    await assert.rejects(compact({ fetchRef: async () => response('') }), /empty_response|stop/);
 });
 
 test('compaction ignores cancellation-resistant late replies and sends nothing when already aborted', async () => {

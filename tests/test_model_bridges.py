@@ -1,0 +1,174 @@
+import base64
+import http.client
+import json
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from unittest.mock import patch
+
+from backend.handler import ProxyHTTPRequestHandler
+from backend.routes.model_routes import ModelChannel
+from backend.services.model_gateway import CHUNK
+from tests import test_model_gateway as fixture
+
+
+class BridgeTests(unittest.TestCase):
+    setUpClass = classmethod(fixture.GatewayTests.setUpClass.__func__)
+    setUp = fixture.GatewayTests.setUp
+    grant = fixture.GatewayTests.grant
+
+    def test_legacy_credentials_never_cross_session_or_worker_boundaries(self):
+        import tempfile
+        from backend.services import canvas_mcp_app_data as app, legacy_model_access as access
+        from backend.services.storage_service import StorageError
+        from tests.test_storage_service import StorageServiceTests
+
+        source = dict(models=[dict(id='m', taskType='image', providerIds=['p'])], providers=[
+            dict(id='p', endpoint='https://media.invalid', apikey='fixture-old-key')
+        ])
+        with tempfile.TemporaryDirectory() as root:
+            storage = StorageServiceTests().make_service(root)
+            storage.put_document('session', source)
+            with patch('backend.services.storage_service.storage_service', storage), \
+                    patch.object(app, '_session', return_value=source), patch.object(app, 'load_protocol_overrides', return_value={}):
+                public = access.public_session(source)
+                self.assertNotIn('fixture-old-key', json.dumps(public))
+                self.assertNotIn('fixture-old-key', json.dumps(app.get_runtime_configuration()))
+                storage.put_document('session', public)
+                self.assertEqual(storage.get_document('session')['value'], source)
+                ref = public['providers'][0]['apikey']
+                url = 'https://media.invalid/v1/images/generations'
+                headers = {'Authorization': 'Bearer ' + ref}
+                self.assertEqual(access.resolve_media_access(url, headers)[1]['Authorization'], 'Bearer fixture-old-key')
+                self.assertEqual(access.resolve_media_access(url + '?key=' + ref, {})[0], url + '?key=fixture-old-key')
+                self.assertNotIn('fixture-old-key', json.dumps(headers))
+                self.assertEqual(access.migration_secret(dict(providerId='p', targets=[dict(url=url)], secret=ref)), 'fixture-old-key')
+                for invalid in ('https://other.invalid', 'http://media.invalid', 'https://media.invalid:8443',
+                                'https://media.invalid:0', 'https://other.invalid\\@media.invalid'):
+                    with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                        access.resolve_media_access(invalid, headers)
+                with self.assertRaises(ValueError):
+                    access.migration_secret(dict(providerId='x', targets=[dict(url=url)], secret=ref))
+                source['providers'][0]['apikey'] = 'rotated'
+                storage.put_document('session', source)
+                with self.assertRaises(StorageError):
+                    storage.put_document('session', public)
+                self.assertEqual(storage.get_document('session')['value'], source)
+                with self.assertRaises(ValueError):
+                    access.resolve_media_access(url, headers)
+
+    def test_legacy_model_list_checks_origin_before_opening(self):
+        from backend.routes import settings_routes as route
+        from backend.services.legacy_model_access import public_session
+        session = dict(providers=[dict(id='p', endpoint='https://provider.invalid', apikey='old-key')])
+        public = public_session(session)
+        data = dict(url='https://other.invalid/models', apikey=public['providers'][0]['apikey'])
+        handler = object()
+        with patch('backend.services.storage_service.storage_service') as storage, \
+                patch.object(route, 'read_json_body', return_value=data), \
+                patch.object(route, 'is_safe_url', return_value=True), \
+                patch.object(route, 'write_error') as reject, patch.object(route, 'write_bytes'), \
+                patch.object(route.urllib.request, 'build_opener') as opener:
+            storage.get_document.return_value = {'value': session}
+            route._get_provider_models(handler)
+            opener.assert_not_called()
+            self.assertEqual(reject.call_args.args[1], 403)
+            data['url'] = 'https://provider.invalid/models'
+            route._get_provider_models(handler)
+            request = opener.return_value.open.call_args.args[0]
+            self.assertEqual(request.get_header('Authorization'), 'Bearer old-key')
+            opener.return_value.add_handler.assert_called_once()
+
+    def test_only_desktop_can_stage_migration(self):
+        worker = ModelChannel({'p'}, self.store)
+        self.addCleanup(worker.close)
+        frame = {'action': 'stageMigration', 'data': {'providerId': 'p', 'targets': [], 'secret': 'dummy'}}
+        self.assertEqual(worker(frame)['error']['code'], 'unauthorized')
+
+    def test_http_and_rpc_pull_same_bytes_with_no_management_access_from_worker(self):
+        channel = ModelChannel(store=self.store)
+        worker = ModelChannel({'p'}, self.store)
+        self.addCleanup(channel.close)
+        self.addCleanup(worker.close)
+        self.enterContext(patch('backend.routes.model_routes.desktop_channel', channel))
+        server = ThreadingHTTPServer(('127.0.0.1', 0), ProxyHTTPRequestHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def post(frame, origin=None):
+            conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+            try:
+                conn.request('POST', '/api/model/bridge', json.dumps(frame),
+                             {'Content-Type': 'application/json', 'Origin': origin or 'http://127.0.0.1:%d' % server.server_port})
+                return json.loads(conn.getresponse().read())
+            finally:
+                conn.close()
+
+        grant = dict(self.target, url=self.base + '/large', auth={'type': 'bearer', 'value': 'demo-private-key'})
+        frame = dict(action='prepare', data=dict(expected=0, grant=grant))
+        self.assertIn('error', post(frame, 'https://wrong.invalid'))
+        self.assertIn('error', worker(frame))
+        self.packet['authorizationVersion'] = post(frame)['result']['version']
+        for invoke in (post, worker):
+            self.assertEqual(invoke(dict(action='open', data=self.packet))['result']['status'], 200)
+            received = bytearray()
+            while True:
+                result = invoke(dict(action='read', data={'attemptId': self.packet['attemptId']}))['result']
+                if result.get('done'):
+                    break
+                block = base64.b64decode(result['chunk'])
+                self.assertLessEqual(len(block), CHUNK)
+                received.extend(block)
+            self.assertEqual(received, b'x' * 100000)
+        self.assertEqual(len(self.server.seen), 2)
+
+    def test_saved_node_uses_real_worker_and_credential_reference(self):
+        from backend.services.canvas_mcp_worker import CanvasWorker
+        from backend.services import canvas_mcp_app_data
+        self.target['protocolId'] = 'openai-chat'
+        self.grant('/chat')
+        endpoint = dict(id='e', providerId='p', protocolId='openai-chat', url=self.base + '/chat')
+        catalog = dict(schemaVersion=1, protocols=[dict(id='openai-chat', encodes=['chat'])],
+                       endpoints=[endpoint], models=[dict(id='m', deploymentIds=['d'])],
+                       deployments=[dict(id='d', providerId='p', upstreamModelId='alias', profileId='builtin/generic-chat',
+                                         endpointIds=['e'], defaultEndpointId='e')])
+        auth = dict(deploymentId='d', providerId='p', targets=[dict(endpoint, version=self.packet['authorizationVersion'])])
+        config = dict(catalog=catalog, bindings={'p': dict(deploymentId='d', authorization=auth)})
+        model = dict(id='m', protocol='openai', modelId='alias', taskType='chat', providerIds=['p'], modelApi=config)
+        session = dict(models=[model], providers=[dict(id='p', endpoint=self.base, apikey='legacy-value')])
+        with patch.object(canvas_mcp_app_data, '_session', return_value=session), patch.object(
+                canvas_mcp_app_data, 'load_protocol_overrides', return_value={}):
+            command = canvas_mcp_app_data.get_runtime_configuration()
+        self.assertNotIn('legacy-value', json.dumps(command))
+        node = dict(id='n', type='TextChat', apiConfigId='m', providerId='p', prompt='hello')
+        command.update(method='execute', args=dict(nodeIds=['n']), document=dict(workflowId='w', nodes=[node], connections=[]))
+        worker = ModelChannel({'p'}, self.store)
+        self.addCleanup(worker.close)
+        result = CanvasWorker().execute(command, {'modelBridge': worker})
+        self.assertEqual(result['result']['outcome'], 'completed', result['result'])
+        self.assertEqual(result['result']['nodeResults'][0]['modelUsage'], [{'totalTokens': 7}])
+        self.assertEqual(result['document']['nodes'][0]['lastText'], 'done')
+        self.assertEqual(self.server.seen[0][1]['Authorization'], 'Bearer demo-private-key')
+
+    def test_cancel_idle_read_and_worker_close(self):
+        self.grant('/idle')
+        worker = ModelChannel({'p'}, self.store)
+        worker(dict(action='open', data=self.packet))
+        done = []
+        thread = threading.Thread(target=lambda: done.append(worker(dict(action='read', data={'attemptId': self.packet['attemptId']}))))
+        thread.start()
+        worker.close()
+        thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertIn(done[0]['error']['code'], ('cancelled', 'closed'))
+        self.assertFalse(worker.gateway.active)
+        self.assertIn('error', worker(dict(action='open', data=self.packet)))
+
+    def test_cancel_can_arrive_before_open(self):
+        self.grant()
+        worker = ModelChannel({'p'}, self.store)
+        worker(dict(action='cancel', data={'attemptId': self.packet['attemptId']}))
+        result = worker(dict(action='open', data=self.packet))
+        self.assertEqual(result['error']['delivery'], 'not_sent')
+        self.assertEqual(self.server.seen, [])

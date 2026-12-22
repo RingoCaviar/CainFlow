@@ -1,5 +1,5 @@
-import { createChatRequestPlan, requestChatCompletion } from '../execution/chat-request-plan.js';
-import { projectAgentSearch, getSummarySearchSources } from './prompt-agent-search-data.js';
+import { parseModelJson, createChatRequestPlan, requestChatCompletion } from '../execution/chat-request-plan.js';
+import { projectAgentSearch, getSummarySearchSources, getConversationSearchSources } from './prompt-agent-search-data.js';
 import { resolveAgentProvider } from './prompt-agent-provider.js';
 import { trackAgentRequest } from './prompt-agent-request.js';
 import { projectCanvasPlan } from './prompt-agent-canvas-plan.js';
@@ -116,9 +116,8 @@ function createBatches(records) {
 }
 
 function parseSummary(responseText) {
-    const text = String(responseText || '').trim().replace(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i, '$1').trim();
     let payload;
-    try { payload = JSON.parse(text); } catch {
+    try { payload = parseModelJson(responseText); } catch {
         throw new Error('模型返回的上下文摘要不是有效 JSON，请重试。');
     }
     if (!payload || Array.isArray(payload) || typeof payload.summary !== 'string' || !payload.summary.trim()) {
@@ -132,12 +131,12 @@ function parseSummary(responseText) {
 }
 
 export async function createPromptAgentCompaction({
-    conversation, model, providers = [], providerId = '', recordRequest, workflowId, fetchRef = fetch, headers = {}, getHeaders = null, signal, onProgress = () => {}
+    conversation, model, providers = [], providerId = '', recordRequest, workflowId, fetchRef = fetch, transport, signal, onProgress = () => {}
 } = {}) {
     assertNotAborted(signal);
     [model, providers] = JSON.parse(JSON.stringify([model, providers]));
     const provider = model ? resolveAgentProvider(model, providers, providerId) : null;
-    if (!model?.modelId || !provider || !String(provider.endpoint || '').trim()) {
+    if (!provider) {
         throw new Error('请先在设置中配置一个可用的对话模型和 Provider');
     }
     const batches = createBatches(projectConversation(conversation));
@@ -147,17 +146,20 @@ export async function createPromptAgentCompaction({
         assertNotAborted(signal);
         onProgress({ batch: index + 1, total: batches.length });
         const plan = createChatRequestPlan({
-            provider, model, protocol: model.protocol, systemPrompt: COMPACTION_INSTRUCTIONS,
+            provider, model, systemPrompt: COMPACTION_INSTRUCTIONS,
             messages: [{ role: 'user', content: JSON.stringify({
                 previousSummary: summary, batchNumber: index + 1, batchCount: batches.length, records
             }) }],
             media: [], capabilities: model.capabilities || {}
         });
-        const requestHeaders = typeof getHeaders === 'function' ? getHeaders(plan) : headers;
-        const response = await trackAgentRequest(plan, () => requestChatCompletion(plan, { fetchRef, headers: requestHeaders, signal }),
+        const response = await trackAgentRequest(plan, () => requestChatCompletion(plan, { fetchRef, transport, signal }),
             { recordRequest, workflowId, signal, purpose: 'compact' });
         assertNotAborted(signal);
         summary = parseSummary(response.text);
+        const known = getConversationSearchSources(conversation);
+        for (const [, id] of summary.matchAll(/\[\[source:([^\]]+)\]\]/g)) {
+            if (!known.some(source => source.id === id)) throw new Error('摘要引用了不存在的检索来源。');
+        }
     }
     return { summary };
 }

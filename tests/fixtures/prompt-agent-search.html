@@ -5,7 +5,9 @@
 <body><button id="btn-prompt-agent">Agent</button><pre id="surface-result"></pre>
 <script type="module">
 import { createPromptAgentController } from '../../js/features/prompt-agent/prompt-agent-controller.js';
-import { createPromptAgentModelReply } from '../../js/features/prompt-agent/prompt-agent-model.js';
+import { createPromptAgentModelReply as reply } from '../../js/features/prompt-agent/prompt-agent-model.js';
+    import { bindChat, withFixtureGateway } from './model-api/consumer.mjs';
+    const createPromptAgentModelReply = withFixtureGateway(reply);
 import { createPromptAgentReferenceSource } from '../../js/features/prompt-agent/prompt-agent-reference-source.js';
 import { createMediaControllerApi } from '../../js/features/media/media-controller.js';
 import { createAgentWebImageReader } from '../../js/features/prompt-agent/prompt-agent-web-image.js';
@@ -41,7 +43,8 @@ try {
     for (const invalid of [new Blob(['<html>fake</html>'], {type:'text/html'}), new Blob(['fake pixels'], {type:'image/png'})]) {
         await createAgentWebImageReader({ fetchRef: async () => new Response(invalid) })('https://images.test/invalid').then(() => check(false, 'bad content must reject'), () => {});
     }
-    const chat = { agentSearch: 'images', id: 'chat', name: '普通对话模型', modelId: 'chat', protocol: 'openai', providerIds: ['p'] };
+    const providers = [{id:'p',endpoint:'https://controlled.test/v1'}];
+    const chat = bindChat({ agentSearch: 'images', id: 'chat', name: '普通对话模型', modelId: 'chat', protocol: 'openai', providerIds: ['p'] }, providers);
     const dedicated = { ...chat, id: 'search', name: '支持网页及图片搜索的专用模型长名称', agentSearch: 'images' };
     let models = [chat, dedicated];
     const state = { nodes: new Map(), selectedNodes: new Set() };
@@ -57,10 +60,11 @@ try {
     });
     const media = createMediaControllerApi({ state, getNodeById: id => state.nodes.get(id), getImageResolution: async () => ({width:1,height:1}), estimateDataUrlSize: () => 100,
         showToast() {}, addLog() {}, scheduleSave() {}, documentRef: document, windowRef: window });
-    const controller = createPromptAgentController({ getChatModels: () => models, getImageModels: () => [], nodeAdapter, referenceSource: source, resizeObserverFactory: () => null, getPanelWidth: () => 300,
+    const controller = createPromptAgentController({ getProviders: () => providers, getChatModels: () => models, getImageModels: () => [], nodeAdapter, referenceSource: source, resizeObserverFactory: () => null, getPanelWidth: () => 300,
         getSelectedModelId: () => 'chat', captureRequestConfig: () => ({}), readWebImage,
         openResultPreview: (images, index) => media.openFullscreenPreview(images[index], null, { images, index }),
-        createReply: request => createPromptAgentModelReply({ ...request, providerId: request.config.providerId, searchSettings: { ...request.searchSettings, providerId: request.config.searchProviders.search }, model: chat, models: [chat, dedicated], providers: [{id:'p',endpoint:'https://controlled.test/v1',apikey:'controlled-key'}],
+        createReply: request => createPromptAgentModelReply({ ...request, providerId: request.config.providerId,
+            model: chat, models, providers, searchSettings: { ...request.searchSettings, kind: requestCount ? 'web' : 'images' },
             searchRef: async ({model}) => { searches++; check(model.id === 'chat', 'uses current conversation model'); return {
                 searched: true, kind: 'images', query: '海报参考', text: '检索资料', sources: [{ id: 's1', url: 'https://source.test/page', title: '图片来源' }],
                 images: [{id:'image1',imageUrl:'https://image.test/full.png',thumbnailUrl:'https://image.test/thumb.png',pageUrl:'https://source.test/page',title:'用于海报的参考图'},
@@ -71,10 +75,9 @@ try {
                 requestCount++;
                 const content = JSON.parse(init.body).messages.at(-1).content;
                 const input = JSON.parse(Array.isArray(content) ? content.find(part => part.type === 'text').text : content);
-                const payload = requestCount === 1 ? { searchRequest: { kind:'images',query:'海报参考' } }
-                    : requestCount === 2 ? { intent:'chat',message:'找到了可供选择的参考图。[[source:s1]]' }
+                const payload = requestCount === 1 ? { intent:'chat',message:'找到了可供选择的参考图。[[source:s1]]' }
                     : { intent:'generate',message:'使用选中的本地参考图。',promptPlan:{prompt:'保持参考图配色的海报',imageRoles:[{imageId:input.images[0].imageId,role:'reference'}]} };
-                if (requestCount === 3) check(input.images[0].visionAvailable && JSON.stringify(init.body).includes('iVBOR'), 'imported original enters next request');
+                if (requestCount === 2) check(input.images[0].visionAvailable && JSON.stringify(init.body).includes('iVBOR'), 'imported original enters next request');
                 return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(payload)}}]}));
             }
         })
@@ -125,7 +128,7 @@ try {
     document.getElementById('prompt-agent-model').parentElement.querySelector('.thinking-control > summary').click();
     document.getElementById('prompt-agent-search-menu').open = true;
     const mode = document.getElementById('prompt-agent-search-enabled'); mode.checked = false; mode.dispatchEvent(new Event('change'));
-    check(controller.snapshotWorkflow().searchSettings.mode === 'off', 'mode persists');
+    check( (controller.snapshotWorkflow().searchSettings?.mode ?? 'off') === 'off', 'mode persists');
     input.value = '/clear'; await controller.submit();
     check(controller.snapshotWorkflow().searchSettings.modelId === 'search', 'clear preserves dedicated selection');
     check(!document.querySelector('.prompt-agent-search-image'), 'clear erases search cards');

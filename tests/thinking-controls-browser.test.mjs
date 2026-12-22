@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { withAppBrowser, delay, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser, delay, reloadAppBrowser } from './helpers/model-browser.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 const models = [
@@ -115,7 +115,7 @@ test('model editor omits compatibility templates while Agent thinking controls r
     });
 });
 
-test('compact thinking popover groups advanced settings and applies a validated token budget explicitly', { timeout: 30000 }, async () => {
+test('compact thinking popover disables legacy budget options without an encoding declaration', { timeout: 30000 }, async () => {
     const budgetModels = [{ id: 'budget-chat', modelId: 'qwen3.8-max', name: '受控预算模型', protocol: 'openai', taskType: 'chat', providerIds: ['qwen'],
         thinking: { profile: 'qwen', default: { mode: 'budget', value: 1024 } } }];
     const budgetProviders = [{ id: 'qwen', name: '受控 Qwen', endpoint: 'https://controlled.test/v1', apikey: 'test' }];
@@ -125,19 +125,8 @@ test('compact thinking popover groups advanced settings and applies a validated 
             document.querySelector('#prompt-agent-model + button').click();
             document.querySelector('#prompt-agent-model-menu [data-model-id="budget-chat"][data-provider-id="qwen"]').click();
             document.getElementById('prompt-agent-model').parentElement.querySelector('.thinking-control').open=true`);
-        await waitFor("Boolean(document.querySelector('.prompt-agent-thinking-menu .thinking-control-advanced'))");
-        assert.equal(await evaluate("document.querySelector('.prompt-agent-thinking-menu .thinking-control-advanced').open"), false);
-        assert.equal(await evaluate("document.querySelector('.prompt-agent-thinking-menu .thinking-control-advanced > summary').textContent"), '更多选项');
-        await evaluate(`document.querySelector('.prompt-agent-thinking-menu .thinking-control-advanced > summary').click();
-            document.querySelector('.prompt-agent-thinking-menu [data-thinking-value="budget"]').click()`);
-        assert.equal(await evaluate('document.querySelector(".prompt-agent-thinking-menu [data-thinking-value=budget]").getAttribute("aria-checked")'), 'false');
-        assert.deepEqual(await evaluate(`(()=>{const input=document.querySelector('.prompt-agent-thinking-menu .thinking-budget-row input');return {min:input.min,max:input.max,apply:document.querySelector('.thinking-budget-apply').textContent}})()`),
-            { min: '1', max: '32768', apply: '应用' });
-        await evaluate(`document.querySelector('.thinking-budget-row input').value='40000';document.querySelector('.thinking-budget-apply').click()`);
-        assert.deepEqual(await evaluate(`(()=>{const input=document.querySelector('.thinking-budget-row input'),status=document.querySelector('.prompt-agent-thinking-menu .thinking-control-status');return {rangeOverflow:input.validity.rangeOverflow,showsError:status.classList.contains('is-error')}})()`),
-            { rangeOverflow: true, showsError: true });
-        await evaluate(`document.querySelector('.thinking-budget-row input').value='4096';document.querySelector('.thinking-budget-apply').click()`);
-        await waitFor('document.querySelector(".prompt-agent-thinking-menu [data-thinking-value=budget]")?.getAttribute("aria-checked")==="true"');
-        assert.equal(await evaluate("document.querySelector('.prompt-agent-thinking-menu .thinking-control-status').textContent"), '');
+        await waitFor("Boolean(document.querySelector('.prompt-agent-thinking-menu'))");
+        assert.equal(await evaluate("document.querySelector('.prompt-agent-thinking-menu [data-thinking-value=budget]')"), null);
+        assert.equal(await evaluate("document.querySelector('.prompt-agent-thinking-menu .thinking-budget-row')"), null);
     });
 });

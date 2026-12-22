@@ -5,7 +5,9 @@ import { VISUAL_STYLE_PRESETS, buildVisualStylePrompt, normalizeVisualStyle, res
 import { resolveUniversalInput } from '../js/nodes/universal-input-policy.js';
 import { createCanvasContext } from '../js/features/prompt-agent/prompt-agent-canvas-context.js';
 import { normalizeCanvasPlan } from '../js/features/prompt-agent/prompt-agent-canvas-plan.js';
-import { analyzeVisualStyle } from '../js/features/visual-style/visual-style-analysis.js';
+import { withFixtureGateway } from './fixtures/model-api/consumer.mjs';
+import { analyzeVisualStyle as rawanalyzeVisualStyle } from '../js/features/visual-style/visual-style-analysis.js';
+const analyzeVisualStyle = withFixtureGateway(rawanalyzeVisualStyle);
 import { createPromptAgentCanvasAdapter } from '../js/features/prompt-agent/prompt-agent-canvas-adapter.js';
 import '../js/features/execution/protocols/google.js';
 

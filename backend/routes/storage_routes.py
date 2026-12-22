@@ -9,6 +9,7 @@ from backend import config, desktop_security
 from backend.services.file_import import FileImportError, file_imports, verified_stream_range
 from backend.services.http_helpers import read_json_body, read_request_body, write_bytes, write_error, write_json
 from backend.services.storage_service import DOCUMENT_NAMES, StorageDocumentConflict, StorageError, storage_service
+from backend.services.legacy_model_access import public_session
 from backend.services.svg_image import is_svg_mime
 
 
@@ -174,7 +175,10 @@ def handle_get(handler):
         if name not in DOCUMENT_NAMES:
             write_error(handler, 404, 'Unknown storage document')
         else:
-            write_json(handler, storage_service.get_document(name))
+            document = storage_service.get_document(name)
+            if name == 'session':
+                document = {**document, 'value': public_session(document['value'])}
+            write_json(handler, document)
         return True
     if path.startswith('/api/storage/assets/'):
         _write_asset(handler, path)

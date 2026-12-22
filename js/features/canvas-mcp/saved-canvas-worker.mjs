@@ -1,5 +1,6 @@
 import { createInterface } from 'node:readline';
 import { Console } from 'node:console';
+import { createModelTransport, createRpcBridge } from '../model-api/index.js';
 
 // Standard output is reserved for the private protocol with the local service.
 globalThis.console = new Console(process.stderr);
@@ -141,14 +142,15 @@ async function main() {
             async commitGeneration(node, result) {
                 const keys = new Set(result.mediaAssetKeys);
                 const owners = (stagedOwners.get(node.id) || []).filter(owner => owner.assetKeys.every(key => keys.has(key)));
-                stagedOwners.delete(node.id);
+                if (!result.taskCheckpoint) stagedOwners.delete(node.id);
                 const data = { ...node.data, mediaOwnershipTemporaryOwners: [...(node.data?.mediaOwnershipTemporaryOwners || []), ...owners] };
                 await rpc('commitGeneration', { node: { ...node, data }, result: {
-                    nodeId: node.id, succeeded: result.succeeded, partialGeneration: result.partialGeneration, failureCategory: result.failureCategory,
+                    nodeId: node.id, taskCheckpoint: result.taskCheckpoint, succeeded: result.succeeded, partialGeneration: result.partialGeneration, failureCategory: result.failureCategory,
                     mediaAssetKeys: result.mediaAssetKeys, generatedHistory: result.generatedHistory
                 }, ownerIds: owners.map(owner => owner.ownerId) });
                 node.data = data;
             },
+            transport: createModelTransport(createRpcBridge(rpc)),
             requestProvider
         });
         response = { result: projectRunResults(result), document };

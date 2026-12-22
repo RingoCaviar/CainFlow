@@ -4,7 +4,9 @@ import test from 'node:test';
 import { createPromptAgentController } from '../js/features/prompt-agent/prompt-agent-controller.js';
 import { createPromptAgentConversationStore } from '../js/features/prompt-agent/prompt-agent-conversation-store.js';
 import { measurePromptAgentContext } from '../js/features/prompt-agent/prompt-agent-token-budget.js';
-import { createPromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
+import { bindChat, withFixtureGateway } from './fixtures/model-api/consumer.mjs';
+import { createPromptAgentModelReply as rawcreatePromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
+const createPromptAgentModelReply = withFixtureGateway(rawcreatePromptAgentModelReply);
 
 const TEST_CHAT_MODEL = { id: 'chat-1', modelId: 'chat-test', name: 'Chat test', providerIds: ['fixture'] };
 const TEST_COMPACTION_MODEL = { id: 'compact-1', modelId: 'compact-test', name: 'Compact test', providerIds: ['fixture'] };
@@ -207,8 +209,12 @@ test('cancel, clear and workflow activation discard late native search without s
         const { controller, elements } = createHarness(request => createPromptAgentModelReply({ ...request,
             model: { id: 'chat', modelId: 'chat', protocol: 'openai', providerIds: ['p'], agentSearch: 'images' },
             providerId: 'p', providers: [{ id: 'p', endpoint: 'https://controlled.test', apikey: 'controlled-key' }],
-            fetchRef: async () => { requests++; return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ searchRequest: { kind: 'web', query: 'facts' } }) } }] })); },
-            searchRef: () => new Promise(resolve => { completeSearch = resolve; })
+            fetchRef: async () => {
+                requests++;
+                return new Promise(resolve => { completeSearch = () => resolve(Response.json({
+                    choices: [{ message: { content: JSON.stringify({ intent: 'chat', message: 'late evidence' }) } }]
+                })); });
+            }
         }));
         enterText(elements, '查证最新资料');
         const sending = controller.submit();
@@ -217,7 +223,7 @@ test('cancel, clear and workflow activation discard late native search without s
         if (action === 'cancel') controller.cancelRequest();
         if (action === 'clear') { enterText(elements, '/clear'); await controller.submit(); }
         if (action === 'restore') controller.restoreWorkflow({ searchSettings: { mode: 'off', modelId: 'other' }, messages: [{ role: 'user', text: '另一个工作流' }] });
-        completeSearch({ searched: true, text: 'late evidence', sources: [{ id: 'late', url: 'https://source.test', title: 'Late' }] });
+        completeSearch();
         await sending;
         assert.equal(requests, 1, 'late search cannot start synthesis');
         assert.doesNotMatch(JSON.stringify(controller.snapshotWorkflow()), /late evidence|source.test/);
@@ -281,12 +287,16 @@ test('text-only Agent models stop explicit image mentions before consuming the d
 test('removing a mentioned image during compaction or image loading cancels submission', async () => {
     for (const phase of ['compaction', 'image read']) {
         let finish, requests = 0;
-        const app = createWorkflowHarness(async () => { requests++; return { message: 'unexpected' }; }, phase === 'compaction' ? {
+        const app = createWorkflowHarness(async () => { requests++; return { message: 'unexpected' }; }, {
+            getChatModels: () => [bindChat(TEST_CHAT_MODEL, [TEST_COMPACTION_PROVIDER])],
+            getProviders: () => [TEST_COMPACTION_PROVIDER],
+            ...(phase === 'compaction' ? {
             getAutoCompactTokenLimit: () => 4000,
             createCompaction: () => new Promise(resolve => { finish = () => resolve({ summary: '压缩摘要' }); })
         } : {
             referenceSource: { getContextReferences: () => [],
                 hydrateLatestResults: images => new Promise(resolve => { finish = () => resolve(images); }) }
+            })
         });
         const original = { name: '参考原图', dataUrl: 'data:image/png;base64,AAAA', sourceNodeId: 'reference', mentionToken: '@图片1', mentionOnly: true };
         app.controller.restoreWorkflow({
@@ -294,7 +304,8 @@ test('removing a mentioned image during compaction or image loading cancels subm
             draft: { text: '查看 @图片1', referenceImages: [original] }
         });
         const sending = app.controller.submit();
-        assert.equal(typeof finish, 'function');
+        for (let i = 0; !finish && i < 20; i++) await new Promise(resolve => setImmediate(resolve));
+        assert.equal(typeof finish, 'function', phase + ': ' + app.elements['prompt-agent-command-status'].textContent);
         if (phase === 'compaction') app.controller.removeNodeReferences(['reference']);
         else enterText(app.elements, '查看');
         finish();
@@ -806,8 +817,8 @@ async function submitAttachedEdit(modelReplies) {
     return { requests: requests.slice(1), snapshot: controller.snapshotWorkflow() };
 }
 
-test('a specific attached image edit proceeds when the model asks to start a new task', async () => {
-    const { requests, snapshot } = await submitAttachedEdit([genericTaskQuestion, {
+test('a specific attached image edit proceeds in one authorized request', async () => {
+    const { requests, snapshot } = await submitAttachedEdit([{
         intent: 'edit', message: '杯子修改方案', taskUpdate: { mode: 'new' },
         targetSelection: { mode: 'explicit', imageId: 'image-1', evidence: '这个杯子' },
         promptPlan: {
@@ -817,11 +828,11 @@ test('a specific attached image edit proceeds when the model asks to start a new
     }]);
     assert.equal(snapshot.messages.at(-1).text, '杯子修改方案', 'the user sees a plan without being asked to confirm a new task');
     const inputs = requests.map(messages => messages.at(-1).content);
-    assert.deepEqual(inputs.map(parts => JSON.parse(parts[0].text).userRequest), [attachedEdit, attachedEdit]);
-    assert.deepEqual(inputs.map(parts => parts.slice(1).map(part => part.image_url.url)), [[attachedOriginal.dataUrl], [attachedOriginal.dataUrl]]);
-    assert.deepEqual(inputs.map(parts => JSON.parse(parts[0].text).taskConfirmationRetry), [undefined, true]);
-    assert.deepEqual(inputs.map(parts => JSON.parse(parts[0].text).confirmedNewTask), [undefined, undefined],
-        'retry does not manufacture user confirmation');
+    assert.deepEqual(inputs.map(parts => JSON.parse(parts[0].text).userRequest), [attachedEdit]);
+    assert.deepEqual(inputs.map(parts => parts.slice(1).map(part => part.image_url.url)), [[attachedOriginal.dataUrl]]);
+    assert.deepEqual(inputs.map(parts => JSON.parse(parts[0].text).taskConfirmationRetry), [undefined]);
+    assert.deepEqual(inputs.map(parts => JSON.parse(parts[0].text).confirmedNewTask), [undefined],
+        'the reply does not manufacture user confirmation');
     assert.deepEqual(snapshot.messages.slice(2).map(message => [message.role, message.text]),
         [['user', attachedEdit], ['agent', '杯子修改方案']]);
     assert.equal(snapshot.messages.at(-2).referenceImages[0].name, attachedOriginal.name);
@@ -834,7 +845,7 @@ test('a specific attached image edit proceeds when the model asks to start a new
 
 test('repeated new-task confirmation attempts are bounded for an attached image edit', async () => {
     const { requests, snapshot } = await submitAttachedEdit([genericTaskQuestion, genericTaskQuestion]);
-    assert.equal(requests.length, 2);
+    assert.equal(requests.length, 1);
     const reply = snapshot.messages.at(-1);
     assert.notEqual(reply.intent, 'confirm-new-creative-task');
     assert.doesNotMatch(reply.text, /请确认是否开始新的创作任务|是否开始新任务/);

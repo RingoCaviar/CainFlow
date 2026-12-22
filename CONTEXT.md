@@ -1,5 +1,7 @@
 # CainFlow Context
 
+For model calls, [ADR 0038](docs/adr/0038-unified-model-api.md) applies as each entry point migrates. The [migration guide](docs/architecture/model-api/migration.md) identifies legacy behavior. See [GLOSSARY.md](GLOSSARY.md) for the shared model vocabulary.
+
 ## Language
 
 **目录原文件**:
@@ -121,7 +123,7 @@ An input port that retains distinct connections from multiple source ports in an
 _Avoid_: Repeated input ports, array port
 
 **Model compatibility format**:
-The request format automatically assigned when a fetched model is added. It is inferred only from keywords in the model ID or display name, independently of the provider type, model-list transport format, or endpoint metadata.
+Legacy model import infers an initial request format from model ID or display-name keywords. After migration, import may recommend a format. Execution uses an explicit deployment and endpoint binding. The keyword rules below apply only to legacy import.
 
 **Grok model family**:
 Models whose ID or display name contains `grok`, case-insensitively. They use the OpenAI Model compatibility format unless an explicit transport-family keyword requires manual selection.
@@ -269,7 +271,7 @@ The two-layer verification of a Declarative protocol configuration: offline sche
 _Avoid_: Save-time provider test
 
 **Request plan**:
-The complete, validated snapshot of one generation request derived from the current node controls, connected inputs, selected Model compatibility format, and Protocol variant. CainFlow uses the same Request plan for request preview and execution; a preview redacts credentials and never sends the request.
+An immutable, validated snapshot of one generation request shared by offline preview and execution. Preview redacts credentials and never uploads media. All text calls fix the deployment, endpoint, protocol and inputs, allowing execution to fill only declared dynamic positions under current authorization. Opening a legacy workflow does not authorize a text request.
 _Avoid_: Separate preview request body, preview-only request builder
 
 **Protocol variant selector**:
@@ -297,7 +299,7 @@ The request-parameter controls and input ports on a generation node, rendered on
 _Avoid_: Hard-coded generation request fields, shared parameter values across incompatible model variants
 
 **Generation input projection**:
-The authoritative resolved input information for one generation node, derived from its selected Declarative protocol configuration and exact Protocol variant. It identifies the supported text and media inputs, their labels, constraints, connection behavior, and any inactive input that blocks execution. Provider selection does not change this information.
+The authoritative input roles, labels, constraints and connection behavior for one generation node. Legacy nodes derive these from the protocol and variant. Migrated nodes preserve the logical model's roles and connections across deployment changes. Effective capabilities can restrict availability. An incompatible connected input blocks execution with a diagnostic.
 _Avoid_: Separate UI, connection, and execution input rules
 
 **Video execution input record**:
@@ -313,7 +315,7 @@ A saved parameter value or connection that belongs to a previously selected mode
 _Avoid_: Destructive model switching, silently ignored incompatible connection
 
 **Video card validation state**:
-The aggregated, pre-request validity of the selected model's Protocol variant, declared parameters, and input connections. CainFlow shows actionable summary and field-level feedback, disables execution while invalid, and never sends a partial request. A card also shows a concise read-only identity and constraint summary for its selected compatibility format and model variant; provider changes alone do not change that contract.
+The combined pre-request validity of the selected operation, parameters and input connections. The card identifies its model and constraints, explains field errors and blocks invalid execution. Migrated cards revalidate availability on deployment changes while keeping port meanings, drafts and connections intact.
 _Avoid_: Provider-dependent same-model semantics, request-time-only validation
 
 **Protocol variant draft initialization**:

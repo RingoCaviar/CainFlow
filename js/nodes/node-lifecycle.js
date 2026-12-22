@@ -1,3 +1,4 @@
+import { restoreTextDraft } from '../features/model-api/index.js';
 import { bindFileImportNode, fileImportOutputs, IMPORT_NODE_TYPE, isOriginalFileImport, normalizeFileImport, normalizeImportNodeType } from '../features/workflow/file-import.js';
 import { confirmAction } from '../features/ui/app-dialogs.js';
 import { isUniversalInputNode, resolveImageGenerationInputContract, resolveUniversalInput } from './universal-input-policy.js';
@@ -1441,6 +1442,7 @@ export function createNodeLifecycleApi({
             return null;
         }
         let effectiveRestoreData = restoreData || getNodeDefaultRestoreData(normalizedType);
+        if (normalizedType === 'TextChat') effectiveRestoreData = restoreTextDraft(effectiveRestoreData, state.models);
         const originalFile = isOriginalFileImport({ ...effectiveRestoreData, type });
         if (originalFile) effectiveRestoreData = {
             ...effectiveRestoreData,
@@ -1511,7 +1513,12 @@ export function createNodeLifecycleApi({
             x,
             y,
             el,
-            data: effectiveRestoreData?.thinking ? { thinking: clonePlainValue(effectiveRestoreData.thinking) } : {},
+            data: {
+                ...(effectiveRestoreData?.thinking && { thinking: clonePlainValue(effectiveRestoreData.thinking) }),
+                ...(effectiveRestoreData?.modelDrafts && { modelDrafts: clonePlainValue(effectiveRestoreData.modelDrafts) }),
+                ...(effectiveRestoreData?.mediaResult && { mediaResult: clonePlainValue(effectiveRestoreData.mediaResult) }),
+                ...(effectiveRestoreData?.mediaTaskBinding && { mediaTaskBinding: clonePlainValue(effectiveRestoreData.mediaTaskBinding) })
+            },
             imageData: null,
             compareImageA: null,
             compareImageB: null,

@@ -150,9 +150,10 @@ function waitForPoll(intervalMs, signal) {
 export async function executeArkInference({ model, provider, input, media, params, protocol, signal, requestProvider,
     pollIntervalMs = 10_000, maxPollAttempts = 180 }) {
     const plan = createArkInferenceRequestPlan({ model, provider, input, media, params, protocol });
-    if (!provider.apikey) throw inferenceError('请填写方舟 API Key', 'invalid_api_key');
+    if (provider.modelAccess === undefined && !provider.apikey) throw inferenceError('请填写方舟 API Key', 'invalid_api_key');
     if (typeof requestProvider !== 'function') throw inferenceError('方舟请求服务不可用', 'provider_request_failed');
-    const headers = { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${provider.apikey}` };
+    const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+    if (provider.modelAccess === undefined) headers.Authorization = `Bearer ${provider.apikey}`;
     const payload = await requestJson(requestProvider, {
         url: plan.url, method: plan.method, headers, body: JSON.stringify(plan.requestBody), signal
     });
@@ -162,7 +163,7 @@ export async function executeArkInference({ model, provider, input, media, param
     const url = resolveArkProviderUrl(provider, plan.operation.path, { taskId: payload.id });
     for (let attempt = 0; attempt < maxPollAttempts; attempt += 1) {
         if (attempt > 0) await waitForPoll(pollIntervalMs, signal);
-        const task = await requestJson(requestProvider, { url, method: 'GET', headers, signal });
+        const task = await requestJson(requestProvider, { url, operation: 'poll', method: 'GET', headers, signal });
         if (task.status === 'succeeded') {
             plan.operation.validateResult?.(task);
             return task;

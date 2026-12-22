@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/model-browser.mjs';
 
 test('restoring a deleted image node allows autosave, manual save and exit flush', { timeout: 60000 }, async () => {
     const graph = { workflowId: 'snapshot-save', nodes: [

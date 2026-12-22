@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { withAppBrowser, delay, expectToastDuring, waitForAutosave, reloadAppBrowser as reloadApp } from './helpers/app-browser.mjs';
+import { withAppBrowser, delay, expectToastDuring, waitForAutosave, reloadAppBrowser as reloadApp } from './helpers/model-browser.mjs';
 import { parseColor, composite, contrastRatio } from './helpers/browser-theme-fixture.mjs';
 
 const selectNodeMention = id => `(async()=>{
@@ -53,7 +53,7 @@ function referenceSession({ empty = false, targetModelId = 'image' } = {}) {
         connections: sources.map((source,order)=>({ id: 'edge-'+source.id, from: { nodeId: source.id, port: 'image' }, to: { nodeId: 'reference-target', port: 'referenceImages' }, type: 'image', order })) };
 }
 
-function withControlledImages(session, task) {
+function withControlledImages(session, task, prepare) {
     const initScript = `window.imageRequests=[];const nativeFetch=window.fetch;window.fetch=async(url,options={})=>{
         if(String(url)==='/proxy') {
             if(options.body instanceof FormData && String(options.body.get('prompt')).includes('增强主体对比度')) {
@@ -83,11 +83,11 @@ function withControlledImages(session, task) {
             return new Response(JSON.stringify({data:[{b64_json:image.split(',')[1]}]}),{headers:{'Content-Type':'application/json'}});
         } return nativeFetch(url,options);
     };`;
-    return withAppBrowser(session, task, { initScript });
+    return withAppBrowser(session, task, { initScript, prepare });
 }
 
 function withSavedReferenceSources(session, task) {
-    return withControlledImages(async baseUrl => {
+    return withControlledImages(session, task, async (baseUrl, bound) => {
         const keys = await Promise.all(referenceImages.map(async (image, index) => {
             const response = await fetch(`${baseUrl}/api/storage/media-assets`, {
                 method: 'PUT',
@@ -106,8 +106,8 @@ function withSavedReferenceSources(session, task) {
             const mediaAssetKeys = node.id === 'source-a' ? keys.slice(0, 3) : keys.slice(3);
             return { ...node, mediaAssetKeys, imageCount: mediaAssetKeys.length, imagePreviewIndex: 0 };
         });
-        return { ...session, nodes };
-    }, task);
+        return { ...bound, nodes };
+    });
 }
 
 async function openImageParameters(app, id) {

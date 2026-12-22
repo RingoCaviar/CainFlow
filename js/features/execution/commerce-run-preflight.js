@@ -22,7 +22,7 @@ export function resolveCommerceImageGenerationSettings({ state, settings, genera
     const providerId = settings.imageProviderId;
     const provider = model && providerId && getResolvedProviderIdForModel(model, state.providers, providerId) === providerId
         ? getResolvedProviderForModel(model, state.providers, providerId) : null;
-    if (!model || !provider?.apikey) throw new Error('请选择绑定且已配置密钥的生图模型与供应商。');
+    if (!model || !provider || (provider.modelAccess === undefined && !provider.apikey)) throw new Error('请选择绑定且已配置密钥的生图模型与供应商。');
     const protocol = getEffectiveProtocol(model, provider);
     if (!['openai', 'google', 'ttapi', 'ttapi-openai'].includes(protocol)) {
         throw new Error('电商套图需要支持商品参考图的同步生图模型。');

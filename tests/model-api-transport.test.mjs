@@ -1,0 +1,105 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createModelTransport, createMockTransport, createHttpBridge, createRpcBridge } from '../js/features/model-api/index.js';
+
+const plan = { generation: 1, authorizationVersion: 2, deploymentId: 'd', providerId: 'p', endpointId: 'e',
+    protocolId: 'mock', method: 'POST', responseMode: 'events', body: { model: 'alias' },
+    timeoutMs: 5000, url: 'https://never.invalid', request: { private: true } };
+const ids = { executionId: 'x', requestId: 'r', attemptId: 'a', remainingMs: 3000 };
+const sse = { 'content-type': 'text/event-stream; charset=utf-8' };
+const encode = text => new TextEncoder().encode(text);
+
+function pair(channel) {
+    return [
+        createHttpBridge(async (url, init) => {
+            assert.equal(url, '/api/model/bridge');
+            return Response.json(await channel(JSON.parse(init.body)));
+        }),
+        createRpcBridge((method, frame) => {
+            assert.equal(method, 'modelBridge');
+            return channel(frame);
+        })
+    ];
+}
+
+for (const [index, label] of ['HTTP', 'RPC'].entries()) {
+    test(label + ' pull only, one-byte UTF-8, CRLF and multi-line SSE', async () => {
+        const input = encode(': ping\r\n\r\nid: 7\revent: update\ndata: 你好\r\ndata: !\r\n\r\ndata: tail\n\n');
+        let count = 0;
+        const transport = createModelTransport(pair(({ action, data }) => {
+            if (action === 'open') {
+                assert.equal(data.timeoutMs, 3000);
+                assert.ok(!('url' in data) && !('request' in data));
+                return { result: { status: 200, headers: sse } };
+            }
+            return { result: count < input.length ? { chunk: btoa(String.fromCharCode(input[count++])) } : { done: true } };
+        })[index]);
+        const response = await transport.open(plan, ids);
+        assert.equal(count, 0);
+        const stream = response.events();
+        assert.deepEqual((await stream.next()).value, { id: '7', event: 'update', data: '你好\n!' });
+        assert.ok(count < input.length);
+        assert.deepEqual((await stream.next()).value, { id: '7', event: 'message', data: 'tail' });
+        assert.equal((await stream.next()).done, true);
+        await assert.rejects(response.json(), { code: 'already_consumed' });
+    });
+
+    test(label + ' JSON and idle timeout preserve delivery facts', async () => {
+        for (const idle of [true, false]) {
+            let sent = false;
+            const bridge = pair(({ action }) => {
+                if (action === 'open') return { result: { status: 200, headers: { 'content-type': 'application/json' } } };
+                if (idle) return { error: { code: 'idle_timeout', delivery: 'response_received', headers: true } };
+                if (sent) return { result: { done: true } };
+                sent = true;
+                return { result: { chunk: Buffer.from('{"结果":0}').toString('base64') } };
+            })[index];
+            const response = await createModelTransport(bridge).open(plan, ids);
+            assert.equal(response.mode, 'json');
+            if (idle) await assert.rejects(response.json(), { code: 'idle_timeout', delivery: 'response_received', headers: true });
+            else assert.deepEqual(await response.json(), { 结果: 0 });
+        }
+    });
+
+    test(label + ' abort before open and while reading stops delivery and cancels upstream', async () => {
+        const actions = [];
+        const control = new AbortController();
+        const late = Promise.withResolvers();
+        const bridge = pair(({ action }) => {
+            actions.push(action);
+            if (action === 'read') return late.promise;
+            return { result: { status: 200, headers: sse } };
+        })[index];
+        const transport = createModelTransport(bridge);
+        await assert.rejects(transport.open(plan, { ...ids, signal: AbortSignal.abort() }), { delivery: 'not_sent' });
+        assert.deepEqual(actions, []);
+        const result = await transport.open(plan, { ...ids, signal: control.signal });
+        const next = result.events().next();
+        control.abort();
+        late.resolve({ result: { chunk: btoa('data: late\n\n') } });
+        await assert.rejects(next, { code: 'cancelled', delivery: 'response_received' });
+        assert.deepEqual(actions, ['open', 'read', 'cancel']);
+    });
+}
+
+test('bounded mock rejects malformed UTF-8, oversized, incomplete and unknown formats', async () => {
+    for (const [block, code] of [[encode('data: too long\n\n'), 'event_limit'], [encode('data: x\n'), 'incomplete_event'],
+        [new Uint8Array([255]), 'invalid_utf8']]) {
+        const response = await createMockTransport(() => ({ chunks: [block], headers: sse }), { eventLimit: 8 }).open(plan, ids);
+        await assert.rejects(response.events().next(), { code });
+    }
+    const mock = createMockTransport(() => ({ chunks: [encode('123')] }), { maxBytes: 2 });
+    await assert.rejects((await mock.open(plan, ids)).json(), { code: 'body_limit' });
+    await assert.rejects((await mock.open({ ...plan, responseMode: 'bytes' }, ids)).bytes().next(), { code: 'body_limit' });
+    const other = createMockTransport(() => ({ chunks: [], headers: { 'content-type': 'text/html' } }));
+    await assert.rejects(other.open(plan, ids), { code: 'unknown_format' });
+});
+
+test('cancellation discards remaining frames already buffered in a single read', async () => {
+    const control = new AbortController();
+    const mock = createMockTransport(() => ({ chunks: [encode('data: first\n\ndata: late\n\n')], headers: sse }));
+    const stream = (await mock.open(plan, { ...ids, signal: control.signal })).events();
+    assert.equal((await stream.next()).value.data, 'first');
+    control.abort();
+    await assert.rejects(stream.next(), { code: 'cancelled' });
+});

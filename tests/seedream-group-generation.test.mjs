@@ -109,6 +109,17 @@ test('interrupted SSE keeps received members and does not submit another request
     }
 });
 
+test('an interrupted replacement retains last formal output, stages new members and blocks downstream', async () => {
+    const result = await savedGroup(() => sse([success(2, 'YQ==')]), {
+        protocolParams: { ...params, stream: 'true' }, mediaAssetKeys: ['media:previous'], imageCount: 1
+    });
+    assert.equal(result.outcome, 'failed');
+    assert.deepEqual(result.document.nodes[0].mediaAssetKeys, ['media:previous']);
+    assert.equal(result.document.nodes[0].seedreamLastFailure.result.items[0].index, 2);
+    assert.equal(result.document.nodes[0].seedreamLastFailure.result.publish, false);
+    assert.deepEqual(result.nodeResults[0].mediaAssetKeys, ['media:YQ==']);
+});
+
 test('an entirely failed group preserves the prior result; illegal limits issue zero requests', async () => {
     const prior = { mediaAssetKeys: ['media:older'], imageCount: 1, seedreamResults: [{ model: 'old' }] };
     const result = await savedGroup(() => Response.json({ data: [{ error: { code: 'failed', message: '拒绝' } }] }), prior);

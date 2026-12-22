@@ -18,7 +18,7 @@ export async function runUiFixture(fixturePath, { screenshotPath = null, blocked
         if (!path.startsWith(root)) { response.writeHead(403).end(); return; }
         try {
             const content = await readFile(path);
-            response.setHeader('Content-Type', { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html' }[extname(path)] || 'application/octet-stream');
+            response.setHeader('Content-Type', { '.mjs': 'text/javascript', '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html' }[extname(path)] || 'application/octet-stream');
             response.end(content);
         } catch { response.writeHead(404).end(); }
     });

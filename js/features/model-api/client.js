@@ -1,0 +1,135 @@
+import { check, ModelContractError, snapshot } from './contracts/values.js';
+import { createModelResolver } from './resolution/resolver.js';
+import { createResponseAggregator } from './responses/aggregate.js';
+import { createModelExecution } from './execution/execution.js';
+import { TransportError } from './transport/frames.js';
+import { builtinAdapters } from './adapters/catalog.js';
+import { summarizeSearch } from './responses/search.js';
+
+// One outstanding event at most. A slow consumer stops the next transport read.
+async function* eventsFrom(start) {
+    const controller = new AbortController();
+    let next = Promise.withResolvers();
+    let resume;
+    const publish = event => {
+        if (controller.signal.aborted) return;
+        const wait = Promise.withResolvers();
+        resume = wait.resolve;
+        next.resolve({ event });
+        return wait.promise;
+    };
+    const task = start(publish, controller.signal).then(
+        () => next.resolve({ done: true }), error => next.resolve({ error }));
+    try {
+        while (true) {
+            const item = await next.promise;
+            if (item.error) throw item.error;
+            if (item.done) return;
+            yield item.event;
+            next = Promise.withResolvers();
+            resume();
+        }
+    } finally {
+        controller.abort();
+        resume?.();
+        await task;
+    }
+}
+
+export function createModelClient({ registry, transport, adapters = {} }) {
+    const families = new Map(Object.entries(builtinAdapters));
+    for (const [id, adapter] of Object.entries(adapters)) {
+        check(!families.has(id) && typeof adapter.encode === 'function' && typeof adapter.decode === 'function', 'adapter');
+        families.set(id, adapter);
+    }
+    const resolver = createModelResolver(registry, Object.fromEntries([...families].map(([id, a]) => [id, a.encode])));
+
+    async function execute(input, context, options, publish, signal) {
+        const { plan, diagnostics } = resolver.resolve(input, context);
+        if (!plan) {
+            const first = diagnostics.find(item => item.severity === 'error');
+            throw new ModelContractError(first.code, first.parameter);
+        }
+        const execution = options.execution ?? createModelExecution({
+            executionId: options.executionId ?? crypto.randomUUID(), signal: options.signal
+        });
+        const adapter = families.get(plan.protocolId);
+        let terminal, lastAttempt;
+        const send = async (_, attempt) => {
+            const { executionId, requestId, attemptId } = attempt;
+            const { tools, output, delivery } = plan.request;
+            const ids = { executionId, requestId, attemptId };
+            const aggregate = createResponseAggregator({ ...ids, tools, output });
+            let sequence = 0;
+            let text = '';
+            function normalize(part) {
+                return snapshot({ ...part, ...ids, timestamp: Date.now(), sequence: ++sequence,
+                    candidateIndex: part.candidateIndex ?? 0 });
+            }
+            lastAttempt = { normalize, aggregate };
+            async function emit(part) {
+                const event = normalize(part);
+                aggregate.apply(event);
+                if (aggregate.result) {
+                    const { status, error, finishReason } = aggregate.result;
+                    terminal = snapshot({ ...ids, sequence, timestamp: event.timestamp, candidateIndex: 0,
+                        type: 'response.' + status, error, finishReason });
+                    return;
+                }
+                if (event.type === 'text.delta' && event.candidateIndex === 0) {
+                    text += event.delta;
+                    attempt.checkpoint({ text });
+                }
+                if (publish) await publish(event);
+            }
+            const bound = resolver.bind(plan, context, options.files);
+            const response = await transport.open(bound, attempt);
+            try {
+                response.requireSuccess();
+                await emit({ type: 'response.started' });
+                if (delivery === 'stream' && response.mode !== 'events') {
+                    await emit({ type: 'response.failed', error: { code: 'stream_required' } });
+                } else {
+                    for await (const part of adapter.decode(response, bound, ids)) {
+                        if (attempt.signal.aborted) throw new TransportError('cancelled');
+                        await emit(part);
+                        if (aggregate.result) break;
+                    }
+                }
+                if (!aggregate.result) await emit({ type: 'response.interrupted', error: { code: 'missing_terminal' } });
+            } catch (error) {
+                if (!sequence || attempt.signal.aborted) throw error;
+                const code = error instanceof TransportError || error instanceof ModelContractError ? error.code : 'invalid_response';
+                const interrupted = ['idle_timeout', 'total_timeout', 'disconnected', 'bridge_lost', 'incomplete_event'].includes(code);
+                await emit({ type: interrupted ? 'response.interrupted' : 'response.failed', error: { code } });
+            } finally {
+                response.close();
+            }
+            const result = aggregate.finish();
+            return snapshot({ ...result, ...summarizeSearch(result, plan.request.search), httpStatus: response.status });
+        };
+        let result;
+        try {
+            result = await execution.run(plan, send, { requestId: options.requestId, signal });
+        } catch (error) {
+            // Preserve delivery evidence until the execution policy has exhausted safe retries.
+            if (!lastAttempt || (!(error instanceof TransportError) && error.code !== 'cancelled')) throw error;
+            const cancelled = error.code === 'cancelled' || signal?.aborted;
+            terminal = lastAttempt.normalize({ type: cancelled ? 'response.cancelled' : 'response.failed',
+                error: { code: cancelled ? 'cancelled' : error.code } });
+            const aggregate = lastAttempt.aggregate;
+            if (aggregate.result) throw error;
+            aggregate.apply(terminal);
+            result = snapshot({ ...aggregate.result, ...summarizeSearch(aggregate.result, plan.request.search),
+                httpStatus: error.status });
+        }
+        if (publish) await publish(snapshot({ ...terminal, result }));
+        return result;
+    }
+    return Object.freeze({
+        resolve: resolver.resolve, validate: resolver.validate, preview: resolver.preview,
+        complete: (input, context, options = {}) => execute(input, context, options, null, options.signal),
+        stream: (input, context, options = {}) => eventsFrom((publish, signal) =>
+            execute(input, context, options, publish, options.signal ? AbortSignal.any([signal, options.signal]) : signal))
+    });
+}

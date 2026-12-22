@@ -635,7 +635,8 @@ export function createUiControllerApi({
             id: String(provider?.id || `prov_import_${index + 1}`),
             name: typeof provider?.name === 'string' && provider.name.trim() ? provider.name.trim() : `导入供应商 ${index + 1}`,
             type: normalizeProviderType(provider?.type, provider),
-            apikey: typeof provider?.apikey === 'string' ? provider.apikey : '',
+            ...(state.modelMigration || provider?.modelAccess !== undefined ? { modelAccess: { targets: [] } } : {}),
+            apikey: !state.modelMigration && provider?.modelAccess === undefined && typeof provider?.apikey === 'string' ? provider.apikey : '',
             endpoint: typeof provider?.endpoint === 'string' ? provider.endpoint : '',
             responsesEndpoint: typeof provider?.responsesEndpoint === 'string' ? provider.responsesEndpoint : '',
             autoComplete: provider?.autoComplete !== false
@@ -646,7 +647,11 @@ export function createUiControllerApi({
         if (!Array.isArray(models)) throw new Error('配置文件缺少 models 数组');
 
         const providersById = new Map((providers || []).map((provider) => [provider.id, provider]));
-        return models.map((model, index) => normalizeModelConfig(model, index, providersById));
+        return models.map((model, index) => {
+            const normalized = normalizeModelConfig(structuredClone(model), index, providersById);
+            for (const binding of Object.values(normalized.modelApi?.bindings ?? {})) delete binding.authorization;
+            return normalized;
+        });
     }
 
     function ensureUniqueIds(items, label) {

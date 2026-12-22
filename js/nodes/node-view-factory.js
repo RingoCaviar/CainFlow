@@ -909,7 +909,9 @@ function renderTextChatBody(id, restoreData, models, providers) {
     const selectedModel = getSelectedModelForTask(models, rd.apiConfigId, 'chat');
     const selectedProviderId = getResolvedProviderIdForModel(selectedModel, providers, rd.providerId || '');
     const modelProviders = getModelProviders(selectedModel, providers);
-    const providerOptions = modelProviders
+    const missing = selectedModel?.modelApi !== undefined && rd.providerId && !selectedProviderId
+        ? `<option value="${escapeHtml(rd.providerId)}" selected>缺失供应商 · ${escapeHtml(rd.providerId)}</option>` : '';
+    const providerOptions = missing + modelProviders
         .map((provider) => `<option value="${provider.id}" ${selectedProviderId === provider.id ? 'selected' : ''}>${provider.name || provider.id}</option>`)
         .join('');
 

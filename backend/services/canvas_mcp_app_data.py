@@ -316,9 +316,15 @@ def _session():
 
 
 def get_runtime_configuration():
-    session = _session()
+    from backend.services.legacy_model_access import public_session
+    session = public_session(_session())
     options = {key: [row for row in session.get(key, []) if isinstance(row, dict)]
                if isinstance(session.get(key), list) else [] for key in ('models', 'providers')}
+    legacy = {pid for model in options['models'] if 'modelApi' not in model and model.get('taskType') != 'chat'
+              for pid in (model.get('providerIds') or [model.get('providerId')]) if isinstance(pid, str)}
+    for index, provider in enumerate(options['providers']):
+        if 'modelAccess' in provider or provider.get('id') not in legacy:
+            options['providers'][index] = {k: v for k, v in provider.items() if k != 'apikey'}
     options['protocolOverrides'] = load_protocol_overrides()
     return options
 
@@ -384,12 +390,15 @@ def request_provider(args, providers):
     if body is not None and len(body) > _MAX_BINARY_BYTES:
         raise CanvasMcpError(413, 'The provider request body is too large.', 'provider_body_too_large')
 
-    proxy = _session().get('proxy')
+    session = _session()
+    proxy = session.get('proxy')
     options = {'proxy_enabled': proxy.get('enabled') is True, 'proxy_host': proxy.get('ip'),
                'proxy_port': proxy.get('port')} if isinstance(proxy, dict) else {}
-    opener, _ = build_upstream_opener(**options)
-    opener.add_handler(_ProviderRedirectHandler())
     try:
+        from backend.services.legacy_model_access import BlockCredentialRedirect, resolve_media_access
+        url, headers, protected = resolve_media_access(url, headers, session)
+        opener, _ = build_upstream_opener(**options, verify_tls=protected)
+        opener.add_handler(BlockCredentialRedirect() if protected else _ProviderRedirectHandler())
         try:
             response = opener.open(Request(url, data=body, headers=headers, method=method), timeout=timeout_seconds)
         except HTTPError as error:

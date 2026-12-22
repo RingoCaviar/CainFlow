@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { withAppBrowser, reloadAppBrowser, delay, waitForAutosave } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser, delay, waitForAutosave } from './helpers/model-browser.mjs';
 
 const originals = Object.fromEntries(await Promise.all(['red', 'blue', 'orange', 'yellow'].map(async color =>
     [color, 'data:image/png;base64,' + (await readFile(new URL(`./fixtures/reference-${color}.png`, import.meta.url))).toString('base64')])));
@@ -106,15 +106,8 @@ const creativePlan = (title, prompt, taskUpdate) => ({ intent: 'generate', messa
     canvasPlan: { version: 1, steps: [{ id: 'generate', type: 'ImageGenerate', title, parameters: { prompt } }], connections: [] } });
 const agentSnapshot = app => app.evaluate("import('/js/app/bootstrap.js').then(module => module.bootstrapCainFlowApp()).then(app => app.registry.promptAgentController.snapshotWorkflow())");
 
-async function answerWithConfirmationThenPlan(app, plan) {
-    const confirmation = { intent: 'clarify', message: '是否开始新任务？', taskUpdate: { mode: 'new' } };
-    await app.evaluate(`(() => {
-        const first = agentWorkflowRequests.length + 1;
-        Object.defineProperty(window, 'agentWorkflowReply', {
-            configurable: true,
-            get: () => agentWorkflowRequests.length === first ? ${JSON.stringify(confirmation)} : ${JSON.stringify(plan)}
-        });
-    })()`);
+async function answerWithPlan(app, plan) {
+    await app.evaluate(`agentWorkflowReply=${JSON.stringify(plan)}`);
 }
 
 async function sendAgentMessage(app, text) {
@@ -174,7 +167,7 @@ test('a clear standalone creative task drafts a new canvas plan directly without
         const stadiumReply = creativePlan('足球场方案', '夜里的足球场', {
             mode: 'new', parameters: { resolution: { value: '4K', evidence: '4K' } }
         });
-        await answerWithConfirmationThenPlan(app, stadiumReply);
+        await answerWithPlan(app, stadiumReply);
         await sendAgentMessage(app, stadiumRequest);
         await app.waitFor("agentWorkflowRequests.length>=2 && document.getElementById('prompt-agent-cancel').hidden");
         assert.equal(await app.evaluate(`document.querySelectorAll('${choiceButtons}').length`), 0);
@@ -195,7 +188,7 @@ test('a clear standalone creative task drafts a new canvas plan directly without
         assert.equal(plan.steps[0].parameters.aspect, undefined);
         assert.equal(stadium.messages.at(-1).runs?.length || 0, 0);
         assert.deepEqual(await app.evaluate("agentWorkflowRequests.map(request => request.messages && JSON.parse(request.messages.at(-1).content).userRequest)"),
-            [cupRequest, stadiumRequest, stadiumRequest]);
+            [cupRequest, stadiumRequest]);
         assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer > .node').length"), 0);
     });
 });
@@ -212,7 +205,7 @@ test('an attached edit skips the generic confirmation and plans against its imag
         await open(app, 'unrelated');
         const request = '把这个杯子上的旧图案和文字都去掉，然后换成小海豹图案，品牌名叫 CAIN';
         const prompt = '移除原图案和文字，换成小海豹图案和 CAIN 标志';
-        await answerWithConfirmationThenPlan(app, {
+        await answerWithPlan(app, {
             intent: 'edit', message: '杯子修改方案', taskUpdate: { mode: 'new' },
             targetSelection: { mode: 'explicit', imageId: 'image-1', evidence: '这个杯子' },
             promptPlan: { prompt, imageRoles: [{ imageId: 'image-1', role: 'edit-target' }] }
@@ -231,7 +224,7 @@ test('an attached edit skips the generic confirmation and plans against its imag
         assert.equal(generator.parameters.prompt, prompt);
         assert.equal(reply.canvasPlan.connections.find(link => link.to.ref === generator.id).from.ref, reference.sourceNodeId);
         const inputs = await app.evaluate("agentWorkflowRequests.slice(1).map(request => JSON.parse(request.messages.at(-1).content[0].text))");
-        assert.deepEqual(inputs.map(input => [input.userRequest, input.canvas.selectedIds]), [[request, ['unrelated']], [request, ['unrelated']]]);
+        assert.deepEqual(inputs.map(input => [input.userRequest, input.canvas.selectedIds]), [[request, ['unrelated']]]);
         assert.equal(await app.evaluate("document.getElementById('unrelated-prompt').value"), 'unrelated local draft');
         assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer > .node').length"), 2);
     });
@@ -348,7 +341,7 @@ test('mixed legacy and canonical full-batch references preserve slot identities 
         const partialReply = { ...reply, canvasPlan: { ...reply.canvasPlan, connections: reply.canvasPlan.connections.slice(1) } };
         await app.evaluate(`agentWorkflowReply=${JSON.stringify(partialReply)}`);
         await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]').click();document.getElementById('prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))");
-        await app.waitFor("agentWorkflowRequests.filter(request=>request.messages).length===2&&document.getElementById('prompt-agent-cancel').hidden");
+        await app.waitFor("agentWorkflowRequests.filter(request=>request.messages).length===1&&document.getElementById('prompt-agent-cancel').hidden");
         assert.equal(await app.evaluate("document.querySelectorAll('.prompt-agent-canvas-plan').length"), 0, 'omitting a disabled retained source does not authorize clearing its edge');
         assert.match(await app.evaluate("document.getElementById('prompt-agent-messages').textContent"), /断开已有参考图|保留参考图/);
         assert.deepEqual((await saved(app)).connections, canonicalConnections);
@@ -464,7 +457,7 @@ test('optimization previews and changes the real Text prompt source while derive
             await chooseModel(app, 'chat', 'chat');
             await open(app, 'unrelated');
             await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]').click();document.getElementById('prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))");
-            const chatCount = type === 'Text' ? 1 : 2;
+            const chatCount = 1;
             await app.waitFor(`agentWorkflowRequests.filter(request=>request.messages).length===${chatCount}&&document.getElementById('prompt-agent-cancel').hidden`);
             const input = await chatInput(app);
             assert.equal(input.currentNode.nodeId, 'target');
@@ -587,13 +580,13 @@ test('editing prompt prose cannot authorize an Agent proposal to disconnect its 
             await openAgent(app, 'target'); await chooseModel(app, 'chat', 'chat');
             await change(app, 'prompt-agent-input', '@输入目标[target] ' + request);
             await app.evaluate("document.getElementById('prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))");
-            await app.waitFor("agentWorkflowRequests.filter(request=>request.messages).length===2&&document.getElementById('prompt-agent-cancel').hidden");
+            await app.waitFor("agentWorkflowRequests.filter(request=>request.messages).length===1&&document.getElementById('prompt-agent-cancel').hidden");
             assert.equal(await app.evaluate("[...document.querySelectorAll('.prompt-agent-canvas-actions button')].some(button=>['仅应用','运行','运行'].includes(button.textContent)&&!button.disabled)"), false);
             const after = await saved(app);
             assert.deepEqual(after.connections, before.connections, 'the malicious proposed disconnect never reaches the real graph');
             assert.equal(after.nodes.find(node => node.id === 'source').text, before.nodes.find(node => node.id === 'source').text);
             assert.equal(after.nodes.find(node => node.id === 'target').prompt, 'unchanged inactive draft');
-            assert.equal(await app.evaluate('agentWorkflowRequests.length'), 2, 'no image generation is triggered');
+            assert.equal(await app.evaluate('agentWorkflowRequests.length'), 1, 'no image generation is triggered');
         });
     }
 });

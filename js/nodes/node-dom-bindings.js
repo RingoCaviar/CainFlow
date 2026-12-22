@@ -1620,6 +1620,16 @@ ${escapeHtml(part)}</pre>
         const modelProviders = getModelProviders(selectedModel, state.providers);
         const currentProviderId = providerSelect?.value || node?.providerId || '';
         const resolvedProviderId = getResolvedProviderIdForModel(selectedModel, state.providers, currentProviderId);
+        if (selectedModel?.modelApi !== undefined && currentProviderId && !resolvedProviderId) {
+            if (node) node.providerId = currentProviderId;
+            if (providerSelect) {
+                providerSelect.replaceChildren(new Option('缺失供应商 · ' + currentProviderId, currentProviderId),
+                    ...modelProviders.map(p => new Option(p.name || p.id, p.id)));
+                providerSelect.value = currentProviderId;
+            }
+            providerField?.classList.remove('hidden');
+            return { model: selectedModel, providerId: currentProviderId };
+        }
 
         if (providerSelect) {
             providerSelect.innerHTML = modelProviders.length > 0

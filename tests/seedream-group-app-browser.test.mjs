@@ -91,7 +91,7 @@ test('Ark 4.0 shows an early image before completion and reopens the ordered mix
         assert.match(await app.evaluate("document.querySelector('#g-image-results .image-node-group-details').textContent"), /部分失败.*Rejected/);
         await app.evaluate(runWorkflowShortcut);
         await app.waitFor(() => calls === 2);
-        await app.waitFor("document.querySelector('#g-image-results .image-node-group-details')?.textContent.includes('接收中')");
+            await app.waitFor("document.querySelector('#g-image-results .image-node-group-details')?.textContent.includes('接收中')");
         const firstOwner = await app.evaluate("window.ownerActions.findLast(a => a.action === 'materialize-owner-list')?.ownerId");
         assert.ok(firstOwner);
         await app.evaluate('window.holdNextAsset = true');
@@ -107,11 +107,13 @@ test('Ark 4.0 shows an early image before completion and reopens the ordered mix
         await app.waitFor(`window.ownerActions.some(a => ['unreference','cancel-operation-owner'].includes(a.action) && a.ownerId === ${JSON.stringify(pendingOwner)})`);
         assert.equal(await app.evaluate(`window.ownerActions.some(a => a.action === 'cancel-operation-owner' && a.ownerId === ${JSON.stringify(firstOwner)})`), false);
         try {
-            await app.waitFor(node + '.then(n => n.seedreamResults?.length === 1 && !!n.seedreamResults[0].group.failure)', 12000);
+        await app.waitFor(node + ".then(n => n.seedreamLastFailure?.status === 'cancelled')", 12000);
             await reloadAppBrowser(app);
             const canceled = await app.evaluate(node);
-            assert.equal(canceled.mediaAssetKeys.length, 1);
-            assert.equal(canceled.seedreamResults[0].group.completed, false);
+        assert.deepEqual(canceled.mediaAssetKeys, before.mediaAssetKeys, 'stopping a replacement keeps the last published group');
+        assert.deepEqual(canceled.seedreamResults, before.seedreamResults);
+        assert.equal(canceled.seedreamLastFailure.result.publish, false);
+        assert.ok(canceled.seedreamLastFailure.result.items.some(item => item.index === 2 && item.status === 'success'));
             assert.equal(calls, 2);
             assert.equal((await library()).count, 4, 'cancel leaves the two directory originals written before cache publication');
             await app.evaluate('window.failGroupArchive = true');

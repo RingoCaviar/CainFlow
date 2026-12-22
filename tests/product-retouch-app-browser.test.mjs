@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 import { readFile } from 'node:fs/promises';
-import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/model-browser.mjs';
 import { uploadImageOriginal } from './helpers/image-upload.mjs';
 import { key, nativeClick, openParameters, saved } from './helpers/image-first-integrated-fixture.mjs';
 
@@ -647,7 +647,8 @@ test('product retouch analyzes and edits the same original in one run and preser
     const workflowName = '商品精修';
     const otherWorkflow = { workflowId: 'retouch-other', nodes: [{ id: 'retouch', type: 'ProductRetouch', x: 350, y: 110 }], connections: [] };
     const nodes = [
-        { id: 'retouch', type: 'ProductRetouch', x: 350, y: 110 },
+        // Keep the native title drag below the optional proxy notice after the dock closes.
+        { id: 'retouch', type: 'ProductRetouch', x: 350, y: 168 },
         { id: 'result', type: 'ImagePreview', x: 740, y: 110 },
         { id: 'retouch-clone', type: 'ProductRetouch', x: 350, y: 500, isClone: true, cloneSourceId: 'retouch' }
     ];

@@ -331,6 +331,14 @@ class CanvasMcpService:
                 callbacks['prepareAssetKit'] = prepare_asset_kit
         if commit_generation is not None:
             callbacks['commitGeneration'] = commit_generation
+        if saved and method == 'execute':
+            from backend.routes.model_routes import ModelChannel
+            channel = ModelChannel({p.get('id') for p in configuration.get('providers', []) if isinstance(p, dict)})
+            callbacks['modelBridge'] = channel
+            try:
+                return (worker or CanvasWorker()).execute(command, callbacks)
+            finally:
+                channel.close()
         return (worker or CanvasWorker()).execute(command, callbacks)
 
     def _commit(self, saved, response, *, record_history=True, restore_intent=None, prepare_media=None):
@@ -459,6 +467,17 @@ class CanvasMcpService:
             if (index is None or result['nodeId'] != node['id'] or nodes[index]['type'] != node['type']
                     or node['type'] not in ('ImageGenerate', 'VideoGenerate') or not published.issubset(staged)):
                 raise CanvasMcpError(400, '生成结果与当前节点不匹配。', 'invalid_arguments')
+            if result.get('taskCheckpoint') is True:
+                if published or result.get('mediaAssetKeys') or result.get('succeeded'):
+                    raise CanvasMcpError(400, '任务检查点不能提交生成结果。', 'invalid_arguments')
+                # Keep the original output until delivery. Only persist the newly assigned remote identity.
+                field = 'videoId' if node['type'] == 'VideoGenerate' else 'imageTaskId'
+                task = node.get('mediaTaskBinding') or {}
+                if not node.get(field) or task.get('remoteTaskId') != node[field]:
+                    raise CanvasMcpError(400, '任务标识与生成节点不匹配。', 'invalid_arguments')
+                nodes[index] = {**nodes[index], field: node[field], 'mediaTaskBinding': task}
+                commit({'document': {**current['document'], 'nodes': nodes}})
+                return
             nodes[index] = node
             document = {**current['document'], 'nodes': nodes}
             try:
@@ -526,6 +545,10 @@ class CanvasMcpService:
             node_images = result.get('images') or []
             row = {'nodeId': node_id, 'succeeded': result['succeeded'] is True, 'imageCount': len(node_images),
                    'mediaAssetKeys': [key for key in result.get('mediaAssetKeys', []) if key.startswith('media:')]}
+            if isinstance(result.get('modelUsage'), list) and result['modelUsage']:
+                keys = ('inputTokens', 'outputTokens', 'totalTokens', 'reasoningTokens', 'cacheReadTokens', 'cacheWriteTokens')
+                row['modelUsage'] = [{k: item[k] for k in keys if type(item.get(k)) is int and 0 <= item[k] < 2**53}
+                                     for item in result['modelUsage'] if isinstance(item, dict)]
             if result['succeeded']:
                 texts = [value[:4000] for value in result.get('texts', [])[:5] if isinstance(value, str)]
                 if texts:

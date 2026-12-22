@@ -158,50 +158,58 @@ export function createConversationExecutionService({
             }
             const plan = createPlan({
                 provider, model,
-                protocol: model.protocol || provider.protocol,
                 systemPrompt: conversation.systemPrompt || '',
                 messages: run.projection.messages,
                 media
             });
             const attempts = run.attempts;
-            for (let attemptIndex = 0; attemptIndex <= maxRetries; attemptIndex += 1) {
-                const attempt = { ordinal: attemptIndex + 1, startedAt: now(), status: 'running' };
-                attempts.push(attempt);
-                onStateChange(conversation.id, { status: 'running', attempt: attempt.ordinal, partialText: run.partialText });
-                let timedOut = false;
-                const timeoutId = requestTimeoutMs > 0 ? setTimeout(() => {
-                    timedOut = true;
-                    run.timedOut = true;
-                    controller.abort();
-                }, requestTimeoutMs) : null;
-                try {
-                    const response = await executePlan(plan, {
-                        signal: controller.signal,
-                        onChunk(chunk) {
-                            run.partialText += String(chunk || '');
-                            onStateChange(conversation.id, { status: 'streaming', attempt: attempt.ordinal, partialText: run.partialText });
-                        }
-                    });
-                    const responseText = String(response?.text ?? run.partialText ?? '');
-                    if (!responseText.trim()) throw new ConversationExecutionError('empty_response', 'API 返回了空回复');
-                    run.partialText = responseText;
-                    attempt.status = 'completed';
-                    attempt.finishedAt = now();
-                    if (response?.diagnosticId) attempt.diagnosticId = response.diagnosticId;
-                    const completed = await persistFinal(run, { status: 'completed', text: responseText, attempts });
-                    onStateChange(conversation.id, { status: 'completed', partialText: responseText });
-                    return completed;
-                } catch (error) {
-                    if (timedOut) {
-                        error = new ConversationExecutionError('conversation_timeout', '对话请求超时');
+            const attempt = { ordinal: 1, startedAt: now(), status: 'running' };
+            attempts.push(attempt);
+            onStateChange(conversation.id, { status: 'running', attempt: attempt.ordinal, partialText: run.partialText });
+            let timedOut = false;
+            const timeoutId = requestTimeoutMs > 0 ? setTimeout(() => {
+                timedOut = true;
+                run.timedOut = true;
+                controller.abort();
+            }, requestTimeoutMs) : null;
+            try {
+                const response = await executePlan(plan, {
+                    signal: controller.signal,
+                    retries: Math.min(5, maxRetries),
+                    onAttempts(records) {
+                        if (!records.length) return;
+                        const prior = records.slice(0, -1).map(({ startedAt, finishedAt, code }, index) => ({
+                            ordinal: index + 1, startedAt, finishedAt, status: 'failed',
+                            error: { code: code || 'request_failed', summary: '请求失败，已按执行策略重试' }
+                        }));
+                        attempt.ordinal = records.length;
+                        attempt.startedAt = records.at(-1).startedAt;
+                        attempts.splice(0, attempts.length, ...prior, attempt);
+                    },
+                    onChunk(chunk) {
+                        run.partialText += String(chunk || '');
+                        onStateChange(conversation.id, { status: 'streaming', attempt: attempt.ordinal, partialText: run.partialText });
                     }
-                    attempt.status = controller.signal.aborted && !timedOut ? 'cancelled' : 'failed';
-                    attempt.finishedAt = now();
-                    attempt.error = { code: error.code || error.name || 'request_failed', summary: '请求失败，详细信息见本地诊断记录' };
-                    if (controller.signal.aborted || attemptIndex === maxRetries) throw error;
-                } finally {
-                    if (timeoutId) clearTimeout(timeoutId);
+                });
+                const responseText = String(response?.text ?? run.partialText ?? '');
+                if (!responseText.trim()) throw new ConversationExecutionError('empty_response', 'API 返回了空回复');
+                run.partialText = responseText;
+                attempt.status = 'completed';
+                attempt.finishedAt = now();
+                if (response?.diagnosticId) attempt.diagnosticId = response.diagnosticId;
+                const completed = await persistFinal(run, { status: 'completed', text: responseText, attempts });
+                onStateChange(conversation.id, { status: 'completed', partialText: responseText });
+                return completed;
+            } catch (error) {
+                if (timedOut) {
+                    error = new ConversationExecutionError('conversation_timeout', '对话请求超时');
                 }
+                attempt.status = controller.signal.aborted && !timedOut ? 'cancelled' : 'failed';
+                attempt.finishedAt = now();
+                attempt.error = { code: error.code || error.name || 'request_failed', summary: '请求失败，详细信息见本地诊断记录' };
+                throw error;
+            } finally {
+                if (timeoutId) clearTimeout(timeoutId);
             }
         } catch (error) {
             if (run.assistantMessageId) {
@@ -283,7 +291,7 @@ export function createConversationExecutionService({
                     media.push({ type: candidate.mediaType || 'image', url });
                 }
             }
-            const plan = createPlan({ provider, model, protocol: model.protocol || provider.protocol, systemPrompt: conversation.systemPrompt || '', messages: projection.messages, media });
+            const plan = createPlan({ provider, model, systemPrompt: conversation.systemPrompt || '', messages: projection.messages, media });
             const attempt = { ordinal: 1, startedAt: now(), status: 'running' };
             run.attempts.push(attempt);
             const response = await executePlan(plan, { signal: controller.signal });

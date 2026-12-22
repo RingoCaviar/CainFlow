@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCanvasContext } from '../js/features/prompt-agent/prompt-agent-canvas-context.js';
-import { buildVisualReviewSnapshot, buildVisualRefinementPlan, requestVisualReview } from '../js/features/prompt-agent/prompt-agent-visual-review.js';
+import { withFixtureGateway } from './fixtures/model-api/consumer.mjs';
+import { buildVisualReviewSnapshot, buildVisualRefinementPlan, requestVisualReview as rawrequestVisualReview } from '../js/features/prompt-agent/prompt-agent-visual-review.js';
+const requestVisualReview = withFixtureGateway(rawrequestVisualReview);
 import '../js/features/execution/protocols/openai.js';
 
 const image = 'data:image/png;base64,AAA=';

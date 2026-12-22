@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { withAppBrowser, delay } from './helpers/app-browser.mjs';
+import { withAppBrowser, delay } from './helpers/model-browser.mjs';
 import { parseColor, composite, contrastRatio } from './helpers/browser-theme-fixture.mjs';
 
 const themes = ['dark', 'pro', 'paper', 'light', 'glass-light', 'glass-dark', 'pink'];
@@ -139,7 +139,9 @@ test('Agent search switch stays editable regardless of capability across themes'
         }
         await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
         await evaluate("document.documentElement.classList.add('animations-disabled')");
-        await delay(250);
+        assert.equal(await evaluate("document.getElementById('prompt-agent-search-enabled').checked"), false);
+        await evaluate("document.getElementById('prompt-agent-search-enabled').closest('label').click()");
+        await delay(500);
         const animated = await evaluate(`(async()=>{
             const input=document.getElementById('prompt-agent-search-enabled');
             const slider=input.nextElementSibling;const x=()=>new DOMMatrix(getComputedStyle(slider,'::before').transform).m41;

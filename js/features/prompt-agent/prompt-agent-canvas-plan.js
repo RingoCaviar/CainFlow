@@ -870,6 +870,7 @@ export function restoreCanvasPlan(value) {
     if (!object(value) || value.version !== 1 || !Array.isArray(value.steps)) return null;
     const plan = cloneCanvasValue(value);
     delete plan.historyId;
+    for (const entry of plan.modelOperations || []) if (entry.status === 'started') entry.status = 'unverified';
     for (const run of plan.runs || []) if (run.status === 'running') run.status = 'interrupted';
     if (plan.instances) plan.instances = plan.instances.map(restoreCanvasPlan).filter(Boolean);
     return plan;

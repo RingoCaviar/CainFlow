@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reloadAppBrowser, withAppBrowser } from './helpers/app-browser.mjs';
+import { reloadAppBrowser, withAppBrowser } from './helpers/model-browser.mjs';
 import { configuration, key, nativeClick, openParameters, persist } from './helpers/image-first-integrated-fixture.mjs';
 import { getProtocolVariantDraftKey } from '../js/nodes/protocol-variant-drafts.js';
 

@@ -33,6 +33,7 @@ const RUN_ERRORS = new Map([
     ['run_failed', '工作流运行失败，请在 CainFlow 查看运行详情。']
 ]);
 const NODE_ERRORS = new Map([
+    ['provider_request_failed', '节点执行失败，请检查输入和模型设置。'],
     ['input', '请检查此节点的输入和连线。'],
     ['invalid_api_key', '供应商拒绝了 API 密钥，请检查配置。'],
     ['auth_error', '供应商鉴权失败，请检查配置。'],
@@ -99,6 +100,11 @@ function retainRunNodes(record, nodes) {
                 ? node.mediaAssetKeys.filter(key => typeof key === 'string' && key.startsWith('media:')) : [],
             ...(texts.length ? { texts } : {})
         };
+        if (Array.isArray(node.modelUsage) && node.modelUsage.length) {
+            const keys = ['inputTokens', 'outputTokens', 'totalTokens', 'reasoningTokens', 'cacheReadTokens', 'cacheWriteTokens'];
+            detail.modelUsage = node.modelUsage.map(item => Object.fromEntries(keys
+                .filter(key => Number.isSafeInteger(item?.[key]) && item[key] >= 0).map(key => [key, item[key]])));
+        }
         const size = asciiJsonSize(detail);
         const extraBytes = size - asciiJsonSize(retained[index]);
         if (size >= MAX_STATUS_PAGE_BYTES || bytes + extraBytes > MAX_RUN_STATUS_BYTES) return retained[index];

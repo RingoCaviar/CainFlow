@@ -9,6 +9,7 @@ export function normalizeConcurrentRequestStatusPayload(statusPayload = {}) {
             index,
             status,
             error: typeof source.error === 'string' ? source.error : '',
+            ...(['acquire', 'save', 'publish'].includes(source.deliveryStage) ? { deliveryStage: source.deliveryStage } : {}),
             ...(status === 'success' && Number.isInteger(source.resultIndex) && source.resultIndex >= 0
                 ? { resultIndex: source.resultIndex } : {})
         };

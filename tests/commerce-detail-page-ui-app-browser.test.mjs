@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { reloadAppBrowser, withAppBrowser } from './helpers/app-browser.mjs';
+import { reloadAppBrowser, withAppBrowser } from './helpers/model-browser.mjs';
 import { openParameters } from './helpers/image-first-integrated-fixture.mjs';
 import { uploadImageOriginal } from './helpers/image-upload.mjs';
 

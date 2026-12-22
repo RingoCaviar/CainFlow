@@ -3,6 +3,7 @@ import { getNodeDefinitionPorts } from './registry.js';
 import { getCanonicalImageList, normalizeImageList } from '../features/execution/execution-data-utils.js';
 import { projectImageOutput } from './image-output-projection.js';
 import { countGoogleImageParts, getGenerationInputProtocolId, getResolvedProviderForModel } from '../features/execution/provider-request-utils.js';
+import { mediaProfile } from '../features/model-api/index.js';
 import { getGoogleImageCapabilities } from '../features/execution/google-image-capabilities.js';
 import { getOpenAiImageCapabilities } from '../features/execution/openai-image-capabilities.js';
 import { getProtocol } from '../features/execution/protocols/index.js';
@@ -116,9 +117,10 @@ export function resolveImageGenerationInputContract(state, node) {
     const useModelMaximum = modelMaximum != null && Number(reference?.portCount) === DEFAULT_REFERENCE_IMAGE_COUNT
         && resolved.variant?.parameters?.[referenceKey]?.portCount == null
         && protocol.overrideRecord?.config?.parameters?.[referenceKey]?.portCount == null;
-    const capacities = [useModelMaximum ? undefined : reference?.portCount, configuration.referenceImage?.maxCount, modelMaximum]
+    const profile = mediaProfile(model, provider);
+    const capacities = [useModelMaximum ? undefined : reference?.portCount, configuration.referenceImage?.maxCount, modelMaximum, profile.maxReferences, profile.roles && !profile.roles.includes('reference') ? 0 : undefined]
         .filter(value => value !== undefined && value !== null && Number.isFinite(Number(value))).map(Number);
-    return { protocolId, modelMaximum, supportsReferences, supportsMask: protocolId === 'openai' && openAi?.maxReferences !== 0,
+    return { protocolId, modelMaximum, supportsReferences, supportsMask: (!profile.roles || profile.roles.includes('mask')) && protocolId === 'openai' && openAi?.maxReferences !== 0,
         supportsMarkup: openAi?.supportsMarkup === true,
         maxReferences: capacities.length ? Math.max(0, Math.min(...capacities)) : Infinity, error: '' };
 }

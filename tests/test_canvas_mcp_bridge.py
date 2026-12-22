@@ -83,12 +83,29 @@ PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP
 
 
 @contextmanager
-def image_provider(holds=None, formats=None):
+def image_provider(holds=None, formats=None, on_poll=None):
     holds = holds or {}
     formats = formats or {}
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append((self.path, None))
+            if self.path == '/v1/videos/job-1':
+                on_poll()
+                body = json.dumps({'status': 'completed', 'image_url':
+                    f'http://127.0.0.1:{self.server.server_port}/result.png'}).encode()
+                kind = 'application/json'
+            elif self.path == '/result.png':
+                body, kind = base64.b64decode(PNG), 'image/png'
+            else:
+                return self.send_error(404)
+            self.send_response(200)
+            self.send_header('Content-Type', kind)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_POST(self):
             payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             requests.append((self.path, payload))
@@ -103,6 +120,8 @@ def image_provider(holds=None, formats=None):
             reply = {'data': [{'b64_json': formats.get(output_format, PNG)}]}
             if output_format in formats:
                 reply['output_format'] = output_format
+            if on_poll:
+                reply = {'id': 'job-1', 'status': 'submitted'}
             response = json.dumps(reply).encode()
             try:
                 self.send_response(200)
@@ -540,10 +559,23 @@ class CanvasMcpServiceTests(unittest.TestCase):
 
 
     def test_run_uses_saved_model_and_persists_generated_image_without_any_window(self):
+        self._check_saved_image('openai')
+
+    def test_async_task_checkpoint_and_delivery_in_saved_workflow(self):
+        self._check_saved_image('newapi-image-async')
+
+    def _check_saved_image(self, protocol):
         from backend.services import canvas_mcp_app_data as app
-        with running_server() as port, image_provider() as (endpoint, requests):
+        from backend.services.canvas_mcp_storage import read_saved_workflow
+        checkpoints = []
+
+        def checkpoint():
+            checkpoints.append(read_saved_workflow(workflow_id)['document']['nodes'][0])
+
+        async_job = protocol == 'newapi-image-async'
+        with running_server() as port, image_provider(on_poll=checkpoint if async_job else None) as (endpoint, requests):
             app.storage_service.put_document('session', {
-                'models': [{'id': 'model', 'name': 'Image', 'modelId': 'gpt-image-1', 'protocol': 'openai',
+                'models': [{'id': 'model', 'name': 'Image', 'modelId': 'gpt-image-1', 'protocol': protocol,
                             'taskType': 'image', 'providerIds': ['provider']}],
                 'providers': [{'id': 'provider', 'name': 'Image Provider', 'endpoint': endpoint, 'apikey': 'local-test-key'}],
             })
@@ -560,7 +592,18 @@ class CanvasMcpServiceTests(unittest.TestCase):
             started = self.call(port, 'run_workflow', {'workflowId': workflow_id, 'revision': edited['revision']})
             run = self.wait_for_run(port, workflow_id, started['runId'])
             self.assertEqual(run['status'], 'completed', run)
-            self.assertEqual(len(requests), 1)
+            if async_job:
+                self.assertEqual([path for path, _ in requests], ['/v1/videos', '/v1/videos/job-1', '/result.png'])
+                self.assertEqual(checkpoints[0]['imageTaskId'], 'job-1')
+                pending = checkpoints[0]['mediaTaskBinding']
+                self.assertEqual(pending['localStatus'], 'waiting')
+                self.assertNotIn('local-test-key', json.dumps(pending))
+                complete = read_saved_workflow(workflow_id)['document']['nodes'][0]['mediaTaskBinding']
+                self.assertEqual(complete['localTaskId'], pending['localTaskId'])
+                self.assertEqual(complete['assetId'], run['nodeResults'][0]['mediaAssetKeys'][0])
+                self.assertEqual(complete['counts'], {'generation': 1, 'poll': 1, 'download': 1})
+            else:
+                self.assertEqual(len(requests), 1)
             self.assertEqual(requests[0][1]['prompt'], '生成测试图片')
             image = self.call(port, 'get_run_image', {'workflowId': workflow_id, 'runId': run['runId'], 'nodeId': node_id})
             self.assertEqual(base64.b64decode(image['data']), base64.b64decode(PNG))

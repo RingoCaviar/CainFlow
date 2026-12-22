@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { bindChat } from './fixtures/model-api/consumer.mjs';
 import assert from 'node:assert/strict';
 import { createExecutionCoreApi } from '../js/features/execution/execution-core.js';
 import { createWorkflowRunnerApi } from '../js/features/execution/workflow-runner.js';
@@ -146,6 +147,7 @@ test('a prompt image cannot hide an incomplete connected reference batch in the 
 for(const type of ['VideoGenerate','TextChat']) test(`${type} retains its existing aggregation limit in cached preview and public workflow execution`,async()=>{
  const {core,runner,target,requests,state}=fixture(),connections=structuredClone(state.connections);target.type=type;
  state.models[0].taskType=type==='VideoGenerate'?'video':'chat';state.models[0].protocol=type==='VideoGenerate'?'async-video-api':'openai';
+    if (type === 'TextChat') state.models[0] = bindChat(state.models[0], state.providers);
  assert.throws(()=>core.buildNodeRequestPreview(target.id),/最多接收 64 张/);
  await runner.runWorkflow({mode:'selected-only',selectedNodeIds:[target.id]});
  assert.match(target.executionFailure?.message||'',/最多接收 64 张/);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser } from './helpers/model-browser.mjs';
 import { uploadImageOriginal } from './helpers/image-upload.mjs';
 
 const session = {
@@ -53,8 +53,7 @@ test('Agent applies and runs an explicit shared-prompt image batch using the sel
                     if(body.messages){
                         batchChat.push(body);
                         if(batchChat.length===1)await new Promise(resolve=>window.resumeBatchChat=resolve);
-                        const reply=batchChat.length===1?{intent:'clarify',message:'请明确指定方案使用的画布参考图'}:
-                            {intent:'generate',canvasBatch:{prompt:${JSON.stringify(prompt)}}};
+        const reply={intent:'generate',canvasBatch:{prompt:${JSON.stringify(prompt)}}};
                         return Response.json({choices:[{message:{content:JSON.stringify(reply)}}]});
                     }
                     batchImages.push(body);
@@ -80,7 +79,7 @@ test('Agent applies and runs an explicit shared-prompt image batch using the sel
         assert.equal(await app.evaluate("document.getElementById('blue').classList.contains('selected')"), false);
         await app.evaluate('window.resumeBatchChat()');
         await app.waitFor(`(${lastCard})?.querySelector('[role=status]')?.textContent.includes('执行结束')`);
-        assert.equal(await app.evaluate('batchChat.length'), 2);
+        assert.equal(await app.evaluate('batchChat.length'), 1);
         const requests = await app.evaluate('batchImages');
         assert.equal(requests.length, 2, 'run starts without a second user action');
         assert.deepEqual(requests.map(request => request.contents[0].parts.filter(part => part.inlineData).map(part => part.inlineData.data)).flat().sort(), [...images].sort());

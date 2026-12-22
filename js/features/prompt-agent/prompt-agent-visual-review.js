@@ -1,4 +1,4 @@
-import { createChatRequestPlan, requestChatCompletion } from '../execution/chat-request-plan.js';
+import { parseModelJson, createChatRequestPlan, requestChatCompletion } from '../execution/chat-request-plan.js';
 import { trackAgentRequest } from './prompt-agent-request.js';
 import { orderInputConnections } from '../../nodes/reference-image-ports.js';
 import { normalizeCanvasPlan } from './prompt-agent-canvas-plan.js';
@@ -113,7 +113,7 @@ function normalizeDiagnosis(raw) {
 }
 
 export async function requestVisualReview({ message, canvasContext, referenceImages, model, provider, workflowId, getCanvasImage = async () => null,
-    fetchRef = fetch, headers = {}, getHeaders, signal, recordRequest, onContextImages = () => {} }) {
+    fetchRef = fetch, signal, recordRequest, transport, onContextImages = () => {} }) {
     signal?.throwIfAborted();
     if (model?.capabilities?.imageInput === false) throw new Error('当前审图模型不支持图片输入，请切换多模态模型。');
     const targets = referenceImages.filter(image => image.visualReviewTarget);
@@ -135,14 +135,14 @@ export async function requestVisualReview({ message, canvasContext, referenceIma
     }
     onContextImages(contextImages);
     signal?.throwIfAborted();
-    const plan = createChatRequestPlan({ model, provider, protocol: model.protocol,
+    const plan = createChatRequestPlan({ model, provider,
         systemPrompt: '对照用户明确目标、原始提示词和实际提供的参考图检查成图。仅指出影响目标的可见偏差，给出图号、具体位置和证据。不要主观挑刺或强行提出修改。多图按顺序比较。不要执行生成或修改画布。返回 JSON 对象，matches 为判断依据字符串数组，issues 为具体偏差字符串数组。符合目标时 verdict 为 pass，issues 和 directions 为空数组，refinement 为空字符串。目标缺失或无法判断时 verdict 为 uncertain，在 matches 说明缺什么，不要编造。确有问题时 verdict 为 revise，directions 为修正方向字符串数组，refinement 为可直接使用的微调指令，点明改什么和保留什么。',
         messages: [{ role: 'user', content: `${message}\n上下文（图片先按审图目标顺序，然后为可用参考图）：${JSON.stringify(snapshot)}` }], media, capabilities: model.capabilities || {} });
     signal?.throwIfAborted();
-    const response = await trackAgentRequest(plan, () => requestChatCompletion(plan, { fetchRef, headers: getHeaders?.(plan) || headers, signal }),
+    const response = await trackAgentRequest(plan, () => requestChatCompletion(plan, { fetchRef, transport, signal }),
         { recordRequest, workflowId, purpose: 'visual-review', signal });
     let raw;
-    try { raw = JSON.parse(response.text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')); }
+    try { raw = parseModelJson(response.text); }
     catch { throw new Error('审图诊断未返回有效结果，请重试。'); }
     const diagnosis = normalizeDiagnosis(raw);
     const heading = { pass: '审图通过 · 建议保留原图', uncertain: '暂时无法判断 · 请补充目标或参考图', revise: '建议调整' }[diagnosis.verdict];

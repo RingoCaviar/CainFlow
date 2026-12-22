@@ -125,6 +125,7 @@ function normalizeCanvasPlan(plan, { interruptRunning, isCanvasPlanRunning }) {
     const restore = value => {
         delete value.historyId;
         if (!isCanvasPlanRunning(value.id)) {
+            for (const entry of value.modelOperations || []) if (entry.status === 'started') entry.status = 'unverified';
             for (const attempt of value.runs || []) {
                 if (attempt.status !== 'running') continue;
                 attempt.status = 'interrupted';
@@ -188,7 +189,7 @@ export function createPromptAgentConversationStore() {
     let sizeSettings = {};
     let thinkingSettings = { chat: {}, image: {} };
     let providerSettings = { chat: {}, image: {}, search: {} };
-    let searchSettings = { mode: 'auto', modelId: '' };
+    let searchSettings = { mode: 'off', modelId: '' };
     let referenceImages = [];
     let draft = { text: '', referenceImages: [] };
     let chatModelId = '';
@@ -328,7 +329,7 @@ export function createPromptAgentConversationStore() {
         if (creativeTask) snapshot.creativeTask = copySnapshot(creativeTask);
         if (Object.values(providerSettings).some(settings => Object.keys(settings).length)) snapshot.providerSettings = copySnapshot(providerSettings);
         if (Object.keys(thinkingSettings.chat).length || Object.keys(thinkingSettings.image).length) snapshot.thinkingSettings = copySnapshot(thinkingSettings);
-        if (searchSettings.mode !== 'auto' || searchSettings.modelId) snapshot.searchSettings = { ...searchSettings };
+        if (searchSettings.mode !== 'off' || searchSettings.modelId) snapshot.searchSettings = { ...searchSettings };
         if (imageModelId) snapshot.imageModelId = imageModelId;
         if (Object.keys(sizeSettings).length) snapshot.sizeSettings = copySnapshot(sizeSettings);
         if (contextSummary) {
@@ -499,7 +500,7 @@ export function createPromptAgentConversationStore() {
     }
 
     function setSearchSettings(value = {}) {
-        searchSettings = { mode: value?.mode === 'off' ? 'off' : 'auto', modelId: typeof value?.modelId === 'string' ? value.modelId.trim() : '' };
+        searchSettings = { mode: value?.mode === 'auto' ? 'auto' : 'off', modelId: typeof value?.modelId === 'string' ? value.modelId.trim() : '' };
     }
 
     const getThinking = (purpose, modelId) => clone(thinkingSettings[purpose]?.[modelId] || null) || undefined;

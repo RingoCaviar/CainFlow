@@ -1,5 +1,6 @@
 import { getGoogleImageCapabilities } from './google-image-capabilities.js';
-import { getOpenAIChatCapabilities } from './openai-chat-capabilities.js';
+import { boundThinking } from './model-runtime.js';
+import { legacyOpenAIThinking } from './openai-chat-capabilities.js';
 
 // Profiles describe wire contracts, not promises that a relay supports the same
 // upstream capabilities. OpenAI profiles were reviewed on 2026-11-11.
@@ -61,10 +62,16 @@ function automaticProfile(model, task, protocol, host) {
     if ((host === 'dashscope.aliyuncs.com' || host === 'dashscope-intl.aliyuncs.com') && ['qwen3.8-max', 'qwen3.8-flash', 'qwen3.7-plus', 'qwen3.6-plus', 'qwen3.5-plus'].includes(id)) return 'qwen';
     return '';
 }
-export function getThinkingCapability({ model = {}, provider = {}, task = model.taskType || 'chat', protocol = model.protocol } = {}) {
+export function getThinkingCapability(options = {}) {
+    const { model = {}, provider = {}, task = model.taskType || 'chat' } = options;
+    return task === 'chat' ? boundThinking(model, provider) : getLegacyThinkingCapability(options);
+}
+
+// Used only for migration and media profiles. Text execution resolves capabilities from the deployment.
+export function getLegacyThinkingCapability({ model = {}, provider = {}, task = model.taskType || 'chat', protocol = model.protocol } = {}) {
     const config = normalizeThinkingConfig(model.thinking);
     const configured = config?.providers?.[provider.id] || config?.profile || 'auto';
-    const official = task === 'chat' ? getOpenAIChatCapabilities({ model, provider, protocol }) : null;
+    const official = task === 'chat' ? legacyOpenAIThinking({ model, provider, protocol }) : null;
     const host = getThinkingHost(provider, protocol);
     const googleImage = task === 'image' && protocol === 'google' && host === 'generativelanguage.googleapis.com'
         ? getGoogleImageCapabilities(model.modelId)
@@ -102,14 +109,9 @@ export function resolveThinking(options, ...overrides) {
     if (mode === 'level' ? !capability.levels?.includes(value)
         : mode === 'budget' ? !Number.isSafeInteger(value) || value < capability.min || value > capability.max || !capability.max
         : mode === 'off' ? !capability.off : mode === 'dynamic' ? !capability.dynamic : mode === 'on' ? !capability.on : true) fail('思考档位或 Token 预算已失效，请重新设置');
-    let patch;
+    let patch = {};
     switch (capability.wire) {
-        case 'openai': patch = options.protocol === 'responses' ? { reasoning: { effort: value } } : { reasoning_effort: value }; break;
         case 'google-level': patch = { generationConfig: { thinkingConfig: { thinkingLevel: value } } }; break;
-        case 'google-budget': patch = { generationConfig: { thinkingConfig: { thinkingBudget: mode === 'off' ? 0 : mode === 'dynamic' ? -1 : value } } }; break;
-        case 'deepseek': patch = options.protocol === 'responses' ? { reasoning: { effort: mode === 'off' ? 'none' : mode === 'on' ? 'high' : value } }
-            : { thinking: { type: mode === 'off' ? 'disabled' : 'enabled' }, ...(mode === 'level' ? { reasoning_effort: value } : {}) }; break;
-        case 'qwen': case 'qwen-fixed': patch = { ...(capability.wire === 'qwen' ? { enable_thinking: mode !== 'off' } : {}), ...(mode === 'budget' ? { thinking_budget: value } : {}) }; break;
         case 'ttapi': patch = { thinking_level: value }; break;
     }
     return { capability, setting: { ...setting }, patch };

@@ -1,5 +1,7 @@
 # Keep Agent search evidence separate from conversation and image generation
 
+> As of stage 7, [ADR 0038](0038-unified-model-api.md) supersedes the routing and defaults below. Search uses the selected chat deployment, checks its effective capabilities before dispatch and requires native evidence. A saved explicit automatic preference is honored. With no saved choice, search starts off. Historical search model IDs cannot authorize a different deployment.
+
 Local issue: `prompt-agent#042`.
 
 Prompt Agent uses one explicit search round between the conversation model's intent response and its final reply. Gemini supplies native Google Search grounding; OpenAI supplies Responses `web_search`, including structured image results where supported. The conversation model continues to own the final reply and Prompt Plan. Keeping a separate search adapter preserves ordinary chat-node request formats and allows a dedicated search model without changing the conversation model.

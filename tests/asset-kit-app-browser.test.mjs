@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, writeFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
-import { withAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser } from './helpers/model-browser.mjs';
 
 test('asset kit displays managed images and inserts an independently owned file with undo', { timeout: 60000 }, async () => {
     const png = await readFile(new URL('./fixtures/reference-red.png', import.meta.url));

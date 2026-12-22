@@ -122,6 +122,11 @@ class ProxyHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
+        if self.path == '/api/model/bridge':
+            from backend.routes.model_routes import handle_model_post
+            if self._authorize_desktop_api():
+                handle_model_post(self)
+            return
         if canvas_mcp_routes.handle(self):
             return
         self._begin_request_log()

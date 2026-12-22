@@ -4,7 +4,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { withAppBrowser, reloadAppBrowser, delay, waitForAutosave } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser, delay, waitForAutosave } from './helpers/model-browser.mjs';
 
 const blueFile = fileURLToPath(new URL('./fixtures/reference-blue.png', import.meta.url));
 const blueHash = createHash('sha256').update(await readFile(blueFile)).digest('hex');
@@ -149,6 +149,6 @@ test('generated video is automatically saved and Agent cannot recreate retired S
         await app.waitFor("document.getElementById('prompt-agent-cancel').hidden&&document.getElementById('prompt-agent-messages').textContent.includes('节点类型 ImageSave 仅支持基础画布操作')");
         assert.equal(await app.evaluate("document.querySelectorAll('.prompt-agent-canvas-plan').length"), 0);
         assert.deepEqual(await graph(app), beforeRejected);
-        assert.deepEqual(await app.evaluate("typedMediaRequests.map(request=>request.kind)"), ['video', 'poll', 'chat', 'chat']);
+        assert.deepEqual(await app.evaluate("typedMediaRequests.map(request=>request.kind)"), ['video', 'poll', 'chat']);
     });
 });

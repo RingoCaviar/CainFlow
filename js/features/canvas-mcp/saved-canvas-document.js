@@ -29,7 +29,7 @@ function configuredImages(models, providers) {
     return getAvailablePromptAgentImageModels(models, providers).map(model => ({
         id: model.id, name: model.name, modelId: model.modelId,
         providers: getModelProviders(model, providers)
-            .filter(provider => String(provider.endpoint || '').trim() && String(provider.apikey || '').trim())
+            .filter(provider => String(provider.endpoint || '').trim() && (provider.modelAccess?.targets?.some(t => t.operation === 'create') || String(provider.apikey || '').trim()))
             .map(provider => {
                 const protocol = getEffectiveProtocol(model, provider);
                 const { parameters: { count, ...parameters }, maxReferences } = imageParameterCapabilities(model, provider);

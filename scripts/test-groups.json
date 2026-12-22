@@ -17,6 +17,16 @@
     "tooling"
   ],
   "rules": [
+    {
+      "pattern": "^(js/features/model-api/|tests/fixtures/model-api/.*\\.mjs$)",
+      "tests": [
+        "tests/model-api-chat.test.mjs",
+        "tests/model-api-chat-loop.test.mjs",
+        "tests/model-api-families.test.mjs",
+        "tests/model-api-extension.test.mjs",
+        "tests/model-api-boundaries.test.mjs"
+      ]
+    },
     {"pattern": "^css/themes(?:/[^/]+)?\\.css$", "tests": ["tests/theme-color-audit-browser.test.mjs", "tests/theme-live-color-audit-browser.test.mjs", "tests/menu-dialog-theme-visual.test.mjs", "tests/settings-theme-visual.test.mjs", "tests/prompt-agent-result-preview-theme-browser.test.mjs", "tests/prompt-agent-compact-controls-app-browser.test.mjs", "tests/node-parameter-style-matrix-browser.test.mjs", "tests/image-prompt-source-layout-theme-browser.test.mjs"]},
     {"pattern": "^tests/visual-baselines/menu-dialog-theme-surface/", "tests": ["tests/menu-dialog-theme-visual.test.mjs"]},
     {"pattern": "^tests/visual-baselines/settings-theme-surface/", "tests": ["tests/settings-theme-visual.test.mjs"]},
@@ -514,6 +524,80 @@
     "tests/missing-media-action-browser.test.mjs": {"tier": "fast", "groups": ["media"]},
     "tests/missing-media-actions.test.mjs": {"tier": "fast", "groups": ["media"]},
     "tests/missing-media-integrity.test.mjs": {"tier": "fast", "groups": ["media"]},
+    "tests/model-api-contracts.test.mjs": {
+      "tier": "fast", "groups": ["protocol"],
+      "sources": ["js/features/model-api/contracts/chat-request.js", "js/features/model-api/contracts/values.js"]
+    },
+    "tests/model-api-profiles.test.mjs": {
+      "tier": "fast", "groups": ["protocol"],
+      "sources": [
+        "js/features/model-api/contracts/values.js",
+        "js/features/model-api/profiles/registry.js",
+        "js/features/model-api/profiles/capabilities.js"
+      ]
+    },
+    "tests/model-api-resolver.test.mjs": {
+      "tier": "fast", "groups": ["protocol"],
+      "sources": [
+        "js/features/model-api/contracts/values.js",
+        "js/features/model-api/contracts/chat-request.js",
+        "js/features/model-api/profiles/registry.js",
+        "js/features/model-api/profiles/capabilities.js",
+        "js/features/model-api/resolution/plan.js",
+        "js/features/model-api/resolution/resolver.js",
+        "js/features/model-api/resolution/parameters.js"
+      ]
+    },
+    "tests/model-api-migration.test.mjs": {
+      "tier": "integration", "groups": ["protocol"],
+      "sources": [
+        "js/features/model-api/contracts/values.js",
+        "js/features/model-api/profiles/registry.js",
+        "js/features/model-api/profiles/capabilities.js",
+        "js/features/model-api/migration/bindings.js",
+        "js/features/model-api/migration/preflight.js"
+      ]
+    },
+    "tests/model-api-transport.test.mjs": {
+      "tier": "integration", "groups": ["protocol"],
+      "sources": ["js/features/model-api/transport/frames.js","js/features/model-api/transport/client.js","js/features/model-api/contracts/values.js"]
+    },
+    "tests/model-api-policy.test.mjs": {
+      "tier": "fast", "groups": ["protocol"],
+      "sources": ["js/features/model-api/execution/execution.js","js/features/model-api/execution/journal.js","js/features/model-api/execution/policy.js","js/features/model-api/transport/frames.js","js/features/model-api/contracts/values.js"]
+    },
+    "tests/model-api-execution.test.mjs": {
+      "tier": "integration", "groups": ["protocol"],
+      "sources": ["js/features/model-api/execution/execution.js","js/features/model-api/execution/journal.js","js/features/model-api/execution/policy.js","js/features/model-api/transport/frames.js","js/features/model-api/contracts/values.js","js/features/model-api/transport/client.js"]
+    },
+    "tests/model-api-chat.test.mjs": {"tier": "fast", "groups": ["protocol"]},
+    "tests/model-api-chat-loop.test.mjs": {"tier": "integration", "groups": ["protocol"]},
+    "tests/model-api-families.test.mjs": {"tier": "fast", "groups": ["protocol"]},
+    "tests/model-api-extension.test.mjs": {"tier": "fast", "groups": ["protocol"]},
+    "tests/model-media-plan.test.mjs": {"tier": "fast", "groups": ["media", "protocol"], "sources": ["js/features/model-api/media/plan.js", "js/features/execution/media-input-plan.js", "js/nodes/universal-input-policy.js"]},
+    "tests/model-media-bridges.test.mjs": {"tier": "integration", "groups": ["media", "protocol", "canvas"], "sources": ["js/features/model-api/media/plan.js", "js/features/execution/media-input-plan.js", "js/features/execution/provider-access.js", "js/features/execution/image-request-plan.js", "js/features/canvas-mcp/saved-canvas-provider-execution.js"]},
+    "tests/model-media-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "sources": ["js/features/execution/media-input-plan.js", "js/nodes/universal-input-policy.js"]},
+    "tests/model-media-results.test.mjs": {"tier": "integration", "groups": ["media", "workflow"], "sources": ["js/features/model-api/media/results.js", "js/features/execution/image-delivery.js", "js/features/execution/seedream-group-response.js", "js/features/execution/workflow-runner.js", "js/features/execution/concurrent-request-status-ui.js"]},
+    "tests/model-media-tasks.test.mjs": {"tier": "integration", "groups": ["media", "workflow"], "sources": ["js/features/model-api/media/tasks.js", "js/features/execution/media-task-runtime.js", "js/features/execution/async-media-execution.js", "js/features/canvas-mcp/saved-canvas-provider-execution.js", "js/features/canvas-mcp/saved-canvas-worker.mjs", "js/features/workflow/workflow-runtime-manager.js"]},
+    "tests/model-api-boundaries.test.mjs": {"tier": "fast", "groups": ["protocol"]},
+    "tests/model-runtime-canvas.test.mjs": {"tier":"integration","groups":["canvas","agent","protocol"],"sources":["js/features/canvas-mcp/saved-canvas-worker.mjs"]},
+    "tests/model-runtime-access.test.mjs": {"tier":"integration","groups":["protocol","settings","canvas"],"sources":["js/features/execution/provider-access.js","js/features/execution/async-media-execution.js","js/features/settings/protocol-developer-panel.js"]},
+    "tests/model-runtime-agent.test.mjs": {"tier":"integration","groups":["agent","protocol"]},
+    "tests/model-runtime.test.mjs": {"tier":"fast","groups":["protocol","nodes"],"sources":["scripts/benchmark-model-api.mjs","js/features/execution/model-runtime.js","tests/fixtures/model-api/consumer.mjs"]},
+    "tests/model-cutover.test.mjs": {"tier":"integration","groups":["settings","protocol"],"sources":["js/features/settings/model-cutover.js","js/features/persistence/workflow-model-resolver.js"]},
+    "tests/model-library.test.mjs": {"tier":"fast","groups":["settings","protocol"],"sources":["js/features/model-api/profiles/library.js"]},
+    "tests/model-library-integration.test.mjs": {"tier":"integration","groups":["settings","protocol"],"sources":["js/features/settings/model-library.js"]},
+    "tests/model-library-app-browser.test.mjs": {"tier":"browser","groups":["settings","protocol"],"sources":["js/features/settings/model-library.js"]},
+    "tests/model-runtime-app-browser.test.mjs": {"tier":"browser","groups":["protocol","nodes"],"sources":["tests/helpers/model-browser.mjs","js/features/execution/model-runtime.js","js/features/execution/execution-core.js"]},
+    "tests/model-api-events.test.mjs": {
+      "tier": "fast", "groups": ["protocol"],
+      "sources": [
+        "js/features/model-api/contracts/values.js",
+        "js/features/model-api/responses/aggregate.js",
+        "js/features/model-api/responses/blocks.js",
+        "js/features/model-api/responses/structured.js"
+      ]
+    },
     "tests/model-settings-simplification-browser.test.mjs": {"tier": "browser", "groups": ["protocol", "settings"], "sources": ["js/features/settings/settings-dialogs.js"]},
     "tests/modeless-canvas-shortcuts.test.mjs": {"tier": "fast", "groups": ["protocol", "settings", "canvas", "ui"]},
     "tests/modeless-panel-policy.test.mjs": {"tier": "fast", "groups": ["protocol", "settings", "ui"]},
@@ -675,6 +759,14 @@
     "tests/test_database_compaction.py": {"tier": "python", "groups": ["backend"]},
     "tests/test_deleted_node_media.py": {"tier": "python", "groups": ["media", "nodes", "backend"]},
     "tests/test_canvas_mcp_bridge.py": {"tier": "python", "groups": ["canvas", "backend"], "sources": ["canvas_mcp.py", "js/package.json", "js/features/canvas-mcp/saved-canvas-worker.mjs", "js/features/canvas-mcp/saved-canvas-document.js", "js/features/canvas-mcp/saved-canvas-visual-review.js", "js/features/canvas-mcp/canvas-history-import.js", "js/features/workflow/asset-kit-actions.js", "backend/services/asset_kit_service.py", "backend/services/canvas_mcp_app_data.py", "backend/services/canvas_mcp_storage.py", "backend/services/svg_image.py"]},
+    "tests/test_model_gateway.py": {
+      "tier": "python", "groups": ["backend", "protocol"],
+      "sources": ["backend/services/model_credentials.py","backend/services/model_gateway.py","backend/services/security_service.py"]
+    },
+    "tests/test_model_bridges.py": {
+      "tier": "python", "groups": ["backend", "protocol"],
+      "sources": ["backend/routes/settings_routes.py","backend/services/legacy_model_access.py","backend/routes/storage_routes.py","backend/services/storage_service.py","backend/routes/model_routes.py","backend/services/model_gateway.py","backend/handler.py","backend/services/canvas_mcp_bridge.py","backend/services/canvas_mcp_worker.py","tests/test_model_gateway.py"]
+    },
     "tests/test_proxy_event_stream.py": {"tier": "python", "groups": ["backend", "protocol"], "sources": ["backend/services/proxy_service.py"]},
     "tests/test_canvas_mcp_app_data.py": {"tier": "python", "groups": ["canvas", "backend"], "sources": ["backend/services/canvas_mcp_app_data.py", "backend/services/canvas_mcp_worker.py", "js/features/canvas-mcp/saved-canvas-worker.mjs"]},
     "tests/test_canvas_mcp_storage.py": {"tier": "python", "groups": ["canvas", "backend", "workflow"], "sources": ["backend/services/canvas_mcp_storage.py", "backend/services/canvas_mcp_bridge.py", "js/features/canvas-mcp/saved-canvas-worker.mjs", "js/features/canvas-mcp/saved-canvas-execution.js"]},

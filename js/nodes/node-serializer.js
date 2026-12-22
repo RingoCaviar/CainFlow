@@ -66,6 +66,9 @@ export function createNodeSerializer({ state, documentRef }) {
             };
             if (node.isSucceeded === true && hasNodeReusableResult(node)) serialized.isSucceeded = true;
             if (node.data?.thinking) serialized.thinking = JSON.parse(JSON.stringify(node.data.thinking));
+            if (node.data?.modelDrafts) serialized.modelDrafts = structuredClone(node.data.modelDrafts);
+            if (node.data?.mediaTaskBinding) serialized.mediaTaskBinding = structuredClone(node.data.mediaTaskBinding);
+            if (node.data?.mediaResult) serialized.mediaResult = structuredClone(node.data.mediaResult);
             if (node.data?.imagePromptMentions?.length) serialized.imagePromptMentions = normalizePromptImageMentions(node.data.imagePromptMentions);
             if (node.isClone === true && typeof node.cloneSourceId === 'string' && node.cloneSourceId) {
                 serialized.isClone = true;
@@ -366,6 +369,8 @@ export function createNodeSerializer({ state, documentRef }) {
             notes: serializeNotes(),
             providers: state.providers,
             models: state.models,
+            modelLibrary: state.modelLibrary,
+            modelMigration: state.modelMigration,
             nodeDefaults: state.nodeDefaults,
             themeId: state.themeId,
             notificationsEnabled: state.notificationsEnabled,

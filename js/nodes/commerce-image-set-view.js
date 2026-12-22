@@ -25,7 +25,7 @@ import { createCommerceShotReferenceControls } from '../features/ecommerce-image
 import { hasCommerceStyleReferenceChange, projectCommerceStyleReferences } from '../features/ecommerce-image-set/commerce-shot-references.js';
 import { getCommerceImageConfigurationIssue } from '../features/execution/commerce-run-preflight.js';
 import { getEffectiveProtocol, getModelProviders, getModelsForTask } from '../features/execution/provider-request-utils.js';
-import { getOpenAIChatCapabilities } from '../features/execution/openai-chat-capabilities.js';
+import { canUseBoundModel } from '../features/execution/model-runtime.js';
 import { confirmAction } from '../features/ui/app-dialogs.js';
 
 const shotGroups = [['gallery', '主副图'], ['detail', '详情图']];
@@ -369,14 +369,13 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
 
     function modelOptions(task, modelId, providerId) {
         const providers = state.providers || [];
-        const models = getModelsForTask(state.models || [], task).filter(model => getModelProviders(model, providers).some(provider => (
-            task !== 'chat' || (model.capabilities?.imageInput !== false
-                && getOpenAIChatCapabilities({ model, provider, protocol: getEffectiveProtocol(model, provider) })?.imageInput !== false)
-        )));
+        const compatibleWith = model => getModelProviders(model, providers).filter(provider => {
+            if (task !== 'chat') return true;
+            return canUseBoundModel(model, provider, 'image');
+        });
+        const models = getModelsForTask(state.models || [], task).filter(model => compatibleWith(model).length);
         const selected = models.find(model => model.id === modelId);
-        const compatible = selected ? getModelProviders(selected, providers).filter(provider => (
-            task !== 'chat' || getOpenAIChatCapabilities({ model: selected, provider, protocol: getEffectiveProtocol(selected, provider) })?.imageInput !== false
-        )) : [];
+        const compatible = selected ? compatibleWith(selected) : [];
         return { models, providers: compatible, ready: compatible.some(provider => provider.id === providerId) };
     }
 

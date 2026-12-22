@@ -1,16 +1,19 @@
 import test from 'node:test';
+import { withFixtureGateway } from './fixtures/model-api/consumer.mjs';
 import assert from 'node:assert/strict';
 import {
     COMMERCE_IMAGE_SET_PRESETS, COMMERCE_SHOT_CANDIDATE_LIMIT, appendCommerceSceneShot,
     buildCommerceImageSetImagePrompt, confirmCommerceSceneShot,
-    createCommerceImageSetPlan, commerceImageSetPlanningSettingsKey, commerceImageSetSourceKey, commerceShotPlanKey,
+    createCommerceImageSetPlan as plan, commerceImageSetPlanningSettingsKey, commerceImageSetSourceKey, commerceShotPlanKey,
     getCommerceImageSetCandidateAssetKeys, getCommerceImageSetHistoryAssetKeys, getCommerceSceneSummary,
     getCommerceShotCandidates, getGeneratableCommerceImageSetShots,
     getRunnableCommerceImageSetShots, getUnfinishedCommerceImageSetShots, normalizeCommerceImageSetPlan,
     isCommerceShotImageStale, normalizeCommerceImageSetState, preserveCommerceImageSetExportResults,
-    rememberCommerceShotCandidate, removeCommerceSceneShot, restoreCommerceShotCandidateDraft, reviseCommerceDetailPage, setCommerceShotFinalized,
+    rememberCommerceShotCandidate, removeCommerceSceneShot, restoreCommerceShotCandidateDraft, reviseCommerceDetailPage as revise, setCommerceShotFinalized,
     updateCommerceProductInfoField, updateCommerceSceneDescription
 } from '../js/features/ecommerce-image-set/commerce-image-set-plan.js';
+const createCommerceImageSetPlan = withFixtureGateway(plan);
+const reviseCommerceDetailPage = withFixtureGateway(revise);
 import { getCommerceShotCopy } from '../js/features/ecommerce-image-set/commerce-shot-copy.js';
 
 const references = ['data:image/png;base64,aGVsbG8='];
@@ -325,7 +328,7 @@ test('the platform-aware planner sends the original product photo and returns an
         }
     });
     assert.equal(request.path, '/proxy');
-    assert.equal(request.headers.Authorization, 'Bearer test');
+    assert.equal(request.headers.Authorization, undefined);
     const systemPrompt = request.body.messages.find(message => message.role === 'system').content;
     assert.match(systemPrompt, /展示目标、核心构图意图/);
     assert.match(systemPrompt, /文字布局.*位置、对齐、层级、字体风格和字色/);

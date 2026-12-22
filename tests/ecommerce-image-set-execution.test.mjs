@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { bindChat, fixtureGateway } from './fixtures/model-api/consumer.mjs';
 import { readFile } from 'node:fs/promises';
 import {
     appendCommerceSceneShot, confirmCommerceSceneShot, getCommerceShotCandidates, isCommerceShotImageStale,
@@ -53,15 +54,18 @@ function createCommerceExecutionFixture({ failedRole, selectedShotIds = ['main',
         nodes.set('preview', { id: 'preview', type: 'ImagePreview' });
         connections.push({ from: { nodeId: node.id, port: 'image' }, to: { nodeId: 'preview', port: 'image' } });
     }
-    const core = createExecutionCoreApi({
-        state: {
+    const state = {
             nodes, connections,
             models: [
                 { id: 'vision', name: 'Vision', modelId: 'gemini-2.5-flash', taskType: 'chat', protocol: 'google', providerIds: ['provider'] },
                 { id: 'image', name: 'Image', modelId: imageModel, taskType: 'image', protocol: imageProtocol, providerIds: ['provider'] }
             ],
             providers: [{ id: 'provider', endpoint: 'https://fixture.test', apikey: 'fixture-key' }]
-        },
+    };
+    state.models = state.models.map(m => bindChat(m, state.providers));
+    const gateway = fixtureGateway(state.models, upstream);
+    const core = createExecutionCoreApi({
+        state,
         referenceImageCatalog, syncImagePreviewNode,
         nodeConfigs: {}, documentRef: { getElementById: () => null }, windowRef: { requestAnimationFrame: noop },
         dataURLtoBlob: source => new Blob([Buffer.from(source.split(',')[1], 'base64')], { type: 'image/png' }),
@@ -87,7 +91,9 @@ function createCommerceExecutionFixture({ failedRole, selectedShotIds = ['main',
                 return { asset_key };
             });
         },
-        fetchRef: async (url, { body, signal }) => {
+        fetchRef: (url, options) => url === '/api/model/bridge' ? gateway(url, options) : upstream(url, options)
+    });
+    async function upstream(url, { body, signal }) {
             assert.equal(url, '/proxy');
             const multipart = body instanceof FormData;
             const request = multipart ? null : JSON.parse(body);
@@ -114,7 +120,6 @@ function createCommerceExecutionFixture({ failedRole, selectedShotIds = ['main',
             if (multipart) return Response.json({ data: [{ b64_json: data }] });
             return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data } }] } }] });
         }
-    });
     const execute = (action, image = reference, commerceShotId, signal = new AbortController().signal, options = {}) => core.executeNode(
         node, { referenceImages: image ? [image] : [], ...(typedStyleReference ? { styleReferenceImages: [typedStyleReference.url] } : {}) },
         signal, { commerceAction: action, commerceShotId, ...options });

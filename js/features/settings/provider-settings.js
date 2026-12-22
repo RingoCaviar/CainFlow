@@ -105,6 +105,10 @@ export function createProviderSettings({ ctx, store, dialogs, getDeps }) {
 
     function syncModelProviderBindings(model) {
         const rawProviderIds = getModelProviderIds(model);
+        if (model.modelApi !== undefined) {
+            model.providerId = rawProviderIds[0] || '';
+            return rawProviderIds;
+        }
         const providerIds = rawProviderIds.filter((providerId) => (
             state.providers.some((provider) => provider.id === providerId)
         ));
@@ -181,7 +185,7 @@ export function createProviderSettings({ ctx, store, dialogs, getDeps }) {
             id: newProviderId,
             name: '新供应商',
             type: 'google',
-            apikey: '',
+            ...(state.modelMigration ? { modelAccess: { targets: [] } } : { apikey: '' }),
             endpoint: 'https://generativelanguage.googleapis.com',
             autoComplete: true
         });
@@ -212,6 +216,7 @@ export function createProviderSettings({ ctx, store, dialogs, getDeps }) {
             const isCollapsed = store.providerCollapseState.get(prov.id) !== false;
             const controlId = `provider-${encodeURIComponent(prov.id)}`;
             const toggleLabel = `${isCollapsed ? '展开' : '收起'}供应商配置：${getSafeProviderName(prov)}`;
+            const stored = prov.apikey?.startsWith('cf-local-ref-');
             const el = documentRef.createElement('div');
             el.className = `api-config-card provider-config-card${isCollapsed ? ' is-collapsed' : ''}`;
             el.dataset.providerId = prov.id;
@@ -236,7 +241,7 @@ export function createProviderSettings({ ctx, store, dialogs, getDeps }) {
                             <label for="${controlId}-apikey">API 密钥</label>
                             <form class="password-wrapper" onsubmit="return false;">
                                 <input type="text" value="${dialogs.escapeHtml(prov.name || '')}" autocomplete="username" tabindex="-1" aria-hidden="true" style="position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;" />
-                                <input id="${controlId}-apikey" type="password" value="${prov.apikey}" placeholder="API Key" data-id="${prov.id}" data-field="apikey" spellcheck="false" autocomplete="new-password" />
+                                <input id="${controlId}-apikey" type="password" value="${prov.modelAccess === undefined && !stored ? dialogs.escapeHtml(prov.apikey || '') : ''}" ${prov.modelAccess === undefined ? (stored ? 'placeholder="已保存，输入新密钥以替换"' : 'placeholder="API Key"') : 'disabled placeholder="由本机网关管理"'}  data-id="${prov.id}" data-field="apikey" spellcheck="false" autocomplete="new-password" />
                                 <button type="button" class="eye-toggle-btn" data-id="${prov.id}" title="显示/隐藏密钥">
                                     <svg class="icon-xs"><use href="#icon-eye"/></svg>
                                 </button>
@@ -303,6 +308,12 @@ export function createProviderSettings({ ctx, store, dialogs, getDeps }) {
                         showToast(validation.message, 'error');
                         return;
                     }
+                    if (prov.apikey?.startsWith('cf-local-ref-') && validation.sanitized !== prov.endpoint) {
+                        event.target.value = prov.endpoint;
+                        updatePreview(id);
+                        showToast('请先输入新密钥，再变更已保存凭据的供应商地址。', 'warning');
+                        return;
+                    }
                     prov.endpoint = validation.sanitized;
                     event.target.value = validation.sanitized;
                 } else {
@@ -342,6 +353,7 @@ export function createProviderSettings({ ctx, store, dialogs, getDeps }) {
                 const deps = getDeps();
                 state.providers = state.providers.filter((candidate) => candidate.id !== providerId);
                 state.models.forEach((model) => {
+                    if (model.modelApi !== undefined) return;
                     model.providerIds = getModelProviderIds(model).filter((id) => id !== providerId);
                     syncModelProviderBindings(model);
                 });

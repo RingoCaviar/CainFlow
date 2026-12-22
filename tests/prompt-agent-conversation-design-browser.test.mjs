@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { withAppBrowser, delay, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser, delay, reloadAppBrowser } from './helpers/model-browser.mjs';
 import { runUiFixture } from './helpers/ui-browser-fixture.mjs';
 
 test('late context images update the recreated visible workflow message after A to B to A', async () => {

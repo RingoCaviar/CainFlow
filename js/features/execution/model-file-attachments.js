@@ -37,7 +37,7 @@ export function modelFileRejection(files, status) {
 }
 
 export function googleFileAttachmentParts(files) {
-    return files.map(({ mimeType, data }) => ({ inlineData: { mimeType, data } }));
+    return files.map(({ mimeType, data, fileUri }) => fileUri ? { fileData: { mimeType, fileUri } } : { inlineData: { mimeType, data } });
 }
 
 export function previewFileAttachments(files) {
