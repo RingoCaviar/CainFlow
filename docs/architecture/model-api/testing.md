@@ -2,6 +2,21 @@
 
 [实施计划](implementation.md) · [项目测试规则](../../testing.md)
 
+## L0 同协议供应商接入验收
+
+在 Windows 隔离会话中先迁移原供应商，再给同一个逻辑模型增加第二个 OpenAI Chat 兼容供应商。两台[本机模拟服务](../../../tests/fixtures/model-api/relay.mjs)使用不同端口、路径和虚构凭据。保留原有 `openai-chat` 协议和通用能力配置，模型代码为 `Cedar.Spring-07`。本次接入只增加供应商、绑定和端点授权，应用代码零改动。
+
+1. 在「设置 → API 相关」添加供应商。示例使用完整地址，路径为 `/tenant/blue/dialogue:generate`，关闭自动补全。展开原模型，在「绑定供应商」中勾选新供应商，保留原供应商。
+2. 在「本机凭据与部署迁移」选择新供应商，填写本机凭据，检查目标后确认授权。此步骤不调用上游。[浏览器用例](../../../tests/model-provider-onboarding-app-browser.test.mjs)刷新后选择新供应商运行文本节点，核对实际路径、身份、原样别名和单次请求。
+3. [跨入口用例](../../../tests/model-provider-onboarding.test.mjs)重启隔离后端，分别用完整 JSON 与 SSE 执行文本、Agent 和已保存画布。每种模式各 3 次请求。文本和 MCP 请求体与预览一致，正文及用量相同。Agent 返回经过解析的相同消息。MCP 从桌面已保存的文本节点读取绑定，`edit_canvas` 的显式模型选择仅适用于生图步骤。
+4. 预览后撤销新供应商的授权，三个入口都应失败，两台上游均无新增请求。手动选择原供应商仍能成功。[异步图片恢复](../../../tests/image-async-resume-app-browser.test.mjs)另行验证切换后只查原任务，不重新创建。
+
+使用下列命令单独复验新增用例。需要 Windows 本机凭据保护、项目 Python 环境和 Chromium。测试不读取个人会话，不调用真实供应商。
+
+```text
+node scripts/run-tests.mjs --mode daily --python .venv/Scripts/python.exe --changed tests/model-provider-onboarding.test.mjs --changed tests/model-provider-onboarding-app-browser.test.mjs
+```
+
 ## 阶段 8 的媒体验收
 
 2026-12-21 在 Windows 工作区按 #019 至 #021 的影响范围定向验证。使用隔离工作流、虚构凭据、模拟传输和本机回环服务。未运行全量发布回归，未调用付费接口。

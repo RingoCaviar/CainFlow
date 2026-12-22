@@ -9,6 +9,19 @@ import {
 } from '../js/features/media/workflow-media-ownership-commit.js';
 import { getSnapshotMediaKeys } from '../js/features/persistence/snapshot-media-keys.js';
 
+test('interrupted replacements keep ownership through snapshots without becoming output slots', () => {
+    const fields = { mediaAssetKeys: ['media:formal'], interruptedMediaResult: { items: [
+        { index: 0, status: 'success', assetId: 'media:staged' }, { index: 1, status: 'unknown' }
+    ] } };
+    for (const shape of [fields, { data: fields }]) {
+        const node = { id: 'draw', type: 'ImageGenerate', ...shape };
+        const keys = ['media:formal', 'media:staged'];
+        assert.deepEqual(collectWorkflowMediaOwnerLists({ nodes: [node] })[0].assetKeys, keys);
+        assert.deepEqual(getSnapshotMediaKeys(node), keys);
+        assert.deepEqual(getSnapshotMediaKeys(node, { includeInterrupted: false }), ['media:formal']);
+    }
+});
+
 test('batch experiments retain every result and the original reference independently of selection', () => {
     const node = { id: 'matrix', type: 'BatchSweep', mediaAssetKeys: ['media:one', 'media:two'], batchSweepRound: {
         id: 'round', referenceIdentities: [{ assetKey: 'media:reference' }], selectedResultIds: ['second']

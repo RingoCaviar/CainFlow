@@ -1,4 +1,4 @@
-import { requestAccess, requestMedia } from './provider-access.js';
+import { isUncertainDelivery, requestAccess, requestMedia } from './provider-access.js';
 import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl, originalFileRequestHeaders } from '../workflow/file-import.js';
 import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileMime, modelFileRejection, prepareModelFileAttachments, previewFileAttachments } from './model-file-attachments.js';
 import { normalizeVisualStyle, resolveVisualStyle, visualStyleKey, VISUAL_STYLE_FIELDS } from '../visual-style/visual-style.js';
@@ -333,7 +333,7 @@ export function createExecutionCoreApi({
     }
 
     function isRetryableRequestError(error) {
-        if (error?.deliveryStage || error?.modelApiFailure) return false;
+        if (error?.deliveryStage || error?.modelApiFailure || isUncertainDelivery(error)) return false;
         if (error?.serverResponse) return true;
         if (error?.name === 'TypeError') return true;
         const message = String(error?.message || '').toLowerCase();
@@ -573,7 +573,7 @@ export function createExecutionCoreApi({
     }
 
     async function runSeedreamGroup(node, body, { executionContext, delivery, prepared, singleRetry, prompt, modelCfg,
-        apiCfg, protocol, generationCount, headers, url, signal }) {
+        apiCfg, protocol, generationCount, headers, url, signal, firstByteTimeoutMs }) {
         const { id } = node;
         const run = executionContext.seedreamRun || {};
         const workflowId = getActiveWorkflowId();
@@ -620,7 +620,7 @@ export function createExecutionCoreApi({
             node.data.mediaResult = members.at(-1).metadata.group.result;
             node.data.seedreamResults = members.map(item => item.metadata);
             node.generationAttemptIncomplete = members.some(item => item.metadata.group.failure || item.metadata.group.errors.length > 0);
-            node.preserveSeedreamResult = true;
+            node.preserveImageResult = true;
             onNodeResultUpdated(id);
             connectionProjection?.nodeGeometryChanged(id);
             scheduleSave();
@@ -634,7 +634,7 @@ export function createExecutionCoreApi({
             if (!prepared) logRequestToPanel('请求发送: ' + modelCfg.name, url, body, { nodeId: id, providerType: protocol });
             const results = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                 node.seedreamRequestSubmitted = true;
-                const response = await requestMedia(fetchRef, apiCfg, url, 'create', { method: 'POST', headers, body: JSON.stringify(body), signal });
+                const response = await requestMedia(fetchRef, apiCfg, url, 'create', { method: 'POST', headers, body: JSON.stringify(body), signal, firstByteTimeoutMs });
                 if (!response.ok) {
                     const text = await response.text();
                     const context = buildProviderErrorContext(apiCfg, modelCfg, url);
@@ -2687,7 +2687,7 @@ export function createExecutionCoreApi({
 
                 const requestPlan = createImageRequestPlan({ model: modelCfg, provider: apiCfg, settings, prompt, inputs,
                     thinking: node.data?.thinking, referenceFirst: prepared?.referenceFirst });
-                const { protocol, asyncImage, edit: isOpenAiImageEdit, url } = requestPlan;
+                const { protocol, asyncImage, edit: isOpenAiImageEdit, url, firstByteTimeoutMs } = requestPlan;
                 const isGoogle = protocol === 'google';
                 const isTtapi = protocol === 'ttapi';
                 const isTtapiOpenAi = protocol === 'ttapi-openai';
@@ -2727,7 +2727,7 @@ export function createExecutionCoreApi({
                 const seedreamBody = protocol === 'seedream' && requestPlan.buildBody(attachments);
                 if (seedreamBody && isSeedreamMultiResult(seedreamBody)) {
                     return await runSeedreamGroup(node, seedreamBody, { executionContext, delivery: requestPlan.mediaPlan.profile.delivery, prepared, singleRetry,
-                        prompt, modelCfg, apiCfg, protocol, generationCount, headers, url, signal });
+                        prompt, modelCfg, apiCfg, protocol, generationCount, headers, url, signal, firstByteTimeoutMs });
                 }
                 const seedreamMetadata = [];
                     function finishImage(imageResult, index, metadata) {
@@ -2744,7 +2744,7 @@ export function createExecutionCoreApi({
                         }, signal);
                     }
                 if (!prepared && !singleRetry && !executionContext.concurrentExecution) {
-                    if (protocol === 'seedream') node.generationCompletedCount = 0;
+                    if (protocol === 'seedream' || node.preserveImageResult) node.generationCompletedCount = 0;
                     else resetImageGenerateRunOutputs(node);
                 }
                 if (!prepared && !singleRetry) {
@@ -2800,6 +2800,7 @@ export function createExecutionCoreApi({
                             }
 
                             const response = await requestMedia(fetchRef, apiCfg, url, 'create', {
+                                firstByteTimeoutMs,
                                 method: 'POST',
                                 headers,
                                 body: requestPayload,
@@ -2894,6 +2895,8 @@ export function createExecutionCoreApi({
                         throw abortRejection.reason;
                     }
                     const completedImages = normalizeImageList(generatedImages);
+                    const uncertain = rejectedRequests.find(result => isUncertainDelivery(result.reason));
+                    if (uncertain) throw uncertain.reason;
                     if (rejectedRequests.length > 0) {
                         if (prepared || singleRetry) throw rejectedRequests[0].reason;
                         node.generationAttemptIncomplete = true;
@@ -2927,6 +2930,7 @@ export function createExecutionCoreApi({
                     };
                 }
 
+                const replacement = [];
                 while (node.generationCompletedCount < generationCount) {
                     const nextGenerationIndex = node.generationCompletedCount + 1;
                     const currentRequestIndex = nextGenerationIndex - 1;
@@ -2966,6 +2970,7 @@ export function createExecutionCoreApi({
 
                     const requestResult = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                         const response = await requestMedia(fetchRef, apiCfg, url, 'create', {
+                            firstByteTimeoutMs,
                             method: 'POST',
                             headers,
                             body: requestPayload,
@@ -3037,31 +3042,16 @@ export function createExecutionCoreApi({
                         delete node.data.seedreamLastFailure;
                         node.data.seedreamResults = seedreamMetadata.slice();
                     }
-                    if (requestResult.recovered) {
-                        const generatedImages = getCanonicalImageList(node, { includeResizePreview: false }).slice(0, nextGenerationIndex);
-                        generatedImages[nextGenerationIndex - 1] = imageData;
-                        commitImageGenerateOutputs(node, generatedImages.slice(0, nextGenerationIndex), prompt, signal);
-                        executionContext.concurrentRequestStatus?.markRequestStatus?.(currentRequestIndex, 'success', null, imageData, requestResult.metadata);
-                        incrementNodeApiGenerationProgress(node, 1, {
-                            current: nextGenerationIndex,
-                            total: generationCount
-                        });
-                        await refreshDependentImageResizePreviews(id);
-                        if (getImageHistorySidebarActive()) renderHistoryList();
-                        node.generationCompletedCount = nextGenerationIndex;
-                        continue;
-                    }
-
-                    const generatedImages = getCanonicalImageList(node, { includeResizePreview: false }).slice(0, nextGenerationIndex);
-                    generatedImages[nextGenerationIndex - 1] = imageData;
-                    commitImageGenerateOutputs(node, generatedImages.slice(0, nextGenerationIndex), prompt, signal);
+                    // History is durable per member, but a pending batch must not update downstream previews.
+                    replacement.push(imageData);
+                    node.generationCompletedCount = nextGenerationIndex;
                     executionContext.concurrentRequestStatus?.markRequestStatus?.(currentRequestIndex, 'success', null, imageData, requestResult.metadata);
-                    incrementNodeApiGenerationProgress(node, 1, {
-                        current: nextGenerationIndex,
-                        total: generationCount
-                    });
-                    await refreshDependentImageResizePreviews(id);
+                    incrementNodeApiGenerationProgress(node, 1, { current: nextGenerationIndex, total: generationCount });
                     if (getImageHistorySidebarActive()) renderHistoryList();
+                    if (nextGenerationIndex === generationCount) {
+                        commitImageGenerateOutputs(node, replacement, prompt, signal);
+                        await refreshDependentImageResizePreviews(id);
+                    }
                 }
             } catch (err) {
                 if (prepared || singleRetry) throw err;

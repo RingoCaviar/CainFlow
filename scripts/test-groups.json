@@ -581,6 +581,14 @@
     "tests/model-media-tasks.test.mjs": {"tier": "integration", "groups": ["media", "workflow"], "sources": ["js/features/model-api/media/tasks.js", "js/features/execution/media-task-runtime.js", "js/features/execution/async-media-execution.js", "js/features/canvas-mcp/saved-canvas-provider-execution.js", "js/features/canvas-mcp/saved-canvas-worker.mjs", "js/features/workflow/workflow-runtime-manager.js"]},
     "tests/model-api-boundaries.test.mjs": {"tier": "fast", "groups": ["protocol"]},
     "tests/model-runtime-canvas.test.mjs": {"tier":"integration","groups":["canvas","agent","protocol"],"sources":["js/features/canvas-mcp/saved-canvas-worker.mjs"]},
+    "tests/model-provider-onboarding.test.mjs": {
+      "tier": "integration", "groups": ["settings", "protocol", "agent", "canvas"],
+      "sources": ["js/features/settings/model-cutover.js", "js/features/execution/model-runtime.js", "js/features/prompt-agent/prompt-agent-model.js", "js/features/canvas-mcp/saved-canvas-provider-execution.js", "js/features/canvas-mcp/saved-canvas-worker.mjs", "backend/routes/model_routes.py", "backend/services/model_gateway.py", "backend/services/model_credentials.py"]
+    },
+    "tests/model-provider-onboarding-app-browser.test.mjs": {
+      "tier": "browser", "groups": ["settings", "protocol", "nodes"],
+      "sources": ["js/features/settings/model-settings.js", "js/features/settings/provider-settings.js", "js/features/settings/model-cutover.js", "js/features/execution/model-runtime.js"]
+    },
     "tests/model-runtime-access.test.mjs": {"tier":"integration","groups":["protocol","settings","canvas"],"sources":["js/features/execution/provider-access.js","js/features/execution/async-media-execution.js","js/features/settings/protocol-developer-panel.js"]},
     "tests/model-runtime-agent.test.mjs": {"tier":"integration","groups":["agent","protocol"]},
     "tests/model-runtime.test.mjs": {"tier":"fast","groups":["protocol","nodes"],"sources":["scripts/benchmark-model-api.mjs","js/features/execution/model-runtime.js","tests/fixtures/model-api/consumer.mjs"]},
@@ -732,7 +740,7 @@
     "tests/selection-deselect-app-browser.test.mjs": {"tier": "browser", "groups": ["canvas"]},
     "tests/semantic-theme-skin.test.mjs": {"tier": "fast", "groups": ["theme"], "sources": [".impeccable/design.json"]},
     "tests/session-persistence-lifecycle.test.mjs": {"tier": "fast", "groups": ["workflow"]},
-    "tests/saved-canvas-execution.test.mjs": {"tier": "fast", "groups": ["canvas", "workflow"], "sources": ["js/features/execution/workflow-node-scheduler.js", "js/features/ecommerce-image-set/commerce-reference-revision.js", "js/features/canvas-mcp/saved-canvas-provider-execution.js", "js/features/execution/image-request-plan.js", "js/features/execution/openai-image-edit-form.js", "js/features/execution/workflow-execution-plan.js"]},
+    "tests/saved-canvas-execution.test.mjs": {"tier": "fast", "groups": ["canvas", "workflow"], "sources": ["js/features/execution/workflow-node-scheduler.js", "js/features/ecommerce-image-set/commerce-reference-revision.js", "js/features/canvas-mcp/saved-canvas-execution.js", "js/features/canvas-mcp/saved-canvas-provider-execution.js", "js/features/execution/image-request-plan.js", "js/features/execution/openai-image-edit-form.js", "js/features/execution/workflow-execution-plan.js"]},
     "tests/session-shutdown-persistence.test.mjs": {"tier": "fast", "groups": ["workflow", "desktop"]},
     "tests/session-undo-media-ownership.test.mjs": {"tier": "fast", "groups": ["workflow", "media"]},
     "tests/session-workflow-authority.test.mjs": {"tier": "fast", "groups": ["workflow"]},

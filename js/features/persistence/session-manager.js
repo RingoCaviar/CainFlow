@@ -87,12 +87,17 @@ export function createSessionManagerApi({
             const commerceOutputs = node.type === 'ECommerceImageSet'
                 ? (original.data?.mediaAssetKeys ?? original.mediaAssetKeys) : null;
             const outputKeys = Array.isArray(commerceOutputs) ? commerceOutputs
-                : getSnapshotMediaKeys(original, { includeCommerceHistory: false });
+                : getSnapshotMediaKeys(original, { includeCommerceHistory: false, includeInterrupted: false });
             const retained = outputKeys
                 .filter(key => key !== auxiliaryKey && !videoKeys.has(key) && available.has(key));
             const incompleteComparison = comparison && (!available.has(comparison.originalAssetKey) || !available.has(comparison.resultAssetKey));
             for (const holder of [node, node.data].filter(Boolean)) {
                 if (incompleteComparison) delete holder.productRetouchComparison;
+                const interrupted = holder.interruptedMediaResult;
+                if (Array.isArray(interrupted?.items)) {
+                    holder.interruptedMediaResult = { ...interrupted, items: interrupted.items.map(item =>
+                        item?.assetId && !available.has(item.assetId) ? { ...item, assetId: undefined, persistence: 'missing' } : item) };
+                }
                 const commerce = holder.commerceImageSet;
                 if (node.type === 'ECommerceImageSet' && commerce) {
                     // Retained output keys are all available; old missing positions no longer apply.

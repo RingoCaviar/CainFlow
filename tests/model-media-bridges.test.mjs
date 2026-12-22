@@ -17,10 +17,11 @@ test('canvas HTTP and saved MCP bind the same authorized file slot only during e
     const args = { model, provider, settings: {}, prompt: 'hello', inputs };
     const url = createImageRequestPlan(args).url;
     provider.modelAccess.targets.push(target('create', url));
-    const calls = [], chunks = new Map();
+    const calls = [], budgets = [], chunks = new Map();
     function bridge({ action, data }) {
         if (action === 'open') {
             calls.push(data.body);
+            budgets.push(data.firstByteTimeoutMs);
             const reply = data.body.operation === 'upload' ? { fileUri: 'https://relay.invalid/files/temporary' } :
                 { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'YWJj' } }] } }] };
             chunks.set(data.attemptId, btoa(JSON.stringify(reply)));
@@ -45,9 +46,24 @@ test('canvas HTTP and saved MCP bind the same authorized file slot only during e
     await generateSavedImages(node, inputs, { state, transport: createModelTransport(bridge), readAttachment: read,
         resolveMentions: (_, inputs, prompts) => ({ inputs, prompts }), publishImage: image => published.push(image) });
     assert.deepEqual(calls.map(c => c.operation), ['upload', 'upload', 'create']);
+    assert.deepEqual(budgets, [undefined, undefined, 180000]);
+    assert.ok(!Object.hasOwn(calls[2].json, 'firstByteTimeoutMs'));
     assert.deepEqual(calls[0], calls[1]);
     assert.deepEqual(calls[2].json.contents, body.contents);
     assert.equal(body.contents[0].parts.at(-1).fileData.fileUri, 'https://relay.invalid/files/temporary');
     assert.equal(published.length, 1);
     assert.equal(file.fileImport.id, 'asset');
+});
+
+test('generation and edit wait for synchronous results, async submission retains the default', () => {
+    const provider = { id: 'p', endpoint: 'https://relay.invalid' };
+    for (const [protocol, inputs, expected] of [
+        ['openai', {}, 180000], ['openai', { referenceImages: ['data:image/png;base64,YQ=='] }, 180000],
+        ['newapi-image-async', {}, undefined]
+    ]) {
+        const model = { id: 'm', modelId: 'gpt-image-1', providerIds: ['p'], taskType: 'image', protocol };
+        const plan = createImageRequestPlan({ model, provider, settings: {}, prompt: 'test', inputs });
+        assert.equal(plan.firstByteTimeoutMs, expected);
+        if (inputs.referenceImages) assert.equal(plan.edit, true);
+    }
 });

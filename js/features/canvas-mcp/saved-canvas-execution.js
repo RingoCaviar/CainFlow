@@ -18,7 +18,7 @@ import { resolveWorkflowExecutionPlan } from '../execution/workflow-execution-pl
 import { buildInputBatches, shouldRunNodeForEachInput } from '../execution/workflow-runner.js';
 import { createReferenceImageCatalog } from '../media/reference-image-catalog.js';
 import { createFileImportRunReader, fileImportOutput, findImageFileSource, getFileDerivedInputConnection, hasOriginalFileInput, isOriginalFileImport, originalFileValue } from '../workflow/file-import.js';
-import { savedMediaRequester } from '../execution/provider-access.js';
+import { isUncertainDelivery, savedMediaRequester } from '../execution/provider-access.js';
 import { FILE_ATTACHMENTS_PORT } from '../execution/model-file-attachments.js';
 import { migrateLegacyWorkflowData } from '../persistence/legacy-node-migration.js';
 import { restoreTextDraft } from '../model-api/index.js';
@@ -119,7 +119,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
     for (const node of nodes.values()) node.data = restoreTextDraft(node.data, models);
 
     const outcomes = new Map();
-    const publishedSeedreamGroups = new Map();
+    const partialGroups = new Map();
     const outputs = new Map();
     const cachedOutputs = new Map();
     const media = new Map();
@@ -266,6 +266,10 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
     async function outputImages(node, images, nodeSignal) {
         const keys = images.length ? await storeImages(node, images, nodeSignal) : [];
         nodeSignal?.throwIfAborted();
+        return applyImages(node, images, keys);
+    }
+
+    function applyImages(node, images, keys) {
         writeNode(node, { mediaAssetKeys: keys, imageAssetKey: keys[0] || '', imageCount: keys.length, imageAssetReady: keys.length > 0,
             imageMemoryReleased: keys.length > 0, imagePreviewIndex: Math.min(node.data.imagePreviewIndex || 0, Math.max(0, keys.length - 1)) });
         delete node.saved.mediaIntegrity;
@@ -371,13 +375,14 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             case 'ImageGenerate': {
                 const recipe = generationRevision.beginAttempt(node, inputs);
                 const batches = shouldRunNodeForEachInput(node, inputs) ? buildInputBatches(node, inputs) : [inputs];
-                const images = [], metadata = [];
+                const images = [], metadata = [], staged = [];
+                let expected;
                 let groupedOutput;
                 const hasPrior = Boolean(node.data.mediaAssetKeys?.length);
                 const groupRun = createSeedreamRunResults(async image => (await storeImages(node, [image], nodeSignal))[0], members => {
                     const keys = members.map(item => item.asset);
                     groupedOutput = { image: members.map(item => item.image) };
-                    publishedSeedreamGroups.set(node.id, { partialGeneration: true,
+                    partialGroups.set(node.id, { partialGeneration: true,
                         generatedHistory: members.map(item => item.history), images: groupedOutput.image, mediaAssetKeys: keys });
                     if (hasPrior && members.some(item => !item.metadata.group.result.publish)) return;
                     writeNode(node, { mediaAssetKeys: keys, imageAssetKey: keys[0], imageCount: keys.length, imageAssetReady: true,
@@ -387,13 +392,38 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                     delete node.data.mediaIntegrity;
                     if (node.saved.data) delete node.saved.data.mediaIntegrity;
                 });
-                for (const batch of batches) {
-                    await generateSavedImages(node, batch, { ...providerContext, groupRun, publishImage(image, details) {
-                        images.push(image);
-                        if (details) metadata.push(details);
-                    } });
+                try {
+                    for (const batch of batches) {
+                        await generateSavedImages(node, batch, { ...providerContext, groupRun, async publishImage(image, details, { asyncImage, count }) {
+                            if (!asyncImage && count * batches.length > 1) {
+                                expected = count * batches.length;
+                                staged.push(...await storeImages(node, [image], nodeSignal));
+                            }
+                            images.push(image);
+                            if (details) metadata.push(details);
+                        } });
+                    }
+                    nodeSignal?.throwIfAborted();
+                } catch (error) {
+                    if (staged.length) {
+                        const cancelled = nodeSignal?.aborted || isNodeStopped(node.id);
+                        const interrupted = cancelled || isUncertainDelivery(error) || ['connection_interrupted', 'timeout'].includes(error.failureCategory);
+                        const members = staged.map((assetId, index) => ({ index, assetId, status: 'success' }));
+                        if (staged.length < expected) members.push({ index: staged.length,
+                            status: cancelled ? 'cancelled' : interrupted ? 'unknown' : 'failed' });
+                        const result = aggregateMediaResult({ requestId: crypto.randomUUID(), expected, members,
+                            terminal: cancelled ? 'cancelled' : interrupted ? 'interrupted' : 'failed' });
+                        partialGroups.set(node.id, { partialGeneration: true, images, mediaAssetKeys: staged });
+                        if (hasPrior) writeNode(node, { interruptedMediaResult: result });
+                        else {
+                            applyImages(node, images, staged);
+                            writeNode(node, { mediaResult: result, isSucceeded: false });
+                        }
+                    }
+                    throw error;
                 }
-                const output = groupedOutput || await outputImages(node, images, nodeSignal);
+                const output = groupedOutput || (staged.length ? applyImages(node, images, staged) : await outputImages(node, images, nodeSignal));
+                if (node.data.interruptedMediaResult) writeNode(node, { interruptedMediaResult: null });
                 if (!groupedOutput) writeNode(node, { mediaResult: aggregateMediaResult({
                     requestId: crypto.randomUUID(), terminal: 'completed',
                     members: images.map((_, index) => ({ index, status: 'success', assetId: node.data.mediaAssetKeys[index] }))
@@ -455,13 +485,13 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             const mediaAssetKeys = node.type === 'ImageImport' ? getImageImportMediaAssetReferences(node) : node.data.mediaAssetKeys || [];
             result = { nodeId: id, succeeded: true, texts, images, mediaAssetKeys,
                 ...(node.modelUsage?.length ? { modelUsage: node.modelUsage } : {}),
-                ...(publishedSeedreamGroups.has(id) ? { generatedHistory: publishedSeedreamGroups.get(id).generatedHistory } : {}) };
+                ...(partialGroups.has(id) ? { generatedHistory: partialGroups.get(id).generatedHistory } : {}) };
         } catch (error) {
             failureReport = error?.seedreamReport;
             if (node.remoteTaskSubmitted) interruptTask(node);
             if (failureReport) writeNode(node, { seedreamLastFailure: failureReport });
             const failureCategory = nodeSignal?.aborted || isNodeStopped(id) ? 'cancelled' : error?.failureCategory || 'execution_failed';
-            result = { nodeId: id, succeeded: false, failureCategory, ...publishedSeedreamGroups.get(id),
+            result = { nodeId: id, succeeded: false, failureCategory, ...partialGroups.get(id),
                 ...(error?.archiveDependency ? { archiveDependency: true } : {}),
                 ...(error?.commerceSourceId ? { commerceSourceId: error.commerceSourceId } : {}),
                 ...(error?.fileImportFailure ? { fileImportFailure: true, failureMessage: error.message } : {}) };

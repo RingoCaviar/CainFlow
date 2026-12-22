@@ -18,12 +18,16 @@ IDS = ('executionId', 'requestId', 'attemptId', 'deploymentId', 'providerId', 'e
 
 
 def validate(packet):
-    require(isinstance(packet, dict) and set(packet) - {'idempotencyKey'} == set(IDS) | {
+    require(isinstance(packet, dict) and set(packet) - {'idempotencyKey', 'firstByteTimeoutMs'} == set(IDS) | {
         'generation', 'authorizationVersion', 'method', 'body', 'responseMode', 'timeoutMs'})
     require(all(text(packet[key]) for key in IDS))
     require(all(type(packet[key]) is int and packet[key] > 0 for key in
                 ('generation', 'authorizationVersion', 'timeoutMs')))
     require(isinstance(packet['body'], dict))
+    if 'firstByteTimeoutMs' in packet:
+        first = packet['firstByteTimeoutMs']
+        require(packet['responseMode'] == 'bytes' and packet['body'].get('operation') == 'create'
+                and type(first) is int and 0 < first <= 180_000)
     if packet['responseMode'] == 'bytes':
         require('idempotencyKey' not in packet)
         body = packet['body']
@@ -88,11 +92,12 @@ def _connection(url, timeout):
 
 
 class Attempt:
-    def __init__(self, store, packet, connect=15, first=60, idle=45):
+    def __init__(self, store, packet, connect=15, first=None, idle=45):
         self.store = store
         self.packet = packet
         self.deadline = time.monotonic() + min(packet['timeoutMs'] / 1000, 1800)
-        self.limits = {'connect': connect, 'first_byte': first, 'idle': idle}
+        requested = packet.get('firstByteTimeoutMs', 60_000) / 1000
+        self.limits = {'connect': connect, 'first_byte': requested if first is None else min(first, requested), 'idle': idle}
         self.delivery = 'not_sent'
         self.response = self.sock = self.connection = None
         self.cancelled = threading.Event()

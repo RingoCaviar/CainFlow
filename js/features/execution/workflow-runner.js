@@ -1,4 +1,5 @@
 import { interruptTask } from './media-task-runtime.js';
+import { isUncertainDelivery } from './provider-access.js';
 import { aggregateMediaResult } from '../model-api/index.js';
 import { resetImageDeliveries, retainImageSave, resumeImageDelivery } from './image-delivery.js';
 import { setNodeRunningLock } from '../../nodes/node-controls.js';
@@ -573,7 +574,7 @@ export function createWorkflowRunnerApi({
         }
         setNodeRunningLock(node, true);
         emitNodeRunState({ nodeId, status: 'running', running: true, startedAt,
-            preserveImageBatch: node?.imageGenerationRetryActive === true || node?.preserveSeedreamResult === true });
+            preserveImageBatch: node?.imageGenerationRetryActive === true || node?.preserveImageResult === true });
         connectionProjection?.nodeAppearanceChanged(nodeId);
     }
 
@@ -691,10 +692,13 @@ export function createWorkflowRunnerApi({
             }
 
             clearNodeExecutionFailure(node);
-            const preserveSeedream = node.type === 'ImageGenerate' && node.data?.mediaAssetKeys?.length > 0 &&
-                state.models?.find(model => model.id === readImageGenerationSettings(node, documentRef).apiConfigId)?.protocol === 'seedream';
-            if (preserveSeedream && plan.imageRetryNodeId !== nid) {
-                node.preserveSeedreamResult = true;
+            const imageSettings = node.type === 'ImageGenerate' && node.data?.mediaAssetKeys?.length > 0
+                ? readImageGenerationSettings(node, documentRef) : null;
+            const imageProtocol = imageSettings && state.models?.find(model => model.id === imageSettings.apiConfigId)?.protocol;
+            if (imageSettings && (imageProtocol === 'seedream' ||
+                (imageSettings.generationCount > 1 && imageProtocol !== 'newapi-image-async' &&
+                    !node.generationAttemptIncomplete && !node.data.mediaResult?.partial)) && plan.imageRetryNodeId !== nid) {
+                node.preserveImageResult = true;
                 node.isSucceeded = false;
                 node.generationCompletedCount = 0;
                 node.generationAttemptIncomplete = false;
@@ -704,7 +708,7 @@ export function createWorkflowRunnerApi({
                 emitNodeRunState({ nodeId: nid, status: 'waiting', preserveImageBatch: true });
                 continue;
             }
-            delete node.preserveSeedreamResult;
+            delete node.preserveImageResult;
             if (plan.imageRetryNodeId === nid) {
                 node.imageGenerationRetryActive = true;
                 getRunningNodeIds().add(nid);
@@ -1606,7 +1610,7 @@ export function createWorkflowRunnerApi({
         return true;
     }
 
-    async function commitConcurrentBatchResults(node, results = []) {
+    async function commitConcurrentBatchResults(node, results = [], publish = true) {
         if (!node) return;
         if (node.type === 'ImageGenerate') {
             const images = results.flatMap((result) => normalizeImageList(result?.images || result?.image));
@@ -1626,6 +1630,7 @@ export function createWorkflowRunnerApi({
                 }
             }
             else clearCanonicalImageOutput(node);
+            if (!publish) return;
             await propagateImagesToDownstreamPreview(node.id, images);
             await refreshDependentImageResizePreviews(node.id);
             connectionProjection?.nodeGeometryChanged(node.id);
@@ -1852,6 +1857,8 @@ export function createWorkflowRunnerApi({
             const request = status.requests[index];
             if (!request) return;
             request.status = value;
+            if (isUncertainDelivery(error)) request.uncertain = true;
+            else delete request.uncertain;
             request.error = value === 'failed' ? formatErrorMessage(error) : '';
             if (error?.deliveryStage) request.deliveryStage = error.deliveryStage;
             if (value === 'success') delete request.deliveryStage;
@@ -1897,16 +1904,24 @@ export function createWorkflowRunnerApi({
                     if (!metadata.some(Boolean)) delete node.data.seedreamResults;
                 }
                 if (images) {
-                    const terminal = status.requests.some(item => item.status === 'canceled') ? 'cancelled' :
+                    const terminal = status.requests.some(item => item.uncertain) ? 'interrupted' :
+                        status.requests.some(item => item.status === 'canceled') ? 'cancelled' :
                         mapResults ? 'completed' : 'failed';
-                    node.data.mediaResult = aggregateMediaResult({
+                    const keepPrior = node.preserveImageResult && !mapResults;
+                    const result = aggregateMediaResult({
                         requestId: status.batchId || crypto.randomUUID(), terminal, policy: 'allowPartial',
                         members: status.requests.map(item => ({
-                            index: item.index, status: item.status === 'canceled' ? 'cancelled' : item.status,
+                            index: item.index, status: item.uncertain ? 'unknown' : item.status === 'canceled' ? 'cancelled' : item.status,
+                            persistence: !mapResults && item.status === 'success' ? 'saved' : undefined,
                             assetId: mapResults && item.status === 'success' ? node.data.mediaAssetKeys?.[item.resultIndex] : undefined,
-                            error: item.deliveryStage || (item.status === 'failed' ? 'generation_failed' : undefined)
+                            error: item.deliveryStage || (item.status === 'failed' && !item.uncertain ? 'generation_failed' : undefined)
                         }))
                     });
+                    if (keepPrior) node.data.interruptedMediaResult = result;
+                    else {
+                        node.data.mediaResult = result;
+                        delete node.data.interruptedMediaResult;
+                    }
                 }
                 if (!mapResults) delete status.recipeFingerprint;
                 publish();
@@ -1963,7 +1978,7 @@ export function createWorkflowRunnerApi({
                 for (const result of settled) {
                     if (result.status === 'fulfilled') completed.push(result.value);
                     else if (isAbortLikeError(result.reason)) throw result.reason;
-                    else firstError ||= result.reason;
+                    else if (!firstError || isUncertainDelivery(result.reason)) firstError = result.reason;
                 }
             } else {
                 for (const [index, batch] of batches.entries()) {
@@ -1980,21 +1995,22 @@ export function createWorkflowRunnerApi({
                 }
             }
             const results = tracker.images.filter(Boolean);
+            if (isUncertainDelivery(firstError) && node.preserveImageResult) throw firstError;
             const images = results.length ? results : completed.flatMap(result => normalizeImageList(result?.images || result?.image));
             if (images.length === 0 && firstError) throw firstError;
             const current = getCanonicalImageList(node, { includeResizePreview: false });
             if (images.length && (batches.length > 1 || images.length !== current.length
                 || images.some((image, index) => image !== current[index]))) {
-                await commitConcurrentBatchResults(node, [{ images }]);
+                await commitConcurrentBatchResults(node, [{ images }], !isUncertainDelivery(firstError));
             }
             mapResults = true;
             node.generationAttemptIncomplete ||= !!firstError;
-            if (firstError && !concurrentBatches) throw firstError;
+            if (firstError && (!concurrentBatches || isUncertainDelivery(firstError))) throw firstError;
             return batches[batches.length - 1];
         } catch (error) {
             // An all-failed batch has no prior image positions to associate.
             // It is safe to retry a failed position after its request failed.
-            mapResults ||= !!firstError && !tracker.images.some(Boolean);
+            mapResults ||= !!firstError && !node.preserveImageResult && !tracker.images.some(Boolean);
             throw error;
         } finally {
             tracker.finish({ mapResults });
@@ -2104,7 +2120,7 @@ export function createWorkflowRunnerApi({
 
     function resetNodeImageOutputsForBatch(node) {
         if (!node) return;
-        if (!node.preserveSeedreamResult) clearCanonicalImageOutput(node);
+        if (!node.preserveImageResult) clearCanonicalImageOutput(node);
         if (node.type === 'ImageGenerate') {
             node.generationCompletedCount = 0;
         }
@@ -3153,7 +3169,7 @@ export function createWorkflowRunnerApi({
                                 originalFailures.add(nid);
                                 collectDownstreamNodeIds(plan, nid).forEach(id => blockedByOriginal.add(id));
                             }
-                            if (node.remoteTaskSubmitted || err.deliveryStage || node.seedreamRequestSubmitted || err.fileImportFailure || plan.imageBatch || !state.autoRetry || plan.agentSequential || plan.imageRetryNodeId) {
+                            if (node.remoteTaskSubmitted || err.deliveryStage || isUncertainDelivery(err) || node.seedreamRequestSubmitted || err.fileImportFailure || plan.imageBatch || !state.autoRetry || plan.agentSequential || plan.imageRetryNodeId) {
                                 showToast(`「${nodeTitle}」出错: ${errorMsg}`, 'error', 5000);
                                 terminatedByError = true;
                                 if (!plan.imageBatch && !err.fileImportFailure) session.stopped = true;

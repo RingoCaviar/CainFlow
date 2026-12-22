@@ -25,6 +25,50 @@ const wire = (source, from, target, to, type = 'text', order = 0) => ({
     id: `${source}:${from}:${target}:${to}`, from: { nodeId: source, port: from }, to: { nodeId: target, port: to }, type, order
 });
 
+test('a stopped or disconnected synchronous batch keeps staged images without running downstream', async () => {
+    for (const mode of ['cancel', 'disconnect', 'reject', 'first-failed', 'archive-failed']) {
+        const controller = new AbortController();
+        const prior = { mediaAssetKeys: ['media:old'], mediaResult: { publish: true, requestId: 'old' } };
+        const saved = document([{ id: 'g', type: 'ImageGenerate', apiConfigId: 'm', prompt: 'boat', generationCount: 2, ...prior },
+            { id: 'next', type: 'ImageGenerate', apiConfigId: 'm', prompt: 'next' }], [wire('g', 'image', 'next', 'referenceImages', 'image')]);
+        let requests = 0, commits = 0, saves = 0;
+        const result = await executeSavedWorkflow({ document: saved, nodeIds: ['g', 'next'], signal: controller.signal,
+            models: [{ id: 'm', modelId: 'gpt-image-1', taskType: 'image', protocol: 'openai', providerIds: ['p'] }],
+            providers: [{ id: 'p', endpoint: 'https://example.invalid', apikey: 'test' }],
+            async requestProvider() {
+                requests++;
+                if (mode === 'first-failed') return new Response('', { status: 400 });
+                if (requests === 1) return Response.json({ data: [{ b64_json: 'YQ==' }] });
+                if (mode === 'cancel') controller.abort();
+                if (mode === 'reject') return new Response('', { status: 400 });
+                throw new Error('offline disconnect');
+            },
+            async saveMedia() { saves++; return 'media:new'; },
+            async commitGeneration(node, result) {
+                commits++;
+                assert.equal(result.partialGeneration, true);
+                assert.deepEqual(result.mediaAssetKeys, ['media:new']);
+                if (mode === 'archive-failed') throw Object.assign(new Error(), { code: 'history_save_failed' });
+            }
+        });
+        assert.equal(requests, mode === 'first-failed' ? 1 : 2, mode);
+        assert.equal(saves, mode === 'first-failed' ? 0 : 1);
+        assert.equal(commits, saves);
+        assert.equal(result.nodeResults[0].succeeded, false);
+        assert.equal(result.outcome, mode === 'cancel' ? 'stopped' : 'failed');
+        const node = result.document.nodes[0];
+        assert.deepEqual(node.mediaAssetKeys, prior.mediaAssetKeys);
+        assert.deepEqual(node.mediaResult, prior.mediaResult);
+        if (mode === 'first-failed' || mode === 'archive-failed') {
+            assert.equal(node.interruptedMediaResult, undefined);
+        } else {
+            assert.equal(node.interruptedMediaResult.publish, false);
+            assert.deepEqual(node.interruptedMediaResult.items.map(m => m.status),
+                ['success', mode === 'cancel' ? 'cancelled' : mode === 'reject' ? 'failed' : 'unknown']);
+        }
+    }
+});
+
 test('saved Ark inference sends the selected endpoint and passes the JSON result to a downstream text node', async () => {
     const saved = document([
         { id: 'embed', type: 'ArkInference', apiConfigId: 'm', prompt: '风景', arkParams: '{"dimensions":2}' },

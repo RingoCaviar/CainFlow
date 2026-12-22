@@ -1,4 +1,5 @@
 import { createMediaOwnershipTransition } from './media-ownership-transition.js';
+import { interruptedImageKeys } from '../persistence/snapshot-media-keys.js';
 import { readProductRetouchComparison } from '../product-retouch/product-retouch-comparison.js';
 import { getCommerceImageSetHistoryAssetKeys } from '../ecommerce-image-set/commerce-image-set-plan.js';
 
@@ -17,6 +18,7 @@ function readMediaAssetKeys(node) {
     const importKey = node?.imageImportAssetKey || node?.data?.imageImportAssetKey;
     const result = [...keys, ...(keys.length === 0 && importKey ? [importKey] : [])]
         .filter((key) => typeof key === 'string' && key.startsWith('media:'));
+    result.push(...interruptedImageKeys(node));
     const comparison = readProductRetouchComparison(node);
     if (comparison) result.push(comparison.originalAssetKey);
     if (node?.type === 'ECommerceImageSet') {

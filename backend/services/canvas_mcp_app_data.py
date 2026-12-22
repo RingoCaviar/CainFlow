@@ -155,6 +155,8 @@ def publish_generated_history(document, node_results, *, published_owner_ids, re
         data = node.get('data') if isinstance(node.get('data'), dict) else {}
         fields = {**data, **node}
         owned = fields.get('mediaAssetKeys') or []
+        if node['type'] == 'ImageGenerate' and result.get('partialGeneration') is True:
+            owned = storage_service._workflow_node_owned_keys(node)
         fresh = {key for marker in (data.get('mediaOwnershipTemporaryOwners') or [])
                  if isinstance(marker, dict) and isinstance(marker.get('ownerId'), str)
                  and marker['ownerId'] in published_owner_ids and isinstance(marker.get('assetKeys'), list)

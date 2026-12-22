@@ -443,6 +443,13 @@ class StorageService(UndoMediaMixin):
         keys = data.get('mediaAssetKeys') if isinstance(data.get('mediaAssetKeys'), list) else node.get('mediaAssetKeys')
         keys = keys if isinstance(keys, list) else []
         normalized = [key for key in keys if isinstance(key, str) and key.startswith('media:')]
+        if node.get('type') == 'ImageGenerate':
+            interrupted = data.get('interruptedMediaResult') or node.get('interruptedMediaResult')
+            items = interrupted.get('items') if isinstance(interrupted, dict) else None
+            if isinstance(items, list):
+                normalized.extend(item['assetId'] for item in items if isinstance(item, dict)
+                                  and item.get('status') == 'success' and isinstance(item.get('assetId'), str)
+                                  and item['assetId'].startswith('media:'))
         if node.get('type') == 'BatchSweep':
             round_data = node.get('batchSweepRound') or data.get('batchSweepRound') or {}
             references = round_data.get('referenceIdentities') if isinstance(round_data, dict) else []
@@ -488,7 +495,9 @@ class StorageService(UndoMediaMixin):
         node_id = str(node.get('id') or '').strip() if isinstance(node, dict) else ''
         if not workflow_id or not node_id:
             return None
-        if node.get('type') in {'ProductRetouch', 'ECommerceImageSet', 'BatchSweep'}:
+        if node.get('type') in {'ProductRetouch', 'ECommerceImageSet', 'BatchSweep'} or (
+                node.get('type') == 'ImageGenerate' and (node.get('interruptedMediaResult')
+                                                        or (node.get('data') or {}).get('interruptedMediaResult'))):
             ordered = cls._workflow_node_owned_keys(node)
         elif node.get('type') == 'PromptAgentResult':
             ordered = list(node.get('data', {}).get('mediaAssetKeys') or [])

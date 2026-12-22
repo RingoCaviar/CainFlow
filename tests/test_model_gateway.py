@@ -143,6 +143,29 @@ class GatewayTests(unittest.TestCase):
         self.assertFalse(self.store.status('d', 'e')['authorized'])
         self.assertFalse(self.server.seen)
 
+    def test_first_byte_budget_is_bounded_and_never_sent_upstream(self):
+        from backend.services.model_gateway import Attempt, validate
+        self.grant('/ok', operation='create')
+        self.packet.update(responseMode='bytes', body={'operation': 'create', 'json': {'n': 1}}, timeoutMs=300000)
+        self.assertEqual(60, Attempt(self.store, self.packet).limits['first_byte'])
+        self.packet['firstByteTimeoutMs'] = 180000
+        longer = Attempt(self.store, self.packet)
+        self.assertEqual({'connect': 15, 'first_byte': 180, 'idle': 45}, longer.limits)
+        self.assertEqual(180, longer._timeout('first_byte'))
+        limited = Attempt(self.store, dict(self.packet, timeoutMs=3000))
+        self.assertLessEqual(limited._timeout('first_byte'), 3)
+        self.assertEqual('total_timeout', limited.timeout_code)
+        self.gateway.open(self.packet)
+        self.assertEqual(.12, self.gateway.active[self.packet['attemptId']].limits['first_byte'])
+        self.assertEqual(self.consume(), b'{"ok":true}')
+        self.assertEqual({'n': 1}, json.loads(self.server.last_body))
+        for value in (True, 0, -1, 180001, '180000', 1.5, None):
+            with self.assertRaises(GatewayError):
+                validate(dict(self.packet, firstByteTimeoutMs=value))
+        for mode, body in [('json', {}), ('events', {}), ('bytes', {'operation': 'upload', 'json': {}})]:
+            with self.assertRaises(GatewayError):
+                validate(dict(self.packet, responseMode=mode, body=body))
+
     def test_bound_media_and_settings_operations(self):
         form = b'--abc\r\nContent-Disposition: form-data; name="file"\r\n\r\n\xff\r\n--abc--\r\n'
         for operation, method, path, args in [

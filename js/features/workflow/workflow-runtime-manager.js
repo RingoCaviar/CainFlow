@@ -255,6 +255,7 @@ export function serializeRuntimeNode(node, doc) {
     if (node.data?.modelDrafts) serialized.modelDrafts = structuredClone(node.data.modelDrafts);
     if (node.data?.mediaTaskBinding) serialized.mediaTaskBinding = structuredClone(node.data.mediaTaskBinding);
     if (node.data?.mediaResult) serialized.mediaResult = structuredClone(node.data.mediaResult);
+    if (node.data?.interruptedMediaResult) serialized.interruptedMediaResult = structuredClone(node.data.interruptedMediaResult);
     if (node.data?.imagePromptMentions?.length) serialized.imagePromptMentions = normalizePromptImageMentions(node.data.imagePromptMentions);
     if (typeof node.data?.imageDescription === 'string' && node.data.imageDescription.trim()) {
         serialized.imageDescription = node.data.imageDescription.trim().slice(0, 2000);
@@ -1014,7 +1015,7 @@ export function createWorkflowRuntimeManager({
         if (!runtimeNode || !node) return false;
 
         node.data = node.data || {};
-        for (const key of ['mediaTaskBinding', 'mediaResult']) {
+        for (const key of ['mediaTaskBinding', 'mediaResult', 'interruptedMediaResult']) {
             if (runtimeNode.data?.[key]) node.data[key] = structuredClone(runtimeNode.data[key]);
             else delete node.data[key];
         }
@@ -1143,7 +1144,7 @@ export function createWorkflowRuntimeManager({
                 node.imagePromptList = Array.isArray(runtimeNode.imagePromptList) ? runtimeNode.imagePromptList.slice() : [];
                 node.previewZoom = 1;
                 await showResolutionBadge(runtimeNodeId, images[node.imagePreviewIndex || 0] || images[0]);
-            } else if ((runtimeNode.isSucceeded === true || hasMappedAssets || runtimeNode.preserveSeedreamResult) && runtimeAssets.length > 0) {
+            } else if ((runtimeNode.isSucceeded === true || hasMappedAssets || runtimeNode.preserveImageResult) && runtimeAssets.length > 0) {
                 // Releasing decoded pixels does not discard a successful durable batch or its viewing index.
                 clearCanonicalImageOutput(node, { preservePreviewIndex: true, preservePreviewThumbnail: true });
                 node.data.mediaAssetKeys = runtimeAssets.slice();
@@ -1559,7 +1560,7 @@ export function createWorkflowRuntimeManager({
         contexts.forEach((context) => {
             context.state.nodes.forEach((runtimeNode, nodeId) => {
                 if (runtimeNode.runStatus === 'waiting') applyVisibleNodeRunState(workflowReference, {
-                    nodeId, status: 'waiting', preserveImageBatch: runtimeNode.imageGenerationRetryActive === true || runtimeNode.preserveSeedreamResult === true
+                    nodeId, status: 'waiting', preserveImageBatch: runtimeNode.imageGenerationRetryActive === true || runtimeNode.preserveImageResult === true
                 });
             });
             const runningNodeIds = new Set(context.state.runningNodeIds || []);
@@ -1572,7 +1573,7 @@ export function createWorkflowRuntimeManager({
                     status: 'running',
                     running: true,
                     startedAt: runtimeNode?.runStartedAt || Date.now(),
-                    preserveImageBatch: runtimeNode?.imageGenerationRetryActive === true || runtimeNode?.preserveSeedreamResult === true
+                    preserveImageBatch: runtimeNode?.imageGenerationRetryActive === true || runtimeNode?.preserveImageResult === true
                 });
                 if (runtimeNode?.type === 'ECommerceImageSet') syncVisibleGenerationProgress(state.nodes.get(nodeId), runtimeNode);
                 if (runtimeNode?.type === 'ProductRetouch') {

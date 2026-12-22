@@ -23,6 +23,31 @@ function pair(channel) {
 }
 
 for (const [index, label] of ['HTTP', 'RPC'].entries()) {
+    test(label + ' only open gets extra first-byte time within remaining and bridge limits', async t => {
+        const timers = [];
+        const schedule = globalThis.setTimeout;
+        t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+            timers.push(ms);
+            return schedule(fn, ms, ...args);
+        });
+        const image = { ...plan, responseMode: 'bytes', body: { operation: 'create', json: {} },
+            timeoutMs: 300000, firstByteTimeoutMs: 180000 };
+        for (const [remainingMs, limits, expected] of [[250000, {}, 210000], [70000, {}, 71000],
+            [250000, { bridgeTimeoutMs: 80000 }, 80000]]) {
+            const frames = [];
+            const transport = createModelTransport(pair(({ action, data }) => {
+                if (action === 'open') frames.push(data);
+                return { result: action === 'open' ? { status: 200, headers: {} } : { done: true } };
+            })[index], limits);
+            timers.length = 0;
+            const response = await transport.open(image, { ...ids, remainingMs });
+            await response.bytes().next();
+            assert.equal(frames[0].firstByteTimeoutMs, Math.min(remainingMs, 180000));
+            assert.equal(frames[0].timeoutMs, remainingMs);
+            assert.deepEqual(timers, [expected, Math.min(limits.bridgeTimeoutMs ?? 95000, remainingMs + 1000)]);
+        }
+    });
+
     test(label + ' pull only, one-byte UTF-8, CRLF and multi-line SSE', async () => {
         const input = encode(': ping\r\n\r\nid: 7\revent: update\ndata: 你好\r\ndata: !\r\n\r\ndata: tail\n\n');
         let count = 0;

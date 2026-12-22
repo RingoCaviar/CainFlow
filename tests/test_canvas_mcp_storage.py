@@ -39,7 +39,7 @@ class CanvasMcpStorageTests(unittest.TestCase):
     def test_seedream_directory_file_exists_before_workflow_replacement(self):
         self.check_seedream_publish('success')
 
-    def test_video_batch_directory_failure_preserves_old_video_and_revision(self):
+    def test_video_batch_directory_failure_preserves_old_video_and_recoverable_tasks(self):
         initial = canvas_mcp_storage.create_saved_workflow()
         identity = initial['workflowId']
         previous = canvas_mcp_storage.stage_workflow_media(identity, 'video', ['data:video/mp4;base64,b2xk'])
@@ -51,10 +51,17 @@ class CanvasMcpStorageTests(unittest.TestCase):
                          'models': [{'id': 'model', 'modelId': 'seedance2.0', 'taskType': 'video',
                                      'protocol': 'api6789-seedance', 'providerIds': ['p']}]}
 
+        submitted = []
+
         def provider(args, _providers):
             if args['url'].endswith('.mp4'):
                 return {'status': 200, 'headers': {'Content-Type': 'video/mp4'}, 'body': 'bmV3'}
-            payload = {'id': 'task'} if args['method'] == 'POST' else {'status': 'succeeded', 'file': 'https://controlled.test/result.mp4'}
+            if args['method'] == 'POST':
+                submitted.append(f'task-{len(submitted)}')
+                payload = {'id': submitted[-1]}
+            else:
+                self.assertTrue(args['url'].endswith('/' + submitted[-1]))
+                payload = {'status': 'succeeded', 'file': 'https://controlled.test/result.mp4'}
             return {'status': 200, 'headers': {}, 'body': base64.b64encode(json.dumps(payload).encode()).decode()}
 
         archive = MediaLibrary.save
@@ -73,9 +80,77 @@ class CanvasMcpStorageTests(unittest.TestCase):
             CanvasMcpService('t' * 40)._execute_run(run, saved, {})
         self.assertEqual([b'new', b'new'], attempts, run)
         self.assertEqual('node_history_save_failed', run['nodeResults'][0]['errorCode'])
-        self.assertEqual(saved, canvas_mcp_storage.read_saved_workflow(identity))
+        # Task checkpoints advance the revision even when the archive transaction rolls back.
+        reopened = canvas_mcp_storage.read_saved_workflow(identity)
+        self.assertNotEqual(saved['revision'], reopened['revision'])
+        self.assertEqual(run['revision'], reopened['revision'])
+        self.assertEqual(['task-0', 'task-1'], submitted)
+        current = reopened['document']['nodes'][0]
+        task = current['mediaTaskBinding']
+        tasks = [*task['earlier'], task]
+        self.assertEqual(submitted, [item['remoteTaskId'] for item in tasks])
+        self.assertEqual(2, len({item['localTaskId'] for item in tasks}))
+        for index, item in enumerate(tasks):
+            self.assertEqual(index, item['index'])
+            self.assertEqual('p', item['providerId'])
+            self.assertEqual('completed', item['generation'])
+            self.assertEqual('failed', item['persistence'])
+            self.assertEqual('pending', item['publication'])
+            self.assertNotIn('assetId', item)
+        expected = copy.deepcopy(saved['document'])
+        for key in ('mediaOwnershipRevision', workflow_service.MCP_WRITE_REVISION):
+            self.assertGreater(reopened['document'][key], expected[key])
+            expected[key] = reopened['document'][key]
+        for projection in (expected['nodes'][0], expected['nodes'][0]['data']):
+            projection.update(videoId=submitted[-1], mediaTaskBinding=task)
+        self.assertEqual(expected, reopened['document'])
+        self.assertEqual('data:video/mp4;base64,b2xk', canvas_mcp_storage.load_workflow_media(previous['assetKeys'][0]))
         self.assertEqual([], list(Path(self.storage.get_export_directory()).iterdir()))
         self.assertEqual([], MediaLibrary(self.storage).list_page(20)['items'])
+
+    def test_interrupted_image_batch_archives_first_and_keeps_previous_output(self):
+        self.check_interrupted_batch(True)
+
+    def test_interrupted_image_batch_without_previous_output(self):
+        self.check_interrupted_batch(False)
+
+    def check_interrupted_batch(self, replace):
+        initial = canvas_mcp_storage.create_saved_workflow()
+        identity = initial['workflowId']
+        node = dict(id='draw', type='ImageGenerate', apiConfigId='model', prompt='test', generationCount=2)
+        if replace:
+            old = canvas_mcp_storage.stage_workflow_media(identity, 'draw', ['data:image/png;base64,b2xk'])
+            node.update(mediaAssetKeys=old['assetKeys'], mediaResult={'publish': True, 'requestId': 'old'},
+                        data={'mediaOwnershipTemporaryOwners': [old]})
+        saved = canvas_mcp_storage.save_saved_workflow(identity, initial['revision'],
+                                                      {**initial['document'], 'nodes': [node]})
+        png = (Path(__file__).parent / 'fixtures' / 'reference-red.png').read_bytes()
+        body = json.dumps({'data': [{'b64_json': base64.b64encode(png).decode()}]}).encode()
+        configuration = {'models': [dict(id='model', modelId='gpt-image-1', protocol='openai',
+                                          taskType='image', providerIds=['p'])],
+                         'providers': [dict(id='p', endpoint='https://example.invalid', apikey='test')]}
+        replies = [dict(status=200, headers={}, body=base64.b64encode(body).decode()), ConnectionError()]
+        run = dict(worker=CanvasWorker(), workflowId=identity, revision=saved['revision'])
+        with patch.object(canvas_mcp_app_data, 'storage_service', self.storage), \
+                patch.object(canvas_mcp_app_data, 'get_runtime_configuration', return_value=configuration), \
+                patch.object(canvas_mcp_app_data, 'request_provider', side_effect=replies) as provider:
+            CanvasMcpService('t' * 40)._execute_run(run, saved, {})
+        self.assertEqual(2, provider.call_count)
+        self.assertEqual('node_connection_interrupted', run['nodeResults'][0]['errorCode'])
+        self.assertEqual(('failed', 1, 0), (run['status'], run['historySaved'], run['historySaveFailures']))
+        reopened = canvas_mcp_storage.read_saved_workflow(identity)['document']['nodes'][0]
+        if replace:
+            self.assertEqual(old['assetKeys'], reopened['mediaAssetKeys'])
+            self.assertEqual(node['mediaResult'], reopened['mediaResult'])
+        result = reopened['interruptedMediaResult' if replace else 'mediaResult']
+        self.assertFalse(result['publish'])
+        self.assertEqual('interrupted', result['terminal'])
+        self.assertEqual([(0, 'success'), (1, 'unknown')], [(m['index'], m['status']) for m in result['items']])
+        key = result['items'][0]['assetId']
+        self.assertEqual(png, self.storage.get_asset(key)[1])
+        owners = self.storage.list_media_owner_reference_lists(identity)
+        self.assertIn(key, next(o['assetKeys'] for o in owners if o['ownerId'] == 'draw'))
+        self.assertEqual([png], [f.read_bytes() for f in Path(self.storage.get_export_directory()).glob('*.png')])
 
     def test_archive_failure_blocks_dependent_request_and_keeps_independent_results(self):
         for batch in (False, True):

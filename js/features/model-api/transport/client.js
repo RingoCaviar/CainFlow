@@ -22,8 +22,12 @@ function packetFor(plan, { executionId, requestId, attemptId, remainingMs, idemp
     check([executionId, requestId, attemptId].every(nonBlank), 'identity');
     const budget = Math.floor(Math.min(remainingMs ?? timeoutMs, timeoutMs));
     check(Number.isSafeInteger(budget) && budget > 0, 'timeoutMs');
+    const first = plan.firstByteTimeoutMs;
+    if (first !== undefined) check(responseMode === 'bytes' && body?.operation === 'create' &&
+        Number.isSafeInteger(first) && first > 0 && first <= 180_000, 'firstByteTimeoutMs');
     return { executionId, requestId, attemptId, deploymentId, providerId, endpointId, protocolId,
         generation, authorizationVersion, method, responseMode, body, timeoutMs: budget,
+        ...(first !== undefined ? { firstByteTimeoutMs: Math.min(first, budget) } : {}),
         ...(idempotencyKey ? { idempotencyKey } : {}) };
 }
 
@@ -34,6 +38,8 @@ export function createModelTransport(bridge, limits = {}) {
 
     async function open(plan, options) {
         const packet = packetFor(plan, options);
+        // Only open includes connection setup and the wait for upstream headers.
+        const openTimeoutMs = limits.bridgeTimeoutMs ?? Math.max(bridgeTimeoutMs, (packet.firstByteTimeoutMs ?? 0) + 30_000);
         const bodyLimit = packet.responseMode === 'bytes' ? binaryLimit : maxBytes;
         const { signal } = options;
         if (signal?.aborted) throw new TransportError('cancelled', { delivery: 'not_sent' });
@@ -61,7 +67,7 @@ export function createModelTransport(bridge, limits = {}) {
                     abort = () => reject(new TransportError('cancelled', facts()));
                     control.signal.addEventListener('abort', abort, { once: true });
                     timer = setTimeout(() => reject(new TransportError('bridge_timeout', facts())),
-                        Math.min(bridgeTimeoutMs, packet.timeoutMs + 1000));
+                        Math.min(action === 'open' ? openTimeoutMs : bridgeTimeoutMs, packet.timeoutMs + 1000));
                 })]);
                 if (stopped) throw new TransportError('cancelled', facts());
                 if (response.error) throw new TransportError(response.error.code, { ...facts(), ...response.error });

@@ -127,6 +127,8 @@ export function createImageRequestPlan({ model, provider, settings, prompt, inpu
 
     return {
         mediaPlan, protocol, asyncImage, edit, url, buildBody, preview,
+        // Synchronous generation can hold headers until the entire image is ready.
+        firstByteTimeoutMs: asyncImage ? undefined : 180_000,
         async readAttachments(options = {}) {
             verify();
             await validateRemoteSeedreamLayerSource(seedreamBody, options.readImage, options.signal);
