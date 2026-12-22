@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { linkModelDiagnostics, measureModelStage, readModelJson } from '../js/features/model-api/index.js';
 import { createModelTransport, createMockTransport, createHttpBridge, createRpcBridge } from '../js/features/model-api/index.js';
 
 const plan = { generation: 1, authorizationVersion: 2, deploymentId: 'd', providerId: 'p', endpointId: 'e',
@@ -23,6 +24,34 @@ function pair(channel) {
 }
 
 for (const [index, label] of ['HTTP', 'RPC'].entries()) {
+    test(label + ' diagnostics stay separate from content, transport failures and the saved result', async () => {
+        const stages = [];
+        const bridge = pair(({ action, data }) => {
+            if (action === 'open') return { result: { status: 200, headers: sse, diagnosticId: 'handle' } };
+            if (action === 'diagnosticStage') {
+                stages.push(data);
+                throw new Error('unavailable');
+            }
+            return { result: {} };
+        })[index];
+        const response = await createModelTransport(bridge).open(plan, ids);
+        const media = linkModelDiagnostics(new Response('{"text":"private"}'), response);
+        const result = linkModelDiagnostics(await readModelJson(media), media);
+        assert.deepEqual(structuredClone(result), { text: 'private' });
+        assert.equal(await measureModelStage(result, 'save', () => 42), 42);
+        await assert.rejects(measureModelStage(result, 'save', () => { throw new Error('secret'); }), /secret/);
+        await assert.rejects(readModelJson(linkModelDiagnostics(new Response('private'), response)), SyntaxError);
+        response.close();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(stages.map(({ stage, outcome }) => [stage, outcome]),
+            [['parse', 'ok'], ['save', 'ok'], ['save', 'failed'], ['parse', 'failed']]);
+        for (const data of stages) {
+            assert.equal(data.diagnosticId, 'handle');
+            assert.ok(Number.isInteger(data.ms) && data.ms >= 0);
+            assert.deepEqual(Object.keys(data).sort(), ['diagnosticId', 'ms', 'outcome', 'stage']);
+        }
+    });
+
     test(label + ' only open gets extra first-byte time within remaining and bridge limits', async t => {
         const timers = [];
         const schedule = globalThis.setTimeout;

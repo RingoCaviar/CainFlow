@@ -1,5 +1,6 @@
 import { check, nonBlank } from '../contracts/values.js';
 import { eventFrames, TransportError } from './frames.js';
+import { recordRead, recordStage, traceResponse } from './diagnostics.js';
 
 export function createHttpBridge(fetchImpl = globalThis.fetch) {
     return async (frame, signal) => {
@@ -44,6 +45,7 @@ export function createModelTransport(bridge, limits = {}) {
         const { signal } = options;
         if (signal?.aborted) throw new TransportError('cancelled', { delivery: 'not_sent' });
         const ref = { attemptId: packet.attemptId };
+        const receipt = {};
         let stopped = false, claimed = false, total = 0, status, headers;
         const control = new AbortController();
         const facts = () => ({ delivery: status ? 'response_received' : 'possibly_sent',
@@ -86,7 +88,9 @@ export function createModelTransport(bridge, limits = {}) {
             claimed = true;
             try {
                 while (true) {
+                    const start = performance.now();
                     const part = await call('read', ref);
+                    if (packet.responseMode !== 'bytes') recordRead(receipt, performance.now() - start);
                     if (part?.done === true) {
                         stopped = true;
                         signal?.removeEventListener('abort', close);
@@ -113,7 +117,9 @@ export function createModelTransport(bridge, limits = {}) {
             }
         }
         try {
-            ({ status, headers } = await call('open', packet));
+            const opened = await call('open', packet);
+            ({ status, headers } = opened);
+            traceResponse(receipt, bridge, opened.diagnosticId);
             if (!Number.isInteger(status) || !headers) throw new TransportError('invalid_response', facts());
             const mime = headers['content-type']?.split(';')[0].trim().toLowerCase() ?? '';
             const mode = packet.responseMode === 'bytes' ? 'bytes' : mime === 'text/event-stream' ? 'events'
@@ -131,8 +137,9 @@ export function createModelTransport(bridge, limits = {}) {
                     throw new TransportError('http', facts());
                 }
             }
-            return { status, headers, mode, bytes, json, events, close, requireSuccess };
+            return Object.assign(receipt, { status, headers, mode, bytes, json, events, close, requireSuccess });
         } catch (error) {
+            if (error?.code === 'unknown_format') recordStage(receipt, 'parse', 0, 'failed');
             close();
             throw error;
         }

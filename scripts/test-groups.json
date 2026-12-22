@@ -560,7 +560,7 @@
     },
     "tests/model-api-transport.test.mjs": {
       "tier": "integration", "groups": ["protocol"],
-      "sources": ["js/features/model-api/transport/frames.js","js/features/model-api/transport/client.js","js/features/model-api/contracts/values.js"]
+      "sources": ["js/features/model-api/transport/frames.js","js/features/model-api/transport/client.js","js/features/model-api/transport/diagnostics.js","js/features/model-api/contracts/values.js"]
     },
     "tests/model-api-policy.test.mjs": {
       "tier": "fast", "groups": ["protocol"],
@@ -744,7 +744,7 @@
     "tests/session-shutdown-persistence.test.mjs": {"tier": "fast", "groups": ["workflow", "desktop"]},
     "tests/session-undo-media-ownership.test.mjs": {"tier": "fast", "groups": ["workflow", "media"]},
     "tests/session-workflow-authority.test.mjs": {"tier": "fast", "groups": ["workflow"]},
-    "tests/settings-automation-browser.test.mjs": {"tier": "browser", "groups": ["settings"]},
+    "tests/settings-automation-browser.test.mjs": {"tier": "browser", "groups": ["settings"], "sources": ["tests/fixtures/settings-automation.html", "js/features/settings/general-settings.js", "js/services/diagnostic-client.js"]},
     "tests/settings-backdrop-dismissal.test.mjs": {"tier": "fast", "groups": ["settings"]},
     "tests/settings-card-header-hit-area.test.mjs": {"tier": "fast", "groups": ["settings"]},
     "tests/settings-card-order.test.mjs": {"tier": "fast", "groups": ["settings"]},
@@ -769,7 +769,7 @@
     "tests/test_canvas_mcp_bridge.py": {"tier": "python", "groups": ["canvas", "backend"], "sources": ["canvas_mcp.py", "js/package.json", "js/features/canvas-mcp/saved-canvas-worker.mjs", "js/features/canvas-mcp/saved-canvas-document.js", "js/features/canvas-mcp/saved-canvas-visual-review.js", "js/features/canvas-mcp/canvas-history-import.js", "js/features/workflow/asset-kit-actions.js", "backend/services/asset_kit_service.py", "backend/services/canvas_mcp_app_data.py", "backend/services/canvas_mcp_storage.py", "backend/services/svg_image.py"]},
     "tests/test_model_gateway.py": {
       "tier": "python", "groups": ["backend", "protocol"],
-      "sources": ["backend/services/model_credentials.py","backend/services/model_gateway.py","backend/services/security_service.py"]
+      "sources": ["backend/services/model_credentials.py","backend/services/model_gateway.py","backend/services/model_diagnostics.py","backend/services/security_service.py"]
     },
     "tests/test_model_bridges.py": {
       "tier": "python", "groups": ["backend", "protocol"],

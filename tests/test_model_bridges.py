@@ -3,6 +3,7 @@ import http.client
 import json
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
@@ -16,6 +17,41 @@ class BridgeTests(unittest.TestCase):
     setUpClass = classmethod(fixture.GatewayTests.setUpClass.__func__)
     setUp = fixture.GatewayTests.setUp
     grant = fixture.GatewayTests.grant
+
+    def test_diagnostic_stages_scoped_to_channel_and_desktop_export(self):
+        self.grant()
+        desktop, worker = ModelChannel(store=self.store), ModelChannel({'p'}, self.store)
+        self.addCleanup(desktop.close)
+        self.addCleanup(worker.close)
+        report = {'action': 'modelReport', 'data': {}}
+        self.assertEqual(worker(report)['error']['code'], 'unauthorized')
+        def run(channel):
+            key = channel({'action': 'open', 'data': self.packet})['result']['diagnosticId']
+            channel({'action': 'cancel', 'data': {'attemptId': self.packet['attemptId']}})
+            return key
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a, b = pool.map(run, (desktop, worker))
+        def mark(channel, key, stage, outcome, **extra):
+            return channel({'action': 'diagnosticStage', 'data': dict(diagnosticId=key, stage=stage,
+                           outcome=outcome, ms=8, **extra)})
+        self.assertEqual(mark(worker, a, 'parse', 'ok')['error']['code'], 'unauthorized')
+        self.assertIn('error', mark(worker, b, 'parse', 'ok', message='secret'))
+        self.assertIn('error', mark(worker, b, 'parse', 'secret'))
+        self.assertTrue(mark(desktop, a, 'save', 'ok')['result'])
+        self.assertTrue(all(row['result'] == 'cancelled' for row in desktop(report)['result']['attempts']))
+        self.assertTrue(mark(desktop, a, 'parse', 'ok')['result'])
+        http_row = next(row for row in desktop(report)['result']['attempts'] if row['bridge'] == 'http')
+        self.assertEqual(http_row['result'], 'ok')
+        self.assertTrue(mark(desktop, a, 'save', 'failed')['result'])
+        self.assertTrue(mark(worker, b, 'parse', 'failed')['result'])
+        rows = {r['bridge']: r for r in desktop(report)['result']['attempts']}
+        self.assertEqual(rows['http']['result'], 'save_failed')
+        self.assertEqual(rows['rpc']['result'], 'parse_failed')
+        self.assertIsNone(rows['rpc']['save'])
+        self.assertNotIn('secret', str(rows))
+        fixture.diagnostics.clear()
+        self.assertFalse(mark(desktop, a, 'save', 'ok')['result'])
+        self.assertEqual(desktop(report)['result']['attempts'], [])
 
     def test_legacy_credentials_never_cross_session_or_worker_boundaries(self):
         import tempfile
@@ -149,6 +185,10 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(result['result']['outcome'], 'completed', result['result'])
         self.assertEqual(result['result']['nodeResults'][0]['modelUsage'], [{'totalTokens': 7}])
         self.assertEqual(result['document']['nodes'][0]['lastText'], 'done')
+        row, = fixture.diagnostics.report()['attempts']
+        self.assertEqual(row['bridge'], 'rpc')
+        self.assertEqual(row['parse']['outcome'], 'ok')
+        self.assertNotIn('hello', str(row))
         self.assertEqual(self.server.seen[0][1]['Authorization'], 'Bearer demo-private-key')
 
     def test_cancel_idle_read_and_worker_close(self):

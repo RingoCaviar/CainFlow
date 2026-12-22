@@ -1,4 +1,4 @@
-import { aggregateMediaResult } from '../model-api/index.js';
+import { aggregateMediaResult, measureModelStage, readModelJson, recordModelStage } from '../model-api/index.js';
 import { seedreamResultMetadata } from './seedream.js';
 import { orderedSeedreamLayers, seedreamLayerMetadata } from './seedream-layers.js';
 
@@ -6,6 +6,7 @@ async function* streamEvents(response, signal) {
     const reader = response.body?.getReader();
     if (!reader) throw new Error('方舟没有返回事件流。');
     const decoder = new TextDecoder();
+    let parseMs = 0, outcome;
     let buffer = '', eventName = '', lines = [];
     const cancel = () => { void reader.cancel().catch(() => {}); };
     signal?.addEventListener('abort', cancel, { once: true });
@@ -23,8 +24,13 @@ async function* streamEvents(response, signal) {
                     if (lines.length) {
                         const data = lines.join('\n');
                         if (data !== '[DONE]') {
-                            const event = JSON.parse(data);
-                            yield { ...event, type: event.type || eventName || (event.error ? 'error' : '') };
+                            const start = performance.now();
+                            let event;
+                            try { event = JSON.parse(data); } finally { parseMs += performance.now() - start; }
+                            const type = event.type || eventName || (event.error ? 'error' : '');
+                            if (type === 'image_generation.completed') outcome = 'ok';
+                            if (type === 'error') outcome = 'failed';
+                            yield { ...event, type };
                         }
                     }
                     lines = [];
@@ -32,9 +38,16 @@ async function* streamEvents(response, signal) {
                 } else if (line.startsWith('event:')) eventName = line.slice(6).trim();
                 else if (line.startsWith('data:')) lines.push(line.slice(5).replace(/^ /, ''));
             }
-            if (done) break;
+            if (done) {
+                outcome ??= 'failed';
+                break;
+            }
         }
+    } catch (error) {
+        outcome = signal?.aborted ? 'cancelled' : 'failed';
+        throw error;
     } finally {
+        if (outcome) recordModelStage(response, 'parse', parseMs, outcome);
         signal?.removeEventListener('abort', cancel);
         await reader.cancel().catch(() => {});
         reader.releaseLock();
@@ -73,6 +86,7 @@ export function createSeedreamRunResults(store, publish) {
 }
 
 export async function consumeSeedreamResults(response, body, { signal, delivery = {}, resolveImage, onUpdate, onFailure, requestIndex = 0, modelId }) {
+    const save = members => onUpdate && measureModelStage(response, 'save', () => onUpdate(members));
     const members = new Map();
     const errors = new Map();
     const refs = Array.isArray(body.image) ? body.image.length : body.image ? 1 : 0;
@@ -135,7 +149,7 @@ export async function consumeSeedreamResults(response, body, { signal, delivery 
                     await accept(event, event.image_index, event);
                     if (count !== members.size + errors.size && members.size) {
                         const next = snapshot();
-                        try { await onUpdate?.(next); }
+                        try { await save(next); }
                         catch (error) { throw Object.assign(error, { deliveryStage: 'save' }); }
                         published = next.map(member => member.metadata.image_index);
                     }
@@ -143,7 +157,7 @@ export async function consumeSeedreamResults(response, body, { signal, delivery 
             }
             if (!completed) throw new Error('方舟事件流中断，未收到完成事件。');
         } else {
-            const result = await response.json();
+            const result = await readModelJson(response);
             if (result.error) {
                 providerError = true;
                 throw new Error([result.error.code, result.error.message].filter(Boolean).join(' · '));
@@ -172,12 +186,12 @@ export async function consumeSeedreamResults(response, body, { signal, delivery 
         error.seedreamReport = report;
         if (published.length || (members.size && !error.deliveryStage && !signal?.aborted && !providerError)) {
             const retained = snapshot().filter(member => !signal?.aborted || published.includes(member.metadata.image_index));
-            if (retained.length) await onUpdate?.(retained);
+            if (retained.length) await save(retained);
         }
         onFailure?.(report);
         throw error;
     }
     const result = snapshot();
-    await onUpdate?.(result);
+    await save(result);
     return result;
 }

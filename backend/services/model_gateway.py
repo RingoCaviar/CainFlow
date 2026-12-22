@@ -10,6 +10,7 @@ from collections import OrderedDict
 from urllib.parse import quote_plus, urlencode, urlsplit
 
 from backend.services.model_credentials import GatewayError, require, text, OPERATIONS
+from backend.services.model_diagnostics import diagnostics
 from backend.services.security_service import resolve_upstream_proxy
 
 CHUNK = 32768
@@ -103,8 +104,16 @@ class Attempt:
         self.cancelled = threading.Event()
         self.partial = False
         self.pending = b''
+        self.received_bytes = 0
         self.read_lock = threading.Lock()
         self.phase = 'connect'
+        self.diagnostic_id = None
+
+    def trace(self, **changes):
+        try:
+            diagnostics.transition(self.diagnostic_id, self, **changes)
+        except Exception:
+            pass  # Observability must never change delivery or retry decisions.
 
     def failure(self, code):
         return GatewayError(code, self.delivery, self.response is not None, self.partial)
@@ -145,9 +154,12 @@ class Attempt:
         self.check()
         self.sock.settimeout(self._timeout('first_byte'))
         self.delivery = 'possibly_sent'
+        self.trace(phase='send')
         self.connection.request(self.packet['method'], path, body=data, headers=headers)
+        self.trace(phase='headers')
         self.response = self.connection.getresponse()
         self.delivery = 'response_received'
+        self.trace(phase='receive')
         self.check()
         if 300 <= self.response.status < 400:
             raise self.failure('redirect_denied')
@@ -159,7 +171,10 @@ class Attempt:
             value = self.response.getheader(key)
             if value and len(value) <= 256 and not any(s in value.encode() for s in self.secrets):
                 result[key] = value
-        return {'status': self.response.status, 'headers': result}
+        opened = {'status': self.response.status, 'headers': result}
+        if self.diagnostic_id:
+            opened['diagnosticId'] = self.diagnostic_id
+        return opened
 
     def read(self):
         require(self.read_lock.acquire(False), 'concurrent_read')
@@ -171,6 +186,7 @@ class Attempt:
                 else:
                     self.sock.settimeout(self._timeout('idle'))
                     block = self.response.read1(CHUNK)
+                    self.received_bytes += len(block)
                 self.check()
                 if not block and self.response.length:
                     raise self.failure('disconnected')
@@ -209,8 +225,10 @@ class Attempt:
 
 
 class ModelGateway:
-    def __init__(self, store, **limits):
+    def __init__(self, store, *, scope=None, bridge='http', **limits):
         self.store = store
+        self.scope = scope
+        self.bridge = bridge
         self.limits = limits
         self.active = {}
         self.recent = OrderedDict()
@@ -223,12 +241,13 @@ class ModelGateway:
         while len(self.recent) > 4096:
             self.recent.popitem(last=False)
 
-    def _drop(self, key, attempt):
+    def _drop(self, key, attempt, code=None, exc=None):
         with self.lock:
             if self.active.get(key) is attempt:
                 self.active.pop(key)
                 self._remember(key)
                 attempt.timer.cancel()
+                attempt.trace(code=code, exc=exc)
         attempt.close()
 
     def cancel(self, key):
@@ -236,7 +255,7 @@ class ModelGateway:
             self._remember(key)
             attempt = self.active.get(key)
         if attempt:
-            self._drop(key, attempt)
+            self._drop(key, attempt, 'cancelled')
         return {'cancelled': True}
 
     def _run(self, key, attempt, fn):
@@ -259,7 +278,7 @@ class ModelGateway:
                 code = 'invalid_response'
             if time.monotonic() >= attempt.deadline:
                 code = 'total_timeout'
-            self._drop(key, attempt)
+            self._drop(key, attempt, code, exc)
             raise attempt.failure(code) from None
 
     def open(self, packet):
@@ -270,7 +289,12 @@ class ModelGateway:
             require(key not in self.recent or time.monotonic() - self.recent[key] > 60, 'closed')
             require(key not in self.active and len(self.active) < 64, 'attempt_busy')
             self.active[key] = attempt
-            attempt.timer = threading.Timer(max(0, attempt.deadline - time.monotonic()), self._drop, (key, attempt))
+            try:
+                attempt.diagnostic_id = diagnostics.begin(self.scope, self.bridge, packet, attempt.limits)
+            except Exception:
+                pass
+            attempt.timer = threading.Timer(max(0, attempt.deadline - time.monotonic()), self._drop,
+                                            (key, attempt, 'total_timeout'))
             attempt.timer.daemon = True
             attempt.timer.start()
         return self._run(key, attempt, lambda: attempt.open(data))

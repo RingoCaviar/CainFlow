@@ -43,6 +43,24 @@
 
 实现与验证见[凭据存储](../../../backend/services/model_credentials.py)、[网关](../../../backend/services/model_gateway.py)、[桥接](../../../backend/routes/model_routes.py)和[传输测试](../../../tests/model-api-transport.test.mjs)。
 
+## 请求诊断与导出
+
+在「设置 → 常规设置 → 高级 → 导出模型请求诊断」下载 JSON。后端按开始顺序在内存保留最近 100 次已进入网关的尝试，包含桌面 HTTP 和已保存画布 Worker RPC。重启后端或清空全部诊断记录会清除缓存。旧媒体代理、请求进入网关前的校验错误和历史请求没有这份记录。
+
+排查时先按 `executionId` 找到同一次执行，再按 `requestId` 区分逻辑请求，按 `attemptId` 区分尝试。同批同步生图可有多个逻辑请求。关联标识是进程内稳定的代号，重启后不可比对。上游返回符合格式且通过凭据检查的 `x-request-id` 或 `x-tt-logid` 时，`upstreamId` 可用于向供应商查单。
+
+| 字段 | 如何解读 |
+|---|---|
+| `phase`、`durationsMs` | 网关最后阶段与各段耗时。connect 含本地授权检查和连接建立，send 为发送，headers 为等待完整响应头，receive 从取得响应头到结束，包含读取方等待。单位为毫秒。 |
+| `limitsMs`、`receivedBytes` | 本次连接、响应头、空闲和总预算，以及网关收到的响应体字节数。总预算仍可提前结束某段等待。 |
+| `delivery`、`billingRisk` | not_sent 尚未发送，possibly_sent 已开始发送，response_received 已收到响应头。chat 和 create 一旦开始发送就标为 possible，实际计费以供应商记录为准。 |
+| `transport`、`status`、`reason`、`osError` | 传输结果、HTTP 状态、已知异常类别和系统错误号。收到流结束事件后主动关闭读端可显示 reader_closed。 |
+| `parse`、`save`、`result` | 客户端观测到的解析与保存耗时、结果及综合分类。文本解析扣除读取和事件发布等待，图片可多次保存并累计耗时。流式处理可能与接收重叠。null 表示未观测，ok 仅覆盖已观测步骤。 |
+
+例如 `phase=headers`、`result=disconnected`、`delivery=possibly_sent` 表示在读到响应头前断连。此时无法确认供应商是否接单，先核对上游记录，避免盲目重复提交。若是 `result=save_failed`，先检查本地存储和已保留的产物。
+
+仅桌面同源通道可通过 `modelReport` 获取报告。客户端通过 `diagnosticStage` 回传当前通道所持句柄对应的阶段、耗时和结果，失败不影响模型调用。缓存不接收正文、附件、URL、任意请求头或原始异常消息。诊断不参与重试、计费或路由决策。
+
 ## 编解码与完成条件
 
 | 输入 | 客户端 | 协议适配器 |

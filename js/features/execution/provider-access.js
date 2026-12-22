@@ -1,4 +1,16 @@
-import { createHttpBridge, createModelTransport } from '../model-api/index.js';
+import { createHttpBridge, createModelTransport, linkModelDiagnostics, measureModelStage } from '../model-api/index.js';
+
+// The media seam owns the link between a gateway response and its local delivery.
+export { linkModelDiagnostics };
+
+export async function parseMediaResponse(response, parse) {
+    const text = await response.text();
+    return measureModelStage(response, 'parse', () => parse(text));
+}
+
+export function saveMediaResponse(source, save) {
+    return measureModelStage(source, 'save', save);
+}
 
 const methods = { models: 'GET', 'protocol-test': 'OPTIONS', create: 'POST', upload: 'POST', poll: 'GET', download: 'GET' };
 
@@ -61,7 +73,7 @@ async function encodeBody(operation, url, body) {
 }
 
 // No caller headers, URL or credentials cross this bridge. Only the backend grant selects the target.
-export async function requestAccess(provider, url, operation, { body, signal, attempt, firstByteTimeoutMs } = {}, fetchRef, transport) {
+export async function requestAccess(provider, url, operation, { body, signal, attempt, executionId, firstByteTimeoutMs } = {}, fetchRef, transport) {
     signal?.throwIfAborted();
     const encoded = await encodeBody(operation, url, body);
     const { target, taskId } = targetFor(provider, encoded.url, operation);
@@ -71,12 +83,12 @@ export async function requestAccess(provider, url, operation, { body, signal, at
     const response = await client.open({ deploymentId, providerId: provider.id, endpointId, protocolId,
         generation: 1, authorizationVersion: version, method: methods[operation], responseMode: 'bytes',
         body: encoded.args, firstByteTimeoutMs, timeoutMs: operation === 'models' || operation === 'protocol-test' ? 30000 : attempt?.remainingMs ?? 1800000 },
-    attempt ?? { executionId: crypto.randomUUID(), requestId: crypto.randomUUID(), attemptId: crypto.randomUUID(), signal });
+    attempt ?? { executionId: executionId ?? crypto.randomUUID(), requestId: crypto.randomUUID(), attemptId: crypto.randomUUID(), signal });
     const { status, headers } = response;
     const iterator = response.bytes();
     if (status === 204 || status === 205) {
         response.close();
-        return new Response(null, { status, headers });
+        return linkModelDiagnostics(new Response(null, { status, headers }), response);
     }
     const stream = new ReadableStream({
         async pull(controller) {
@@ -89,7 +101,7 @@ export async function requestAccess(provider, url, operation, { body, signal, at
         },
         cancel() { response.close(); }
     });
-    return new Response(stream, { status, headers });
+    return linkModelDiagnostics(new Response(stream, { status, headers }), response);
 }
 
 export function requestMedia(fetchRef, provider, url, operation, options) {
@@ -100,7 +112,8 @@ export function requestMedia(fetchRef, provider, url, operation, options) {
 export function savedMediaRequester(provider, requestProvider, transport) {
     if (provider.modelAccess === undefined) return requestProvider;
     if (!transport) throw new Error('缺少模型网关。');
+    const executionId = crypto.randomUUID();
     return request => requestAccess(provider, request.url,
         request.method === 'POST' ? 'create' : request.operation === 'poll' ? 'poll' : 'download',
-        request, undefined, transport);
+        { ...request, executionId }, undefined, transport);
 }

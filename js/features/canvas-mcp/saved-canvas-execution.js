@@ -1,5 +1,5 @@
 import { submittedTasks, interruptTask, publishTask } from '../execution/media-task-runtime.js';
-import { aggregateMediaResult } from '../model-api/index.js';
+import { aggregateMediaResult, linkModelDiagnostics, measureModelStage } from '../model-api/index.js';
 import { createSeedreamRunResults } from '../execution/seedream-group-response.js';
 import { runReadyWorkflowNodes } from '../execution/workflow-node-scheduler.js';
 import { canReuseCommerceOutput } from '../ecommerce-image-set/commerce-reference-revision.js';
@@ -278,7 +278,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
         return { image: images };
     }
 
-    async function executeNode(node, inputs, nodeSignal) {
+    async function executeNode(node, inputs, nodeSignal, imageTraces) {
         if (isOriginalFileImport(node)) {
             const port = plan.fileAttachmentSourceIds.has(node.id) ? 'file' : fileImportOutput(node.data.fileImport).name;
             return { [port]: await readOriginal(node, port) };
@@ -394,10 +394,11 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 });
                 try {
                     for (const batch of batches) {
-                        await generateSavedImages(node, batch, { ...providerContext, groupRun, async publishImage(image, details, { asyncImage, count }) {
+                        await generateSavedImages(node, batch, { ...providerContext, groupRun, async publishImage(image, details, { asyncImage, count, response }) {
+                            imageTraces.push(linkModelDiagnostics({}, response));
                             if (!asyncImage && count * batches.length > 1) {
                                 expected = count * batches.length;
-                                staged.push(...await storeImages(node, [image], nodeSignal));
+                                staged.push(...await measureModelStage(response, 'save', () => storeImages(node, [image], nodeSignal)));
                             }
                             images.push(image);
                             if (details) metadata.push(details);
@@ -422,7 +423,8 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                     }
                     throw error;
                 }
-                const output = groupedOutput || (staged.length ? applyImages(node, images, staged) : await outputImages(node, images, nodeSignal));
+                const output = groupedOutput || (staged.length ? applyImages(node, images, staged)
+                    : await measureModelStage(imageTraces, 'save', () => outputImages(node, images, nodeSignal)));
                 if (node.data.interruptedMediaResult) writeNode(node, { interruptedMediaResult: null });
                 if (!groupedOutput) writeNode(node, { mediaResult: aggregateMediaResult({
                     requestId: crypto.randomUUID(), terminal: 'completed',
@@ -459,6 +461,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
         const nodeSignal = signal && branchSignal ? AbortSignal.any([signal, branchSignal]) : branchSignal || signal;
         const generates = node.type === 'ImageGenerate' || node.type === 'VideoGenerate';
         const prior = generates && commitGeneration ? structuredClone(node.saved) : null;
+        const imageTraces = [];
         let result, output, failureReport;
         try {
             nodeSignal?.throwIfAborted();
@@ -468,7 +471,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             const failedInput = plan.incomingConnectionsByNode[id].map(edge => outcomes.get(edge.from.nodeId)).find(result => result?.succeeded === false);
             if (failedInput) throw Object.assign(savedExecutionError('input'), { fileImportFailure: failedInput.fileImportFailure,
                 archiveDependency: failedInput.failureCategory === 'history_save_failed' || failedInput.archiveDependency });
-            output = await executeNode(node, await collectInputs(node), nodeSignal);
+            output = await executeNode(node, await collectInputs(node), nodeSignal, imageTraces);
             nodeSignal?.throwIfAborted();
             if (node.remoteTaskSubmitted) {
                 submittedTasks(node).forEach((task, index) => {
@@ -498,7 +501,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
         }
         if (prior && (result.succeeded || result.partialGeneration)) {
             try {
-                await commitGeneration(node.saved, result);
+                await measureModelStage(imageTraces, 'save', () => commitGeneration(node.saved, result));
             } catch (error) {
                 if (error.code !== 'history_save_failed') throw error;
                 result = { nodeId: id, succeeded: false, failureCategory: 'history_save_failed' };

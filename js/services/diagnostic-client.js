@@ -1,4 +1,5 @@
 import { createConnectionDiagnostics } from '../canvas/connection-diagnostics.js';
+import { createHttpBridge } from '../features/model-api/index.js';
 
 export function createDiagnosticClient({ fetchImpl = fetch, localStorageRef = localStorage, nowRef = () => Date.now() } = {}) {
     let canvasAdapter = null;
@@ -52,6 +53,11 @@ export function createDiagnosticClient({ fetchImpl = fetch, localStorageRef = lo
 
     return {
         clear,
+        async modelReport() {
+            const { result } = await createHttpBridge(fetchImpl)({ action: 'modelReport', data: {} });
+            if (!Array.isArray(result?.attempts)) throw new Error('无法读取模型请求诊断');
+            return result;
+        },
         currentStatus: () => currentStatus,
         recordWorkflow: (intent) => request({ action: 'record', intent }),
         recordCanvas: (intent) => canvasAdapter?.record(intent) || false,

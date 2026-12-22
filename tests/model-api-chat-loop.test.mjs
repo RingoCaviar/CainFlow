@@ -2,7 +2,31 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { harness, prompt, ids, configuration } from './fixtures/model-api/harness.mjs';
 import { json, stream } from './fixtures/model-api/chat.mjs';
-import { createModelClient, createMockTransport } from '../js/features/model-api/index.js';
+import { createModelClient, createMockTransport, createModelTransport } from '../js/features/model-api/index.js';
+
+test('terminal SSE before EOF reports a completed decode and invalid JSON reports a failure', async () => {
+    const { registry, context } = harness(json);
+    const stages = [];
+    for (const [mime, payload, expected] of [['text/event-stream', stream, 'ok'], ['application/json', '{', 'failed']]) {
+        let sent = false;
+        const transport = createModelTransport(({ action, data }) => {
+            if (action === 'open') return { result: { status: 200, diagnosticId: mime, headers: { 'content-type': mime } } };
+            if (action === 'read' && !sent) {
+                sent = true;
+                return { result: { chunk: Buffer.from(payload).toString('base64') } };
+            }
+            if (action === 'diagnosticStage') stages.push(data);
+            return { result: { done: true } };
+        });
+        const client = createModelClient({ registry, transport });
+        const result = await client.complete(prompt, context, ids);
+        assert.equal(result.status, expected === 'ok' ? 'completed' : 'failed');
+        assert.equal(stages.at(-1).diagnosticId, mime);
+        assert.equal(stages.at(-1).stage, 'parse');
+        assert.equal(stages.at(-1).outcome, expected);
+    }
+    assert.equal(stages.length, 2);
+});
 
 test('single text node on generic-chat previews and executes exactly one matching request', async () => {
     const { client, captured, context } = harness({ choices: [{ message: { content: '早上好' }, finish_reason: 'stop' }] });

@@ -9,6 +9,7 @@ from backend import config
 from backend.services.model_credentials import CredentialStore, GatewayError, require, text
 from backend.services.legacy_model_access import migration_secret
 from backend.services.model_gateway import MAX_BODY, ModelGateway
+from backend.services.model_diagnostics import diagnostics
 
 
 @lru_cache(maxsize=1)
@@ -21,6 +22,7 @@ class ModelChannel:
     """Each worker owns its attempts. Only the desktop channel can update grants."""
     def __init__(self, providers=None, store=None):
         self.providers = providers
+        self.scope = object()
         self.store = store
         self.gateway = None
         self.lock = threading.Lock()
@@ -42,8 +44,15 @@ class ModelChannel:
             action, data = frame['action'], frame['data']
             with self.lock:
                 require(not self.closed, 'closed')
+                if action == 'modelReport':
+                    require(self.providers is None, 'unauthorized')
+                    require(not data)
+                    return {'result': diagnostics.report()}
+                if action == 'diagnosticStage':
+                    return {'result': diagnostics.mark(self.scope, data)}
                 if self.gateway is None:
-                    self.gateway = ModelGateway(self.store or credential_store())
+                    self.gateway = ModelGateway(self.store or credential_store(), scope=self.scope,
+                                                bridge='rpc' if self.providers is not None else 'http')
                 gateway = self.gateway
             if action == 'open':
                 require(self.providers is None or data.get('providerId') in self.providers, 'unauthorized')

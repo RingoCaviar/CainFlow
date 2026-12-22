@@ -3,6 +3,41 @@ import test from 'node:test';
 import { createModelTransport } from '../js/features/model-api/index.js';
 import { createImageRequestPlan } from '../js/features/execution/image-request-plan.js';
 import { generateSavedImages } from '../js/features/canvas-mcp/saved-canvas-provider-execution.js';
+import { executeSavedWorkflow } from '../js/features/canvas-mcp/saved-canvas-execution.js';
+
+test('two saved image requests share execution identity and both retain the failed history commit', async () => {
+    const model = { id: 'm', modelId: 'gpt-image-1', providerIds: ['p'], taskType: 'image', protocol: 'openai' };
+    const provider = { id: 'p', endpoint: 'https://relay.invalid', modelAccess: { targets: [] } };
+    const url = createImageRequestPlan({ model, provider, settings: {}, prompt: 'boat', inputs: {} }).url;
+    provider.modelAccess.targets.push({ operation: 'create', url, version: 1, deploymentId: 'd', endpointId: 'e', protocolId: 'openai' });
+    const requests = [], stages = [], pending = new Set();
+    const transport = createModelTransport(({ action, data }) => {
+        if (action === 'open') {
+            requests.push(data);
+            pending.add(data.attemptId);
+            return { result: { status: 200, headers: {}, diagnosticId: data.attemptId } };
+        }
+        if (action === 'diagnosticStage') return { result: stages.push(data) };
+        if (pending.delete(data.attemptId)) return { result: { chunk: btoa('{"data":[{"b64_json":"YQ=="}]}') } };
+        return { result: { done: true } };
+    });
+    const document = { workflowId: 'w', nodes: [{ id: 'i', type: 'ImageGenerate', apiConfigId: 'm', prompt: 'boat',
+        generationCount: 2 }], connections: [] };
+    const result = await executeSavedWorkflow({ document, nodeIds: ['i'], models: [model], providers: [provider], transport,
+        saveMedia: async () => 'media:' + requests.length,
+        commitGeneration: async () => { throw Object.assign(new Error('private'), { code: 'history_save_failed' }); } });
+    assert.equal(result.nodeResults[0].failureCategory, 'history_save_failed');
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].executionId, requests[1].executionId);
+    assert.notEqual(requests[0].requestId, requests[1].requestId);
+    assert.notEqual(requests[0].attemptId, requests[1].attemptId);
+    for (const { attemptId } of requests) {
+        assert.deepEqual(stages.filter(s => s.diagnosticId === attemptId).map(s => [s.stage, s.outcome]),
+            [['parse', 'ok'], ['save', 'ok'], ['save', 'failed']]);
+    }
+    assert.doesNotMatch(JSON.stringify(stages), /boat|private|YQ==/);
+    assert.doesNotMatch(JSON.stringify(document), /diagnosticId/);
+});
 
 test('canvas HTTP and saved MCP bind the same authorized file slot only during execution', async () => {
     const endpoint = 'https://relay.invalid';
@@ -17,15 +52,16 @@ test('canvas HTTP and saved MCP bind the same authorized file slot only during e
     const args = { model, provider, settings: {}, prompt: 'hello', inputs };
     const url = createImageRequestPlan(args).url;
     provider.modelAccess.targets.push(target('create', url));
-    const calls = [], budgets = [], chunks = new Map();
+    const calls = [], budgets = [], chunks = new Map(), stages = [];
     function bridge({ action, data }) {
+        if (action === 'diagnosticStage') return { result: stages.push(data) };
         if (action === 'open') {
             calls.push(data.body);
             budgets.push(data.firstByteTimeoutMs);
             const reply = data.body.operation === 'upload' ? { fileUri: 'https://relay.invalid/files/temporary' } :
                 { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'YWJj' } }] } }] };
             chunks.set(data.attemptId, btoa(JSON.stringify(reply)));
-            return { result: { status: 200, headers: { 'content-type': 'application/json' } } };
+            return { result: { status: 200, diagnosticId: data.body.operation, headers: { 'content-type': 'application/json' } } };
         }
         const chunk = chunks.get(data.attemptId);
         chunks.delete(data.attemptId);
@@ -52,6 +88,8 @@ test('canvas HTTP and saved MCP bind the same authorized file slot only during e
     assert.deepEqual(calls[2].json.contents, body.contents);
     assert.equal(body.contents[0].parts.at(-1).fileData.fileUri, 'https://relay.invalid/files/temporary');
     assert.equal(published.length, 1);
+    assert.ok(stages.some(({ diagnosticId, stage, outcome }) => diagnosticId === 'create' && stage === 'parse' && outcome === 'ok'));
+    assert.doesNotMatch(JSON.stringify(stages), /YWJj|hello|relay/);
     assert.equal(file.fileImport.id, 'asset');
 });
 

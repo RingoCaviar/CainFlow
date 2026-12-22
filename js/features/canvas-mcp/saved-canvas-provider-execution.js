@@ -1,4 +1,5 @@
 import { savedMediaRequester } from '../execution/provider-access.js';
+import { readModelJson } from '../model-api/index.js';
 import { isSeedreamLayerMode } from '../execution/seedream-layers.js';
 import { consumeSeedreamResults } from '../execution/seedream-group-response.js';
 import { isSeedreamMultiResult } from '../execution/seedream-groups.js';
@@ -93,7 +94,7 @@ async function waitForAsyncImage(createResult, { node, index, checkpointTask, mo
     for (let attempt = 0; attempt < 180; attempt++) {
         signal?.throwIfAborted();
         const response = await providerResponse(request => polling.query(({ signal }) => requestProvider({ ...request, signal })), { url, operation: 'poll', method: 'GET', headers, signal });
-        const payload = await response.json();
+        const payload = await readModelJson(response);
         const result = extractAsyncImageResult(payload);
         const status = extractAsyncImageStatus(payload);
         taskStatus(node, status);
@@ -140,7 +141,7 @@ export async function generateSavedImages(node, inputs, { state, signal, transpo
             });
             continue;
         }
-        const responseBody = await response.json();
+        const responseBody = await readModelJson(response);
         const result = asyncImage ? await waitForAsyncImage(responseBody, { node, index, checkpointTask, model, provider, protocol, requestProvider, signal })
             : extractImageResult(provider, responseBody, model, body.output_format);
         let dataUrl = result?.dataUrl;
@@ -151,7 +152,7 @@ export async function generateSavedImages(node, inputs, { state, signal, transpo
         }
         if (!imageDataPattern.test(dataUrl || '')) throw savedExecutionError('no_image_in_response');
         await publishImage(dataUrl, protocol === 'seedream' ? seedreamResultMetadata(responseBody, response.headers) : undefined,
-            { asyncImage, count: settings.generationCount });
+            { asyncImage, count: settings.generationCount, response });
     }
 }
 
@@ -226,7 +227,7 @@ async function waitForVideoResult(id, { node, model, provider, protocol, request
             if (protocol !== 'veo-unified' || error.failureCategory !== 'model_not_found' || attempt >= 4) throw error;
             continue;
         }
-        const payload = await response.json();
+        const payload = await readModelJson(response);
         const status = plan ? plan.parseStatus(payload) : extractVideoStatus(payload, protocol);
         taskStatus(node, status);
         const resultUrl = plan ? plan.parseResultUrl(payload) : extractVideoResult(payload, protocol).url;
@@ -248,7 +249,7 @@ export async function generateSavedVideos(node, inputs, { state, signal, transpo
     for (let index = 0; index < count; index++) {
         signal?.throwIfAborted();
         const response = await providerResponse(requestProvider, { ...request, signal });
-        const creation = await response.json();
+        const creation = await readModelJson(response);
         const id = plan ? plan.parseTaskId(creation) : extractVideoTaskId(creation, protocol);
         if (!id) throw savedExecutionError('no_video_in_response');
         rememberMediaTask(node, id, model, provider, index);

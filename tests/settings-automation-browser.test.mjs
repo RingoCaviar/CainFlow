@@ -11,6 +11,8 @@ test('general settings retain automation state and notification permission behav
     });
     assert.deepEqual(result.grouping.labels, ['外观与画布', '生成与运行', '通知', '高级']);
     assert.equal(result.grouping.selected, 'canvas');
+    assert.equal(result.grouping.filename, 'cainflow-model-diagnostics.json');
+    assert.deepEqual(result.grouping.report, { version: 1, attempts: [{ result: 'disconnected', phase: 'headers' }] });
     assert.equal(result.grouping.restoredCategory, 'generation');
     assert.equal(result.grouping.keyboardEnd, 'advanced');
     assert.equal(result.grouping.keyboardHome, 'canvas');

@@ -1,4 +1,4 @@
-import { isUncertainDelivery, requestAccess, requestMedia } from './provider-access.js';
+import { isUncertainDelivery, linkModelDiagnostics, parseMediaResponse, requestAccess, requestMedia, saveMediaResponse } from './provider-access.js';
 import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl, originalFileRequestHeaders } from '../workflow/file-import.js';
 import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileMime, modelFileRejection, prepareModelFileAttachments, previewFileAttachments } from './model-file-attachments.js';
 import { normalizeVisualStyle, resolveVisualStyle, visualStyleKey, VISUAL_STYLE_FIELDS } from '../visual-style/visual-style.js';
@@ -573,7 +573,7 @@ export function createExecutionCoreApi({
     }
 
     async function runSeedreamGroup(node, body, { executionContext, delivery, prepared, singleRetry, prompt, modelCfg,
-        apiCfg, protocol, generationCount, headers, url, signal, firstByteTimeoutMs }) {
+        apiCfg, protocol, generationCount, headers, url, signal, firstByteTimeoutMs, executionId }) {
         const { id } = node;
         const run = executionContext.seedreamRun || {};
         const workflowId = getActiveWorkflowId();
@@ -634,7 +634,7 @@ export function createExecutionCoreApi({
             if (!prepared) logRequestToPanel('请求发送: ' + modelCfg.name, url, body, { nodeId: id, providerType: protocol });
             const results = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                 node.seedreamRequestSubmitted = true;
-                const response = await requestMedia(fetchRef, apiCfg, url, 'create', { method: 'POST', headers, body: JSON.stringify(body), signal, firstByteTimeoutMs });
+                const response = await requestMedia(fetchRef, apiCfg, url, 'create', { method: 'POST', headers, body: JSON.stringify(body), signal, firstByteTimeoutMs, executionId });
                 if (!response.ok) {
                     const text = await response.text();
                     const context = buildProviderErrorContext(apiCfg, modelCfg, url);
@@ -904,7 +904,10 @@ export function createExecutionCoreApi({
 
     async function parseJsonResponseOrThrow(response, context = {}) {
         const contentType = String(response.headers.get('content-type') || '').toLowerCase();
-        const rawText = await response.text();
+        return parseMediaResponse(response, text => parseResponseText(response, context, contentType, text));
+    }
+
+    async function parseResponseText(response, context, contentType, rawText) {
         if (context && typeof context === 'object') {
             context.__rawResponseText = rawText;
             context.__responseContentType = contentType;
@@ -2725,12 +2728,13 @@ export function createExecutionCoreApi({
                             'Content-Type': isOpenAiImageEdit ? null : 'application/json'
                         }));
                 const seedreamBody = protocol === 'seedream' && requestPlan.buildBody(attachments);
+                const executionId = apiCfg.modelAccess !== undefined ? crypto.randomUUID() : undefined;
                 if (seedreamBody && isSeedreamMultiResult(seedreamBody)) {
                     return await runSeedreamGroup(node, seedreamBody, { executionContext, delivery: requestPlan.mediaPlan.profile.delivery, prepared, singleRetry,
-                        prompt, modelCfg, apiCfg, protocol, generationCount, headers, url, signal, firstByteTimeoutMs });
+                        prompt, modelCfg, apiCfg, protocol, generationCount, headers, url, signal, firstByteTimeoutMs, executionId });
                 }
                 const seedreamMetadata = [];
-                    function finishImage(imageResult, index, metadata) {
+                    function finishImage(imageResult, index, metadata, source) {
                         const slot = executionContext.retrySlot ?? (executionContext.concurrentRequestStatus?.requestOffset ?? 0) + index;
                         return deliverImage(node, slot, {
                             acquire: async active => {
@@ -2738,8 +2742,9 @@ export function createExecutionCoreApi({
                                 await prepared?.validateImage?.(image);
                                 return image;
                             },
-                            save: image => saveImageGenerationHistoryEntry({ nodeId: id, image, prompt, model: modelCfg.name,
-                                generationDurationSeconds: getNodeGenerationDurationSeconds(node) }),
+                            save: image => saveMediaResponse(source, () => saveImageGenerationHistoryEntry({
+                                nodeId: id, image, prompt, model: modelCfg.name,
+                                generationDurationSeconds: getNodeGenerationDurationSeconds(node) })),
                             publish: (_, image) => ({ image, prompt, metadata })
                         }, signal);
                     }
@@ -2800,7 +2805,7 @@ export function createExecutionCoreApi({
                             }
 
                             const response = await requestMedia(fetchRef, apiCfg, url, 'create', {
-                                firstByteTimeoutMs,
+                                firstByteTimeoutMs, executionId,
                                 method: 'POST',
                                 headers,
                                 body: requestPayload,
@@ -2847,7 +2852,7 @@ export function createExecutionCoreApi({
                             }
 
                             if (protocol === 'seedream') seedreamMetadata[nextGenerationIndex - 1] = seedreamResultMetadata(result, response.headers);
-                                return (await finishImage(imageResult, nextGenerationIndex - 1, seedreamMetadata[nextGenerationIndex - 1])).image;
+                                return (await finishImage(imageResult, nextGenerationIndex - 1, seedreamMetadata[nextGenerationIndex - 1], response)).image;
                         }, {
                             nodeType: 'ImageGenerate',
                             onOutcome: prepared ? (success, error) => finishRequestLog?.(success, error) : undefined
@@ -2970,7 +2975,7 @@ export function createExecutionCoreApi({
 
                     const requestResult = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                         const response = await requestMedia(fetchRef, apiCfg, url, 'create', {
-                            firstByteTimeoutMs,
+                            firstByteTimeoutMs, executionId,
                             method: 'POST',
                             headers,
                             body: requestPayload,
@@ -2991,10 +2996,10 @@ export function createExecutionCoreApi({
                             if (recoveredResult) {
                                 const imageResult = extractImageResult(apiCfg, recoveredResult, modelCfg);
                                 if (imageResult?.dataUrl) {
-                                    return {
+                                    return linkModelDiagnostics({
                                         recovered: true,
                                         imageData: imageResult.dataUrl
-                                    };
+                                    }, response);
                                 }
                             }
                             const errorContext = buildProviderErrorContext(apiCfg, modelCfg, url);
@@ -3032,11 +3037,12 @@ export function createExecutionCoreApi({
                             throw err;
                         }
 
-                        return { imageResult, metadata: protocol === 'seedream' ? seedreamResultMetadata(result, response.headers) : undefined };
+                        return linkModelDiagnostics({ imageResult,
+                            metadata: protocol === 'seedream' ? seedreamResultMetadata(result, response.headers) : undefined }, response);
                     }, { nodeType: 'ImageGenerate' });
 
                     const { image: imageData } = await finishImage(requestResult.imageResult || { dataUrl: requestResult.imageData },
-                        currentRequestIndex, requestResult.metadata);
+                        currentRequestIndex, requestResult.metadata, requestResult);
                     if (requestResult.metadata) {
                         seedreamMetadata[nextGenerationIndex - 1] = requestResult.metadata;
                         delete node.data.seedreamLastFailure;

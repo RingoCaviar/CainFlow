@@ -2,6 +2,7 @@ import { check, ModelContractError, snapshot } from './contracts/values.js';
 import { createModelResolver } from './resolution/resolver.js';
 import { createResponseAggregator } from './responses/aggregate.js';
 import { createModelExecution } from './execution/execution.js';
+import { recordStage } from './transport/diagnostics.js';
 import { TransportError } from './transport/frames.js';
 import { builtinAdapters } from './adapters/catalog.js';
 import { summarizeSearch } from './responses/search.js';
@@ -67,6 +68,7 @@ export function createModelClient({ registry, transport, adapters = {} }) {
                     candidateIndex: part.candidateIndex ?? 0 });
             }
             lastAttempt = { normalize, aggregate };
+            let decodeStart, publishMs = 0;
             async function emit(part) {
                 const event = normalize(part);
                 aggregate.apply(event);
@@ -80,12 +82,17 @@ export function createModelClient({ registry, transport, adapters = {} }) {
                     text += event.delta;
                     attempt.checkpoint({ text });
                 }
-                if (publish) await publish(event);
+                if (publish) {
+                    const start = performance.now();
+                    await publish(event);
+                    publishMs += performance.now() - start;
+                }
             }
             const bound = resolver.bind(plan, context, options.files);
             const response = await transport.open(bound, attempt);
             try {
                 response.requireSuccess();
+                decodeStart = performance.now();
                 await emit({ type: 'response.started' });
                 if (delivery === 'stream' && response.mode !== 'events') {
                     await emit({ type: 'response.failed', error: { code: 'stream_required' } });
@@ -103,6 +110,11 @@ export function createModelClient({ registry, transport, adapters = {} }) {
                 const interrupted = ['idle_timeout', 'total_timeout', 'disconnected', 'bridge_lost', 'incomplete_event'].includes(code);
                 await emit({ type: interrupted ? 'response.interrupted' : 'response.failed', error: { code } });
             } finally {
+                if (decodeStart !== undefined) {
+                    const outcome = attempt.signal.aborted ? 'cancelled'
+                        : aggregate.result?.status === 'completed' ? 'ok' : 'failed';
+                    recordStage(response, 'parse', performance.now() - decodeStart - publishMs, outcome);
+                }
                 response.close();
             }
             const result = aggregate.finish();

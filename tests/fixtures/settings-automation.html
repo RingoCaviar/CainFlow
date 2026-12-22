@@ -27,7 +27,9 @@
                 ctx: {
                     state, appVersion: 'test', documentRef: document, windowRef: window,
                     localStorageRef: { getItem: key => storage.get(key) || null },
-                    diagnosticClient: { status: async () => ({}) },
+                    diagnosticClient: { status: async () => ({}), modelReport: async () => ({
+                        version: 1, attempts: [{ result: 'disconnected', phase: 'headers' }]
+                    }) },
                     saveState: () => saved.push({ autoRetry: state.autoRetry, notificationsEnabled: state.notificationsEnabled }),
                     showToast: (message, type) => toasts.push({ message, type }),
                     saveHandle: async (key, directory) => { savedDirectory = directory; return true; },
@@ -69,6 +71,18 @@
                     .map(id => [id, document.getElementById(id).closest('[data-settings-pane]').dataset.settingsPane])),
                 saveNote: document.querySelector('.general-settings-save-note').textContent
             };
+            selectCategory('advanced');
+            const click = HTMLAnchorElement.prototype.click;
+            let download;
+            HTMLAnchorElement.prototype.click = function () { download = this; };
+            try {
+                document.getElementById('btn-export-model-diagnostics').click();
+                await Promise.resolve();
+                grouping.filename = download.download;
+                grouping.report = await (await fetch(download.href)).json();
+            } finally {
+                HTMLAnchorElement.prototype.click = click;
+            }
             selectCategory('generation');
             const controls = {
                 retryCard: document.getElementById('toggle-retry').closest('.general-settings-card').querySelector('.card-header').textContent.trim(),

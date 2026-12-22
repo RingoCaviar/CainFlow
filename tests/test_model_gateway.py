@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from backend.services.model_credentials import CredentialStore, GatewayError
 from backend.services.model_gateway import ModelGateway
+from backend.services.model_diagnostics import diagnostics
 
 
 class Upstream(BaseHTTPRequestHandler):
@@ -38,7 +39,12 @@ class Upstream(BaseHTTPRequestHandler):
             body = b'prefix-demo-private-key'
         if path == '/large':
             body = b'x' * 100000
-        self.send_response(302 if path == '/redirect' else 200)
+        self.send_response({'/redirect': 302, '/limited': 429}.get(path, 200))
+        if path == '/limited':
+            self.send_header('X-Request-Id', 'req_0123456789')
+        if path == '/ok':
+            self.send_header('X-Request-Id', 'req_demo-private-key')
+            self.send_header('X-Tt-Logid', 'https://example.invalid/private')
         self.send_header('Location', '/other')
         self.send_header('Connection', 'close')
         self.send_header('Content-Type', 'application/json')
@@ -76,6 +82,8 @@ class GatewayTests(unittest.TestCase):
         cls.addClassCleanup(cls.server.shutdown)
 
     def setUp(self):
+        diagnostics.clear()
+        self.addCleanup(diagnostics.clear)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / 'test.db'
@@ -244,6 +252,60 @@ class GatewayTests(unittest.TestCase):
             self.gateway.open(dict(self.packet, attemptId='new-attempt'))
         self.assertFalse(self.gateway.active)
 
+    def test_diagnostics_redaction_limits_and_best_effort(self):
+        self.grant()
+        self.packet.update(executionId='private-prompt', requestId='secret-url',
+                           body={'prompt': 'private-prompt', 'file': 'private-attachment'})
+        self.gateway.open(self.packet)
+        self.consume()
+        self.grant('/limited')
+        self.gateway.open(self.packet)
+        self.consume()
+        first, second = diagnostics.report()['attempts']
+        self.assertEqual(first['result'], 'ok')
+        self.assertEqual(first['receivedBytes'], len(b'{"ok":true}'))
+        self.assertEqual(first['limitsMs']['headers'], 120)
+        self.assertEqual(first['executionId'], second['executionId'])
+        self.assertEqual(first['requestId'], second['requestId'])
+        self.assertNotEqual(first['attemptId'], second['attemptId'])
+        self.assertTrue(all(isinstance(ms, int) for ms in first['durationsMs'].values()))
+        self.assertIsNone(first['parse'])
+        self.assertIsNone(first['save'])
+        self.assertIsNone(first['upstreamId'])
+        self.assertEqual(second['upstreamId'], 'req_0123456789')
+        self.assertEqual(second['result'], 'rate_limited')
+        self.assertEqual(second['status'], 429)
+        self.assertEqual(second['billingRisk'], 'possible')
+        for secret in ['private', 'secret-url', 'https:', self.base, 'Set-Cookie', 'Location', 'Authorization']:
+            self.assertNotIn(secret, json.dumps(diagnostics.report()))
+        with patch.object(diagnostics, 'begin', side_effect=RuntimeError('private')):
+            self.grant()
+            self.assertNotIn('diagnosticId', self.gateway.open(self.packet))
+            self.assertEqual(self.consume(), b'{"ok":true}')
+        with patch.object(diagnostics, 'transition', side_effect=RuntimeError('private')):
+            self.grant()
+            self.gateway.open(self.packet)
+            self.assertEqual(self.consume(), b'{"ok":true}')
+        for _ in range(105):
+            diagnostics.begin(None, 'http', self.packet, {'connect': 15, 'first_byte': 60, 'idle': 45})
+        self.assertEqual(len(diagnostics.report()['attempts']), 100)
+
+    def test_diagnostics_connection_and_cancellation(self):
+        self.grant()
+        with patch('backend.services.model_gateway._connection', side_effect=ConnectionRefusedError(111, 'private')):
+            with self.assertRaises(GatewayError):
+                self.gateway.open(self.packet)
+        row = diagnostics.report()['attempts'][0]
+        self.assertEqual(row['phase'], 'connect')
+        self.assertEqual(row['result'], 'connection_refused')
+        self.assertEqual(row['delivery'], 'not_sent')
+        self.assertIsNone(row['durationsMs']['headers'])
+        self.assertNotIn('private', str(row))
+        self.grant()
+        self.gateway.open(self.packet)
+        self.gateway.cancel(self.packet['attemptId'])
+        self.assertEqual(diagnostics.report()['attempts'][-1]['result'], 'cancelled')
+
     def test_timing_disconnect_redirect_and_split_secret(self):
         for path, code in [('/slow', 'first_byte_timeout'), ('/disconnect', 'disconnected'),
                            ('/short', 'disconnected'), ('/idle', 'idle_timeout'),
@@ -254,6 +316,15 @@ class GatewayTests(unittest.TestCase):
                     self.gateway.open(self.packet)
                     self.consume()
                 self.assertNotIn('demo-private-key', str(caught.exception))
+                row = diagnostics.report()['attempts'][-1]
+                self.assertEqual(row['result'], code)
+                if path in ('/slow', '/disconnect'):
+                    self.assertEqual(row['phase'], 'headers')
+                    self.assertEqual(row['delivery'], 'possibly_sent')
+                    self.assertIsNone(row['durationsMs']['receive'])
+                    self.assertEqual(row['billingRisk'], 'possible')
+                else:
+                    self.assertEqual(row['phase'], 'receive')
                 self.assertFalse(self.gateway.active)
         self.assertEqual(len(self.server.seen), 6)
 

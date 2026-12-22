@@ -2,6 +2,7 @@ from urllib.parse import urlparse
 
 from backend.services.http_helpers import read_json_body, write_error, write_json
 from backend.services.log_service import diagnostic_service
+from backend.services.model_diagnostics import diagnostics
 
 
 DIAGNOSTIC_PATH = '/api/diagnostics'
@@ -24,6 +25,8 @@ def handle_post(handler):
             result = {'policy': diagnostic_service.set_level(data.get('level'))}
         elif action == 'clear':
             result = diagnostic_service.clear(data.get('scope') or 'all')
+            if (data.get('scope') or 'all') == 'all':
+                diagnostics.clear()
         elif action == 'record':
             result = diagnostic_service.record(data.get('intent') or {})
         else:

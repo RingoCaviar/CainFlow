@@ -1,6 +1,7 @@
 // Public model API. Network access requires an explicit transport.
 export { createModelTransport, createMockTransport, createHttpBridge, createRpcBridge } from './transport/client.js';
 export { TransportError } from './transport/frames.js';
+export { linkModelDiagnostics, measureModelStage, readModelJson, recordStage as recordModelStage } from './transport/diagnostics.js';
 export { createModelExecution } from './execution/execution.js';
 export { recoverModelExecution } from './execution/journal.js';
 export { ModelContractError } from './contracts/values.js';

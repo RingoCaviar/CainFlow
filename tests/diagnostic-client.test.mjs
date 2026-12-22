@@ -2,6 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDiagnosticClient } from '../js/services/diagnostic-client.js';
 
+test('model report is read only through the local desktop model bridge', async () => {
+    const report = { version: 1, attempts: [] };
+    const client = createDiagnosticClient({ localStorageRef: null, fetchImpl: async (url, options) => {
+        assert.equal(url, '/api/model/bridge');
+        assert.equal(options.redirect, 'error');
+        assert.deepEqual(JSON.parse(options.body), { action: 'modelReport', data: {} });
+        return Response.json({ result: report });
+    } });
+    assert.deepEqual(await client.modelReport(), report);
+});
+
 function storage() {
     const values = new Map();
     return {

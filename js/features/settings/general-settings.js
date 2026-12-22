@@ -700,6 +700,8 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
                     </div>
                     <div id="diagnostic-budget-status" style="font-size:12px;color:var(--text-dim);">正在读取占用…</div>
                     <div id="diagnostic-policy-summary" style="font-size:11px;color:var(--text-dim);">错误始终记录；政策由后端统一管理。</div>
+                    <div style="font-size:11px;color:var(--text-dim);">模型请求诊断仅在内存中保留最近 100 次尝试。导出包含阶段耗时和追踪 ID，不含提示词、附件或密钥。</div>
+                    <button id="btn-export-model-diagnostics" class="btn btn-sm" type="button">导出模型请求诊断</button>
                     <button id="btn-clear-diagnostics" class="btn btn-danger btn-sm" type="button">清空全部诊断记录</button>
                 </div>
             </div>
@@ -794,6 +796,20 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
             } catch (error) {
                 event.target.value = previous;
                 showToast(`诊断级别更新失败：${error.message}`, 'error');
+            }
+        });
+
+        documentRef.getElementById('btn-export-model-diagnostics')?.addEventListener('click', async () => {
+            try {
+                const report = await diagnosticClient.modelReport();
+                if (!report.attempts.length) return showToast('本次启动后暂无模型请求记录', 'info');
+                const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+                const link = documentRef.createElement('a');
+                link.download = 'cainflow-model-diagnostics.json';
+                link.href = URL.createObjectURL(blob);
+                try { link.click(); } finally { setTimeout(() => URL.revokeObjectURL(link.href), 1000); }
+            } catch {
+                showToast('模型请求诊断导出失败', 'error');
             }
         });
 
