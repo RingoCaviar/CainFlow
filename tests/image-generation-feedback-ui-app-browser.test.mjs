@@ -211,6 +211,13 @@ test('the parameter panel tracks individual images and retries just the failed s
         await app.evaluate(`document.querySelector('${panel} [data-parameter-action=generate]').click()`);
         await app.waitFor('releaseImageBatchRequest.length===3');
         await waitForStates(app, ['running', 'running', 'running']);
+        const titleGap = await app.evaluate(`(() => {
+            const node = document.getElementById('${id}');
+            const header = node.querySelector('.node-header').getBoundingClientRect();
+            const dots = node.querySelector('.node-concurrent-status-panel').getBoundingClientRect();
+            return header.height && dots.height && header.top - dots.bottom;
+        })()`);
+        assert.ok(titleGap >= 2 && titleGap <= 4, `batch status must sit just above the title row, gap ${titleGap}px`);
         assert.deepEqual(await app.evaluate(`${rows}.map(row=>row.dataset.imageBatchSlot)`), ['0', '1', '2']);
         assert.equal(await app.evaluate(`document.querySelector('${toggle}')?.innerText.trim()`), '查看明细');
         assert.equal(await app.evaluate(`document.querySelector('${toggle}').getAttribute('aria-expanded')`), 'false');
@@ -317,6 +324,19 @@ test('waiting has no fabricated progress and the original reachable two-second c
         await app.waitFor("feedbackRequests.length===1&&document.getElementById('target-run-status')?.dataset.status==='waiting'");
         assert.equal(await app.evaluate("document.querySelector('#target > .node-card-run-status:not([hidden])')?.textContent"), '等待执行');
         assert.match(await app.evaluate("document.querySelector('#upstream > .node-card-run-status:not([hidden])')?.textContent"), /^运行中/);
+        const runningEdge = () => app.evaluate(`(() => {
+            const node = document.getElementById('upstream');
+            const style = getComputedStyle(node);
+            const track = node.querySelector('.node-run-cancel-btn__progress-track');
+            return {
+                selected: node.classList.contains('selected'),
+                outline: style.outlineStyle !== 'none' && style.outlineWidth !== '0px',
+                ring: / 0px 0px 0px [1-9]/.test(style.boxShadow),
+                filter: style.filter,
+                track: track.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+            };
+        })()`);
+        assert.deepEqual(await runningEdge(), { selected: false, outline: true, ring: false, filter: 'none', track: false });
         assert.equal(await app.evaluate("document.getElementById('target-generation-progress').checkVisibility()"), false);
         assert.doesNotMatch(await app.evaluate(`document.querySelector('${section}')?.checkVisibility() ? document.querySelector('${section}').innerText : ''`), /\d+\/\d+/);
         assert.equal(await app.evaluate("document.querySelector('[data-parameter-action=generate]').disabled"), true);
@@ -345,9 +365,27 @@ test('waiting has no fabricated progress and the original reachable two-second c
         assert.equal(compact.progressVisible, false);
         assert.equal(compact.button, '生成');
         assert.equal(compact.disabled, true);
+        assert.deepEqual(await runningEdge(), { selected: true, outline: false, ring: true, filter: 'none', track: false });
+        const selectedOutlines = await app.evaluate(`(() => {
+            const root = document.documentElement;
+            const previous = root.dataset.appTheme;
+            try {
+                return ['dark', 'pro', 'paper', 'light', 'glass-light', 'glass-dark', 'pink'].filter(theme => {
+                    root.dataset.appTheme = theme;
+                    return getComputedStyle(document.getElementById('upstream')).outlineStyle !== 'none';
+                });
+            } finally {
+                root.dataset.appTheme = previous;
+            }
+        })()`);
+        assert.deepEqual(selectedOutlines, [], 'the selected ring replaces both theme and running outlines');
         const cancelPoint = await point(app, '#upstream .node-run-cancel-btn');
         assert.equal(await app.evaluate(`document.querySelector('#upstream .node-run-cancel-btn').contains(document.elementFromPoint(${cancelPoint.x},${cancelPoint.y}))`), true, 'the selected running node keeps its original cancel reachable above its parameter editor');
-        await press(app, '#upstream .node-run-cancel-btn', 2150);
+        await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...cancelPoint, button: 'left', clickCount: 1 });
+        await app.waitFor("document.querySelector('#upstream .node-run-cancel-btn.is-holding')");
+        assert.equal((await runningEdge()).track, true, 'hold progress is visible only while pressing cancel');
+        await delay(2150);
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...cancelPoint, button: 'left', clickCount: 1 });
         await app.waitFor("feedbackAborted&&document.getElementById('upstream-run-status')?.dataset.status==='aborted'&&document.getElementById('btn-stop').disabled");
         await app.waitFor("document.querySelector('#image-parameter-panel .image-generation-batch [data-image-batch-slot=\"0\"][data-status=cancelled]')?.checkVisibility()");
         assert.match(await app.evaluate(`document.querySelector('${section}').innerText`), /已取消/);

@@ -423,11 +423,8 @@ html:root #canvas-container {
     --node-border-success: var(--accent-green);
     --node-border-error: var(--accent-red);
     --node-border-locked: var(--node-border);
-    --node-running-glow-subtle: color-mix(in srgb, var(--node-border-running) 28%, transparent);
-    --node-running-glow-soft: color-mix(in srgb, var(--node-border-running) 12%, transparent);
-    --node-running-glow-strong: color-mix(in srgb, var(--node-border-running) 60%, transparent);
-    --node-running-glow-wide: color-mix(in srgb, var(--node-border-running) 22%, transparent);
-    --node-running-glow-filter: color-mix(in srgb, var(--node-border-running) 70%, transparent);
+    --node-running-glow-subtle: color-mix(in srgb, var(--node-border-running) 12%, transparent);
+    --node-running-glow-strong: color-mix(in srgb, var(--node-border-running) 28%, transparent);
     --node-section-divider: color-mix(in srgb, var(--node-border) 78%, transparent);
     /* Leave contrast headroom for the gradients painted over the canvas base. */
     --canvas-connection-base-contrast: 3.5;
@@ -514,6 +511,7 @@ html:root #canvas-container {
 }
 
 #nodes-layer > .node.selected,
+#nodes-layer > .node.running,
 #nodes-layer > .node.batch-connection-source,
 #nodes-layer > .node.connection-insert-candidate,
 #nodes-layer > .node.connection-shake-armed,

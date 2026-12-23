@@ -147,18 +147,13 @@
 }
 
 @keyframes node-running-super-glow {
-
     0%,
     100% {
-        box-shadow: 0 0 4px 1px var(--node-running-glow-subtle), 0 0 8px 2px var(--node-running-glow-soft);
-        background: transparent;
-        filter: drop-shadow(0 0 2px var(--node-running-glow-subtle));
+        box-shadow: 0 0 4px var(--node-running-glow-subtle);
     }
 
     50% {
-        box-shadow: 0 0 12px 4px var(--node-running-glow-strong), 0 0 22px 8px var(--node-running-glow-wide);
-        background: transparent;
-        filter: drop-shadow(0 0 5px var(--node-running-glow-filter));
+        box-shadow: 0 0 10px var(--node-running-glow-strong);
     }
 }
 

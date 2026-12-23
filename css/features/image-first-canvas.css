@@ -2100,9 +2100,19 @@ html:root #canvas-container .node.node-import .is-tall-import-preview img { obje
 /* Canvas nodes have no decorative frame. Outlines retain selection and execution feedback. */
 html:root #canvas-container .node { border-color: transparent; }
 html:root #canvas-container .node > .node-glass-bg { border-style: none; }
-html:root #canvas-container .node.running { outline: 2px solid var(--node-border-running); outline-offset: 2px; }
+html:root #canvas-container .node.running {
+    outline: calc(2px / var(--canvas-zoom, 1)) solid var(--node-border-running);
+    outline-offset: 0;
+}
+/* The selected ring replaces the running outline and any theme outline. */
+html:root #canvas-container .node.running:where(.selected) { outline: none; }
 html:root #canvas-container .node.error { outline: 2px solid var(--node-border-error); outline-offset: 2px; }
 html:root #canvas-container .node:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+html:root #canvas-container .node.running:focus-visible {
+    outline-width: calc(2px / var(--canvas-zoom, 1));
+    outline-offset: 0;
+    box-shadow: none !important;
+}
 /* Draw text editing and keyboard focus on the same edge as canvas selection. */
 html:root #canvas-container .node.node-text:is(:focus-visible, :has(.text-node-editor:focus)) {
     outline: calc(2px / var(--canvas-zoom, 1)) solid var(--accent-primary);

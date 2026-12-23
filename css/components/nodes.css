@@ -5,7 +5,7 @@
     top: auto;
     left: 50%;
     right: auto;
-    bottom: calc(100% + 10px);
+    bottom: calc(100% + max(10px, var(--node-title-row, 0px) + 2px));
     transform: translateX(-50%);
     z-index: 300;
     box-sizing: border-box;
@@ -195,7 +195,7 @@
 
 .node-run-cancel-btn__progress-track {
     background: var(--node-run-cancel-progress-track);
-    opacity: 1;
+    opacity: 0;
 }
 
 .node-failure-indicator {
@@ -320,10 +320,9 @@
     box-shadow: 0 0 12px color-mix(in srgb, var(--node-run-cancel-progress-fill) 72%, transparent);
     transform: scaleX(var(--node-cancel-progress));
     transform-origin: left center;
-    opacity: 0;
 }
 
-.node-run-cancel-btn.is-holding .node-run-cancel-btn__progress-fill {
+.node-run-cancel-btn.is-holding .node-run-cancel-btn__progress-track {
     opacity: 1;
 }
 
