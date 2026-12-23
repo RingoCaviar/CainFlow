@@ -332,6 +332,15 @@
         ],
         "createdAt": "2026-12-08T06:55:27.300Z",
         "reason": "Codex 核对了浏览器截图：蓝灰色竖图用于测量导入、预览和保存节点在两档缩放下的边界，页面没有紫色渐变。"
+      },
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "tests/fixtures/prompt-agent-search.html"
+        ],
+        "createdAt": "2026-12-21T16:27:57.917Z",
+        "reason": "Codex review: isolated multi-theme test fixture has no shadow declarations, only gateway mock changes"
       }
     ]
   }
