@@ -1,1 +1,2 @@
 pywebview==6.2.1
+cryptography>=44; sys_platform == "darwin"

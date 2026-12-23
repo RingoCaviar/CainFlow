@@ -769,7 +769,7 @@
     "tests/test_canvas_mcp_bridge.py": {"tier": "python", "groups": ["canvas", "backend"], "sources": ["canvas_mcp.py", "js/package.json", "js/features/canvas-mcp/saved-canvas-worker.mjs", "js/features/canvas-mcp/saved-canvas-document.js", "js/features/canvas-mcp/saved-canvas-visual-review.js", "js/features/canvas-mcp/canvas-history-import.js", "js/features/workflow/asset-kit-actions.js", "backend/services/asset_kit_service.py", "backend/services/canvas_mcp_app_data.py", "backend/services/canvas_mcp_storage.py", "backend/services/svg_image.py"]},
     "tests/test_model_gateway.py": {
       "tier": "python", "groups": ["backend", "protocol"],
-      "sources": ["backend/services/model_credentials.py","backend/services/model_gateway.py","backend/services/model_diagnostics.py","backend/services/security_service.py"]
+      "sources": ["backend/services/model_credentials.py","backend/services/mac_credentials.py","backend/services/model_gateway.py","backend/services/model_diagnostics.py","backend/services/security_service.py"]
     },
     "tests/test_model_bridges.py": {
       "tier": "python", "groups": ["backend", "protocol"],

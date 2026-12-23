@@ -1,6 +1,7 @@
 import base64
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -91,7 +92,22 @@ class GatewayTests(unittest.TestCase):
         self.gateway = ModelGateway(self.store, first=.12, idle=.12)
         self.addCleanup(lambda: [self.gateway.cancel(k) for k in list(self.gateway.active)])
         self.enterContext(patch('backend.services.model_gateway.resolve_upstream_proxy', return_value=(False, '', '')))
-        if os.name != 'nt':
+        if sys.platform == 'darwin':
+            from backend.services import mac_credentials
+            import ctypes as ct
+            service = b'CainFlow.test.' + os.urandom(16).hex().encode()
+            self.enterContext(patch.object(mac_credentials, 'SERVICE', service))
+            def cleanup():
+                security = ct.CDLL('/System/Library/Frameworks/Security.framework/Security')
+                item = ct.c_void_p()
+                account = mac_credentials.ACCOUNT
+                status = security.SecKeychainFindGenericPassword(
+                    None, len(service), service, len(account), account, None, None, ct.byref(item))
+                if status == 0:
+                    self.assertEqual(security.SecKeychainItemDelete(item), 0)
+                    ct.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation').CFRelease(item)
+            self.addCleanup(cleanup)
+        elif os.name != 'nt':
             # Simulate an OS keystore on non-Windows test hosts.
             values = {}
             def protect(value, decrypt=False):
@@ -124,6 +140,19 @@ class GatewayTests(unittest.TestCase):
             if result.get('done'):
                 return data
             data += base64.b64decode(result['chunk'])
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS Keychain')
+    def test_keychain_integrity_and_unavailable(self):
+        from backend.services.model_credentials import _protect
+        payload = _protect(b'private')
+        self.assertNotIn(b'private', payload)
+        self.assertEqual(_protect(payload, True), b'private')
+        with self.assertRaisesRegex(GatewayError, 'protection_failed'):
+            _protect(payload[1:], True)
+        with patch('backend.services.mac_credentials._key', side_effect=OSError):
+            with self.assertRaisesRegex(GatewayError, 'protection_unavailable'):
+                self.store.stage_migration('p', [], 'private')
+        self.assertNotIn(b'private', self.path.read_bytes())
 
     def test_cutover_replay_isolated_errors_and_protected_recovery(self):
         target = dict(self.target, url=self.base + '/ok', operation='chat', authMethod='bearer')

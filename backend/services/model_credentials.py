@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import threading
 from contextlib import closing
 from urllib.parse import urlsplit
@@ -32,6 +33,14 @@ class _Blob(ctypes.Structure):
 
 
 def _protect(data, decrypt=False):
+    if sys.platform == 'darwin':
+        try:
+            from .mac_credentials import protect
+            return protect(data, decrypt)
+        except (ImportError, OSError):
+            raise GatewayError('protection_unavailable') from None
+        except ValueError:
+            raise GatewayError('protection_failed') from None
     # Current-user DPAPI, no UI. Never silently downgrade to plaintext.
     require(os.name == 'nt', 'protection_unavailable')
     buf = ctypes.create_string_buffer(data)
