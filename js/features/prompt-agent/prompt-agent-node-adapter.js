@@ -1,4 +1,5 @@
 import { isSeedreamLayerMode } from '../execution/seedream-layers.js';
+import { canUseProviderModel } from '../execution/model-runtime.js';
 import { imageVariantId } from '../execution/seedream.js';
 import { replaceAgentSizeFields, resolveAgentSize, sizeFields } from './prompt-agent-size.js';
 import { resolveAgentProvider } from './prompt-agent-provider.js';
@@ -22,6 +23,7 @@ export function getAvailablePromptAgentImageModels(models = [], providers = []) 
     return getModelsForTask(models, 'image').filter((model) =>
         model?.id && String(model.modelId || '').trim()
         && getModelProviders(model, providers).some(provider => String(provider.endpoint || '').trim()
+            && canUseProviderModel(model, provider)
             && getModelProtocolConfig(getArkModelProtocol(provider, 'image', model.protocol) || model.protocol)?.defaultTaskTypes.includes('image'))
     );
 }

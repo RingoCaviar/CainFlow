@@ -15,6 +15,7 @@ function identity(model, provider) {
     // Several protocols can share a gateway grant. Match the actual path used by the transport.
     const taskId = 'CAINFLOW_TASK_ID';
     const grants = provider.modelAccess?.targets?.filter(target => {
+        if (model.providerModelId && target.protocolId !== model.protocolId) return false;
         if (!['poll', 'download'].includes(target.operation)) return false;
         const action = target.operation === 'poll' ? 'query' : 'download';
         const url = resolveProviderUrl(provider, model, kind, { action, taskId, videoId: taskId, imageTaskId: taskId });

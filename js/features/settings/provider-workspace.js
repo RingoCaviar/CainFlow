@@ -1,6 +1,6 @@
 import { createHttpBridge } from '../model-api/index.js';
 import { onModelDelivery } from '../execution/model-runtime.js';
-import { addProviderModels, providerModels, renderProviderModels } from './provider-models.js';
+import { addProviderModels, providerModels, renderProviderModels, updateProviderStatus } from './provider-models.js';
 import { commitCutover, previewCutover, saveAuthorizedSettings } from './model-cutover.js';
 
 const catalogOf = provider => provider?.modelAccess?.targets?.find(t => t.operation === 'models');
@@ -121,7 +121,11 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
             const type = new URL(endpoint).hostname === 'generativelanguage.googleapis.com' ? 'google' : 'openai';
             const provider = { type, autoComplete: true, ...old, id, name: name || new URL(endpoint).host,
                 endpoint, connectionVersion: (old?.connectionVersion || 0) + (apikey || old?.endpoint !== endpoint ? 1 : 0) };
-            if (old?.endpoint !== endpoint) delete provider.responsesEndpoint;
+            if (old?.endpoint !== endpoint) {
+                Object.assign(provider, { type, autoComplete: true });
+                delete provider.responsesEndpoint;
+                delete provider.authMethod;
+            }
             await persist(provider, state.models, apikey);
             if (version === revision) {
                 editing = false;
@@ -202,7 +206,7 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
     function renderModels() {
         const providerId = store.activeProviderId;
         renderProviderModels({ doc, list: modelsList, rows: proposedRows || state.models, providerId, expanded,
-            connection: current()?.connectionVersion,
+            provider: current(),
             toggle(id) {
                 expanded = expanded === id ? null : id;
                 renderModels();
@@ -226,7 +230,10 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
             try {
                 if (current()?.id !== id) return false;
                 await persist(current(), next);
-                if (next === proposedRows) proposedRows = undefined;
+                if (next === proposedRows) {
+                    proposedRows = undefined;
+                    updateProviderStatus(modelsList, state.models, current());
+                }
                 return true;
             } finally {
                 if (!proposedRows || next === proposedRows) modelsList.setAttribute('aria-busy', 'false');
@@ -313,8 +320,8 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         renderConnection(current());
         if (state.modelMigration?.repairs?.some(r => r.providerId === current()?.id && r.code === 'credential_required')) {
             message('无法读取此供应商的密钥，请重新填写。');
-        } else if (state.modelMigration?.repairs?.some(r => r.providerId === current()?.id && r.code === 'retained_legacy')) {
-            message('已保留原连接和任务。处理完原任务后再编辑连接。');
+        } else if (current() && providerModels(state.models, current().id).some(g => g.rows.some(r => !r.providerModelId))) {
+            message('已保留旧配置和原任务。任务结束后重启会重试导入，专用格式仍使用原配置。');
         }
         renderModels();
     }

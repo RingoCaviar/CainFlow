@@ -142,11 +142,16 @@ def revoke_removed_config(db, previous, current, removed):
     sites = {p['id'] for p in previous.get('providers', []) if p.get('modelAccess')} - retained
     sites.intersection_update(removed)
     deployments = set()
+    active = {(pid, binding['deploymentId']) for model in current.get('models', [])
+              for pid, binding in (model.get('modelApi') or {}).get('bindings', {}).items()}
     for model in previous.get('models', []):
-        if model.get('providerModelId', model.get('id')) in removed:
-            for pid, binding in (model.get('modelApi') or {}).get('bindings', {}).items():
-                if pid in retained:
-                    deployments.add((pid, binding['deploymentId']))
+        group = model.get('providerModelId') or model.get('id')
+        for pid, binding in (model.get('modelApi') or {}).get('bindings', {}).items():
+            scoped = json.dumps([pid, group], ensure_ascii=False, separators=(',', ':'))
+            if group not in removed and scoped not in removed:
+                continue
+            if pid in retained and (pid, binding['deploymentId']) not in active:
+                deployments.add((pid, binding['deploymentId']))
     if not sites and not deployments:
         return
     for provider in sites | {pid for pid, _ in deployments}:
@@ -254,6 +259,7 @@ class CredentialStore:
                 require(json.loads(_protect(saved[0], True)) == backup, 'storage_failed')
             results = []
             seen = set()
+            configured = {(t['deploymentId'], t['endpointId']) for t in original[1]} if original else set()
             for target in targets:
                 require(isinstance(target, dict) and target.keys() == {
                     'deploymentId', 'endpointId', 'url', 'protocolId', 'operation', 'authMethod'})
@@ -284,7 +290,11 @@ class CredentialStore:
                 if old and old[1] and json.loads(_protect(old[1], True)) == [old[0], grant]:
                     results.append({'version': old[0]})
                     continue
-                if old and not replace:
+                # Switching back to a removed capability may create a NEW version. A grant
+                # explicitly revoked while still configured must never be reactivated.
+                reselected = (confirmed_catalog_version is not None and strict and original and
+                              old and old[1] is None and key not in configured)
+                if old and not replace and not reselected:
                     results.append({'error': 'reauthorization_required'})
                     continue
                 version = db.execute('SELECT COALESCE(MAX(version),0)+1 FROM grants').fetchone()[0]
@@ -309,7 +319,7 @@ class CredentialStore:
                                        'WHERE deployment=? AND endpoint=?', key)
             if session_id is not None:
                 backup = db.execute('SELECT payload FROM migration_backup WHERE provider=?', (provider,)).fetchone()[0]
-                keys = seen.union((t['deploymentId'], t['endpointId']) for t in (original[1] if original else []))
+                keys = seen | configured
                 prepared = {key: self._row(db, key) for key in keys}
                 db.execute('ROLLBACK TO prepare_session')
                 db.execute('RELEASE prepare_session')

@@ -137,6 +137,17 @@ test('manual model keeps independent capabilities and exact identity across relo
                 input.dispatchEvent(new Event('change'));
             }
         })()`);
+        const idle = "document.querySelector('#models-list').getAttribute('aria-busy')==='false'";
+        await app.waitFor(idle);
+        assert.match(await app.evaluate("document.querySelector('#models-list').innerText"), /对话 · 可选用/);
+        for (const id of ['openai-responses', 'openai-chat']) {
+            await app.evaluate(`(() => {
+                const input = document.querySelector('select[data-task=chat]');
+                input.value = '${id}';
+                input.dispatchEvent(new Event('change'));
+            })()`);
+            await app.waitFor(idle);
+        }
         await click('input[data-task=image]');
         await app.waitFor("document.querySelector('#models-list').getAttribute('aria-busy')==='false'");
         await manual();
@@ -158,6 +169,57 @@ function controls(app) {
     const preview = () => app.evaluate("document.querySelector('#app-action-dialog').innerText");
     return { click, accept, cancel, preview };
 }
+
+test('a failed batch deletion can be retried without moving a node to the same ID on another site', {
+    skip: process.platform !== 'win32', timeout: 60000
+}, async t => {
+    const { session, calls, origin } = await startRelay(t);
+    session.providers.push({ ...session.providers[0], id: 'relay', name: 'Other', endpoint: origin, apikey: 'fixture-relay' });
+    session.models[0].providerIds.push('relay');
+    session.nodes = [{ id: 'chat', type: 'TextChat', apiConfigId: 'text', providerId: 'prior', prompt, x: 300, y: 150 }];
+    await withAppBrowser(session, async app => {
+        const { click, accept, cancel, preview } = controls(app);
+        const saved = () => app.evaluate("fetch('/api/storage/documents/session').then(r=>r.json()).then(r=>r.value)");
+        const initial = await saved();
+        const prior = initial.models.find(m => m.providerId === 'prior');
+        await click('#btn-settings');
+        await app.evaluate(`(() => {
+            const send = window.fetch;
+            window.removals = 0;
+            window.fetch = (path, init) => {
+                if (path === '/api/storage/documents/session' && init?.method === 'PUT' &&
+                    String(init.body).includes('"removed"') && ++window.removals === 1) {
+                    return Promise.resolve(new Response('', { status: 503 }));
+                }
+                return send(path, init);
+            };
+            const menu = document.querySelector('#provider-manage');
+            menu.value='provider';
+            menu.dispatchEvent(new Event('change'));
+        })()`);
+        await click('#providers-list .bulk-pick');
+        const remove = () => click('#provider-batch .btn-danger');
+        await remove();
+        assert.match(await preview(), /当前画布受影响节点 1 个/);
+        await cancel();
+        assert.equal(await app.evaluate('window.removals'), 0);
+        await remove();
+        await accept();
+        await app.waitFor("window.removals === 1 && !document.querySelector('#provider-manage').disabled");
+        assert.deepEqual((await saved()).models, initial.models);
+        await remove();
+        await accept();
+        await app.waitFor("document.querySelectorAll('.provider-config-card').length === 1");
+        await reloadAppBrowser(app);
+        const after = await saved();
+        assert.deepEqual(after.models, initial.models.filter(m => m.providerId === 'relay'));
+        assert.equal(after.providers[0].id, 'relay');
+        assert.ok(after.modelMigration.removed.includes('prior'));
+        assert.equal(await app.evaluate("document.querySelector('#chat-apiconfig').value"), prior.id);
+        assert.match(await app.evaluate("document.querySelector('#chat-model-picker summary').textContent"), /失效/);
+        assert.deepEqual(calls, []);
+    });
+});
 
 test('catalog keeps cross-filter selection and persists 18 ready and 2 pending models', {
     skip: process.platform !== 'win32', timeout: 60000
@@ -291,5 +353,27 @@ test('published video durations stay selectable after a single refused generatio
         assert.equal(calls[0].body.duration, '10s');
         assert.deepEqual(await choices(), ['5s','10s']);
         assert.equal(await app.evaluate(duration + '.value'), '10s');
+    });
+});
+test('an explicit retired image quality remains visible until the owner clears it, including on reload', {
+    skip: process.platform !== 'win32', timeout: 60000
+}, async t => {
+    const { calls, session } = await startRelay(t);
+    Object.assign(session.models[0], { taskType: 'image', protocol: 'google' });
+    session.nodes = [{ id: 'photo', type: 'ImageGenerate', prompt, x: 260, y: 180, apiConfigId: 'text',
+        providerId: 'prior', quality: 'hd' }];
+    await withAppBrowser(session, async app => {
+        const quality = "document.getElementById('photo-quality')";
+        for (let i = 0; i < 2; i++) {
+            assert.equal(await app.evaluate(quality + '.value'), 'hd');
+            assert.match(await app.evaluate(quality + '.selectedOptions[0].textContent'), /Original.*Cedar.*高清.*不可用/);
+            if (!i) await reloadAppBrowser(app);
+        }
+        await app.evaluate(runWorkflowShortcut);
+        await app.waitFor("document.body.innerText.includes('质量原值') && document.getElementById('btn-stop').disabled");
+        assert.equal(calls.length, 0);
+        await app.evaluate(`${quality}.value='';${quality}.dispatchEvent(new Event('change',{bubbles:true}))`);
+        assert.equal(await app.evaluate(quality + '.value'), '');
+        assert.equal(calls.length, 0);
     });
 });

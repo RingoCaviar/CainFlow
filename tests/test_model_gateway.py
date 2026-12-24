@@ -192,6 +192,56 @@ class GatewayTests(unittest.TestCase):
             extend()
         self.assertFalse(self.server.seen)
 
+    def test_protocol_round_trip_creates_a_fresh_grant_only_after_intentional_removal(self):
+        catalog = dict(self.target, url=self.base + '/models', operation='models', authMethod='bearer')
+        del catalog['providerId']
+        chat = dict(catalog, endpointId='chat', url=self.base + '/chat', operation='chat')
+        other = dict(chat, endpointId='responses', url=self.base + '/responses')
+        base, first = self.store.stage_migration('p', [catalog, chat], 'old-key')
+
+        def select(target):
+            return self.store.stage_migration('p', [catalog, target], '', strict=True,
+                                              confirmed_catalog_version=base['version'])[1]['version']
+        select(other)
+        self.assertFalse(self.store.status('d', 'chat')['authorized'])
+        current = select(chat)
+        self.assertGreater(current, first['version'])
+        self.assertFalse(self.store.status('d', 'responses')['authorized'])
+        self.store.revoke('d', 'chat', current)
+        with self.assertRaises(GatewayError):
+            select(chat)
+
+    def test_removing_a_legacy_binding_does_not_revoke_the_other_site(self):
+        import sqlite3
+        from backend.services.model_credentials import apply_session_grants
+        target = dict(self.target, url=self.base + '/chat', operation='chat', authMethod='bearer')
+        del target['providerId']
+        for pid in ['a', 'b']:
+            self.store.stage_migration(pid, [dict(target, deploymentId=pid)], 'fixture-' + pid)
+
+        def session(ids):
+            return {'providers': [{'id': pid} for pid in ['a', 'b']],
+                    'models': [{'id': 'shared', 'modelApi': {'bindings': {pid: {'deploymentId': pid} for pid in ids}}}],
+                    'modelMigration': {'removed': [json.dumps([pid, 'shared'], separators=(',', ':'))
+                                                   for pid in ['a', 'b'] if pid not in ids]}}
+        db = sqlite3.connect(':memory:')
+        try:
+            db.execute('BEGIN IMMEDIATE')
+            apply_session_grants(db, self.store.path, session(['a', 'b']), session(['b']))
+            db.commit()
+        finally:
+            db.close()
+        self.assertFalse(self.store.status('a', 'e')['authorized'])
+        self.assertTrue(self.store.status('b', 'e')['authorized'])
+        db = sqlite3.connect(':memory:')
+        try:
+            db.execute('BEGIN IMMEDIATE')
+            apply_session_grants(db, self.store.path, session(['b']), session([]))
+            db.commit()
+        finally:
+            db.close()
+        self.assertFalse(self.store.status('b', 'e')['authorized'])
+
     def test_session_commit_and_replacement_grants_roll_back_together(self):
         import sqlite3
         from backend.services.model_credentials import apply_session_grants

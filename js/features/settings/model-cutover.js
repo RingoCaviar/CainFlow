@@ -23,17 +23,21 @@ function targetsFor(provider, models, listUrl, repairs) {
     const targets = [];
     const safe = { ...provider, modelAccess: { targets: [] }, apikey: '' };
     const issue = (code, modelId) => repairs.push({ code, providerId: provider.id, modelId });
-    function add(operation, url, protocolId, deploymentId, endpointId) {
+    function add(operation, url, protocolId, deploymentId, endpointId, definition) {
         if (!validTarget(url) || (provider.apikey && url.includes('/' + provider.apikey))) {
             issue('invalid_target');
             return;
         }
-        const method = operation === 'protocol-test' || protocolId === 'new-api-pricing' ? 'none' : provider.authMethod ??
+        const method = operation === 'protocol-test' || protocolId === 'new-api-pricing' ? 'none' : definition?.auth ?? provider.authMethod ??
             protocolCatalog.get(protocolId)?.auth ?? authMethod(protocolId);
         if (!deploymentId) {
-            if (targets.some(t => t.url === url && t.operation === operation)) return;
+            const same = targets.filter(t => t.url === url && t.operation === operation);
+            if (same.some(t => t.protocolId === protocolId) || (same.length && operation === 'protocol-test')) return;
             deploymentId = 'access/' + encodeURIComponent(provider.id);
             endpointId = operation + '/' + encodeURIComponent(url);
+            if (definition && (definition.id !== definition.adapter || definition.version > 1)) {
+                endpointId += '/' + encodeURIComponent(protocolId) + '/' + definition.version;
+            }
         }
         targets.push({ deploymentId, endpointId, protocolId, url, operation, authMethod: method });
     }
@@ -46,32 +50,34 @@ function targetsFor(provider, models, listUrl, repairs) {
     const pricing = listUrl(safe, 'new-api-pricing');
     if (pricing && pricing !== url && pricing.endsWith('/api/pricing')) add('models', pricing, 'new-api-pricing');
     for (const model of models.filter(m => getModelProviderIds(m).includes(provider.id))) {
-        if (model.providerModelId && protocolCatalog.get(model.protocolId)?.task !== model.taskType) continue;
+        const definition = model.providerModelId && protocolCatalog.get(model.protocolId);
+        if (model.providerModelId && definition?.task !== model.taskType) continue;
         if (model.taskType === 'chat' || model.modelApi) {
             const api = model.modelApi;
             const binding = api?.bindings?.[provider.id];
             const d = api?.catalog?.deployments.find(row => row.id === binding?.deploymentId);
             if (!d) { issue('missing_binding', model.id); continue; }
             for (const endpoint of api.catalog.endpoints.filter(e => d.endpointIds.includes(e.id))) {
-                add('chat', endpoint.url, endpoint.protocolId, d.id, endpoint.id);
+                add('chat', endpoint.url, endpoint.protocolId, d.id, endpoint.id, definition);
                 add('protocol-test', endpoint.url, endpoint.protocolId);
             }
             continue;
         }
         try {
             const protocol = getEffectiveProtocol(model, safe);
+            const media = (operation, url) => add(operation, url, definition?.id || protocol, undefined, undefined, definition);
             const resolve = options => resolveProviderUrl(safe, model, model.taskType, options);
             const create = resolve({ action: 'create' });
-            add('create', create, protocol);
+            media('create', create);
             const upload = mediaProfile(model, provider)?.upload;
             if (upload && protocol === 'google' && model.taskType === 'image') add('upload', upload.url, protocol);
             add('protocol-test', create, protocol);
-            if (model.taskType === 'image') add('create', resolve({ action: 'create', inputs: { image: 'data:image/png;base64,AA==' } }), protocol);
+            if (model.taskType === 'image') media('create', resolve({ action: 'create', inputs: { image: 'data:image/png;base64,AA==' } }));
             if (model.taskType === 'video' || protocol === 'newapi-image-async' || protocol === 'ark-3d') {
                 for (const action of ['query', 'download']) {
                     const taskId = 'CAINFLOW_TASK_ID';
                     const target = resolve({ action, taskId, imageTaskId: taskId, videoId: taskId });
-                    if (target?.includes(taskId)) add(action === 'query' ? 'poll' : 'download', target.replace(taskId, '{taskId}'), protocol);
+                    if (target?.includes(taskId)) media(action === 'query' ? 'poll' : 'download', target.replace(taskId, '{taskId}'));
                     else if (action === 'query') issue('unsupported_poll', model.id);
                 }
             }

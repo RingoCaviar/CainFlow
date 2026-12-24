@@ -1,4 +1,4 @@
-import { check } from '../contracts/values.js';
+import { mapRequest, mapOutput } from '../contracts/field-mapping.js';
 import { chat } from './chat.js';
 import { responses } from './responses.js';
 import { google } from './google.js';
@@ -11,26 +11,17 @@ export const builtinAdapters = Object.freeze({
 
 export function mappedAdapter(def) {
     const adapter = builtinAdapters[def.adapter];
-    function unpack(item) {
-        const result = { ...item };
-        for (const [name, path] of Object.entries(def.output)) {
-            result[name] = path.split('.').reduce((v, key) => v?.[key], item);
-        }
-        return result;
-    }
+    const unpack = item => mapOutput(item, def.output);
     return {
         encode(input) {
             const encoded = adapter.encode(input);
-            const body = {};
-            for (const [key, value] of Object.entries(encoded.body)) {
-                const name = def.request[key] ?? key;
-                check(!Object.hasOwn(body, name), 'duplicate_target');
-                body[name] = value;
-            }
-            for (const file of encoded.uploads || []) {
-                if (def.request[file.path[0]]) file.path[0] = def.request[file.path[0]];
-            }
-            return { ...encoded, body };
+            const body = mapRequest(encoded.body, def.request);
+            if (!encoded.uploads) return { ...encoded, body };
+            const uploads = encoded.uploads.map(file => {
+                const [key, ...rest] = file.path;
+                return { ...file, path: [def.request[key] ?? key, ...rest] };
+            });
+            return { ...encoded, body, uploads };
         },
         decode(response, ...args) {
             return adapter.decode({

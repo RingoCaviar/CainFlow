@@ -61,7 +61,7 @@ export async function importProviderSession(storage, key, listUrl, bridge = crea
         const definition = protocolCatalog.get(row.protocolId);
         return row.providerModelId && definition && definition.version !== row.protocolVersion;
     }).map(row => row.providerId));
-    if (!refresh.size && (imported || (data.models.length && data.models.every(row => row.providerModelId)))) return;
+    if (!refresh.size && data.models.every(row => row.providerModelId) && (imported || data.models.length)) return;
     const original = { models: data.models, providers: data.providers };
     // Don't rotate a shared grant while an existing media job still depends on it.
     // Legacy profiles and model-specific media variants need an equivalent published definition.
@@ -72,8 +72,11 @@ export async function importProviderSession(storage, key, listUrl, bridge = crea
     for (const node of data.nodes || []) {
         const binding = node.mediaTaskBinding || node.data?.mediaTaskBinding;
         if (!binding) continue;
-        if (!binding.providerId) return;
-        protectedSites.add(binding.providerId);
+        for (const task of [binding, ...(binding.earlier || [])]) {
+            if (task.publication === 'completed' || task.generation === 'failed') continue;
+            if (!task.providerId) return;
+            protectedSites.add(task.providerId);
+        }
     }
     // Explicit deployments without desktop access records belong to a separate execution context.
     // They cannot safely be replaced with locally generated grants.
@@ -96,9 +99,14 @@ export async function importProviderSession(storage, key, listUrl, bridge = crea
     if (data.providers.every(site => protectedSites.has(site.id))) return;
     const preflight = preflightModelMigration(original, { previous: data.modelMigration?.backup });
     if (preflight.status === 'paused') throw new Error('无法读取旧配置，已停止导入');
-    const { models, mapping, repairs } = imported
-        ? { models: data.models, mapping: imported.mapping, repairs: [...(data.modelMigration.repairs || [])] }
-        : splitBindings(data.models, data.providers, protectedSites);
+    const split = splitBindings(data.models, data.providers, protectedSites);
+    for (const entry of split.mapping) refresh.add(entry.providerId);
+    if (imported && !refresh.size) return;
+    const { models, repairs } = split;
+    const mapping = [...(imported?.mapping || []), ...split.mapping];
+    for (const issue of data.modelMigration?.repairs || []) {
+        if (!refresh.has(issue.providerId) || issue.code === 'conflicting_protocol') repairs.push(issue);
+    }
     const providers = data.providers.map(p => ({ ...p, type: normalizeProviderType(p.type, p) }));
     const next = { providers, models, modelMigration: data.modelMigration };
     for (const site of data.providers) {

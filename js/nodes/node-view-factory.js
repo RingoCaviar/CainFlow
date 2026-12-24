@@ -492,6 +492,13 @@ function renderImageGenerateBody(id, restoreData, models, providers) {
     const isNewApiAsyncImage = !!selectedModel && protocol === 'newapi-image-async';
     const modelId = imageVariantId(selectedModel, protocol);
     const imageParameters = selectedModel ? getImageParameterValues(protocol, modelId, selectedModel) : {};
+    function renderParameter(name) {
+        const value = rd[name];
+        const options = renderImageParameterOptions(name, imageParameters[name], value);
+        // Preserve a retired explicit value until the common control binding can offer a reset.
+        if (!selectedModel?.providerModelId || !value || value === 'auto' || imageParameters[name]?.includes(value)) return options;
+        return options + `<option value="${escapeHtml(value)}" selected>${escapeHtml(value)}（已不可用）</option>`;
+    }
     const customResolutionMatch = String(rd.customResolution || '').match(/^(\d{2,5})x(\d{2,5})$/i);
     const sizeControls = normalizeImageSizeControls({
         resolution: rd.resolution,
@@ -551,7 +558,7 @@ function renderImageGenerateBody(id, restoreData, models, providers) {
             fieldClass: imageParameters.quality?.length ? '' : 'hidden',
             fieldId: `${id}-quality-field`,
             content: `<select id="${id}-quality">
-                ${renderImageParameterOptions('quality', imageParameters.quality, rd.quality)}
+                ${renderParameter('quality')}
             </select>`
         })}
         ${renderNodeFormField({
@@ -583,13 +590,13 @@ function renderImageGenerateBody(id, restoreData, models, providers) {
                             label: '背景',
                             fieldClass: imageParameters.background?.length ? '' : 'hidden',
                             fieldId: `${id}-background-field`,
-                            content: `<select id="${id}-background">${renderImageParameterOptions('background', imageParameters.background, rd.background)}</select>`
+                            content: `<select id="${id}-background">${renderParameter('background')}</select>`
                         })}
                         ${renderNodeFormField({
                             label: '内容审核',
                             fieldClass: imageParameters.moderation?.length ? '' : 'hidden',
                             fieldId: `${id}-moderation-field`,
-                            content: `<select id="${id}-moderation">${renderImageParameterOptions('moderation', imageParameters.moderation, rd.moderation)}</select>`
+                            content: `<select id="${id}-moderation">${renderParameter('moderation')}</select>`
                         })}
                     </div>
                     <div class="node-protocol-params" data-image-protocol-fields="output"></div>

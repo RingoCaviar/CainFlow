@@ -1,5 +1,6 @@
 const chatFamilies = new Set(['openai-chat', 'openai-responses', 'google-generate-content']);
 import { check, fields, isRecord, nonBlank, snapshot } from '../contracts/values.js';
+import { mapRequest, mapOutput } from '../contracts/field-mapping.js';
 import { createModelRegistry } from '../profiles/registry.js';
 import { published } from './published.js';
 import recommendations from './recommendations.json' with { type: 'json' };
@@ -75,24 +76,12 @@ export function createProtocolCatalog(definitions) {
             if (!model?.providerModelId) return body;
             const def = entries.get(model.protocolId);
             check(def?.task === model.taskType && def.adapter === model.protocol, 'protocol');
-            const encoded = {};
-            for (const [key, value] of Object.entries(body)) {
-                const target = Object.hasOwn(def.request, key) ? def.request[key] : key;
-                check(!Object.hasOwn(encoded, target) && !Object.hasOwn(Object.prototype, target), 'duplicate_target');
-                encoded[target] = key === 'model' ? model.modelId : value;
-            }
-            return encoded;
+            return mapRequest(Object.hasOwn(body, 'model') ? { ...body, model: model.modelId } : body, def.request);
         },
         decodeMedia(model, result) {
             const def = entries.get(model.protocolId);
             check(def?.task === model.taskType && def.adapter === model.protocol, 'protocol');
-            if (!Object.keys(def.output).length) return result;
-            const decoded = { ...result };
-            for (const [key, path] of Object.entries(def.output)) {
-                const value = path.split('.').reduce((item, field) => item?.[field], result);
-                if (value !== undefined) decoded[key] = value;
-            }
-            return decoded;
+            return mapOutput(result, def.output);
         },
         media(model, provider, task) {
             const def = entries.get(model.protocolId);

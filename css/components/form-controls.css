@@ -136,7 +136,7 @@ section.node-model-settings { display: grid; gap: 8px; flex: none; }
 .node-model-settings-fields > * { min-inline-size: 0; }
 .node-model-settings-fields:has(.provider-picker) > .node-field { display: none; }
 .provider-picker { grid-column: 1 / -1; }
-.provider-picker summary { cursor: pointer; padding: 8px; border: 1px solid var(--border-color); border-radius: 8px; overflow-wrap: anywhere; }
+.provider-picker summary { cursor: pointer; padding: 8px; border: 1px solid var(--border-color); border-radius: var(--parameter-field-radius); overflow-wrap: anywhere; }
 .provider-picker > div { display: grid; grid-template-columns: 40% minmax(0, 1fr); gap: 6px; margin-top: 6px; }
 .provider-picker > div > div { max-height: 180px; overflow: auto; }
 .provider-picker button { width: 100%; text-align: left; justify-content: flex-start; white-space: normal; overflow-wrap: anywhere; height: auto; padding: 8px; }

@@ -70,6 +70,26 @@ export function canUseBoundModel(model, provider, feature = 'chat') {
     } catch { return false; }
 }
 
+export function canUseProviderModel(model, provider) {
+    if (model.taskType === 'chat') return canUseBoundModel(model, provider);
+    if (!model.providerModelId) return true;
+    try {
+        checkProviderConnection(provider);
+        const def = protocolCatalog.media(model, provider, model.taskType);
+        const targets = provider.modelAccess?.targets || [];
+        const operations = [['create', 'create']];
+        if (def.edit) operations.push(['edit', 'create']);
+        if (def.poll) operations.push(['query', 'poll']);
+        if (def.download) operations.push(['download', 'download']);
+        return operations.every(([action, operation]) => {
+            const url = protocolCatalog.mediaUrl(model, provider, model.taskType, action, 'CAINFLOW_TASK_ID')
+                .replace('CAINFLOW_TASK_ID', '{taskId}');
+            return targets.some(t => t.operation === operation && t.url === url && t.version > 0 &&
+                t.protocolId === model.protocolId && t.authMethod === def.auth);
+        });
+    } catch { return false; }
+}
+
 export function boundThinking(model, provider) {
     try {
         const candidates = authorizedCandidates(model, provider);

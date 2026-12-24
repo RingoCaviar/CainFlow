@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { previewCutover, commitCutover, mediaNeedsApproval } from '../js/features/settings/model-cutover.js';
 import { restoreTextDraft } from '../js/features/model-api/index.js';
 import { resolveWorkflowModelReferences } from '../js/features/persistence/workflow-model-resolver.js';
 import { createChatRequestPlan } from '../js/features/execution/chat-request-plan.js';
 import { importProviderSession } from '../js/features/settings/provider-import.js';
+import { getModelConfigurationIssue } from '../js/features/execution/model-configuration-readiness.js';
+import { getAvailablePromptAgentImageModels } from '../js/features/prompt-agent/prompt-agent-node-adapter.js';
 
 const fixture = () => ({
     providers: [{ id: 'p', type: 'openai', endpoint: 'https://relay.invalid', apikey: 'secret-1' }],
@@ -36,6 +39,74 @@ test('legacy choices split by exact provider and preserve ambiguous protocol con
     await importProviderSession(storage, 'session', list, assert.fail);
     assert.equal(disk, once);
     assert.doesNotMatch(disk, /secret-1|other-key/);
+});
+
+test('import resumes deferred sites without reauthorizing completed sites or duplicating mappings', async () => {
+    const data = fixture();
+    data.providers.push({ ...data.providers[0], id: 'busy' });
+    data.models[1].providerIds = ['busy'];
+    data.nodes = [{ mediaTaskBinding: { providerId: 'busy' } }];
+    let disk = JSON.stringify(data);
+    const storage = { getItem: () => disk, setItem: (_, next) => { disk = next; }, waitForKey: async () => {} };
+    await importProviderSession(storage, 'session', list, bridge);
+    const saved = JSON.parse(disk);
+    assert.equal(saved.models[1].providerModelId, undefined);
+    saved.nodes[0].mediaTaskBinding.publication = 'completed';
+    disk = JSON.stringify(saved);
+    await importProviderSession(storage, 'session', list, bridge);
+    const next = JSON.parse(disk);
+    assert.ok(next.models[1].providerModelId);
+    assert.deepEqual(next.providers[0], saved.providers[0]);
+    assert.equal(next.modelMigration.providerImport.mapping.length, 3);
+    assert.ok(!next.modelMigration.repairs.some(r => r.code === 'retained_legacy'));
+    await importProviderSession({ getItem: () => disk, setItem: assert.fail }, 'session', list, assert.fail);
+});
+
+test('unavailable scoped media is excluded from Agent and node choices until authorized', async () => {
+    let disk = JSON.stringify(fixture());
+    const storage = { getItem: () => disk, setItem: (_, next) => { disk = next; }, waitForKey: async () => {} };
+    await importProviderSession(storage, 'session', list, bridge);
+    const { models, providers } = JSON.parse(disk);
+    const model = models[1];
+    assert.equal(getModelConfigurationIssue({ model, providers }), null);
+    assert.deepEqual(getAvailablePromptAgentImageModels(models, providers), [model]);
+    providers[0].modelAccess.targets = [];
+    assert.match(getModelConfigurationIssue({ model, providers }).message, /供应商/);
+    assert.deepEqual(getAvailablePromptAgentImageModels(models, providers), []);
+});
+
+test('a published image copy on the same URL selects its own authentication and output fields', () => {
+    // Load the fixture in an isolated module graph without editing the installed catalog.
+    execFileSync(process.execPath, ['--input-type=module', '-e', `
+        import { registerHooks } from 'node:module';
+        import assert from 'node:assert/strict';
+        import image from './js/features/model-api/protocols/openai/images.json' with { type: 'json' };
+        const copy = { ...image, id: 'image-key', auth: 'header', output: { data: 'result.items' } };
+        registerHooks({ load(url, context, next) {
+            if (url.endsWith('/openai/copies.json')) {
+                return { shortCircuit: true, format: 'json', source: JSON.stringify([copy]) };
+            }
+            return next(url, context);
+        } });
+        const { previewCutover } = await import('./js/features/settings/model-cutover.js');
+        const { protocolCatalog } = await import('./js/features/model-api/index.js');
+        const { requestAccess } = await import('./js/features/execution/provider-access.js');
+        const provider = { id: 'p', endpoint: 'https://relay.invalid', type: 'openai', authMethod: 'bearer' };
+        const models = [image, copy].map(({ id }) => ({ id, providerModelId: id, providerId: 'p',
+            providerIds: ['p'], modelId: id, taskType: 'image', protocol: 'openai', protocolId: id }));
+        const plan = previewCutover({ providers: [provider], models }, () => '');
+        const targets = plan.batches[0].targets.filter(t => t.operation === 'create' && t.url.endsWith('/generations'));
+        assert.deepEqual(targets.map(t => t.authMethod), ['bearer', 'header']);
+        assert.notEqual(targets[0].endpointId, targets[1].endpointId);
+        provider.modelAccess = { targets: targets.map(t => ({ ...t, version: 1 })) };
+        let sent;
+        await requestAccess(provider, targets[0].url, 'create', { selectedProtocol: copy.id }, null,
+            { open: async request => { sent = request; return { status: 204, bytes() {}, close() {} }; } });
+        assert.equal(sent.endpointId, targets[1].endpointId);
+        assert.equal(sent.protocolId, copy.id);
+        assert.deepEqual(protocolCatalog.decodeMedia(models[1], { result: { items: [42] } }).data, [42]);
+        assert.deepEqual(protocolCatalog.decodeMedia(models[1], { data: [1] }).data, [1]);
+    `], { cwd: new URL('../', import.meta.url) });
 });
 
 test('media readiness follows the chosen operation grants and connection', async () => {

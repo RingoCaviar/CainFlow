@@ -1,5 +1,5 @@
 import { getModelsForTask, getModelProviderIds } from '../features/execution/provider-request-utils.js';
-import { canUseBoundModel } from '../features/execution/model-runtime.js';
+import { canUseProviderModel } from '../features/execution/model-runtime.js';
 
 const memory = new WeakMap();
 
@@ -16,7 +16,7 @@ export function mountProviderPicker(state, node, task, modelSelect, providerSele
     const last = memory.get(modelSelect) || new Map();
     memory.set(modelSelect, last);
     const candidates = site => getModelsForTask(state.models, task).filter(m =>
-        getModelProviderIds(m).includes(site.id) && (task !== 'chat' || canUseBoundModel(m, site)));
+        getModelProviderIds(m).includes(site.id) && canUseProviderModel(m, site));
     const valid = provider && candidates(provider).includes(selected);
     if (valid) last.set(providerId, selected.id);
     const picker = doc.createElement('details');
@@ -42,6 +42,7 @@ export function mountProviderPicker(state, node, task, modelSelect, providerSele
             button.type = 'button';
             button.className = 'btn btn-ghost';
             button.dataset.choice = model.id;
+            button.setAttribute('aria-pressed', String(valid && site.id === providerId && model.id === selected.id));
             button.textContent = model.name || model.modelId;
             button.onclick = () => choose(site, model);
             choices.append(button);

@@ -1,7 +1,7 @@
 import { getResolvedProviderForModel, normalizeModelTaskType } from './provider-request-utils.js';
 import { getArkModelProtocol } from './model-compatibility-format.js';
 import { getModelProtocolConfig } from './model-protocol-registry.js';
-import { canUseBoundModel } from './model-runtime.js';
+import { canUseBoundModel, canUseProviderModel } from './model-runtime.js';
 
 /** Configuration checks only; this never sends a provider request. */
 export function getModelConfigurationIssue({ model, providers = [], taskType, providerId = '' }) {
@@ -12,6 +12,9 @@ export function getModelConfigurationIssue({ model, providers = [], taskType, pr
         return { message: '所选模型用途与当前节点不匹配', target: { ...target, field: 'taskType' } };
     }
     const provider = getResolvedProviderForModel(model, providers, providerId);
+    if (model.providerModelId && !canUseProviderModel(model, provider)) {
+        return { message: '请在设置中检查供应商连接、密钥和用途协议', target: { ...target, field: 'providerIds' } };
+    }
     if ((taskType || model.taskType) === 'chat' && provider && model.protocol) {
         if (provider && canUseBoundModel(model, provider)) return null;
         return { message: '请检查模型的部署绑定与本机授权', target: { ...target, field: 'providerIds' } };

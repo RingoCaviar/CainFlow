@@ -106,7 +106,7 @@ async function waitForAsyncImage(createResult, { node, index, checkpointTask, mo
 
 export async function generateSavedImages(node, inputs, { state, signal, transport, requestProvider, resolveMentions, publishImage, checkpointTask, groupRun, readAttachment }) {
     const { model, provider } = modelConfiguration(state, node, 'image');
-    requestProvider = savedMediaRequester(provider, requestProvider, transport);
+    requestProvider = savedMediaRequester(provider, requestProvider, transport, model);
     const settings = readImageGenerationSettings(node);
     const promptText = buildImageRequestPrompt({ state, nodeId: node.id, settings, inputs });
     const resolved = await resolveMentions(node, inputs, [promptText], { signal });
@@ -243,7 +243,7 @@ async function waitForVideoResult(id, { node, model, provider, protocol, request
 
 export async function generateSavedVideos(node, inputs, { state, signal, transport, requestProvider, resolveMentions, checkpointTask, publishVideo }) {
     const { model, provider, protocol } = modelConfiguration(state, node, 'video');
-    requestProvider = savedMediaRequester(provider, requestProvider, transport);
+    requestProvider = savedMediaRequester(provider, requestProvider, transport, model);
     const { plan, prompt, request } = await resolveVideoRequest(node, inputs, { state, model, provider, protocol, signal, resolveMentions });
     const count = Math.max(1, parseInt(node.data.generationCount, 10) || 1);
     for (let index = 0; index < count; index++) {

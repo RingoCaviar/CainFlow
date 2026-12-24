@@ -35,6 +35,23 @@ test('reopening a video task locks the original alias, protocol, deployment and 
     }
 });
 
+test('provider video recovery binds only the selected protocol on a shared polling URL', () => {
+    const { node, model, state, a } = setup('veo-openai');
+    Object.assign(model, { providerModelId: 'video', protocolId: model.protocol, providerId: a.id, providerIds: [a.id] });
+    const poll = { endpointId: 'query', deploymentId: 'deployed', operation: 'poll', version: 7,
+        url: a.endpoint + '/videos/{taskId}', protocolId: model.protocol };
+    const other = { ...poll, protocolId: 'unrelated', endpointId: 'other' };
+    a.modelAccess = { targets: [other, poll] };
+    const task = rememberMediaTask(node, 'job', model, a);
+    assert.equal(task.endpointId, poll.endpointId);
+    const reopened = JSON.parse(JSON.stringify(node));
+    const resolve = () => resolveMediaTask(reopened, state, 'job', 'changed', 'b');
+    other.version++;
+    assert.equal(resolve().apiCfg, a);
+    poll.version++;
+    assert.throws(resolve, /原任务/);
+});
+
 test('polling obeys Retry-After, first delay, separate budgets and confirmed cancellation', async () => {
     const { node, model, a } = setup();
     const task = rememberMediaTask(node, 'job', model, a);

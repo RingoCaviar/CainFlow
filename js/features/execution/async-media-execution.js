@@ -259,7 +259,7 @@ export function createAsyncMediaExecutionApi({
         try {
             videoBlob = await saveTaskMedia(node, () => result.videoBlob instanceof Blob
                 ? result.videoBlob
-                : downloadGeneratedVideo(result.videoUrl, { signal, provider: apiCfg }),
+                : downloadGeneratedVideo(result.videoUrl, { signal, provider: apiCfg, selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined }),
             videoBlob => saveVideoGenerationHistoryEntry({
                 nodeId: node.id,
                 video: videoBlob,
@@ -435,7 +435,7 @@ export function createAsyncMediaExecutionApi({
 
             const pollResult = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                 const response = await polling.query(({ signal }) => requestMedia(fetchRef, apiCfg, url, 'poll', {
-                    method: 'POST', headers, signal
+                    selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined, method: 'POST', headers, signal
                 }));
 
                 if (!response.ok) {
@@ -603,7 +603,7 @@ export function createAsyncMediaExecutionApi({
 
             const result = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                 const response = await polling.query(({ signal }) => requestMedia(fetchRef, apiCfg, url, 'poll', {
-                    method: 'POST', headers, signal
+                    selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined, method: 'POST', headers, signal
                 }));
 
                 if (!response.ok) {
@@ -780,7 +780,7 @@ export function createAsyncMediaExecutionApi({
                 };
                 const createResultPayload = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                     const response = await requestMedia(fetchRef, apiCfg, url, 'create', {
-                        method: 'POST',
+                        selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined, method: 'POST',
                         headers,
                         body: JSON.stringify(requestBody),
                         signal
@@ -1162,7 +1162,7 @@ export function createAsyncMediaExecutionApi({
         const result = await pollVideoGeneration({
             node, apiCfg, modelCfg, protocol, videoId, signal, prompt, protocolPlan, projectUpdates: false
         });
-        return result.videoBlob || taskDownload(node, () => downloadGeneratedVideo(result.videoUrl, { signal, provider: apiCfg }));
+        return result.videoBlob || taskDownload(node, () => downloadGeneratedVideo(result.videoUrl, { signal, provider: apiCfg, selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined }));
     }
 
     async function runVideoGenerateNode(node, inputs, signal, executionInput) {
@@ -1284,7 +1284,7 @@ export function createAsyncMediaExecutionApi({
             };
             const createResultPayload = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                 const response = await requestMedia(fetchRef, apiCfg, url, 'create', {
-                    method: 'POST',
+                    selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined, method: 'POST',
                     headers,
                     body: await buildVideoRequestPayload(protocolPlan, requestBody),
                     signal

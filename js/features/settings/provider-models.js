@@ -1,5 +1,6 @@
 import { protocolCatalog, recommendProtocol } from '../model-api/index.js';
 import { getModelProviderIds } from '../execution/provider-request-utils.js';
+import { canUseProviderModel } from '../execution/model-runtime.js';
 
 const tasks = { chat: '对话', image: '生图', video: '视频' };
 const formats = { 'openai-chat': 'openai', 'openai-responses': 'responses', 'google-generate-content': 'google' };
@@ -38,7 +39,29 @@ export function addProviderModels(rows, providerId, selected) {
     return next;
 }
 
-export function renderProviderModels({ doc, list, rows, providerId, expanded, toggle, change, connection }) {
+function groupStatus(group, provider) {
+    const connection = provider?.connectionVersion;
+    return group.rows.map(row => {
+        const label = tasks[row.taskType] || '';
+        if (!row.providerModelId) return label + ' · 旧配置';
+        if (protocolCatalog.get(row.protocolId)?.task !== row.taskType) return label + ' · 待补充协议';
+        if (!canUseProviderModel(row, provider)) return label + ' · 待补充连接或密钥';
+        const success = row.lastSuccess;
+        return label + (success && success.connection === connection && success.protocolId === row.protocolId &&
+            success.version === protocolCatalog.get(row.protocolId).version ?
+            ' · 调用成功 ' + new Date(success.time).toLocaleString() : ' · 可选用 · 尚未调用');
+    }).join('　');
+}
+
+export function updateProviderStatus(list, rows, provider) {
+    const groups = new Map(providerModels(rows, provider.id).map(group => [group.id, group]));
+    for (const card of list.querySelectorAll('.provider-model')) {
+        const group = groups.get(card.dataset.modelId);
+        if (group) card.querySelector('small').textContent = groupStatus(group, provider);
+    }
+}
+
+export function renderProviderModels({ doc, list, rows, providerId, expanded, toggle, change, provider }) {
     list.replaceChildren();
     for (const group of providerModels(rows, providerId)) {
         const card = doc.createElement('section');
@@ -50,15 +73,7 @@ export function renderProviderModels({ doc, list, rows, providerId, expanded, to
         title.textContent = group.name === group.modelId ? group.name : group.name + ' · ' + group.modelId;
         title.onclick = () => toggle(group.id);
         const status = doc.createElement('small');
-        status.textContent = group.rows.map(row => {
-            const label = tasks[row.taskType] || '';
-            if (!row.providerModelId) return label + ' · 旧配置';
-            if (protocolCatalog.get(row.protocolId)?.task !== row.taskType) return label + ' · 待补充';
-            const success = row.lastSuccess;
-            return label + (success && success.connection === connection && success.protocolId === row.protocolId &&
-                success.version === protocolCatalog.get(row.protocolId).version ?
-                ' · 调用成功 ' + new Date(success.time).toLocaleString() : ' · 可选用 · 尚未调用');
-        }).join('　');
+        status.textContent = groupStatus(group, provider);
         card.append(title, status);
         list.append(card);
         if (expanded !== group.id) continue;

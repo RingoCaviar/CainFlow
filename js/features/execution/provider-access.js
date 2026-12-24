@@ -36,10 +36,11 @@ export function checkProviderConnection(provider) {
     }
 }
 
-function targetFor(provider, url, operation) {
+function targetFor(provider, url, operation, selectedProtocol) {
     checkProviderConnection(provider);
     const matches = [];
     for (const target of provider.modelAccess?.targets || []) {
+        if (selectedProtocol && target.protocolId !== selectedProtocol) continue;
         if (target.operation !== operation || !target.url || !target.version) continue;
         if (target.url === url) matches.push({ target });
         else if (target.url.includes('{taskId}')) {
@@ -81,10 +82,10 @@ async function encodeBody(operation, url, body) {
 }
 
 // No caller headers, URL or credentials cross this bridge. Only the backend grant selects the target.
-export async function requestAccess(provider, url, operation, { body, signal, attempt, executionId, firstByteTimeoutMs } = {}, fetchRef, transport) {
+export async function requestAccess(provider, url, operation, { body, signal, attempt, executionId, firstByteTimeoutMs, selectedProtocol } = {}, fetchRef, transport) {
     signal?.throwIfAborted();
     const encoded = await encodeBody(operation, url, body);
-    const { target, taskId } = targetFor(provider, encoded.url, operation);
+    const { target, taskId } = targetFor(provider, encoded.url, operation, selectedProtocol);
     if (taskId) encoded.args.taskId = taskId;
     const { deploymentId, endpointId, protocolId, version } = target;
     const client = transport ?? createModelTransport(createHttpBridge(fetchRef));
@@ -113,15 +114,18 @@ export async function requestAccess(provider, url, operation, { body, signal, at
 }
 
 export function requestMedia(fetchRef, provider, url, operation, options) {
+    if (options?.selectedProtocol && !provider?.modelAccess) throw new Error('请在设置中检查供应商连接和密钥。');
     return provider?.modelAccess === undefined ? fetchRef('/proxy', options)
         : requestAccess(provider, url, operation, options, fetchRef);
 }
 
-export function savedMediaRequester(provider, requestProvider, transport) {
+export function savedMediaRequester(provider, requestProvider, transport, model) {
+    const selectedProtocol = model?.providerModelId ? model.protocolId : undefined;
+    if (selectedProtocol && !provider.modelAccess) throw new Error('请在设置中检查供应商连接和密钥。');
     if (provider.modelAccess === undefined) return requestProvider;
     if (!transport) throw new Error('缺少模型网关。');
     const executionId = crypto.randomUUID();
     return request => requestAccess(provider, request.url,
         request.method === 'POST' ? 'create' : request.operation === 'poll' ? 'poll' : 'download',
-        { ...request, executionId }, undefined, transport);
+        { ...request, executionId, selectedProtocol }, undefined, transport);
 }

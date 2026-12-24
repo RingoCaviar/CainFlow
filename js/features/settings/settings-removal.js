@@ -71,8 +71,13 @@ export function createSettingsRemoval({ state, documentRef: doc, saveState, show
                 }
                 return [remaining];
             });
-            state.modelMigration = { schemaVersion: 1, ...state.modelMigration,
-                removed: [...new Set([...(state.modelMigration?.removed || []), ...removed, ...plan.groups.map(g => g.id)])] };
+            const remaining = new Set(state.models.map(row => row.providerModelId || row.id));
+            const tombstones = new Set([...(state.modelMigration?.removed || []), ...removed]);
+            for (const group of plan.groups) {
+                if (!remaining.has(group.id)) tombstones.add(group.id);
+                if (scope.site) tombstones.add(JSON.stringify([scope.site, group.id]));
+            }
+            state.modelMigration = { schemaVersion: 1, ...state.modelMigration, removed: [...tombstones] };
             try {
                 if (!await saveAuthorizedSettings(saveState)) throw new Error('save_failed');
             } catch {

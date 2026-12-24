@@ -1070,7 +1070,7 @@ export function createExecutionCoreApi({
             ? options
             : options?.signal || null;
         if (options?.provider?.modelAccess !== undefined) {
-            const res = await requestAccess(options.provider, videoUrl, 'download', { signal }, fetchRef);
+            const res = await requestAccess(options.provider, videoUrl, 'download', { signal, selectedProtocol: options.selectedProtocol }, fetchRef);
             if (!res.ok) { await res.body?.cancel(); throw new Error('视频下载失败 (' + res.status + ')'); }
             return res.blob();
         }
@@ -2807,6 +2807,7 @@ export function createExecutionCoreApi({
                             }
 
                             const response = await requestMedia(fetchRef, apiCfg, url, 'create', {
+                                selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined,
                                 firstByteTimeoutMs, executionId,
                                 method: 'POST',
                                 headers,
@@ -2980,6 +2981,7 @@ export function createExecutionCoreApi({
 
                     const requestResult = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                         const response = await requestMedia(fetchRef, apiCfg, url, 'create', {
+                            selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined,
                             firstByteTimeoutMs, executionId,
                             method: 'POST',
                             headers,
