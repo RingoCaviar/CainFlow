@@ -200,6 +200,18 @@ export function createWorkflowManagerApi({
         finalizeWorkflowMutation: (operation) => finalizeWorkflowMutationProjection(operation)
     });
 
+    const reportOpenWorkflows = () => {
+        const ids = [...new Set((state.workflowTabs || []).map(tab => tab?.workflowId || tab?.data?.workflowId).filter(id => typeof id === 'string' && id))];
+        fetch('/api/canvas-mcp/open-workflows', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', 'X-CainFlow-Canvas-MCP': 'editor' },
+            body: JSON.stringify({ workflowIds: ids })
+        }).catch(() => {});
+    };
+    setInterval(reportOpenWorkflows, 2000);
+    reportOpenWorkflows();
+
     const autosaveFailures = new Map();
     const relocatingWorkflows = new Set();
     const autosave = createWorkflowAutosave({
@@ -420,10 +432,16 @@ export function createWorkflowManagerApi({
             const outcome = await saveWorkflowToFile(tab.name, data, { returnOutcome: true });
             // Session snapshots may replace the document while I/O is pending.
             if (data.mediaOwnershipRevision !== undefined) tab.data.mediaOwnershipRevision = data.mediaOwnershipRevision;
+            if (outcome.mcpChanged) {
+                autosaveFailures.get(operation.workflowId)?.dismiss?.();
+                autosaveFailures.delete(operation.workflowId);
+                const loaded = await workflowTargetActivator.activate(tab.name, { reloadFromFile: true });
+                return { ok: loaded === true };
+            }
             if (!outcome.ok && outcome.error) throw outcome.error;
             return { ok: outcome.ok };
         }
-        if (operation.kind !== 'save' && operation.kind !== 'close') {
+        if (operation.kind !== 'save' && operation.kind !== 'close' && operation.kind !== 'reload') {
             const saved = await flushAutosave([operation.workflowId]);
             if (saved.results.some(result => result.status !== 'committed')) return { ok: false };
         }
@@ -822,6 +840,18 @@ export function createWorkflowManagerApi({
                         message: '同名工作流已属于另一工作流，请使用“另存为”保存当前工作流'
                     };
                 }
+            }
+            if (result !== true && result?.status === 409 && String(result.detail || '').includes('changed by Canvas MCP')) {
+                if (previousMediaOwnershipRevision === undefined) delete data.mediaOwnershipRevision;
+                else data.mediaOwnershipRevision = previousMediaOwnershipRevision;
+                await migration?.rollback();
+                pendingLegacyMediaMigrations.delete(migrationKey);
+                return returnOutcome ? {
+                    ok: false,
+                    documentPersisted: false,
+                    mcpChanged: true,
+                    error: new Error('Canvas MCP 已修改此工作流，已改为载入保存的版本')
+                } : false;
             }
             if (result !== true) {
                 if (previousMediaOwnershipRevision === undefined) delete data.mediaOwnershipRevision;

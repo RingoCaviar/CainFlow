@@ -22,7 +22,7 @@ import { normalizeVisualStyle } from '../visual-style/visual-style.js';
 import { normalizeCommerceImageSetState, updateCommerceImageSetCopyLanguage, updateCommerceProductInfoField } from '../ecommerce-image-set/commerce-image-set-plan.js';
 import { createCanvasMcpActions } from './canvas-mcp-actions.js';
 import { createCainflowAppActions, resolveCanvasRunInput } from './cainflow-app-actions.js';
-import { createHistoryCanvasImporter } from './canvas-history-import.js';
+import { createHistoryCanvasImporter, createLocalImageImporter } from './canvas-history-import.js';
 import { dispatchSavedVisualReview } from './saved-canvas-visual-review.js';
 
 function configuredImages(models, providers) {
@@ -206,7 +206,7 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
                         importMode: 'upload', imageImportAssetKey: step.assetKey, mediaAssetKeys: [step.assetKey],
                         imageAssetReady: true, imageCount: 1
                     });
-                    if (staged) {
+                    if (staged?.id != null && staged.fileVersion) {
                         node.agentReferenceSource = { historyId: staged.id, historyVersion: staged.fileVersion, assetKey: step.assetKey };
                     }
                 }
@@ -282,6 +282,16 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
         promptLibrary,
         prepareApplyPrompt: createPrepareApplyPrompt({ promptLibrary }),
         applyCanvasPlan: (plan, isCurrent) => canvasAdapter.apply(plan, '', undefined, isCurrent),
+        importLocalImages: createLocalImageImporter({
+            canvasAdapter,
+            readLocalImage: path => rpc('localImage', { path }),
+            saveWorkflowNodeMediaAsset: async (blob, _workflowId, nodeId) => {
+                const dataUrl = `data:${blob.type};base64,${Buffer.from(await blob.arrayBuffer()).toString('base64')}`;
+                const staged = await rpc('stageMedia', { nodeId, dataUrl });
+                return { asset_key: staged.assetKeys[0], mediaTemporaryOwnerId: staged.ownerId };
+            },
+            cancelWorkflowNodeMediaOperation: async () => {}
+        }),
         importHistory: createHistoryCanvasImporter({
             canvasAdapter, listHistoryImages: args => rpc('listHistory', args),
             getHistoryImageBlob: async (id, { fileVersion }) => {

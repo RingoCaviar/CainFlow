@@ -28,6 +28,10 @@ const MODEL_PROTOCOLS = Object.freeze({
         id: 'seedream', label: '火山方舟 Seedream', defaultTaskTypes: ['image'],
         helpText: '调用方舟 /api/v3/images/generations。可使用任意模型 ID，已知版本用于预填参数。'
     }),
+    'openlux-seedream': Object.freeze({
+        id: 'openlux-seedream', label: 'OpenLux Seedream', defaultTaskTypes: ['image'],
+        helpText: '调用 OpenLux /v1/images/generations。请求体只含 Seedream 字段，不发送 quality 和 n。模型号用文档中的完整 ID，例如 doubao-seedream-5-5-261028。'
+    }),
     google: Object.freeze({
         id: 'google',
         label: 'Google / Gemini',

@@ -1,4 +1,4 @@
-import { getSeedreamProfile, imageVariantId } from './seedream.js';
+import { getSeedreamProfile, imageVariantId, isSeedreamImageProtocol } from './seedream.js';
 import { normalizeProviderEndpointUrl, resolveArkProviderUrl } from './ark-provider-url.js';
 import { normalizeThinkingConfig } from './thinking-config.js';
 /**
@@ -454,6 +454,9 @@ export function resolveProviderUrl(apiCfg, modelCfg, taskType, options = {}) {
     if (taskType === 'image') {
         if (protocol === 'seedream') {
             return resolveArkProviderUrl(apiCfg, '/images/generations');
+        }
+        if (protocol === 'openlux-seedream') {
+            return appendOpenAiPath(normalizeOpenAiAutoCompleteBase(base), '/images/generations');
         }
         if (protocol === 'ttapi') {
             return `${normalizeTtapiBase(base)}/gemini/image/generate`;
@@ -1294,7 +1297,7 @@ export function extractImageResult(apiCfg, result, modelCfg = null, requestedOut
     const base64Data = firstImage.b64_json || firstImage.b64Json || '';
     if (base64Data) {
         const formats = ['png', 'jpeg', 'webp', 'gif', 'svg'];
-        const seedream = protocol === 'seedream';
+        const seedream = isSeedreamImageProtocol(protocol);
         const formatFromBytes = seedream && (base64Data.startsWith('/9j/') ? 'jpeg' : base64Data.startsWith('iVBORw0KGgo') ? 'png' : '');
         const outputFormat = [seedream ? firstImage.output_format : undefined, result.output_format, requestedOutputFormat,
             formatFromBytes, seedream ? getSeedreamProfile(imageVariantId(modelCfg, protocol))?.defaultFormat : undefined].find(format => formats.includes(format)) || 'png';

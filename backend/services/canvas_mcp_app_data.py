@@ -3,8 +3,10 @@
 import base64
 import json
 import math
+import os
 import re
 import sqlite3
+import stat
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -81,6 +83,51 @@ def _history_row(row):
         'filename': filename[:240], 'nodeId': _text(row.get('nodeId'), 200),
         'generationDurationSeconds': _number(duration),
     }
+
+
+_LOCAL_IMAGE_SIGNATURES = (
+    (b'\x89PNG\r\n\x1a\n', 'image/png'),
+    (b'\xff\xd8\xff', 'image/jpeg'),
+    (b'GIF87a', 'image/gif'),
+    (b'GIF89a', 'image/gif'),
+)
+_MAX_LOCAL_IMAGES = 20
+
+
+def _is_link(path):
+    info = os.lstat(path)
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, 'st_file_attributes', 0) & 0x400)
+
+
+def load_local_image(path):
+    if not isinstance(path, str) or not path or len(path) > 4096 or '\x00' in path or not os.path.isabs(path):
+        raise CanvasMcpError(400, '请提供本机图片的绝对路径。', 'invalid_arguments')
+    try:
+        linked = _is_link(path)
+    except OSError:
+        raise CanvasMcpError(400, '找不到这个图片文件。', 'invalid_arguments') from None
+    if linked or not os.path.isfile(path):
+        raise CanvasMcpError(400, '只导入普通图片文件，不跟随链接。', 'invalid_arguments')
+    size = os.path.getsize(path)
+    if not 0 < size <= _MAX_BINARY_BYTES:
+        raise CanvasMcpError(400, '图片为空或超过 32MB。', 'invalid_arguments')
+    with open(path, 'rb') as handle:
+        body = handle.read(_MAX_BINARY_BYTES + 1)
+    if len(body) != size:
+        raise CanvasMcpError(400, '读取图片时文件发生了变化。', 'invalid_arguments')
+    mime = next((item[1] for item in _LOCAL_IMAGE_SIGNATURES if body.startswith(item[0])), None)
+    if mime is None and body.startswith(b'RIFF') and body[8:12] == b'WEBP':
+        mime = 'image/webp'
+    if mime not in _IMAGE_TYPES:
+        raise CanvasMcpError(400, '只导入 PNG、JPEG、WebP 或 GIF。', 'invalid_arguments')
+    name = os.path.splitext(os.path.basename(path))[0].strip() or '本地图片'
+    return mime, body, name[:80]
+
+
+def local_image_payload(path):
+    """Read one local image for a node-owned asset. This does not write the history library."""
+    mime, body, name = load_local_image(path)
+    return {'mimeType': mime, 'body': base64.b64encode(body).decode('ascii'), 'name': name}
 
 
 def list_history(args):

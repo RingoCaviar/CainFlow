@@ -121,10 +121,10 @@ def create_saved_workflow(name=None):
                         for item in workflow_service.list_workflows(config.WORKFLOWS_DIR)['workflows']}
             label = name
             if label is None:
-                label = '未命名工作流'
-                index = 1
+                label = 'MCP工作流'
+                index = 2
                 while label.casefold() in existing:
-                    label = f'未命名工作流 {index}'
+                    label = f'MCP工作流 {index}'
                     index += 1
             path = Path(get_safe_path(label))
             if label.casefold() in existing or path.exists() or path.is_symlink():

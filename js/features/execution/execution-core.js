@@ -31,7 +31,7 @@ import { consumeSeedreamResults, createSeedreamRunResults } from './seedream-gro
 import { deliverImage } from './image-delivery.js';
 import { submittedTasks } from './media-task-runtime.js';
 import { isSeedreamMultiResult } from './seedream-groups.js';
-import { imageVariantId, seedreamResultMetadata } from './seedream.js';
+import { imageVariantId, isSeedreamImageProtocol, seedreamResultMetadata } from './seedream.js';
 import { buildImageRequestPrompt, createImageRequestPlan } from './image-request-plan.js';
 import { videoParameters } from './media-input-plan.js';
 import { resolveCommerceImageGenerationSettings } from './commerce-run-preflight.js';
@@ -2727,7 +2727,7 @@ export function createExecutionCoreApi({
                             Authorization: `Bearer ${apiCfg.apikey}`,
                             'Content-Type': isOpenAiImageEdit ? null : 'application/json'
                         }));
-                const seedreamBody = protocol === 'seedream' && requestPlan.buildBody(attachments);
+                const seedreamBody = isSeedreamImageProtocol(protocol) && requestPlan.buildBody(attachments);
                 const executionId = apiCfg.modelAccess !== undefined ? crypto.randomUUID() : undefined;
                 if (seedreamBody && isSeedreamMultiResult(seedreamBody)) {
                     return await runSeedreamGroup(node, seedreamBody, { executionContext, delivery: requestPlan.mediaPlan.profile.delivery, prepared, singleRetry,
@@ -2749,7 +2749,7 @@ export function createExecutionCoreApi({
                         }, signal);
                     }
                 if (!prepared && !singleRetry && !executionContext.concurrentExecution) {
-                    if (protocol === 'seedream' || node.preserveImageResult) node.generationCompletedCount = 0;
+                    if (isSeedreamImageProtocol(protocol) || node.preserveImageResult) node.generationCompletedCount = 0;
                     else resetImageGenerateRunOutputs(node);
                 }
                 if (!prepared && !singleRetry) {
@@ -2851,7 +2851,7 @@ export function createExecutionCoreApi({
                                 throw err;
                             }
 
-                            if (protocol === 'seedream') seedreamMetadata[nextGenerationIndex - 1] = seedreamResultMetadata(result, response.headers);
+                            if (isSeedreamImageProtocol(protocol)) seedreamMetadata[nextGenerationIndex - 1] = seedreamResultMetadata(result, response.headers);
                                 return (await finishImage(imageResult, nextGenerationIndex - 1, seedreamMetadata[nextGenerationIndex - 1], response)).image;
                         }, {
                             nodeType: 'ImageGenerate',
@@ -2877,7 +2877,7 @@ export function createExecutionCoreApi({
                         }).then(async (image) => {
                             if (prepared || singleRetry) signal?.throwIfAborted();
                             generatedImages[index] = image;
-                            if (protocol === 'seedream' && !prepared && !singleRetry) {
+                            if (isSeedreamImageProtocol(protocol) && !prepared && !singleRetry) {
                                 delete node.data.seedreamLastFailure;
                                 node.data.seedreamResults = seedreamMetadata.filter((_, i) => generatedImages[i]);
                             }
@@ -3038,7 +3038,7 @@ export function createExecutionCoreApi({
                         }
 
                         return linkModelDiagnostics({ imageResult,
-                            metadata: protocol === 'seedream' ? seedreamResultMetadata(result, response.headers) : undefined }, response);
+                            metadata: isSeedreamImageProtocol(protocol) ? seedreamResultMetadata(result, response.headers) : undefined }, response);
                     }, { nodeType: 'ImageGenerate' });
 
                     const { image: imageData } = await finishImage(requestResult.imageResult || { dataUrl: requestResult.imageData },

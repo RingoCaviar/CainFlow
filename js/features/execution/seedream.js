@@ -22,9 +22,15 @@ export const seedreamReplacements = new Map([
         'doubao-seedream-5-0-lite-260128', 'doubao-seedream-5-0-260128'].map(id => [id, modelPro])
 ]);
 
+export const OPENLUX_SEEDREAM_PROTOCOL = 'openlux-seedream';
+
+export function isSeedreamImageProtocol(protocol) {
+    return protocol === 'seedream' || protocol === OPENLUX_SEEDREAM_PROTOCOL;
+}
+
 export function imageVariantId(model, protocol = model?.protocol) {
     const modelId = model?.modelId;
-    if (model?.seedreamModelId && protocol === 'seedream' && !getSeedreamProfile(modelId)) {
+    if (model?.seedreamModelId && isSeedreamImageProtocol(protocol) && !getSeedreamProfile(modelId)) {
         return model.seedreamModelId;
     }
     return modelId;

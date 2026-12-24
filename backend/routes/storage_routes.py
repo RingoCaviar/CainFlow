@@ -177,7 +177,13 @@ def handle_get(handler):
         else:
             document = storage_service.get_document(name)
             if name == 'session':
-                document = {**document, 'value': public_session(document['value'])}
+                export_credentials = parse_qs(parsed.query).get('exportCredentials') == ['1']
+                if export_credentials:
+                    if not desktop_security.is_api_request_authorized(handler):
+                        write_error(handler, 403, '导出供应商密钥需要 CainFlow 桌面会话。')
+                        return True
+                else:
+                    document = {**document, 'value': public_session(document['value'])}
             write_json(handler, document)
         return True
     if path.startswith('/api/storage/assets/'):

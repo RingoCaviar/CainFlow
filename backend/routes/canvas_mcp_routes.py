@@ -10,6 +10,7 @@ from backend.services.canvas_mcp_bridge import CanvasMcpError, MAX_CALL_BYTES, M
 PREFIX = '/api/canvas-mcp'
 CALL_PATH = PREFIX + '/call'
 SETTINGS_PATH = PREFIX + '/settings'
+OPEN_WORKFLOWS_PATH = PREFIX + '/open-workflows'
 SETTINGS_HEADER = 'X-CainFlow-Canvas-MCP'
 BODY_TIMEOUT_SECONDS = 3
 
@@ -47,7 +48,7 @@ def _header_values(handler, name):
     return handler.headers.get_all(name) or []
 
 
-def _authorize(handler, service, is_settings):
+def _authorize(handler, service, kind):
     port = handler.server.server_address[1]
     expected_host = f'127.0.0.1:{port}'
     origin_host = '127.0.0.1' if port == 80 else expected_host
@@ -60,10 +61,11 @@ def _authorize(handler, service, is_settings):
 
     origins = _header_values(handler, 'Origin')
     authorization = _header_values(handler, 'Authorization')
-    if is_settings:
-        if (authorization or origins != ['http://' + origin_host] or _header_values(handler, SETTINGS_HEADER) != ['settings']
+    if kind in ('settings', 'editor'):
+        expected_marker = 'settings' if kind == 'settings' else 'editor'
+        if (authorization or origins != ['http://' + origin_host] or _header_values(handler, SETTINGS_HEADER) != [expected_marker]
                 or not desktop_security.is_api_request_authorized(handler)):
-            raise CanvasMcpError(403, 'A same-origin CainFlow settings session is required.')
+            raise CanvasMcpError(403, 'A same-origin CainFlow session is required.')
     else:
         if origins:
             raise CanvasMcpError(403, 'Browser origins cannot call Canvas MCP.')
@@ -144,11 +146,12 @@ def handle(handler):
     if not is_canvas_mcp_path(handler.path):
         return False
     is_settings = handler.path == SETTINGS_PATH
+    is_editor = handler.path == OPEN_WORKFLOWS_PATH
     settings = getattr(handler.server, 'canvas_mcp_settings', None)
     service = settings.service if settings is not None else None
-    if settings is None or (not is_settings and handler.path != CALL_PATH):
+    if settings is None or (not is_settings and not is_editor and handler.path != CALL_PATH):
         _write_response(handler, 404, {'error': 'Canvas MCP route not found.'})
-    elif not is_settings and service is None:
+    elif not is_settings and not is_editor and service is None:
         _write_response(handler, 404, {'error': 'CainFlow Canvas MCP is disabled.'})
     elif handler.command != 'POST':
         _write_response(handler, 405, {'error': 'Canvas MCP requires POST.'}, {'Allow': 'POST'})
@@ -156,13 +159,18 @@ def handle(handler):
         try:
             handler.connection.settimeout(BODY_TIMEOUT_SECONDS)
             try:
-                _authorize(handler, service, is_settings)
+                _authorize(handler, service, 'settings' if is_settings else 'editor' if is_editor else 'call')
             except CanvasMcpError:
                 _discard_rejected_body(handler)
                 raise
             payload = _read_payload(handler, MAX_CALL_BYTES)
             if is_settings:
                 response = _handle_settings(settings, handler.server.server_address[1], payload)
+            elif is_editor:
+                if service is None:
+                    response = {'ok': True}
+                else:
+                    response = service.set_open_workflows(payload.get('workflowIds'))
             else:
                 method = payload.get('method')
                 response = service.call(method, payload.get('args'))

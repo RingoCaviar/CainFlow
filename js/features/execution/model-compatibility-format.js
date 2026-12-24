@@ -61,6 +61,7 @@ export function inferModelCompatibilityFormat(model = {}, provider, taskType = m
 
 export function getModelCompatibilityFormatLabel(protocol = '') {
     if (protocol === 'seedream') return '火山方舟 Seedream';
+    if (protocol === 'openlux-seedream') return 'OpenLux Seedream';
     if (protocol === 'google') return 'Google / Gemini';
     if (protocol === 'openai') return 'OpenAI';
     if (protocol === 'doubao-video') return '豆包视频';

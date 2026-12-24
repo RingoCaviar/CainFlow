@@ -27,6 +27,7 @@ METHOD_ARGUMENTS = {
     'list_history': {'id', 'offset', 'limit'},
     'annotate_history': {'id', 'fileVersion', 'note'},
     'import_history': REVISION_SCOPE | {'items'},
+    'import_local_images': REVISION_SCOPE | {'paths'},
     'list_prompts': {'query', 'offset', 'limit'},
     'list_blueprints': {'query', 'tag', 'offset', 'limit'},
     'get_blueprint': {'blueprintId'},
@@ -52,7 +53,7 @@ METHOD_ARGUMENTS = {
     'preview_visual_refinement': REVISION_SCOPE | {'targets', 'targetIndex', 'strategy', 'refinement', 'modelId', 'providerId'},
     'apply_visual_refinement': REVISION_SCOPE | {'targets', 'targetIndex', 'strategy', 'refinement', 'modelId', 'providerId'},
 }
-EDITS = {'edit_canvas', 'generate_image_batch', 'import_history', 'apply_prompt', 'insert_blueprint', 'insert_asset_kit', 'apply_visual_refinement'}
+EDITS = {'edit_canvas', 'generate_image_batch', 'import_history', 'import_local_images', 'apply_prompt', 'insert_blueprint', 'insert_asset_kit', 'apply_visual_refinement'}
 REQUIRE_REVISION = EDITS | {'save_blueprint', 'create_snapshot', 'derive_snapshot', 'run_workflow', 'stop_workflow', 'undo_canvas', 'redo_canvas', 'read_visual_review', 'get_visual_review_image', 'preview_visual_refinement'}
 SCOPED = REQUIRE_REVISION | {'read_canvas', 'list_snapshots', 'get_workflow_run', 'get_run_image'}
 OFFSET_KEYS = {'offset', 'textOffset', 'connectionOffset', 'assetOffset', 'index'}
@@ -135,6 +136,7 @@ class CanvasMcpService:
         self._history = OrderedDict()
         self._undo_session = uuid.uuid4().hex
         self._undo_used = threading.Event()
+        self._open_workflows = set()
 
     def is_authorized(self, authorization):
         scheme, separator, value = authorization.partition(' ')
@@ -164,9 +166,29 @@ class CanvasMcpService:
                     # Media ownership recovery can release the session on restart.
                     pass
 
+    def set_open_workflows(self, workflow_ids):
+        if not isinstance(workflow_ids, list) or len(workflow_ids) > 100 or not all(_short_id(item) for item in workflow_ids):
+            raise CanvasMcpError(400, '打开中的工作流列表无效。', 'invalid_arguments')
+        with self._lock:
+            self._open_workflows = set(workflow_ids)
+        return {'ok': True}
+
+    def _require_not_open(self, method, args):
+        if method not in REQUIRE_REVISION:
+            return
+        workflow_id = args.get('workflowId')
+        with self._lock:
+            open_ids = set(self._open_workflows)
+        if workflow_id in open_ids:
+            raise CanvasMcpError(
+                409,
+                '这个工作流正开在画布窗口里。请先 create_workflow，再在返回的新工作流上编辑和运行。',
+                'workflow_open')
+
     def call(self, method, args):
         self._require_open()
         _validate(method, args)
+        self._require_not_open(method, args)
         try:
             return {'result': self._dispatch(method, args)}
         except CanvasWorkerError as error:
@@ -232,8 +254,12 @@ class CanvasMcpService:
 
             staged = []
             try:
-                worker_args = {**args, 'run': False} if method == 'generate_image_batch' else args
-                response = self._worker(method, worker_args, saved, staged=staged)
+                worker_method, worker_args = method, args
+                if method == 'generate_image_batch':
+                    worker_args = {**args, 'run': False}
+                elif method == 'import_local_images':
+                    worker_args = args
+                response = self._worker(worker_method, worker_args, saved, staged=staged)
                 result = response['result']
                 result.update(_scope(self._commit(saved, response)))
                 published = set(response.get('publishedOwnerIds', []))
@@ -280,9 +306,14 @@ class CanvasMcpService:
                 running = list(active['nodeIds']) if active else []
             command.update(document=saved['document'], revision=saved['revision'], runningIds=running)
 
+        def local_image(parameters):
+            if method != 'import_local_images':
+                raise ValueError('No local image context')
+            return app.local_image_payload(parameters.get('path'))
+
         def stage_media(parameters):
             self._require_open()
-            if staged is None or not saved or method not in ('execute', 'import_history', 'apply_visual_refinement'):
+            if staged is None or not saved or method not in ('execute', 'import_history', 'import_local_images', 'apply_visual_refinement'):
                 raise ValueError('No media write context')
             owner = storage.stage_workflow_media(workflow_id, parameters['nodeId'], [parameters['dataUrl']])
             staged.append(owner['ownerId'])
@@ -308,6 +339,7 @@ class CanvasMcpService:
             'loadMedia': load_media, 'hasMedia': lambda parameters: storage.workflow_media_exists(parameters['assetKey']),
             'loadFileText': load_file_text,
             'stageMedia': stage_media, 'listHistory': app.list_history,
+            'localImage': local_image,
             'historyMedia': app.history_media, 'getPrompt': app.get_prompt,
             'requestProvider': lambda parameters: app.request_provider(parameters, configuration['providers']),
         }

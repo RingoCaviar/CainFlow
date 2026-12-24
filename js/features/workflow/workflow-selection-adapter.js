@@ -135,8 +135,15 @@ export function createWorkflowSelectionAdapter({
                 let tab = getWorkflowTab(name);
                 let createdTab = false;
                 let reloadedData = null;
+                let peeked = null;
+                if (tab && !reloadFromFile) {
+                    peeked = await loadWorkflowFromFile(name);
+                    const diskMcp = Number(peeked?.canvasMcpWriteRevision || 0);
+                    const memoryMcp = Number(tab.data?.canvasMcpWriteRevision || 0);
+                    if (peeked && Number.isFinite(diskMcp) && diskMcp > memoryMcp) reloadFromFile = true;
+                }
                 if (!tab || reloadFromFile) {
-                    const data = await loadWorkflowFromFile(name);
+                    const data = peeked && reloadFromFile ? peeked : await loadWorkflowFromFile(name);
                     if (!data) return null;
                     reloadedData = migrateLegacyWorkflowData(data);
                     if (!tab) {

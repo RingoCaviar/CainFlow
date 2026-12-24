@@ -1,6 +1,6 @@
 /** 图片生成节点的分辨率档位、比例与请求尺寸共用同一份映射。 */
 import { getGoogleImageCapabilities } from './google-image-capabilities.js';
-import { getSeedreamProfile, validateSeedreamSize, imageVariantId } from './seedream.js';
+import { getSeedreamProfile, validateSeedreamSize, imageVariantId, isSeedreamImageProtocol } from './seedream.js';
 import { getOpenAiImageCapabilities } from './openai-image-capabilities.js';
 
 export const GOOGLE_IMAGE_RESOLUTION_OPTIONS = [
@@ -72,7 +72,7 @@ export function usesOpenAiImageSize(protocol) {
 }
 
 export function getImageResolutionOptionsForProtocol(protocol, modelId) {
-    if (protocol === 'seedream') {
+    if (isSeedreamImageProtocol(protocol)) {
         const profile = getSeedreamProfile(modelId);
         const sizes = profile?.sizes || ['1K', '1.5K', '2K', '3K', '4K'];
         return [{ value: '', label: '默认' },
@@ -93,7 +93,7 @@ export function getImageResolutionOptionsForProtocol(protocol, modelId) {
 }
 
 export function getImageAspectOptionsForProtocol(protocol, modelId) {
-    if (protocol === 'seedream') return [{ value: '', label: '由尺寸或提示词决定' }];
+    if (isSeedreamImageProtocol(protocol)) return [{ value: '', label: '由尺寸或提示词决定' }];
     const aspectRatios = protocol === 'google' ? getGoogleImageCapabilities(modelId)?.aspectRatios : undefined;
     if (aspectRatios) return IMAGE_ASPECT_OPTIONS.filter(({ value }) => !value || aspectRatios.includes(value));
     const fixed = fixedOpenAiSizes(protocol, modelId);
@@ -102,7 +102,7 @@ export function getImageAspectOptionsForProtocol(protocol, modelId) {
 }
 
 export function getImageAspectSelectState(protocol, resolution, aspect = '', modelId) {
-    if (protocol === 'seedream') return { options: [{ value: '', label: '由尺寸或提示词决定' }], value: '', disabled: true, title: '' };
+    if (isSeedreamImageProtocol(protocol)) return { options: [{ value: '', label: '由尺寸或提示词决定' }], value: '', disabled: true, title: '' };
     const options = getImageAspectOptionsForProtocol(protocol, modelId);
     if (!usesOpenAiImageSize(protocol)) {
         const value = protocol === 'google' && getGoogleImageCapabilities(modelId)?.aspectRatios
@@ -172,7 +172,7 @@ export const OPENAI_IMAGE_DIMENSION_LIMITS = {
 };
 
 export function validateModelImageSize(model, width, height, protocol = model?.protocol) {
-    return protocol === 'seedream' ? validateSeedreamSize(width, height, imageVariantId(model, protocol)) : validateOpenAiImageSize(width, height);
+    return isSeedreamImageProtocol(protocol) ? validateSeedreamSize(width, height, imageVariantId(model, protocol)) : validateOpenAiImageSize(width, height);
 }
 
 export function validateOpenAiImageSize(widthValue, heightValue) {
@@ -194,7 +194,7 @@ export function validateOpenAiImageSize(widthValue, heightValue) {
 }
 
 export function resolveImageRequestSize({ protocol = '', modelId, resolution = '', aspect = '', customWidth = '', customHeight = '', protocolParams } = {}) {
-    if (protocol === 'seedream') {
+    if (isSeedreamImageProtocol(protocol)) {
         const profile = getSeedreamProfile(modelId);
         let size = resolution;
         if (profile?.label.startsWith('5.') && [true, 'true'].includes(protocolParams?.layer_decomposition)) {

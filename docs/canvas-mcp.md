@@ -63,7 +63,9 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 | `create_workflow` | 保存一个空白工作流并返回名称和 ID。可传 `name`，省略时自动命名。 |
 | `list_history` | 分页读取当前保存目录的历史图片信息，包括 `id`、`fileVersion` 和备注。 |
 | `annotate_history` | 使用历史图片的 `id` 和 `fileVersion` 保存备注。空备注清除现有备注。 |
-| `import_history` | 按历史图片的 `id` 和 `fileVersion`，把原图导入指定工作流。 |
+| `import_history` | 按历史图片的 `id` 和 `fileVersion`，把原图导入指定工作流。`fileVersion` 必须原样传递，可以是 `大小:时间`，也可以再加 64 位摘要。 |
+| `import_local_images` | 把本机 1 至 20 个 PNG、JPEG、WebP 或 GIF 绝对路径导入为新的图片节点。文件只挂在节点自己的素材上，不写入历史库，不跟随链接，单张不超过 32MB。 |
+| 端口发现 | 服务监听期间把实际端口写入 `data/server-port.txt`。桌面版优先使用 8767，被占用时才改用系统分配的端口。 |
 | `list_prompts` | 分页读取提示词库，可按名称查询。 |
 | `save_prompt` | 保存提示词。同名条目更新内容，保存结果由 CainFlow 持久化。 |
 | `apply_prompt` | 将库中预设套用到指定节点的普通提示词或系统提示词。 |

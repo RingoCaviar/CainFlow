@@ -43,6 +43,7 @@ WORKFLOWS_DIR = os.path.abspath(os.environ.get('CAINFLOW_WORKFLOWS_DIR') or os.p
 LOG_DIR = os.path.abspath(os.environ.get('CAINFLOW_LOG_DIR') or os.path.join(EXE_DIR, 'log'))
 PROTOCOLS_DIR = os.path.join(EXE_DIR, 'protocols')
 DATA_DIR = os.path.abspath(os.environ.get('CAINFLOW_DATA_DIR') or os.path.join(EXE_DIR, 'data'))
+SERVER_PORT_FILE = os.path.join(DATA_DIR, 'server-port.txt')
 ASSETS_DIR = os.path.join(DATA_DIR, 'assets')
 DATA_TEMP_DIR = os.path.join(DATA_DIR, 'temp')
 DATABASE_PATH = os.path.join(DATA_DIR, 'cainflow.db')
@@ -71,6 +72,27 @@ def is_port_in_use(port):
         except socket.error:
             return True
         return False
+
+
+def publish_server_port(port, directory=None):
+    """Record the port this process actually bound, including a random fallback."""
+    target_dir = DATA_DIR if directory is None else directory
+    os.makedirs(target_dir, exist_ok=True)
+    path = os.path.join(target_dir, 'server-port.txt')
+    temporary = path + '.tmp'
+    with open(temporary, 'w', encoding='ascii', newline='\n') as handle:
+        handle.write(str(int(port)))
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+
+
+def clear_server_port(directory=None):
+    path = SERVER_PORT_FILE if directory is None else os.path.join(directory, 'server-port.txt')
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
 
 
 """Central backend runtime configuration for CainFlow."""

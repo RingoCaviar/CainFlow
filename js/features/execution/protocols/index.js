@@ -27,6 +27,7 @@ export const BUILT_IN_PROTOCOL_IDS = new Set([
     'doubao-video',
     'ark-video',
     'seedream',
+    'openlux-seedream',
     'api6789-seedance',
     'async-video-api',
     'relay-video',
@@ -224,6 +225,7 @@ export function loadBuiltInProtocols(overrides = {}) {
         import('./doubao-video.js'),
         import('./ark-video.js'),
         import('./seedream.js'),
+        import('./openlux-seedream.js'),
         import('./api6789-video.js'),
         import('./api6789-seedance.js'),
         import('./agnesimage.js').catch(err => console.warn('[loadProtocols] agnesimage 协议未找到:', err))
