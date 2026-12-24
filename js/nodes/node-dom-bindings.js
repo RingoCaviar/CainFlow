@@ -1,4 +1,6 @@
+import { mountProviderPicker } from './provider-picker.js';
 import { imageSizeControlsForVariant } from './image-generation-settings.js';
+import { protocolCatalog } from '../features/model-api/index.js';
 import { imageVariantId } from '../features/execution/seedream.js';
 import { bindVisualStyleNode } from './visual-style-view.js';
 import { formatSystemPromptPreview } from './types/text-chat.js';
@@ -1618,6 +1620,10 @@ ${escapeHtml(part)}</pre>
 
         const selectedModel = state.models.find((candidate) => candidate.id === modelSelect.value) || null;
         const modelProviders = getModelProviders(selectedModel, state.providers);
+        if (mountProviderPicker(state, node, { ImageGenerate: 'image', VideoGenerate: 'video',
+            TextChat: 'chat', ArkInference: 'inference' }[type], modelSelect, providerSelect)) {
+            return { model: selectedModel, providerId: providerSelect.value };
+        }
         const currentProviderId = providerSelect?.value || node?.providerId || '';
         const resolvedProviderId = getResolvedProviderIdForModel(selectedModel, state.providers, currentProviderId);
         if (selectedModel?.modelApi !== undefined && currentProviderId && !resolvedProviderId) {
@@ -1808,6 +1814,17 @@ ${escapeHtml(part)}</pre>
         const protocolId = getGenerationInputProtocolId(model, provider);
         const protocol = getProtocol(protocolId) || null;
         if (!protocol) return null;
+        if (model?.providerModelId) {
+            const seconds = protocolCatalog.get(model.protocolId)?.parameters?.seconds;
+            if (!seconds?.length) return null;
+            const options = seconds.map(n => ({ value: n + 's', label: n + '秒' }));
+            const previous = state.nodes.get(id)?.data?.protocolParams?.duration;
+            if (previous && !options.some(item => item.value === previous)) {
+                options.push({ value: previous, label: previous + '（已不可用，请重选）' });
+            }
+            return { ...protocol, variants: {}, parameters: { ...protocol.parameters,
+                duration: { ...protocol.parameters.duration, options, defaultValue: options[0].value } } };
+        }
         const resolved = resolveDeclarativeProtocolVariant(protocol, model?.modelId);
         if (Object.keys(protocol?.variants || {}).length > 0 && !resolved.matched) return protocol;
         return resolved.configuration;
@@ -2071,11 +2088,11 @@ ${escapeHtml(part)}</pre>
         const isTtapiOpenAiModel = protocol === 'ttapi-openai';
         const usesOpenAiImageControls = isOpenAiModel || isTtapiOpenAiModel;
         const isNewApiAsyncImage = protocol === 'newapi-image-async';
-        updateImageGenerateAspectAvailability(id, protocol, controls.aspect, model?.modelId);
-        syncImageParameterControls(documentRef, id, protocol, model?.modelId);
-        updateImageGenerateMaskPortVisibility(id, usesOpenAiImageControls && (protocol !== 'openai' || getOpenAiImageCapabilities(model?.modelId)?.maxReferences !== 0));
+        updateImageGenerateAspectAvailability(id, protocol, controls.aspect, variantId);
+        syncImageParameterControls(documentRef, id, protocol, variantId, model, state.nodes.get(id)?.data, provider);
+        updateImageGenerateMaskPortVisibility(id, usesOpenAiImageControls && (protocol !== 'openai' || getOpenAiImageCapabilities(imageVariantId(model))?.maxReferences !== 0));
         updateImageGenerateAsyncFieldsVisibility(id, isNewApiAsyncImage);
-        documentRef.getElementById(`${id}-search-field`)?.classList.toggle('hidden', !supportsImageWebSearch(protocol, model?.modelId));
+        documentRef.getElementById(`${id}-search-field`)?.classList.toggle('hidden', !supportsImageWebSearch(protocol, variantId));
         updateImageGenerateCustomResolutionVisibility(id);
         refreshImageGenerateProtocolParams(id);
         syncImageAdvancedSummary(id);

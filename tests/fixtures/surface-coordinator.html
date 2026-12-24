@@ -100,17 +100,19 @@ try {
     check(!searchButton.parentElement.open&&backgroundClicks===0,'outside dismissal never clicks a background action');
     themeUi.openThemeMenu();escape();check(document.getElementById('theme-menu').classList.contains('hidden')&&document.getElementById('prompt-agent-panel').classList.contains('active'),'theme Escape retains main panel');
     openSearch();await tick();themeUi.openThemeMenu();check(!searchButton.parentElement.open,'theme and Agent menus are exclusive');themeUi.closeThemeMenu();
-    state.models.push({...state.models[0],id:'search',agentSearch:'images'});
-    // Settings-owned Provider popup must stay above and interactive inside the modal.
+    state.models.push({...state.models[0],id:'search',modelId:'search',providerId:'p',
+        providerModelId:'search',protocolId:'openai-chat',agentSearch:'images'});
     settings.openModelSettings({modelId:'search',field:'protocol'});await tick();
     const searchCard=()=>document.querySelector('[data-model-id="search"]');
-    const protocol=searchCard().querySelector('[data-field="protocol"]');protocol.value='google';protocol.dispatchEvent(new Event('change',{bubbles:true}));
-    check(state.models[1].agentSearch==='images','protocol change does not silently change declared ability');
-    searchCard().querySelector('[data-field="protocol"]').value='openai';searchCard().querySelector('[data-field="protocol"]').dispatchEvent(new Event('change',{bubbles:true}));
-    searchCard().querySelector('.provider-multiselect-trigger').click();await new Promise(resolve=>setTimeout(resolve,50));
-    const providerMenu=document.querySelector('.provider-multiselect-panel');
-    check(providerMenu && !providerMenu.closest('[inert]'),'settings popup is interactive');
-    escape();check(!document.getElementById('settings-modal').classList.contains('hidden'),'Provider popup Escape retains settings');
+    const protocol=searchCard().querySelector('select[data-task="chat"]');
+    check(protocol.value==='openai-chat' && !protocol.closest('[inert]'),'target protocol is available inside settings');
+    const providerSearch=document.getElementById('provider-search');
+    providerSearch.focus();providerSearch.value='search';providerSearch.dispatchEvent(new Event('input'));
+    const providerMenu=document.getElementById('provider-matches');
+    check(!providerMenu.hidden && providerMenu.querySelector('button') && !providerMenu.closest('[inert]'),'settings popup is interactive');
+    providerSearch.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    check(providerMenu.hidden&&!document.getElementById('settings-modal').classList.contains('hidden'),'Provider popup Escape retains settings');
+    check(state.models[1].agentSearch==='images','inspecting the protocol does not change declared search ability');
     // Shared image preview, crop mode and painter are children of the settings window.
     const image='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="red"/></svg>');
     const node={id:'image',type:'ImageImport',imageData:image,data:{images:[image]},imagePreviewIndex:0};state.nodes.set(node.id,node);
@@ -137,7 +139,7 @@ try {
         escape();check(!searchButton.parentElement.open,'parent Escape');result.themes++;
     }
     state.models[0].agentSearch='none';controller.refreshModels();openSearch();await tick();check(!toggle.disabled,'local declaration never disables switch');
-    check(saves>0,'configuration was saved');result.passed=true;
+    check(saves===0,'browsing and dismissing settings must not write configuration');result.passed=true;
 } catch(error) { result.error=error.stack; }
 document.getElementById('surface-result').textContent=JSON.stringify(result);
 </script></body></html>

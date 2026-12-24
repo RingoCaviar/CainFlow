@@ -1,3 +1,4 @@
+import { restoreProviderSelection } from '../model-api/index.js';
 import {
     getModelProviderIds,
     getResolvedProviderForModel,
@@ -77,6 +78,7 @@ function findCurrentModelMatch(modelId, taskType, legacyModel, currentModels, cu
         || findUniqueMatch(taskCandidates, (model) => normalizeKey(model.name) === legacyName);
 }
 
+
 export function resolveWorkflowModelReferences(workflowData, currentState) {
     const currentModels = Array.isArray(currentState?.models) ? currentState.models : [];
     const currentProviders = Array.isArray(currentState?.providers) ? currentState.providers : [];
@@ -91,6 +93,7 @@ export function resolveWorkflowModelReferences(workflowData, currentState) {
 
     const nodes = Array.isArray(workflowData?.nodes)
         ? workflowData.nodes.map((node) => {
+            node = restoreProviderSelection(node, currentModels);
             const taskType = getModelNodeTaskType(node);
             const modelId = String(node?.apiConfigId || '').trim();
             if (!taskType || !modelId) return node;
@@ -100,7 +103,8 @@ export function resolveWorkflowModelReferences(workflowData, currentState) {
                 const providerIds = getModelProviderIds(currentModel);
                 const availableProviderIds = providerIds.filter((providerId) => providerById.has(providerId));
                 const requestedProviderId = String(node?.providerId || '').trim();
-                if (currentModel.modelApi !== undefined && requestedProviderId && !availableProviderIds.includes(requestedProviderId)) {
+                if ((currentModel.modelApi !== undefined || currentModel.providerModelId) &&
+                    requestedProviderId && !availableProviderIds.includes(requestedProviderId)) {
                     missingProviders.push({ providerId: requestedProviderId, modelId, modelName: currentModel.name || modelId });
                     return node;
                 }

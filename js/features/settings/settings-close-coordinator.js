@@ -1,5 +1,5 @@
 export function createSettingsCloseCoordinator({
-    getModels,
+    getModels = () => [],
     isKnownModelProtocol,
     guideIncompleteModel,
     closeTopSettingsOverlay = () => false,

@@ -1,9 +1,10 @@
+import { mountProviderPicker } from '../../nodes/provider-picker.js';
 import { requestAccess } from '../execution/provider-access.js';
+import { mediaNeedsApproval } from './model-cutover.js';
 import { imageVariantId, seedreamModels, seedreamReplacements } from '../execution/seedream.js';
 import { imageSizeControlsForVariant, readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
 import { validateUniversalImageInputs } from '../../nodes/universal-input-policy.js';
 import { getProtocolVariantDraftKey } from '../../nodes/protocol-variant-drafts.js';
-import { confirmAction } from '../ui/app-dialogs.js';
 /**
  * Handles model rendering, fetched model workflows, request previews, and node model dropdown refresh.
  */
@@ -132,6 +133,8 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
     }
 
     function getProviderModelListUrl(provider, protocol) {
+        if (protocol === 'new-api-pricing') return shouldFetchVectorEnginePricing(provider, 'openai')
+            ? getNewApiPricingUrl(provider, 'openai') : '';
         if (isArkProviderEndpoint(provider?.endpoint)) {
             return resolveArkProviderUrl({ ...provider, autoComplete: true }, '/models');
         }
@@ -317,7 +320,9 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
             `读取模型列表响应超时（${constants.MODEL_FETCH_CLIENT_TIMEOUT_SECONDS} 秒）。供应商已经响应，但本地代理返回体没有正常结束，请重启 CainFlow 后重试`
         );
         if (!response.ok) {
-            throw new Error(responseText || `请求失败 (${response.status})`);
+            if (response.status === 401 || response.status === 403) throw new Error('请检查 API 密钥和模型列表访问权限');
+            if (response.status === 404) throw new Error('请检查 API 地址，或确认供应商是否提供模型列表');
+            throw new Error(`请求失败 (${response.status})`);
         }
         try {
             return JSON.parse(responseText);
@@ -376,63 +381,42 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
         return state.models.some((model) => {
             if (model.modelId !== modelId) return false;
             if (!getModelProviderIds(model).includes(providerId)) return false;
+            if (model.providerModelId) return true;
             if ((isKnownModelProtocol(model.protocol) ? model.protocol : '') !== protocol) return false;
             return !taskType || normalizeModelTaskType(model.taskType, model) === normalizeModelTaskType(taskType, model);
         });
     }
 
+    function stageFetchedModel(collection, provider, fetchedModel) {
+        const taskType = normalizeModelTaskType(fetchedModel.taskType, fetchedModel);
+        const config = createFetchedModelConfig({
+            generatedId: 'mod_' + crypto.randomUUID(), providerId: provider.id, provider, fetchedModel, taskType
+        });
+        const existing = findFetchedModelConfig(collection, config, normalizeModelTaskType);
+        if (!existing) return addFetchedModelToCollection({ models: collection, config });
+        const ids = getModelProviderIds(existing);
+        if (ids.includes(provider.id)) return null;
+        existing.providerIds = [...ids, provider.id];
+        existing.providerId = existing.providerIds[0];
+        return existing;
+    }
+
     function addFetchedModel(provider, fetchedModel) {
         if (!provider || !fetchedModel) return;
-
-        const taskType = normalizeModelTaskType(fetchedModel.taskType, fetchedModel);
-        const newModelId = 'mod_' + Math.random().toString(36).substr(2, 9);
-        const newModel = createFetchedModelConfig({
-            generatedId: newModelId,
-            providerId: provider.id,
-            provider,
-            fetchedModel,
-            taskType
-        });
-        const protocol = newModel.protocol;
-        const existingModel = findMatchingModelConfig(fetchedModel.id, protocol, taskType);
-        if (existingModel) {
-            const providerIds = providerSettings.syncModelProviderBindings(existingModel);
-            if (providerIds.includes(provider.id)) {
-                showToast('该模型已在模型列表中', 'info');
-                return;
-            }
-            existingModel.providerIds = [...providerIds, provider.id];
-            existingModel.providerId = existingModel.providerIds[0] || '';
-            if (!protocol) store.modelCollapseState.set(existingModel.id, false);
-            renderModels();
-            updateAllNodeModelDropdowns();
-            saveState();
-            if (protocol) {
-                dialogs.renderProviderModelsDialog({ preserveListScroll: true });
-                showToast(`已将供应商绑定到模型：${fetchedModel.id}`, 'success');
-            } else {
-                dialogs.closeProviderModelsDialog();
-                showToast(`无法自动识别“${fetchedModel.id}”的兼容格式，请在模型设置中手动选择；选择前该模型无法使用`, 'warning', 8000);
-                windowRef.setTimeout(() => {
-                    modelsList.querySelector(`[data-model-id="${existingModel.id}"]`)?.scrollIntoView?.({ block: 'center' });
-                }, 0);
-            }
-            return;
-        }
-
-        addFetchedModelToCollection({ models: state.models, config: newModel });
-        store.modelCollapseState.set(newModelId, protocol ? true : false);
+        const model = stageFetchedModel(state.models, provider, fetchedModel);
+        if (!model) return showToast('该模型已在模型列表中', 'info');
+        store.modelCollapseState.set(model.id, !!model.protocol);
         renderModels();
         updateAllNodeModelDropdowns();
         saveState();
-        if (protocol) {
+        if (model.protocol) {
             dialogs.renderProviderModelsDialog({ preserveListScroll: true });
             showToast(`已添加模型：${fetchedModel.id}`, 'success');
         } else {
             dialogs.closeProviderModelsDialog();
-            showToast(`无法自动识别“${fetchedModel.id}”的兼容格式，请在模型设置中手动选择；选择前该模型无法使用`, 'warning', 8000);
+            showToast(`无法自动识别“${fetchedModel.id}”的兼容格式，请手动选择。`, 'warning', 8000);
             windowRef.setTimeout(() => {
-                modelsList.querySelector(`[data-model-id="${newModelId}"]`)?.scrollIntoView?.({ block: 'center' });
+                modelsList.querySelector(`[data-model-id="${model.id}"]`)?.scrollIntoView?.({ block: 'center' });
             }, 0);
         }
     }
@@ -447,7 +431,9 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
         const protocol = ark ? 'openai' : providerSettings.getModelFetchProtocol(provider);
         const url = getProviderModelListUrl(provider, protocol);
         const isCurrent = () => requestId === store.activeModelFetchRequestId && modelFetchDialogState.providerId === providerId;
-        if (modelFetchDialogState.providerId !== providerId) modelFetchDialogState.query = '';
+        modelFetchDialogState.query = '';
+        modelFetchDialogState.selected?.clear();
+        modelFetchDialogState.task = '';
         modelFetchDialogState.providerId = providerId;
         modelFetchDialogState.models = [];
         modelFetchDialogState.error = '';
@@ -466,13 +452,14 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
             modelFetchDialogState.status = '正在请求供应商模型列表...';
             dialogs.renderProviderModelsDialog();
             const catalogs = [];
-            if (!googleOnly && (provider.modelAccess === undefined || protocol !== 'google')) {
+            if (!googleOnly && (provider.modelAccess === undefined || protocol !== 'google' ||
+                provider.modelAccess.targets.some(t => t.operation === 'models' && t.protocolId === 'openai'))) {
                 catalogs.push(fetchProviderModelPages(getProviderModelListUrl(provider, 'openai'), 'openai', provider, isCurrent));
             }
             if (protocol === 'google' && (provider.modelAccess !== undefined || provider.apikey)) {
                 catalogs.push(fetchProviderModelPages(url, 'google', provider, isCurrent));
             }
-            if (provider.modelAccess === undefined && !ark && shouldFetchVectorEnginePricing(provider, protocol)) {
+            if (!ark && shouldFetchVectorEnginePricing(provider, protocol)) {
                 catalogs.push(fetchVectorEnginePricingModels(provider, protocol)
                     .then(models => ({ models }), error => ({ models: [], error })));
             }
@@ -482,7 +469,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
             const failure = results.find(result => result.error);
             if (!models.length && failure) throw failure.error;
             modelFetchDialogState.models = models;
-            modelFetchDialogState.error = models.length ? '' : '供应商返回的模型列表为空';
+            modelFetchDialogState.error = models.length ? '' : '供应商未返回模型，可手动添加模型 ID。';
             if (models.length && results.some(result => result.incomplete)) {
                 modelFetchDialogState.warning = '部分分页未能读取，已保留获取到的模型。';
             } else if (models.length && !googleOnly && !results[0].models.length) {
@@ -495,7 +482,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
         } catch (error) {
             if (!isCurrent()) return;
             const message = error?.message || String(error);
-            modelFetchDialogState.error = `获取失败：${message}`;
+            modelFetchDialogState.error = `获取失败：${message}。可重新获取，或手动添加模型 ID。`;
             modelFetchDialogState.models = [];
             modelFetchDialogState.status = '';
             modelFetchDialogState.loading = false;
@@ -587,7 +574,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
             const hint = documentRef.createElement('p');
             hint.className = 'api-config-empty';
             hint.textContent = hasProvider
-                ? '点击供应商旁的「获取模型列表」选择模型，或手动添加模型 ID。'
+                ? '保存供应商后，点击「获取模型列表」选择模型，或手动添加模型 ID。'
                 : '添加供应商后，即可获取或手动添加模型。';
             modelsList.append(hint);
             return;
@@ -607,6 +594,12 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
             const configurationIssue = getModelConfigurationIssue({ model: mod, providers: state.providers, taskType });
             const provider = providerSettings.getResolvedModelProvider(mod);
             const protocol = getArkModelProtocol(provider, taskType, mod.protocol) || (isKnownModelProtocol(mod.protocol) ? mod.protocol : '');
+            const bound = providerSettings.getModelBoundProviders(mod);
+            const pending = bound.filter(p => getModelConfigurationIssue({ model: mod, providers: state.providers, taskType, providerId: p.id }) ||
+                mediaNeedsApproval(p, mod));
+            const issue = !mod.modelId?.trim() ? '请填写模型代码（Model ID）' :
+                !bound.length ? '请选择要使用的供应商。' : !protocol ? '请选择兼容格式。' :
+                pending.length ? '请确认模型可以使用下方供应商的接口。' : configurationIssue?.message;
             const replacement = seedreamReplacements.get(mod.modelId);
             const seedreamControl = protocol === 'seedream' && !Object.hasOwn(seedreamModels, mod.modelId) && !replacement
                 ? `<div class="card-field"><label for="${controlId}-seedream-version">Seedream 参数预设（可选）</label>
@@ -642,6 +635,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
                         <input type="text" class="card-name" value="${dialogs.escapeHtml(mod.name || '')}" placeholder="自定义名称，显示在节点中" aria-label="模型名称" data-id="${mod.id}" data-field="name" />
                         <svg class="card-name-edit-icon" aria-hidden="true" focusable="false"><use href="#icon-pencil" /></svg>
                     </label>
+                    <span class="setup-summary">${dialogs.escapeHtml(getFetchedModelTaskTypeLabel(taskType))} · ${dialogs.escapeHtml(providerSettings.getModelProviderSummary(mod))}${issue ? ' · 待完善' : ''}</span>
                     <div class="card-header-actions">
                         <button type="button" class="card-btn-disclosure" id="${controlId}-toggle" data-id="${mod.id}" aria-expanded="${!isCollapsed}" aria-controls="${controlId}-details" aria-label="${dialogs.escapeHtml(toggleLabel)}" title="${isCollapsed ? '展开' : '收起'}模型配置">
                             <svg class="card-disclosure-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6" /></svg>
@@ -650,9 +644,9 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
                     </div>
                 </div>
                 <div class="card-collapsible" id="${controlId}-details" style="display:${isCollapsed ? 'none' : 'flex'};">
-                    <p class="model-configuration-status" role="status">${dialogs.escapeHtml(configurationIssue?.message || '本地配置完整 · 尚未验证接口连接')}</p>
+                    <p class="model-configuration-status" role="status">${dialogs.escapeHtml(issue || '本地配置完整，实际调用时才会连接模型。')}</p>
                     <div class="card-row">
-                        <div class="card-field"><label for="${controlId}-code">模型代码 (Model ID)</label><input id="${controlId}-code" type="text" value="${mod.modelId}" placeholder="如: gemini-2.5-flash" data-id="${mod.id}" data-field="modelId" /></div>
+                        <div class="card-field"><label for="${controlId}-code">模型代码 (Model ID)</label><input id="${controlId}-code" type="text" value="${dialogs.escapeHtml(mod.modelId)}" placeholder="如: gemini-2.5-flash" data-id="${mod.id}" data-field="modelId" /></div>
                         <div class="card-field"><label id="${controlId}-providers-label" ${visibleProviders.length > 0 ? `for="${controlId}-providers"` : ''}>绑定供应商</label>
                             <div style="display:flex;flex-direction:column;gap:2px;padding-top:4px;">${providerDropdown}</div>
                         </div>
@@ -672,6 +666,8 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
                             <select id="${controlId}-protocol" class="ui-select${protocol ? '' : ' invalid model-protocol-required'}" aria-invalid="${protocol ? 'false' : 'true'}" data-id="${mod.id}" data-field="protocol">${protocolOptions}</select>
                         </div>
                     </div>
+                    ${mod.modelId?.trim() && protocol ? pending.map(p =>
+                        `<button type="button" class="btn btn-accent btn-sm model-allow" data-for-provider="${dialogs.escapeHtml(p.id)}">确认使用 ${dialogs.escapeHtml(p.name)}</button>`).join('') : ''}
                     ${seedreamControl}
                     <details class="model-protocol-details"><summary>请求示例与格式说明（高级）</summary><div class="card-row">
                         <div class="card-field">
@@ -726,6 +722,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
                 if (field === 'taskType' && !getModelProtocolConfig(mod.protocol)?.defaultTaskTypes.includes(mod.taskType)) {
                     mod.protocol = getArkModelProtocol(provider, mod.taskType);
                 }
+                if (field === 'modelId' && mod.name === '新模型配置' && mod.modelId.trim()) mod.name = mod.modelId.trim();
                 if (field === 'name') {
                     const toggle = event.target.closest('.model-config-card')?.querySelector('.card-btn-disclosure');
                     const action = store.modelCollapseState.get(id) !== false ? '展开' : '收起';
@@ -747,18 +744,13 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
             });
         });
 
-        modelsList.querySelectorAll('.card-btn-delete').forEach((btn) => {
-            btn.addEventListener('click', async () => {
-                const modelId = btn.dataset.id;
-                if (!await confirmAction({ documentRef, title: '删除模型', message: '确定删除此模型配置吗？', confirmLabel: '删除模型', danger: true })) return;
-                if (store.openModelProviderPanelId === modelId) {
-                    store.openModelProviderPanelId = '';
-                }
-                state.models = state.models.filter((candidate) => candidate.id !== modelId);
-                renderModels();
-                updateAllNodeModelDropdowns();
-                saveState();
-            });
+        modelsList.querySelectorAll('.model-allow').forEach(button => {
+            const id = button.closest('.model-config-card').dataset.modelId;
+            button.onclick = () => getDeps().setup.authorize(button.dataset.forProvider, state.models, [id]);
+        });
+        getDeps()?.removal?.toolbar('model');
+        modelsList.querySelectorAll('.card-btn-delete').forEach(btn => {
+            btn.onclick = () => getDeps().removal.remove('model', new Set([btn.dataset.id]));
         });
 
         modelsList.querySelectorAll('.card-btn-disclosure').forEach((button) => {
@@ -840,7 +832,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
             .map((option) => `<option value="${option.value}">${option.label}</option>`)
             .join('');
         resolutionSelect.value = controls.resolution;
-        const aspectControl = getImageAspectSelectState(protocol, controls.resolution, controls.aspect, model?.modelId);
+        const aspectControl = getImageAspectSelectState(protocol, controls.resolution, controls.aspect, variantId);
         aspectSelect.innerHTML = aspectControl.options
             .map((option) => `<option value="${option.value}" ${option.disabled ? 'disabled' : ''}>${option.label}</option>`)
             .join('');
@@ -850,13 +842,13 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
         const isOpenAiModel = protocol === 'openai';
         const isTtapiOpenAiModel = protocol === 'ttapi-openai';
         const usesOpenAiImageControls = isOpenAiModel || isTtapiOpenAiModel;
-        syncImageParameterControls(documentRef, id, protocol, model?.modelId);
+        syncImageParameterControls(documentRef, id, protocol, variantId, model, state.nodes.get(id)?.data, provider);
         const searchField = documentRef.getElementById(`${id}-search-field`);
-        searchField?.classList.toggle('hidden', !supportsImageWebSearch(protocol, model?.modelId));
+        searchField?.classList.toggle('hidden', !supportsImageWebSearch(protocol, variantId));
         const maskPort = documentRef.querySelector(`.node-port[data-node-id="${id}"][data-port="mask"][data-direction="input"]`);
         if (maskPort) {
             const wasHidden = maskPort.classList.contains('hidden');
-            const supportsMask = usesOpenAiImageControls && (!isOpenAiModel || getOpenAiImageCapabilities(model?.modelId)?.maxReferences !== 0);
+            const supportsMask = usesOpenAiImageControls && (!isOpenAiModel || getOpenAiImageCapabilities(variantId)?.maxReferences !== 0);
             maskPort.classList.toggle('hidden', !supportsMask);
             maskPort.setAttribute('aria-hidden', String(!supportsMask));
             if (wasHidden !== maskPort.classList.contains('hidden')) connectionProjection?.nodeGeometryChanged(id);
@@ -903,7 +895,14 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
                     ? 'image'
                     : ({ VideoGenerate: 'video', TextChat: 'chat', ArkInference: 'inference' }[node.type]);
                 const models = getModelsForTask(state.models, taskType);
-                if (node.type === 'TextChat' && state.modelMigration && currentModelId && !models.some(m => m.id === currentModelId)) {
+                if (mountProviderPicker(state, node, taskType, modelSelect, providerSelect)) {
+                    if (models.some(model => model.id === currentModelId)) {
+                        if (taskType === 'image') syncImageGenerateResolutionOptions(id);
+                        if (taskType === 'video') providerSelect.dispatchEvent(new windowRef.Event('change', { bubbles: true }));
+                    }
+                    continue;
+                }
+                if (currentModelId && !models.some(m => m.id === currentModelId)) {
                     modelSelect.replaceChildren(new Option('缺失模型 · ' + currentModelId, currentModelId));
                     continue;
                 }
@@ -925,6 +924,12 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
                     .join('');
                 const selectedModel = models.find((model) => model.id === currentModelId) || models[0];
                 modelSelect.value = selectedModel.id;
+                if (currentProviderId && !state.providers.some(p => p.id === currentProviderId)) {
+                    providerSelect?.replaceChildren(new Option('供应商已删除，请重新选择', currentProviderId),
+                        ...providerSettings.getModelBoundProviders(selectedModel).map(p => new Option(p.name, p.id)));
+                    providerField?.classList.remove('hidden');
+                    continue;
+                }
 
                 if (providerSelect && providerField) {
                     const boundProviders = providerSettings.getModelBoundProviders(selectedModel);
@@ -955,7 +960,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
         }
     }
 
-    function addModel(requestedTask = 'chat') {
+    function addModel(requestedTask = 'chat', defaultProvider = state.providers.length === 1 ? state.providers[0] : null) {
         if (state.providers.length === 0) {
             showToast('请先添加供应商，再获取或添加模型。', 'info');
             const addProvider = documentRef.getElementById('btn-add-provider');
@@ -963,7 +968,6 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
             addProvider?.focus?.();
             return;
         }
-        const defaultProvider = state.providers.length > 0 ? state.providers[0] : null;
         const newModelId = 'mod_' + Math.random().toString(36).substr(2, 9);
         const taskType = normalizeModelTaskType(requestedTask);
         state.models.push({
@@ -980,7 +984,9 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
         updateAllNodeModelDropdowns();
         saveState();
         windowRef.setTimeout(() => {
-            documentRef.getElementById('settings-body').scrollTop = 9999;
+            const card = modelsList.querySelector(`[data-model-id="${newModelId}"]`);
+            card?.scrollIntoView?.({ block: 'center' });
+            card?.querySelector('[data-field="modelId"]')?.focus({ preventScroll: true });
         }, 50);
     }
 
@@ -1002,6 +1008,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
         fetchVectorEnginePricingModels,
         findMatchingModelConfig,
         modelAlreadyExists,
+        stageFetchedModel,
         addFetchedModel,
         getModelRequestPreview,
         getModelProtocolHelp,

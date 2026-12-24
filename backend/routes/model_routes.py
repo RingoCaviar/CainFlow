@@ -70,8 +70,12 @@ class ModelChannel:
                 require(self.providers is None, 'unauthorized')
                 store = gateway.store
                 if action == 'stageMigration':
-                    result = store.stage_migration(data['providerId'], data['targets'], migration_secret(data),
-                                                   data.get('replace', False))
+                    result = store.stage_migration(
+                        data['providerId'], data['targets'], migration_secret(data), data.get('replace', False),
+                        confirmed_catalog_version=data.get('confirmedCatalogVersion'), strict=data.get('strict', False),
+                        session_id=data.get('sessionId'))
+                elif action == 'revealProviderKey':
+                    result = store.catalog_secret(data['providerId'], data['catalog'], data['version'])
                 elif action == 'prepare':
                     grant = data['grant']
                     version = store.prepare(grant, data['expected'])

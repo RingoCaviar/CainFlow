@@ -1442,7 +1442,7 @@ export function createNodeLifecycleApi({
             return null;
         }
         let effectiveRestoreData = restoreData || getNodeDefaultRestoreData(normalizedType);
-        if (normalizedType === 'TextChat') effectiveRestoreData = restoreTextDraft(effectiveRestoreData, state.models);
+        effectiveRestoreData = restoreTextDraft(effectiveRestoreData, state.models);
         const originalFile = isOriginalFileImport({ ...effectiveRestoreData, type });
         if (originalFile) effectiveRestoreData = {
             ...effectiveRestoreData,

@@ -12,6 +12,17 @@ async function listen(t, calls, expected, path) {
     const relay = createServer(async (request, response) => {
         const chunks = [];
         for await (const chunk of request) chunks.push(chunk);
+        if (request.url.startsWith('/v1/videos') || request.url.startsWith('/v1/images/')) {
+            const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
+            const authorized = request.headers.authorization === 'Bearer fixture-' + expected;
+            calls.push({ site: expected, path: request.url, method: request.method, body, authorized });
+            if (!authorized) return response.writeHead(401).end();
+            const reject = expected === 'prior' && body.duration === '10s';
+            response.writeHead(reject ? 400 : 200, { 'content-type': 'application/json' });
+            return response.end(JSON.stringify(reject ? { error: { message: 'duration 10s unavailable: token=demo' } } :
+                request.url.startsWith('/v1/images/') ? { data: [{ b64_json: 'ZmFrZQ==' }] } :
+                { id: expected + '-task', status: request.method === 'GET' ? 'completed' : 'queued' }));
+        }
         if (request.method !== 'POST' || request.url !== path) {
             calls.push({ path: request.url, authorized: false });
             response.writeHead(404).end();

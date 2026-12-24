@@ -168,6 +168,73 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(reopened.status('d', 'e')['version'], staged[0]['version'])
         self.assertFalse(self.server.seen)
 
+    def test_confirmed_catalog_grant_requires_current_provider_version_and_origin(self):
+        catalog = dict(self.target, url=self.base + '/models', operation='models', authMethod='bearer')
+        del catalog['providerId']
+        version = self.store.stage_migration('p', [catalog], 'secret-key')[0]['version']
+        chat = dict(catalog, endpointId='chat', url=self.base + '/chat', operation='chat')
+
+        def extend(provider='p', target=chat, expected=version):
+            return self.store.stage_migration(provider, [catalog, target], '', confirmed_catalog_version=expected)
+
+        for change in [dict(provider='other'), dict(expected=version + 1),
+                       dict(target=dict(chat, url='https://other.example/chat'))]:
+            with self.assertRaisesRegex(GatewayError, 'reauthorization_required'):
+                extend(**change)
+        self.assertFalse(self.store.status('d', 'chat')['authorized'])
+        with self.assertRaisesRegex(GatewayError, 'invalid_target'):
+            self.store.stage_migration('p', [catalog, dict(chat, url='file:///invalid')],
+                                       'replacement', replace=True, strict=True)
+        self.assertEqual(self.store.status('d', 'e')['version'], version)
+        self.assertIn('version', extend()[1])
+        self.store.revoke('d', 'e', version)
+        with self.assertRaisesRegex(GatewayError, 'reauthorization_required'):
+            extend()
+        self.assertFalse(self.server.seen)
+
+    def test_session_commit_and_replacement_grants_roll_back_together(self):
+        import sqlite3
+        from backend.services.model_credentials import apply_session_grants
+        catalog = dict(self.target, url=self.base + '/models', operation='models', authMethod='bearer')
+        del catalog['providerId']
+        old = self.store.stage_migration('p', [catalog], 'old-key')[0]['version']
+        staged = self.store.stage_migration('p', [catalog], 'new-key', replace=True,
+                                             strict=True, session_id='session-test')
+        self.assertEqual(self.store.catalog_secret('p', catalog, old), 'old-key')
+        next_session = {'providers': [{'id': 'p', 'modelAccess': {'revision': 'session-test'}}]}
+        for commit in [False, True]:
+            db = sqlite3.connect(':memory:')
+            try:
+                db.execute('BEGIN IMMEDIATE')
+                apply_session_grants(db, self.store.path, {}, next_session)
+                if commit:
+                    db.commit()
+                else:
+                    db.rollback()
+                    self.assertEqual(self.store.catalog_secret('p', catalog, old), 'old-key')
+            finally:
+                db.close()
+        self.assertEqual(self.store.catalog_secret('p', catalog, staged[0]['version']), 'new-key')
+        with self.assertRaises(GatewayError):
+            self.store.catalog_secret('p', catalog, old)
+
+    def test_only_desktop_can_reveal_current_catalog_key(self):
+        from backend.routes.model_routes import ModelChannel
+        catalog = dict(self.target, url=self.base + '/models', operation='models', authMethod='bearer')
+        del catalog['providerId']
+        version = self.store.stage_migration('p', [catalog], 'fixture-key')[0]['version']
+        frame = {'action': 'revealProviderKey', 'data': {
+            'providerId': 'p', 'catalog': catalog, 'version': version}}
+        desktop = ModelChannel(store=self.store)
+        worker = ModelChannel(providers={'p'}, store=self.store)
+        self.assertEqual(worker(frame)['error']['code'], 'unauthorized')
+        self.assertEqual(desktop(frame), {'result': 'fixture-key'})
+        self.assertNotIn('fixture-key', json.dumps(self.store.status('d', 'e')))
+        changed = dict(catalog, url=self.base + '/v2/models', endpointId='new')
+        self.store.stage_migration('p', [changed], 'new-key', replace=True, strict=True)
+        self.assertIn('error', desktop(frame))
+        self.assertFalse(self.store.status('d', 'e')['authorized'])
+
     def test_migration_rolls_back_on_interrupt_and_cannot_revive_revocations(self):
         target = dict(self.target, url=self.base + '/ok', operation='chat', authMethod='bearer')
         del target['providerId']

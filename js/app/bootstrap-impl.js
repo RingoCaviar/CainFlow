@@ -2237,7 +2237,14 @@ function getStartupControllerApi() {
             state,
             initUI: () => uiFeature.initUI(),
             initLogs: () => getLogPanelApi().initializeLogs(),
-            loadState: canvasBenchmarkMode ? async () => false : (...args) => projectIoFeature.loadState(...args),
+            loadState: canvasBenchmarkMode ? async () => false : async (...args) => {
+                try {
+                    await settingsControllerApi.importProviders(diskStorage, STORAGE_KEY);
+                } catch {
+                    showToast('供应商配置导入未完成，请检查本机存储。', 'warning');
+                }
+                return projectIoFeature.loadState(...args);
+            },
             showToast,
             syncProxyToServer: () => settingsFeature.syncProxyToServer(),
             checkNetworkConnectivity: (options) => settingsFeature.checkNetworkConnectivity(options),

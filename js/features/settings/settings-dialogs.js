@@ -357,6 +357,8 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
     function closeProviderModelsDialog() {
         const dialog = getProviderModelsDialog();
         dialog.classList.add('hidden');
+        modelFetchDialogState.selected.clear();
+        modelFetchDialogState.task = '';
         modelFetchDialogState.providerId = '';
         modelFetchDialogState.models = [];
         modelFetchDialogState.query = '';
@@ -482,14 +484,13 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
                         <h4>2. 设置 API 供应商</h4>
                         <ul>
                             <li><strong>供应商名称：</strong>随便起一个好认的名字，例如 Gemini、OpenAI、公司网关。</li>
-                            <li><strong>API 密钥：</strong>填写服务商给你的 Key。如果使用本地接口且不需要密钥，可以留空。</li>
-                            <li><strong>API 地址：</strong>填写服务商的基础地址，例如 <code>https://api.openai.com</code>、<code>https://generativelanguage.googleapis.com</code>，也可以使用 <code>192.168.1.10:11434</code> 这类 IP / 本地地址。</li>
-                            <li><strong>自动补全：</strong>推荐开启。CainFlow 会按模型协议自动补齐 <code>/v1/chat/completions</code>、Gemini 路径或生图路径。</li>
+                            <li><strong>服务地址</strong> 填写完整的 HTTP 或 HTTPS 地址，例如 <code>https://api.openai.com</code>。</li>
+                            <li><strong>API 密钥</strong> 填写服务商提供的密钥。离开输入框后自动保存到本机，默认打码。只在安全环境中查看或复制。更换站点时请重新填写。</li>
                         </ul>
                     </section>
                     <section class="api-settings-help-section">
-                        <h4>3. 添加模型并绑定供应商</h4>
-                        <p>供应商保存后，可以点击“获取模型列表”自动拉取，也可以在“模型管理”里手动添加模型 ID。模型需要绑定到可用供应商，节点里的模型下拉才会出现。</p>
+                        <h4>3. 在当前供应商下添加模型</h4>
+                        <p>点击“获取模型列表”后勾选并确认。没有目录时可手动输入完整模型 ID，保留大小写和标点。在同一模型下可启用多个用途，分别选择协议。待补充的项目可以稍后再选。保存不会试运行。</p>
                         <ul>
                             <li>对话模型选择“对话”，用于 TextChat 等文本生成节点。</li>
                             <li>图片模型选择“生图”，用于 ImageGenerate 等图片生成节点。</li>
@@ -502,7 +503,7 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
                         <ul>
                             <li>请求失败或超时：检查 API 地址、密钥、代理设置，以及供应商后台余额或权限。</li>
                             <li>本地或局域网接口无法访问：确认服务已启动，检查 http/https 地址、端口和防火墙；需要直连时，在“代理设置”关闭“启用代理”。</li>
-                            <li>节点找不到模型：确认模型已经添加，并且绑定了当前存在的供应商。</li>
+                            <li>节点找不到模型时，在设置中按名称或模型 ID 搜索，检查供应商连接、模型用途和对应协议。删除配置后需重新选择。</li>
                         </ul>
                     </section>
                 </div>
@@ -527,22 +528,20 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
         }
 
         const query = modelFetchDialogState.query.trim().toLowerCase();
-        const filteredModels = query
-            ? modelFetchDialogState.models.filter((model) => (
-                model.id.toLowerCase().includes(query) ||
-                model.name.toLowerCase().includes(query)
-            ))
-            : modelFetchDialogState.models;
+        const { task, selected } = modelFetchDialogState;
+        const filteredModels = modelFetchDialogState.models.filter(model =>
+            (!task || model.taskType === task) && (!query || model.id.toLowerCase().includes(query) ||
+                model.name.toLowerCase().includes(query)));
         const totalCount = modelFetchDialogState.models.length;
         const visibleCount = filteredModels.length;
         const countText = modelFetchDialogState.loading
             ? (totalCount ? `已获取 ${totalCount} 个模型` : (modelFetchDialogState.status || '正在获取模型列表...'))
-            : query
+            : query || task
                 ? `匹配 ${visibleCount} 个 / 共 ${totalCount} 个模型`
                 : `共获取 ${totalCount} 个模型`;
         const modelRows = filteredModels.map((model) => {
             const modelProtocol = deps.inferFetchedModelProtocol(provider, model);
-            const exists = deps.modelAlreadyExists(provider.id, model.id, modelProtocol);
+            const exists = deps.modelAlreadyExists(provider.id, model.id, modelProtocol, model.taskType);
             return `
                 <div class="provider-models-row">
                     <div class="provider-models-row-main">
@@ -550,7 +549,7 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
                         <div class="provider-models-row-id">${escapeHtml(model.id)}</div>
                     </div>
                     <span class="provider-models-badge">${escapeHtml(deps.getFetchedModelTaskTypeLabel(model.taskType))} · ${escapeHtml(deps.getModelCompatibilityFormatLabel(modelProtocol))}</span>
-                    <button type="button" class="provider-models-add" data-model-id="${escapeHtml(model.id)}" ${exists ? 'disabled' : ''} title="${exists ? '模型已添加' : '添加到模型列表'}">${exists ? '已添加' : '+'}</button>
+                    <label class="catalog-select"><input type="checkbox" class="catalog-check" data-model-id="${escapeHtml(model.id)}" aria-label="选择 ${escapeHtml(model.id)}" ${exists ? 'checked disabled' : selected.has(model.id) ? 'checked' : ''} />${exists ? '已添加' : '选择'}</label>
                 </div>
             `;
         }).join('');
@@ -559,7 +558,7 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
             ? (modelFetchDialogState.status || '正在获取模型列表...')
             : modelFetchDialogState.error
                 ? modelFetchDialogState.error
-                : query
+                : query || task
                     ? '没有匹配的模型'
                     : '暂无可显示的模型';
 
@@ -568,18 +567,27 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
             <div class="provider-models-panel" role="dialog" aria-modal="true" aria-labelledby="provider-models-title">
                 <div class="provider-models-header">
                     <div>
-                        <h3 id="provider-models-title">获取模型列表</h3>
+                        <h3 id="provider-models-title">选择要添加的模型</h3>
                         <div class="provider-models-subtitle">${escapeHtml(deps.getSafeProviderName(provider))}</div>
                     </div>
                     <button type="button" class="provider-models-close" data-close-models="true" title="关闭">×</button>
                 </div>
                 <div class="provider-models-search-row">
                     <input id="provider-models-search" type="search" value="${escapeHtml(modelFetchDialogState.query)}" placeholder="搜索模型 ID 或名称" autocomplete="off" />
+                    <select id="catalog-task" class="ui-select" aria-label="按模型用途筛选">
+                        ${['', 'chat', 'image', 'video', 'inference'].map(value =>
+                            `<option value="${value}" ${value === task ? 'selected' : ''}>${value ? escapeHtml(deps.getFetchedModelTaskTypeLabel(value)) : '全部用途'}</option>`).join('')}
+                    </select>
                     <button type="button" class="btn btn-secondary btn-sm" id="provider-models-refresh" ${modelFetchDialogState.loading ? 'disabled' : ''}>重新获取</button>
                 </div>
                 <div class="provider-models-count" role="status">${escapeHtml(countText)}${modelFetchDialogState.warning ? ` · ${escapeHtml(modelFetchDialogState.warning)}` : ''}</div>
                 <div class="provider-models-list">
                     ${modelRows || `<div class="provider-models-empty">${escapeHtml(emptyText)}</div>`}
+                </div>
+                <div class="catalog-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="catalog-manual">手动添加</button>
+                    <span role="status"></span>
+                    <button type="button" id="catalog-add" class="btn btn-accent btn-sm">确认添加</button>
                 </div>
             </div>
         `;
@@ -595,13 +603,28 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
             modelFetchDialogState.query = event.target.value;
             renderProviderModelsDialog({ keepSearchFocus: true });
         });
-        dialog.querySelectorAll('.provider-models-add').forEach((button) => {
-            button.addEventListener('click', (event) => {
-                const modelId = event.currentTarget.dataset.modelId;
-                const fetchedModel = modelFetchDialogState.models.find((model) => model.id === modelId);
-                deps.addFetchedModel(provider, fetchedModel);
-            });
-        });
+        dialog.querySelector('#catalog-task').onchange = event => {
+            modelFetchDialogState.task = event.target.value;
+            renderProviderModelsDialog();
+            dialog.querySelector('#catalog-task').focus();
+        };
+        const add = dialog.querySelector('#catalog-add');
+        const update = () => {
+            dialog.querySelector('.catalog-actions span').textContent = `已选择 ${selected.size} 个`;
+            add.textContent = `添加所选（${selected.size}）`;
+            add.disabled = !selected.size || modelFetchDialogState.loading;
+        };
+        dialog.querySelector('.provider-models-list').onchange = event => {
+            const input = event.target;
+            if (!input.matches('.catalog-check')) return;
+            if (input.checked) selected.add(input.dataset.modelId);
+            else selected.delete(input.dataset.modelId);
+            update();
+        };
+        update();
+        dialog.querySelector('#catalog-manual').onclick = () => deps.setup.manual(provider.id);
+        add.onclick = () => deps.setup.addSelected(provider.id,
+            modelFetchDialogState.models.filter(model => selected.has(model.id)));
 
         if (options.keepSearchFocus) {
             const searchInput = dialog.querySelector('#provider-models-search');

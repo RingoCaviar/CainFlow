@@ -1,4 +1,4 @@
-import { createMediaPlan, createMediaPreparation, mediaProfile, resolveSizeIntent } from '../model-api/index.js';
+import { createMediaPlan, createMediaPreparation, mediaProfile, protocolCatalog, resolveSizeIntent } from '../model-api/index.js';
 import { getImageInputKeys } from './provider-request-utils.js';
 import { normalizeImageList } from './execution-data-utils.js';
 import { requestAccess } from './provider-access.js';
@@ -14,6 +14,21 @@ function uploadGrant(provider, profile) {
 export function planGenerationInputs({ kind, model, provider, prompt, inputs = {}, settings, files = [] }) {
     const profile = mediaProfile(model, provider);
     const parameters = settings.protocolParams || {};
+    if (model?.providerModelId) {
+        const definition = protocolCatalog.media(model, provider, kind);
+        if (kind === 'image') {
+            for (const [key, label] of Object.entries({ quality: '质量', moderation: '审核', background: '背景' })) {
+                const value = settings[key];
+                if (value && value !== 'auto' && !definition.parameters?.[key]?.includes(value)) {
+                    throw Error(`${provider.name || provider.id} · ${model.name || model.modelId} 的${label}原值 ${value} 已不可用，请取消或重选。`);
+                }
+            }
+        }
+        if (kind === 'video' && parameters.duration != null && parameters.duration !== '' &&
+            !definition.parameters.seconds.some(value => parameters.duration === value + 's')) {
+            throw Error('原时长已不可用，请重新选择视频时长。');
+        }
+    }
     const sources = [];
     function add(role, type, source) {
         sources.push({ role, type, id: role + '-' + sources.length, order: sources.length, source });

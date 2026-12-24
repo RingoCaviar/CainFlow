@@ -1,12 +1,58 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './fixtures/model-api/runtime.mjs';
+import { createProtocolCatalog, protocolCatalog, createModelClient, createModelRegistry } from '../js/features/model-api/index.js';
 import { harness, event } from './fixtures/model-api/harness.mjs';
 import { createChatRequestPlan, requestChatCompletion } from '../js/features/execution/chat-request-plan.js';
 import { boundThinking } from '../js/features/execution/model-runtime.js';
+import { createMockTransport } from '../js/features/model-api/index.js';
 import { analyzeVisualStyle } from '../js/features/visual-style/visual-style-analysis.js';
 import { analyzeCommerceImageSetProduct } from '../js/features/ecommerce-image-set/commerce-image-set-plan.js';
 import { createProductRetouchAnalysisRequest, parseProductRetouchAnalysis } from '../js/features/product-retouch/product-retouch-settings.js';
+
+test('a file-only chat copy remaps path, fields and response without changing provider', async () => {
+    const original = protocolCatalog.get('openai-chat');
+    const copy = { ...original, id: 'other-chat', path: '/tenant/dialogue', request: { model: 'engine' },
+        output: { choices: 'result.answers' } };
+    const catalog = createProtocolCatalog([copy]);
+    for (const invalid of [{ path: '//elsewhere.invalid' }, { secret: 'forbidden' }, { script: 'bad' },
+        { auth: 'unknown' }, { version: 0 }, { adapter: 'missing' }]) {
+        assert.throws(() => createProtocolCatalog([{ ...copy, ...invalid }]));
+    }
+    assert.throws(() => createProtocolCatalog([copy, copy]));
+    const { model, provider } = fixture();
+    const config = catalog.chatConfig({ ...model, modelId: 'X.1-A', protocolId: copy.id }, provider);
+    const endpoint = config.catalog.endpoints[0];
+    assert.equal(endpoint.url, 'https://relay.invalid/tenant/dialogue');
+    const { captured, transport } = harness({ result: { answers: [
+        { message: { content: 'done' }, finish_reason: 'stop' }] } });
+    const client = createModelClient({ registry: createModelRegistry(config.catalog), transport, protocols: catalog });
+    const deploymentId = config.bindings.p.deploymentId;
+    const context = { authorization: { deploymentId, providerId: 'p', targets: [{ ...endpoint, version: 1 }] } };
+    const request = { deploymentId, delivery: 'complete', messages: [{ role: 'user', content: 'hi' }] };
+    const preview = client.preview(request, context);
+    assert.equal(preview.body.engine, 'X.1-A');
+    assert.equal(captured.length, 0);
+    assert.equal((await client.complete(request, context)).text, 'done');
+    assert.equal(captured.length, 1);
+    assert.deepEqual(captured[0].body, preview.body);
+});
+
+test('an upstream refusal keeps its safe explanation and sends once', async () => {
+    const options = fixture();
+    let count = 0;
+    const transport = createMockTransport(() => {
+        count++;
+        return { status: 400, headers: { 'content-type': 'application/json' },
+            chunks: [new TextEncoder().encode(JSON.stringify({error:{message:'Unsupported quality. Bearer demo-private-key'}}))] };
+    });
+    await assert.rejects(requestChatCompletion(createChatRequestPlan(options), { transport }), error => {
+        assert.match(error.message, /Unsupported quality/);
+        assert.doesNotMatch(error.message, /private-key/);
+        return true;
+    });
+    assert.equal(count, 1);
+});
 
 test('a preview contains no provider credentials and cannot run after its grant changes', async () => {
     const options = fixture();

@@ -1,0 +1,14 @@
+{
+  "id": "google",
+  "name": "Google Gemini 图片",
+  "version": 1,
+  "task": "image",
+  "adapter": "google",
+  "path": "/v1beta/models/{model}:generateContent",
+  "method": "POST",
+  "auth": "google",
+  "request": {},
+  "output": {},
+  "encodes": [],
+  "completion": "asset"
+}

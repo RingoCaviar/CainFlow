@@ -1,4 +1,4 @@
-import { confirmAction } from '../ui/app-dialogs.js';
+import { needsSetup, savedKey } from './provider-setup.js';
 /**
  * Handles provider rendering, validation, bindings, and provider-side card state.
  */
@@ -65,6 +65,9 @@ export function createProviderSettings({ ctx, store, dialogs, getDeps }) {
         const protocol = String(parsedUrl.protocol || '').toLowerCase();
         if (protocol !== 'http:' && protocol !== 'https:') {
             return { valid: false, sanitized: endpoint, message: 'API 地址只支持 HTTP 或 HTTPS' };
+        }
+        if (parsedUrl.username || parsedUrl.password || parsedUrl.search || parsedUrl.hash) {
+            return { valid: false, message: '请只填写 API 地址，密钥请单独填写。' };
         }
         if (!parsedUrl.hostname || parsedUrl.hostname.length > 253) {
             return { valid: false, sanitized: endpoint, message: 'API 地址缺少有效主机名' };
@@ -184,16 +187,20 @@ export function createProviderSettings({ ctx, store, dialogs, getDeps }) {
         state.providers.push({
             id: newProviderId,
             name: '新供应商',
-            type: 'google',
-            ...(state.modelMigration ? { modelAccess: { targets: [] } } : { apikey: '' }),
-            endpoint: 'https://generativelanguage.googleapis.com',
+            type: 'openai',
+            modelAccess: { targets: [] },
+            endpoint: '',
             autoComplete: true
         });
+        store.activeProviderId = newProviderId;
         store.providerCollapseState.set(newProviderId, false);
         renderProviders();
         deps.renderModels();
         deps.updateAllNodeModelDropdowns();
         saveState();
+        const card = providersList.lastElementChild;
+        card?.scrollIntoView?.({ block: 'center' });
+        card?.querySelector('.card-name')?.select();
     }
 
     function renderProviders() {
@@ -206,7 +213,7 @@ export function createProviderSettings({ ctx, store, dialogs, getDeps }) {
         providersList.innerHTML = '';
         const visibleProviders = getVisibleSettingsProviders();
         if (visibleProviders.length === 0) {
-            providersList.innerHTML = '<p class="api-config-empty">先添加供应商，再填写它的 API 地址和密钥。</p>';
+            providersList.innerHTML = '<p class="api-config-empty">先添加供应商，填写 API 地址和密钥。保存后就能选择模型。</p>';
             return;
         }
 
@@ -216,7 +223,12 @@ export function createProviderSettings({ ctx, store, dialogs, getDeps }) {
             const isCollapsed = store.providerCollapseState.get(prov.id) !== false;
             const controlId = `provider-${encodeURIComponent(prov.id)}`;
             const toggleLabel = `${isCollapsed ? '展开' : '收起'}供应商配置：${getSafeProviderName(prov)}`;
-            const stored = prov.apikey?.startsWith('cf-local-ref-');
+            const saved = savedKey(prov);
+            const replacing = store.pendingKeys?.has(prov.id);
+            const stored = saved && !replacing;
+            const pending = needsSetup(prov) || replacing;
+            const count = state.models.filter(m => getModelProviderIds(m).includes(prov.id)).length;
+            const status = pending ? '待保存' : saved ? '密钥已保存' : prov.authMethod === 'none' ? '无需密钥' : '请检查密钥';
             const el = documentRef.createElement('div');
             el.className = `api-config-card provider-config-card${isCollapsed ? ' is-collapsed' : ''}`;
             el.dataset.providerId = prov.id;
@@ -227,27 +239,34 @@ export function createProviderSettings({ ctx, store, dialogs, getDeps }) {
                         <input type="text" class="card-name" value="${dialogs.escapeHtml(prov.name || '')}" placeholder="供应商名称" aria-label="供应商名称" data-id="${prov.id}" data-field="name" />
                         <svg class="card-name-edit-icon" aria-hidden="true" focusable="false"><use href="#icon-pencil" /></svg>
                     </label>
+                    <span class="setup-summary">${status}${count ? ' · ' + count + ' 个模型' : ''}</span>
                     <div class="card-header-actions">
                         <button type="button" class="card-btn-disclosure" id="${controlId}-toggle" data-id="${prov.id}" aria-expanded="${!isCollapsed}" aria-controls="${controlId}-details" aria-label="${dialogs.escapeHtml(toggleLabel)}" title="${isCollapsed ? '展开' : '收起'}供应商配置">
                             <svg class="card-disclosure-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6" /></svg>
                         </button>
-                        <button class="card-btn-fetch-models" data-id="${prov.id}" title="获取此供应商的模型列表" aria-label="获取此供应商的模型列表"><svg class="card-fetch-icon" aria-hidden="true" focusable="false"><use href="#icon-download" /></svg><span class="card-fetch-label">获取模型列表</span></button>
+                        <button class="card-btn-fetch-models" ${pending ? 'disabled' : ''} data-id="${prov.id}" title="获取此供应商的模型列表" aria-label="获取此供应商的模型列表"><svg class="card-fetch-icon" aria-hidden="true" focusable="false"><use href="#icon-download" /></svg><span class="card-fetch-label">获取模型列表</span></button>
                         ${prov.id !== 'prov_default' ? `<button type="button" class="card-btn-delete" data-id="${prov.id}" data-target="provider" title="删除此供应商" aria-label="删除此供应商"><svg class="card-delete-icon" aria-hidden="true" focusable="false"><use href="#icon-trash" /></svg></button>` : ''}
                     </div>
                 </div>
                 <div class="card-collapsible" id="${controlId}-details" style="display:${isCollapsed ? 'none' : 'flex'};">
                     <div class="card-row">
+                        <div class="card-field"><label for="${controlId}-endpoint">API 地址</label><input id="${controlId}-endpoint" type="text" value="${dialogs.escapeHtml(prov.endpoint || '')}" placeholder="粘贴供应商提供的地址，如 https://api.example.com" data-id="${prov.id}" data-field="endpoint" /></div>
                         <div class="card-field">
                             <label for="${controlId}-apikey">API 密钥</label>
                             <form class="password-wrapper" onsubmit="return false;">
                                 <input type="text" value="${dialogs.escapeHtml(prov.name || '')}" autocomplete="username" tabindex="-1" aria-hidden="true" style="position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;" />
-                                <input id="${controlId}-apikey" type="password" value="${prov.modelAccess === undefined && !stored ? dialogs.escapeHtml(prov.apikey || '') : ''}" ${prov.modelAccess === undefined ? (stored ? 'placeholder="已保存，输入新密钥以替换"' : 'placeholder="API Key"') : 'disabled placeholder="由本机网关管理"'}  data-id="${prov.id}" data-field="apikey" spellcheck="false" autocomplete="new-password" />
-                                <button type="button" class="eye-toggle-btn" data-id="${prov.id}" title="显示/隐藏密钥">
-                                    <svg class="icon-xs"><use href="#icon-eye"/></svg>
-                                </button>
+                                <input id="${controlId}-apikey" type="password" ${stored || prov.authMethod === 'none' ? 'readonly' : ''} placeholder="${stored ? '••••••••　已保存到本机' : prov.authMethod === 'none' ? '此服务无需密钥' : '粘贴 API 密钥'}" data-id="${prov.id}" data-field="apikey" spellcheck="false" autocomplete="new-password" />
+                                ${stored ? '<button type="button" class="key-replace">更换密钥</button>' :
+                                    prov.authMethod === 'none' ? '' : '<button type="button" class="eye-toggle-btn" title="显示/隐藏密钥"><svg class="icon-xs"><use href="#icon-eye"/></svg></button>'}
                             </form>
                         </div>
-                        <div class="card-field"><label for="${controlId}-endpoint">API 地址</label><input id="${controlId}-endpoint" type="text" value="${prov.endpoint}" placeholder="Endpoint URL" data-id="${prov.id}" data-field="endpoint" /></div>
+                    </div>
+                    <details class="provider-advanced"><summary>高级设置</summary>
+                    ${prov.modelAccess && !prov.modelAccess.connection ? `<label class="settings-toggle-row">
+                        <input type="checkbox" class="setup-no-key" ${prov.authMethod === 'none' ? 'checked' : ''}>
+                        此服务无需 API 密钥（仅用于免密接口）
+                    </label>` : ''}
+                    <div class="card-row">
                         <div class="card-field"><label for="${controlId}-responses-endpoint">独立 Responses 地址（关闭自动补全时用于 Agent 搜索）</label><input id="${controlId}-responses-endpoint" type="text" value="${String(prov.responsesEndpoint || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}" placeholder="https://…/v1/responses" data-id="${prov.id}" data-field="responsesEndpoint" /></div>
                     </div>
                     <div class="provider-toggle-row">
@@ -260,9 +279,53 @@ export function createProviderSettings({ ctx, store, dialogs, getDeps }) {
                             </span>
                         </label>
                     </div>
+                    </details>
+                    <div class="setup-next">
+                        <span role="status">${pending ? '第 1 步 · 填写地址和密钥，保存时确认使用范围。' : count ? '可继续添加模型。' : '第 2 步 · 获取模型列表，勾选需要的模型。'}</span>
+                        ${replacing && saved ? '<button type="button" class="btn btn-secondary btn-sm key-cancel">取消更换</button>' : ''}
+                        <button type="button" class="btn btn-secondary btn-sm setup-manual" ${pending ? 'hidden' : ''}>手动添加</button>
+                        <button type="button" class="btn btn-accent btn-sm setup-save" ${pending || !prov.modelAccess ? '' : 'hidden'}>${pending ? '保存并继续' : '确认使用此供应商'}</button>
+                    </div>
                 </div>
             `;
             providersList.appendChild(el);
+            const setup = getDeps().setup;
+            if (!setup) return;
+            const fetchButton = el.querySelector('.card-btn-fetch-models');
+            if (!isCollapsed && !pending && prov.modelAccess) el.querySelector('.setup-next').append(fetchButton);
+            el.querySelector('.setup-no-key')?.addEventListener('change', event => {
+                if (event.target.checked) {
+                    prov.authMethod = 'none';
+                    store.pendingKeys.delete(prov.id);
+                } else delete prov.authMethod;
+                renderProviders();
+            });
+            el.addEventListener('focusin', () => { store.activeProviderId = prov.id; });
+            el.querySelector('.key-replace')?.addEventListener('click', () => setup.edit(prov.id));
+            el.querySelector('.key-cancel')?.addEventListener('click', () => {
+                store.pendingKeys.delete(prov.id);
+                renderProviders();
+            });
+            el.querySelector('.setup-save').onclick = () => setup.authorize(prov.id);
+            el.querySelector('.setup-manual').onclick = () => setup.manual(prov.id);
+            const markPending = () => {
+                el.querySelector('.setup-save').hidden = false;
+                el.querySelector('.setup-manual').hidden = true;
+                fetchButton.disabled = true;
+                if (fetchButton.closest('.setup-next')) fetchButton.hidden = true;
+                el.querySelector('.setup-summary').textContent = '待保存';
+                el.querySelector('.setup-save').textContent = '保存并继续';
+                el.querySelector('.setup-next span').textContent = '保存时会请你确认允许访问的接口。';
+            };
+            const keyInput = el.querySelector('[data-field="apikey"]');
+            if (!stored) keyInput.value = store.pendingKeys.get(prov.id) ?? '';
+            keyInput.addEventListener('input', () => {
+                store.pendingKeys.set(prov.id, keyInput.value);
+                markPending();
+            });
+            el.addEventListener('change', event => {
+                if (['endpoint', 'responsesEndpoint', 'autoComplete'].includes(event.target.dataset.field) && needsSetup(prov)) markPending();
+            });
 
             const toggleBtn = el.querySelector('.eye-toggle-btn');
             const passInput = el.querySelector('input[data-field="apikey"]');
@@ -290,7 +353,7 @@ export function createProviderSettings({ ctx, store, dialogs, getDeps }) {
                 const id = event.target.dataset.id;
                 const field = event.target.dataset.field;
                 const prov = state.providers.find((candidate) => candidate.id === id);
-                if (!prov) return;
+                if (!prov || !field || field === 'apikey') return;
 
                 if (field === 'autoComplete') {
                     prov.autoComplete = event.target.checked;
@@ -308,13 +371,20 @@ export function createProviderSettings({ ctx, store, dialogs, getDeps }) {
                         showToast(validation.message, 'error');
                         return;
                     }
-                    if (prov.apikey?.startsWith('cf-local-ref-') && validation.sanitized !== prov.endpoint) {
+                    if (prov.apikey && validation.sanitized !== prov.endpoint) {
                         event.target.value = prov.endpoint;
                         updatePreview(id);
-                        showToast('请先输入新密钥，再变更已保存凭据的供应商地址。', 'warning');
+                        showToast('请先确认使用此供应商，保存原密钥后再更换地址。', 'warning');
                         return;
                     }
                     prov.endpoint = validation.sanitized;
+                    if (prov.name === '新供应商') {
+                        prov.name = getEndpointHost(prov.endpoint);
+                        event.target.closest('.provider-config-card').querySelector('.card-name').value = prov.name;
+                    }
+                    if (prov.modelAccess && !prov.modelAccess.connection) {
+                        prov.type = getModelFetchProtocol({ ...prov, type: '' });
+                    }
                     event.target.value = validation.sanitized;
                 } else {
                     prov[field] = event.target.value;
@@ -346,29 +416,16 @@ export function createProviderSettings({ ctx, store, dialogs, getDeps }) {
             }
         });
 
-        providersList.querySelectorAll('.card-btn-delete').forEach((btn) => {
-            btn.addEventListener('click', async () => {
-                const providerId = btn.dataset.id;
-                if (!await confirmAction({ documentRef, title: '删除供应商', message: '确定删除此供应商吗？绑定的模型可能会失效。', confirmLabel: '删除供应商', danger: true })) return;
-                const deps = getDeps();
-                state.providers = state.providers.filter((candidate) => candidate.id !== providerId);
-                state.models.forEach((model) => {
-                    if (model.modelApi !== undefined) return;
-                    model.providerIds = getModelProviderIds(model).filter((id) => id !== providerId);
-                    syncModelProviderBindings(model);
-                });
-                renderProviders();
-                deps.renderModels();
-                deps.updateAllNodeModelDropdowns();
-                saveState();
-            });
+        getDeps().removal?.toolbar('provider');
+        providersList.querySelectorAll('.card-btn-delete').forEach(btn => {
+            btn.onclick = () => getDeps().removal.remove('provider', new Set([btn.dataset.id]));
         });
 
         providersList.querySelectorAll('.card-btn-fetch-models').forEach((btn) => {
             btn.addEventListener('click', (event) => {
                 const deps = getDeps();
                 const { id } = event.currentTarget.dataset;
-                deps.fetchProviderModels(id);
+                deps.setup.fetchList(id);
             });
         });
 

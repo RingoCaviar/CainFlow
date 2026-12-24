@@ -4,8 +4,29 @@ import { createResponseAggregator } from './responses/aggregate.js';
 import { createModelExecution } from './execution/execution.js';
 import { recordStage } from './transport/diagnostics.js';
 import { TransportError } from './transport/frames.js';
-import { builtinAdapters } from './adapters/catalog.js';
+import { builtinAdapters, mappedAdapter } from './adapters/catalog.js';
+import { protocolCatalog } from './protocols/catalog.js';
 import { summarizeSearch } from './responses/search.js';
+
+export function publicRejection(body) {
+    const message = body?.error?.message ?? body?.message;
+    if (typeof message !== 'string' || /(?:https?:|data:|<|>|prompt|messages|input_text|base64|[A-Za-z0-9+/]{48})/i.test(message)) return;
+    return message.replace(/(?:bearer\s+|(?:api[_-]?key|token|secret|signature|password)\s*[:=]\s*|sk-)[^\s,;]+/gi, '[已隐藏]')
+        .replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
+}
+
+export function mediaRejection(text, status) {
+    let reason;
+    try { reason = publicRejection(JSON.parse(text)); } catch { /* Never display unstructured upstream payloads. */ }
+    return Object.assign(new Error(reason || '媒体请求失败，HTTP ' + status), { modelApiFailure: true });
+}
+
+async function refusalReason(response) {
+    if (response.mode !== 'json' || response.status < 400) return;
+    try { return publicRejection(await response.json()); }
+    catch { return undefined; }
+}
+
 
 // One outstanding event at most. A slow consumer stops the next transport read.
 async function* eventsFrom(start) {
@@ -37,8 +58,12 @@ async function* eventsFrom(start) {
     }
 }
 
-export function createModelClient({ registry, transport, adapters = {} }) {
+export function createModelClient({ registry, transport, adapters = {}, protocols = protocolCatalog }) {
     const families = new Map(Object.entries(builtinAdapters));
+    for (const def of protocols.list('chat')) {
+        families.set(def.id, Object.keys(def.request).length || Object.keys(def.output).length
+            ? mappedAdapter(def) : builtinAdapters[def.adapter]);
+    }
     for (const [id, adapter] of Object.entries(adapters)) {
         check(!families.has(id) && typeof adapter.encode === 'function' && typeof adapter.decode === 'function', 'adapter');
         families.set(id, adapter);
@@ -55,7 +80,7 @@ export function createModelClient({ registry, transport, adapters = {} }) {
             executionId: options.executionId ?? crypto.randomUUID(), signal: options.signal
         });
         const adapter = families.get(plan.protocolId);
-        let terminal, lastAttempt;
+        let terminal, lastAttempt, rejection;
         const send = async (_, attempt) => {
             const { executionId, requestId, attemptId } = attempt;
             const { tools, output, delivery } = plan.request;
@@ -91,6 +116,7 @@ export function createModelClient({ registry, transport, adapters = {} }) {
             const bound = resolver.bind(plan, context, options.files);
             const response = await transport.open(bound, attempt);
             try {
+                rejection = await refusalReason(response);
                 response.requireSuccess();
                 decodeStart = performance.now();
                 await emit({ type: 'response.started' });
@@ -133,7 +159,7 @@ export function createModelClient({ registry, transport, adapters = {} }) {
             if (aggregate.result) throw error;
             aggregate.apply(terminal);
             result = snapshot({ ...aggregate.result, ...summarizeSearch(aggregate.result, plan.request.search),
-                httpStatus: error.status });
+                httpStatus: error.status, ...(rejection && error.code === 'http' ? { rejection } : {}) });
         }
         if (publish) await publish(snapshot({ ...terminal, result }));
         return result;

@@ -268,10 +268,10 @@ test('settings forms reflow, expose labels and keep navigation visible after scr
         models: Array.from({ length: 6 }, (_, index) => ({ id: `usable-model-${index}`, name: `受控模型 ${index + 1}`,
             modelId: `controlled-${index}`, taskType: 'image', protocol: 'openai', providerIds: ['usable-provider'] }))
     }, async app => {
-        await app.evaluate("document.getElementById('btn-settings').click();document.querySelector('[data-provider-id=usable-provider] .card-btn-disclosure').click()");
+        await app.evaluate("document.getElementById('btn-settings').click()");
         for (const width of [320, 420, 1120]) {
             await app.send('Emulation.setDeviceMetricsOverride', { width, height: 842, deviceScaleFactor: 1, mobile: false });
-            const form = await app.evaluate("(()=>{const body=document.getElementById('settings-body'),card=document.querySelector('[data-provider-id=usable-provider]');return {fits:body.scrollWidth<=body.clientWidth+1&&card.scrollWidth<=card.clientWidth+1,labels:[...card.querySelectorAll('.card-field input:not([aria-hidden=true])')].every(input=>input.labels.length>0),labelSize:getComputedStyle(card.querySelector('.card-field label')).fontSize}})()");
+            const form = await app.evaluate("(()=>{const body=document.getElementById('settings-body'),card=document.querySelector('#provider-connection');return {fits:body.scrollWidth<=body.clientWidth+1&&card.scrollWidth<=card.clientWidth+1,labels:[...card.querySelectorAll('input:not([aria-hidden=true])')].every(input=>input.labels.length>0),labelSize:getComputedStyle(card.querySelector('label')).fontSize}})()");
             assert.equal(form.fits, true, `${width}px supplier form must not scroll sideways`);
             assert.equal(form.labels, true, 'supplier fields retain associated labels');
             assert.ok(parseFloat(form.labelSize) >= 13);
@@ -385,17 +385,17 @@ test('model setup from the empty canvas reveals catalog and manual entry after a
     await withAppBrowser(emptySession, async app => {
         await app.evaluate("document.getElementById('canvas-configure-models').click()");
         await app.waitFor("document.getElementById('btn-add-provider').checkVisibility()");
-        assert.match(await app.evaluate("document.getElementById('providers-list').innerText"), /先添加供应商/);
-        assert.equal(await app.evaluate("document.getElementById('btn-add-model').checkVisibility()"), false);
+        assert.match(await app.evaluate("document.getElementById('provider-connection').innerText"), /添加供应商/);
+        assert.equal(await app.evaluate("!!document.getElementById('btn-add-model')?.checkVisibility()"), false);
         assert.equal(await app.evaluate("document.querySelectorAll('.model-config-card').length"), 0);
         assert.equal(await app.evaluate("document.querySelector('#settings-api-guide, #btn-check-model-config, #settings-api-status')"), null);
         assert.equal(await app.evaluate("Boolean(document.getElementById('btn-api-settings-help'))"), true);
         await app.evaluate("document.getElementById('btn-add-provider').click()");
         assert.equal(await app.evaluate("document.querySelector('.card-btn-fetch-models').checkVisibility()"), true);
         assert.equal(await app.evaluate("document.getElementById('btn-add-model').checkVisibility()"), true);
-        assert.match(await app.evaluate("document.getElementById('models-list').innerText"), /获取模型列表.*手动添加/);
+        assert.match(await app.evaluate("document.getElementById('provider-connection').innerText"), /获取模型列表[\s\S]*手动添加/);
         await app.evaluate("document.getElementById('btn-add-model').click()");
-        assert.equal(await app.evaluate("document.querySelector('#models-list [data-field=modelId]').checkVisibility()"), true);
+        assert.match(await app.evaluate("document.querySelector('#provider-connection output').textContent"), /地址/);
     });
 });
 

@@ -59,7 +59,11 @@ test('dynamic Agent and protocol surfaces remain readable across seven live them
             await capture(send, `model-narrow-${theme}`);
         }
         await send('Emulation.setDeviceMetricsOverride', { width: 1700, height: 1000, deviceScaleFactor: 1, mobile: false });
-        await evaluate(`document.getElementById('btn-settings').dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true})); document.getElementById('btn-open-protocol-dev').click();`);
+        await evaluate(`document.getElementById('btn-settings').dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));`);
+        assert.equal(await evaluate("document.getElementById('btn-open-protocol-dev')"), null);
+        // Legacy editor styling remains testable in isolation after its settings entry was retired.
+        await evaluate(`import('/js/features/settings/protocol-developer-panel.js').then(m =>
+            m.createProtocolDeveloperPanel({ documentRef: document, getProviders: () => [], showToast() {}, refreshImageGenerateNodes() {} }).openPanel())`);
         await waitFor(`Boolean(document.querySelector('.btn-edit-protocol'))`);
         await evaluate(`document.querySelector('.btn-edit-protocol').click()`);
         await waitFor(`Boolean(document.querySelector('.parameter-row input'))`);

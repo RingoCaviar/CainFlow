@@ -1,4 +1,4 @@
-import { submitTask, createMediaPoller, stopMediaTask, mediaProfile } from '../model-api/index.js';
+import { submitTask, createMediaPoller, stopMediaTask, mediaProfile, protocolCatalog } from '../model-api/index.js';
 import { getEffectiveProtocol, resolveProviderUrl, getResolvedProviderForModel } from './provider-request-utils.js';
 import { getProtocolSnapshot } from './protocols/index.js';
 import { checkProviderConnection } from './provider-access.js';
@@ -26,7 +26,8 @@ function identity(model, provider) {
     return { modelId: model.id, providerId: provider.id, protocol, kind,
         deploymentId: query?.deploymentId || JSON.stringify([provider.id, model.id]),
         endpointId: query?.endpointId || protocol + '/poll', upstreamModelId: model.modelId || model.id,
-        revision: revision?.configDigest ?? '1',
+        revision: model.providerModelId ? JSON.stringify([model.providerModelId, model.protocolId,
+            protocolCatalog.media(model, provider, kind).version, provider.connectionVersion]) : revision?.configDigest ?? '1',
         binding: { endpoint, autoComplete: provider.autoComplete !== false, grants } };
 }
 

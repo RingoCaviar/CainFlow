@@ -1,6 +1,5 @@
 import { createSettingsModalApi } from '../../features/settings/settings-modal.js';
 import { createSettingsControllerApi } from '../../features/settings/settings-controller.js';
-import { createProtocolDeveloperPanel } from '../../features/settings/protocol-developer-panel.js';
 import { loadProtocols } from '../../features/execution/protocols/index.js';
 
 export function createProtocolRegistryRefreshHandler({
@@ -123,26 +122,14 @@ export function createSettingsFeature({
         onOpen: () => {
             settingsControllerApi.collapseAllConfigCards();
             settingsControllerApi.renderProviders();
-            settingsControllerApi.renderModels();
             settingsControllerApi.renderGeneralSettings();
             settingsControllerApi.initProxyPanel();
             refreshProtocolConsumersAfterLoad();
         }
     });
 
-    const protocolDeveloperPanelApi = createProtocolDeveloperPanel({
-        getProviders: () => state.providers || [],
-        documentRef,
-        showToast,
-        refreshImageGenerateNodes,
-        onProtocolRegistryChange: () => {
-            protocolsLoaded = true;
-            refreshProtocolConsumers();
-        }
-    });
-
     function initSettingsFeature() {
-        settingsControllerApi.initSettingsUI({ settingsModalApi, protocolDeveloperPanelApi });
+        settingsControllerApi.initSettingsUI({ settingsModalApi });
         refreshProtocolConsumersAfterLoad();
     }
 

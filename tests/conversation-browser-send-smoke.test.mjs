@@ -173,17 +173,9 @@ test('browser: configured chat model completes a real conversation request', { s
         const bootState = JSON.parse(await evaluate("JSON.stringify({ ready: window.__cainflowAppReady === true, error: window.__cainflowBootstrapError || '' })"));
         assert.equal(bootState.ready, true, `application must finish booting: ${bootState.error}`);
         if (providerFixture) {
-            // Only the disposable local session may be migrated by the probe.
-            await evaluate("document.getElementById('btn-settings').click();document.getElementById('model-cutover').open=true");
-            for (let i = 0; i < 80 && !await evaluate("document.getElementById('cutover-provider').options.length > 1"); i++) await delay(50);
-            await evaluate("document.getElementById('cutover-preview').click()");
-            const result = "document.getElementById('cutover-result').textContent";
-            const preview = await evaluate(result);
-            assert.ok(preview.includes(providerFixture.endpoint + '/chat/completions'));
-            await evaluate("document.getElementById('cutover-apply').click()");
-            for (let i = 0; i < 160 && await evaluate(result) === preview; i++) await delay(50);
-            assert.match(await evaluate(result), /已完成/);
-            await evaluate("document.getElementById('settings-close').click()");
+            const target = await evaluate(`import('/js/app/bootstrap.js').then(m => m.bootstrapCainFlowApp()).then(({state}) =>
+                state.models[0]?.modelApi?.catalog?.endpoints[0]?.url)`);
+            assert.equal(target, providerFixture.endpoint + '/chat/completions');
         }
         await evaluate("document.getElementById('btn-prompt-agent').click()");
         const modelId = await evaluate(`(() => {

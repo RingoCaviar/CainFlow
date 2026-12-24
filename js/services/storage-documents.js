@@ -166,13 +166,23 @@ class DiskStorageFacade {
         if (shouldNotify) this.onError?.(error);
     }
 
-    async waitForKey(key) {
+    async waitForKey(key, { rollbackTo } = {}) {
         const name = DIRECT_KEY_DOCUMENTS.get(key);
         if (!name) throw new Error(`无法确认文档保存：${key}`);
         const version = this.documentVersions.get(name) || 0;
         await this.flushPromise;
         if ((this.savedVersions.get(name) || 0) < version) {
-            throw this.documentErrors.get(name) || new Error(`保存 ${name} 尚未完成，请重试`);
+            const failure = this.documentErrors.get(name);
+            // A rejected transaction must not become a successful deletion two seconds later.
+            // Never discard a newer editor save that arrived while this one was in flight.
+            if (failure && rollbackTo !== undefined && this.documentVersions.get(name) === version) {
+                this.pending.delete(name);
+                this.documentVersions.set(name, this.savedVersions.get(name) || 0);
+                this.documentErrors.delete(name);
+                if (rollbackTo === null) this.values.delete(key);
+                else this.values.set(key, rollbackTo);
+            }
+            throw failure || new Error(`保存 ${name} 尚未完成，请重试`);
         }
     }
 

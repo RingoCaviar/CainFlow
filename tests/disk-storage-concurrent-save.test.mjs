@@ -106,3 +106,21 @@ test('an unrelated fast failure cannot finish the batch while the session is sti
         globalThis.fetch = originalFetch;
     }
 });
+test('failed configuration deletion is not retried after the UI has restored the old session', async t => {
+    const { diskStorage: storage } = await import('../js/services/storage-documents.js?provider-rollback');
+    const key = 'nodeflow_ai_state';
+    const old = JSON.stringify({ providers: [{ id: 'first' }] });
+    const send = t.mock.method(globalThis, 'fetch', async () => ({ ok: true }));
+    try {
+        storage.setItem(key, old);
+        await storage.waitForKey(key);
+        send.mock.mockImplementationOnce(async () => ({ ok: false, status: 503 }));
+        storage.setItem(key, '{"providers":[]}');
+        await assert.rejects(storage.waitForKey(key, { rollbackTo: old }), /503/);
+        assert.equal(storage.getItem(key), old);
+        await storage.flush();
+        assert.equal(send.mock.callCount(), 2);
+    } finally {
+        clearTimeout(storage.retryTimer);
+    }
+});

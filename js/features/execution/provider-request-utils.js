@@ -15,6 +15,7 @@ import { getPrimaryImageInput, normalizeImageList } from './execution-data-utils
 import { fileAttachmentError, googleFileAttachmentParts } from './model-file-attachments.js';
 import { getOpenAiImageCapabilities, OPENAI_GIF_FRAME_PARAMETERS } from './openai-image-capabilities.js';
 import { getGoogleImageCapabilities } from './google-image-capabilities.js';
+import { protocolCatalog } from '../model-api/index.js';
 import { getArkModelProtocol, requireModelCompatibilityFormat } from './model-compatibility-format.js';
 import { getArkInferenceOperation } from './ark-inference.js';
 import {
@@ -119,12 +120,14 @@ export function getProviderFromLookup(providerId, providers) {
     return null;
 }
 
+const stringId = value => typeof value === 'string' ? value : '';
+
 export function getModelProviderIds(model = {}) {
     if (Array.isArray(model?.providerIds)) {
         return normalizeUniqueStringList(model.providerIds);
     }
     const providerIds = [];
-    const fallbackProviderId = typeof model?.providerId === 'string' ? model.providerId : '';
+    const fallbackProviderId = stringId(model?.providerId);
     return normalizeUniqueStringList([
         ...providerIds,
         fallbackProviderId
@@ -150,7 +153,8 @@ export function getResolvedProviderIdForModel(model = {}, providers = null, pref
         ? getModelProviders(model, providers).map((provider) => provider.id)
         : configuredProviderIds;
 
-    if (model?.modelApi !== undefined && preferredId && !availableProviderIds.includes(preferredId)) return '';
+    if (model?.providerModelId && (configuredProviderIds.length !== 1 || model.providerId !== configuredProviderIds[0])) return '';
+    if ((model?.providerModelId || model?.modelApi !== undefined) && preferredId && !availableProviderIds.includes(preferredId)) return '';
     if (preferredId && availableProviderIds.includes(preferredId)) {
         return preferredId;
     }
@@ -179,6 +183,7 @@ export function getModelOptionLabel(model = {}, providers = null) {
 }
 
 export function normalizeModelTaskType(taskType, model = {}) {
+    if (model?.providerModelId && protocolCatalog.get(model.protocolId)?.task !== taskType) return 'pending';
     if (['image', 'chat', 'video', 'inference'].includes(taskType)) return taskType;
     const protocolTasks = getModelProtocolConfig(model?.protocol)?.defaultTaskTypes;
     if (protocolTasks?.length === 1) return protocolTasks[0];
@@ -253,6 +258,7 @@ export function normalizeModelProtocol(protocol, model = {}, provider = null) {
 }
 
 export function getEffectiveProtocol(modelCfg = {}, apiCfg = null) {
+    if (modelCfg?.providerModelId) return modelCfg.protocol;
     const taskType = normalizeModelTaskType(modelCfg?.taskType, modelCfg);
     return getArkModelProtocol(apiCfg, taskType, modelCfg?.protocol) || normalizeModelProtocol(modelCfg?.protocol, modelCfg, apiCfg);
 }
@@ -299,7 +305,9 @@ export function normalizeModelConfig(model = {}, index = 0, providers = null) {
     return {
         id: String(model?.id || `mod_import_${index + 1}`),
         name: typeof model?.name === 'string' && model.name.trim() ? model.name.trim() : `导入模型 ${index + 1}`,
-        modelId: typeof model?.modelId === 'string' ? model.modelId : '',
+        modelId: stringId(model?.modelId),
+        ...(model.providerModelId ? { providerModelId: model.providerModelId, protocolId: model.protocolId,
+            imports: model.imports, lastSuccess: model.lastSuccess, protocolVersion: model.protocolVersion } : {}),
         providerIds,
         ...(model?.modelApi !== undefined ? { modelApi: model.modelApi } : {}),
         ...(model?.mediaProfiles ? { mediaProfiles: structuredClone(model.mediaProfiles) } : {}),
@@ -309,8 +317,8 @@ export function normalizeModelConfig(model = {}, index = 0, providers = null) {
         ...(taskType === 'image' && typeof model.seedreamModelId === 'string' ? { seedreamModelId: model.seedreamModelId } : {}),
         ...(normalizeThinkingConfig(model?.thinking) ? { thinking: normalizeThinkingConfig(model.thinking) } : {}),
         providerId: providerIds[0] || '',
-        taskType,
-        protocol: taskType === 'image' && model.protocol === 'openai' ? 'openai' : protocol,
+        taskType: model.providerModelId ? model.taskType : taskType,
+        protocol: model.providerModelId || (taskType === 'image' && model.protocol === 'openai') ? model.protocol : protocol,
         ...(['none', 'web', 'images'].includes(model?.agentSearch) ? { agentSearch: model.agentSearch }
             : model?.agentSearch !== undefined ? { agentSearch: 'none' } : {}),
         ...(Number.isSafeInteger(model?.autoCompactTokenLimit) && model.autoCompactTokenLimit > 0
@@ -404,6 +412,11 @@ function hasOpenAiReferenceImages(inputs = {}) {
 
 export function resolveProviderUrl(apiCfg, modelCfg, taskType, options = {}) {
     if (taskType === 'chat') throw new Error('文本请求必须使用已绑定的模型部署。');
+    if (modelCfg?.providerModelId) {
+        const edit = taskType === 'image' && hasOpenAiReferenceImages(options.inputs);
+        return protocolCatalog.mediaUrl(modelCfg, apiCfg, taskType, edit ? 'edit' : options.action || 'create',
+            options.videoId || options.taskId);
+    }
     const protocol = requireModelCompatibilityFormat({ ...modelCfg, taskType }, apiCfg);
     const arkOperation = getArkInferenceOperation(protocol);
     if (arkOperation) return resolveArkProviderUrl(apiCfg, arkOperation.path, { taskId: options.taskId });
@@ -856,7 +869,7 @@ export function buildOpenAiImageRequest({
     modelCfg, prompt, resolution, quality, moderation, background, mask = null, inputs = {},
     protocolParams = {}, protocol = 'openai', url = '', edit = hasOpenAiReferenceImages(inputs)
 }) {
-    const capability = protocol === 'openai' ? getOpenAiImageCapabilities(modelCfg.modelId) : null;
+    const capability = protocol === 'openai' && !modelCfg.providerModelId ? getOpenAiImageCapabilities(modelCfg.modelId) : null;
     const referenceImages = getOpenAiReferenceImages(inputs);
     const customParams = getCustomRequestParams(inputs);
     const outputFormat = String(customParams.output_format ?? protocolParams.output_format ?? '').trim().toLowerCase();
@@ -864,7 +877,7 @@ export function buildOpenAiImageRequest({
         && ['gif', 'svg'].includes(outputFormat) && !capability?.outputFormats.includes(outputFormat)) {
         throw new Error(`${modelCfg.modelId} 不支持 ${outputFormat.toUpperCase()} 输出，请选择兼容的输出格式或模型。`);
     }
-    const relayJson = !edit && isRelayImageEndpoint(url);
+    const relayJson = !modelCfg.providerModelId && !edit && isRelayImageEndpoint(url);
     const requestBody = {
         model: modelCfg.modelId,
         prompt,
@@ -1004,7 +1017,7 @@ export function buildOpenAiVideoRequest({ modelCfg, prompt, aspectRatio, useSize
     const ingredientImages = getUnifiedVideoIngredientImages(inputs);
     if (ingredientImages.length > 0) requestBody.Ingredients_images = ingredientImages;
 
-    return applyCustomRequestParams(requestBody, inputs);
+    return protocolCatalog.encodeMedia(modelCfg, applyCustomRequestParams(requestBody, inputs));
 }
 
 export function buildDoubaoVideoRequest({

@@ -1,0 +1,29 @@
+{
+  "id": "google-generate-content",
+  "name": "Google Gemini",
+  "version": 1,
+  "task": "chat",
+  "adapter": "google-generate-content",
+  "path": "/v1beta/models/{model}:generateContent",
+  "method": "POST",
+  "auth": "google",
+  "request": {},
+  "output": {},
+  "encodes": [
+    "chat",
+    "instructions",
+    "stream",
+    "tools",
+    "image",
+    "file",
+    "search.web",
+    "temperature",
+    "topP",
+    "maxOutputTokens",
+    "json",
+    "json_schema",
+    "audio",
+    "video"
+  ],
+  "completion": "terminal"
+}

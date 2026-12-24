@@ -53,6 +53,100 @@
     white-space: nowrap;
 }
 
+.setup-next, .setup-result, .catalog-actions, .bulk-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.setup-next > span, .setup-result > div, .catalog-actions > span {
+    flex: 1 1 140px;
+    overflow-wrap: anywhere;
+}
+
+.setup-next, .catalog-actions {
+    border-top: 1px solid var(--settings-dialog-divider);
+    padding-top: 10px;
+}
+
+.catalog-actions { padding: 12px 18px; }
+.catalog-actions > span { text-align: right; flex-basis: 78px; }
+.setup-result { padding: 12px; margin-bottom: 10px; background: var(--panel-accent-bg); border-radius: 10px; }
+.setup-result p { margin: 3px 0 0; }
+.setup-next > span, .setup-summary { color: var(--text-secondary); font-size: 12px; }
+.setup-summary { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.model-allow { align-self: flex-start; max-width: 100%; }
+.card-btn-fetch-models:disabled { opacity: .45; cursor: not-allowed; }
+.provider-advanced summary { cursor: pointer; color: var(--text-link); font-size: 13px; }
+.provider-advanced[open] summary { margin-bottom: 10px; }
+.provider-advanced .provider-toggle-row { margin-top: 8px; }
+.key-replace {
+    position: absolute;
+    inset: 2px 6px 2px auto;
+    padding: 0 6px;
+    background: var(--panel-input-bg);
+    border: 0;
+    color: var(--text-link);
+    font: inherit;
+    cursor: pointer;
+}
+.catalog-select, .bulk-actions label { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; cursor: pointer; }
+.catalog-check, .bulk-actions input { width: 16px; height: 16px; accent-color: var(--text-link); }
+.is-selecting .card-header > .bulk-pick { width: 17px; height: 17px; flex: none; accent-color: var(--text-link); }
+.is-selecting :is(.card-drag-handle, .card-btn-delete) { display: none !important; }
+.setup-next .card-btn-fetch-models { height: 32px; }
+html:root #settings-modal.modal-overlay .setup-next .card-fetch-icon { display: none; }
+html:root #settings-modal.modal-overlay .setup-next .card-fetch-label { display: inline; }
+#settings-modal:has(#settings-tab-api.active) :is(.footer-left, #btn-factory-reset) { display: none; }
+#settings-modal:has(#settings-tab-api.active) .modal-footer { justify-content: flex-end; }
+#settings-tab-api .settings-toolbar { flex-wrap: wrap; gap: 8px; }
+#settings-tab-api:has(.provider-config-card:not(.is-collapsed) .setup-manual:not([hidden])) #btn-add-model {
+    display: none;
+}
+.provider-advanced .settings-toggle-row { justify-content: flex-start; font-size: 13px; margin-bottom: 8px; }
+.provider-advanced .setup-no-key { width: 16px; height: 16px; }
+.key-replace { font-size: 13px; }
+#settings-tab-api [hidden], .catalog-actions [hidden] { display: none !important; }
+.provider-tools { margin-bottom: 16px; }
+.provider-search { flex: 1 1 180px; position: relative; min-width: 0; }
+.provider-search input { width: 100%; }
+#provider-matches { position: absolute; inset: 100% 0 auto; z-index: 10; display: grid; max-height: 240px; overflow: auto; background: var(--bg-panel, Canvas); color: var(--text-primary, CanvasText); border: 1px solid var(--border-color); padding: 6px; border-radius: 10px; box-shadow: var(--shadow-lg); }
+.provider-workspace { display: grid; grid-template-columns: minmax(138px, 26%) minmax(0, 1fr); gap: 18px; }
+.provider-workspace aside { display: flex; gap: 5px; flex-direction: column; }
+.provider-workspace aside button, #provider-matches button { justify-content: flex-start; text-align: left; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 36px; }
+.provider-workspace aside [aria-current=true] { background: var(--accent-soft, rgba(112,134,255,.14)); color: var(--accent); }
+.provider-detail { min-width: 0; }
+.provider-model { display: grid; gap: 8px; padding: 12px; }
+.provider-model > button { justify-content: flex-start; height: auto; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.provider-model small { opacity: .8; overflow-wrap: anywhere; }
+.provider-capability { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: center; min-height: 34px; }
+.provider-capability label { display: flex; gap: 8px; align-items: center; }
+.provider-capability select { min-width: 0; }
+#provider-connection { display: grid; gap: 10px; margin-bottom: 14px; }
+#provider-connection label { display: grid; gap: 5px; }
+#provider-connection input, .provider-detail input:not([type=checkbox]) { width: 100%; min-width: 0; }
+#provider-connection output:empty { display: none; }
+#provider-connection output, .provider-error { color: var(--danger, #da6060); overflow-wrap: anywhere; }
+.provider-controls, #provider-batch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+@media (max-width: 640px) {
+    .provider-workspace { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+    .provider-workspace aside { flex-direction: row; overflow: auto; }
+    .provider-workspace aside button { flex: 0 0 auto; }
+}
+#app-action-dialog .dialog-style-1-note { white-space: pre-line; }
+@media (max-width: 640px) {
+    .setup-next > span, .setup-result > div { flex-basis: 100%; }
+    .setup-next, .setup-result { justify-content: flex-end; }
+    .catalog-actions { padding: 10px; gap: 6px; }
+    .catalog-actions > span { flex: auto; font-size: 12px; }
+    .api-config-card .card-header:has(.setup-summary) { flex-wrap: wrap; }
+    .setup-summary { order: 5; flex-basis: 100%; padding-left: 24px; }
+    .setup-summary:empty { display: none; }
+}
+
 .settings-toolbar-title {
     min-width: 0;
     display: flex;
@@ -245,7 +339,7 @@
 
 .provider-models-search-row {
     display: grid;
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     gap: 10px;
     padding: 14px 18px;
     border-bottom: 1px solid;
@@ -268,14 +362,14 @@
 }
 
 .provider-models-list {
-    min-height: 220px;
+    min-height: min(180px, 20vh);
     overflow: auto;
     padding: 8px;
 }
 
 .provider-models-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto 38px;
+    grid-template-columns: minmax(0, 1fr) auto 72px;
     align-items: center;
     gap: 10px;
     padding: 10px;

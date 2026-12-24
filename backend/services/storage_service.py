@@ -1583,6 +1583,14 @@ class StorageService(UndoMediaMixin):
                     raise StorageDocumentConflict('The prompt library changed before it could be saved')
                 updated_at = max(updated_at, previous_revision + 1)
             if name == 'session':
+                if isinstance(value, dict) and ((value.get('modelMigration') or {}).get('removed') or
+                    any(isinstance(p, dict) and (p.get('modelAccess') or {}).get('revision')
+                        for p in value.get('providers', []))):
+                    from backend.services.model_credentials import apply_session_grants
+                    row = db.execute('SELECT value_json FROM documents WHERE name=?', (name,)).fetchone()
+                    grants = os.path.join(os.path.dirname(self.database_path), 'model-grants.sqlite3')
+                    if os.path.isfile(grants):
+                        apply_session_grants(db, grants, json.loads(row[0]) if row else {}, value)
                 if 'cf-local-ref-' in serialized:
                     from backend.services.legacy_model_access import restore_session
                     row = db.execute('SELECT value_json FROM documents WHERE name=?', (name,)).fetchone()

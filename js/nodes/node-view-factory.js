@@ -264,7 +264,8 @@ function renderApiConfigOptions(models, providers, selectedId, taskType) {
         return missingSelectedOption || '<option value="">-- 暂无可用模型 --</option>';
     }
 
-    return missingSelectedOption + filteredModels.map((model) => {
+    const empty = !selectedId && filteredModels.some(m => m.providerModelId) ? '<option value="" selected>选择模型</option>' : '';
+    return empty + missingSelectedOption + filteredModels.map((model) => {
         const selected = selectedId === model.id ? 'selected' : '';
         return `<option value="${escapeHtml(model.id)}" ${selected}>${escapeHtml(model.name || model.modelId || model.id)}</option>`;
     }).join('');
@@ -272,7 +273,8 @@ function renderApiConfigOptions(models, providers, selectedId, taskType) {
 
 function getSelectedModelForTask(models, selectedId, taskType) {
     const filteredModels = getModelsForTask(models, taskType);
-    return filteredModels.find((model) => model.id === selectedId) || filteredModels[0] || null;
+    return filteredModels.find((model) => model.id === selectedId) ||
+        (filteredModels.some(m => m.providerModelId) ? null : filteredModels[0] || null);
 }
 
 function renderImageResolutionOptions(model, providers, selectedResolution, providerId) {
@@ -489,7 +491,7 @@ function renderImageGenerateBody(id, restoreData, models, providers) {
     const protocol = getEffectiveProtocol(selectedModel, selectedProvider);
     const isNewApiAsyncImage = !!selectedModel && protocol === 'newapi-image-async';
     const modelId = imageVariantId(selectedModel, protocol);
-    const imageParameters = selectedModel ? getImageParameterValues(protocol, modelId) : {};
+    const imageParameters = selectedModel ? getImageParameterValues(protocol, modelId, selectedModel) : {};
     const customResolutionMatch = String(rd.customResolution || '').match(/^(\d{2,5})x(\d{2,5})$/i);
     const sizeControls = normalizeImageSizeControls({
         resolution: rd.resolution,

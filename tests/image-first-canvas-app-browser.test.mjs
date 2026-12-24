@@ -218,7 +218,7 @@ test('all seven themes keep workflow connections, media actions, settings and no
         for (const theme of themes) {
             await app.evaluate(`window.contrastTheme(${JSON.stringify(theme)})`);
             await verifyContrast(theme, ['#settings-tab-button-api', '#btn-api-settings-help',
-                '#settings-tab-api .settings-toolbar-title > h3', '#settings-tab-api .settings-toolbar > h3'], 4.5);
+                '#settings-tab-api [aria-current=true]', '#provider-connection label'], 4.5);
         }
     });
 });

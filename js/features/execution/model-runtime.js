@@ -1,12 +1,40 @@
-import { checkProviderConnection } from './provider-access.js';
+import { checkProviderConnection, providerConnection } from './provider-access.js';
 import {
-    createModelRegistry, createModelClient, createHttpBridge, createModelTransport, createModelExecution, grantVersion
+    createModelRegistry, createModelClient, createHttpBridge, createModelTransport, createModelExecution, grantVersion,
+    protocolCatalog
 } from '../model-api/index.js';
 
 const plans = new WeakMap();
+const delivered = new EventTarget();
+export function onModelDelivery(listener) {
+    delivered.addEventListener('delivered', event => listener(event.detail));
+}
+
+export function recordModelDelivery(model, provider) {
+    if (!model?.providerModelId) return;
+    const version = protocolCatalog.get(model.protocolId)?.version;
+    const success = { time: Date.now(), version, connection: provider.connectionVersion, protocolId: model.protocolId };
+    delivered.dispatchEvent(new CustomEvent('delivered', { detail: { id: model.id, providerId: provider.id, success } }));
+}
 const aliases = new Map(Object.entries({ top_p: 'topP', max_tokens: 'maxOutputTokens',
     max_completion_tokens: 'maxOutputTokens', max_output_tokens: 'maxOutputTokens',
     reasoning_effort: 'reasoning.effort', enable_thinking: 'reasoning.enabled' }));
+
+export function resolveProviderSelection({ selection, providers = [], models = [] }, taskType) {
+    const { providerId, providerModelId } = selection ?? {};
+    const sites = providers.filter(site => site.id === providerId);
+    const rows = models.filter(row => row.providerModelId === providerModelId &&
+        row.providerId === providerId && row.taskType === taskType);
+    if (!providerId || !providerModelId || selection.taskType !== taskType || sites.length !== 1 ||
+        rows.length !== 1 || !rows[0].protocolId) throw new Error('供应商或模型选择失效，请重新选择。');
+    return { provider: sites[0], model: rows[0] };
+}
+
+function snapshot(model, provider) {
+    return JSON.stringify([provider.id, providerConnection(provider), provider.connectionVersion,
+        model.providerModelId, model.providerId, model.taskType, model.modelId, model.protocolId,
+        model.modelApi?.catalog, model.modelApi?.bindings?.[provider.id]]);
+}
 
 function binding(model, provider) {
     checkProviderConnection(provider);
@@ -19,6 +47,13 @@ function binding(model, provider) {
         throw new Error('模型已变更，请更新部署。');
     }
     if (!deployment || deployment.providerId !== provider.id) throw new Error('模型部署与供应商不匹配。');
+    if (model.providerModelId && (model.providerId !== provider.id || model.taskType !== 'chat' ||
+        protocolCatalog.get(model.protocolId)?.task !== 'chat' ||
+        (model.protocolVersion !== undefined && model.protocolVersion !== protocolCatalog.get(model.protocolId).version) ||
+        deployment.upstreamModelId !== model.modelId || deployment.endpointIds.length !== 1 ||
+        !config.catalog.endpoints.some(e => e.id === deployment.endpointIds[0] && e.protocolId === model.protocolId))) {
+        throw new Error('供应商模型选择已变化，请在设置中检查对话协议。');
+    }
     return { registry, selected, deployment };
 }
 
@@ -83,6 +118,8 @@ function intent(options, selected) {
 }
 
 export function planBoundChat(options) {
+    const source = options.selection === undefined ? null : options;
+    if (source) options = { ...options, ...resolveProviderSelection(source, 'chat') };
     const { model, provider, customParams = {} } = options;
     const { registry, selected } = binding(model, provider);
     const connected = Object.create(null);
@@ -106,21 +143,24 @@ export function planBoundChat(options) {
     plan.preview = { model: model.name || model.id, provider: provider.name || provider.id, protocol: plan.protocol,
         method: plan.method, url: plan.url, contentType: 'application/json', requestBody: preview.body,
         diagnostics: preview.diagnostics, sources: preview.selected.sources };
-    plans.set(plan, { registry, request, context: structuredClone(context), model,
-        bindingSnapshot: JSON.stringify([model.modelApi.catalog, selected]) });
+    plans.set(plan, { registry, request, context: structuredClone(context), model, provider, source,
+        bindingSnapshot: snapshot(model, provider) });
     return plan;
 }
 
 export async function runBoundChat(plan, { fetchRef, transport, signal, onText, onChunk, onAttempts, execution, retries = 0 } = {}) {
     if (!plans.has(plan)) throw new Error('请求计划无效，请重新预览。');
-    const { registry, request, context, model, bindingSnapshot } = plans.get(plan);
+    const stored = plans.get(plan);
+    const { registry, request, context, source, bindingSnapshot } = stored;
     signal?.throwIfAborted();
-    const selected = model.modelApi?.bindings?.[plan.provider.id];
-    if (model.id !== plan.model.id || bindingSnapshot !== JSON.stringify([model.modelApi?.catalog, selected])) {
+    const { model, provider } = source ? resolveProviderSelection(source, 'chat') : stored;
+    checkProviderConnection(provider);
+    if (model.id !== plan.model.id || bindingSnapshot !== snapshot(model, provider)) {
         throw new Error('模型绑定已变化，请重新执行。');
     }
     const client = createModelClient({ registry, transport: transport ?? createModelTransport(createHttpBridge(fetchRef)) });
-    const policy = execution ?? createModelExecution({ executionId: crypto.randomUUID(), signal, retries });
+    const policy = execution ?? createModelExecution({ executionId: crypto.randomUUID(), signal,
+        retries: model.providerModelId ? 0 : retries });
     let result, text = '', published = 0, lastUpdate = -Infinity;
     function publish() {
         if (published === text.length) return;
@@ -148,10 +188,12 @@ export async function runBoundChat(plan, { fetchRef, transport, signal, onText, 
     signal?.throwIfAborted();
     if (result?.status !== 'completed' || result.finishReason !== 'stop' || result.refusal || !result.text?.trim()) {
         const code = result?.error?.code || (result?.finishReason === 'stop' ? 'empty_response' : result?.finishReason) || 'empty_response';
-        throw Object.assign(new Error('模型回复未通过验收（' + (result?.httpStatus >= 400 ? 'HTTP ' + result.httpStatus : code) + '）'), { code, status: result?.httpStatus,
+        const status = result?.httpStatus >= 400 ? 'HTTP ' + result.httpStatus : code;
+        throw Object.assign(new Error('模型回复未通过验收（' + status + '）' + (result?.rejection || '')), { code, status: result?.httpStatus,
             modelApiFailure: true, failureCategory: 'provider_request_failed' });
     }
     const searchNotice = plan.searchEnabled && result.searchEvidence.status !== 'verified'
         ? '本次回复没有可核验的联网搜索记录。' : '';
+    if (snapshot(model, provider) === bindingSnapshot) recordModelDelivery(model, provider);
     return { text: result.text, result, usage: result.usage.reported, searchNotice };
 }

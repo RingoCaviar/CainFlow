@@ -273,7 +273,7 @@ export function createPromptAgentController({
         const bound = getModelProviders(model, providers);
         // Stale chat preferences require explicit reassignment, even with a single remaining target.
         if (selected) {
-            if (purpose === 'image' && bound.length === 1 && bound[0].id !== selected) {
+            if (!model.providerModelId && purpose === 'image' && bound.length === 1 && bound[0].id !== selected) {
                 conversationStore.setProvider(purpose, model.id, bound[0].id);
             }
             return;
@@ -328,6 +328,10 @@ export function createPromptAgentController({
     function getUsableChatModels() {
         return getChatModels().filter((model) => model?.id && model?.modelId);
     }
+    function selectedChatId(models) {
+        return conversationStore.getChatModelId() || getSelectedModelId() ||
+            (models.some(m => m.providerModelId) ? '' : models[0]?.id || '');
+    }
     function syncModelOptions(select, options, selectedId, disabled) {
         if (!select) return;
         const currentOptions = Array.from(select.options || select.children || []);
@@ -372,9 +376,10 @@ export function createPromptAgentController({
         updateSendButtonState(models);
         refreshChoiceButtons(models);
         if (!modelSelect) return models;
-        const selected = conversationStore.getChatModelId() || getSelectedModelId() || models[0]?.id || '';
+        const selected = selectedChatId(models);
         if (selected && !conversationStore.getChatModelId()) conversationStore.setChatModelId(selected);
         const options = models.map(model => ({ value: model.id, label: getAgentModelLabel(model, getProviders()) }));
+        if (!selected && models.length) options.unshift({ value: '', label: '请选择供应商和对话模型' });
         if (selected && !models.some(model => model.id === selected)) {
             options.push({ value: selected, label: '已选对话模型不可用，请检查配置', disabled: true });
         }
@@ -486,7 +491,7 @@ export function createPromptAgentController({
     }
     function compressionProgress(message = '', fixedModel = null, operation = null) {
         const models = getChatModels();
-        const model = fixedModel || models.find(item => item.id === (getElements().modelSelect?.value || getSelectedModelId())) || models[0];
+        const model = fixedModel || models.find(item => item.id === (getElements().modelSelect?.value || selectedChatId(models)));
         const store = operation?.store || conversationStore;
         const conversation = store.getCompactionContext();
         const previous = conversation.messages.findLast(item => item.promptPlan)?.promptPlan || conversation.previousPromptPlan;
@@ -886,7 +891,8 @@ export function createPromptAgentController({
             setCommandStatus('请先配置一个可用的对话模型，再压缩上下文。');
             return;
         }
-        const replyModelId = getElements().modelSelect?.value || getSelectedModelId() || models[0].id;
+        const replyModelId = getElements().modelSelect?.value || selectedChatId(models);
+        if (!replyModelId) return setCommandStatus('请选择供应商和对话模型。');
         let selection;
         try { selection = compactionSelection(replyModelId); }
         catch (error) { setCommandStatus(error.message); return; }
@@ -1706,7 +1712,7 @@ export function createPromptAgentController({
         const { message, buttons, localConfirmation } = choiceView;
         const pending = message.promptAgentMessageIndex === conversationStore.getLatestMessageIndex();
         models ??= getUsableChatModels();
-        const selectedId = conversationStore.getChatModelId() || getSelectedModelId() || models[0]?.id;
+        const selectedId = selectedChatId(models);
         const available = models.some(model => model.id === selectedId);
         for (const button of buttons) {
             button.disabled = requestPending || !pending || (!available && !(localConfirmation && button.textContent === '否'));
@@ -2665,7 +2671,8 @@ export function createPromptAgentController({
         const models = renderModelOptions();
         if (requestPending || models.length === 0 || attachments.some((image) => image.loading || image.error)) return;
         if (!text && attachments.length === 0) return;
-        const replyModelId = getElements().modelSelect?.value || getSelectedModelId() || models[0].id;
+        const replyModelId = getElements().modelSelect?.value || selectedChatId(models);
+        if (!replyModelId) return setCommandStatus('请选择供应商和对话模型。');
         if (choiceAnswer && !models.some(model => model.id === replyModelId)) return;
         const replyModel = models.find(model => model.id === replyModelId);
         const replyConfig = captureThinkingConfig(replyModelId);

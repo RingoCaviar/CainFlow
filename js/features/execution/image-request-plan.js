@@ -2,6 +2,7 @@ import { validateRemoteSeedreamLayerSource } from './seedream-layers.js';
 import { validateRemoteSeedreamTransparency } from './seedream-editing.js';
 import { sanitizeRequestUrl } from '../../services/api-client.js';
 import './protocols/seedream.js';
+import { protocolCatalog } from '../model-api/index.js';
 import { buildSeedreamRequest, imageVariantId } from './seedream.js';
 import { getProtocolSnapshot } from './protocols/index.js';
 import { resolveDeclarativeProtocolVariant } from './protocols/declarative-protocol-schema.js';
@@ -49,7 +50,7 @@ export function createImageRequestPlan({ model, provider, settings, prompt, inpu
     const mediaPlan = planGenerationInputs({ kind: 'image', model, provider, prompt, inputs, settings, files });
     const original = { inputs, settings, model, provider };
     const signature = () => JSON.stringify([original.inputs, original.settings, model.modelId, model.protocol,
-        model.mediaProfiles, provider.id, provider.endpoint, provider.modelAccess]);
+        model.providerModelId, model.protocolId, model.mediaProfiles, provider.id, provider.endpoint, provider.modelAccess]);
     const initial = signature();
     function verify() {
         if (signature() !== initial) throw Error('媒体输入、配置或授权已变化，请重新预览。');
@@ -88,7 +89,7 @@ export function createImageRequestPlan({ model, provider, settings, prompt, inpu
         let body;
         switch (protocol) {
             case 'google':
-                body = buildGoogleImageRequest({ ...parameters, modelId: model.modelId, referenceFirst, attachments });
+                body = buildGoogleImageRequest({ ...parameters, modelId: variantId, referenceFirst, attachments });
                 break;
             case 'ttapi':
                 body = buildTtapiImageRequest(parameters);
@@ -100,7 +101,7 @@ export function createImageRequestPlan({ model, provider, settings, prompt, inpu
                 body = buildOpenAiImageRequest(parameters);
         }
         applyThinking(body, thinkingOptions, thinking);
-        return body;
+        return protocolCatalog.encodeMedia(model, body);
     }
 
     function preview() {

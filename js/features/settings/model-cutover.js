@@ -1,4 +1,4 @@
-import { createHttpBridge, preflightModelMigration } from '../model-api/index.js';
+import { preflightModelMigration, protocolCatalog } from '../model-api/index.js';
 import { getEffectiveProtocol, getModelProviderIds, resolveProviderUrl } from '../execution/provider-request-utils.js';
 import { diskStorage } from '../../services/storage-documents.js';
 import { getLegacyThinkingCapability } from '../execution/thinking-config.js';
@@ -28,7 +28,8 @@ function targetsFor(provider, models, listUrl, repairs) {
             issue('invalid_target');
             return;
         }
-        const method = operation === 'protocol-test' ? 'none' : provider.authMethod ?? authMethod(protocolId);
+        const method = operation === 'protocol-test' || protocolId === 'new-api-pricing' ? 'none' : provider.authMethod ??
+            protocolCatalog.get(protocolId)?.auth ?? authMethod(protocolId);
         if (!deploymentId) {
             if (targets.some(t => t.url === url && t.operation === operation)) return;
             deploymentId = 'access/' + encodeURIComponent(provider.id);
@@ -39,7 +40,13 @@ function targetsFor(provider, models, listUrl, repairs) {
     const listProtocol = provider.type === 'google' ? 'google' : 'openai';
     const url = listUrl(safe, listProtocol);
     if (url) add('models', url, listProtocol);
+    if (listProtocol === 'google' && validTarget(url) && new URL(url).hostname !== 'generativelanguage.googleapis.com') {
+        add('models', listUrl(safe, 'openai'), 'openai');
+    }
+    const pricing = listUrl(safe, 'new-api-pricing');
+    if (pricing && pricing !== url && pricing.endsWith('/api/pricing')) add('models', pricing, 'new-api-pricing');
     for (const model of models.filter(m => getModelProviderIds(m).includes(provider.id))) {
+        if (model.providerModelId && protocolCatalog.get(model.protocolId)?.task !== model.taskType) continue;
         if (model.taskType === 'chat' || model.modelApi) {
             const api = model.modelApi;
             const binding = api?.bindings?.[provider.id];
@@ -73,11 +80,22 @@ function targetsFor(provider, models, listUrl, repairs) {
     return targets;
 }
 
+// Match the actual operations for this model, not another model's grant on the same provider.
+export function mediaNeedsApproval(provider, model) {
+    if (!provider.modelAccess || model.taskType === 'chat') return false;
+    if (provider.modelAccess.connection !== providerConnection(provider)) return true;
+    const repairs = [];
+    const targets = targetsFor(provider, [model], () => '', repairs);
+    return !!repairs.length || !targets.length || targets.some(t =>
+        !provider.modelAccess.targets.some(saved => saved.operation === t.operation &&
+            saved.url === t.url && saved.protocolId === t.protocolId && saved.version > 0));
+}
+
 // Build the full configuration in memory. No credential, workflow, or history is part of the snapshot.
-export function previewCutover(state, listUrl, providerId = '', restore = false) {
+export function previewCutover(state, listUrl, providerId = '', restore = false, proposedModels = state.models) {
     if (state.modelMigration && state.modelMigration.schemaVersion !== 1) throw new Error('迁移版本过新，请升级应用');
     const providers = state.providers;
-    const models = structuredClone(state.models);
+    const models = structuredClone(proposedModels);
     const backup = state.modelMigration?.backup;
     if (restore) {
         if (!backup || preflightModelMigration({ providers: [], models: [] }, { previous: backup }).status === 'paused') {
@@ -100,7 +118,19 @@ export function previewCutover(state, listUrl, providerId = '', restore = false)
             else models.push({ name: record.modelId, ...record });
         }
     }
-    const legacy = models.filter(m => m.modelApi === undefined || m.modelApi?.converted);
+    for (const model of models) {
+        if (!model.providerModelId || (providerId && model.providerId !== providerId)) continue;
+        const provider = providers.find(p => p.id === model.providerId);
+        const definition = protocolCatalog.get(model.protocolId);
+        if (definition && model.protocolVersion !== definition.version) {
+            model.protocolVersion = definition.version;
+            delete model.lastSuccess;
+        }
+        if (provider && model.taskType === 'chat' && protocolCatalog.get(model.protocolId)?.task === 'chat') {
+            model.modelApi = protocolCatalog.chatConfig(model, provider);
+        } else delete model.modelApi;
+    }
+    const legacy = models.filter(m => !m.providerModelId && (m.modelApi === undefined || m.modelApi?.converted));
     const report = preflightModelMigration({ providers, models: legacy }, { previous: state.modelMigration?.backup });
     if (report.status === 'paused') throw new Error('配置无法预检 · ' + report.code);
     const repairs = [...report.repairs];
@@ -112,7 +142,7 @@ export function previewCutover(state, listUrl, providerId = '', restore = false)
     }
     for (const model of models) {
         if (providerId && !getModelProviderIds(model).includes(providerId)) continue;
-        if (model.taskType !== 'chat' || (model.modelApi && !model.modelApi.converted)) continue;
+        if (model.providerModelId || model.taskType !== 'chat' || (model.modelApi && !model.modelApi.converted)) continue;
         const current = model.modelApi;
         const { catalog } = report;
         const ids = catalog.models.find(m => m.id === model.id)?.deploymentIds ?? [];
@@ -147,7 +177,7 @@ export function previewCutover(state, listUrl, providerId = '', restore = false)
     return plan;
 }
 
-export async function commitCutover(state, plan, bridge, save, replacement = '') {
+export async function commitCutover(state, plan, bridge, save, replacement = '', { guided = false, atomic = false } = {}) {
     const before = source(state);
     const preview = plans.get(plan);
     if (preview?.before !== before || preview.serialized !== JSON.stringify(plan)) throw new Error('配置已变更，请重新预检');
@@ -157,8 +187,14 @@ export async function commitCutover(state, plan, bridge, save, replacement = '')
     const { models, repairs } = structuredClone(plan);
     for (const batch of plan.batches) {
         const provider = providers.find(p => p.id === batch.providerId);
+        const catalog = provider.modelAccess?.targets?.find(t => t.operation === 'models');
+        const reuse = guided && !replacement && catalog && !provider.apikey;
+        const sessionId = guided && atomic ? crypto.randomUUID() : undefined;
         const { result, error } = await bridge({ action: 'stageMigration', data: { ...batch,
+            ...(guided ? { strict: true, sessionId } : {}),
+            ...(reuse ? { confirmedCatalogVersion: catalog.version } : {}),
             secret: replacement || provider.apikey || '', replace: !!replacement } });
+        if (guided && error) throw new Error(error.code);
         if (error?.code === 'reauthorization_required' && provider.modelAccess) {
             repairs.push({ providerId: provider.id, code: error.code });
             continue;
@@ -170,6 +206,7 @@ export async function commitCutover(state, plan, bridge, save, replacement = '')
         for (const [index, target] of batch.targets.entries()) {
             const { version, error: problem } = result[index];
             if (!Number.isSafeInteger(version) || version <= 0) {
+                if (guided) throw new Error(problem || 'invalid_version');
                 repairs.push({ providerId: provider.id, endpointId: target.endpointId, code: problem || 'invalid_version' });
             } else verified.push({ ...target, version });
         }
@@ -181,10 +218,11 @@ export async function commitCutover(state, plan, bridge, save, replacement = '')
                     .map(t => ({ id: t.endpointId, protocolId: t.protocolId, url: t.url, version: t.version })) };
         }
         provider.modelAccess = { targets: verified.filter(t => t.operation !== 'chat'), connection: providerConnection(provider) };
+        if (sessionId) provider.modelAccess.revision = sessionId;
         delete provider.apikey;
     }
     if (before !== source(state)) throw new Error('配置已变更，请重新预检');
-    Object.assign(state, { models, providers, modelMigration: { schemaVersion: 1, repairs,
+    Object.assign(state, { models, providers, modelMigration: { ...previous.modelMigration, schemaVersion: 1, repairs,
         backup: previous.modelMigration?.backup ?? plan.snapshot } });
     try {
         if (!await save()) throw new Error('会话保存失败');
@@ -196,56 +234,9 @@ export async function commitCutover(state, plan, bridge, save, replacement = '')
     return repairs;
 }
 
-export function mountModelCutover({ documentRef: doc, state, saveState }, listUrl, refresh) {
-    const panel = doc.getElementById('model-cutover');
-    if (!panel) return;
-    const el = key => doc.getElementById('cutover-' + key);
-    let pending;
-    function reset() {
-        pending = null;
-        el('apply').disabled = true;
-        el('secret').value = '';
-        el('secret').disabled = !el('provider').value;
-        el('result').textContent = state.modelMigration ? '已初始化 · 待修复 ' +
-            JSON.stringify(state.modelMigration.repairs) : '先预检，再确认本机授权。此操作不会访问供应商。';
-    }
-    panel.ontoggle = () => {
-        el('provider').replaceChildren(new Option('全部供应商', ''), ...state.providers.map(p => new Option(p.name, p.id)));
-        el('provider').disabled = !state.modelMigration;
-        reset();
-    };
-    el('provider').onchange = reset;
-    el('backup').hidden = !state.modelMigration?.backup;
-    function preview(restore) {
-        try {
-            const plan = previewCutover(state, listUrl, restore ? '' : el('provider').value, restore);
-            pending = plan;
-            el('result').textContent = [restore ? '将恢复备份中的文本模型、绑定和覆盖，按当前地址重新预检。' : '请核对以下外发目标。',
-                ...plan.batches.flatMap(b => [b.providerId,
-                ...b.targets.map(t => [t.operation, t.authMethod, t.url].join(' · '))]),
-                ...plan.repairs.map(r => JSON.stringify(r)), '将保存本机备份，迁移有效项并停用未授权目标。'].join('\n');
-            el('apply').disabled = !plan.batches.length;
-        } catch (error) { reset(); el('result').textContent = error.message; }
-    }
-    el('preview').onclick = () => preview(false);
-    el('backup').onclick = () => {
-        el('provider').value = '';
-        reset();
-        preview(true);
-    };
-    el('apply').onclick = async () => {
-        el('apply').disabled = true;
-        try {
-            const repairs = await commitCutover(state, pending, createHttpBridge(), async () => {
-                if (!saveState()) return false;
-                await diskStorage.waitForKey('nodeflow_ai_state');
-                return true;
-            }, el('secret').value);
-            refresh();
-            el('backup').hidden = false;
-            el('provider').disabled = false;
-            el('result').textContent = repairs.length ? '已切换，待修复 · ' + JSON.stringify(repairs) : '已完成本机迁移与授权';
-        } catch (error) { el('result').textContent = error.message; }
-        finally { pending = null; el('secret').value = ''; }
-    };
+export async function saveAuthorizedSettings(saveState) {
+    const rollbackTo = diskStorage.getItem('nodeflow_ai_state');
+    if (!saveState()) return false;
+    await diskStorage.waitForKey('nodeflow_ai_state', { rollbackTo });
+    return true;
 }

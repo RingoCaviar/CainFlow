@@ -23,6 +23,7 @@ export const seedreamReplacements = new Map([
 ]);
 
 export function imageVariantId(model, protocol = model?.protocol) {
+    if (model?.providerModelId) return '';
     const modelId = model?.modelId;
     if (model?.seedreamModelId && protocol === 'seedream' && !getSeedreamProfile(modelId)) {
         return model.seedreamModelId;

@@ -1,11 +1,19 @@
-import { createHttpBridge, createModelTransport, linkModelDiagnostics, measureModelStage } from '../model-api/index.js';
+import { createHttpBridge, createModelTransport, linkModelDiagnostics, measureModelStage,
+    mediaRejection, protocolCatalog } from '../model-api/index.js';
 
 // The media seam owns the link between a gateway response and its local delivery.
 export { linkModelDiagnostics };
 
-export async function parseMediaResponse(response, parse) {
+export async function parseMediaResponse(response, parse, model) {
     const text = await response.text();
-    return measureModelStage(response, 'parse', () => parse(text));
+    return measureModelStage(response, 'parse', async () => {
+        const result = await parse(text);
+        return model?.providerModelId ? protocolCatalog.decodeMedia(model, result) : result;
+    });
+}
+
+export function checkMediaRejection(model, response, text) {
+    if (model?.providerModelId && !response.ok) throw mediaRejection(text, response.status);
 }
 
 export function saveMediaResponse(source, save) {

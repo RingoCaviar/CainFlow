@@ -216,6 +216,9 @@ test('adding a missing retouch model starts with the task chosen in the dock', a
         await app.waitFor("document.activeElement.id === 'btn-add-model'");
         assert.equal(await app.evaluate(graph + ".then(({state}) => state.models.length)"), 0);
         await key(app, 'Enter');
+        await app.waitFor("document.activeElement.id === 'manual-model-id'");
+        await app.send('Input.insertText', { text: 'gpt-image-2' });
+        await key(app, 'Enter');
         await app.waitFor(() => app.evaluate(graph + ".then(({state}) => state.models[0]?.taskType === 'image')"));
     });
 });

@@ -11,16 +11,9 @@ test('desktop migration persists a verified reference with no legacy secret and 
         nodes: [{ id: 'source', type: 'Text', x: 20, y: 20, text: 'source' }] }, async app => {
         const original = await app.evaluate("fetch('/api/storage/documents/session').then(r=>r.text())");
         assert.doesNotMatch(original, /local-demo-secret/);
-        await app.evaluate("document.getElementById('btn-settings').click();document.getElementById('model-cutover').open=true");
-        assert.equal(await app.evaluate("document.querySelector('[data-provider-id=p] input[data-field=apikey]').value"), '');
-        await app.waitFor("document.getElementById('cutover-provider').options.length>1");
-        await app.evaluate("document.getElementById('cutover-preview').click()");
-        const message = await app.evaluate("document.getElementById('cutover-result').textContent");
-        assert.match(message, /chat\/completions/);
-        assert.doesNotMatch(message, /local-demo-secret/);
-        await app.evaluate("document.getElementById('cutover-apply').click()");
-        await app.waitFor("document.getElementById('cutover-result').textContent !== " + JSON.stringify(message));
-        assert.match(await app.evaluate("document.getElementById('cutover-result').textContent"), /已完成/);
+        await app.evaluate("document.getElementById('btn-settings').click()");
+        assert.equal(await app.evaluate("document.getElementById('model-cutover')"), null);
+        assert.equal(await app.evaluate("document.querySelector('#provider-connection [data-field=apikey]').type"), 'password');
         const saved = await app.evaluate("fetch('/api/storage/documents/session').then(r=>r.json()).then(r=>r.value)");
         assert.doesNotMatch(JSON.stringify(saved), /local-demo-secret/);
         assert.ok(saved.models[0].modelApi.bindings.p.authorization.targets[0].version > 0);

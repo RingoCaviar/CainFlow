@@ -3,7 +3,7 @@ import { bindChat, fixtureGateway } from '../fixtures/model-api/consumer.mjs';
 export * from './app-browser.mjs';
 
 export function withAppBrowser(session, task, options = {}) {
-    if (!session.models?.some(m => m.taskType === 'chat')) return run(session, task, options);
+    if (!session.models?.some(m => ['chat', 'image'].includes(m.taskType))) return run(session, task, options);
     const models = session.models.map(m => bindChat(m, session.providers || []));
     const catalogs = models.filter(m => m.modelApi).map(({ modelApi }) => ({ modelApi }));
     const initScript = `(() => {
@@ -15,7 +15,10 @@ export function withAppBrowser(session, task, options = {}) {
         });
         window.fetch = (url, options) => {
             if (mocked.has(options)) throw Error('Missing upstream fixture');
-            return url === '/api/model/bridge' ? bridge(url, options) : original(url, options);
+            if (url === '/api/model/bridge' && ['open', 'read', 'cancel'].includes(JSON.parse(options.body).action)) {
+                return bridge(url, options);
+            }
+            return original(url, options);
         };
     })();
     ${options.initScript ?? ''}`;

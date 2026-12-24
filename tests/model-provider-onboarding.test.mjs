@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
-import { createHttpBridge } from '../js/features/model-api/index.js';
+import { createHttpBridge, protocolCatalog, publicRejection } from '../js/features/model-api/index.js';
+import { buildOpenAiVideoRequest, resolveProviderUrl } from '../js/features/execution/provider-request-utils.js';
+import { requestMedia } from '../js/features/execution/provider-access.js';
+import { videoParameters } from '../js/features/execution/media-input-plan.js';
+import { createImageRequestPlan } from '../js/features/execution/image-request-plan.js';
 import { previewCutover, commitCutover } from '../js/features/settings/model-cutover.js';
 import { createChatRequestPlan, requestChatCompletion } from '../js/features/execution/chat-request-plan.js';
 import { createPromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
@@ -111,6 +115,30 @@ test('adding a compatible relay through settings routes desktop, Agent and saved
     assert.equal(calls.length, 6);
     assert.ok(calls.every(call => call.path === route && call.authorized));
 
+    // Both sites expose the exact same upstream alias. Only the stable selection decides the destination.
+    const models = state.providers.map(({ id }) => ({
+        ...model, providerModelId: 'local-' + id, providerId: id, providerIds: [id],
+        name: 'Displayed alias', protocolId: 'openai-chat'
+    }));
+    const selection = { providerId: 'relay', providerModelId: 'local-relay', taskType: 'chat' };
+    const options = { selection, models, providers: state.providers, messages: [{ role: 'user', content: prompt }] };
+    const scoped = createChatRequestPlan(options);
+    assert.equal(scoped.preview.model, 'Displayed alias');
+    assert.equal(scoped.requestBody.model, alias);
+    assert.equal(scoped.url, origin + route);
+    assert.equal(calls.length, 6);
+    for (const patch of [{ providerId: 'prior' }, { taskType: 'image' }, { providerModelId: '' }]) {
+        assert.throws(() => createChatRequestPlan({ ...options, selection: { ...selection, ...patch } }), /选择/);
+    }
+    assert.throws(() => createChatRequestPlan({ ...options, models: [...models, models[1]] }), /选择/);
+    const stale = createChatRequestPlan(options);
+    provider.connectionVersion = 2;
+    await assert.rejects(requestChatCompletion(stale, { fetchRef }), /变化/);
+    delete provider.connectionVersion;
+    assert.equal((await requestChatCompletion(scoped, { fetchRef })).text, answer);
+    assert.equal(calls.length, 7);
+    assert.ok(calls.at(-1).authorized && calls.at(-1).path === route);
+
     // Even an already previewed request must respect a later revocation at the gateway.
     const pending = planFor(provider);
     const target = binding.authorization.targets[0];
@@ -123,9 +151,62 @@ test('adding a compatible relay through settings routes desktop, Agent and saved
     assert.equal(blocked.status, 'failed');
     assert.equal(blocked.nodeResults[0].succeeded, false);
     assert.equal(blocked.nodeResults[0].texts, undefined);
-    assert.equal(calls.length, 6);
-    assert.equal((await requestChatCompletion(planFor(state.providers[0]), { fetchRef })).text, answer);
     assert.equal(calls.length, 7);
+    assert.equal((await requestChatCompletion(planFor(state.providers[0]), { fetchRef })).text, answer);
+    assert.equal(calls.length, 8);
     assert.equal(calls.at(-1).path, '/v1/chat/completions');
     assert.ok(calls.at(-1).authorized);
+});
+test('same model on two origins keeps video refusals, polls and image submissions separate across restart', {
+    skip: process.platform !== 'win32', timeout: 60000
+}, async t => {
+    const { calls, origin, originalOrigin } = await startRelay(t);
+    const app = await startCainflowServer();
+    t.after(() => app.stop());
+    const fetchRef = (path, init) => fetch(app.baseUrl + path, { ...init, headers: { ...init.headers, Origin: app.baseUrl } });
+    let state = { providers: [], models: [] };
+    const session = app.baseUrl + '/api/storage/documents/session';
+    const save = async () => (await fetch(session, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: state }) })).ok;
+    for (const [id, endpoint] of [['prior', originalOrigin], ['relay', origin]]) {
+        state.providers.push({ id, name: id, endpoint, type: 'openai', connectionVersion: 1 });
+        for (const [taskType, protocol] of [['image','openai'], ['video','veo-openai']]) {
+            state.models.push({ id: id + taskType, modelId: alias, name: 'Cedar', taskType, protocol, protocolId: protocol,
+                providerModelId: 'local-' + id, providerIds: [id], providerId: id });
+        }
+        const plan = previewCutover(state, p => p.endpoint + '/v1/models', id);
+        await commitCutover(state, plan, createHttpBridge(fetchRef), save, 'fixture-' + id, { guided: true, atomic: true });
+    }
+    await app.restart();
+    state = (await (await fetch(session)).json()).value;
+    assert.equal(calls.length, 0);
+    for (const provider of state.providers) {
+        const model = state.models.find(m => m.id === provider.id + 'video');
+        const settings = { protocolParams: { duration: '10s' } };
+        const create = () => requestMedia(fetchRef, provider, resolveProviderUrl(provider, model, 'video'), 'create', {
+            body: JSON.stringify(buildOpenAiVideoRequest({ modelCfg: model, prompt,
+                ...videoParameters({ provider, model, settings, prompt }) })) });
+        if (provider.id === 'prior') {
+            const refused = await create();
+            assert.equal(refused.status, 400);
+            assert.equal(publicRejection(await refused.json()), 'duration 10s unavailable: [已隐藏]');
+            assert.deepEqual(protocolCatalog.get(model.protocolId).parameters.seconds, [5, 10]);
+            assert.equal(settings.protocolParams.duration, '10s');
+            assert.equal(calls.length, 1);
+            settings.protocolParams.duration = '5s';
+        }
+        const { id } = await (await create()).json();
+        assert.equal(id, provider.id + '-task');
+        const poll = resolveProviderUrl(provider, model, 'video', { action: 'query', videoId: id });
+        assert.equal((await (await requestMedia(fetchRef, provider, poll, 'poll', {})).json()).status, 'completed');
+        const image = state.models.find(m => m.id === provider.id + 'image');
+        const plan = createImageRequestPlan({ provider, model: image, inputs: {}, settings: { quality: 'high' }, prompt });
+        const result = await requestMedia(fetchRef, provider, plan.url, 'create', { body: JSON.stringify(plan.buildBody()) });
+        assert.equal((await result.json()).data.length, 1);
+    }
+    assert.deepEqual(calls.map(c => [c.site, c.body.duration || c.body.quality || c.path]), [
+        ['prior','10s'], ['prior','5s'], ['prior','/v1/videos/prior-task'], ['prior','high'],
+        ['relay','10s'], ['relay','/v1/videos/relay-task'], ['relay','high']
+    ]);
+    assert.ok(calls.every(c => c.authorized && (c.method === 'GET' || c.body.model === alias)));
 });

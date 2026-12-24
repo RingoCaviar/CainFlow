@@ -119,7 +119,7 @@ function canEditProduct(state, model) {
     const contract = resolveImageGenerationInputContract(state, { apiConfigId: model.id });
     if (!contract.supportsReferences || contract.maxReferences < 1) return false;
     if (model.protocol === 'ttapi-openai') {
-        return getOpenAiImageCapabilities(model.modelId)?.maxReferences !== 0
+        return (model.providerModelId || getOpenAiImageCapabilities(model.modelId)?.maxReferences !== 0)
             && Boolean(getProtocol('ttapi-openai')?.parameters?.referenceImages?.requestField);
     }
     return true;

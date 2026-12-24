@@ -1543,44 +1543,32 @@
                 <button id="settings-close" class="modal-close-btn" aria-label="关闭设置">&times;</button>
             </div>
             <div class="modal-tabs" role="tablist" aria-label="设置分类">
-                <button id="settings-tab-button-api" class="modal-tab-btn active" data-tab="api" role="tab" aria-selected="true" aria-controls="settings-tab-api">API 相关</button>
+                <button id="settings-tab-button-api" class="modal-tab-btn active" data-tab="api" role="tab" aria-selected="true" aria-controls="settings-tab-api">供应商与模型</button>
                 <button id="settings-tab-button-general" class="modal-tab-btn" data-tab="general" role="tab" aria-selected="false" aria-controls="settings-tab-general" tabindex="-1">常规设置</button>
                 <button id="settings-tab-button-proxy" class="modal-tab-btn" data-tab="proxy" role="tab" aria-selected="false" aria-controls="settings-tab-proxy" tabindex="-1">代理设置</button>
             </div>
             <div class="modal-body" id="settings-body">
                 <div id="settings-tab-api" class="settings-tab-pane active" role="tabpanel" aria-labelledby="settings-tab-button-api">
-                    <div class="settings-section">
-                        <div class="settings-toolbar">
-                            <div class="settings-toolbar-title">
-                                <h3>API 供应商 (Providers)</h3>
-                                <button type="button" id="btn-api-settings-help" class="settings-inline-help" title="查看 API 设置帮助">API 设置帮助</button>
-                            </div>
-                            <button id="btn-add-provider" class="btn btn-accent btn-sm">+ 添加供应商</button>
+                    <div class="settings-toolbar provider-tools">
+                        <div class="provider-search">
+                            <input type="search" id="provider-search" placeholder="搜索供应商、模型名称或 ID" aria-label="搜索供应商、模型名称或 ID" autocomplete="off">
+                            <div id="provider-matches" hidden></div>
                         </div>
-                        <div id="providers-list" class="api-configs-list"></div>
+                        <button id="btn-add-provider" class="btn btn-accent btn-sm">+ 添加供应商</button>
+                        <select id="provider-manage" aria-label="批量管理"><option value="">批量管理</option><option value="provider">管理供应商</option><option value="model">管理当前供应商的模型</option></select>
+                        <button type="button" id="btn-api-settings-help" class="btn btn-ghost btn-sm">帮助</button>
                     </div>
-                    <div class="settings-divider"></div>
-                    <div class="settings-section">
-                        <div class="settings-toolbar">
-                            <h3>模型管理 (Models)</h3>
-                            <button id="btn-add-model" class="btn btn-accent btn-sm hidden">+ 手动添加模型</button>
+                    <div class="provider-workspace">
+                        <aside id="providers-list" aria-label="供应商"></aside>
+                        <div class="provider-detail">
+                            <div id="provider-connection"></div>
+                            <div id="models-list" class="api-configs-list"></div>
                         </div>
-                        <div id="models-list" class="api-configs-list"></div>
-                        <details id="model-cutover" class="settings-section model-api-settings">
-                            <summary>本机凭据与部署迁移</summary>
-                            <div class="card-row">
-                                <div class="card-field"><label for="cutover-provider">授权范围</label><select id="cutover-provider"></select></div>
-                                <div class="card-field"><label for="cutover-secret">重新授权密钥</label><input id="cutover-secret" type="password" disabled autocomplete="new-password" placeholder="选择单个供应商后可替换"></div>
-                            </div>
-                            <div class="card-row">
-                                <button type="button" class="btn btn-ghost btn-sm" id="cutover-preview">检查迁移目标</button>
-                                <button type="button" class="btn btn-ghost btn-sm" id="cutover-backup" hidden>从备份重新预检</button>
-                                <button type="button" class="btn btn-accent btn-sm" id="cutover-apply" disabled>确认授权并切换</button>
-                            </div>
-                            <output id="cutover-result" role="status"></output>
-                        </details>
+                    </div>
+                    <div id="provider-batch" class="bulk-actions" hidden></div>
+                    <div class="settings-section">
                         <details id="model-library" class="settings-section model-api-settings">
-                            <summary>模型能力库与配置包</summary>
+                            <summary>高级管理 · 模型能力库与配置包</summary>
                             <div class="card-field"><label for="library-item">编辑范围</label><select id="library-item"></select></div>
                             <div class="card-row">
                                 <button type="button" class="btn btn-ghost btn-sm" id="library-new">新建配置</button>

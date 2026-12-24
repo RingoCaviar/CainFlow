@@ -1,5 +1,6 @@
+import { recordModelDelivery } from './model-runtime.js';
 import { videoParameters } from './media-input-plan.js';
-import { requestMedia } from './provider-access.js';
+import { requestMedia, checkMediaRejection } from './provider-access.js';
 /**
  * 图片/视频异步任务执行模块。
  *
@@ -357,6 +358,7 @@ export function createAsyncMediaExecutionApi({
     }
 
     function compileDeclaredVideoPlan(apiCfg, modelCfg, protocol, parameters = {}, inputs = {}, queryOnly = false) {
+        if (modelCfg?.providerModelId) return null;
         const declarativeProtocol = getProtocolSnapshot(protocol);
         if (!isDeclaredVideoProtocol(declarativeProtocol)) return null;
         return compileVideoProtocol({
@@ -1291,6 +1293,7 @@ export function createAsyncMediaExecutionApi({
                 if (!response.ok) {
                     const t = await response.text();
                     const errorContext = buildProviderErrorContext(apiCfg, modelCfg, url);
+                    checkMediaRejection(modelCfg, response, t);
                     const err = new Error(formatProxyErrorMessage(response.status, t, '视频创建失败', errorContext));
                     err.serverResponse = {
                         url,
@@ -1380,6 +1383,7 @@ export function createAsyncMediaExecutionApi({
             prompt: hasOriginalFileInput(node, state) ? '' : result.prompt || prompt
         }));
         node.isSucceeded = true;
+        if (results.length === generationCount && !signal?.aborted) recordModelDelivery(modelCfg, apiCfg);
 
         if (responseArea) {
             responseArea.innerHTML = results.map((result, index) => {

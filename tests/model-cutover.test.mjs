@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { previewCutover, commitCutover } from '../js/features/settings/model-cutover.js';
+import { previewCutover, commitCutover, mediaNeedsApproval } from '../js/features/settings/model-cutover.js';
 import { restoreTextDraft } from '../js/features/model-api/index.js';
 import { resolveWorkflowModelReferences } from '../js/features/persistence/workflow-model-resolver.js';
 import { createChatRequestPlan } from '../js/features/execution/chat-request-plan.js';
+import { importProviderSession } from '../js/features/settings/provider-import.js';
 
 const fixture = () => ({
     providers: [{ id: 'p', type: 'openai', endpoint: 'https://relay.invalid', apikey: 'secret-1' }],
@@ -14,6 +15,40 @@ const fixture = () => ({
 });
 const list = p => p.endpoint + '/v1/models';
 const bridge = async ({ data }) => ({ result: data.targets.map((target, i) => ({ version: i + 1 })) });
+test('legacy choices split by exact provider and preserve ambiguous protocol conflicts for repair', async () => {
+    const state = fixture();
+    state.providers.push({ ...state.providers[0], id: 'q', endpoint: 'https://other.invalid', apikey: 'other-key' });
+    state.models[0].providerIds.push('q');
+    state.models.push({ ...state.models[0], id: 'conflict', providerIds: ['q'], protocol: 'responses' });
+    let disk = JSON.stringify(state);
+    const storage = { getItem: () => disk, setItem: (_, value) => { disk = value; }, waitForKey: async () => {} };
+    await importProviderSession(storage, 'session', list, bridge);
+    const data = JSON.parse(disk);
+    const rows = data.models.filter(row => row.modelId === 'Alias');
+    assert.equal(rows.length, 2);
+    assert.equal(rows.find(row => row.providerId === 'q').protocolId, '');
+    const original = { id: 'n', type: 'TextChat', apiConfigId: 'm', providerId: 'p', lastText: 'old' };
+    const lookup = node => resolveWorkflowModelReferences({ nodes: [node] }, data).nodes[0];
+    assert.equal(lookup(original).apiConfigId, rows.find(row => row.providerId === 'p').id);
+    assert.equal(lookup(original).lastText, 'old');
+    assert.equal(lookup({ ...original, providerId: '' }).apiConfigId, 'm');
+    const once = disk;
+    await importProviderSession(storage, 'session', list, assert.fail);
+    assert.equal(disk, once);
+    assert.doesNotMatch(disk, /secret-1|other-key/);
+});
+
+test('media readiness follows the chosen operation grants and connection', async () => {
+    const state = fixture();
+    await commitCutover(state, previewCutover(state, list), bridge, () => true);
+    const [provider] = state.providers;
+    const image = state.models[1];
+    assert.equal(mediaNeedsApproval(provider, image), false);
+    assert.equal(mediaNeedsApproval({ ...provider, endpoint: 'https://another.invalid' }, image), true);
+    provider.modelAccess.targets = provider.modelAccess.targets.filter(t => !t.url.endsWith('/images/edits'));
+    assert.equal(mediaNeedsApproval(provider, image), true);
+});
+
 test('legacy thinking hints are read once during migration, never from a new upstream alias', () => {
     const state = fixture();
     state.providers[0].endpoint = 'https://api.openai.com';
@@ -81,4 +116,44 @@ test('lazy workflow read keeps stale provider and unchanged source, converts zer
     assert.deepEqual(Object.values(restored.modelDrafts)[0], { temperature: 0, 'reasoning.enabled': false });
     assert.equal(restoreTextDraft(restored, state.models), restored);
     assert.equal(node.modelDrafts, undefined);
+});
+test('startup leaves variant-specific media and unfinished work on their original execution path', async () => {
+    for (const properties of [{ modelId: 'gpt-image-2' }, { protocolVariant: 'custom' }]) {
+        const data = fixture();
+        Object.assign(data.models[1], properties);
+        const disk = JSON.stringify(data);
+        await importProviderSession({ getItem: () => disk, setItem: assert.fail }, 'session', list, assert.fail);
+    }
+});
+test('one protected media site does not prevent an independent chat import or expose a missing site', async () => {
+    const data = fixture();
+    data.providers.push({ ...data.providers[0], id: 'media' });
+    data.models[1] = { ...data.models[1], modelId: 'gpt-image-2', providerIds: ['media'] };
+    data.models[2].providerIds = ['deleted'];
+    let disk = JSON.stringify(data);
+    const storage = { getItem: () => disk, setItem: (_, next) => { disk = next; }, waitForKey: async () => {} };
+    await importProviderSession(storage, 'session', list, bridge);
+    const result = JSON.parse(disk);
+    assert.ok(result.models[0].providerModelId);
+    assert.deepEqual(result.models[1], data.models[1]);
+    assert.ok(result.modelMigration.repairs.some(i => i.code === 'missing_provider' && i.modelId === 'bad'));
+    assert.equal(result.providers[1].modelAccess, undefined);
+});
+test('a changed published definition refreshes only its own grants without changing selection', async () => {
+    let disk = JSON.stringify(fixture());
+    const storage = { getItem: () => disk, setItem: (_, next) => { disk = next; }, waitForKey: async () => {} };
+    await importProviderSession(storage, 'session', list, bridge);
+    const next = JSON.parse(disk);
+    const model = next.models[0];
+    model.protocolVersion = 0;
+    model.modelApi.catalog.endpoints[0].url = 'https://relay.invalid/old';
+    model.lastSuccess = { version: 0 };
+    disk = JSON.stringify(next);
+    await importProviderSession(storage, 'session', list, bridge);
+    const refreshed = JSON.parse(disk).models[0];
+    assert.equal(refreshed.protocolId, model.protocolId);
+    assert.equal(refreshed.providerModelId, model.providerModelId);
+    assert.equal(refreshed.modelApi.catalog.endpoints[0].url, 'https://relay.invalid/v1/chat/completions');
+    assert.equal(refreshed.protocolVersion, 1);
+    assert.equal(refreshed.lastSuccess, undefined);
 });

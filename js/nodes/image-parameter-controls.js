@@ -1,3 +1,4 @@
+import { protocolCatalog } from '../features/model-api/index.js';
 import { resolveDeclarativeProtocolVariant } from '../features/execution/protocols/declarative-protocol-schema.js';
 import { getOpenAiImageCapabilities, OPENAI_GIF_FRAME_PARAMETERS } from '../features/execution/openai-image-capabilities.js';
 import { getGoogleImageCapabilities } from '../features/execution/google-image-capabilities.js';
@@ -28,7 +29,8 @@ const LABELS = {
     standard: '标准', hd: '高清', transparent: '透明', opaque: '不透明'
 };
 
-export function getImageParameterValues(protocol, modelId) {
+export function getImageParameterValues(protocol, modelId, model) {
+    if (model?.providerModelId) return protocolCatalog.get(model.protocolId)?.parameters || {};
     if (protocol === 'ttapi-openai') return DEFAULT_VALUES;
     if (protocol !== 'openai') return {};
     const capabilities = getOpenAiImageCapabilities(modelId);
@@ -95,12 +97,27 @@ export function renderImageParameterOptions(name, values, selected = '') {
     ).join('');
 }
 
-export function syncImageParameterControls(documentRef, id, protocol, modelId) {
-    const fields = getImageParameterValues(protocol, modelId);
+export function syncImageParameterControls(documentRef, id, protocol, modelId, model, data, provider) {
+    const fields = getImageParameterValues(protocol, modelId, model);
     for (const name of Object.keys(DEFAULT_VALUES)) {
         const values = fields[name] || [];
         const field = documentRef.getElementById(`${id}-${name}-field`);
         const control = documentRef.getElementById(`${id}-${name}`);
+        if (model?.providerModelId && control) {
+            const saved = control.value || data?.[name] || '';
+            const invalid = saved && saved !== 'auto' && !values.includes(saved);
+            field?.classList.toggle('hidden', !invalid && values.length === 0);
+            control.innerHTML = values.length ? renderImageParameterOptions(name, values, saved) : '<option value="">取消原值</option>';
+            if (invalid) {
+                const label = { quality: '质量', background: '背景', moderation: '审核' }[name];
+                control.add(new Option(`${provider?.name || model.providerId} · ${model.name} · ${label} ${LABELS[saved] || saved} 已不可用`, saved, true, true));
+            }
+            control.onchange = () => {
+                if (data) data[name] = control.value;
+                if (!values.length && !control.value) field?.classList.add('hidden');
+            };
+            continue;
+        }
         field?.classList.toggle('hidden', values.length === 0);
         if (control && values.length) control.innerHTML = renderImageParameterOptions(name, values, control.value);
     }

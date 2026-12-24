@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 import assert from 'node:assert/strict';
-import { reloadAppBrowser, withAppBrowser } from './helpers/app-browser.mjs';
+import { reloadAppBrowser, withAppBrowser } from './helpers/model-browser.mjs';
 
 test('an offscreen generator can run, save its output and show it when back in view', { timeout: 45000 }, async () => {
     const prompt = 'offscreen execution';

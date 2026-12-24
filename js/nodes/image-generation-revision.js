@@ -126,7 +126,7 @@ export function createImageGenerationRevisionApi({ state, documentRef, getActive
         const variantId = imageVariantId(model, protocol);
         const effectiveConfiguration = configuration ? resolveDeclarativeProtocolVariant(configuration, variantId).configuration : null;
         const parameters = effectiveConfiguration?.parameters || null;
-        const openAi = protocol === 'openai' ? getOpenAiImageCapabilities(model?.modelId) : null;
+        const openAi = protocol === 'openai' ? getOpenAiImageCapabilities(variantId) : null;
         const outputFormat = String(settings.protocolParams.output_format || '').trim().toLowerCase();
         const protocolParams = Object.fromEntries(Object.entries(settings.protocolParams).filter(([key, value]) => {
             if (key === 'prompt') return false; // Its upstream-first effective value is recorded below.
@@ -154,7 +154,7 @@ export function createImageGenerationRevisionApi({ state, documentRef, getActive
             ...size,
             ...(['openai', 'ttapi-openai'].includes(protocol) ? { quality: settings.quality, moderation: settings.moderation, background: settings.background } : {}),
             ...(['google', 'ttapi'].includes(protocol) ? {
-                search: settings.search && (protocol !== 'google' || getGoogleImageCapabilities(model?.modelId)?.search !== false)
+                search: settings.search && (protocol !== 'google' || getGoogleImageCapabilities(variantId)?.search !== false)
             } : {}),
             protocolParams, thinking: thinkingWireConfiguration(model, provider, protocol, node.data?.thinking),
             protocolWire: protocolWireConfiguration(effectiveConfiguration), customParams: compact(fromRole('params')),

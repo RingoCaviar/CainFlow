@@ -40,10 +40,18 @@ export function fixtureGateway(models, upstream) {
         const reply = result => Response.json({ result });
         const id = data.attemptId;
         if (action === 'open') {
-            const target = endpoints.find(e => e.id === data.endpointId && e.providerId === data.providerId);
+            const media = data.body?.operation === 'create' && data.endpointId.startsWith('create/');
+            const target = media ? { url: decodeURIComponent(data.endpointId.slice(7)), protocolId: data.protocolId } :
+                endpoints.find(e => e.id === data.endpointId && e.providerId === data.providerId);
             if (!target || target.protocolId !== data.protocolId) throw Error('Unexpected test endpoint');
             const headers = { 'Content-Type': 'application/json', 'X-Target-URL-B64': btoa(target.url) };
-            const response = await upstream('/proxy', { method: 'POST', body: JSON.stringify(data.body), headers, signal: options.signal });
+            let payload = JSON.stringify(media ? data.body.json : data.body);
+            if (media && data.body.multipart) {
+                const bytes = Uint8Array.from(atob(data.body.multipart), c => c.charCodeAt(0));
+                payload = await new Response(bytes, { headers: { 'content-type': data.body.contentType } }).formData();
+                delete headers['Content-Type'];
+            }
+            const response = await upstream('/proxy', { method: 'POST', body: payload, headers, signal: options.signal });
             const status = response.status ?? (response.ok ? 200 : 500);
             const type = response.headers?.get?.('content-type') ?? 'application/json';
             let raw;

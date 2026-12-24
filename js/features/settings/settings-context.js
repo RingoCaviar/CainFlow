@@ -102,9 +102,13 @@ export function createSettingsContext({
 
     const store = {
         constants,
+        pendingKeys: new Map(),
+        activeProviderId: '',
         providerCollapseState: new Map(),
         modelCollapseState: new Map(),
         modelFetchDialogState: {
+            selected: new Set(),
+            task: '',
             providerId: '',
             models: [],
             query: '',

@@ -25,6 +25,7 @@ export function resolveSizeIntent({ resolution, aspect, customWidth, customHeigh
 }
 
 export function mediaProfile(model, provider) {
+    if (model?.providerModelId) return {};
     const profiles = model?.mediaProfiles;
     return profiles && Object.hasOwn(profiles, provider?.id) ? profiles[provider.id] : {};
 }

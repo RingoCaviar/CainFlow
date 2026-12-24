@@ -1,0 +1,22 @@
+{
+  "id": "veo-openai",
+  "name": "OpenAI 视频",
+  "version": 1,
+  "task": "video",
+  "adapter": "veo-openai",
+  "path": "/v1/videos",
+  "method": "POST",
+  "auth": "bearer",
+  "request": {},
+  "output": {},
+  "encodes": [],
+  "completion": "poll",
+  "poll": "/v1/videos/{taskId}",
+  "download": "/v1/videos/{taskId}/content",
+  "parameters": {
+    "seconds": [
+      5,
+      10
+    ]
+  }
+}

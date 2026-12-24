@@ -109,8 +109,8 @@ export function resolveImageGenerationInputContract(state, node) {
         .find(([key, parameter]) => (parameter?.id || key) === 'referenceImages') || [];
     const supportsReferences = reference?.inputPort === true && reference.portType === 'image'
         && (!Array.isArray(reference.taskTypes) || reference.taskTypes.includes('image'));
-    const openAi = protocolId === 'openai' ? getOpenAiImageCapabilities(model.modelId) : null;
-    const google = protocolId === 'google' ? getGoogleImageCapabilities(model.modelId) : null;
+    const openAi = protocolId === 'openai' ? getOpenAiImageCapabilities(imageVariantId(model)) : null;
+    const google = protocolId === 'google' ? getGoogleImageCapabilities(imageVariantId(model)) : null;
     const modelMaximum = (openAi || google)?.maxReferences;
     // The original built-in port count is the fallback for models without a
     // known limit. An override or variant can still impose its own lower cap.

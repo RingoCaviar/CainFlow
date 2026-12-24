@@ -1,0 +1,27 @@
+{
+  "id": "openai-responses",
+  "name": "OpenAI Responses",
+  "version": 1,
+  "task": "chat",
+  "adapter": "openai-responses",
+  "path": "/v1/responses",
+  "method": "POST",
+  "auth": "bearer",
+  "request": {},
+  "output": {},
+  "encodes": [
+    "chat",
+    "instructions",
+    "stream",
+    "tools",
+    "image",
+    "file",
+    "search.web",
+    "temperature",
+    "topP",
+    "maxOutputTokens",
+    "json",
+    "json_schema"
+  ],
+  "completion": "terminal"
+}

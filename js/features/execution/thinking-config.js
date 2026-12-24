@@ -74,7 +74,7 @@ export function getLegacyThinkingCapability({ model = {}, provider = {}, task = 
     const official = task === 'chat' ? legacyOpenAIThinking({ model, provider, protocol }) : null;
     const host = getThinkingHost(provider, protocol);
     const googleImage = task === 'image' && protocol === 'google' && host === 'generativelanguage.googleapis.com'
-        ? getGoogleImageCapabilities(model.modelId)
+        ? getGoogleImageCapabilities(model.providerModelId ? '' : model.modelId)
         : undefined;
     const googleProfile = googleImage?.thinkingLevels.includes('medium') ? 'google-image-extended'
         : googleImage?.thinkingLevels.length ? 'google-image' : '';

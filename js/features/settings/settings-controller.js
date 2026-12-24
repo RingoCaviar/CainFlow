@@ -4,14 +4,15 @@
 import { getModelProviderIds } from '../execution/provider-request-utils.js';
 import { createSettingsContext } from './settings-context.js';
 import { mountModelLibrary } from './model-library.js';
-import { mountModelCutover } from './model-cutover.js';
+import { createSettingsRemoval } from './settings-removal.js';
+import { createProviderWorkspace } from './provider-workspace.js';
+import { importProviderSession } from './provider-import.js';
 import { createSettingsDialogs } from './settings-dialogs.js';
 import { createProviderSettings } from './provider-settings.js';
 import { createModelSettings } from './model-settings.js';
 import { createProxyNetworkSettings } from './proxy-network-settings.js';
 import { createGeneralSettings } from './general-settings.js';
 import { createBackdropDismissalGuard } from './backdrop-dismissal.js';
-import { isKnownModelProtocol } from '../execution/model-protocol-registry.js';
 import { createSettingsCloseCoordinator } from './settings-close-coordinator.js';
 
 export function createSettingsControllerApi(options) {
@@ -22,8 +23,10 @@ export function createSettingsControllerApi(options) {
     let proxyNetworkSettingsApi = null;
     let generalSettingsApi = null;
     let navigateToModelSettings = () => {};
+    let setup;
 
     const getDeps = () => ({
+        setup,
         getModelProviderIds,
         getVisibleSettingsProviders: (...args) => providerSettingsApi.getVisibleSettingsProviders(...args),
         getSafeProviderName: (...args) => providerSettingsApi.getSafeProviderName(...args),
@@ -31,9 +34,8 @@ export function createSettingsControllerApi(options) {
         modelAlreadyExists: (...args) => modelSettingsApi.modelAlreadyExists(...args),
         getFetchedModelTaskTypeLabel: (...args) => modelSettingsApi.getFetchedModelTaskTypeLabel(...args),
         getModelCompatibilityFormatLabel: (...args) => modelSettingsApi.getModelCompatibilityFormatLabel(...args),
-        addFetchedModel: (...args) => modelSettingsApi.addFetchedModel(...args),
         fetchProviderModels: (...args) => modelSettingsApi.fetchProviderModels(...args),
-        renderModels: (...args) => modelSettingsApi.renderModels(...args),
+        renderModels: () => setup.render(),
         updateAllNodeModelDropdowns: (...args) => modelSettingsApi.updateAllNodeModelDropdowns(...args)
     });
 
@@ -48,15 +50,15 @@ export function createSettingsControllerApi(options) {
         modelSettingsApi.collapseAllModelConfigCards();
     }
 
-    function initSettingsUI({ settingsModalApi, protocolDeveloperPanelApi }) {
+    function initSettingsUI({ settingsModalApi }) {
         const { documentRef, settingsModal, modelsList, state, showToast, saveState, windowRef } = ctx;
         const refreshModels = () => {
-            providerSettingsApi.renderProviders();
-            modelSettingsApi.renderModels();
+            setup.render();
             modelSettingsApi.updateAllNodeModelDropdowns();
         };
+        setup = createProviderWorkspace(ctx, store, dialogs, modelSettingsApi);
+        const removal = createSettingsRemoval(ctx, store, refreshModels);
         mountModelLibrary(ctx, refreshModels);
-        mountModelCutover(ctx, modelSettingsApi.getProviderModelListUrl, refreshModels);
         const backdropDismissal = createBackdropDismissalGuard({
             overlay: settingsModal,
             panel: settingsModal.querySelector('.modal-panel')
@@ -81,42 +83,38 @@ export function createSettingsControllerApi(options) {
         }
 
         const closeCoordinator = createSettingsCloseCoordinator({
-            getModels: () => state.models,
-            isKnownModelProtocol,
-            guideIncompleteModel: (model, count) => {
-                activateSettingsTab('api');
-                modelSettingsApi.collapseAllModelConfigCards();
-                store.modelCollapseState.set(model.id, false);
-                modelSettingsApi.renderModels();
-                showToast(`还有 ${count} 个模型未选择兼容格式，请完成后再关闭设置。`, 'warning', 8000);
-                windowRef.requestAnimationFrame(() => {
-                    const card = modelsList.querySelector(`[data-model-id="${model.id}"]`);
-                    card?.scrollIntoView?.({ block: 'center' });
-                    card?.querySelector?.('select[data-field="protocol"]')?.focus?.();
-                });
-            },
             closeTopSettingsOverlay: dialogs.closeTopSettingsOverlay,
-            closeSettingsOverlays: dialogs.closeAllSettingsOverlays,
+            closeSettingsOverlays: () => {
+                removal.reset();
+                setup.reset();
+                dialogs.closeAllSettingsOverlays();
+            },
             closeSettingsModal: () => settingsModalApi.closeSettingsModal(),
             pauseNotificationAudio: () => state.notificationAudio?.pause()
         });
-        const requestCloseSettings = (options) => closeCoordinator.requestCloseSettings(options);
-        const handleEscape = () => closeCoordinator.handleEscape();
-        function focusConfigurationTarget(target = {}) {
-            if (target.providerId) {
-                store.providerCollapseState.set(target.providerId, false);
-                providerSettingsApi.renderProviders();
-            } else if (target.modelId) {
-                store.modelCollapseState.set(target.modelId, false);
-                modelSettingsApi.renderModels();
+        const requestCloseSettings = (options) => {
+            if (setup.busy) return { closed: false };
+            return closeCoordinator.requestCloseSettings(options);
+        };
+        const handleEscape = () => {
+            const matches = documentRef.getElementById('provider-matches');
+            if (matches && !matches.hidden) {
+                matches.hidden = true;
+                documentRef.getElementById('provider-search').focus();
+                return { closed: false, overlayClosed: true };
             }
+            return dialogs.closeTopSettingsOverlay() ? { closed: false, overlayClosed: true } : requestCloseSettings();
+        };
+        function focusConfigurationTarget(target = {}) {
+            const model = state.models.find(m => m.id === target.modelId);
+            setup.select(target.providerId || model?.providerId || store.activeProviderId, model?.providerModelId || model?.id);
             queueMicrotask(() => {
                 if (settingsModal.classList.contains('hidden')) return;
-                const attribute = target.providerId ? 'data-provider-id' : 'data-model-id';
-                const id = target.providerId || target.modelId;
-                const card = id && [...documentRef.querySelectorAll(`[${attribute}]`)].find(item => item.getAttribute(attribute) === id);
+                const card = target.providerId ? documentRef.getElementById('provider-connection') :
+                    model && [...modelsList.querySelectorAll('[data-model-id]')].find(item =>
+                        item.dataset.modelId === (model.providerModelId || model.id));
                 const field = card && [...card.querySelectorAll('[data-field]')].find(item => item.dataset.field === target.field && item.type !== 'checkbox');
-                const focus = field || card?.querySelector('.provider-multiselect-trigger, input, select, button') || documentRef.getElementById(state.providers.length ? 'btn-add-model' : 'btn-add-provider');
+                const focus = field || card?.querySelector('select, input, button') || documentRef.getElementById(state.providers.length ? 'btn-add-model' : 'btn-add-provider');
                 (card || focus)?.scrollIntoView?.({ block: 'center' });
                 focus?.focus?.();
             });
@@ -135,34 +133,7 @@ export function createSettingsControllerApi(options) {
         };
 
         // 协议编辑按钮
-        let protocolEditButton = null;
-
-        documentRef.getElementById('btn-settings').addEventListener('click', (event) => {
-            settingsModalApi.openSettingsModal();
-
-            // 按住 Ctrl 键时，在设置面板底部显示协议编辑按钮
-            if (event.ctrlKey && protocolDeveloperPanelApi) {
-                if (!protocolEditButton) {
-                    const footer = settingsModal.querySelector('.modal-footer .footer-right');
-                    if (footer) {
-                        protocolEditButton = documentRef.createElement('button');
-                        protocolEditButton.id = 'btn-open-protocol-dev';
-                        protocolEditButton.className = 'btn btn-primary btn-sm';
-                        protocolEditButton.textContent = '🛠️ 协议编辑';
-                        protocolEditButton.style.marginLeft = '8px';
-                        protocolEditButton.addEventListener('click', () => {
-                            protocolDeveloperPanelApi.openPanel();
-                        });
-                        footer.appendChild(protocolEditButton);
-                    }
-                }
-                if (protocolEditButton) {
-                    protocolEditButton.style.display = 'inline-block';
-                }
-            } else if (protocolEditButton) {
-                protocolEditButton.style.display = 'none';
-            }
-        });
+        documentRef.getElementById('btn-settings').addEventListener('click', () => settingsModalApi.openSettingsModal());
         documentRef.getElementById('settings-close').addEventListener('click', () => {
             requestCloseSettings();
         });
@@ -193,24 +164,19 @@ export function createSettingsControllerApi(options) {
             });
         });
 
-        documentRef.getElementById('btn-add-provider').addEventListener('click', () => {
-            providerSettingsApi.addProvider();
-        });
-
-        documentRef.getElementById('btn-add-model').addEventListener('click', () => {
-            modelSettingsApi.addModel(settingsModal.dataset.newModelTask);
-        });
+        documentRef.getElementById('btn-add-provider').addEventListener('click', setup.addProvider);
     }
 
     return {
         openModelSettings: target => navigateToModelSettings(target),
+        importProviders: (storage, key) => importProviderSession(storage, key, modelSettingsApi.getProviderModelListUrl),
         initProxyPanel: proxyNetworkSettingsApi.initProxyPanel,
         checkNetworkConnectivity: proxyNetworkSettingsApi.checkNetworkConnectivity,
         checkNetworkProxyMismatch: proxyNetworkSettingsApi.checkNetworkProxyMismatch,
         syncProxyToServer: proxyNetworkSettingsApi.syncProxyToServer,
         collapseAllConfigCards,
-        renderProviders: providerSettingsApi.renderProviders,
-        renderModels: modelSettingsApi.renderModels,
+        renderProviders: () => setup?.render(),
+        renderModels: () => setup?.render(),
         playNotificationSound: generalSettingsApi.playNotificationSound,
         renderGeneralSettings: generalSettingsApi.renderGeneralSettings,
         updateImageSaveWarnings: generalSettingsApi.updateImageSaveWarnings,

@@ -1,4 +1,5 @@
-import { isUncertainDelivery, linkModelDiagnostics, parseMediaResponse, requestAccess, requestMedia, saveMediaResponse } from './provider-access.js';
+import { recordModelDelivery } from './model-runtime.js';
+import { isUncertainDelivery, linkModelDiagnostics, parseMediaResponse, requestAccess, requestMedia, saveMediaResponse, checkMediaRejection } from './provider-access.js';
 import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl, originalFileRequestHeaders } from '../workflow/file-import.js';
 import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileMime, modelFileRejection, prepareModelFileAttachments, previewFileAttachments } from './model-file-attachments.js';
 import { normalizeVisualStyle, resolveVisualStyle, visualStyleKey, VISUAL_STYLE_FIELDS } from '../visual-style/visual-style.js';
@@ -343,9 +344,10 @@ export function createExecutionCoreApi({
     async function runRequestWithRetries(requestFn, {
         label,
         signal,
+        retry = true,
         onRetry = () => {}
     } = {}) {
-        const maxRetries = getConcurrentRequestRetryLimit();
+        const maxRetries = retry ? getConcurrentRequestRetryLimit() : 0;
         let attempt = 0;
         while (true) {
             if (signal?.aborted) {
@@ -904,7 +906,7 @@ export function createExecutionCoreApi({
 
     async function parseJsonResponseOrThrow(response, context = {}) {
         const contentType = String(response.headers.get('content-type') || '').toLowerCase();
-        return parseMediaResponse(response, text => parseResponseText(response, context, contentType, text));
+        return parseMediaResponse(response, text => parseResponseText(response, context, contentType, text), context.modelCfg);
     }
 
     async function parseResponseText(response, context, contentType, rawText) {
@@ -1655,7 +1657,7 @@ export function createExecutionCoreApi({
     function renderVideoGenerateRequestPreview(node, inputs, prompt, { modelCfg, apiCfg, protocol, declaredProtocol }) {
         const { id } = node;
         const protocolParams = videoParameters({ model: modelCfg, provider: apiCfg, prompt, inputs, settings: node.data || {} });
-        const declaredPlan = isDeclaredVideoProtocol(declaredProtocol)
+        const declaredPlan = !modelCfg?.providerModelId && isDeclaredVideoProtocol(declaredProtocol)
             ? compileVideoProtocol({
                 protocol: declaredProtocol,
                 endpoint: apiCfg.endpoint,
@@ -2512,7 +2514,7 @@ export function createExecutionCoreApi({
     }
 
     async function executeProductRetouchImage(node, { model, settings, reference, workflowId, prompt }, signal) {
-        const inputFidelity = getOpenAiImageCapabilities(model.modelId)?.inputFidelities.includes('high') ? 'high' : undefined;
+        const inputFidelity = getOpenAiImageCapabilities(imageVariantId(model))?.inputFidelities.includes('high') ? 'high' : undefined;
         const { image } = await nodeHandlers.ImageGenerate(node, { referenceImages: [reference] }, signal, {
             preparedImageRequest: {
                 prompt,
@@ -2817,6 +2819,7 @@ export function createExecutionCoreApi({
                                 const rejection = modelFileRejection(attachments, response.status);
                                 if (rejection) throw fileAttachmentError(rejection);
                                 const t = attachments.length ? '' : await response.text();
+                                checkMediaRejection(modelCfg, response, t);
                                 result = await recoverImageResultFromFailedResponse(t, response.headers.get('content-type') || '', {
                                     apiCfg,
                                     modelCfg,
@@ -2870,6 +2873,7 @@ export function createExecutionCoreApi({
                         const nextGenerationIndex = index + 1;
                         markConcurrentRequestStatus(index, 'running');
                         return runRequestWithRetries(() => runSingleGeneration(nextGenerationIndex), {
+                            retry: !modelCfg.providerModelId,
                             label: generationCount > 1
                                 ? `图片生成 ${modelCfg.name} (${nextGenerationIndex}/${generationCount})`
                                 : `图片生成 ${modelCfg.name}`,
@@ -2924,6 +2928,7 @@ export function createExecutionCoreApi({
                     if (!prepared && !singleRetry && !executionContext.concurrentExecution) {
                         commitImageGenerateOutputs(node, completedImages, prompt, signal);
                         node.isSucceeded = true;
+                        if (completedImages.length === generationCount) recordModelDelivery(modelCfg, apiCfg);
                         await refreshDependentImageResizePreviews(id);
                         connectionProjection?.nodeGeometryChanged(id);
                     }
@@ -2986,6 +2991,7 @@ export function createExecutionCoreApi({
                             const rejection = modelFileRejection(attachments, response.status);
                             if (rejection) throw fileAttachmentError(rejection);
                             const t = attachments.length ? '' : await response.text();
+                            checkMediaRejection(modelCfg, response, t);
                             const recoveredResult = await recoverImageResultFromFailedResponse(t, response.headers.get('content-type') || '', {
                                 apiCfg,
                                 modelCfg,
@@ -3056,6 +3062,7 @@ export function createExecutionCoreApi({
                     if (getImageHistorySidebarActive()) renderHistoryList();
                     if (nextGenerationIndex === generationCount) {
                         commitImageGenerateOutputs(node, replacement, prompt, signal);
+                        if (replacement.length === generationCount) recordModelDelivery(modelCfg, apiCfg);
                         await refreshDependentImageResizePreviews(id);
                     }
                 }

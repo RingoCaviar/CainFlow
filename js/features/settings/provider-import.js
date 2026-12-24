@@ -1,0 +1,131 @@
+import { getOpenAiImageCapabilities } from '../execution/openai-image-capabilities.js';
+import { getModelProviderIds, normalizeProviderType } from '../execution/provider-request-utils.js';
+import { commitCutover, previewCutover } from './model-cutover.js';
+import { createHttpBridge, preflightModelMigration, protocolCatalog } from '../model-api/index.js';
+
+const chat = new Map([['openai', 'openai-chat'], ['responses', 'openai-responses'], ['google', 'google-generate-content']]);
+
+function splitBindings(models, providers, protectedSites) {
+    const result = [], groups = new Map(), mapping = [], repairs = [];
+    for (const row of models) {
+        const sites = getModelProviderIds(row);
+        if (row.providerModelId || sites.some(id => protectedSites.has(id))) {
+            result.push(row);
+            continue;
+        }
+        if (!sites.length || !row.modelId || sites.some(id => !providers.some(p => p.id === id))) {
+            repairs.push({ modelId: row.id, code: !row.modelId ? 'missing_upstream_model' : 'missing_provider' });
+            result.push(row);
+            continue;
+        }
+        for (const providerId of sites) {
+            const key = JSON.stringify([providerId, row.modelId]);
+            const group = groups.get(key) || { id: 'import-' + encodeURIComponent(key), rows: new Map() };
+            groups.set(key, group);
+            const id = sites.length === 1 ? row.id : 'site-' + encodeURIComponent(JSON.stringify([row.id, providerId]));
+            const binding = row.modelApi?.bindings?.[providerId];
+            const deployment = row.modelApi?.catalog?.deployments?.find(d => d.id === binding?.deploymentId);
+            const endpoint = row.modelApi?.catalog?.endpoints?.find(e => e.id === deployment?.defaultEndpointId);
+            const protocol = row.taskType === 'chat' ? chat.get(row.protocol) : row.protocol;
+            const known = protocolCatalog.get(protocol)?.task === row.taskType &&
+                (!row.modelApi || (deployment?.upstreamModelId === row.modelId && deployment?.providerId === providerId &&
+                endpoint?.protocolId === protocol && !endpoint.encoding && deployment.endpointIds.length === 1));
+            const previous = group.rows.get(row.taskType);
+            const model = previous || { ...row, id, providerId, providerIds: [providerId], providerModelId: group.id,
+                protocolId: known ? protocol : '' };
+            if (!previous) {
+                model.imports = [];
+                group.rows.set(row.taskType, model);
+                result.push(model);
+            }
+            if (!known || model.protocolId !== protocol) {
+                model.protocolId = '';
+                repairs.push({ providerId, modelId: id, code: previous ? 'conflicting_protocol' : 'missing_protocol' });
+            }
+            mapping.push({ from: row.id, providerId, to: model.id, taskType: row.taskType,
+                deploymentId: binding?.deploymentId });
+            model.imports.push({ id: row.id, deploymentId: binding?.deploymentId, single: sites.length === 1 });
+        }
+    }
+    return { models: result, mapping, repairs };
+}
+
+export async function importProviderSession(storage, key, listUrl, bridge = createHttpBridge()) {
+    const raw = storage.getItem(key);
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    if (!Array.isArray(data?.providers) || !Array.isArray(data.models) ||
+        !data.providers.some(p => p.apikey || p.modelAccess?.targets?.length)) return;
+    const imported = data.modelMigration?.providerImport;
+    const refresh = new Set(data.models.filter(row => {
+        const definition = protocolCatalog.get(row.protocolId);
+        return row.providerModelId && definition && definition.version !== row.protocolVersion;
+    }).map(row => row.providerId));
+    if (!refresh.size && (imported || (data.models.length && data.models.every(row => row.providerModelId)))) return;
+    const original = { models: data.models, providers: data.providers };
+    // Don't rotate a shared grant while an existing media job still depends on it.
+    // Legacy profiles and model-specific media variants need an equivalent published definition.
+    const pendingMedia = data.models.filter(m => !m.providerModelId && m.taskType !== 'chat' &&
+        (m.mediaProfiles || m.protocolVariant || m.variant || protocolCatalog.get(m.protocol)?.task !== m.taskType ||
+        (m.protocol === 'openai' && getOpenAiImageCapabilities(m.modelId)) || m.taskType === 'video'));
+    const protectedSites = new Set(pendingMedia.flatMap(getModelProviderIds));
+    for (const node of data.nodes || []) {
+        const binding = node.mediaTaskBinding || node.data?.mediaTaskBinding;
+        if (!binding) continue;
+        if (!binding.providerId) return;
+        protectedSites.add(binding.providerId);
+    }
+    // Explicit deployments without desktop access records belong to a separate execution context.
+    // They cannot safely be replaced with locally generated grants.
+    for (const row of data.models) {
+        if (row.modelApi && !row.providerModelId) {
+            for (const id of getModelProviderIds(row)) {
+                if (!data.providers.find(provider => provider.id === id)?.modelAccess) protectedSites.add(id);
+            }
+        }
+    }
+    // Keep all bindings of a shared legacy row together until every one can be converted.
+    let size;
+    do {
+        size = protectedSites.size;
+        for (const row of data.models) {
+            const sites = getModelProviderIds(row);
+            if (sites.some(id => protectedSites.has(id))) sites.forEach(id => protectedSites.add(id));
+        }
+    } while (size !== protectedSites.size);
+    if (data.providers.every(site => protectedSites.has(site.id))) return;
+    const preflight = preflightModelMigration(original, { previous: data.modelMigration?.backup });
+    if (preflight.status === 'paused') throw new Error('无法读取旧配置，已停止导入');
+    const { models, mapping, repairs } = imported
+        ? { models: data.models, mapping: imported.mapping, repairs: [...(data.modelMigration.repairs || [])] }
+        : splitBindings(data.models, data.providers, protectedSites);
+    const providers = data.providers.map(p => ({ ...p, type: normalizeProviderType(p.type, p) }));
+    const next = { providers, models, modelMigration: data.modelMigration };
+    for (const site of data.providers) {
+        if (imported && !refresh.has(site.id)) continue;
+        if (protectedSites.has(site.id)) {
+            repairs.push({ providerId: site.id, code: 'retained_legacy' });
+            continue;
+        }
+        if (!site.apikey && !site.modelAccess?.targets?.length) {
+            repairs.push({ providerId: site.id, code: 'credential_required' });
+            continue;
+        }
+        try {
+            const plan = previewCutover(next, listUrl, site.id);
+            if (plan.batches[0].targets.some(t => new URL(t.url).origin !== new URL(site.endpoint).origin)) {
+                throw new Error('origin_changed');
+            }
+            await commitCutover(next, plan, bridge, () => true, '', { guided: true, atomic: true });
+        } catch {
+            repairs.push({ providerId: site.id, code: 'credential_required' });
+            const provider = next.providers.find(p => p.id === site.id);
+            if (provider.modelAccess) provider.modelAccess = { targets: [] };
+        }
+    }
+    next.modelMigration = { ...next.modelMigration, schemaVersion: 1, backup: data.modelMigration?.backup || preflight.snapshot,
+        providerImport: { version: 1, mapping }, repairs: [...new Map(repairs.map(item => [JSON.stringify(item), item])).values()] };
+    if (storage.getItem(key) !== raw) throw new Error('导入期间配置已变化');
+    storage.setItem(key, JSON.stringify({ ...data, ...next }));
+    await storage.waitForKey(key, { rollbackTo: raw });
+}

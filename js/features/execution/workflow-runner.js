@@ -1687,6 +1687,12 @@ export function createWorkflowRunnerApi({
         }
     }
 
+    function requiresExplicitRetry(node, error) {
+        if (error?.modelApiFailure) return true;
+        const id = documentRef.getElementById(`${node.id}-apiconfig`)?.value || node.apiConfigId || node.data?.apiConfigId;
+        return !!id && state.models?.some(model => model.id === id && model.providerModelId);
+    }
+
     function getConcurrentRequestRetryLimit() {
         if (state.autoRetry !== true) return 0;
         const retries = parseInt(state.maxRetries, 10);
@@ -1738,7 +1744,7 @@ export function createWorkflowRunnerApi({
                 const isRetryableRequestError = !!error?.serverResponse ||
                     error?.name === 'TypeError' ||
                     /failed to fetch|networkerror/i.test(String(error?.message || ''));
-                if (node.remoteTaskSubmitted || error?.deliveryStage || !isRetryableRequestError) {
+                if (requiresExplicitRetry(node, error) || node.remoteTaskSubmitted || error?.deliveryStage || !isRetryableRequestError) {
                     markRequestRange('failed', { onlyRunning: true, error });
                     throw error;
                 }
@@ -3169,7 +3175,7 @@ export function createWorkflowRunnerApi({
                                 originalFailures.add(nid);
                                 collectDownstreamNodeIds(plan, nid).forEach(id => blockedByOriginal.add(id));
                             }
-                            if (node.remoteTaskSubmitted || err.deliveryStage || isUncertainDelivery(err) || node.seedreamRequestSubmitted || err.fileImportFailure || plan.imageBatch || !state.autoRetry || plan.agentSequential || plan.imageRetryNodeId) {
+                            if (requiresExplicitRetry(node, err) || node.remoteTaskSubmitted || err.deliveryStage || isUncertainDelivery(err) || node.seedreamRequestSubmitted || err.fileImportFailure || plan.imageBatch || !state.autoRetry || plan.agentSequential || plan.imageRetryNodeId) {
                                 showToast(`「${nodeTitle}」出错: ${errorMsg}`, 'error', 5000);
                                 terminatedByError = true;
                                 if (!plan.imageBatch && !err.fileImportFailure) session.stopped = true;

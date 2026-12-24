@@ -1,0 +1,332 @@
+import { createHttpBridge } from '../model-api/index.js';
+import { onModelDelivery } from '../execution/model-runtime.js';
+import { addProviderModels, providerModels, renderProviderModels } from './provider-models.js';
+import { commitCutover, previewCutover, saveAuthorizedSettings } from './model-cutover.js';
+
+const catalogOf = provider => provider?.modelAccess?.targets?.find(t => t.operation === 'models');
+
+export function createProviderWorkspace(ctx, store, dialogs, models) {
+    const { state, documentRef: doc, providersList, modelsList } = ctx;
+    const panel = doc.getElementById('provider-connection');
+    const bridge = createHttpBridge(ctx.fetchImpl);
+    onModelDelivery(({ id, providerId, success }) => {
+        const row = state.models.find(m => m.id === id && m.providerId === providerId);
+        const site = state.providers.find(p => p.id === providerId);
+        if (!row || row.protocolId !== success.protocolId || site?.connectionVersion !== success.connection) return;
+        row.lastSuccess = success;
+        ctx.saveState();
+    });
+    let expanded, proposedRows;
+    let editing = false, draft, revision = 0, pending = Promise.resolve(true), writing = 0;
+    const current = () => state.providers.find(p => p.id === store.activeProviderId);
+    const search = doc.getElementById('provider-search');
+    const matches = doc.getElementById('provider-matches');
+    let cursor = -1;
+    search.oninput = () => {
+        const query = search.value.trim().toLowerCase();
+        cursor = -1;
+        matches.replaceChildren();
+        matches.hidden = !query;
+        if (!query) return;
+        function result(label, providerId, modelId) {
+            const button = doc.createElement('button');
+            button.className = 'btn btn-ghost';
+            button.textContent = label;
+            button.onclick = () => {
+                if (writing) return;
+                select(providerId, modelId);
+                const target = modelId ? modelsList.querySelector('[aria-expanded=true]') : panel.querySelector('input');
+                target?.focus();
+                target?.scrollIntoView({ block: 'nearest' });
+            };
+            matches.append(button);
+        }
+        for (const provider of state.providers) {
+            if (provider.name.toLowerCase().includes(query)) result(provider.name, provider.id);
+            for (const group of providerModels(state.models, provider.id)) {
+                if ([group.name, group.modelId].some(value => value?.toLowerCase().includes(query))) {
+                    result([group.name, group.modelId, provider.name].join(' · '), provider.id, group.id);
+                }
+            }
+        }
+        if (!matches.childElementCount) matches.textContent = '无匹配结果';
+    };
+    search.onkeydown = event => {
+        const items = matches.children;
+        if (event.key === 'Escape' && !matches.hidden) {
+            event.stopPropagation();
+            matches.hidden = true;
+        }
+        if (matches.hidden || !items.length) return;
+        if (event.key === 'Enter') return items[Math.max(cursor, 0)].click();
+        if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+        event.preventDefault();
+        cursor = (Math.max(cursor, event.key === 'ArrowUp' ? 0 : -1) +
+            (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        for (const item of items) item.classList.toggle('btn-secondary', item === items[cursor]);
+        items[cursor].scrollIntoView({ block: 'nearest' });
+    };
+    const message = text => { panel.querySelector('output').textContent = text; };
+
+    function queue(write) {
+        writing++;
+        pending = pending.then(write).catch(() => {
+            message('保存失败，请检查本机存储后重试。');
+            return false;
+        }).finally(() => writing--);
+        return pending;
+    }
+
+    async function persist(provider, proposed, key = '') {
+        const providers = state.providers.filter(p => p.id !== provider.id);
+        const index = state.providers.findIndex(p => p.id === provider.id);
+        providers.splice(index < 0 ? providers.length : index, 0, provider);
+        const next = { providers, models: state.models, modelMigration: state.modelMigration };
+        const plan = previewCutover(next, models.getProviderModelListUrl, provider.id, false, proposed);
+        const catalog = plan.batches[0]?.targets.find(t => t.operation === 'models');
+        if (!catalog || plan.batches[0].targets.some(t => new URL(t.url).origin !== new URL(provider.endpoint).origin)) {
+            throw new Error('invalid_target');
+        }
+        await commitCutover(next, plan, bridge, async () => {
+            const previous = { providers: state.providers, models: state.models, modelMigration: state.modelMigration };
+            Object.assign(state, next);
+            try {
+                if (!await saveAuthorizedSettings(ctx.saveState)) throw new Error('storage');
+                return true;
+            } catch (error) {
+                Object.assign(state, previous);
+                throw error;
+            }
+        }, key, { guided: true, atomic: true });
+        models.updateAllNodeModelDropdowns();
+    }
+
+    function saveConnection() {
+        if (!editing) return pending;
+        const id = store.activeProviderId;
+        const { endpoint, name, apikey } = draft;
+        if (!/^https?:\/\//i.test(endpoint) || !URL.canParse(endpoint) || /[?#\\\s]/.test(endpoint) ||
+            new URL(endpoint).username || new URL(endpoint).password) {
+            message('请填写完整的 HTTP 或 HTTPS 服务地址。');
+            return Promise.resolve(false);
+        }
+        if (!apikey && (!catalogOf(current()) || current().endpoint !== endpoint)) {
+            message('请为此地址填写 API 密钥。');
+            return Promise.resolve(false);
+        }
+        const version = revision;
+        return queue(async () => {
+            if (version !== revision || !editing) return true;
+            const old = current();
+            const type = new URL(endpoint).hostname === 'generativelanguage.googleapis.com' ? 'google' : 'openai';
+            const provider = { type, autoComplete: true, ...old, id, name: name || new URL(endpoint).host,
+                endpoint, connectionVersion: (old?.connectionVersion || 0) + (apikey || old?.endpoint !== endpoint ? 1 : 0) };
+            if (old?.endpoint !== endpoint) delete provider.responsesEndpoint;
+            await persist(provider, state.models, apikey);
+            if (version === revision) {
+                editing = false;
+                draft = undefined;
+                render();
+            }
+            return true;
+        });
+    }
+
+    async function reveal(provider, copy) {
+        const { version, ...catalog } = catalogOf(provider);
+        const { result, error } = await bridge({ action: 'revealProviderKey', data: { providerId: provider.id, catalog, version } });
+        if (provider !== current() || editing) return;
+        if (error || !result) return message('无法读取密钥，请重新填写。');
+        if (copy) {
+            await ctx.windowRef.navigator.clipboard.writeText(result);
+            return;
+        }
+        const input = panel.querySelector('[data-field=apikey]');
+        input.type = 'text';
+        input.value = result;
+        panel.querySelector('.key-reveal').textContent = '隐藏';
+    }
+
+    function renderConnection(provider) {
+        const ready = !!catalogOf(provider);
+        editing = editing || !ready;
+        if (editing && !draft) draft = { endpoint: provider?.endpoint || '', name: provider?.name || '', apikey: '' };
+        panel.innerHTML = `
+            <label>供应商名称<input data-field="name" autocomplete="off" placeholder="默认使用站点名称"></label>
+            <label>服务地址<input data-field="endpoint" type="url" placeholder="https://example.com" autocomplete="off"></label>
+            <label>API 密钥<input data-field="apikey" type="password" autocomplete="new-password"></label>
+            <div class="provider-controls" ${editing ? 'hidden' : ''}>
+                <button class="btn btn-secondary btn-sm key-reveal">查看</button>
+                <button class="btn btn-secondary btn-sm key-copy">复制</button>
+                <button class="btn btn-ghost btn-sm key-replace">编辑连接</button>
+            </div>
+            <output role="alert"></output>
+            <div class="provider-controls">
+                <button class="btn btn-accent btn-sm card-btn-fetch-models">获取模型列表</button>
+                <button class="btn btn-secondary btn-sm" id="btn-add-model">手动添加</button>
+            </div>`;
+        for (const input of panel.querySelectorAll('input')) {
+            const field = input.dataset.field;
+            input.dataset.id = store.activeProviderId;
+            input.readOnly = !editing;
+            input.value = editing ? draft[field] : field === 'apikey' ? '••••••••' : provider[field];
+            if (editing) {
+                if (field === 'apikey' && ready) input.placeholder = '留空保留原密钥';
+                input.oninput = () => {
+                    revision++;
+                    if (field === 'endpoint' && draft.endpoint !== input.value.trim()) {
+                        draft.apikey = '';
+                        panel.querySelector('[data-field=apikey]').value = '';
+                    }
+                    draft[field] = input.value.trim();
+                };
+                input.onblur = saveConnection;
+            }
+        }
+        panel.querySelector('.key-replace').onclick = () => {
+            editing = true;
+            renderConnection(provider);
+            panel.querySelector('[data-field=apikey]').focus();
+        };
+        panel.querySelector('.key-reveal').onclick = () => panel.querySelector('[data-field=apikey]').type === 'text'
+            ? renderConnection(provider) : reveal(provider, false).catch(() => message('密钥读取失败'));
+        panel.querySelector('.key-copy').onclick = () => reveal(provider, true).catch(() => message('无法访问剪贴板'));
+        panel.querySelector('.card-btn-fetch-models').onclick = () => fetchList(store.activeProviderId);
+        panel.querySelector('#btn-add-model').onclick = () => manual(store.activeProviderId);
+    }
+
+    async function fetchList(id) {
+        if (await saveConnection() && id === current()?.id && !editing) await models.fetchProviderModels(id);
+    }
+
+    function renderModels() {
+        const providerId = store.activeProviderId;
+        renderProviderModels({ doc, list: modelsList, rows: proposedRows || state.models, providerId, expanded,
+            connection: current()?.connectionVersion,
+            toggle(id) {
+                expanded = expanded === id ? null : id;
+                renderModels();
+            },
+            change(group, replacement, task) {
+                const ids = new Set(group.rows.map(row => row.id));
+                const rows = (proposedRows || state.models).filter(row => !ids.has(row.id));
+                writeModels(providerId, [...rows, ...replacement]);
+                renderModels();
+                if (task) modelsList.querySelector('select[data-task="' + task + '"], input[data-task="' + task + '"]')?.focus();
+            }
+        });
+    }
+
+    function writeModels(id, next) {
+        proposedRows = next;
+        modelsList.setAttribute('aria-busy', 'true');
+        message('');
+        return queue(async () => {
+            if (next !== proposedRows) return true;
+            try {
+                if (current()?.id !== id) return false;
+                await persist(current(), next);
+                if (next === proposedRows) proposedRows = undefined;
+                return true;
+            } finally {
+                if (!proposedRows || next === proposedRows) modelsList.setAttribute('aria-busy', 'false');
+            }
+        });
+    }
+
+    async function addSelected(id, selected, expand = false) {
+        if (id !== current()?.id || !selected.length) return;
+        const rows = proposedRows || state.models;
+        const next = addProviderModels(rows, id, selected);
+        if ((proposedRows || next.length !== rows.length) && !await writeModels(id, next)) return;
+        dialogs.closeProviderModelsDialog();
+        if (expand) expanded = providerModels(next, id).find(group => group.modelId === selected[0].id)?.id;
+        renderModels();
+        if (expand) modelsList.querySelector('[aria-expanded=true]')?.focus();
+    }
+
+    async function manual(id) {
+        if (!await saveConnection() || id !== current()?.id || editing) return;
+        dialogs.closeProviderModelsDialog();
+        if (modelsList.querySelector('#manual-model-id')) return;
+        const input = doc.createElement('input');
+        input.id = 'manual-model-id';
+        input.placeholder = '输入模型 ID，回车添加';
+        input.setAttribute('aria-label', '模型 ID');
+        let submitted = false;
+        async function submit() {
+            const value = input.value.trim();
+            if (submitted) return;
+            if (!value) return input.remove();
+            submitted = true;
+            await addSelected(id, [{ id: value }], true);
+            submitted = false;
+        }
+        input.onkeydown = event => {
+            if (event.key === 'Enter' && !event.isComposing) {
+                event.preventDefault();
+                submit();
+            }
+        };
+        input.onblur = submit;
+        modelsList.prepend(input);
+        input.focus();
+    }
+
+    function reset() {
+        search.value = '';
+        matches.hidden = true;
+        store.activeModelFetchRequestId++;
+        dialogs.closeProviderModelsDialog();
+        expanded = proposedRows = undefined;
+        revision++;
+        editing = false;
+        draft = undefined;
+        panel.replaceChildren();
+    }
+
+    function select(id, modelId) {
+        if (writing) return;
+        reset();
+        store.activeProviderId = id;
+        expanded = modelId;
+        render();
+    }
+
+    function render() {
+        if (!current() && !editing) store.activeProviderId = state.providers[0]?.id || '';
+        providersList.replaceChildren();
+        for (const provider of state.providers) {
+            const button = doc.createElement('button');
+            button.className = 'btn btn-ghost provider-config-card';
+            button.dataset.providerId = provider.id;
+            button.textContent = provider.name || provider.endpoint;
+            button.setAttribute('aria-current', String(provider === current()));
+            button.onclick = () => select(provider.id);
+            providersList.append(button);
+        }
+        modelsList.replaceChildren();
+        if (!current() && !editing) {
+            panel.textContent = '添加供应商，填写服务地址和 API 密钥。';
+            return;
+        }
+        renderConnection(current());
+        if (state.modelMigration?.repairs?.some(r => r.providerId === current()?.id && r.code === 'credential_required')) {
+            message('无法读取此供应商的密钥，请重新填写。');
+        } else if (state.modelMigration?.repairs?.some(r => r.providerId === current()?.id && r.code === 'retained_legacy')) {
+            message('已保留原连接和任务。处理完原任务后再编辑连接。');
+        }
+        renderModels();
+    }
+
+    function addProvider() {
+        if (writing) return;
+        reset();
+        editing = true;
+        store.activeProviderId = crypto.randomUUID();
+        render();
+        panel.querySelector('input').focus();
+    }
+
+    return { render, reset, select, addProvider, manual, fetchList, addSelected, get busy() { return writing > 0; } };
+}
