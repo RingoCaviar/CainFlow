@@ -127,7 +127,7 @@ export async function generateSavedImages(node, inputs, { state, signal, transpo
             : JSON.stringify(body);
         const response = await providerResponse(requestProvider, { url, method: 'POST', headers: headersFor(provider, protocol, !edit),
             body: payload, signal, firstByteTimeoutMs: requestPlan.firstByteTimeoutMs }, attachments);
-        if (protocol === 'seedream' && isSeedreamMultiResult(body)) {
+        if ((protocol === 'seedream' || protocol === 'openlux-seedream') && isSeedreamMultiResult(body)) {
             const group = groupRun.beginRequest();
             const history = { prompt, model: model.name || model.modelId };
             await consumeSeedreamResults(response, body, { requestIndex: group.requestIndex, signal, delivery: requestPlan.mediaPlan.profile.delivery, modelId: imageVariantId(model, protocol),
@@ -151,7 +151,7 @@ export async function generateSavedImages(node, inputs, { state, signal, transpo
             dataUrl = `data:${image.type};base64,${Buffer.from(await image.arrayBuffer()).toString('base64')}`;
         }
         if (!imageDataPattern.test(dataUrl || '')) throw savedExecutionError('no_image_in_response');
-        await publishImage(dataUrl, protocol === 'seedream' ? seedreamResultMetadata(responseBody, response.headers) : undefined,
+        await publishImage(dataUrl, (protocol === 'seedream' || protocol === 'openlux-seedream') ? seedreamResultMetadata(responseBody, response.headers) : undefined,
             { asyncImage, count: settings.generationCount, response });
     }
 }

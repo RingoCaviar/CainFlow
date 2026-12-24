@@ -4,7 +4,7 @@ import { getGoogleImageCapabilities } from '../features/execution/google-image-c
 
 export function supportsImageWebSearch(protocol, modelId) {
     if (protocol === 'google') return getGoogleImageCapabilities(modelId)?.search !== false;
-    return !['seedream', 'openai', 'ttapi-openai', 'newapi-image-async'].includes(protocol);
+    return !['seedream', 'openlux-seedream', 'openai', 'ttapi-openai', 'newapi-image-async'].includes(protocol);
 }
 
 export function supportsOpenAiOutputCompression(format) {
@@ -45,7 +45,7 @@ const STANDARD_PROTOCOL_FIELDS = new Set([
 ]);
 export function getImageGenerateExtraProtocol(protocol, modelId, drafts = {}) {
     if (!protocol?.parameters) return null;
-    if (protocol.id === 'seedream') {
+    if (protocol.id === 'seedream' || protocol.id === 'openlux-seedream') {
         protocol = resolveDeclarativeProtocolVariant(protocol, modelId).configuration;
     }
     const capabilities = protocol.id === 'openai' ? getOpenAiImageCapabilities(modelId) : null;
@@ -62,7 +62,7 @@ export function getImageGenerateExtraProtocol(protocol, modelId, drafts = {}) {
     };
     const parameters = Object.entries(protocol.parameters).reduce((result, [paramId, param]) => {
         const effectiveId = param.id || paramId;
-        const extraBackground = protocol.id === 'seedream' && effectiveId === 'background';
+        const extraBackground = (protocol.id === 'seedream' || protocol.id === 'openlux-seedream') && effectiveId === 'background';
         if (param.exposed !== true || param.taskTypes && !param.taskTypes.includes('image')
             || (!extraBackground && (STANDARD_PROTOCOL_FIELDS.has(paramId) || STANDARD_PROTOCOL_FIELDS.has(effectiveId)))) return result;
         if (protocol.id === 'openai' && Object.hasOwn(openAiOptions, effectiveId)) {

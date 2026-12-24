@@ -2,7 +2,7 @@ import { validateRemoteSeedreamLayerSource } from './seedream-layers.js';
 import { validateRemoteSeedreamTransparency } from './seedream-editing.js';
 import { sanitizeRequestUrl } from '../../services/api-client.js';
 import './protocols/seedream.js';
-import { buildSeedreamRequest, imageVariantId } from './seedream.js';
+import { buildSeedreamRequest, imageVariantId, isSeedreamImageProtocol } from './seedream.js';
 import { getProtocolSnapshot } from './protocols/index.js';
 import { resolveDeclarativeProtocolVariant } from './protocols/declarative-protocol-schema.js';
 import { buildVisualStylePrompt, resolveVisualStyle } from '../visual-style/visual-style.js';
@@ -73,12 +73,15 @@ export function createImageRequestPlan({ model, provider, settings, prompt, inpu
     const parameters = { modelCfg: model, prompt, resolution, aspect, inputs, quality, moderation, background,
         searchEnabled, protocolParams, protocol, url, edit, mask };
     let seedreamBody;
-    if (protocol === 'seedream') {
+    if (isSeedreamImageProtocol(protocol)) {
         const snapshot = getProtocolSnapshot(protocol);
         if (snapshot?.executionBlockedReason) throw new Error(snapshot.executionBlockedReason);
         const resolved = resolveDeclarativeProtocolVariant(snapshot, variantId);
         seedreamBody = buildSeedreamRequest({ model, variantId, prompt, resolution, images: getOpenAiReferenceImages(inputs),
             parameters: resolved.configuration.parameters, values: protocolParams });
+        if (protocol === 'openlux-seedream' && seedreamBody && !seedreamBody.response_format) {
+            seedreamBody.response_format = 'b64_json';
+        }
     }
 
     function buildBody(attachments = []) {

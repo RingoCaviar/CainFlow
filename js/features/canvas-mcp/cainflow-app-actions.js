@@ -58,16 +58,18 @@ export function resolveCanvasRunInput(context, { nodeIds, targetNodeId, groupId 
     return { mode: 'selected-only', selectedNodeIds: nodeIds.slice() };
 }
 
-export function createCainflowAppActions({ createEmptyWorkflow, listHistoryImages, annotateHistoryImage, importHistory, promptLibrary,
+export function createCainflowAppActions({ createEmptyWorkflow, listHistoryImages, annotateHistoryImage, importHistory, importLocalImages, promptLibrary,
     blueprintApi, snapshotApi, assetKitApi, prepareApplyPrompt, applyCanvasPlan, runCanvas, stopCanvas, changeCanvasHistory, onHistoryNote = () => {} }) {
+    const localArguments = importLocalImages ? { import_local_images: ['paths'] } : {};
     const isSnapshotAction = method => Boolean(snapshotApi && Object.hasOwn(snapshotArguments, method));
-    const supports = method => (Object.hasOwn(appActionArguments, method) && (!Object.hasOwn(assetKitArguments, method) || Boolean(assetKitApi))) || isSnapshotAction(method);
-    const usesCanvas = method => canvasActionMethods.has(method) || isSnapshotAction(method);
+    const argumentNames = method => localArguments[method] || (isSnapshotAction(method) ? snapshotArguments[method] : appActionArguments[method]);
+    const supports = method => Boolean(argumentNames(method)) && (!Object.hasOwn(assetKitArguments, method) || Boolean(assetKitApi));
+    const usesCanvas = method => method === 'import_local_images' || canvasActionMethods.has(method) || isSnapshotAction(method);
 
     async function dispatch(method, args = {}, { isCurrent = () => true, context, preview = false } = {}) {
         if (!supports(method)) throw new Error('未知的 CainFlow 应用操作。');
         if (!args || typeof args !== 'object' || Array.isArray(args)
-            || Object.keys(args).some(key => !(isSnapshotAction(method) ? snapshotArguments[method] : appActionArguments[method]).includes(key))) throw new Error('CainFlow 应用操作参数无效。');
+            || Object.keys(args).some(key => !argumentNames(method).includes(key))) throw new Error('CainFlow 应用操作参数无效。');
         if (!isCurrent()) throw new Error('CainFlow 会话已变化，请重新发起操作。');
         if (usesCanvas(method) && !context?.workflowId) throw new Error('请先打开要编辑的 CainFlow 工作流。');
         const scope = { context, isCurrent };
@@ -92,6 +94,7 @@ export function createCainflowAppActions({ createEmptyWorkflow, listHistoryImage
             return result;
         }
         if (method === 'import_history') return importHistory(args, scope);
+        if (method === 'import_local_images') return importLocalImages(args, scope);
         if (method === 'list_prompts') return promptLibrary().listPrompts(args);
         if (method === 'apply_prompt') {
             const prepared = await prepareApplyPrompt(args, { context, isCurrent });

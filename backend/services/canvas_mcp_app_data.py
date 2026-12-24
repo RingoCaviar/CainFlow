@@ -124,19 +124,10 @@ def load_local_image(path):
     return mime, body, name[:80]
 
 
-def stage_local_images(paths):
-    if not isinstance(paths, list) or not 1 <= len(paths) <= _MAX_LOCAL_IMAGES or len(set(paths)) != len(paths):
-        raise CanvasMcpError(400, '请提供 1 至 20 个不同的图片路径。', 'invalid_arguments')
-    loaded = [load_local_image(path) for path in paths]
-    library = MediaLibrary(storage_service)
-    items = []
-    try:
-        for mime, body, name in loaded:
-            saved = library.save({'mimeType': mime, 'prompt': name, 'note': name}, body)
-            items.append({'id': saved['id'], 'fileVersion': saved['fileVersion']})
-    except (OSError, ValueError, StorageError) as error:
-        raise CanvasMcpError(422, f'图片没有写入历史库：{error}', 'invalid_arguments') from error
-    return items
+def local_image_payload(path):
+    """Read one local image for a node-owned asset. This does not write the history library."""
+    mime, body, name = load_local_image(path)
+    return {'mimeType': mime, 'body': base64.b64encode(body).decode('ascii'), 'name': name}
 
 
 def list_history(args):

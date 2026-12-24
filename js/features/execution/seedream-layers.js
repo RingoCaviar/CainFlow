@@ -1,7 +1,7 @@
 import { readImageSize, readImageSizeBytes } from '../prompt-agent/prompt-agent-image-tokens.js';
 
 export function isSeedreamLayerMode(protocol, values) {
-    return protocol === 'seedream' && [true, 'true'].includes(values?.layer_decomposition);
+    return (protocol === 'seedream' || protocol === 'openlux-seedream') && [true, 'true'].includes(values?.layer_decomposition);
 }
 
 function booleanParameter(id, label) {

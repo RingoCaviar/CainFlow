@@ -61,10 +61,18 @@ def is_reference(value):
 
 def restore_session(session, previous):
     # Called in the storage write transaction. Never overwrite a newer key with a stale reference.
+    stored = {row.get('id'): row for row in _providers(previous) if isinstance(row, dict)}
     for provider in _providers(session):
         if not isinstance(provider, dict) or not is_reference(provider.get('apikey')):
             continue
-        row = _lookup(provider['apikey'], previous)
+        try:
+            row = _lookup(provider['apikey'], previous)
+        except ValueError:
+            current = stored.get(provider.get('id'))
+            if current and current.get('apikey') and not is_reference(current.get('apikey')):
+                raise
+            provider['apikey'] = ''
+            continue
         if row.get('id') != provider.get('id') or row.get('endpoint') != provider.get('endpoint'):
             raise ValueError('Replace the credential before changing the provider address')
         provider['apikey'] = row['apikey']

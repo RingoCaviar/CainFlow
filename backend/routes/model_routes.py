@@ -70,7 +70,11 @@ class ModelChannel:
                 require(self.providers is None, 'unauthorized')
                 store = gateway.store
                 if action == 'stageMigration':
-                    result = store.stage_migration(data['providerId'], data['targets'], migration_secret(data),
+                    try:
+                        secret = migration_secret(data)
+                    except ValueError as error:
+                        raise GatewayError('reauthorization_required') from error
+                    result = store.stage_migration(data['providerId'], data['targets'], secret,
                                                    data.get('replace', False))
                 elif action == 'prepare':
                     grant = data['grant']

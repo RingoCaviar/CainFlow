@@ -581,7 +581,16 @@ export function createUiControllerApi({
 
         if (selection.providers) {
             includedSections.push('providers');
-            entries.push(jsonEntry('providers/providers.json', state.providers.map((provider) => ({ ...provider }))));
+            let providers = state.providers.map((provider) => ({ ...provider }));
+            try {
+                const response = await fetch('/api/storage/documents/session?exportCredentials=1', { credentials: 'same-origin' });
+                if (response.ok) {
+                    const document = await response.json();
+                    const exported = document?.value?.providers;
+                    if (Array.isArray(exported) && exported.length) providers = exported.map((provider) => ({ ...provider }));
+                }
+            } catch {}
+            entries.push(jsonEntry('providers/providers.json', providers));
         }
         if (selection.models) {
             includedSections.push('models');
