@@ -27,6 +27,7 @@ METHOD_ARGUMENTS = {
     'list_history': {'id', 'offset', 'limit'},
     'annotate_history': {'id', 'fileVersion', 'note'},
     'import_history': REVISION_SCOPE | {'items'},
+    'import_local_images': REVISION_SCOPE | {'paths'},
     'list_prompts': {'query', 'offset', 'limit'},
     'list_blueprints': {'query', 'tag', 'offset', 'limit'},
     'get_blueprint': {'blueprintId'},
@@ -52,7 +53,7 @@ METHOD_ARGUMENTS = {
     'preview_visual_refinement': REVISION_SCOPE | {'targets', 'targetIndex', 'strategy', 'refinement', 'modelId', 'providerId'},
     'apply_visual_refinement': REVISION_SCOPE | {'targets', 'targetIndex', 'strategy', 'refinement', 'modelId', 'providerId'},
 }
-EDITS = {'edit_canvas', 'generate_image_batch', 'import_history', 'apply_prompt', 'insert_blueprint', 'insert_asset_kit', 'apply_visual_refinement'}
+EDITS = {'edit_canvas', 'generate_image_batch', 'import_history', 'import_local_images', 'apply_prompt', 'insert_blueprint', 'insert_asset_kit', 'apply_visual_refinement'}
 REQUIRE_REVISION = EDITS | {'save_blueprint', 'create_snapshot', 'derive_snapshot', 'run_workflow', 'stop_workflow', 'undo_canvas', 'redo_canvas', 'read_visual_review', 'get_visual_review_image', 'preview_visual_refinement'}
 SCOPED = REQUIRE_REVISION | {'read_canvas', 'list_snapshots', 'get_workflow_run', 'get_run_image'}
 OFFSET_KEYS = {'offset', 'textOffset', 'connectionOffset', 'assetOffset', 'index'}
@@ -232,8 +233,14 @@ class CanvasMcpService:
 
             staged = []
             try:
-                worker_args = {**args, 'run': False} if method == 'generate_image_batch' else args
-                response = self._worker(method, worker_args, saved, staged=staged)
+                worker_method, worker_args = method, args
+                if method == 'generate_image_batch':
+                    worker_args = {**args, 'run': False}
+                elif method == 'import_local_images':
+                    worker_method = 'import_history'
+                    worker_args = {'workflowId': workflow_id, 'revision': revision,
+                                   'items': app.stage_local_images(args.get('paths'))}
+                response = self._worker(worker_method, worker_args, saved, staged=staged)
                 result = response['result']
                 result.update(_scope(self._commit(saved, response)))
                 published = set(response.get('publishedOwnerIds', []))

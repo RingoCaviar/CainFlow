@@ -145,10 +145,16 @@ def _prepare_runtime_lock():
 
 
 def _start_local_server(port=0):
-    httpd = create_server(config.LOCAL_HOST, port)
+    try:
+        httpd = create_server(config.LOCAL_HOST, port)
+    except OSError:
+        if port == 0:
+            raise
+        httpd = create_server(config.LOCAL_HOST, 0)
     httpd.daemon_threads = True
     port = httpd.server_address[1]
     config.PORT = port
+    config.publish_server_port(port)
     server_thread = threading.Thread(target=httpd.serve_forever, name='CainFlowHTTP', daemon=True)
     server_thread.start()
     return httpd, server_thread, port
@@ -158,6 +164,7 @@ def _stop_local_server(httpd, server_thread):
     if httpd:
         httpd.shutdown()
         httpd.server_close()
+    config.clear_server_port()
     if server_thread and server_thread.is_alive():
         server_thread.join(timeout=5)
 
@@ -273,7 +280,7 @@ def run_desktop():
     restore_initialization_hook = None
     try:
         token = desktop_security.enable_desktop_session()
-        httpd, server_thread, port = _start_local_server(0)
+        httpd, server_thread, port = _start_local_server(8767)
 
         version = get_app_version_tag()
         bridge = DesktopBridge(version, webview)

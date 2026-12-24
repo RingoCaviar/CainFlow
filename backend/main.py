@@ -366,10 +366,14 @@ def run_browser(port=None, *, open_browser=True):
     try:
         with create_server(host=None if open_browser else config.LOCAL_HOST) as httpd:
             config.PORT = httpd.server_address[1]
-            print_banner(httpd.server_address[0], open_browser=open_browser)
-            if open_browser and os.environ.get('CAINFLOW_SKIP_BROWSER_AUTO_OPEN') != '1':
-                webbrowser.open(f'http://{config.LOCAL_HOST}:{config.PORT}')
-            httpd.serve_forever()
+            config.publish_server_port(config.PORT)
+            try:
+                print_banner(httpd.server_address[0], open_browser=open_browser)
+                if open_browser and os.environ.get('CAINFLOW_SKIP_BROWSER_AUTO_OPEN') != '1':
+                    webbrowser.open(f'http://{config.LOCAL_HOST}:{config.PORT}')
+                httpd.serve_forever()
+            finally:
+                config.clear_server_port()
     except Exception as exc:
         print_startup_error_and_exit(exc)
 

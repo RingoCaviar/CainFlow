@@ -25,7 +25,10 @@ BatchSourceIds = Annotated[list[str], Field(min_length=1, max_length=49)]
 PageSize = Annotated[int, Field(ge=1, le=50)]
 HistoryPageSize = Annotated[int, Field(ge=1, le=40)]
 HistoryId = Annotated[StrictInt, Field(ge=-(2**53 - 1), le=2**53 - 1)]
-HistoryVersion = Annotated[str, Field(min_length=1, max_length=41)]
+HistoryVersion = Annotated[str, Field(
+    min_length=3, max_length=128,
+    pattern=r'^[0-9]{1,20}:-?[0-9]{1,20}(?::[0-9a-f]{64})?$',
+)]
 PromptName = Annotated[str, Field(min_length=1, max_length=80)]
 CanvasScalar = StrictStr | StrictBool | StrictInt | StrictFloat
 CanvasParameters = dict[str, CanvasScalar | dict[str, CanvasScalar]]
@@ -226,13 +229,13 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
         'Use list_prompts to find the preset ID for apply_prompt.\n\n'
         'For image inputs already on the canvas, connect the corresponding node outputs. '
         'For images in CainFlow history, use list_history to get id and fileVersion, then call import_history. '
-        'Canvas MCP has no file upload. For other local images the user asks to import, use the editor yourself '
-        'when your client has authorized access to both the files and the editor UI. '
-        'To import a batch, drag the selected image files onto empty canvas space. '
-        'After editor import, call read_canvas again with the target workflowId to confirm that nodes[].assets contains the saved media '
-        'and to get the latest revision. Verify the file-to-node mapping before wiring specific pages or files. '
+        'Pass the fileVersion exactly as returned; it may include a sha256 suffix. '
+        'For other image files already on this machine, call import_local_images with their absolute paths. '
+        'It stores them through the history library and adds ImageImport nodes. Do not write the library database yourself. '
+        'After import, call read_canvas again and use the returned revision before wiring nodes. '
         'Only ask the user for the missing input or manual action if you are blocked. '
-        'Do not ask them to choose between automatic and manual import or request desktop session cookies.'
+        'Do not ask them to choose between automatic and manual import or request desktop session cookies. '
+        'The bound port is written to data/server-port.txt while the service is running.'
     ))
 
     async def call(method, **args):
@@ -357,10 +360,22 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
                              items: Annotated[list[HistoryImportItem], Field(min_length=1, max_length=20)]) -> dict[str, Any]:
         """Import 1 to 20 registered history originals as new ImageImport nodes using id and fileVersion from list_history.
 
-        Returns the new revision and imported[].nodeId for each history item. Local files outside history use the editor's image import.
+        Returns the new revision and imported[].nodeId for each history item.
         """
         return await call('import_history', workflowId=workflowId, revision=revision,
                           items=[item.model_dump() for item in items])
+
+    @mcp.tool(annotations=CREATE)
+    async def import_local_images(
+        workflowId: str, revision: str,
+        paths: Annotated[list[Annotated[str, Field(min_length=1, max_length=4096)]], Field(min_length=1, max_length=20)],
+    ) -> dict[str, Any]:
+        """Import 1 to 20 local PNG, JPEG, WebP or GIF files as new ImageImport nodes.
+
+        Paths must be absolute files on this machine. The service copies them into the history library and does not follow links.
+        Read the canvas again before connecting the returned node IDs.
+        """
+        return await call('import_local_images', workflowId=workflowId, revision=revision, paths=paths)
 
     @mcp.tool(annotations=READ_ONLY)
     async def list_prompts(offset: Offset = 0, limit: PageSize = 20,
