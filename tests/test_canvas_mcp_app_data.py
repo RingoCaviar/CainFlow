@@ -17,6 +17,92 @@ from backend.services.storage_service import StorageService
 
 
 class CanvasMcpGeneratedHistoryTests(unittest.TestCase):
+    def test_saved_delivery_merges_only_matching_provider_model_protocol_and_grant(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        storage = StorageService(database_path=str(root / 'db'), assets_dir=str(root / 'assets'),
+                                 temp_dir=str(root / 'temp'), exports_dir=str(root / 'exports'))
+        model = dict(id='m', providerModelId='stable', taskType='video', providerId='p',
+                     modelId='shared', protocolId='video', protocolVersion=2)
+        site = dict(id='p', endpoint='https://a.invalid', connectionVersion=3,
+                    modelAccess=dict(targets=[dict(operation='create', endpointId='e', protocolId='video', version=4)]))
+        source = dict(models=[model], providers=[site])
+        success = dict(time=42, protocolId='video', version=2, connection=3)
+        receipt = dict(id='m', providerId='p', success=success)
+        for replacement in [
+            {'providers': []}, {'models': []}, {'providers': [site, site]}, {'models': [model, model]},
+            {'providers': [{**site, 'connectionVersion': 4}]}, {'providers': [{**site, 'endpoint': 'https://b.invalid'}]},
+            {'providers': [{**site, 'modelAccess': dict(targets=[dict(operation='create', endpointId='e', protocolId='video', version=5)])}]},
+            {'providers': [None, {**site, 'modelAccess': 'malformed'}]},
+            {'providers': [{**site, 'modelAccess': dict(targets=True)}]},
+            {'models': [model, {**model, 'id': 'duplicate'}]},
+            {'models': [{**model, 'providerModelId': 'replacement'}]}, {'models': [{**model, 'providerId': 'other'}]},
+            {'models': [{**model, 'protocolVersion': 3}]}, {'models': [{**model, 'modelId': 'other'}]},
+            {'models': [{**model, 'protocolId': 'new'}]}, {'models': [{**model, 'taskType': 'image'}]},
+        ]:
+            current = {**source, **replacement}
+            storage.put_document('session', current)
+            storage.record_model_deliveries(source, [receipt])
+            self.assertEqual(current, storage.get_document('session')['value'])
+        extended = {**site, 'modelAccess': dict(targets=[*site['modelAccess']['targets'],
+                                                        dict(operation='create', endpointId='i', protocolId='image', version=5)])}
+        current = {**source, 'providers': [extended], 'note': 'concurrent edit', 'models': [{**model, 'name': 'new display name'}]}
+        storage.put_document('session', current)
+        storage.record_model_deliveries(source, [receipt])
+        storage.record_model_deliveries(source, [{**receipt, 'success': {**success, 'time': 41}}])
+        stale = {**current, 'providers': [site]}
+        storage.put_document('session', stale)
+        self.assertEqual({**stale, 'models': [{**current['models'][0], 'lastSuccess': success}]},
+                         storage.get_document('session')['value'])
+        storage.put_document('session', {**current, 'models': []})
+        storage.record_model_deliveries(source, [receipt])
+        self.assertEqual([], storage.get_document('session')['value']['models'])
+
+    def test_worker_reads_only_selected_inputs_and_preserves_private_extensions_on_write(self):
+        service, worker = CanvasMcpService('x' * 40), Mock()
+        inline = 'data:image/png;base64,cHJpdmF0ZQ=='
+        signed = 'https://cdn.invalid/image?token=private'
+        document = {'workflowId': 'w', 'nodes': [
+            dict(id='input', type='ImageImport', imageData=inline, data={'imageDataList': [inline],
+                 'apiConfig': {'apiKey': 'private'}, 'extras': [{'headers': {'secret': 'private'}, 'safe': 1}]}),
+            dict(id='show', type='ImagePreview'),
+            dict(id='url', type='ImageImport', importMode='url', imageUrl=signed),
+            dict(id='other', type='VideoGenerate', videoUrl=signed, videos=[dict(id='v', url=signed)],
+                 protocolParams=dict(referenceVideoUrls=signed))],
+            'connections': [{'from': {'nodeId': 'input', 'port': 'image'}, 'to': {'nodeId': 'show', 'port': 'image'}}]}
+        saved = {'document': document, 'revision': 'r'}
+        def execute(command, callbacks):
+            self.assertNotIn(inline, json.dumps(command))
+            self.assertNotIn('private', json.dumps(command))
+            if command['method'] == 'read_canvas':
+                self.assertEqual(['input', 'show'], [node['id'] for node in command['document']['nodes']])
+                self.assertNotIn('loadNodeMedia', callbacks)
+                return {'result': {}}
+            if command['method'] == 'execute':
+                self.assertEqual([inline], callbacks['loadNodeMedia']({'nodeId': 'input'}))
+                self.assertEqual([signed], callbacks['loadNodeMedia']({'nodeId': 'url'}))
+                with self.assertRaises(ValueError):
+                    callbacks['loadNodeMedia']({'nodeId': 'other'})
+                with self.assertRaises(ValueError):
+                    callbacks['loadMedia']({'assetKey': 'media:unrelated'})
+            else:
+                self.assertNotIn('loadNodeMedia', callbacks)
+            return {'document': command['document']}
+        worker.execute.side_effect = execute
+        for method in ('read_canvas', 'edit_canvas', 'execute'):
+            result = service._worker(method, {'nodeIds': ['show']}, saved, worker=worker,
+                                     configuration={'models': [], 'providers': []}, execution_ids=['show', 'url'])
+            if method != 'read_canvas':
+                self.assertEqual(document, result['document'])
+        self.assertEqual(dict(referenceVideoUrls=signed),
+                         canvas_mcp_app_data.read_node_media(document, {'other'})(
+                             {'nodeId': 'other', 'kind': 'videoReferences'}))
+        actual = service._worker('execute', {'nodeIds': ['input']}, saved, configuration={'models': [], 'providers': []},
+                                 execution_ids=['input'])
+        self.assertEqual('completed', actual['result']['outcome'])
+        self.assertEqual([inline], actual['result']['nodeResults'][0]['images'])
+        self.assertNotIn('private', json.dumps(actual['result']))
+        self.assertEqual(document['nodes'][0]['data'], actual['document']['nodes'][0]['data'])
+
     def test_worker_receives_only_model_configuration_and_scoped_grant_metadata(self):
         private = 'private-marker'
         grant = dict(deploymentId='d', providerId='p', targets=[dict(id='e', version=2,

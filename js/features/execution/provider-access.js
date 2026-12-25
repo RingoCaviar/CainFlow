@@ -119,12 +119,11 @@ export function requestMedia(fetchRef, provider, url, operation, options) {
         : requestAccess(provider, url, operation, options, fetchRef);
 }
 
-export function savedMediaRequester(provider, requestProvider, transport, model) {
+export function savedMediaRequester(provider, requestProvider, transport, model, executionId = crypto.randomUUID()) {
     const selectedProtocol = model?.providerModelId ? model.protocolId : undefined;
     if (selectedProtocol && !provider.modelAccess) throw new Error('请在设置中检查供应商连接和密钥。');
     if (provider.modelAccess === undefined) return requestProvider;
     if (!transport) throw new Error('缺少模型网关。');
-    const executionId = crypto.randomUUID();
     return request => requestAccess(provider, request.url,
         request.method === 'POST' ? 'create' : request.operation === 'poll' ? 'poll' : 'download',
         { ...request, executionId, selectedProtocol }, undefined, transport);

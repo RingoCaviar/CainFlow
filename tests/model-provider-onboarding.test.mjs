@@ -177,6 +177,8 @@ test('same model on two origins keeps video refusals, polls and image submission
         body: JSON.stringify({ value: state }) })).ok;
     for (const [id, endpoint] of [['prior', originalOrigin], ['relay', origin]]) {
         state.providers.push({ id, name: id, endpoint, type: 'openai', connectionVersion: 1 });
+        if (id === 'prior') state.models.push({ id: 'priorchat', modelId: alias, name: 'Cedar', taskType: 'chat',
+            protocol: 'openai', protocolId: 'openai-chat', providerModelId: 'local-prior', providerIds: [id], providerId: id });
         for (const [taskType, protocol] of [['image','openai'], ['video','veo-openai']]) {
             state.models.push({ id: id + taskType, modelId: alias, name: 'Cedar', taskType, protocol, protocolId: protocol,
                 providerModelId: 'local-' + id, providerIds: [id], providerId: id });
@@ -221,6 +223,15 @@ test('same model on two origins keeps video refusals, polls and image submission
 
     const baseline = calls.slice();
     calls.length = 0;
+    const receipts = async () => (await (await fetch(session)).json()).value.models.filter(model => model.lastSuccess)
+        .map(model => {
+            const { time, ...success } = model.lastSuccess;
+            assert.ok(time > 0);
+            assert.deepEqual(success, { connection: 1, version: protocolCatalog.get(model.protocolId).version,
+                protocolId: model.protocolId });
+            return model.id;
+        }).sort();
+    const delivered = [];
     for (const provider of state.providers) {
         const site = provider.id;
         const video = { id: 'v', type: 'VideoGenerate', apiConfigId: site + 'video', providerId: site, prompt };
@@ -241,17 +252,33 @@ test('same model on two origins keeps video refusals, polls and image submission
             assert.doesNotMatch(JSON.stringify(refusal), /fixture-|token=demo|Authorization/);
             assert.deepEqual(calls.slice(start), [baseline[0]]);
         }
+        assert.deepEqual(await receipts(), delivered);
         const completed = await run({ ...video, protocolParams: { duration: prior ? '5s' : '10s' } });
         assert.equal(completed.status, 'completed', JSON.stringify(completed));
         assert.equal(completed.historySaved, 1);
         assert.equal(completed.nodeResults[0].mediaAssetKeys.length, 1);
+        delivered.push(site + 'video');
+        assert.deepEqual(await receipts(), delivered.sort());
         const generated = await run({ ...image, generationCount: 2 });
         assert.equal(generated.status, 'completed', JSON.stringify(generated));
         assert.equal(generated.nodeResults[0].imageCount, 2);
         assert.equal(generated.historySaved, 2);
+        delivered.push(site + 'image');
+        assert.deepEqual(await receipts(), delivered.sort());
         const [creation, poll, submission] = baseline.slice(prior ? 1 : 4);
         assert.deepEqual(calls.slice(start + Number(prior)), [creation, poll,
             { ...poll, path: poll.path + '/content' }, submission, submission]);
-        assert.doesNotMatch(JSON.stringify([completed, generated]), /fixture-|ZmFrZQ==|Authorization|cf-local-ref/);
+        assert.doesNotMatch(JSON.stringify([completed, generated]), /fixture-|ZmFrZQ==|Authorization|cf-local-ref|modelDelivery/);
     }
+    const chat = { id: 'c', type: 'TextChat', apiConfigId: 'priorchat', providerId: 'prior', prompt };
+    const count = calls.length;
+    await runSaved(app.baseUrl, token, { ...chat, fixed: true, isSucceeded: true, lastText: 'cached' });
+    assert.equal(calls.length, count);
+    assert.deepEqual(await receipts(), delivered);
+    const reply = await runSaved(app.baseUrl, token, chat);
+    assert.deepEqual(reply.nodeResults[0].texts, [answer]);
+    delivered.push('priorchat');
+    assert.deepEqual(await receipts(), delivered.sort());
+    assert.ok(await save(), 'desktop saves stale settings after background delivery');
+    assert.deepEqual(await receipts(), delivered);
 });

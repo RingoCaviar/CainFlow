@@ -1564,6 +1564,20 @@ class StorageService(UndoMediaMixin):
             return {'value': default, 'updatedAt': 0}
         return {'value': json.loads(row['value_json']), 'updatedAt': row['updated_at']}
 
+    def record_model_deliveries(self, configuration, receipts):
+        from backend.services.model_delivery import merge_model_deliveries
+        self.initialize()
+        self.assert_storage_writable()
+        with self._lock, self._connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute("SELECT value_json, updated_at FROM documents WHERE name='session'").fetchone()
+            if row:
+                session = json.loads(row[0])
+                if merge_model_deliveries(configuration, session, receipts):
+                    db.execute("UPDATE documents SET value_json=?, updated_at=? WHERE name='session'",
+                               (json.dumps(session, ensure_ascii=False, separators=(',', ':')),
+                                max(row[1] + 1, int(time.time() * 1000))))
+
     def put_document(self, name, value, *, expected_updated_at=None):
         self.initialize()
         self.assert_storage_writable()
@@ -1583,22 +1597,27 @@ class StorageService(UndoMediaMixin):
                     raise StorageDocumentConflict('The prompt library changed before it could be saved')
                 updated_at = max(updated_at, previous_revision + 1)
             if name == 'session':
-                if isinstance(value, dict) and ((value.get('modelMigration') or {}).get('removed') or
-                    any(isinstance(p, dict) and (p.get('modelAccess') or {}).get('revision')
-                        for p in value.get('providers', []))):
+                from backend.services.model_delivery import merge_model_deliveries
+                row = db.execute('SELECT value_json, updated_at FROM documents WHERE name=?', (name,)).fetchone()
+                previous = json.loads(row[0]) if row else {}
+                updated_at = max(updated_at, row[1] + 1) if row else updated_at
+                migration = value.get('modelMigration') if isinstance(value, dict) else None
+                providers = value.get('providers') if isinstance(value, dict) else None
+                if (isinstance(migration, dict) and migration.get('removed') or
+                    isinstance(providers, list) and any(isinstance(p, dict) and isinstance(p.get('modelAccess'), dict)
+                                                        and p['modelAccess'].get('revision') for p in providers)):
                     from backend.services.model_credentials import apply_session_grants
-                    row = db.execute('SELECT value_json FROM documents WHERE name=?', (name,)).fetchone()
                     grants = os.path.join(os.path.dirname(self.database_path), 'model-grants.sqlite3')
                     if os.path.isfile(grants):
-                        apply_session_grants(db, grants, json.loads(row[0]) if row else {}, value)
+                        apply_session_grants(db, grants, previous, value)
+                restored = json.loads(serialized)
                 if 'cf-local-ref-' in serialized:
                     from backend.services.legacy_model_access import restore_session
-                    row = db.execute('SELECT value_json FROM documents WHERE name=?', (name,)).fetchone()
-                    restored = json.loads(serialized)
                     try:
-                        restore_session(restored, json.loads(row[0]) if row else {})
+                        restore_session(restored, previous)
                     except ValueError as error:
                         raise StorageError('供应商凭据已变化，请重新加载或重新授权') from error
+                if merge_model_deliveries(previous, restored) or 'cf-local-ref-' in serialized:
                     serialized = json.dumps(restored, ensure_ascii=False, separators=(',', ':'))
                 desired = set()
                 for reference in self._session_agent_references(value):

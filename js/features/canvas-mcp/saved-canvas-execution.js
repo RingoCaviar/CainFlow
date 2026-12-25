@@ -112,7 +112,7 @@ export function planSavedWorkflowExecution({ document, nodeIds, targetNodeId, gr
 }
 
 export async function executeSavedWorkflow({ document, models = [], providers = [], nodeIds, targetNodeId, groupId,
-    signal, getNodeSignal, isNodeStopped = () => false, imageBatch = false, loadMedia, loadFileValue, getHistoryEntry, saveMedia, commitGeneration, requestProvider, transport }) {
+    signal, getNodeSignal, isNodeStopped = () => false, imageBatch = false, loadMedia, loadNodeMedia, loadFileValue, getHistoryEntry, saveMedia, commitGeneration, requestProvider, transport }) {
     const { document: saved, nodes, plan, enabledNodeIds } = planSavedWorkflowExecution({ document, nodeIds, targetNodeId, groupId, imageBatch });
     if (!plan) return { outcome: 'no-execution', nodeResults: [], document: saved };
     const state = { nodes, connections: saved.connections, models, providers, activeWorkflowId: saved.workflowId };
@@ -160,14 +160,16 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             throw Object.assign(savedExecutionError('commerce_reference'), { commerceSourceId: node.id });
         }
         if (node.type === 'ImageImport' && node.data.importMode === 'url') {
-            return /^https?:\/\//i.test(node.data.imageUrl || '') ? [node.data.imageUrl] : [];
+            const url = node.data.imageUrl || (await loadNodeMedia?.(node.id, 'images'))?.[0];
+            return /^https?:\/\//i.test(url || '') ? [url] : [];
         }
         const keys = node.type === 'ImageImport' ? getImageImportMediaAssetReferences(node) :
             (node.data.mediaAssetKeys?.length ? node.data.mediaAssetKeys : [node.data.imageAssetKey]).filter(key => typeof key === 'string' && key);
         const missing = node.data.mediaIntegrity?.missingItems?.length;
         if (missing) throw savedExecutionError('input');
         if (!keys.length) {
-            const inlineImages = normalizeImageList(node.data.imageDataList || node.data.imageData || node.data.image);
+            const inlineImages = normalizeImageList(loadNodeMedia ? await loadNodeMedia(node.id, 'images')
+                : node.data.imageDataList || node.data.imageData || node.data.image);
             return inlineImages.filter(value => imageData.test(value) && !svgDataPrefix.test(value));
         }
         if (node.type === 'ImageImport') {
@@ -278,12 +280,12 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
         return { image: images };
     }
 
-    async function executeNode(node, inputs, nodeSignal, imageTraces) {
+    async function executeNode(node, inputs, nodeSignal, imageTraces, videos) {
         if (isOriginalFileImport(node)) {
             const port = plan.fileAttachmentSourceIds.has(node.id) ? 'file' : fileImportOutput(node.data.fileImport).name;
             return { [port]: await readOriginal(node, port) };
         }
-        const providerContext = { state, signal: nodeSignal, requestProvider, resolveMentions, readAttachment, transport,
+        const providerContext = { state, signal: nodeSignal, requestProvider, resolveMentions, readAttachment, transport, executionId: crypto.randomUUID(),
             async checkpointTask(source, field, remoteId) {
                 writeNode(source, { [field]: remoteId, mediaTaskBinding: source.data.mediaTaskBinding });
                 await commitGeneration?.(source.saved, { nodeId: source.id, succeeded: false, taskCheckpoint: true, mediaAssetKeys: [] });
@@ -433,13 +435,17 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 if (node.data.seedreamLastFailure) writeNode(node, { seedreamLastFailure: null });
                 if (!groupedOutput && (metadata.length || node.data.seedreamResults)) writeNode(node, { seedreamResults: metadata });
                 const partial = Boolean(groupedOutput && node.data.seedreamResults.some(item => item.group.errors.length > 0));
+                if (partial) node.delivered = null;
                 generationRevision.completeAttempt(recipe, { succeeded: true, partial });
                 writeNode(node, { generationRevision: node.data.generationRevision, isSucceeded: true });
                 return output;
             }
             case 'VideoGenerate': {
+                if (loadNodeMedia && node.data.protocolParams) {
+                    const references = await loadNodeMedia(node.id, 'videoReferences');
+                    node.data.protocolParams = { ...node.data.protocolParams, ...references };
+                }
                 const batches = shouldRunNodeForEachInput(node, inputs) ? buildInputBatches(node, inputs) : [inputs];
-                const videos = [];
                 for (const batch of batches) {
                     await generateSavedVideos(node, batch, { ...providerContext,
                         publishVideo: async video => videos.push(await saveVideo(node, video, nodeSignal)) });
@@ -457,10 +463,12 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
 
     async function runNode(id) {
         const node = nodes.get(id);
+        node.delivered = null;
         const branchSignal = getNodeSignal?.(id);
         const nodeSignal = signal && branchSignal ? AbortSignal.any([signal, branchSignal]) : branchSignal || signal;
         const generates = node.type === 'ImageGenerate' || node.type === 'VideoGenerate';
-        const prior = generates && commitGeneration ? structuredClone(node.saved) : null;
+        const prior = generates && (commitGeneration || node.type === 'VideoGenerate') ? structuredClone(node.saved) : null;
+        const videos = [];
         const imageTraces = [];
         let result, output, failureReport;
         try {
@@ -471,14 +479,10 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             const failedInput = plan.incomingConnectionsByNode[id].map(edge => outcomes.get(edge.from.nodeId)).find(result => result?.succeeded === false);
             if (failedInput) throw Object.assign(savedExecutionError('input'), { fileImportFailure: failedInput.fileImportFailure,
                 archiveDependency: failedInput.failureCategory === 'history_save_failed' || failedInput.archiveDependency });
-            output = await executeNode(node, await collectInputs(node), nodeSignal, imageTraces);
+            output = await executeNode(node, await collectInputs(node), nodeSignal, imageTraces, videos);
             nodeSignal?.throwIfAborted();
             if (node.remoteTaskSubmitted) {
-                submittedTasks(node).forEach((task, index) => {
-                    Object.assign(task, { generation: 'completed', acquisition: 'completed', persistence: 'completed', remoteStatus: 'completed' });
-                    publishTask(node, node.data.mediaAssetKeys?.[index], task);
-                });
-                writeNode(node, { mediaTaskBinding: node.data.mediaTaskBinding });
+                completeTasks(node, node.data.mediaAssetKeys);
             }
             const original = isOriginalFileImport(node);
             const texts = original || (['Text', 'TextSplit', 'TextMerge'].includes(node.type) && hasOriginalFileInput(node, state)) ? [] :
@@ -491,6 +495,20 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 ...(partialGroups.has(id) ? { generatedHistory: partialGroups.get(id).generatedHistory } : {}) };
         } catch (error) {
             failureReport = error?.seedreamReport;
+            if (videos.length) {
+                const old = { ...prior.data, ...prior };
+                const existing = old.videos?.length ? old.videos : old.video?.assetKey ? [old.video]
+                    : (old.mediaAssetKeys?.length ? old.mediaAssetKeys : [old.videoAssetKey]).filter(Boolean)
+                        .map(assetKey => ({ id: old.videoId, assetKey }));
+                const previousKeys = old.mediaAssetKeys?.length ? old.mediaAssetKeys : existing.map(item => item.assetKey).filter(Boolean);
+                const combined = [...existing, ...videos];
+                const mediaAssetKeys = videos.map(video => video.assetKey);
+                completeTasks(node, mediaAssetKeys);
+                writeNode(node, { videos: combined, videoAssetKey: old.videoAssetKey || combined[0].assetKey,
+                    mediaAssetKeys: [...previousKeys, ...mediaAssetKeys],
+                    videoStatus: 'interrupted', videoStatusText: '视频生成中断，已保存完成的成员。', isSucceeded: false });
+                partialGroups.set(id, { partialGeneration: true, mediaAssetKeys, generatedHistory: videos.map(({ prompt }) => ({ prompt })) });
+            }
             if (node.remoteTaskSubmitted) {
                 interruptTask(node);
                 const task = node.data.mediaTaskBinding;
@@ -503,7 +521,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 ...(error?.commerceSourceId ? { commerceSourceId: error.commerceSourceId } : {}),
                 ...(error?.fileImportFailure ? { fileImportFailure: true, failureMessage: error.message } : {}) };
         }
-        if (prior && (result.succeeded || result.partialGeneration)) {
+        if (commitGeneration && prior && (result.succeeded || result.partialGeneration)) {
             try {
                 await measureModelStage(imageTraces, 'save', () => commitGeneration(node.saved, result));
             } catch (error) {
@@ -511,6 +529,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 result = { nodeId: id, succeeded: false, failureCategory: 'history_save_failed' };
                 if (node.remoteTaskSubmitted) {
                     for (const task of submittedTasks(node)) {
+                        if (task.publication !== 'completed') continue;
                         delete task.assetId;
                         Object.assign(task, { persistence: 'failed', publication: 'pending', localStatus: 'interrupted' });
                     }
@@ -531,8 +550,21 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             if (failureReport && result.failureCategory !== 'history_save_failed') writeNode(restored, { seedreamLastFailure: failureReport });
             nodes.set(id, restored);
         }
-        if (result.succeeded) outputs.set(id, output);
+        if (result.succeeded) {
+            outputs.set(id, output);
+            if (node.delivered) result.modelDelivery = node.delivered();
+        }
         outcomes.set(id, result);
+    }
+
+    function completeTasks(node, keys) {
+        submittedTasks(node).forEach(task => {
+            const index = task.index;
+            if (!keys?.[index]) return;
+            Object.assign(task, { generation: 'completed', acquisition: 'completed', persistence: 'completed', remoteStatus: 'completed' });
+            publishTask(node, keys[index], task);
+        });
+        writeNode(node, { mediaTaskBinding: node.data.mediaTaskBinding });
     }
 
     if (imageBatch) {

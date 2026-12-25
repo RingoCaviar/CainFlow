@@ -10,11 +10,16 @@ export function onModelDelivery(listener) {
     delivered.addEventListener('delivered', event => listener(event.detail));
 }
 
-export function recordModelDelivery(model, provider) {
+export function modelDelivery(model, provider) {
     if (!model?.providerModelId) return;
     const version = protocolCatalog.get(model.protocolId)?.version;
     const success = { time: Date.now(), version, connection: provider.connectionVersion, protocolId: model.protocolId };
-    delivered.dispatchEvent(new CustomEvent('delivered', { detail: { id: model.id, providerId: provider.id, success } }));
+    return { id: model.id, providerId: provider.id, success };
+}
+
+export function recordModelDelivery(model, provider) {
+    const detail = modelDelivery(model, provider);
+    if (detail) delivered.dispatchEvent(new CustomEvent('delivered', { detail }));
 }
 const aliases = new Map(Object.entries({ top_p: 'topP', max_tokens: 'maxOutputTokens',
     max_completion_tokens: 'maxOutputTokens', max_output_tokens: 'maxOutputTokens',

@@ -18,11 +18,12 @@ test('saved video keeps uncertain submissions and refuses results returned for a
         { id: 'n', type: 'VideoGenerate', apiConfigId: 'v', providerId: 'p', prompt: 'boat', mediaAssetKeys: ['media:old'] }
     ] };
     for (const outcome of ['possibly_sent', 'response_received', 'mismatch']) {
-        const calls = [];
+        const calls = [], executionIds = new Set();
         let chunk;
         const transport = createModelTransport(({ action, data }) => {
             if (action === 'open') {
                 calls.push(data.body.operation);
+                executionIds.add(data.executionId);
                 if (outcome === 'possibly_sent') return { error: { code: 'bridge_failed', delivery: outcome } };
                 chunk = btoa(JSON.stringify(outcome === 'response_received' ? {} :
                     calls.length === 1 ? { id: 'original' } : { id: 'other', status: 'completed' }));
@@ -40,6 +41,8 @@ test('saved video keeps uncertain submissions and refuses results returned for a
         const { mediaTaskBinding: task, mediaAssetKeys } = run.document.nodes[0];
         assert.deepEqual(mediaAssetKeys, ['media:old']);
         assert.equal(task.providerId, 'p');
+        assert.deepEqual([...executionIds], [task.executionId]);
+        assert.equal(run.nodeResults[0].modelDelivery, undefined);
         assert.equal(task.remoteTaskId, mismatch ? 'original' : undefined);
         assert.equal(task.localStatus, 'interrupted');
         if (!mismatch) {

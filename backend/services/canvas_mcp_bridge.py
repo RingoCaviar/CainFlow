@@ -268,18 +268,33 @@ class CanvasMcpService:
             if self._active_run(workflow_id):
                 raise CanvasMcpError(409, '此工作流已有运行，请在运行结束后再修改或启动。', 'workflow_running')
 
-    def _worker(self, method, args, saved=None, *, staged=None, worker=None, commit_generation=None, configuration=None):
+    def _worker(self, method, args, saved=None, *, staged=None, worker=None, commit_generation=None, configuration=None,
+                execution_ids=None):
         from backend.services import canvas_mcp_app_data as app, canvas_mcp_storage as storage
 
         if configuration is None:
             configuration = app.get_runtime_configuration()
         command = {'method': method, 'args': args, **configuration}
+        scope = set()
+        media_keys = set()
         if saved:
             workflow_id = saved['document']['workflowId']
             with self._lock:
                 active = self._active_run(workflow_id)
                 running = list(active['nodeIds']) if active else []
-            command.update(document=app.worker_document(saved['document']), revision=saved['revision'], runningIds=running)
+            selected = args.get('nodeIds') if method == 'read_canvas' else None
+            if method == 'execute':
+                scope = app.input_scope(saved['document'], execution_ids or [])
+                for node in saved['document']['nodes']:
+                    if node['id'] not in scope:
+                        continue
+                    media_keys.update(storage._saved_media_keys(node))
+                    for field in ('imageAssetKey', 'imageImportAssetKey'):
+                        key = node.get(field) or (node.get('data') or {}).get(field)
+                        if isinstance(key, str) and key.startswith('media:'):
+                            media_keys.add(key)
+            command.update(document=app.worker_document(saved['document'], node_ids=selected),
+                           revision=saved['revision'], runningIds=running)
 
         def stage_media(parameters):
             self._require_open()
@@ -290,14 +305,14 @@ class CanvasMcpService:
             return owner
 
         def load_media(parameters):
-            if not saved:
+            if not saved or method == 'execute' and parameters['assetKey'] not in media_keys:
                 raise ValueError('No media read context')
             return storage.load_workflow_media(parameters['assetKey'])
 
         def load_file_text(parameters):
             from backend.services.file_import import FileImportError, file_imports
 
-            if not saved or method != 'execute':
+            if not saved or method != 'execute' or parameters['nodeId'] not in scope:
                 raise ValueError('No file input context')
             try:
                 return file_imports().read_value(workflow_id, parameters['nodeId'], parameters['referenceId'],
@@ -354,6 +369,7 @@ class CanvasMcpService:
                 return channel(frame)
 
             channel = ModelChannel({p.get('id') for p in configuration.get('providers', []) if isinstance(p, dict)})
+            callbacks['loadNodeMedia'] = app.read_node_media(saved['document'], scope)
             callbacks['modelBridge'] = bridge
             callbacks['requestProvider'] = lambda parameters: app.request_provider(parameters, configuration['providers'])
             try:
@@ -465,7 +481,7 @@ class CanvasMcpService:
 
     def _execute_run(self, run, saved, args, configuration=None):
         from backend.services import workflow_service
-        from backend.services.canvas_mcp_app_data import prepare_generated_history, worker_node
+        from backend.services.canvas_mcp_app_data import prepare_generated_history, worker_node, storage_service
         from backend.services.canvas_mcp_storage import cancel_workflow_media
 
         staged = []
@@ -520,7 +536,7 @@ class CanvasMcpService:
 
         try:
             response = self._worker('execute', args, saved, staged=staged, worker=run['worker'],
-                                    commit_generation=commit_generation, configuration=configuration)
+                                    commit_generation=commit_generation, configuration=configuration, execution_ids=run.get('nodeIds'))
             result = response['result']
             document = response.get('document')
             if document:
@@ -534,6 +550,15 @@ class CanvasMcpService:
                     published = set(response.get('publishedOwnerIds', []))
                     staged[:] = [owner for owner in staged if owner not in published]
             rows, images = self._project_results(result.get('nodeResults', []), include_images=True)
+            deliveries = [row['modelDelivery'] for row in result.get('nodeResults', [])
+                          if row.get('succeeded') is True and row.get('modelDelivery')]
+            if configuration and deliveries:
+                from backend.services.storage_service import StorageError
+                try:
+                    storage_service.record_model_deliveries(configuration, deliveries)
+                except (StorageError, OSError, sqlite3.Error, ValueError):
+                    # Already delivered. A settings write failure must not invite a second paid submission.
+                    pass
             with self._lock:
                 run.update(status=result.get('outcome', 'completed'), nodeResults=rows, images=images,
                            historySaved=history_saved, historySaveFailures=history_failures)

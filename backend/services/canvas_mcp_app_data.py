@@ -150,7 +150,7 @@ def publish_generated_history(document, node_results, *, published_owner_ids, re
         node = nodes.get(node_id)
         if not node:
             continue
-        if result.get('succeeded') is not True and not (node['type'] == 'ImageGenerate' and result.get('partialGeneration') is True):
+        if result.get('succeeded') is not True and result.get('partialGeneration') is not True:
             continue
         data = node.get('data') if isinstance(node.get('data'), dict) else {}
         fields = {**data, **node}
@@ -329,31 +329,88 @@ _PRIVATE_FIELDS = frozenset(('apikey', 'xapikey', 'xgoogapikey', 'ttapikey', 'to
                              'headers', 'cookie', 'proxyauthorization', 'rawresponse', 'dataurl', 'base64'))
 _GRAPH_FIELDS = ('workflowId', 'nodes', 'connections', 'groups', 'notes')
 _PRIVATE_NODE_FIELDS = _PRIVATE_FIELDS | {'authorization', 'authentication', 'path', 'filepath',
-                                          'providers', 'models', 'modelapi', 'modelaccess'}
+                                          'providers', 'models', 'modelapi', 'modelaccess', 'apiconfig',
+                                          'imagedata', 'imagedatalist', 'imageurl', 'videourl', 'videodata',
+                                          'referencevideourls', 'referenceaudiourls'}
+_PRIVATE_VALUE = re.compile(r'^(?:data:|file:|https?://(?:[^/]*@|.*[?#]))', re.I)
+
+
+def _private_field(key, value):
+    return (key.lower().replace('-', '').replace('_', '') in _PRIVATE_NODE_FIELDS or
+            isinstance(value, str) and _PRIVATE_VALUE.match(value.strip()))
 
 
 def worker_node(node, original=None):
-    """Hide private legacy fields in both flat and nested nodes. Restore them only on server writes."""
-    def private(key):
-        return key.lower().replace('-', '').replace('_', '') in _PRIVATE_NODE_FIELDS
-
-    result = {key: value for key, value in node.items() if not private(key)}
-    if original:
-        result.update((key, value) for key, value in original.items() if private(key))
-    for field in ('data', 'fileImport'):
-        if isinstance(result.get(field), dict):
-            source = original.get(field) if original else None
-            result[field] = worker_node(result[field], source if isinstance(source, dict) else None)
+    """Project nested extensions too. Restore omitted fields only on the same server-side object."""
+    if isinstance(node, list):
+        prior = original if isinstance(original, list) else []
+        by_id = {item['id']: item for item in prior if isinstance(item, dict) and isinstance(item.get('id'), str)}
+        result = []
+        for index, item in enumerate(node):
+            previous = prior[index] if index < len(prior) else None
+            if isinstance(item, dict) and isinstance(item.get('id'), str):
+                previous = by_id.get(item['id'])
+            result.append(worker_node(item, previous))
+        return result
+    if not isinstance(node, dict):
+        if isinstance(original, str) and _PRIVATE_VALUE.match(original.strip()) and node is None:
+            return original
+        return None if isinstance(node, str) and _PRIVATE_VALUE.match(node.strip()) else node
+    prior = original if isinstance(original, dict) else {}
+    result = {key: worker_node(value, prior.get(key)) for key, value in node.items() if not _private_field(key, value)}
+    for key, value in prior.items():
+        if _private_field(key, value):
+            # Generated videos replace old remote links with local assets.
+            result[key] = '' if key == 'videoUrl' and node.get(key) == '' else value
     return result
 
 
-def worker_document(document, original=None):
+def input_scope(document, node_ids):
+    upstream = {}
+    for link in document.get('connections', []):
+        upstream.setdefault(link['to']['nodeId'], []).append(link['from']['nodeId'])
+    scope = set(node_ids)
+    pending = list(scope)
+    while pending:
+        for source in upstream.get(pending.pop(), []):
+            if source not in scope:
+                scope.add(source)
+                pending.append(source)
+    return scope
+
+
+def worker_document(document, original=None, node_ids=None):
     # Session exports, conversation history and unrelated media are not part of a canvas command.
     result = {key: document[key] for key in _GRAPH_FIELDS if key in document}
-    if 'nodes' in result:
-        originals = {node['id']: node for node in original['nodes']} if original else {}
-        result['nodes'] = [worker_node(node, originals.get(node['id'])) for node in result['nodes']]
-    return result
+    if node_ids:
+        scope = input_scope(document, node_ids)
+        result['nodes'] = [node for node in result['nodes'] if node['id'] in scope]
+        result['connections'] = [link for link in document['connections']
+                                 if link['to']['nodeId'] in scope or link['from']['nodeId'] in scope]
+    return worker_node(result, original)
+
+
+def read_node_media(document, scope):
+    nodes = {node['id']: node for node in document['nodes'] if node['id'] in scope}
+
+    def read(parameters):
+        node = nodes.get(parameters.get('nodeId'))
+        if not node:
+            raise ValueError('Media source is outside the execution scope')
+        fields = {**(node.get('data') or {}), **node}
+        if parameters.get('kind') == 'videoReferences':
+            if node.get('type') != 'VideoGenerate':
+                raise ValueError('Expected a video node')
+            params = fields.get('protocolParams') or {}
+            return {key: params[key] for key in ('referenceVideoUrls', 'referenceAudioUrls')
+                    if isinstance(params.get(key), str)}
+        if node.get('type') == 'ImageImport' and fields.get('importMode') == 'url':
+            value = fields.get('imageUrl')
+            return [value] if isinstance(value, str) and re.match('^https?://', value, re.I) else []
+        images = fields.get('imageDataList') or fields.get('imageData') or fields.get('image')
+        return [value for value in (images if isinstance(images, list) else [images])
+                if isinstance(value, str) and value.lower().startswith('data:image/')]
+    return read
 
 
 def merge_worker_document(document, response):

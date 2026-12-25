@@ -40,6 +40,15 @@ class CanvasMcpStorageTests(unittest.TestCase):
         self.check_seedream_publish('success')
 
     def test_video_batch_directory_failure_preserves_old_video_and_recoverable_tasks(self):
+        self.check_video_batch('archive')
+
+    def test_video_batch_second_failure_publishes_only_first_and_retains_previous(self):
+        self.check_video_batch('failed')
+
+    def test_video_batch_cancel_publishes_only_first_and_retains_previous(self):
+        self.check_video_batch('cancelled')
+
+    def check_video_batch(self, failure):
         initial = canvas_mcp_storage.create_saved_workflow()
         identity = initial['workflowId']
         previous = canvas_mcp_storage.stage_workflow_media(identity, 'video', ['data:video/mp4;base64,b2xk'])
@@ -62,6 +71,10 @@ class CanvasMcpStorageTests(unittest.TestCase):
             else:
                 self.assertTrue(args['url'].endswith('/' + submitted[-1]))
                 payload = {'status': 'succeeded', 'file': 'https://controlled.test/result.mp4'}
+                if len(submitted) == 2 and failure != 'archive':
+                    if failure == 'cancelled':
+                        self.assertTrue(run['worker'].stop(['video']))
+                    payload = {'status': 'failed'}
             return {'status': 200, 'headers': {}, 'body': base64.b64encode(json.dumps(payload).encode()).decode()}
 
         archive = MediaLibrary.save
@@ -72,14 +85,12 @@ class CanvasMcpStorageTests(unittest.TestCase):
                 raise OSError('disk full')
             return archive(library, entry, body, **options)
 
-        run = {'worker': CanvasWorker(), 'workflowId': identity, 'revision': saved['revision']}
+        run = {'worker': CanvasWorker(), 'workflowId': identity, 'revision': saved['revision'], 'nodeIds': ['video']}
         with patch.object(canvas_mcp_app_data, 'storage_service', self.storage), \
                 patch.object(canvas_mcp_app_data, 'get_runtime_configuration', return_value=configuration), \
                 patch.object(canvas_mcp_app_data, 'request_provider', side_effect=provider), \
                 patch.object(MediaLibrary, 'save', new=write):
             CanvasMcpService('t' * 40)._execute_run(run, saved, {})
-        self.assertEqual([b'new', b'new'], attempts, run)
-        self.assertEqual('node_history_save_failed', run['nodeResults'][0]['errorCode'])
         # Task checkpoints advance the revision even when the archive transaction rolls back.
         reopened = canvas_mcp_storage.read_saved_workflow(identity)
         self.assertNotEqual(saved['revision'], reopened['revision'])
@@ -90,6 +101,22 @@ class CanvasMcpStorageTests(unittest.TestCase):
         tasks = [*task['earlier'], task]
         self.assertEqual(submitted, [item['remoteTaskId'] for item in tasks])
         self.assertEqual(2, len({item['localTaskId'] for item in tasks}))
+        self.assertEqual(1, len({item['executionId'] for item in tasks}))
+        if failure != 'archive':
+            self.assertEqual(failure, run['status'], run)
+            self.assertEqual([b'new'], attempts)
+            self.assertEqual(1, run['historySaved'])
+            self.assertFalse(current['isSucceeded'])
+            self.assertEqual(['previous', 'task-0'], [item['id'] for item in current['videos']])
+            self.assertEqual('completed', tasks[0]['publication'])
+            self.assertNotEqual('completed', task['publication'])
+            self.assertEqual([*previous['assetKeys'], tasks[0]['assetId']], current['mediaAssetKeys'])
+            self.assertEqual(['data:video/mp4;base64,b2xk', 'data:video/mp4;base64,bmV3'],
+                             [canvas_mcp_storage.load_workflow_media(key) for key in current['mediaAssetKeys']])
+            self.assertEqual(['pan'], [item['prompt'] for item in MediaLibrary(self.storage).list_page(20)['items']])
+            return
+        self.assertEqual([b'new', b'new'], attempts, run)
+        self.assertEqual('node_history_save_failed', run['nodeResults'][0]['errorCode'])
         for index, item in enumerate(tasks):
             self.assertEqual(index, item['index'])
             self.assertEqual('p', item['providerId'])
@@ -229,7 +256,7 @@ class CanvasMcpStorageTests(unittest.TestCase):
         row = {'nodeId': 'generate', 'succeeded': True, 'images': [None], 'mediaAssetKeys': pending['assetKeys']}
         response = {'document': updated, 'result': {'outcome': 'completed', 'nodeResults': [row]}, 'publishedOwnerIds': [pending['ownerId']]}
         service = CanvasMcpService('t' * 40)
-        def worker(_method, _args, _saved, *, staged, worker, commit_generation, configuration):
+        def worker(_method, _args, _saved, *, staged, worker, commit_generation, configuration, execution_ids):
             staged.append(pending['ownerId'])
             commit_generation({'node': node, 'result': row, 'ownerIds': [pending['ownerId']]})
             return response

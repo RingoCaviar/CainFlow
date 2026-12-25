@@ -1,5 +1,5 @@
 import { isUncertainDelivery, parseMediaResponse, savedMediaRequester } from '../execution/provider-access.js';
-import { canUseProviderModel, resolveProviderSelection } from '../execution/model-runtime.js';
+import { canUseProviderModel, modelDelivery, resolveProviderSelection } from '../execution/model-runtime.js';
 import { isSeedreamLayerMode } from '../execution/seedream-layers.js';
 import { consumeSeedreamResults } from '../execution/seedream-group-response.js';
 import { isSeedreamMultiResult } from '../execution/seedream-groups.js';
@@ -51,6 +51,7 @@ function modelConfiguration(state, node, taskType) {
                 throw savedExecutionError('provider_model_mismatch');
             }
         } catch { throw savedExecutionError('provider_model_mismatch'); }
+        node.delivered = () => modelDelivery(model, provider);
     }
     if (!provider || (taskType !== 'chat' && (!provider.endpoint || (provider.modelAccess === undefined && !provider.apikey)))) throw savedExecutionError('provider_model_mismatch');
     if (taskType === 'chat') return { model, provider };
@@ -94,10 +95,10 @@ async function inlineImage(value, requestProvider, signal, { allowRemote = false
     return blob;
 }
 
-async function waitForAsyncImage(createResult, { node, index, checkpointTask, model, provider, protocol, requestProvider, signal }) {
+async function waitForAsyncImage(createResult, { node, index, executionId, checkpointTask, model, provider, protocol, requestProvider, signal }) {
     const taskId = extractAsyncImageTaskId(createResult);
     if (!taskId) throw savedExecutionError('no_image_in_response');
-    rememberMediaTask(node, taskId, model, provider, index);
+    rememberMediaTask(node, taskId, model, provider, index, executionId);
     await checkpointTask?.(node, 'imageTaskId', taskId);
     const polling = taskSession(node, model, provider, signal, 5000, 180);
     const url = resolveProviderUrl(provider, model, 'image', { action: 'query', imageTaskId: taskId });
@@ -115,9 +116,9 @@ async function waitForAsyncImage(createResult, { node, index, checkpointTask, mo
     throw savedExecutionError('timeout');
 }
 
-export async function generateSavedImages(node, inputs, { state, signal, transport, requestProvider, resolveMentions, publishImage, checkpointTask, groupRun, readAttachment }) {
+export async function generateSavedImages(node, inputs, { state, signal, transport, requestProvider, resolveMentions, publishImage, checkpointTask, groupRun, readAttachment, executionId = crypto.randomUUID() }) {
     const { model, provider } = modelConfiguration(state, node, 'image');
-    requestProvider = savedMediaRequester(provider, requestProvider, transport, model);
+    requestProvider = savedMediaRequester(provider, requestProvider, transport, model, executionId);
     const settings = readImageGenerationSettings(node);
     const promptText = buildImageRequestPrompt({ state, nodeId: node.id, settings, inputs });
     const resolved = await resolveMentions(node, inputs, [promptText], { signal });
@@ -131,6 +132,7 @@ export async function generateSavedImages(node, inputs, { state, signal, transpo
         readImage: (value, requestSignal) => inlineImage(value, requestProvider, requestSignal, { allowRemote: true }) });
     const body = requestPlan.buildBody(attachments);
 
+    const offset = node.remoteTaskSubmitted ? submittedTasks(node).length : 0;
     for (let index = 0; index < settings.generationCount; index++) {
         signal?.throwIfAborted();
         const payload = edit
@@ -153,7 +155,7 @@ export async function generateSavedImages(node, inputs, { state, signal, transpo
             continue;
         }
         const responseBody = await parseMediaResponse(response, JSON.parse, model);
-        const result = asyncImage ? await waitForAsyncImage(responseBody, { node, index, checkpointTask, model, provider, protocol, requestProvider, signal })
+        const result = asyncImage ? await waitForAsyncImage(responseBody, { node, index: offset + index, executionId, checkpointTask, model, provider, protocol, requestProvider, signal })
             : extractImageResult(provider, responseBody, model, body.output_format);
         let dataUrl = result?.dataUrl;
         if (!dataUrl && result?.url) {
@@ -257,9 +259,9 @@ async function waitForVideoResult(id, { node, model, provider, protocol, request
     throw savedExecutionError('timeout');
 }
 
-export async function generateSavedVideos(node, inputs, { state, signal, transport, requestProvider, resolveMentions, checkpointTask, publishVideo }) {
+export async function generateSavedVideos(node, inputs, { state, signal, transport, requestProvider, resolveMentions, checkpointTask, publishVideo, executionId = crypto.randomUUID() }) {
     const { model, provider, protocol } = modelConfiguration(state, node, 'video');
-    requestProvider = savedMediaRequester(provider, requestProvider, transport, model);
+    requestProvider = savedMediaRequester(provider, requestProvider, transport, model, executionId);
     const { plan, prompt, request } = await resolveVideoRequest(node, inputs, { state, model, provider, protocol, signal, resolveMentions });
     const count = Math.max(1, parseInt(node.data.generationCount, 10) || 1);
     const offset = node.remoteTaskSubmitted ? submittedTasks(node).length : 0;
@@ -273,10 +275,10 @@ export async function generateSavedVideos(node, inputs, { state, signal, transpo
             if (!id) throw savedExecutionError('no_video_in_response');
         } catch (error) {
             if (!model.providerModelId || (!response && !isUncertainDelivery(error))) throw error;
-            rememberMediaTask(node, undefined, model, provider, offset + index, undefined, response ? 'response_received' : error.delivery);
+            rememberMediaTask(node, undefined, model, provider, offset + index, executionId, response ? 'response_received' : error.delivery);
             throw savedExecutionError('submission_unknown');
         }
-        rememberMediaTask(node, id, model, provider, offset + index);
+        rememberMediaTask(node, id, model, provider, offset + index, executionId);
         await checkpointTask?.(node, 'videoId', id);
         const result = await waitForVideoResult(id, { node, model, provider, protocol, requestProvider, signal, plan });
         const download = await taskDownload(node, () => providerResponse(requestProvider, { ...result, method: 'GET', signal }));
