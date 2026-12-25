@@ -22,7 +22,7 @@ import { createCommerceImageSetView } from '../../nodes/commerce-image-set-view.
 import { createProductRetouchView } from '../../nodes/product-retouch-view.js';
 import { createImageGenerationBatchView } from './image-generation-batch.js';
 
-const nodeLabels = { VisualStyle: '画面风格', ImageGenerate: '图片生成', TextChat: '智能对话', ECommerceImageSet: '电商套图', ProductRetouch: '产品精修', ImageImport: '导入', ImagePreview: '图片预览', ImageResize: '缩放图片', ColorReset: '复位颜色', ImageCompare: '图片对比', ImageMerge: '多图合一', ImageSave: '保存节点', CameraControl: '视角控制' };
+const nodeLabels = { VisualStyle: '画面风格', ImageGenerate: '图片生成', VideoGenerate: '视频生成', TextChat: '智能对话', ECommerceImageSet: '电商套图', ProductRetouch: '产品精修', ImageImport: '导入', ImagePreview: '图片预览', ImageResize: '缩放图片', ColorReset: '复位颜色', ImageCompare: '图片对比', ImageMerge: '多图合一', ImageSave: '保存节点', CameraControl: '视角控制' };
 const cameraFields = [['pitch', '俯仰角 Pitch'], ['yaw', '偏航角 Yaw'], ['distance', '距离 Distance'], ['fov', '视野角 FOV'], ['roll', '翻滚角 Roll']];
 // Only ordinary empty states get onboarding copy. The media renderer owns
 // loading, recovery and errors, including replacements of an existing element.
@@ -118,7 +118,11 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             const countField = currentView?.countField;
             if (countField) { current.parameterRoot.append(countField); countField.hidden = true; }
             panel.append(footer);
-            store.append(current.parameterRoot);
+            if (currentView?.videoEditor) {
+                currentView.restoreInline();
+                views.delete(current);
+                delete current.parameterRoot;
+            } else store.append(current.parameterRoot);
         }
         current = null;
     }
@@ -151,6 +155,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             const active = state.nodes.get(node.id) === node;
             if (!active) {
                 if (current === node) close({ remember: false });
+                if (view.videoEditor) continue;
                 view.fragment.append(view.form);
             } else if (view.form.parentNode === view.fragment) store.append(view.form);
         }
@@ -585,7 +590,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                 && !!feedback.textContent && !passiveFeedback.includes(feedback.textContent);
             feedback.hidden = !hasFeedback;
             panel.dataset.hasFeedback = String(hasFeedback);
-            footer.hidden = node.type === 'ImageImport' || (generate.hidden && !hasFeedback && ['ImageSave', 'ImageMerge', 'VisualStyle'].includes(node.type));
+            footer.hidden = node.type === 'ImageImport' || node.type === 'VideoGenerate' || (generate.hidden && !hasFeedback && ['ImageSave', 'ImageMerge', 'VisualStyle'].includes(node.type));
             schedulePosition();
         }
     }
@@ -1150,9 +1155,44 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const nodeId = event.detail?.nodeId || event.target?.id;
         if (nodeId) refreshNode(nodeId);
     });
+    // Video starts inline. Move the live fields only for the duration of an explicit edit.
+    function installVideoEditor(node) {
+        const buttons = node.el.querySelectorAll('[data-video-editor]');
+        const form = documentRef.createElement('div');
+        form.className = 'node-body image-first-parameter-content';
+        form.dataset.nodeId = node.id;
+        form.dataset.nodeType = node.type;
+        form.addEventListener('change', () => onSettingsChanged(node.id));
+        form.addEventListener('input', () => onSettingsChanged(node.id));
+        form.addEventListener('toggle', event => layout.formToggled(event.target), true);
+        const anchor = node.el.querySelector('.node-video-task-section');
+        function restoreInline() {
+            anchor.before(...form.children);
+            form.remove();
+            for (const button of buttons) button.setAttribute('aria-pressed', 'false');
+        }
+        for (const button of buttons) button.addEventListener('click', () => {
+            const mode = button.dataset.videoEditor;
+            if (current === node && views.get(node)?.videoEditor === mode) {
+                close();
+                return;
+            }
+            if (current !== node) {
+                form.append(node.el.querySelector('.node-model-settings'), node.el.querySelector('.node-video-parameters'));
+                node.parameterRoot = form;
+            }
+            views.set(node, { form, videoEditor: mode, restoreInline });
+            for (const option of buttons) option.setAttribute('aria-pressed', String(option === button));
+            select(node);
+            returnFocusElement = button;
+            panel.focus({ preventScroll: true });
+        });
+        (node.el._cleanupFns ||= []).push(() => { if (current === node) close({ remember: false }); });
+    }
     function install(nodeId) {
         sweep();
         const node = state.nodes.get(nodeId);
+        if (node?.type === 'VideoGenerate') { installVideoEditor(node); return; }
         if (node?.type === 'TextChat' && !views.has(node)) { installTextChat(node); return; }
         if (!isImageFirstCardNode(node) || views.has(node)) return;
         if (node.type === 'ECommerceImageSet') { installCommerce(node); return; }

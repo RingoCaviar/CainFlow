@@ -1,6 +1,7 @@
 import { createOrdinaryPanelPlacement } from './ordinary-panel-placement.js';
 
 const dockWidthKeys = new Map([
+    ['VideoGenerate', 'cainflow_video_dock_width'],
     ['ECommerceImageSet', 'cainflow_ecommerce_image_set_dock_width'],
     ['ProductRetouch', 'cainflow_product_retouch_dock_width']
 ]);
@@ -72,7 +73,8 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
     const heightHandle = panel.querySelector('[data-parameter-resize="height"]');
     const cornerHandle = panel.querySelector('[data-parameter-resize="both"]');
     const clamp = (value, minimum, maximum) => Math.max(minimum, Math.min(maximum, value));
-    const isDocked = () => dockWidthKeys.has(editor.current?.type);
+    const isDocked = () => views.get(editor.current)?.videoEditor
+        ? views.get(editor.current).videoEditor === 'docked' : dockWidthKeys.has(editor.current?.type);
     function dockWidthBounds() {
         const layoutWidth = Math.max(1, Math.floor(Math.min(dock.clientWidth || windowRef.innerWidth, windowRef.innerWidth)));
         // Keep a compact editor usable before increasing the canvas reserve in narrow windows.

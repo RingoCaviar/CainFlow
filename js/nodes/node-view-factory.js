@@ -842,7 +842,13 @@ function renderVideoGenerateBody(id, restoreData, models, providers) {
             </details>
         </div>
         <section class="node-parameter-section node-video-task-section" aria-labelledby="${id}-video-task-heading">
-            <h3 class="node-parameter-heading" id="${id}-video-task-heading">任务与结果</h3>
+            <div class="node-video-section-actions">
+                <h3 class="node-parameter-heading" id="${id}-video-task-heading">任务与结果</h3>
+                <div role="group" aria-label="视频参数位置">
+                    <button type="button" class="save-btn-secondary" data-video-editor="normal" aria-controls="image-parameter-panel" aria-pressed="false">浮层编辑</button>
+                    <button type="button" class="save-btn-secondary" data-video-editor="docked" aria-controls="image-parameter-panel" aria-pressed="false">停靠编辑</button>
+                </div>
+            </div>
             <div class="node-field node-video-result-field">
                 <div class="chat-response-wrapper" id="${id}-wrapper">
                     <div class="video-generation-status video-generation-status-${statusState}" id="${id}-video-status" aria-live="polite">${escapeHtml(statusText)}</div>

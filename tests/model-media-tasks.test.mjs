@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMediaPoller, cancelMediaTask, getTask, stopMediaTask } from '../js/features/model-api/index.js';
 import { rememberMediaTask, resolveMediaTask, createAsyncMediaExecutionApi } from '../js/features/execution/async-media-execution.js';
+import { onModelDelivery } from '../js/features/execution/model-runtime.js';
 
 function setup(protocol = 'newapi-image-async') {
     const model = { id: 'model', name: 'Model', modelId: 'alias', providerIds: ['a', 'b'], protocol,
@@ -133,4 +134,170 @@ test('waiting for a shared poll slot respects cancellation and does not spend a 
     await first;
     assert.equal((await poller.session(options).query(() => Response.json({}))).status, 200);
     assert.equal(task.counts.poll, 2);
+});
+
+function videoFixture({ status = 'completed', persist, onPoll, submission, pollResponse } = {}) {
+    const { node, model, a, state } = setup('veo-openai');
+    Object.assign(model, { providerModelId: 'provider-model', protocolId: model.protocol, providerId: 'a', providerIds: ['a'] });
+    Object.assign(node, { type: 'VideoGenerate', providerId: 'a', data: {}, apiConfigId: model.id });
+    a.modelAccess = { targets: ['create', 'poll', 'download'].map((operation, index) => ({
+        endpointId: operation, operation, version: 3, deploymentId: 'd', protocolId: model.protocol,
+        url: a.endpoint + '/videos' + ['', '/{taskId}', '/{taskId}/content'][index]
+    })) };
+    const calls = [], saved = [], events = [], downloads = [], chunks = new Map();
+    onModelDelivery(detail => events.push(detail));
+    const noop = () => {};
+    const api = createAsyncMediaExecutionApi({
+        state, documentRef: { getElementById: () => null }, windowRef: {},
+        addLog: noop, logRequestToPanel: noop, getNodeGenerationDurationSeconds: () => 1,
+        renderNodeApiGenerationProgress: noop, completeNodeApiGenerationProgress: noop, incrementNodeApiGenerationProgress: noop,
+        fetchRef: async (url, init) => {
+            assert.equal(url, '/api/model/bridge');
+            const { action, data } = JSON.parse(init.body);
+            if (action === 'open') {
+                calls.push(data);
+                if (submission === 'disconnect') throw Error('connection lost');
+                if (data.body.operation === 'poll') onPoll?.(node);
+                const next = data.body.operation === 'create' ? 'queued' : status;
+                const jobId = data.body.taskId || (submission === 'concurrent' ? data.body.json.prompt : 'remote-job');
+                chunks.set(data.attemptId, btoa(JSON.stringify({ id: submission === 'no-id' ? undefined : jobId,
+                    status: next, ...(data.body.operation === 'poll' && pollResponse) })));
+                return Response.json({ result: { status: 200, headers: { 'content-type': 'application/json' } } });
+            }
+            const chunk = chunks.get(data.attemptId);
+            chunks.delete(data.attemptId);
+            return Response.json({ result: chunk ? { chunk } : { done: true } });
+        },
+        parseJsonResponseOrThrow: response => response.json(),
+        downloadGeneratedVideo: async (url, { provider, selectedProtocol, executionId }) => {
+            downloads.push({ url, provider: provider.id, selectedProtocol, executionId });
+            return new Blob([url.split('/').at(-2)], { type: 'video/mp4' });
+        },
+        saveVideoGenerationHistoryEntry: async entry => { saved.push(entry); },
+        persistVideoGenerationResults: persist ?? (async () => ['media:stored'])
+    });
+    const controller = new AbortController();
+    const submit = batchIndex => api.runVideoGenerateNode(node, {}, controller.signal, {
+        valid: true, prompt: batchIndex == null ? 'film' : 'job-' + batchIndex, selection: { modelConfigId: model.id, providerId: 'a' },
+        inputs: { image_1: 'https://fixture.invalid/first.png', image_2: 'https://fixture.invalid/last.png',
+            referenceImages: ['https://fixture.invalid/blue.png', 'https://fixture.invalid/red.png'] },
+        controls: { protocolParams: { duration: '10s' } }
+    }, batchIndex);
+    return { submit, controller, resume: () => api.resumeVideoGeneration(node.id, new AbortController().signal),
+        node, state, calls, saved, events, downloads };
+}
+
+test('video task keeps ordered frames, phases and execution identity, then delivers only after asset recovery', async () => {
+    let writes = 0;
+    const fixture = videoFixture({
+        onPoll: node => assert.equal(node.data.mediaTaskBinding.generation, 'queued'),
+        persist: async () => ++writes === 1 ? [] : ['media:restored']
+    });
+    const { node, calls, events, saved, downloads } = fixture;
+    await assert.rejects(fixture.submit(), { deliveryStage: 'save' });
+    const task = node.data.mediaTaskBinding;
+    assert.ok(task.localTaskId && task.remoteTaskId === 'remote-job');
+    assert.deepEqual(JSON.parse(task.revision).slice(0, 3), ['provider-model', 'veo-openai', 1]);
+    assert.deepEqual([task.acquisition, task.persistence, task.publication], ['completed', 'completed', 'pending']);
+    assert.deepEqual(events, []);
+    assert.deepEqual(calls[0].body.json.image, ['https://fixture.invalid/first.png', 'https://fixture.invalid/last.png']);
+    assert.deepEqual(calls[0].body.json.Ingredients_images, ['https://fixture.invalid/blue.png', 'https://fixture.invalid/red.png']);
+    node.providerId = 'b';
+    await fixture.resume();
+    assert.equal(events.length, 1);
+    assert.equal(events[0].providerId, 'a');
+    assert.equal(task.publication, 'completed');
+    assert.equal(task.assetId, 'media:restored');
+    assert.deepEqual(calls.map(c => c.body.operation), ['create', 'poll']);
+    assert.ok(calls.every(c => c.executionId === task.executionId && c.providerId === 'a'));
+    assert.deepEqual(downloads, [{ provider: 'a', executionId: task.executionId, selectedProtocol: 'veo-openai',
+        url: 'https://a.invalid/v1/videos/remote-job/content' }]);
+    assert.equal(saved.length, 1);
+});
+
+test('a stopped video delivery keeps its asset unannounced even if the save finishes late', async () => {
+    const fixture = videoFixture({ persist: async () => { fixture.controller.abort(); return ['media:late']; } });
+    await assert.rejects(fixture.submit(), { name: 'AbortError' });
+    assert.equal(fixture.node.data.mediaTaskBinding.publication, 'pending');
+    assert.deepEqual(fixture.events, []);
+    assert.equal(fixture.saved.length, 1);
+});
+
+test('concurrent video tasks publish only their own assets when downloads finish out of order', async () => {
+    const gate = Promise.withResolvers();
+    const fixture = videoFixture({ submission: 'concurrent', persist: async (_node, blobs) => {
+        const id = await blobs[0].text();
+        if (id === 'job-0') await gate.promise;
+        return ['media:' + id];
+    } });
+    fixture.node.activeMediaOperationId = 'batch';
+    const first = fixture.submit(0);
+    await fixture.submit(1);
+    gate.resolve();
+    await first;
+    const task = fixture.node.data.mediaTaskBinding;
+    const results = [...task.earlier, task].sort((a, b) => a.index - b.index);
+    assert.deepEqual(results.map(t => [t.index, t.remoteTaskId, t.assetId, t.counts.download, t.executionId]), [
+        [0, 'job-0', 'media:job-0', 1, 'batch'], [1, 'job-1', 'media:job-1', 1, 'batch']
+    ]);
+});
+
+test('an in-flight poll interrupted by the budget reports timeout, distinct from user cancellation', async () => {
+    const session = createMediaPoller().session({ providerId: 'a', intervalMs: 1, maxAttempts: 1, timeoutMs: 40 });
+    await assert.rejects(session.query(({ signal }) => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve(Response.json({})), 1000);
+        signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
+    })), { failureCategory: 'timeout' });
+});
+
+test('video timeout stops local polling and requires remote confirmation for the original job', async () => {
+    const fixture = videoFixture({ status: 'processing', pollResponse: { url: 'https://fixture.invalid/preview' } });
+    Object.assign(fixture.state, { videoRequestTimeoutEnabled: true, videoRequestTimeoutSeconds: 2 });
+    await assert.rejects(fixture.submit(), { failureCategory: 'timeout' });
+    const task = fixture.node.data.mediaTaskBinding;
+    assert.equal(task.remoteStatus, 'processing');
+    assert.equal(task.generation, 'running');
+    assert.match(fixture.node.data.videoStatusText, /超时.*仍在执行并计费/);
+    assert.equal(fixture.downloads.length, 0);
+    assert.equal(task.localStatus, 'interrupted');
+    const cancellations = [];
+    const cancel = remoteTaskId => cancelMediaTask(task, async request => {
+        cancellations.push([request.providerId, request.executionId, request.remoteTaskId]);
+        return { confirmed: true, remoteTaskId };
+    });
+    assert.equal(await cancel('other-job'), false);
+    assert.equal(task.remoteStatus, 'processing');
+    assert.equal(await cancel('remote-job'), true);
+    assert.deepEqual(cancellations, Array(2).fill(['a', task.executionId, 'remote-job']));
+    assert.equal(task.remoteStatus, 'cancelled');
+    assert.equal(task.localStatus, 'cancelled');
+    assert.deepEqual(fixture.events, []);
+    assert.deepEqual(fixture.calls.map(c => c.body.operation), ['create', 'poll']);
+});
+
+test('a completed reply for another remote task cannot publish a video or change the local binding', async () => {
+    const fixture = videoFixture({ pollResponse: { id: 'another-job' } });
+    await assert.rejects(fixture.submit(), /与原任务不匹配/);
+    assert.equal(fixture.node.data.mediaTaskBinding.remoteTaskId, 'remote-job');
+    assert.equal(fixture.node.data.mediaTaskBinding.localStatus, 'interrupted');
+    assert.deepEqual(fixture.events, []);
+    assert.deepEqual(fixture.downloads, []);
+});
+
+test('lost and incomplete video acknowledgements retain the original execution without inventing a remote id', async () => {
+    for (const [submission, delivery] of [['disconnect', 'possibly_sent'], ['no-id', 'response_received']]) {
+        const fixture = videoFixture({ submission });
+        await assert.rejects(fixture.submit(), { delivery, message: /可能已开始计费/ });
+        const task = JSON.parse(JSON.stringify(fixture.node.data.mediaTaskBinding));
+        assert.equal(task.delivery, delivery);
+        assert.equal(task.providerId, 'a');
+        assert.equal(task.executionId, fixture.calls[0].executionId);
+        assert.equal(task.remoteTaskId, undefined);
+        assert.equal(task.generation, 'unknown');
+        assert.equal(task.publication, 'pending');
+        assert.equal(await cancelMediaTask(task, assert.fail), false);
+        await assert.rejects(fixture.resume(), /请先在原供应商处核实/);
+        assert.deepEqual(fixture.events, []);
+        assert.deepEqual(fixture.calls.map(c => c.body.operation), ['create']);
+    }
 });

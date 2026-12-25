@@ -1,14 +1,16 @@
 import { check, nonBlank, snapshot } from '../contracts/values.js';
 
-export function submitTask({ remoteTaskId, executionId = crypto.randomUUID(), providerId, deploymentId,
+export function submitTask({ remoteTaskId, delivery, executionId = crypto.randomUUID(), providerId, deploymentId,
     endpointId, upstreamModelId, protocol, revision, modelId, binding, kind, index = 0 }, now = Date.now()) {
-    check([remoteTaskId, executionId, providerId, deploymentId, endpointId, upstreamModelId, protocol, modelId]
+    const unknown = remoteTaskId == null && ['possibly_sent', 'response_received'].includes(delivery);
+    check((unknown || nonBlank(remoteTaskId)) && [executionId, providerId, deploymentId, endpointId, upstreamModelId, protocol, modelId]
         .every(nonBlank) && ['image', 'video'].includes(kind), 'mediaTask');
     return {
         localTaskId: crypto.randomUUID(), taskId: remoteTaskId, remoteTaskId, executionId, providerId,
         deploymentId, endpointId, upstreamModelId, protocol, revision, modelId, kind, index, createdAt: now,
-        binding: snapshot(binding), localStatus: 'waiting', remoteStatus: 'submitted',
-        generation: 'submitted', acquisition: 'pending', persistence: 'pending', publication: 'pending',
+        binding: snapshot(binding), localStatus: unknown ? 'interrupted' : 'waiting', remoteStatus: unknown ? 'unknown' : 'submitted',
+        delivery: unknown ? delivery : 'response_received', generation: unknown ? 'unknown' : 'submitted',
+        acquisition: 'pending', persistence: 'pending', publication: 'pending',
         counts: { generation: 1, poll: 0, download: 0 }
     };
 }
@@ -21,12 +23,13 @@ export function getTask(records, localTaskId) {
 export function stopMediaTask(task, { abandon = false } = {}) {
     if (!task || ['completed', 'cancelled', 'failed'].includes(task.localStatus)) return;
     task.localStatus = abandon ? 'abandoned' : 'interrupted';
+    if (task.generation === 'unknown') return '任务提交结果未知，远程可能已开始计费。请先在原供应商处核实，避免重复提交。';
     if (task.generation === 'completed') return '远程生成已完成，本地交付中断。可使用原任务恢复。';
     return '已停止本地等待，远程任务可能仍在执行并计费。';
 }
 
 export async function cancelMediaTask(task, cancel) {
-    if (!stopMediaTask(task) || task.generation === 'completed' || !cancel) return false;
+    if (!stopMediaTask(task) || !task.remoteTaskId || task.generation === 'completed' || !cancel) return false;
     const response = await cancel(snapshot(task));
     if (response?.confirmed !== true || response.remoteTaskId !== task.remoteTaskId) return false;
     task.remoteStatus = 'cancelled';
@@ -112,7 +115,19 @@ export function createMediaPoller({ concurrency = 4, now = Date.now, wait = slee
                 throw error;
             }
         }
-        return { query, download };
+        // The bridge also uses cancellation to stop an in-flight HTTP request.
+        // Preserve the distinction between a user stop and an expired polling budget.
+        const bounded = run => async action => {
+            try {
+                const value = await run(action);
+                signal.throwIfAborted();
+                return value;
+            } catch (error) {
+                if (deadlineSignal.aborted && signal.reason === deadlineSignal.reason) throw timeout();
+                throw error;
+            }
+        };
+        return { query: bounded(query), download: bounded(download) };
     }
     return { session };
 }

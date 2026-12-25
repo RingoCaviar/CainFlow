@@ -32,16 +32,19 @@ function identity(model, provider) {
         binding: { endpoint, autoComplete: provider.autoComplete !== false, grants } };
 }
 
-export function rememberMediaTask(node, taskId, model, provider, index = 0) {
+export function rememberMediaTask(node, taskId, model, provider, index = 0, executionId, delivery) {
     node.data ||= {};
     const previous = node.data.mediaTaskBinding;
-    const executionId = node.activeMediaOperationId || (node.remoteTaskSubmitted ? previous?.executionId : undefined);
+    executionId ??= node.activeMediaOperationId || (node.remoteTaskSubmitted ? previous?.executionId : undefined);
     node.remoteTaskSubmitted = true;
-    const task = submitTask({ ...identity(model, provider), remoteTaskId: String(taskId), index, executionId });
+    const task = submitTask({ ...identity(model, provider), remoteTaskId: taskId == null ? undefined : String(taskId),
+        index, executionId, delivery });
     // Keep earlier members independently addressable when several remote jobs form one local batch.
     if (previous?.localTaskId) {
-        const { earlier = [], ...last } = previous;
-        task.earlier = [...earlier, last].slice(-99);
+        // Concurrent downloads can still update the previous task after this submission.
+        const earlier = previous.earlier || [];
+        delete previous.earlier;
+        task.earlier = [...earlier, previous].slice(-99);
     }
     node.data.mediaTaskBinding = task;
     return task;
@@ -61,6 +64,9 @@ function sameIdentity(a, b) {
 
 export function resolveMediaTask(node, state, taskId, selectedModel, selectedProvider) {
     let binding = node.data?.mediaTaskBinding;
+    if (binding?.generation === 'unknown' && !binding.remoteTaskId && !taskId) {
+        throw Error('原任务提交结果未知，请先在原供应商处核实，避免重复提交。');
+    }
     if (binding && binding.taskId !== String(taskId)) {
         const matching = binding.earlier?.filter(t => t.remoteTaskId === String(taskId));
         if (matching?.length !== 1) throw Error('原任务标识不匹配，请检查任务 ID。');
@@ -97,6 +103,10 @@ export function taskStatus(node, status) {
     const task = node.data?.mediaTaskBinding;
     if (!task?.localTaskId) return;
     task.remoteStatus = String(status || 'running');
+    if (['queued', 'pending', 'running', 'processing', 'generating'].includes(status)) {
+        task.generation = ['queued', 'pending'].includes(status) ? 'queued' : 'running';
+    }
+    if (['completed', 'succeeded', 'success'].includes(status)) task.generation = 'completed';
     if (['failed','error','cancelled','canceled'].includes(status)) {
         task.generation = 'failed';
         task.localStatus = status.startsWith('cancel') ? 'cancelled' : 'failed';
@@ -157,8 +167,7 @@ export function publishTask(node, assetId, task = node.data?.mediaTaskBinding) {
     if (assetId) task.assetId = assetId;
 }
 
-export function interruptTask(node) {
-    const task = node.data?.mediaTaskBinding;
+export function interruptTask(node, task = node.data?.mediaTaskBinding) {
     if (!task?.localTaskId || ['completed','failed','cancelled'].includes(task.localStatus)) return;
     const message = stopMediaTask(task);
     node.data[task.kind === 'video' ? 'videoStatusText' : 'imageTaskStatusText'] = message;

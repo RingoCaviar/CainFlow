@@ -3105,7 +3105,7 @@ export function createExecutionCoreApi({
                 throw err;
             }
         },
-        VideoGenerate: async (node, inputs, signal, { videoExecutionInput } = {}) => {
+        VideoGenerate: async (node, inputs, signal, { videoExecutionInput, batchIndex } = {}) => {
             if (videoExecutionInput?.valid) {
                 const { controls, prompt, projection } = videoExecutionInput;
                 const systemPrompt = String(controls.protocolParams?.systemPrompt || '');
@@ -3115,7 +3115,7 @@ export function createExecutionCoreApi({
                         controls: { ...controls, protocolParams: { ...controls.protocolParams, systemPrompt: resolved.prompts[1] } } };
                 }
             }
-            return asyncMediaExecution.runVideoGenerateNode(node, inputs, signal, videoExecutionInput);
+            return asyncMediaExecution.runVideoGenerateNode(node, inputs, signal, videoExecutionInput, batchIndex);
         },
         TextChat: async (node, inputs, signal, executionContext = {}) => {
             const { id } = node;

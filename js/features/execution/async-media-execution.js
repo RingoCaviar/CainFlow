@@ -1,6 +1,6 @@
 import { recordModelDelivery } from './model-runtime.js';
 import { videoParameters } from './media-input-plan.js';
-import { requestMedia, checkMediaRejection } from './provider-access.js';
+import { requestMedia, checkMediaRejection, isUncertainDelivery } from './provider-access.js';
 /**
  * 图片/视频异步任务执行模块。
  *
@@ -253,13 +253,20 @@ export function createAsyncMediaExecutionApi({
         return safeResult;
     }
 
+    function downloadTaskVideo(node, url, apiCfg, modelCfg, signal) {
+        return downloadGeneratedVideo(url, {
+            signal, provider: apiCfg, executionId: node.data?.mediaTaskBinding?.executionId,
+            selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined
+        });
+    }
+
     async function saveVideoGenerationToHistory(node, result, modelCfg, signal, apiCfg) {
-        if (!result?.videoUrl) return null;
+        if (!result?.videoUrl) throw Object.assign(new Error('视频任务已完成，但未返回可获取的视频。请使用原任务恢复。'), { deliveryStage: 'acquire' });
         let videoBlob = null;
         try {
-            videoBlob = await saveTaskMedia(node, () => result.videoBlob instanceof Blob
+            videoBlob = await saveTaskMedia(node, (downloadSignal = signal) => result.videoBlob instanceof Blob
                 ? result.videoBlob
-                : downloadGeneratedVideo(result.videoUrl, { signal, provider: apiCfg, selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined }),
+                : downloadTaskVideo(node, result.videoUrl, apiCfg, modelCfg, downloadSignal),
             videoBlob => saveVideoGenerationHistoryEntry({
                 nodeId: node.id,
                 video: videoBlob,
@@ -395,6 +402,7 @@ export function createAsyncMediaExecutionApi({
         });
         const maxAttempts = pollingBudget.maxAttempts;
         const max404Retries = 5;
+        if (maxAttempts === 0) throw videoPollTimeout();
         const polling = taskSession(node, modelCfg, apiCfg, signal, intervalMs, maxAttempts, pollingBudget.remainingMs);
 
         for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -435,11 +443,13 @@ export function createAsyncMediaExecutionApi({
 
             const pollResult = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                 const response = await polling.query(({ signal }) => requestMedia(fetchRef, apiCfg, url, 'poll', {
+                    executionId: node.data?.mediaTaskBinding?.executionId,
                     selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined, method: 'POST', headers, signal
                 }));
 
                 if (!response.ok) {
                     const t = await response.text();
+                    checkMediaRejection(modelCfg, response, t);
                     addLog('warning', `视频轮询响应: ${modelCfg.name} (${attempt}/${maxAttempts})`, `服务器返回错误状态 ${response.status}`, {
                         url,
                         method: 'GET',
@@ -483,6 +493,8 @@ export function createAsyncMediaExecutionApi({
             });
             if (!pollResult) continue;
             const { result } = pollResult;
+            const returnedId = modelCfg.providerModelId && extractVideoTaskId(result, protocol);
+            if (returnedId && returnedId !== videoId) throw new Error('视频查询返回的任务 ID 与原任务不匹配。');
             const status = protocolPlan ? protocolPlan.parseStatus(result) : extractVideoStatus(result, protocol);
             taskStatus(node, status);
             const extracted = protocolPlan
@@ -510,7 +522,7 @@ export function createAsyncMediaExecutionApi({
                 const detail = protocol === ARK_VIDEO_PROTOCOL_ID ? String(result?.error?.message || '').trim() : '';
                 throw new Error(`视频生成失败，当前状态：${status}${detail ? `。${detail}` : ''}`);
             }
-            if (completedStatuses.includes(status) || extracted.url) {
+            if (completedStatuses.includes(status) || (!modelCfg.providerModelId && extracted.url)) {
                 let finalUrl = extracted.url;
                 if (protocol === ARK_VIDEO_PROTOCOL_ID && !finalUrl) throw new Error('方舟视频任务已完成，但未返回视频下载链接。');
                 if (finalUrl) {
@@ -526,7 +538,8 @@ export function createAsyncMediaExecutionApi({
                         action: 'download',
                         videoId
                     });
-                    const blob = await taskDownload(node, () => downloadGeneratedVideo(downloadUrl, { signal, provider: apiCfg }));
+                    const blob = await taskDownload(node, (downloadSignal = signal) =>
+                        downloadTaskVideo(node, downloadUrl, apiCfg, modelCfg, downloadSignal));
                     finalUrl = URL.createObjectURL(blob);
                     return {
                         videoId,
@@ -550,7 +563,11 @@ export function createAsyncMediaExecutionApi({
 
         }
 
-        throw new Error('视频生成轮询超时，请稍后在供应商后台确认任务状态');
+        throw videoPollTimeout();
+    }
+
+    function videoPollTimeout() {
+        return Object.assign(new Error('视频生成轮询超时，远程任务可能仍在执行并计费。请使用原任务恢复。'), { failureCategory: 'timeout' });
     }
 
     async function pollAsyncImageGeneration({
@@ -603,11 +620,13 @@ export function createAsyncMediaExecutionApi({
 
             const result = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                 const response = await polling.query(({ signal }) => requestMedia(fetchRef, apiCfg, url, 'poll', {
+                    executionId: node.data?.mediaTaskBinding?.executionId,
                     selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined, method: 'POST', headers, signal
                 }));
 
                 if (!response.ok) {
                     const t = await response.text();
+                    checkMediaRejection(modelCfg, response, t);
                     const recoveredResult = await recoverImageResultFromFailedResponse(t, response.headers.get('content-type') || '', {
                         apiCfg,
                         modelCfg,
@@ -699,7 +718,7 @@ export function createAsyncMediaExecutionApi({
 
     async function finalizeAsyncImageGeneration(node, finalResult, signal, { collectOnly = false, apiCfg } = {}) {
         const imageData = await saveTaskMedia(node, async () => finalResult.imageData ||
-            blobToDataUrl(await downloadGeneratedImage(finalResult.imageUrl, signal, apiCfg)),
+            blobToDataUrl(await downloadGeneratedImage(finalResult.imageUrl, signal, apiCfg, node.data?.mediaTaskBinding?.executionId)),
         image => saveImageGenerationHistoryEntry({
             nodeId: node.id, image, prompt: finalResult.prompt || node.data?.prompt || '',
             model: finalResult.modelName || '', generationDurationSeconds: getNodeGenerationDurationSeconds(node)
@@ -743,6 +762,7 @@ export function createAsyncMediaExecutionApi({
         const id = node.id;
         const { protocol, url } = requestPlan;
         const responseArea = documentRef.getElementById(`${id}-image-async-response`);
+        const executionId = node.activeMediaOperationId || crypto.randomUUID();
         const results = [];
         if (!collectOnly) {
             renderNodeApiGenerationProgress(node, { current: 0, total: generationCount });
@@ -780,6 +800,7 @@ export function createAsyncMediaExecutionApi({
                 };
                 const createResultPayload = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                     const response = await requestMedia(fetchRef, apiCfg, url, 'create', {
+                        executionId,
                         selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined, method: 'POST',
                         headers,
                         body: JSON.stringify(requestBody),
@@ -788,6 +809,7 @@ export function createAsyncMediaExecutionApi({
 
                     if (!response.ok) {
                         const t = await response.text();
+                        checkMediaRejection(modelCfg, response, t);
                         const recoveredResult = await recoverImageResultFromFailedResponse(t, response.headers.get('content-type') || '', {
                             apiCfg,
                             modelCfg,
@@ -850,7 +872,7 @@ export function createAsyncMediaExecutionApi({
                 }
                 const { createResult, imageTaskId, responseStatus } = createResultPayload;
 
-                rememberMediaTask(node, imageTaskId, modelCfg, apiCfg, index);
+                rememberMediaTask(node, imageTaskId, modelCfg, apiCfg, index, executionId);
                 if (collectOnly) {
                     node.data.imageTaskId = imageTaskId;
                     onNodeResultUpdated(id);
@@ -1028,7 +1050,19 @@ export function createAsyncMediaExecutionApi({
         const result = await pollAsyncImageGeneration({
             node, apiCfg, modelCfg, imageTaskId, signal, prompt: String(node.data.prompt || '')
         });
-        return taskDownload(node, () => downloadGeneratedImage(result.imageUrl, signal, apiCfg));
+        return taskDownload(node, () => downloadGeneratedImage(result.imageUrl, signal, apiCfg, node.data?.mediaTaskBinding?.executionId));
+    }
+
+    async function persistVideoOutputs(node, blobs, model, signal) {
+        signal?.throwIfAborted();
+        const keys = await persistVideoGenerationResults(node, blobs);
+        signal?.throwIfAborted();
+        // A transient URL can still be displayed by older workflows. Provider tasks
+        // must have a durable result before publishing or advancing the success time.
+        if (model.providerModelId && (keys.length !== blobs.length || keys.some(key => !key))) {
+            throw Object.assign(new Error('视频已写入保存目录，节点资产保存失败。请使用原任务恢复。'), { deliveryStage: 'save' });
+        }
+        return keys;
     }
 
     async function resumeVideoGeneration(nodeId, signal = null) {
@@ -1093,14 +1127,13 @@ export function createAsyncMediaExecutionApi({
                 }
             }
             const cachedVideoBlob = await saveVideoGenerationToHistory(node, finalResult, modelCfg, signal, apiCfg);
-            const persistentKeys = await persistVideoGenerationResults(node, [cachedVideoBlob]);
+            const persistentKeys = await persistVideoOutputs(node, [cachedVideoBlob], modelCfg, signal);
             if (persistentKeys.length === 1) finalResult.videoAssetKey = persistentKeys[0];
             if (cachedVideoBlob instanceof Blob && !(finalResult.videoBlob instanceof Blob)) {
                 finalResult.videoBlob = cachedVideoBlob;
             }
             const safeFinalResult = stripVideoHistoryPayload(finalResult);
             commitVideoGenerateOutputs(node, safeFinalResult);
-            publishTask(node, safeFinalResult.videoAssetKey);
             if (safeFinalResult.videoUrl) {
                 node.data.videos = [{
                     id: safeFinalResult.videoId || videoId,
@@ -1133,6 +1166,11 @@ export function createAsyncMediaExecutionApi({
             completeNodeApiGenerationProgress(node, { current: 1, total: 1 });
             if (downloadBtn) downloadBtn.disabled = !safeFinalResult.videoUrl;
             connectionProjection?.nodeGeometryChanged(nodeId);
+            signal?.throwIfAborted();
+            const task = node.data.mediaTaskBinding;
+            const newlyDelivered = task?.localTaskId && task.publication !== 'completed';
+            publishTask(node, safeFinalResult.videoAssetKey);
+            if (newlyDelivered && task.assetId) recordModelDelivery(modelCfg, apiCfg);
             scheduleSave();
             return safeFinalResult;
         } catch (error) {
@@ -1162,10 +1200,27 @@ export function createAsyncMediaExecutionApi({
         const result = await pollVideoGeneration({
             node, apiCfg, modelCfg, protocol, videoId, signal, prompt, protocolPlan, projectUpdates: false
         });
-        return result.videoBlob || taskDownload(node, () => downloadGeneratedVideo(result.videoUrl, { signal, provider: apiCfg, selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined }));
+        return result.videoBlob || taskDownload(node, (downloadSignal = signal) =>
+            downloadTaskVideo(node, result.videoUrl, apiCfg, modelCfg, downloadSignal));
     }
 
-    async function runVideoGenerateNode(node, inputs, signal, executionInput) {
+    async function runVideoGenerateNode(node, inputs, signal, executionInput, batchIndex) {
+        const executionId = node.activeMediaOperationId || crypto.randomUUID();
+        const tasks = [];
+        try {
+            return await generateVideos(node, signal, executionInput, { batchIndex, executionId, tasks });
+        } catch (error) {
+            const task = tasks.at(-1);
+            if (task && interruptTask(node, task)) {
+                if (error.failureCategory === 'timeout') node.data.videoStatusText = videoPollTimeout().message;
+                scheduleSave();
+                onNodeResultUpdated(node.id);
+            }
+            throw error;
+        }
+    }
+
+    async function generateVideos(node, signal, executionInput, { batchIndex, executionId, tasks }) {
         const { id } = node;
         const errorEl = documentRef.getElementById(`${id}-error`);
         const responseArea = documentRef.getElementById(`${id}-response`);
@@ -1206,6 +1261,9 @@ export function createAsyncMediaExecutionApi({
         const doubaoSeed = protocolParams.seed;
         const generationCountValue = controls.generationCount ?? 1;
         const generationCount = Math.max(1, parseInt(generationCountValue, 10) || 1);
+        const offset = batchIndex == null
+            ? submittedTasks(node).filter(task => task.executionId === executionId).length
+            : batchIndex * generationCount;
         const protocol = getEffectiveProtocol(modelCfg, apiCfg);
         const normalizedModelId = String(modelCfg.modelId || '').toLowerCase();
 
@@ -1282,8 +1340,10 @@ export function createAsyncMediaExecutionApi({
                 url,
                 requestBody
             };
+            let receivedSuccess = false;
             const createResultPayload = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                 const response = await requestMedia(fetchRef, apiCfg, url, 'create', {
+                    executionId,
                     selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined, method: 'POST',
                     headers,
                     body: await buildVideoRequestPayload(protocolPlan, requestBody),
@@ -1305,6 +1365,7 @@ export function createAsyncMediaExecutionApi({
                     throw err;
                 }
 
+                receivedSuccess = true;
                 const createResult = await parseJsonResponseOrThrow(response, createResponseContext);
                 const videoId = protocolPlan ? protocolPlan.parseTaskId(createResult) : extractVideoTaskId(createResult, protocol);
                 if (!videoId) throw new Error('视频创建成功，但接口没有返回任务 ID');
@@ -1313,10 +1374,21 @@ export function createAsyncMediaExecutionApi({
                     videoId,
                     responseStatus: response.status
                 };
-            }, { nodeType: 'VideoGenerate' });
+            }, { nodeType: 'VideoGenerate' }).catch(error => {
+                if (!modelCfg.providerModelId || (!receivedSuccess && !isUncertainDelivery(error))) throw error;
+                // A broken bridge or unreadable acknowledgement may hide a billable job.
+                const delivery = receivedSuccess ? 'response_received' : error.delivery;
+                tasks.push(rememberMediaTask(node, undefined, modelCfg, apiCfg, offset + index, executionId, delivery));
+                const message = interruptTask(node);
+                throw Object.assign(new Error(message, { cause: error }), {
+                    delivery, failureCategory: error.failureCategory, modelApiFailure: true
+                });
+            });
             const { createResult, videoId, responseStatus } = createResultPayload;
             const createSummary = getVideoCreateResponseSummary(createResult, videoId);
-            rememberMediaTask(node, createSummary.videoId || videoId, modelCfg, apiCfg, index);
+            const task = rememberMediaTask(node, createSummary.videoId || videoId, modelCfg, apiCfg, offset + index, executionId);
+            tasks.push(task);
+            if (createSummary.status) taskStatus(node, createSummary.status);
             commitVideoGenerateOutputs(node, {
                 videoId: createSummary.videoId || videoId,
                 videoUrl: '',
@@ -1348,8 +1420,11 @@ export function createAsyncMediaExecutionApi({
                 'progress'
             );
 
+            // Sibling requests share the visible node but never the polling or download session.
+            const taskNode = batchIndex == null ? node : { ...node, data: { ...node.data, mediaTaskBinding: task } };
             const finalResult = await pollVideoGeneration({
-                node,
+                node: taskNode,
+                projectUpdates: batchIndex == null,
                 apiCfg,
                 modelCfg,
                 protocol,
@@ -1358,23 +1433,18 @@ export function createAsyncMediaExecutionApi({
                 prompt,
                 protocolPlan
             });
-            const cachedVideoBlob = await saveVideoGenerationToHistory(node, finalResult, modelCfg, signal, apiCfg);
+            const cachedVideoBlob = await saveVideoGenerationToHistory(taskNode, finalResult, modelCfg, signal, apiCfg);
             cachedVideoBlobs.push(cachedVideoBlob);
             results.push(stripVideoHistoryPayload(finalResult));
             incrementNodeApiGenerationProgress(node, 1, { current: index + 1, total: generationCount });
         }
 
-        const persistentKeys = cachedVideoBlobs.every((value) => value instanceof Blob)
-            ? await persistVideoGenerationResults(node, cachedVideoBlobs)
-            : [];
+        const persistentKeys = await persistVideoOutputs(node, cachedVideoBlobs, modelCfg, signal);
         if (persistentKeys.length === results.length) {
             results.forEach((result, index) => { result.videoAssetKey = persistentKeys[index]; });
         }
         const lastResult = results[results.length - 1] || {};
         commitVideoGenerateOutputs(node, lastResult);
-        for (const task of submittedTasks(node)) {
-            publishTask(node, results[task.index]?.videoAssetKey, task);
-        }
         node.data.videos = results.map((result) => ({
             id: result.videoId || '',
             url: getVideoResultSource(result),
@@ -1382,8 +1452,6 @@ export function createAsyncMediaExecutionApi({
             status: result.status || '',
             prompt: hasOriginalFileInput(node, state) ? '' : result.prompt || prompt
         }));
-        node.isSucceeded = true;
-        if (results.length === generationCount && !signal?.aborted) recordModelDelivery(modelCfg, apiCfg);
 
         if (responseArea) {
             responseArea.innerHTML = results.map((result, index) => {
@@ -1397,6 +1465,14 @@ export function createAsyncMediaExecutionApi({
         if (downloadBtn) downloadBtn.disabled = !lastResult.videoUrl;
         completeNodeApiGenerationProgress(node, { current: generationCount, total: generationCount });
         connectionProjection?.nodeGeometryChanged(id);
+        signal?.throwIfAborted();
+        for (const [index, task] of tasks.entries()) {
+            publishTask(node, results[index]?.videoAssetKey, task);
+        }
+        node.isSucceeded = true;
+        if (results.length === generationCount && results.every(result => result.videoAssetKey)) {
+            recordModelDelivery(modelCfg, apiCfg);
+        }
         return {
             video: lastResult.videoUrl
                 ? {
