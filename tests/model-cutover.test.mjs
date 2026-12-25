@@ -8,6 +8,10 @@ import { createChatRequestPlan } from '../js/features/execution/chat-request-pla
 import { importProviderSession } from '../js/features/settings/provider-import.js';
 import { getModelConfigurationIssue } from '../js/features/execution/model-configuration-readiness.js';
 import { getAvailablePromptAgentImageModels } from '../js/features/prompt-agent/prompt-agent-node-adapter.js';
+import { creativeModelOptions } from '../js/features/execution/creative-model-options.js';
+import { resolveCommerceImageGenerationSettings } from '../js/features/execution/commerce-run-preflight.js';
+import { getProductRetouchModelOptions, getProductRetouchAnalysisModelOptions } from '../js/features/product-retouch/product-retouch-settings.js';
+import '../js/features/execution/protocols/openai.js';
 
 const fixture = () => ({
     providers: [{ id: 'p', type: 'openai', endpoint: 'https://relay.invalid', apikey: 'secret-1' }],
@@ -73,6 +77,38 @@ test('unavailable scoped media is excluded from Agent and node choices until aut
     providers[0].modelAccess.targets = [];
     assert.match(getModelConfigurationIssue({ model, providers }).message, /供应商/);
     assert.deepEqual(getAvailablePromptAgentImageModels(models, providers), []);
+});
+
+test('creative stages preserve the exact imported site and approved plan, with image access isolated from chat', async () => {
+    const original = fixture();
+    original.providers.push({ ...original.providers[0], id: 'q', endpoint: 'https://other.invalid', apikey: 'other-key' });
+    original.models[0].providerIds.push('q');
+    original.models[1].providerIds.push('q');
+    let disk = JSON.stringify(original);
+    await importProviderSession({ getItem: () => disk, setItem: (_, next) => { disk = next; }, waitForKey: async () => {} },
+        'session', list, bridge);
+    const state = JSON.parse(disk);
+    const settings = { imageModelId: 'img', imageProviderId: 'q', plannerModelId: 'm', plannerProviderId: 'p',
+        plan: { sourceKey: 'original', confirmed: true }, results: [{ assetKey: 'media:kept' }] };
+    const saved = structuredClone(settings);
+    const plan = () => resolveCommerceImageGenerationSettings({ state, settings, generatedShots: [{ aspect: '1:1' }] });
+    const edit = () => getProductRetouchModelOptions(state, { modelId: 'img', providerId: 'q' });
+    const analysis = getProductRetouchAnalysisModelOptions(state, { analysisModelId: 'm', analysisProviderId: 'p' });
+    assert.ok(analysis.ready);
+    assert.ok(edit().ready);
+    assert.equal(analysis.model.providerId, 'p');
+    assert.equal(edit().model.providerId, 'q');
+    assert.equal(plan().apiConfigId, edit().model.id);
+    assert.notEqual(plan().apiConfigId, 'img');
+    for (const missing of ['', 'deleted']) assert.equal(creativeModelOptions(state, 'chat', 'm', missing).ready, false);
+    edit().model.capabilities = { imageInput: false };
+    assert.ok(edit().ready, 'legacy capability hints do not override the image protocol');
+    state.providers.find(p => p.id === 'q').modelAccess.targets = [];
+    assert.equal(edit().ready, false);
+    assert.throws(plan, /供应商/);
+    assert.ok(creativeModelOptions(state, 'chat', 'm', 'q').ready);
+    assert.ok(creativeModelOptions(state, 'image', 'img', 'p').ready);
+    assert.deepEqual(settings, saved);
 });
 
 test('a published image copy on the same URL selects its own authentication and output fields', () => {

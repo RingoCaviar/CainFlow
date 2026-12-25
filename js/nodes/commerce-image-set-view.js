@@ -24,8 +24,8 @@ import { openCommerceShotCandidates } from '../features/ecommerce-image-set/comm
 import { createCommerceShotReferenceControls } from '../features/ecommerce-image-set/commerce-shot-reference-controls.js';
 import { hasCommerceStyleReferenceChange, projectCommerceStyleReferences } from '../features/ecommerce-image-set/commerce-shot-references.js';
 import { getCommerceImageConfigurationIssue } from '../features/execution/commerce-run-preflight.js';
-import { getEffectiveProtocol, getModelProviders, getModelsForTask } from '../features/execution/provider-request-utils.js';
-import { canUseBoundModel } from '../features/execution/model-runtime.js';
+import { creativeModelOptions } from '../features/execution/creative-model-options.js';
+import { mountStageProviderPicker } from './provider-picker.js';
 import { confirmAction } from '../features/ui/app-dialogs.js';
 
 const shotGroups = [['gallery', '主副图'], ['detail', '详情图']];
@@ -365,18 +365,6 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
             optionKeys.set(control, key);
         }
         if (control.value !== (selected || '')) control.value = selected || '';
-    }
-
-    function modelOptions(task, modelId, providerId) {
-        const providers = state.providers || [];
-        const compatibleWith = model => getModelProviders(model, providers).filter(provider => {
-            if (task !== 'chat') return true;
-            return canUseBoundModel(model, provider, 'image');
-        });
-        const models = getModelsForTask(state.models || [], task).filter(model => compatibleWith(model).length);
-        const selected = models.find(model => model.id === modelId);
-        const compatible = selected ? compatibleWith(selected) : [];
-        return { models, providers: compatible, ready: compatible.some(provider => provider.id === providerId) };
     }
 
     function renderShotChoices(preset, selectedShots, locked, finalizedIds) {
@@ -779,8 +767,8 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
         const selectedPresetShots = selectedShots.filter(shot => !shot.customScene);
         const runnableShots = getRunnableCommerceImageSetShots(value);
         const generatableShots = getGeneratableCommerceImageSetShots(value);
-        const planner = modelOptions('chat', value.plannerModelId, value.plannerProviderId);
-        const image = modelOptions('image', value.imageModelId, value.imageProviderId);
+        const planner = creativeModelOptions(state, 'chat', value.plannerModelId, value.plannerProviderId);
+        const image = creativeModelOptions(state, 'image', value.imageModelId, value.imageProviderId);
         const references = projectCommerceReferences(state, node.id);
         const styleReferences = projectCommerceStyleReferences(state, node.id);
         const exportOptions = exportInput(value, references, styleReferences);
@@ -906,8 +894,8 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
             setOptions(fields[field], COMMERCE_IMAGE_SET_ASPECTS.map(aspect => [aspect, aspect]), value[field] || COMMERCE_IMAGE_SET_DEFAULT_ASPECTS[group]);
         }
         for (const [prefix, options] of [['planner', planner], ['image', image]]) {
-            setOptions(fields[`${prefix}ModelId`], options.models.map(model => [model.id, model.name || model.modelId]), value[`${prefix}ModelId`], '选择模型');
-            setOptions(fields[`${prefix}ProviderId`], options.providers.map(provider => [provider.id, provider.name || provider.id]), value[`${prefix}ProviderId`], '选择供应商');
+            setOptions(fields[`${prefix}ModelId`], options.models.map(model => [model.id, model.name || model.modelId]), options.modelId, '选择模型');
+            setOptions(fields[`${prefix}ProviderId`], options.providers.map(provider => [provider.id, provider.name || provider.id]), options.providerId, '选择供应商');
         }
         const lockedFields = new Set();
         if (finalizedIds.size) lockedFields.add('platformId');
@@ -920,6 +908,8 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
             setAttributeIfChanged(fields[field], 'title', hasFinalized ? '解锁本组定稿图位后可调整比例' : '');
         }
         for (const [field, control] of Object.entries(fields)) control.toggleAttribute('disabled', locked || lockedFields.has(field));
+        mountStageProviderPicker(state, node, fields.plannerModelId, 'planner', '规划', planner);
+        mountStageProviderPicker(state, node, fields.imageModelId, 'image', '生图', image);
         const product = getCommerceProductInfo(value);
         const configurationLabel = [product.name, selectionLabel].filter(Boolean).join(' · ');
         if (configurationSummary.textContent !== configurationLabel) configurationSummary.textContent = configurationLabel;
@@ -1081,7 +1071,8 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
                     modelSettings.open = true;
                     const selectedModel = fields[`${modelStage}ModelId`];
                     const provider = fields[`${modelStage}ProviderId`];
-                    const target = selectedModel.value && !model.ready && model.providers.length ? provider : selectedModel;
+                    const target = selectedModel.closest('.node-model-settings-fields').querySelector('.provider-picker summary')
+                        || (selectedModel.value && !model.ready && model.providers.length ? provider : selectedModel);
                     target.focus({ preventScroll: true });
                     target.scrollIntoView({ block: 'nearest' });
                 };
@@ -1202,7 +1193,7 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
         setShotSelection(value, [...selected]);
     }
 
-    function updateSelect(control) {
+    function updateSelect(control, siteId) {
         const field = control.dataset.commerceField;
         const value = config();
         if (field === 'candidateCount') {
@@ -1223,7 +1214,7 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
             }
             return;
         }
-        if (value[field] === control.value) return;
+        if (value[field] === control.value && !siteId) return;
         value[field] = control.value;
         if (field === 'platformId') {
             const sceneIds = getSelectedCommerceImageSetShots(value).filter(shot => shot.customScene).map(shot => shot.id);
@@ -1237,8 +1228,8 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
         }
         if (field.endsWith('ModelId')) {
             const prefix = field.slice(0, -7);
-            const options = modelOptions(prefix === 'planner' ? 'chat' : 'image', value[field], '');
-            value[`${prefix}ProviderId`] = options.providers.length === 1 ? options.providers[0].id : '';
+            const options = creativeModelOptions(state, prefix === 'planner' ? 'chat' : 'image', value[field], '');
+            value[`${prefix}ProviderId`] = siteId || (options.providers.length === 1 ? options.providers[0].id : '');
         }
         if (value.plan) {
             value.plan.confirmed = false;
@@ -1258,7 +1249,7 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
         artInput.focus();
     });
     element.addEventListener('change', event => {
-        if (event.target.tagName === 'SELECT') updateSelect(event.target);
+        if (event.target.tagName === 'SELECT') updateSelect(event.target, event.detail?.providerId);
         else if (event.target.hasAttribute('data-commerce-select-shot')) updateShotSelection(event.target);
     });
     element.addEventListener('input', event => {

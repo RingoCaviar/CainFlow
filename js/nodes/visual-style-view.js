@@ -1,11 +1,9 @@
 import { normalizeVisualStyle, visualStyleText, VISUAL_STYLE_DETAIL_LEVELS, VISUAL_STYLE_PRESETS, VISUAL_STYLE_CATEGORIES, normalizeVisualStyleDetailLevel } from '../features/visual-style/visual-style.js';
-import { getModelsForTask, getModelProviders } from '../features/execution/provider-request-utils.js';
-import { canUseBoundModel } from '../features/execution/model-runtime.js';
+import { creativeModelOptions } from '../features/execution/creative-model-options.js';
+import { mountStageProviderPicker } from './provider-picker.js';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
-const modelOptions = (state, selected) => '<option value="">选择模型</option>' + getModelsForTask(state.models || [], 'chat')
-    .filter(model => model.modelApi === undefined ? model.capabilities?.imageInput !== false
-        : getModelProviders(model, state.providers).some(provider => canUseBoundModel(model, provider, 'image')))
+const modelOptions = (models, selected) => '<option value="">选择模型</option>' + models
     .map(model => `<option value="${escape(model.id)}" ${selected === model.id ? 'selected' : ''}>${escape(model.name || model.modelId)}</option>`).join('');
 
 const presetOptions = category => '<option value="" disabled selected>选择预设，替换当前文本</option>' + Object.entries(VISUAL_STYLE_PRESETS)
@@ -34,8 +32,8 @@ export function renderVisualStyleBody(id, restored = {}, state = {}) {
                 <h3 class="node-parameter-heading" id="${id}-style-extraction-heading">提取设置</h3>
                 <div class="node-field visual-style-detail"><label for="${id}-style-detail">提取精细度</label><select class="ui-select" id="${id}-style-detail" data-style-detail title="仅影响下一次提取，不修改当前风格文本">${Object.entries(VISUAL_STYLE_DETAIL_LEVELS).map(([value, { label }]) => `<option value="${value}" ${value === normalizeVisualStyleDetailLevel(restored.styleDetailLevel) ? 'selected' : ''}>${label}</option>`).join('')}</select></div>
                 <details class="visual-style-model-settings"><summary>提取模型</summary>
-                    <div class="visual-style-model-fields">
-                        <div class="node-field"><label for="${id}-style-model">模型</label><select class="ui-select" id="${id}-style-model" data-style-model>${modelOptions(state, restored.styleModelId)}</select></div>
+                    <div class="visual-style-model-fields node-model-settings-fields">
+                        <div class="node-field"><label for="${id}-style-model">模型</label><select class="ui-select" id="${id}-style-model" data-style-model></select></div>
                         <div class="node-field"><label for="${id}-style-provider">供应商</label><select class="ui-select" id="${id}-style-provider" data-style-provider></select></div>
                     </div>
                 </details>
@@ -109,22 +107,27 @@ export function bindVisualStyleNode(node, { state, runToNode, scheduleSave, push
     });
     const modelControl = settings.querySelector('[data-style-model]');
     const providerControl = settings.querySelector('[data-style-provider]');
-    const providers = () => {
-        const model = state.models.find(item => item.id === modelControl.value);
-        const options = (model?.providerIds || []).map(id => state.providers.find(item => item.id === id)).filter(Boolean);
-        providerControl.innerHTML = '<option value="">选择供应商</option>' + options.map(item => `<option value="${escape(item.id)}">${escape(item.name || item.id)}</option>`).join('');
-        providerControl.value = options.some(item => item.id === node.data.styleProviderId) ? node.data.styleProviderId : options[0]?.id || '';
+    const refreshModels = () => {
+        const options = creativeModelOptions(state, 'chat', node.data.styleModelId, node.data.styleProviderId);
+        modelControl.innerHTML = modelOptions(options.models, options.modelId);
+        providerControl.innerHTML = '<option value="">选择供应商</option>' + options.providers.map(item => `<option value="${escape(item.id)}">${escape(item.name || item.id)}</option>`).join('');
+        providerControl.value = options.ready ? options.providerId : '';
+        mountStageProviderPicker(state, node, modelControl, 'style', '提取', options);
+        return options.ready;
     };
-    const refreshModels = () => { modelControl.innerHTML = modelOptions(state, node.data.styleModelId); providers(); };
     refreshModels();
     modelControl.addEventListener('focus', refreshModels);
-    providerControl.addEventListener('focus', providers);
-    modelControl.addEventListener('change', () => {
+    providerControl.addEventListener('focus', refreshModels);
+    modelControl.addEventListener('change', event => {
         if (locked()) { refreshModels(); return; }
-        node.data.styleModelId = modelControl.value; providers(); node.data.styleProviderId = providerControl.value; save();
+        node.data.styleModelId = modelControl.value;
+        const { providers } = creativeModelOptions(state, 'chat', modelControl.value);
+        node.data.styleProviderId = event.detail?.providerId || (providers.length === 1 ? providers[0].id : '');
+        refreshModels();
+        save();
     });
     providerControl.addEventListener('change', () => {
-        if (locked()) { providers(); return; }
+        if (locked()) { refreshModels(); return; }
         node.data.styleProviderId = providerControl.value; save();
     });
     modelSettings.addEventListener('toggle', event => {
@@ -133,10 +136,10 @@ export function bindVisualStyleNode(node, { state, runToNode, scheduleSave, push
     let extracting = false;
     node.extractVisualStyle = async () => {
         if (extracting || locked()) return;
-        if (!modelControl.value) {
+        if (!refreshModels()) {
             modelSettings.open = true;
-            status.textContent = '请选择支持图片输入的模型，再提取风格。';
-            modelControl.focus();
+            status.textContent = '请选择支持图片输入的模型和供应商，再提取风格。';
+            (modelSettings.querySelector('.provider-picker summary') || modelControl).focus();
             return;
         }
         if (!state.connections.some(edge => edge.to.nodeId === node.id && edge.to.port === 'image'
@@ -144,7 +147,6 @@ export function bindVisualStyleNode(node, { state, runToNode, scheduleSave, push
             status.textContent = '请连接风格参考图，再提取风格。';
             return;
         }
-        node.data.styleProviderId = providerControl.value;
         extracting = true;
         status.textContent = '正在提取风格…';
         try {

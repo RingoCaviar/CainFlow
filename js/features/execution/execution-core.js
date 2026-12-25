@@ -2475,7 +2475,7 @@ export function createExecutionCoreApi({
         if (!options.ready) throw new Error('请选择支持参考图编辑且已配置密钥的模型和供应商。');
         const analysisOptions = getProductRetouchAnalysisModelOptions(state, settings);
         if (!analysisOptions.ready) throw new Error('请选择支持图片输入且已配置密钥的分析模型和供应商。');
-        const model = options.models.find(item => item.id === settings.modelId);
+        const model = options.model;
         const workflowId = getActiveWorkflowId();
         if (!workflowId) throw new Error('精修结果需要保存到当前工作流。');
 
@@ -2490,8 +2490,8 @@ export function createExecutionCoreApi({
         try {
             node.productRetouchStage = 'analyzing';
             onNodeResultUpdated(node.id, { progressOnly: true });
-            const analysisModel = analysisOptions.models.find(item => item.id === settings.analysisModelId);
-            const analysisProvider = analysisOptions.providers.find(item => item.id === settings.analysisProviderId);
+            const analysisModel = analysisOptions.model;
+            const analysisProvider = analysisOptions.providers.find(item => item.id === analysisOptions.providerId);
             const request = createProductRetouchAnalysisRequest({ settings, reference, model: analysisModel, provider: analysisProvider });
             const requestForLog = { ...request, requestBody: { model: analysisModel.modelId, referenceImageCount: 1 } };
             const onOutcome = startWorkflowImageRequestLog(node, requestForLog, {
@@ -2507,21 +2507,21 @@ export function createExecutionCoreApi({
             node.data.productRetouchAnalysis = analysis;
             onNodeResultUpdated(node.id);
             const prompt = buildProductRetouchPrompt(settings, analysis);
-            return await executeProductRetouchImage(node, { model, settings, reference, workflowId, prompt }, signal);
+            return await executeProductRetouchImage(node, { model, providerId: options.providerId, reference, workflowId, prompt }, signal);
         } finally {
             delete node.productRetouchStage;
             onNodeResultUpdated(node.id, { progressOnly: true });
         }
     }
 
-    async function executeProductRetouchImage(node, { model, settings, reference, workflowId, prompt }, signal) {
+    async function executeProductRetouchImage(node, { model, providerId, reference, workflowId, prompt }, signal) {
         const inputFidelity = getOpenAiImageCapabilities(imageVariantId(model))?.inputFidelities.includes('high') ? 'high' : undefined;
         const { image } = await nodeHandlers.ImageGenerate(node, { referenceImages: [reference] }, signal, {
             preparedImageRequest: {
                 prompt,
                 referenceFirst: true,
                 settings: {
-                    apiConfigId: model.id, providerId: settings.providerId, generationCount: 1,
+                    apiConfigId: model.id, providerId, generationCount: 1,
                     protocolParams: { input_fidelity: inputFidelity }
                 },
                 validateImage: async image => {

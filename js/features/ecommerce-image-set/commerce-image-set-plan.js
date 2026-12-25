@@ -1,7 +1,7 @@
 import { buildVisualStylePrompt, normalizeVisualStyle, visualStyleKey } from '../visual-style/visual-style.js';
 import { generateId } from '../../core/common-utils.js';
 import { parseModelJson, createChatRequestPlan, requestChatCompletion } from '../execution/chat-request-plan.js';
-import { getEffectiveProtocol, getModelsForTask } from '../execution/provider-request-utils.js';
+import { creativeSelection } from '../execution/creative-model-options.js';
 import { resolveAgentProvider } from '../prompt-agent/prompt-agent-provider.js';
 import { commerceArtDirectionForPlan, normalizeCommerceArtDirection, resolveCommerceImageSetStyle } from './commerce-art-direction.js';
 import { COMMERCE_DETAIL_PAGE_PLAN_INSTRUCTIONS, describeCommerceDetailPanel, getCommerceOutputAssetKey,
@@ -853,9 +853,9 @@ function requestCommerceJson({
     settings, references, models, providers, fetchRef, signal, systemPrompt, message,
     responseError, validate, shot, runRequest = (_request, execute) => execute()
 }) {
-    const model = getModelsForTask(models, 'chat').find(item => item.id === settings.plannerModelId);
+    const { model, providerId } = creativeSelection(models, 'chat', settings.plannerModelId, settings.plannerProviderId);
     if (!model) throw new Error('请选择支持图片输入的规划模型。');
-    const provider = resolveAgentProvider(model, providers, settings.plannerProviderId);
+    const provider = resolveAgentProvider(model, providers, providerId);
     const request = createChatRequestPlan({ model, provider,
         systemPrompt,
         messages: [{ role: 'user', content: JSON.stringify(message) }],

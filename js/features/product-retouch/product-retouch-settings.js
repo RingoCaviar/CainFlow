@@ -1,9 +1,5 @@
-import { resolveImageGenerationInputContract } from '../../nodes/universal-input-policy.js';
-import { getModelsForTask, getModelProviders, resolveProviderUrl } from '../execution/provider-request-utils.js';
-import { getOpenAiImageCapabilities } from '../execution/openai-image-capabilities.js';
-import { canUseBoundModel } from '../execution/model-runtime.js';
+import { creativeModelOptions } from '../execution/creative-model-options.js';
 import { parseModelJson, createChatRequestPlan } from '../execution/chat-request-plan.js';
-import { getProtocol } from '../execution/protocols/index.js';
 
 const retouchInstructions = {
     background: {
@@ -110,49 +106,12 @@ export function parseProductRetouchAnalysis(reply) {
     return { prompt: lines.join('\n') };
 }
 
-// TTAPI Gemini's current adapter always supplies a square ratio when omitted.
-const editProtocols = new Set(['openai', 'google', 'ttapi-openai']);
-const isProductRetouchEditUrl = url => /\/images\/edits\/?(?:$|[?#])/i.test(url);
-
-function canEditProduct(state, model) {
-    if (!editProtocols.has(model.protocol) || !trimString(model.modelId) || model.capabilities?.imageInput === false) return false;
-    const contract = resolveImageGenerationInputContract(state, { apiConfigId: model.id });
-    if (!contract.supportsReferences || contract.maxReferences < 1) return false;
-    if (model.protocol === 'ttapi-openai') {
-        return (model.providerModelId || getOpenAiImageCapabilities(model.modelId)?.maxReferences !== 0)
-            && Boolean(getProtocol('ttapi-openai')?.parameters?.referenceImages?.requestField);
-    }
-    return true;
-}
-
-function isConfiguredRetouchProvider(model, provider) {
-    if (!trimString(provider.endpoint) || (provider.modelAccess === undefined && !trimString(provider.apikey))) return false;
-    if (!['openai', 'ttapi-openai'].includes(model.protocol)) return true;
-    // Auto-complete and the standard generations URL route to edits. A custom
-    // text-to-image URL must be corrected before sending the original.
-    const url = resolveProviderUrl(provider, model, 'image', { inputs: { referenceImages: ['reference'] } });
-    return isProductRetouchEditUrl(url);
-}
-
 export function getProductRetouchModelOptions(state, settings) {
     const { modelId, providerId } = normalizeProductRetouchSettings(settings);
-    const models = getModelsForTask(state.models, 'image').filter(model => canEditProduct(state, model));
-    return getConfiguredModelOptions(state, models, modelId, providerId, isConfiguredRetouchProvider);
+    return creativeModelOptions(state, 'image', modelId, providerId, { retouch: true });
 }
 
 export function getProductRetouchAnalysisModelOptions(state, settings) {
     const { analysisModelId, analysisProviderId } = normalizeProductRetouchSettings(settings);
-    return getConfiguredModelOptions(state, getModelsForTask(state.models, 'chat'), analysisModelId, analysisProviderId,
-        (model, provider) => canUseBoundModel(model, provider, 'image'));
-}
-
-function getConfiguredModelOptions(state, models, modelId, providerId, supportsProvider) {
-    const entries = models
-        .map(model => ({
-            model,
-            providers: getModelProviders(model, state.providers).filter(provider => supportsProvider(model, provider))
-        }))
-        .filter(entry => entry.providers.length > 0);
-    const providers = entries.find(entry => entry.model.id === modelId)?.providers || [];
-    return { models: entries.map(entry => entry.model), providers, ready: providers.some(provider => provider.id === providerId) };
+    return creativeModelOptions(state, 'chat', analysisModelId, analysisProviderId);
 }

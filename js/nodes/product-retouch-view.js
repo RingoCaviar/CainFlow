@@ -5,6 +5,7 @@ import {
 import { readProductRetouchComparison } from '../features/product-retouch/product-retouch-comparison.js';
 import { getCanonicalImageList } from '../features/execution/execution-data-utils.js';
 import { projectImageReferences } from './image-reference-projection.js';
+import { mountStageProviderPicker } from './provider-picker.js';
 import { createProductRetouchComparison, renderProductRetouchComparison } from './product-retouch-comparison-view.js';
 
 const photoIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m3 16 5-5 5 5 3-3 5 5"/><circle cx="16" cy="9" r="1"/></svg>';
@@ -241,12 +242,13 @@ export function createProductRetouchView({
         const configuredModels = [];
         for (const stage of modelControls) {
             const options = stage.getOptions(state, config);
-            setOptions(stage.modelSelect, options.models, config[stage.modelField], `选择${stage.label}`);
-            setOptions(stage.providerSelect, options.providers, config[stage.providerField], '选择供应商');
+            setOptions(stage.modelSelect, options.models, options.modelId, `选择${stage.label}`);
+            setOptions(stage.providerSelect, options.providers, options.providerId, '选择供应商');
             stage.modelSelect.disabled = !editable;
             stage.providerSelect.disabled = !editable || !options.providers.length;
+            mountStageProviderPicker(state, node, stage.modelSelect, stage.taskType, stage.label, options);
             if (!options.ready) modelIssue ||= options.models.length ? `请选择${stage.label}和供应商` : stage.missingModel;
-            const selected = options.models.find(item => item.id === config[stage.modelField]);
+            const selected = options.model;
             if (selected) configuredModels.push(selected.name || selected.modelId || selected.id);
         }
         const summary = modelIssue ? '待配置' : configuredModels.join(' · ');
@@ -300,7 +302,8 @@ export function createProductRetouchView({
         const config = settings();
         const next = { ...config, [field]: event.target.value };
         const stage = modelStages.find(candidate => candidate.modelField === field);
-        if (stage && next[field] !== config[field]) {
+        if (stage && event.detail?.providerId) next[stage.providerField] = event.detail.providerId;
+        else if (stage && next[field] !== config[field]) {
             const { providers } = stage.getOptions(state, next);
             if (!providers.some(provider => provider.id === config[stage.providerField])) {
                 next[stage.providerField] = stage.taskType === 'image' || providers.length === 1 ? providers[0]?.id || '' : '';
@@ -328,11 +331,11 @@ export function createProductRetouchView({
     sourcePreview.addEventListener('click', () => {
         if (activeEdge) openReferencePreview(activeEdge, () => sourcePreview.focus({ preventScroll: true }));
     });
-    for (const { configure, taskType, modelField, getOptions } of modelControls) {
+    for (const { configure, taskType, getOptions } of modelControls) {
         configure.addEventListener('click', () => {
             const config = settings();
-            const { models } = getOptions(state, config);
-            const modelId = models.find(model => model.id === config[modelField])?.id || models[0]?.id;
+            const { models, model } = getOptions(state, config);
+            const modelId = model?.id || models[0]?.id;
             openModelSettings({ taskType, modelId, field: 'modelId', onClose: refresh });
         });
     }

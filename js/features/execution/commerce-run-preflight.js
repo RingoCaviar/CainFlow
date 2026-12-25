@@ -1,4 +1,6 @@
 import { resolveVisualStyle, visualStyleKey } from '../visual-style/visual-style.js';
+import { imageVariantId } from './seedream.js';
+import { creativeSelection, hasCreativeImageAccess } from './creative-model-options.js';
 import { resolveCommerceImageSetStyle } from '../ecommerce-image-set/commerce-art-direction.js';
 import { commerceConnectedStyleRevision, getCommerceShotStyleReferences, hasCommerceStyleReferenceChange,
     projectCommerceStyleReferences } from '../ecommerce-image-set/commerce-shot-references.js';
@@ -15,19 +17,18 @@ import {
 import { getCommerceShotCopy } from '../ecommerce-image-set/commerce-shot-copy.js';
 import { getCanonicalImageList } from './execution-data-utils.js';
 import { getImageAspectOptionsForProtocol, usesOpenAiImageSize } from './image-generation-size.js';
-import { getEffectiveProtocol, getModelsForTask, getResolvedProviderForModel, getResolvedProviderIdForModel } from './provider-request-utils.js';
+import { getEffectiveProtocol, getResolvedProviderForModel, getResolvedProviderIdForModel } from './provider-request-utils.js';
 
 export function resolveCommerceImageGenerationSettings({ state, settings, generatedShots }) {
-    const model = getModelsForTask(state.models, 'image').find(candidate => candidate.id === settings.imageModelId);
-    const providerId = settings.imageProviderId;
+    const { model, providerId } = creativeSelection(state.models, 'image', settings.imageModelId, settings.imageProviderId);
     const provider = model && providerId && getResolvedProviderIdForModel(model, state.providers, providerId) === providerId
         ? getResolvedProviderForModel(model, state.providers, providerId) : null;
-    if (!model || !provider || (provider.modelAccess === undefined && !provider.apikey)) throw new Error('请选择绑定且已配置密钥的生图模型与供应商。');
+    if (!model || !provider || !hasCreativeImageAccess(model, provider)) throw new Error('请选择绑定且已配置密钥的生图模型与供应商。');
     const protocol = getEffectiveProtocol(model, provider);
     if (!['openai', 'google', 'ttapi', 'ttapi-openai'].includes(protocol)) {
         throw new Error('电商套图需要支持商品参考图的同步生图模型。');
     }
-    const options = getImageAspectOptionsForProtocol(protocol === 'ttapi-openai' ? 'openai' : protocol, model.modelId);
+    const options = getImageAspectOptionsForProtocol(protocol === 'ttapi-openai' ? 'openai' : protocol, imageVariantId(model, protocol));
     const unsupportedShot = generatedShots.find(shot => !options.some(option => option.value === shot.aspect));
     if (unsupportedShot) {
         throw new Error(`当前生图模型不支持直接生成「${unsupportedShot.label}」的 ${unsupportedShot.aspect} 比例。请更换生图模型，或调整该组比例并重新规划。`);
@@ -44,7 +45,7 @@ export function getCommerceImageConfigurationIssue({ state, node, settings, gene
     } catch (error) {
         return error.message;
     }
-    const contract = resolveImageGenerationInputContract(state, { ...node, apiConfigId: imageSettings.apiConfigId });
+    const contract = resolveImageGenerationInputContract(state, { ...node, ...imageSettings });
     if (contract.error) return contract.error;
     if (!contract.supportsReferences || !contract.maxReferences) return '当前生图模型不支持商品参考图，请选择兼容模型。';
     const connected = projectCommerceStyleReferences(state, node.id).slots;
