@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { protocolCatalog } from '../js/features/model-api/index.js';
-import { reloadAppBrowser, withAppBrowser } from './helpers/app-browser.mjs';
+import { expectToastDuring, reloadAppBrowser, withAppBrowser } from './helpers/app-browser.mjs';
+import { restartMediaApp } from './helpers/media-restart.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 
 const saved = "fetch('/api/storage/documents/session').then(r => r.json()).then(doc => doc.value)";
@@ -17,13 +18,16 @@ async function site(t, id, calls, fixture) {
         const authorized = req.headers.authorization === 'Bearer fixture-' + id;
         calls.push({ id, path: req.url, method: req.method, authorized, body });
         if (!authorized) return res.writeHead(401).end();
+        if (body && fixture.disconnect) return req.socket.destroy();
+        if (body && fixture.missingId) return res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
         if (req.url === '/v1/videos/' + id + '-task/content') {
+            if (fixture.expired) return res.writeHead(410).end();
             return res.writeHead(200, { 'content-type': 'video/webm' }).end(fixture.video);
         }
         const reject = id === 'a' && body?.duration === '10s';
         res.writeHead(reject ? 400 : 200, { 'content-type': 'application/json' });
         res.end(JSON.stringify(reject ? { error: { message: '10s unsupported token=hidden' } }
-            : { id: id + '-task', status: body ? 'queued' : 'completed' }));
+            : { id: id + '-task', status: body || fixture.queued ? 'queued' : 'completed' }));
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     t.after(() => { server.closeAllConnections(); server.close(); });
@@ -51,9 +55,7 @@ async function makeVideo(app) {
     })()`));
 }
 
-test('both video models retain protocol options across inline, floating and docked editors and deliver only on the selected site', {
-    skip: process.platform !== 'win32', timeout: 90000
-}, async t => {
+async function withVideoSites(t, run) {
     const calls = [], fixture = {};
     const providers = await Promise.all(['a','b'].map(id => site(t, id, calls, fixture)));
     const models = providers.flatMap(({ id }) => ['image','video'].map(taskType => ({
@@ -63,7 +65,110 @@ test('both video models retain protocol options across inline, floating and dock
     })));
     const nodes = [{ type: 'VideoGenerate', id: 'movie', prompt, x: 150, y: 100, apiConfigId: 'avideo', providerId: 'a' }];
     await withAppBrowser({ nodes, connections: [], models, providers, autoRetry: true, maxRetries: 2,
-        autoCheckUpdatesOnLoad: false }, async app => {
+        autoCheckUpdatesOnLoad: false }, app => run({ app, fixture, calls, providers }));
+}
+
+async function openVideoPicker(app) {
+    await app.evaluate(`(() => {
+        const picker = document.getElementById('movie-model-picker');
+        for (const item of [picker.closest('.node-model-settings'), picker]) {
+            if (!item.open) item.querySelector('summary').click();
+        }
+    })()`);
+}
+
+test('queued video survives a local stop and restart, refreshes a failed download only on the original site', {
+    skip: process.platform !== 'win32', timeout: 60000
+}, t => withVideoSites(t, async ({ app, fixture, calls }) => {
+    fixture.video = await makeVideo(app);
+    fixture.queued = true;
+    const click = id => app.evaluate(`document.getElementById('${id}').click()`);
+    const read = () => app.evaluate(saved + '.then(s => s.nodes[0])');
+    const task = saved + '.then(s => s.nodes[0].mediaTaskBinding)';
+    await app.evaluate(runWorkflowShortcut);
+    await app.waitFor(task + '.then(t => t?.generation === "queued" && t.counts.poll === 1)');
+    await click('btn-stop');
+    await app.waitFor(task + '.then(t => t?.localStatus === "interrupted")');
+    const stopped = await read();
+    assert.match(stopped.videoStatusText, /计费/);
+    assert.equal(stopped.mediaTaskBinding.remoteStatus, 'queued');
+    await openVideoPicker(app);
+    await app.evaluate("document.querySelector('#movie-model-picker [data-site=b]').click()");
+    await app.evaluate("document.querySelector('#movie-model-picker [data-choice=bvideo]').click()");
+    await restartMediaApp(app);
+    assert.equal((await read()).providerId, 'b');
+    assert.deepEqual((await read()).mediaTaskBinding, stopped.mediaTaskBinding);
+    assert.equal(calls.length, 2);
+    fixture.queued = false;
+    fixture.expired = true;
+    await click('movie-resume-video');
+    await app.waitFor(task + '.then(t => t?.acquisition === "failed")');
+    assert.ok(!(await app.evaluate(saved)).models.some(m => m.lastSuccess));
+    fixture.expired = false;
+    await reloadAppBrowser(app);
+    await click('movie-resume-video');
+    await app.waitFor(task + '.then(t => t?.publication === "completed")', 15000);
+    const restored = await read();
+    assert.equal(restored.providerId, 'b');
+    for (const key of ['providerId', 'deploymentId', 'revision', 'protocol', 'remoteTaskId', 'localTaskId', 'executionId', 'index']) {
+        assert.equal(restored.mediaTaskBinding[key], stopped.mediaTaskBinding[key], key);
+    }
+    assert.deepEqual(restored.mediaTaskBinding.counts, { generation: 1, poll: 3, download: 2 });
+    assert.equal(restored.mediaTaskBinding.assetId, restored.videoAssetKey);
+    assert.deepEqual((await app.evaluate(saved)).models.filter(m => m.lastSuccess).map(m => m.id), ['avideo']);
+    await reloadAppBrowser(app);
+    await expectToastDuring(app, '未重复运行下游节点', () => click('movie-resume-video'));
+    assert.deepEqual((await read()).mediaTaskBinding, restored.mediaTaskBinding);
+    assert.ok(calls.every(c => c.id === 'a' && c.authorized));
+    assert.deepEqual(calls.map(c => c.path), ['/v1/videos', '/v1/videos/a-task',
+        '/v1/videos/a-task', '/v1/videos/a-task/content', '/v1/videos/a-task', '/v1/videos/a-task/content']);
+
+    // A new submission on B loses its acknowledgement. The old asset still belongs to A.
+    fixture.missingId = true;
+    await app.evaluate(runWorkflowShortcut);
+    await app.waitFor(task + '.then(t => t?.generation === "unknown")');
+    await reloadAppBrowser(app);
+    const unknown = await read();
+    assert.equal(unknown.videoId, '');
+    assert.equal(unknown.mediaTaskBinding.providerId, 'b');
+    assert.equal(unknown.mediaTaskBinding.remoteTaskId, undefined);
+    assert.deepEqual(unknown.mediaTaskBinding.earlier, [restored.mediaTaskBinding]);
+    assert.equal(unknown.videoAssetKey, restored.videoAssetKey);
+    assert.equal(await app.evaluate(`fetch('/api/storage/assets/' + encodeURIComponent('${unknown.videoAssetKey}')).then(r=>r.blob()).then(b=>b.size)`),
+        fixture.video.length);
+    assert.ok(await app.evaluate("document.getElementById('movie-resume-video').disabled"));
+    assert.deepEqual(calls.slice(6).map(c => [c.id, c.method, c.authorized]), [['b', 'POST', true]]);
+}));
+
+test('lost and incomplete video acknowledgements remain unpollable through restart', {
+    skip: process.platform !== 'win32', timeout: 60000
+}, t => withVideoSites(t, async ({ app, fixture, calls }) => {
+    for (const delivery of ['possibly_sent', 'response_received']) {
+        fixture.disconnect = delivery === 'possibly_sent';
+        fixture.missingId = !fixture.disconnect;
+        await app.evaluate(runWorkflowShortcut);
+        await app.waitFor(saved + `.then(s => s.nodes[0].mediaTaskBinding?.delivery === '${delivery}')`);
+        const before = (await app.evaluate(saved)).nodes[0];
+        const task = before.mediaTaskBinding;
+        assert.equal(task.generation, 'unknown');
+        assert.equal(task.remoteTaskId, undefined);
+        assert.equal(task.providerId, 'a');
+        assert.ok(task.localTaskId && task.executionId && task.revision);
+        assert.match(before.videoStatusText, /计费/);
+        await restartMediaApp(app);
+        const after = await app.evaluate(saved);
+        assert.deepEqual(after.nodes[0].mediaTaskBinding, task);
+        assert.ok(!after.models.some(m => m.lastSuccess));
+        assert.ok(await app.evaluate("document.getElementById('movie-resume-video').disabled"));
+        assert.doesNotMatch(JSON.stringify(task), /fixture-|Bearer /);
+    }
+    assert.deepEqual(calls.map(c => [c.id, c.method, c.authorized]), [['a','POST',true], ['a','POST',true]]);
+}));
+
+test('both video models retain protocol options across inline, floating and docked editors and deliver only on the selected site', {
+    skip: process.platform !== 'win32', timeout: 90000
+}, async t => {
+    await withVideoSites(t, async ({ app, fixture, calls, providers }) => {
         fixture.video = await makeVideo(app);
         const click = selector => app.evaluate(`document.querySelector('${selector}').click()`);
         const duration = "document.getElementById('movie-param-duration')";
@@ -91,10 +196,7 @@ test('both video models retain protocol options across inline, floating and dock
         };
         const expected = protocolCatalog.get(protocol).parameters.seconds.map(n => n + 's');
         const choose = async id => {
-            await app.evaluate(`(() => { const picker = document.getElementById('movie-model-picker');
-                for (const item of [picker.closest('.node-model-settings'), picker]) {
-                    if (!item.open) item.querySelector('summary').click();
-                } })()`);
+            await openVideoPicker(app);
             assert.ok(await app.evaluate(`document.querySelector('#movie-model-picker [data-site=${id}]').checkVisibility()`));
             await click('#movie-model-picker [data-site=' + id + ']');
             assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#movie-model-picker [data-choice]')].map(o=>o.dataset.choice)"), [id + 'video']);

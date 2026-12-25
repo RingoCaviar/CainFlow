@@ -5,6 +5,7 @@ import test from 'node:test';
 import { protocolCatalog } from '../js/features/model-api/index.js';
 import { createImageRequestPlan } from '../js/features/execution/image-request-plan.js';
 import { reloadAppBrowser, withAppBrowser } from './helpers/app-browser.mjs';
+import { restartMediaApp } from './helpers/media-restart.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 
 const prompt = '一张图片';
@@ -117,8 +118,9 @@ test('a disconnected replacement retains distinct delivered and interrupted rece
     skip: process.platform !== 'win32', timeout: 60000
 }, async t => {
     const calls = [];
-    const providers = [await site(t, 'a', calls, { interruptAt: 4 })];
-    const models = [{ id: 'photo', taskType: 'image', protocol: 'openai', name: 'Editor', modelId: 'Editor', providerIds: ['a'] }];
+    const providers = [await site(t, 'a', calls, { interruptAt: 4 }), await site(t, 'b', calls)];
+    const models = providers.map(({ id }) => ({ id: id === 'a' ? 'photo' : 'other', taskType: 'image',
+        protocol: 'openai', name: 'Editor', modelId: 'Editor', providerIds: [id] }));
     const nodes = [{ id: 'target', type: 'ImageGenerate', x: 200, y: 100, apiConfigId: 'photo', providerId: 'a', prompt,
         generationCount: 2 }];
     await withAppBrowser({ providers, models, nodes, connections: [], autoCheckUpdatesOnLoad: false,
@@ -137,14 +139,23 @@ test('a disconnected replacement retains distinct delivered and interrupted rece
         assert.deepEqual(interrupted.items.map(item => item.status), ['success', 'unknown']);
         assert.ok(interrupted.items[0].assetId);
         assert.ok(!first.nodes[0].mediaAssetKeys.includes(interrupted.items[0].assetId));
-        await reloadAppBrowser(app);
+        assert.deepEqual(interrupted.origin, first.nodes[0].mediaResult.origin);
+        assert.equal(interrupted.origin.providerId, 'a');
+        await app.evaluate("document.querySelector('#target-model-picker [data-site=b]').click()");
+        await app.evaluate("document.querySelector('#target-model-picker [data-choice=other]').click()");
+        await restartMediaApp(app);
+        assert.equal((await app.evaluate(saved)).nodes[0].providerId, 'b');
         const restored = await app.evaluate(`(async () => {
             const {state} = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
             const {mediaResult, interruptedMediaResult} = state.nodes.get('target').data;
             return {mediaResult, interruptedMediaResult};
         })()`);
         assert.deepEqual(restored, { mediaResult: first.nodes[0].mediaResult, interruptedMediaResult: interrupted });
+        const bytes = await app.evaluate(`fetch('/api/storage/assets/' + encodeURIComponent('${interrupted.items[0].assetId}'))
+            .then(r => r.arrayBuffer()).then(b => Array.from(new Uint8Array(b)))`);
+        assert.deepEqual(Buffer.from(bytes), blue);
         assert.equal(calls.length, 4);
+        assert.ok(calls.every(c => c.id === 'a' && c.authorized));
     });
 });
 

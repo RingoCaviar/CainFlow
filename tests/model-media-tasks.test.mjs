@@ -136,7 +136,7 @@ test('waiting for a shared poll slot respects cancellation and does not spend a 
     assert.equal(task.counts.poll, 2);
 });
 
-function videoFixture({ status = 'completed', persist, onPoll, submission, pollResponse } = {}) {
+function videoFixture({ status = 'completed', persist, onPoll, submission, pollResponse, localVideo } = {}) {
     const { node, model, a, state } = setup('veo-openai');
     Object.assign(model, { providerModelId: 'provider-model', protocolId: model.protocol, providerId: 'a', providerIds: ['a'] });
     Object.assign(node, { type: 'VideoGenerate', providerId: 'a', data: {}, apiConfigId: model.id });
@@ -152,6 +152,7 @@ function videoFixture({ status = 'completed', persist, onPoll, submission, pollR
         addLog: noop, logRequestToPanel: noop, getNodeGenerationDurationSeconds: () => 1,
         renderNodeApiGenerationProgress: noop, completeNodeApiGenerationProgress: noop, incrementNodeApiGenerationProgress: noop,
         fetchRef: async (url, init) => {
+            if (init.method === 'HEAD') return localVideo(url);
             assert.equal(url, '/api/model/bridge');
             const { action, data } = JSON.parse(init.body);
             if (action === 'open') {
@@ -223,6 +224,27 @@ test('a stopped video delivery keeps its asset unannounced even if the save fini
     assert.equal(fixture.saved.length, 1);
 });
 
+test('repeated video recovery checks local files first and repairs missing bytes without duplicating history', async () => {
+    let status = 503;
+    const fixture = videoFixture({ localVideo: url => {
+        assert.equal(url, '/api/storage/assets/media%3Astored');
+        return new Response(null, { status });
+    } });
+    await fixture.submit();
+    const original = structuredClone(fixture.node.data.mediaTaskBinding);
+    await assert.rejects(fixture.resume(), /无法检查已保存的视频/);
+    status = 200;
+    assert.equal((await fixture.resume()).alreadyDelivered, true);
+    assert.deepEqual(fixture.node.data.mediaTaskBinding, original);
+    status = 404;
+    await fixture.resume();
+    assert.deepEqual(fixture.calls.map(c => c.body.operation), ['create', 'poll', 'poll']);
+    assert.equal(fixture.downloads.length, 2);
+    assert.equal(fixture.saved.length, 1);
+    assert.equal(fixture.events.length, 1);
+    assert.equal(fixture.node.data.mediaTaskBinding.assetId, original.assetId);
+});
+
 test('concurrent video tasks publish only their own assets when downloads finish out of order', async () => {
     const gate = Promise.withResolvers();
     const fixture = videoFixture({ submission: 'concurrent', persist: async (_node, blobs) => {
@@ -240,6 +262,49 @@ test('concurrent video tasks publish only their own assets when downloads finish
     assert.deepEqual(results.map(t => [t.index, t.remoteTaskId, t.assetId, t.counts.download, t.executionId]), [
         [0, 'job-0', 'media:job-0', 1, 'batch'], [1, 'job-1', 'media:job-1', 1, 'batch']
     ]);
+});
+
+test('restoring a failed video member preserves earlier deliveries and never falls back to another site', async () => {
+    let writable = true;
+    const fixture = videoFixture({ submission: 'concurrent', persist: async (_node, [blob]) =>
+        writable ? ['media:' + await blob.text()] : [] });
+    const { node, state, calls, saved, downloads } = fixture;
+    node.activeMediaOperationId = 'same-execution';
+    await fixture.submit(1);
+    writable = false;
+    await assert.rejects(fixture.submit(0), { deliveryStage: 'save' });
+    const retained = structuredClone(node.data.videos);
+    assert.equal(retained[0].assetKey, 'media:job-1');
+    const [original, other] = state.providers;
+    const [model] = state.models;
+    state.models.push({ ...model, id: 'other', providerId: other.id, providerIds: [other.id] });
+    node.providerId = other.id;
+    node.apiConfigId = 'other';
+    const before = structuredClone(node.data.mediaTaskBinding);
+    for (const [object, field, invalid, message] of [
+        [state, 'providers', [other], /原任务.*供应商/],
+        [original, 'modelAccess', undefined, /原任务.*授权/],
+        [model, 'protocolId', 'missing', /协议/],
+        [model, 'protocolVersion', 100, /协议/]
+    ]) {
+        const previous = object[field];
+        object[field] = invalid;
+        await assert.rejects(fixture.resume(), message);
+        object[field] = previous;
+        assert.deepEqual(node.data.mediaTaskBinding, before);
+        assert.deepEqual(node.data.videos, retained);
+    }
+    writable = true;
+    await fixture.resume();
+    assert.deepEqual(node.data.videos.map(v => v.id), ['job-0', 'job-1']);
+    assert.deepEqual(node.data.mediaAssetKeys, ['media:job-0', 'media:job-1']);
+    assert.deepEqual(node.data.videos[1], retained[0]);
+    assert.equal(node.data.mediaTaskBinding.assetId, 'media:job-0');
+    assert.deepEqual(node.data.mediaTaskBinding.earlier, before.earlier);
+    assert.deepEqual(calls.map(call => call.body.operation), ['create', 'poll', 'create', 'poll']);
+    assert.ok(calls.every(call => call.providerId === 'a' && call.executionId === 'same-execution'));
+    assert.equal(downloads.length, 2);
+    assert.deepEqual(saved.map(item => item.videoId), ['job-1', 'job-0']);
 });
 
 test('an in-flight poll interrupted by the budget reports timeout, distinct from user cancellation', async () => {
@@ -271,6 +336,7 @@ test('video timeout stops local polling and requires remote confirmation for the
     assert.deepEqual(cancellations, Array(2).fill(['a', task.executionId, 'remote-job']));
     assert.equal(task.remoteStatus, 'cancelled');
     assert.equal(task.localStatus, 'cancelled');
+    await assert.rejects(fixture.resume(), /供应商确认取消/);
     assert.deepEqual(fixture.events, []);
     assert.deepEqual(fixture.calls.map(c => c.body.operation), ['create', 'poll']);
 });

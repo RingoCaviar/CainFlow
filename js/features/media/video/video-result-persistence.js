@@ -4,6 +4,20 @@ export function getVideoResultSource(result = {}) {
     return String(result.videoUrl || result.url || '');
 }
 
+// Only reuse assets still owned by this node. A missing file needs the original job again.
+export async function hasDeliveredVideo(data, fetchRef, signal) {
+    const task = data.mediaTaskBinding;
+    if (task?.publication !== 'completed' || !task.assetId || task.remoteTaskId !== data.videoId) return false;
+    if (task.assetId !== data.videoAssetKey &&
+        !data.videos?.some(video => video.id === task.remoteTaskId && video.assetKey === task.assetId)) return false;
+    const response = await fetchRef(getVideoResultSource({ assetKey: task.assetId }), {
+        method: 'HEAD', cache: 'no-store', signal
+    });
+    if (response.status === 404) return false;
+    if (!response.ok) throw Error('无法检查已保存的视频，请稍后重试。');
+    return true;
+}
+
 export async function persistVideoResultForNode({
     node,
     videoBlobs,

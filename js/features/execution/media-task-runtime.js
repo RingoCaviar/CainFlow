@@ -73,6 +73,9 @@ export function resolveMediaTask(node, state, taskId, selectedModel, selectedPro
         const { earlier, ...last } = binding;
         binding = { ...matching[0], earlier: [...earlier.filter(t => t !== matching[0]), last] };
     }
+    if (binding?.localStatus === 'cancelled' && ['cancelled', 'canceled'].includes(binding.remoteStatus)) {
+        throw Error('原任务已由供应商确认取消，无法恢复。');
+    }
     const modelCfg = state.models.find(model => model.id === (binding?.modelId ?? selectedModel));
     const apiCfg = modelCfg && getResolvedProviderForModel(modelCfg, state.providers, binding?.providerId ?? selectedProvider);
     if (!modelCfg || !apiCfg || (binding && (apiCfg.id !== binding.providerId ||

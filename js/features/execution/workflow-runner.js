@@ -658,6 +658,13 @@ export function createWorkflowRunnerApi({
             };
         }
 
+        if (node.type === 'VideoGenerate' && node.data.mediaTaskBinding) {
+            // The next acknowledgement moves this task into history. Keep its durable
+            // outputs available until a replacement actually publishes.
+            const { mediaTaskBinding, videoId, videoAssetKey, videos } = node.data;
+            return { mediaTaskBinding, videoId, videoAssetKey, videos: videos?.filter(video => video.assetKey) };
+        }
+
         if (node.type === 'ImageGenerate') {
             return {
                 ...readImageGenerationSettings(node, documentRef),
@@ -738,13 +745,6 @@ export function createWorkflowRunnerApi({
                 node.generationCompletedCount = 0;
                 node.generatedImages = [];
                 node.generationAttemptIncomplete = false;
-            }
-            if (node.type === 'VideoGenerate') {
-                delete node.data.video;
-                delete node.data.videoUrl;
-                delete node.data.videoStatus;
-                delete node.data.videoStatusText;
-                delete node.data.videos;
             }
             if (node.type === 'ImageGenerate' || node.type === 'VideoGenerate' || node.type === 'TextChat' || node.type === 'ECommerceImageSet') {
                 delete node.apiGenerationProgress;
@@ -2233,7 +2233,7 @@ export function createWorkflowRunnerApi({
                 delete node.data.videoUrl;
                 delete node.data.videoStatus;
                 delete node.data.videoStatusText;
-                delete node.data.videos;
+                if (!node.data.mediaTaskBinding) delete node.data.videos;
             }
             if (node.type === 'TextChat') resetNodeTextOutputsForBatch(node);
             delete node.apiGenerationProgress;
@@ -2689,7 +2689,12 @@ export function createWorkflowRunnerApi({
             markNodeRunning(nodeId, node);
             try {
                 try {
-                    await resumeTaskFn(nodeId, linkedResumeAbort.signal);
+                    const result = await resumeTaskFn(nodeId, linkedResumeAbort.signal);
+                    if (result?.alreadyDelivered) {
+                        node.isSucceeded = true;
+                        showToast(`${taskKind}已保存，未重复运行下游节点`, 'info');
+                        return { started: true, executed: false, reason: 'already-delivered', outcome: 'completed' };
+                    }
                 } catch (caughtError) {
                     throw normalizeNodeRunError(caughtError, mediaNodeTimeout, node);
                 }

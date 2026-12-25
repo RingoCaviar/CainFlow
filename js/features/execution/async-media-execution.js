@@ -28,7 +28,7 @@ import { ARK_VIDEO_PROTOCOL_ID, compileVideoProtocol, isDeclaredVideoProtocol } 
 import { buildMultipartFormData } from './protocols/multipart-transport-adapter.js';
 import { getPrimaryTextInput } from './execution-data-utils.js';
 import { escapeHtml } from '../../core/common-utils.js';
-import { getVideoResultSource } from '../media/video/video-result-persistence.js';
+import { getVideoResultSource, hasDeliveredVideo } from '../media/video/video-result-persistence.js';
 
 import { rememberMediaTask, resolveMediaTask, taskSession, taskStatus, taskDownload, saveTaskMedia, publishTask,
     submittedTasks, pendingDelivery, interruptTask } from './media-task-runtime.js';
@@ -1078,6 +1078,7 @@ export function createAsyncMediaExecutionApi({
 
         const videoId = String(node.data?.videoId || '').trim();
         if (!videoId) throw new Error('当前节点没有可恢复的任务 ID');
+        if (await hasDeliveredVideo(node.data, fetchRef, signal)) return { alreadyDelivered: true };
 
         const protocol = getEffectiveProtocol(modelCfg, apiCfg);
         const prompt = String(node.data?.prompt
@@ -1135,13 +1136,19 @@ export function createAsyncMediaExecutionApi({
             const safeFinalResult = stripVideoHistoryPayload(finalResult);
             commitVideoGenerateOutputs(node, safeFinalResult);
             if (safeFinalResult.videoUrl) {
-                node.data.videos = [{
+                const video = {
                     id: safeFinalResult.videoId || videoId,
                     url: getVideoResultSource(safeFinalResult),
                     assetKey: safeFinalResult.videoAssetKey || '',
                     status: safeFinalResult.status || 'completed',
-                    prompt,
-                }];
+                    prompt
+                };
+                const tasks = submittedTasks(node).sort((a, b) => a.index - b.index);
+                // A recovery publishes one member. Preserve its delivered siblings in request order.
+                node.data.videos = tasks.length ? tasks.map(task => task === node.data.mediaTaskBinding ? video
+                    : node.data.videos?.find(item => item.id === task.remoteTaskId && item.assetKey === task.assetId))
+                    .filter(Boolean) : [video];
+                if (video.assetKey) node.data.mediaAssetKeys = node.data.videos.map(item => item.assetKey);
             } else {
                 delete node.data.videos;
             }
@@ -1379,6 +1386,8 @@ export function createAsyncMediaExecutionApi({
                 // A broken bridge or unreadable acknowledgement may hide a billable job.
                 const delivery = receivedSuccess ? 'response_received' : error.delivery;
                 tasks.push(rememberMediaTask(node, undefined, modelCfg, apiCfg, offset + index, executionId, delivery));
+                // A previous output remains viewable, but its ID cannot identify this submission.
+                node.data.videoId = '';
                 const message = interruptTask(node);
                 throw Object.assign(new Error(message, { cause: error }), {
                     delivery, failureCategory: error.failureCategory, modelApiFailure: true
@@ -1392,6 +1401,7 @@ export function createAsyncMediaExecutionApi({
             commitVideoGenerateOutputs(node, {
                 videoId: createSummary.videoId || videoId,
                 videoUrl: '',
+                videoAssetKey: '',
                 status: createSummary.status || 'submitted',
                 statusText: `创建中：任务 ${createSummary.videoId || videoId} 已创建，等待轮询`,
                 prompt,
