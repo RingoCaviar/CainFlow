@@ -1027,9 +1027,9 @@ export function createExecutionCoreApi({
         return new Blob([blob], { type: 'image/png' });
     }
 
-    async function downloadGeneratedImage(imgUrl, signal, provider) {
+    async function downloadGeneratedImage(imgUrl, signal, provider, executionId) {
         if (provider?.modelAccess !== undefined) {
-            const response = await requestAccess(provider, imgUrl, 'download', { signal }, fetchRef);
+            const response = await requestAccess(provider, imgUrl, 'download', { signal, executionId }, fetchRef);
             return ensureImageBlobType(await responseToImageBlob(response, '图片下载'), imgUrl);
         }
         let directError = null;
@@ -1069,7 +1069,9 @@ export function createExecutionCoreApi({
             ? options
             : options?.signal || null;
         if (options?.provider?.modelAccess !== undefined) {
-            const res = await requestAccess(options.provider, videoUrl, 'download', { signal, selectedProtocol: options.selectedProtocol }, fetchRef);
+            const res = await requestAccess(options.provider, videoUrl, 'download', {
+                signal, selectedProtocol: options.selectedProtocol, executionId: options.executionId
+            }, fetchRef);
             if (!res.ok) { await res.body?.cancel(); throw new Error('视频下载失败 (' + res.status + ')'); }
             return res.blob();
         }

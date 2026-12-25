@@ -352,6 +352,29 @@ class GatewayTests(unittest.TestCase):
                 self.gateway.open(dict(self.packet, attemptId='bad-' + str(i), body=body))
         self.assertEqual(len(self.server.seen), 6)
 
+    def test_media_report_links_only_scoped_tasks_and_never_records_input(self):
+        for index, (operation, task) in enumerate([
+                ('create', None), ('poll', 'private-first'), ('download', 'private-first'),
+                ('poll', 'private-second'), ('poll', 'private-first')]):
+            if index == 4:
+                self.target['protocolId'] = self.packet['protocolId'] = 'other-protocol'
+            self.grant('/media/{taskId}' if task else '/media', kind='query', operation=operation)
+            payload = {'taskId': task} if task else {'json': {'image': 'data:image/png;base64,cHJpdmF0ZQ=='}}
+            self.packet.update(method='GET' if task else 'POST', requestId=f'media-{index}', responseMode='bytes',
+                               body=dict(operation=operation, **payload))
+            self.gateway.open(self.packet)
+            self.consume()
+        rows = diagnostics.report()['attempts']
+        self.assertEqual(len({row['executionId'] for row in rows}), 1)
+        self.assertEqual(len({row['requestId'] for row in rows}), 5)
+        self.assertEqual(len({row['attemptId'] for row in rows}), 5)
+        self.assertNotIn('taskId', rows[0])
+        self.assertEqual(rows[1]['taskId'], rows[2]['taskId'])
+        self.assertNotEqual(rows[1]['taskId'], rows[3]['taskId'])
+        self.assertNotEqual(rows[1]['taskId'], rows[4]['taskId'])
+        self.assertNotRegex(json.dumps(rows), 'private|cHJpdmF0ZQ|X-Key')
+        self.assertEqual(len(self.server.seen), 5)
+
     def test_auth_methods_encrypted_readback_and_response_allowlist(self):
         for kind in ('bearer', 'header', 'query', 'none'):
             self.grant(kind=kind, headers={'X-Region': 'demo-static'})
@@ -396,6 +419,8 @@ class GatewayTests(unittest.TestCase):
             self.gateway.read(self.packet['attemptId'])
         with self.assertRaisesRegex(GatewayError, 'revoked'):
             self.gateway.open(dict(self.packet, attemptId='new-attempt'))
+        row = diagnostics.report()['attempts'][-1]
+        self.assertEqual((row['result'], row['errorSource'], row['delivery']), ('revoked', 'gateway', 'not_sent'))
         self.assertFalse(self.gateway.active)
 
     def test_diagnostics_redaction_limits_and_best_effort(self):
@@ -413,6 +438,7 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(first['limitsMs']['headers'], 120)
         self.assertEqual(first['executionId'], second['executionId'])
         self.assertEqual(first['requestId'], second['requestId'])
+        self.assertEqual([first['attemptNumber'], second['attemptNumber']], [1, 2])
         self.assertNotEqual(first['attemptId'], second['attemptId'])
         self.assertTrue(all(isinstance(ms, int) for ms in first['durationsMs'].values()))
         self.assertIsNone(first['parse'])
@@ -444,6 +470,7 @@ class GatewayTests(unittest.TestCase):
         row = diagnostics.report()['attempts'][0]
         self.assertEqual(row['phase'], 'connect')
         self.assertEqual(row['result'], 'connection_refused')
+        self.assertEqual(row['errorSource'], 'transport')
         self.assertEqual(row['delivery'], 'not_sent')
         self.assertIsNone(row['durationsMs']['headers'])
         self.assertNotIn('private', str(row))
@@ -451,6 +478,7 @@ class GatewayTests(unittest.TestCase):
         self.gateway.open(self.packet)
         self.gateway.cancel(self.packet['attemptId'])
         self.assertEqual(diagnostics.report()['attempts'][-1]['result'], 'cancelled')
+        self.assertIsNone(diagnostics.report()['attempts'][-1]['errorSource'])
 
     def test_timing_disconnect_redirect_and_split_secret(self):
         for path, code in [('/slow', 'first_byte_timeout'), ('/disconnect', 'disconnected'),

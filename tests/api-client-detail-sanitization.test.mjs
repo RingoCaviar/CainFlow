@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sanitizeDetails, sanitizeRequestUrl } from '../js/services/api-client.js';
+import { sanitizeDetails, sanitizeLogText, sanitizeRequestUrl } from '../js/services/api-client.js';
+
+test('full diagnostic text omits wrapped media but preserves multi-word reasons', () => {
+    const reason = 'insufficient quota '.repeat(150) + 'reason-end';
+    const encoded = ('cHJpdmF0ZQ'.repeat(16) + '\r\n').repeat(10);
+    const text = sanitizeLogText({ reason, prompt: 'private-question', payload: encoded });
+    assert.equal(JSON.parse(text).reason, reason);
+    assert.doesNotMatch(text, /private-question|cHJpdmF0ZQ/);
+});
 
 test('complete serialized request details retain the response after a URL query credential', () => {
     const original = { url: 'https://controlled.test/v1?key=fixture-secret', requestBody: { prompt: 'retain request' },

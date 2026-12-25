@@ -139,7 +139,7 @@ export function createModelTransport(bridge, limits = {}) {
             }
             return Object.assign(receipt, { status, headers, mode, bytes, json, events, close, requireSuccess });
         } catch (error) {
-            if (error?.code === 'unknown_format') recordStage(receipt, 'parse', 0, 'failed');
+            if (error?.code === 'unknown_format') recordStage(receipt, 'parse', 0, 'failed', error.code);
             close();
             throw error;
         }

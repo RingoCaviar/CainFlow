@@ -1,7 +1,7 @@
 /**
  * 负责日志面板的数据整理、渲染与错误详情展示，统一处理执行日志输出。
  */
-import { sanitizeDetails, sanitizeRequestUrl } from '../../services/api-client.js';
+import { sanitizeDetails, sanitizeLogText, sanitizeRequestUrl } from '../../services/api-client.js';
 
 const MAX_LOG_COUNT = 200;
 const RETENTION_DAYS = 7;
@@ -30,6 +30,20 @@ function getLogType(log) {
 function getRequestFailureMessage({ error, status }) {
     const reason = typeof error === 'string' ? error : error?.message;
     return sanitizeDetails(reason) || (Number.isInteger(status) ? `HTTP ${status}` : '');
+}
+
+function logPresentation({ title, message, requestUrl, userFacing }) {
+    // Provider classifications may also contain the raw upstream message.
+    return {
+        title: sanitizeLogText(title),
+        message: sanitizeLogText(message),
+        ...(requestUrl ? { requestUrl: sanitizeRequestUrl(requestUrl) } : {}),
+        userFacing: userFacing ? {
+            title: sanitizeLogText(userFacing.title),
+            userMessage: sanitizeLogText(userFacing.userMessage),
+            suggestions: Array.isArray(userFacing.suggestions) ? userFacing.suggestions.map(sanitizeLogText) : []
+        } : null
+    };
 }
 
 function escapeHtml(value) {
@@ -107,9 +121,13 @@ export function createLogPanelApi({
                     const requestStatus = log?.requestStatus === 'pending' ? 'interrupted' : log?.requestStatus;
                     if (requestStatus !== log?.requestStatus) shouldRewritePersistedLogs = true;
                     const nextDetails = boundDetails(sanitizeDetails(log?.details ?? log?.rawDetails ?? null));
-                    if (nextDetails !== log?.details) shouldRewritePersistedLogs = true;
+                    const display = logPresentation(log);
+                    if (nextDetails !== log?.details || Object.entries(display).some(([key, value]) =>
+                        JSON.stringify(value) !== JSON.stringify(log[key]))) {
+                        shouldRewritePersistedLogs = true;
+                    }
                     return {
-                        ...log,
+                        ...log, ...display,
                         ...(requestStatus ? { requestStatus } : {}),
                         details: nextDetails,
                         rawDetails: null
@@ -176,6 +194,7 @@ export function createLogPanelApi({
 
     function addLog(type, title, message, details = null, meta = {}) {
         ensureLogsInitialized();
+        const display = logPresentation({ title, message, requestUrl: meta.requestUrl, userFacing: meta.userFacing });
         const sanitized = boundDetails(sanitizeDetails(details));
         const rawDetails = sanitized;
         const now = Date.now();
@@ -185,8 +204,8 @@ export function createLogPanelApi({
             latestLog &&
             !latestLog.requestStatus &&
             latestLog.type === type &&
-            latestLog.title === title &&
-            latestLog.message === message &&
+            latestLog.title === display.title &&
+            latestLog.message === display.message &&
             JSON.stringify(latestLog.details ?? null) === JSON.stringify(sanitized ?? null) &&
             now - Number(latestLog.timestamp || 0) <= DUPLICATE_LOG_WINDOW_MS
         ) {
@@ -197,15 +216,12 @@ export function createLogPanelApi({
             timestamp: now,
             time: new Date().toLocaleTimeString(),
             type,
-            title,
-            message,
+            ...display,
             details: sanitized,
             rawDetails,
-            userFacing: meta?.userFacing || null,
             nodeId: meta?.nodeId || '',
             nodeTitle: meta?.nodeTitle || '',
-            ...(meta.requestStatus ? { requestStatus: meta.requestStatus } : {}),
-            ...(meta.requestUrl ? { requestUrl: meta.requestUrl } : {})
+            ...(meta.requestStatus ? { requestStatus: meta.requestStatus } : {})
         };
         state.logs.unshift(log);
         pruneExpiredLogs({ save: false });
@@ -213,7 +229,7 @@ export function createLogPanelApi({
         persistLogs();
 
         if (type === 'error' && !state.autoRetry && !meta.suppressErrorModal) {
-            renderErrorModal(title, message, log.details, log.nodeTitle ? `${log.nodeTitle}：执行错误` : '执行错误', log);
+            renderErrorModal(log.title, log.message, log.details, log.nodeTitle ? `${log.nodeTitle}：执行错误` : '执行错误', log);
         } else if (type === 'error') {
             elements.btnLogs?.classList.add('has-new-error');
         }

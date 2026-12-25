@@ -36,6 +36,8 @@ class BridgeTests(unittest.TestCase):
                            outcome=outcome, ms=8, **extra)})
         self.assertEqual(mark(worker, a, 'parse', 'ok')['error']['code'], 'unauthorized')
         self.assertIn('error', mark(worker, b, 'parse', 'ok', message='secret'))
+        self.assertIn('error', mark(worker, b, 'parse', 'failed', code='secret'))
+        self.assertIn('error', mark(worker, b, 'save', 'failed', code='missing_terminal'))
         self.assertIn('error', mark(worker, b, 'parse', 'secret'))
         self.assertTrue(mark(desktop, a, 'save', 'ok')['result'])
         self.assertTrue(all(row['result'] == 'cancelled' for row in desktop(report)['result']['attempts']))
@@ -46,6 +48,7 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(mark(worker, b, 'parse', 'failed')['result'])
         rows = {r['bridge']: r for r in desktop(report)['result']['attempts']}
         self.assertEqual(rows['http']['result'], 'save_failed')
+        self.assertEqual(rows['http']['errorSource'], 'save')
         self.assertEqual(rows['rpc']['result'], 'parse_failed')
         self.assertIsNone(rows['rpc']['save'])
         self.assertNotIn('secret', str(rows))

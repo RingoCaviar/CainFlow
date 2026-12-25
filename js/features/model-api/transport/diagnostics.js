@@ -17,14 +17,18 @@ export function recordRead(response, elapsed) {
     if (trace) trace.readMs += elapsed;
 }
 
-export function recordStage(subject, stage, elapsed, outcome) {
+const parseErrors = new Set(['missing_terminal', 'incomplete_event', 'invalid_json', 'invalid_response',
+    'stream_required', 'provider_error', 'unknown_format']);
+
+export function recordStage(subject, stage, elapsed, outcome, code) {
     const trace = traces.get(subject);
     if (!trace) return;
     const { bridge, diagnosticId } = trace;
     const ms = Math.max(0, Math.round(elapsed - (stage === 'parse' ? trace.readMs : 0)));
+    const data = { diagnosticId, stage, ms, outcome };
+    if (stage === 'parse' && outcome === 'failed' && parseErrors.has(code)) data.code = code;
     // Independent of the generation signal and the retry policy. Never send errors or content.
-    void Promise.resolve().then(() => bridge({ action: 'diagnosticStage',
-        data: { diagnosticId, stage, ms, outcome } })).catch(() => {});
+    void Promise.resolve().then(() => bridge({ action: 'diagnosticStage', data })).catch(() => {});
 }
 
 export async function measureModelStage(subject, stage, work) {

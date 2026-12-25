@@ -11,7 +11,8 @@ import { summarizeSearch } from './responses/search.js';
 export function publicRejection(body) {
     const message = body?.error?.message ?? body?.message;
     if (typeof message !== 'string' || /(?:https?:|data:|<|>|prompt|messages|input_text|base64|[A-Za-z0-9+/]{48})/i.test(message)) return;
-    return message.replace(/(?:bearer\s+|(?:api[_-]?key|token|secret|signature|password)\s*[:=]\s*|sk-)[^\s,;]+/gi, '[已隐藏]')
+    return message.replace(/[?&][^=?&\s]+=[^\s]*/g, '[已隐藏]')
+        .replace(/(?:bearer\s+|(?:api[_-]?key|token|secret|signature|password|key|sig)\s*[:=]\s*|sk-)[^\s,;]+/gi, '[已隐藏]')
         .replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
 }
 
@@ -139,7 +140,8 @@ export function createModelClient({ registry, transport, adapters = {}, protocol
                 if (decodeStart !== undefined) {
                     const outcome = attempt.signal.aborted ? 'cancelled'
                         : aggregate.result?.status === 'completed' ? 'ok' : 'failed';
-                    recordStage(response, 'parse', performance.now() - decodeStart - publishMs, outcome);
+                    recordStage(response, 'parse', performance.now() - decodeStart - publishMs, outcome,
+                        aggregate.result?.error?.code);
                 }
                 response.close();
             }

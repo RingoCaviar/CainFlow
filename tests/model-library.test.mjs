@@ -46,7 +46,12 @@ test('templates are inert, public, explicit and repairable', () => {
     assert.deepEqual(fixed.errors, []);
     assert.deepEqual(fixed.targets, [template.url]);
     assert.equal(previewLibrary(local, { ...pkg, schemaVersion: 2 }).readOnly, true);
-    for (const bad of [{ apikey: 'secret' }, { url: 'https://user:pass@demo.invalid/' }, { url: 'http://localhost/' }]) {
+    for (const bad of [{ apikey: 'secret' }, { url: 'https://user:pass@demo.invalid/' }, { url: 'http://localhost/' },
+        { url: 'https://demo.invalid/?key=private' }, { upstreamModelId: 'https://demo.invalid/?sig=private' },
+        { upstreamModelId: 'data:image/png;base64,cHJpdmF0ZQ==' }]) {
         assert.throws(() => libraryPackage({ ...local, templates: [{ ...template, ...bad }] }));
+    }
+    for (const item of [{ authorization: 'Bearer private' }, { b64_json: 'cHJpdmF0ZQ==' }, { image_url: 'private' }]) {
+        assert.throws(() => libraryPackage({ ...local, templates: [{ ...template, overrides: item }] }, { includeOverrides: true }));
     }
 });

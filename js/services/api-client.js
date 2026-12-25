@@ -67,8 +67,8 @@ export function getProxyRequestInfo(state = {}) {
 export function sanitizeRequestUrl(url) {
     if (!url) return '';
     return String(url)
-        .replace(/([?&]key=)[^&\s"'<>]+/gi, '$1[REDACTED]')
-        .replace(/([?&]api[_-]?key=)[^&\s"'<>]+/gi, '$1[REDACTED]');
+        .replace(/(https?:\/\/)[^/?#\s"'<>]*@/gi, '$1[REDACTED]@')
+        .replace(/([?&](?:key|(?:x-|tt-)?api[_-]?key|(?:access[_-]?|refresh[_-]?)?token|sig(?:nature)?|authorization|secret|password|x-(?:amz|goog)-(?:signature|credential|security-token))=)[^&#\s"'<>]+/gi, '$1[REDACTED]');
 }
 
 function inferProviderType(url = '', context = {}) {
@@ -598,9 +598,16 @@ const SENSITIVE_DETAIL_KEYS = new Set([
     'key',
     'token',
     'access_token',
+    'refresh_token',
+    'password',
+    'secret',
+    'signature',
     'cookie',
     'set-cookie'
 ]);
+
+// Keep request parameters useful in the log panel without retaining private content.
+const PRIVATE_LOG_FIELDS = /^(?:prompt|enhanced[_-]?prompt|messages|contents|attachments|body|responseBody|b64_json|base64|inline_?data|(?:reference[_-]?)?(?:image|video|audio|file)s?(?:[_-]?(?:urls?|data))?)$/i;
 
 function formatApproxBytes(bytes) {
     const value = Number(bytes || 0);
@@ -658,7 +665,8 @@ function isLikelyBase64Payload(value) {
     if (typeof value !== 'string' || value.length < 1500) return false;
     const trimmed = value.trim();
     if (!trimmed || /^https?:\/\//i.test(trimmed) || /^</.test(trimmed)) return false;
-    const compact = trimmed.replace(/\s+/g, '');
+    // Encoders may wrap lines. Joining words also turns long English error messages into apparent Base64.
+    const compact = trimmed.replace(/[\r\n]+[ \t]*/g, '');
     if (compact.length < 1500 || compact.length % 4 === 1) return false;
     return /^[A-Za-z0-9+/=_-]+$/.test(compact);
 }
@@ -667,13 +675,15 @@ function sanitizeStringValue(value, key = '', options = {}) {
     const { truncate = true, stringLimit = null } = options;
     const raw = String(value ?? '');
     const normalizedKey = String(key || '').toLowerCase();
-    if (SENSITIVE_DETAIL_KEYS.has(normalizedKey)) return '[REDACTED]';
-    if (isDataUrlString(raw)) return truncate ? summarizeDataUrl(raw) : raw;
+    if (SENSITIVE_DETAIL_KEYS.has(normalizedKey) || (options.redactContent && PRIVATE_LOG_FIELDS.test(key))) return '[REDACTED]';
+    if (isDataUrlString(raw)) return summarizeDataUrl(raw);
     if (isLikelyBase64Payload(raw)) {
-        return truncate ? `[Base64数据已省略: ${formatApproxBytes(estimateBase64Bytes(raw))}]` : raw;
+        return `[Base64数据已省略: ${formatApproxBytes(estimateBase64Bytes(raw))}]`;
     }
 
-    const sanitized = sanitizeRequestUrl(raw);
+    const sanitized = sanitizeRequestUrl(raw)
+        .replace(/\bBearer\s+[^\s,"'<>]+/gi, 'Bearer [REDACTED]')
+        .replace(/data:[\w.+-]+\/[\w.+-]+;base64,[\w+/=-]+/gi, '[媒体数据已省略]');
     const isUrlLike = normalizedKey.includes('url') || /^https?:\/\//i.test(sanitized);
     if (!truncate && stringLimit === null) {
         return sanitized;
@@ -694,6 +704,7 @@ function sanitizeStringValue(value, key = '', options = {}) {
 function sanitizeDetailsValue(value, options = {}, context = {}) {
     const { depth = 0, key = '', seen = new WeakSet() } = context;
     if (value === null || value === undefined) return value;
+    if (SENSITIVE_DETAIL_KEYS.has(key.toLowerCase()) || (options.redactContent && PRIVATE_LOG_FIELDS.test(key))) return '[REDACTED]';
     const type = typeof value;
     if (type === 'string') return sanitizeStringValue(value, key, options);
     if (type === 'number' || type === 'boolean') return value;
@@ -777,13 +788,13 @@ function truncateDetailsText(text, options = {}) {
 }
 
 export function sanitizeDetails(details, options = {}) {
-    const { truncate = true } = options;
+    const { truncate = true, redactContent = truncate } = options;
     if (!details) return null;
     if (typeof details === 'string') {
         const parsed = safeParseJson(details);
         if (parsed && typeof parsed === 'object') return sanitizeDetails(parsed, options);
         const sanitized = sanitizeStringValue(details, '', {
-            truncate,
+            truncate, redactContent,
             stringLimit: truncate ? DETAILS_STRING_LIMIT : null
         });
         if (!truncate) return sanitized;
@@ -796,13 +807,18 @@ export function sanitizeDetails(details, options = {}) {
     }
     if (typeof details === 'object') {
         try {
-            const sanitized = sanitizeDetailsValue(details, { truncate });
+            const sanitized = sanitizeDetailsValue(details, { truncate, redactContent });
             return truncateDetailsText(JSON.stringify(sanitized, null, 2), { truncate });
         } catch {
             return '[无法序列化的详细信息]';
         }
     }
     return details;
+}
+
+// Expanding or copying a log can reveal more error text, never the private request or its media.
+export function sanitizeLogText(value) {
+    return sanitizeDetails(value, { truncate: false, redactContent: true }) || '';
 }
 /**
  * 提供请求日志脱敏、错误格式化和接口辅助工具。

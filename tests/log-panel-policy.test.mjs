@@ -71,3 +71,25 @@ test('execution history preserves distinct attempts and restores unfinished requ
     finishOther('success');
     assert.deepEqual(state.logs, []);
 });
+
+test('execution logs keep failure context but omit credentials and private media on disk and reload', () => {
+    const localStorageRef = storage();
+    const state = { logs: [] };
+    const api = createLogPanelApi({ state, elements: {}, renderErrorModal() {}, localStorageRef });
+    const finish = api.logRequestToPanel('生成视频', 'https://example.invalid/create?X-Amz-Signature=private-signature',
+        { prompt: 'private-question', messages: [{ content: 'private-text' }], reference_images: ['private-asset'] },
+        { requestStatus: 'pending' });
+    finish('failed', { status: 429, error: 'Quota exceeded ?sig=private-sig', responseBody: 'private-answer' });
+    api.addLog('warning', '下载失败', 'Bearer private-auth', {
+        videoUrl: 'https://example.invalid/private-frame', image_url: { url: 'private-asset' }, b64_json: 'cHJpdmF0ZQ=='
+    });
+    assert.match(localStorageRef.read(), /Quota exceeded/);
+    api.addLog('warning', '上游错误 ?key=private-key', '请检查参数', null, {
+        userFacing: { userMessage: 'Invalid ?access_token=private-value', rawMessage: 'private-response',
+            suggestions: ['Bearer private-credential'] }
+    });
+    assert.doesNotMatch(localStorageRef.read(), /private-|cHJpdmF0ZQ/);
+    const restored = { logs: [] };
+    createLogPanelApi({ state: restored, elements: {}, renderErrorModal() {}, localStorageRef }).initializeLogs();
+    assert.doesNotMatch(JSON.stringify(restored), /private-|cHJpdmF0ZQ/);
+});

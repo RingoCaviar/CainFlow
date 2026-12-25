@@ -38,10 +38,11 @@ export function flattenProfile(resources, id, copyId) {
 
 function safe(value) {
     if (typeof value === 'string') {
-        check(!/^(?:[a-z]:[\\/]|\/|file:|data:|javascript:|bearer\s)|[<>\\]|[\r\n]/i.test(value), 'private_value');
+        check(!/^(?:[a-z]:[\\/]|\/|file:|data:|javascript:|bearer\s)|[<>\\]|[\r\n]|[?&][^\s=?&]+=/i.test(value), 'private_value');
     } else if (value && typeof value === 'object') {
         for (const [key, item] of Object.entries(value)) {
             check(!/(__proto__|constructor|prototype|api.?key|cookie|secret|password|token$|auth(?!Method)|headers?|script|history)/i.test(key), 'private_field');
+            check(!/^(?:b64_json|base64|(?:image|video|audio|file)_?url|attachments|messages|prompt)$/i.test(key), 'private_field');
             safe(item);
         }
     }

@@ -15,9 +15,28 @@ from backend.services.model_credentials import require
 _SALT = os.urandom(32)
 _UPSTREAM = re.compile(r'(?:req(?:uest)?[-_][A-Za-z0-9_-]{6,96}|[0-9a-fA-F]{16,64}|'
                        r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|[0-9]{14}[A-Za-z0-9]{8,64})')
-_ERRORS = frozenset('dns dns_temporary connection_refused connection connect_timeout first_byte_timeout '
-                    'idle_timeout total_timeout disconnected cancelled invalid_response redirect_denied '
-                    'sensitive_response unauthorized invalid_target unsupported_idempotency'.split())
+_NETWORK_ERRORS = frozenset('dns dns_temporary connection_refused connection connect_timeout first_byte_timeout '
+                            'idle_timeout total_timeout disconnected invalid_response'.split())
+_GATEWAY_ERRORS = frozenset('redirect_denied sensitive_response unauthorized revoked invalid_target '
+                            'unsupported_idempotency protection_failed protection_unavailable'.split())
+_ERRORS = _NETWORK_ERRORS | _GATEWAY_ERRORS | {'cancelled'}
+_PARSE_ERRORS = frozenset('missing_terminal incomplete_event invalid_json invalid_response stream_required '
+                          'provider_error unknown_format'.split())
+
+
+def _error_source(row):
+    result = row['result']
+    if result in ('rate_limited', 'http_error'):
+        return 'upstream'
+    if result == 'parse_failed':
+        return 'upstream' if row['parse'].get('code') == 'provider_error' else 'parse'
+    if result == 'save_failed':
+        return 'save'
+    if result in _GATEWAY_ERRORS:
+        return 'gateway'
+    if result in _NETWORK_ERRORS:
+        return 'transport'
+    return None
 
 
 def _alias(value):
@@ -54,6 +73,8 @@ class RequestDiagnostics:
         key = uuid.uuid4().hex
         fields = ('executionId', 'requestId', 'attemptId', 'providerId', 'deploymentId', 'endpointId', 'protocolId')
         row = {name: _alias(packet[name]) for name in fields}
+        if packet['responseMode'] == 'bytes' and packet['body'].get('taskId'):
+            row['taskId'] = _alias(row['providerId'] + row['deploymentId'] + row['protocolId'] + packet['body']['taskId'])
         row.update(startedAt=datetime.now(timezone.utc).isoformat(), bridge=bridge,
                    operation=packet['body']['operation'] if packet['responseMode'] == 'bytes' else 'chat',
                    mode=packet['responseMode'], phase='connect', transport='pending', status=None,
@@ -62,6 +83,10 @@ class RequestDiagnostics:
                              'idle': round(limits['idle'] * 1000), 'total': min(packet['timeoutMs'], 1800000)},
                    durationsMs=dict.fromkeys(('connect', 'send', 'headers', 'receive')))
         with self.lock:
+            # Count only attempts observed for this request in the bounded trace.
+            row['attemptNumber'] = 1 + next((other['attemptNumber'] for _, other, _ in reversed(self.rows.values())
+                                            if other['executionId'] == row['executionId']
+                                            and other['requestId'] == row['requestId']), 0)
             self.rows[key] = (scope, row, time.monotonic())
             if len(self.rows) > self.capacity:
                 self.rows.popitem(last=False)
@@ -93,8 +118,11 @@ class RequestDiagnostics:
                 row['osError'] = number
 
     def mark(self, scope, data):
-        require(set(data) == {'diagnosticId', 'stage', 'ms', 'outcome'})
+        require(set(data) - {'code'} == {'diagnosticId', 'stage', 'ms', 'outcome'})
         key, stage, ms, outcome = (data[k] for k in ('diagnosticId', 'stage', 'ms', 'outcome'))
+        code = data.get('code')
+        if 'code' in data:
+            require(stage == 'parse' and outcome == 'failed' and isinstance(code, str) and code in _PARSE_ERRORS)
         require(isinstance(key, str) and stage in ('parse', 'save') and type(ms) is int and 0 <= ms <= 3600000
                 and outcome in ('ok', 'failed', 'cancelled'))
         with self.lock:
@@ -108,7 +136,10 @@ class RequestDiagnostics:
                 ms += previous['ms']
                 if previous['outcome'] == 'failed' or outcome == 'ok':
                     outcome = previous['outcome']
+                    code = previous.get('code')
             row[stage] = {'ms': ms, 'outcome': outcome}
+            if code:
+                row[stage]['code'] = code
             return True
 
     def report(self):
@@ -133,6 +164,7 @@ class RequestDiagnostics:
                 if row['transport'] == 'cancelled' and row['parse'] and result != 'cancelled':
                     row['transport'] = 'reader_closed'
             row['result'] = result
+            row['errorSource'] = _error_source(row)
             row['billingRisk'] = ('not_sent' if row['delivery'] == 'not_sent' else
                                   'possible' if row['operation'] in ('chat', 'create') else 'unknown')
         return {'version': 1, 'capacity': self.capacity, 'attempts': rows}

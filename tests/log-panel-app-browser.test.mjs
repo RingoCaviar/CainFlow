@@ -3,6 +3,31 @@ import test from 'node:test';
 import { withAppBrowser } from './helpers/app-browser.mjs';
 import { key } from './helpers/image-first-integrated-fixture.mjs';
 
+test('expanded error details and clipboard keep the complete safe reason without raw inputs', { timeout: 30000 }, async () => {
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false }, async ({ evaluate }) => {
+        const result = await evaluate(`(async () => {
+            const { createErrorModalControllerApi } = await import('/js/features/ui/error-modal-controller.js');
+            let copied;
+            Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { copied = text; } } });
+            const api = createErrorModalControllerApi({});
+            api.showErrorModal('', 'Quota exceeded ?sig=private-signature', 'Summary', 'HTTP 429', {
+                type: 'error', userFacing: { suggestions: ['Retry later ?key=private-key'] },
+                rawDetails: { prompt: 'private-question', responseBody: 'private-answer',
+                    image: 'data:image/png;base64,cHJpdmF0ZQ==', reason: 'provider '.repeat(200) + 'reason-end' }
+            });
+            document.getElementById('btn-show-full-log').click();
+            document.getElementById('btn-copy-error').click();
+            return { copied, detail: document.getElementById('error-modal-detail').textContent,
+                images: document.querySelectorAll('#error-modal-images img').length };
+        })()`);
+        assert.equal(result.images, 0);
+        assert.match(result.detail, /reason-end/);
+        assert.match(result.copied, /Quota exceeded/);
+        assert.match(result.copied, /reason-end/);
+        assert.doesNotMatch(JSON.stringify(result), /private-|cHJpdmF0ZQ/);
+    });
+});
+
 test('execution logs filter failures, open details and distinguish every status in light and dark themes', { timeout: 30000 }, async () => {
     await withAppBrowser({ autoCheckUpdatesOnLoad: false, autoRetry: true }, async app => {
         const { evaluate, waitFor } = app;
@@ -17,7 +42,9 @@ test('execution logs filter failures, open details and distinguish every status 
             window.fixtureLogApi.addLog('success', '套图已生成', '完成');
             window.fixtureLogApi.addLog('warning', '等待重试', '稍后重试');
             window.finishFixtureRequest = window.fixtureLogApi.logRequestToPanel(
-                '发送图片请求', 'https://provider.invalid/v1/images', { fixture: 'request-details' }, { requestStatus: 'pending' }
+                '发送图片请求', 'https://provider.invalid/v1/images?access_token=private-token',
+                { fixture: 'request-details', prompt: 'private-prompt', image: 'data:image/png;base64,cHJpdmF0ZQ==' },
+                { requestStatus: 'pending' }
             );
             document.getElementById('btn-logs').click();
         })`);
@@ -32,7 +59,8 @@ test('execution logs filter failures, open details and distinguish every status 
 
         await evaluate(`
             window.fixtureLogApi.addLog('error', '节点执行失败', 'Fixture node error');
-            window.finishFixtureRequest('failed', { error: { message: 'Fixture request error' } });
+            window.finishFixtureRequest('failed', { error: { message: 'Fixture request error ?sig=private-signature' },
+                responseBody: { data: [{ b64_json: 'cHJpdmF0ZQ==' }] } });
             window.fixtureLogApi.logRequestToPanel('另一个图片请求', 'https://provider.invalid/v1/images', {});
         `);
         assert.deepEqual(await evaluate(counts), [5, 2], 'completing a request updates its existing row');
@@ -57,6 +85,8 @@ test('execution logs filter failures, open details and distinguish every status 
         assert.match(details, /provider\.invalid\/v1\/images/);
         assert.match(details, /request-details/);
         assert.match(details, /Fixture request error/);
+        assert.doesNotMatch(details, /private-|cHJpdmF0ZQ/);
+        assert.doesNotMatch(await evaluate("document.getElementById('log-list').textContent"), /private-|cHJpdmF0ZQ/);
         await evaluate("document.querySelector('#modal-error .modal-close').click()");
         assert.equal(await evaluate(`${filter('failed')}.getAttribute('aria-pressed')`), 'true');
 

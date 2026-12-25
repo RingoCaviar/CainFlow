@@ -49,6 +49,8 @@
 
 排查时先按 `executionId` 找到同一次执行，再按 `requestId` 区分逻辑请求，按 `attemptId` 区分尝试。同批同步生图可有多个逻辑请求。关联标识是进程内稳定的代号，重启后不可比对。上游返回符合格式且通过凭据检查的 `x-request-id` 或 `x-tt-logid` 时，`upstreamId` 可用于向供应商查单。
 
+`attemptNumber` 从 1 开始，按同一执行和逻辑请求在缓存中的尝试依次递增。如果之前的记录已全部清除或淘汰，计数从 1 重新开始。轮询与下载带有远程任务 ID 时，`taskId` 是按供应商、部署和协议隔离的代号。创建时尚未取得远程 ID，通过 `executionId` 查找同一批的后续请求。
+
 | 字段 | 如何解读 |
 |---|---|
 | `phase`、`durationsMs` | 网关最后阶段与各段耗时。connect 含本地授权检查和连接建立，send 为发送，headers 为等待完整响应头，receive 从取得响应头到结束，包含读取方等待。单位为毫秒。 |
@@ -56,6 +58,7 @@
 | `delivery`、`billingRisk` | not_sent 尚未发送，possibly_sent 已开始发送，response_received 已收到响应头。chat 和 create 一旦开始发送就标为 possible，实际计费以供应商记录为准。 |
 | `transport`、`status`、`reason`、`osError` | 传输结果、HTTP 状态、已知异常类别和系统错误号。收到流结束事件后主动关闭读端可显示 reader_closed。 |
 | `parse`、`save`、`result` | 客户端观测到的解析与保存耗时、结果及综合分类。文本解析扣除读取和事件发布等待，图片可多次保存并累计耗时。流式处理可能与接收重叠。null 表示未观测，ok 仅覆盖已观测步骤。 |
+| `errorSource`、`parse.code` | 已确认的失败来源包括 upstream、gateway、transport、parse 和 save。无失败或无法确定时为 null。解析失败可附已知错误码，如 missing_terminal 表示没有收到协议要求的终止信号。 |
 
 例如 `phase=headers`、`result=disconnected`、`delivery=possibly_sent` 表示在读到响应头前断连。此时无法确认供应商是否接单，先核对上游记录，避免盲目重复提交。若是 `result=save_failed`，先检查本地存储和已保留的产物。
 

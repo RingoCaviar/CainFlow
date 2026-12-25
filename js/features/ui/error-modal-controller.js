@@ -1,4 +1,4 @@
-import { sanitizeDetails } from '../../services/api-client.js';
+import { sanitizeLogText } from '../../services/api-client.js';
 
 /**
  * 负责错误弹窗的展示、关闭、图片提取预览与完整日志展开逻辑。
@@ -27,8 +27,9 @@ export function createErrorModalControllerApi({
         contentEl?.classList.add(type);
 
         const userFacing = log?.userFacing || null;
-        documentRef.getElementById('error-modal-title').textContent = userFacing?.title || modalTitle;
-        documentRef.getElementById('error-modal-msg').textContent = userFacing?.userMessage || msg;
+        documentRef.getElementById('error-modal-title').textContent = sanitizeLogText(userFacing?.title || modalTitle);
+        documentRef.getElementById('error-modal-msg').textContent = sanitizeLogText(userFacing?.userMessage || msg);
+        detail = sanitizeLogText(detail);
 
         const suggestionBoxEl = documentRef.getElementById('error-modal-suggestion-box');
         const suggestionsEl = documentRef.getElementById('error-modal-suggestions');
@@ -40,7 +41,7 @@ export function createErrorModalControllerApi({
             if (suggestions.length > 0) {
                 suggestions.forEach((item) => {
                     const li = documentRef.createElement('li');
-                    li.textContent = item;
+                    li.textContent = sanitizeLogText(item);
                     suggestionsEl.appendChild(li);
                 });
                 suggestionBoxEl.classList.remove('hidden');
@@ -87,14 +88,13 @@ export function createErrorModalControllerApi({
 
         const btnFull = documentRef.getElementById('btn-show-full-log');
         if (btnFull) {
-            const fullTextPreview = log?.rawDetails ? sanitizeDetails(log.rawDetails, { truncate: false }) : '';
+            const fullTextPreview = sanitizeLogText(log?.rawDetails);
             const hasExpandableDetails = Boolean(log?.rawDetails && fullTextPreview && fullTextPreview !== detail);
             if (hasExpandableDetails) {
                 btnFull.classList.remove('hidden');
                 btnFull.onclick = (e) => {
                     e.preventDefault();
-                    const fullText = fullTextPreview || String(log.rawDetails || '');
-                    showErrorModal(title, msg, fullText, modalTitle, {
+                    showErrorModal(title, msg, fullTextPreview, modalTitle, {
                         type: log.type,
                         userFacing: log.userFacing || null,
                         rawDetails: null,
