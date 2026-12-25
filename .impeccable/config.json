@@ -341,6 +341,15 @@
         ],
         "createdAt": "2026-12-21T16:27:57.917Z",
         "reason": "Codex review: isolated multi-theme test fixture has no shadow declarations, only gateway mock changes"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "tests/fixtures/settings-theme-surface.html"
+        ],
+        "createdAt": "2026-12-25T13:29:06.762Z",
+        "reason": "Codex: settings-theme-surface-browser measures theme colors and contrast with an offscreen h3 at left -9999px. These probes do not form a visible heading hierarchy."
       }
     ]
   }
