@@ -6,13 +6,14 @@ import { buildOpenAiVideoRequest, resolveProviderUrl } from '../js/features/exec
 import { requestMedia } from '../js/features/execution/provider-access.js';
 import { videoParameters } from '../js/features/execution/media-input-plan.js';
 import { createImageRequestPlan } from '../js/features/execution/image-request-plan.js';
+import { readImageGenerationSettings } from '../js/nodes/image-generation-settings.js';
 import { previewCutover, commitCutover } from '../js/features/settings/model-cutover.js';
 import { createChatRequestPlan, requestChatCompletion } from '../js/features/execution/chat-request-plan.js';
 import { createPromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
 import { startCainflowServer } from './helpers/browser-theme-fixture.mjs';
 import { startRelay, alias, prompt, answer, route } from './fixtures/model-api/relay.mjs';
 
-async function runSaved(base, token) {
+async function runSaved(base, token, node = { id: 'chat', type: 'TextChat', apiConfigId: 'text', providerId: 'relay', prompt }) {
     async function call(method, args) {
         const response = await fetch(base + '/api/canvas-mcp/call', {
             method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
@@ -25,7 +26,7 @@ async function runSaved(base, token) {
     // TextChat bindings belong to the saved desktop document, outside MCP's edit_canvas projection.
     const workflowId = crypto.randomUUID();
     const document = { workflowId, mediaOwnershipRevision: 1, connections: [], nodes: [
-        { id: 'chat', type: 'TextChat', apiConfigId: 'text', providerId: 'relay', prompt, x: 0, y: 0 }
+        { ...node, x: 0, y: 0 }
     ] };
     const saved = await fetch(base + '/api/workflows/' + workflowId, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(document)
@@ -41,10 +42,7 @@ async function runSaved(base, token) {
     assert.fail('MCP run timed out');
 }
 
-test('adding a compatible relay through settings routes desktop, Agent and saved MCP after restart', {
-    skip: process.platform !== 'win32' && 'requires Windows credential protection', timeout: 60000
-}, async t => {
-    const { calls, origin, session } = await startRelay(t);
+function enableSavedCanvas(t) {
     const token = crypto.randomUUID();
     const priorToken = process.env.CAINFLOW_MCP_TOKEN;
     process.env.CAINFLOW_MCP_TOKEN = token;
@@ -52,6 +50,14 @@ test('adding a compatible relay through settings routes desktop, Agent and saved
         if (priorToken === undefined) delete process.env.CAINFLOW_MCP_TOKEN;
         else process.env.CAINFLOW_MCP_TOKEN = priorToken;
     });
+    return token;
+}
+
+test('adding a compatible relay through settings routes desktop, Agent and saved MCP after restart', {
+    skip: process.platform !== 'win32' && 'requires Windows credential protection', timeout: 60000
+}, async t => {
+    const { calls, origin, session } = await startRelay(t);
+    const token = enableSavedCanvas(t);
     const app = await startCainflowServer();
     t.after(() => app.stop());
     const fetchRef = (path, init) => {
@@ -161,6 +167,7 @@ test('same model on two origins keeps video refusals, polls and image submission
     skip: process.platform !== 'win32', timeout: 60000
 }, async t => {
     const { calls, origin, originalOrigin } = await startRelay(t);
+    const token = enableSavedCanvas(t);
     const app = await startCainflowServer();
     t.after(() => app.stop());
     const fetchRef = (path, init) => fetch(app.baseUrl + path, { ...init, headers: { ...init.headers, Origin: app.baseUrl } });
@@ -184,7 +191,7 @@ test('same model on two origins keeps video refusals, polls and image submission
         const model = state.models.find(m => m.id === provider.id + 'video');
         const settings = { protocolParams: { duration: '10s' } };
         const create = () => requestMedia(fetchRef, provider, resolveProviderUrl(provider, model, 'video'), 'create', {
-            body: JSON.stringify(buildOpenAiVideoRequest({ modelCfg: model, prompt,
+            body: JSON.stringify(buildOpenAiVideoRequest({ modelCfg: model, prompt, aspectRatio: '16:9',
                 ...videoParameters({ provider, model, settings, prompt }) })) });
         if (provider.id === 'prior') {
             const refused = await create();
@@ -200,7 +207,9 @@ test('same model on two origins keeps video refusals, polls and image submission
         const poll = resolveProviderUrl(provider, model, 'video', { action: 'query', videoId: id });
         assert.equal((await (await requestMedia(fetchRef, provider, poll, 'poll', {})).json()).status, 'completed');
         const image = state.models.find(m => m.id === provider.id + 'image');
-        const plan = createImageRequestPlan({ provider, model: image, inputs: {}, settings: { quality: 'high' }, prompt });
+        const imageSettings = readImageGenerationSettings({ data: { quality: 'high' } });
+        const plan = createImageRequestPlan({ provider, model: image, inputs: {}, settings: imageSettings, prompt });
+        assert.deepEqual(plan.preview().requestBody, plan.buildBody());
         const result = await requestMedia(fetchRef, provider, plan.url, 'create', { body: JSON.stringify(plan.buildBody()) });
         assert.equal((await result.json()).data.length, 1);
     }
@@ -209,4 +218,40 @@ test('same model on two origins keeps video refusals, polls and image submission
         ['relay','10s'], ['relay','/v1/videos/relay-task'], ['relay','high']
     ]);
     assert.ok(calls.every(c => c.authorized && (c.method === 'GET' || c.body.model === alias)));
+
+    const baseline = calls.slice();
+    calls.length = 0;
+    for (const provider of state.providers) {
+        const site = provider.id;
+        const video = { id: 'v', type: 'VideoGenerate', apiConfigId: site + 'video', providerId: site, prompt };
+        const image = { id: 'i', type: 'ImageGenerate', apiConfigId: site + 'image', providerId: site, prompt, quality: 'high' };
+        const run = node => runSaved(app.baseUrl, token, node);
+        const prior = site === 'prior';
+        const start = calls.length;
+        for (const invalid of [{ ...image, providerId: '' }, { ...video, providerId: 'deleted' },
+            { ...image, providerId: prior ? 'relay' : 'prior' }, { ...image, quality: 'hd' },
+            { ...video, protocolParams: { duration: '15s' } }]) {
+            assert.equal((await run(invalid)).status, 'failed');
+            assert.equal(calls.length, start);
+        }
+        if (prior) {
+            const refusal = await run({ ...video, protocolParams: { duration: '10s' } });
+            assert.equal(refusal.status, 'failed');
+            assert.equal(refusal.nodeResults[0].errorCode, 'node_provider_request_failed');
+            assert.doesNotMatch(JSON.stringify(refusal), /fixture-|token=demo|Authorization/);
+            assert.deepEqual(calls.slice(start), [baseline[0]]);
+        }
+        const completed = await run({ ...video, protocolParams: { duration: prior ? '5s' : '10s' } });
+        assert.equal(completed.status, 'completed', JSON.stringify(completed));
+        assert.equal(completed.historySaved, 1);
+        assert.equal(completed.nodeResults[0].mediaAssetKeys.length, 1);
+        const generated = await run({ ...image, generationCount: 2 });
+        assert.equal(generated.status, 'completed', JSON.stringify(generated));
+        assert.equal(generated.nodeResults[0].imageCount, 2);
+        assert.equal(generated.historySaved, 2);
+        const [creation, poll, submission] = baseline.slice(prior ? 1 : 4);
+        assert.deepEqual(calls.slice(start + Number(prior)), [creation, poll,
+            { ...poll, path: poll.path + '/content' }, submission, submission]);
+        assert.doesNotMatch(JSON.stringify([completed, generated]), /fixture-|ZmFrZQ==|Authorization|cf-local-ref/);
+    }
 });

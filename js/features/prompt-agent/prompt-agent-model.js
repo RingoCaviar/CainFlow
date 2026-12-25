@@ -226,7 +226,7 @@ export function imageParameterCapabilities(model, provider) {
     if (!model) return null;
     const protocol = getEffectiveProtocol(model, provider);
     const parameters = { count: { ...imageCountRule } };
-    for (const [key, values] of Object.entries(getImageParameterValues(protocol, model.modelId))) {
+    for (const [key, values] of Object.entries(getImageParameterValues(protocol, model.modelId, model))) {
         if (values.length) parameters[key] = { type: 'string', enum: ['', ...values] };
     }
     if (['google', 'ttapi'].includes(protocol) && supportsImageWebSearch(protocol, model.modelId)) {

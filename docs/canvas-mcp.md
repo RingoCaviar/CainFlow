@@ -93,7 +93,7 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 - 对话节点可编辑普通提示词、系统提示词及固定设置。视频生成可编辑提示词、比例和生成次数。调色节点可编辑白平衡、色温、色调、自然饱和度和饱和度。使用 `parameterOptions` 核对当前节点的枚举值或取值范围。
 - 电商套图节点的 `parameters.productInfo` 支持按字段更新 `name`（商品名称）、`sellingPoints`（核心卖点，字符串数组）、`audience`（目标人群）、`useCases`（使用场景）和 `details`（商品资料）。`parameters.copyLanguage` 设置图中文字的语言，从 `parameterOptions.copyLanguage` 选择语言代码，例如 `auto`、`en` 或 `ja`。修改语言后在节点参数列重新生成方案。步骤使用 `execute: false`。
 - 已规划的详情页通过 `commerceDetailPage` 返回 `sectionCount` 和 `readySectionCount`。在编辑器里进行整页规划、版式调整、文案编辑和套图运行。套图输出端口按阅读顺序发布模型成图。
-- 需要生成的新生图节点填写 `parameters.prompt`。生图步骤和批处理的 `modelId` 传 `list_models` 返回的配置项 `id`，`providerId` 传对应供应商的 `id`。
+- 需要生成的新生图节点填写 `parameters.prompt`。新生图步骤和批处理必须同时指定 `modelId` 与 `providerId`，分别传 `list_models` 返回的配置项 `id` 和该项下的供应商 `id`。已有节点可以沿用原选择。微调历史图片等没有原绑定的目标时，预览和确认应用均需传入相同的两项 ID。缺失或失效的绑定不会自动改用其他供应商。
 
 编辑、运行、停止、撤销和重做都需要 `read_canvas` 返回的 `workflowId` 和 `revision`，以确认要操作的已保存版本。内置 Agent 可以直接处理「运行选中的节点」「运行节点『主图』」「运行到『主图』」「停止当前工作流」「撤销上一步」「重做上一步」。模型规划的已有节点编辑会先展示就地变更预览。
 
@@ -113,7 +113,7 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 
 ## 批量处理指定图片
 
-可对客户端说「给工作流里的商品原图统一换成浅灰背景，比例 4:5，逐张出图并直接运行」。客户端先用 `read_canvas` 找到来源节点，再把 `workflowId`、`revision`、`sourceNodeIds` 和共用 `prompt` 传给 `generate_image_batch`。可通过 `parameters` 指定 `{"aspect":"4:5","resolution":"2K"}`，具体取值以所选模型为准。
+可对客户端说「给工作流里的商品原图统一换成浅灰背景，比例 4:5，逐张出图并直接运行」。客户端先用 `read_canvas` 找到来源节点，再把 `workflowId`、`revision`、`sourceNodeIds`、`modelId`、`providerId` 和共用 `prompt` 传给 `generate_image_batch`。可通过 `parameters` 指定 `{"aspect":"4:5","resolution":"2K"}`，具体取值以所选协议为准。
 
 传 `run: true` 时，在建图保存后只运行本批新建分支，用返回的 `run.runId` 查询进度。省略 `run` 时只建图。结果带 `runError` 时说明建图已保存，可以用返回的节点 ID 继续运行。分支运行失败时，可用节点 ID 在 CainFlow 画布查看详细错误。一次批处理最多 100 个画布操作，每张单图对应生图和预览两个节点，多图输出中的每张图额外建立一个原图引用节点。
 

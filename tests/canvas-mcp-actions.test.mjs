@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createCanvasMcpActions } from '../js/features/canvas-mcp/canvas-mcp-actions.js';
 import { createSavedCanvasDocument } from '../js/features/canvas-mcp/saved-canvas-document.js';
+import { imageParameterCapabilities } from '../js/features/prompt-agent/prompt-agent-model.js';
+import { getImageParameterValues } from '../js/nodes/image-parameter-controls.js';
 import { createCanvasContext } from '../js/features/prompt-agent/prompt-agent-canvas-context.js';
 import { createPromptAgentCanvasAdapter } from '../js/features/prompt-agent/prompt-agent-canvas-adapter.js';
 import { projectPlanConnections } from '../js/features/prompt-agent/prompt-agent-reference-inputs.js';
@@ -150,6 +152,43 @@ test('copying an Agent plan cannot turn an existing disabled input into a new wi
     const template = normalizeCanvasPlan({ version: 1, steps: [{ id: 'copy', nodeId: 'target', type: 'Text', execute: false }] }, before);
     await assert.rejects(agent.apply(agent.instantiate(template)), /禁用来源/);
     assert.deepEqual(agent.context().connections, before.connections);
+});
+
+test('saved MCP and Agent share protocol choices and never replace missing or deleted provider selections', async () => {
+    const providers = ['a', 'b'].map(id => ({ id, endpoint: 'https://' + id + '.invalid', name: id,
+        modelAccess: { targets: ['generations', 'edits'].map(route => ({
+            operation: 'create', version: 1, protocolId: 'openai', authMethod: 'bearer',
+            url: 'https://' + id + '.invalid/v1/images/' + route
+        })) } }));
+    const models = providers.map(({ id }) => ({ id: 'img-' + id, name: 'same', providerId: id, providerIds: [id],
+        providerModelId: 'local-' + id, modelId: 'dall-e-3', protocolId: 'openai', protocol: 'openai', taskType: 'image',
+        imports: [{ id: 'old', single: false }] }));
+    const document = { workflowId: 'w', connections: [], nodes: [
+        { id: 'g', type: 'ImageGenerate', apiConfigId: 'old', providerId: 'b', prompt: 'test' }
+    ] };
+    const scope = { workflowId: 'w', revision: 'r' };
+    const { dispatch } = createSavedCanvasDocument({ document, models, providers, revision: scope.revision });
+    const { result: listed } = await dispatch('list_models', {});
+    const quality = listed.models[1].providers[0].parameters.quality;
+    assert.deepEqual(quality, imageParameterCapabilities(models[1], providers[1]).parameters.quality);
+    assert.deepEqual(quality.enum, ['', ...getImageParameterValues('openai', 'dall-e-3', models[1]).quality]);
+    assert.ok(!quality.enum.includes('hd'));
+    const { result: canvas } = await dispatch('read_canvas', scope);
+    assert.equal(canvas.nodes[0].modelId, 'img-b');
+    assert.equal(canvas.nodes[0].providerId, 'b');
+    assert.doesNotMatch(JSON.stringify([listed, canvas]), /\.invalid|modelAccess|authMethod/);
+    const edit = choice => dispatch('edit_canvas', { ...scope, plan: { version: 1, steps: [
+        { id: 'new', type: 'ImageGenerate', parameters: { prompt: 'test' }, ...choice }
+    ] } });
+    await assert.rejects(edit({}), { code: 'edit_failed' });
+    await assert.rejects(edit({ modelId: 'img-a' }), { code: 'invalid_arguments' });
+    await assert.rejects(edit({ modelId: 'img-a', providerId: 'b' }), { code: 'invalid_arguments' });
+    await assert.rejects(edit({ modelId: 'img-b', providerId: 'b', parameters: { prompt: 'test', quality: 'hd' } }), { code: 'edit_failed' });
+    providers[1].modelAccess.targets = [];
+    await assert.rejects(edit({ modelId: 'img-b', providerId: 'b' }), { code: 'invalid_arguments' });
+    assert.deepEqual((await dispatch('list_models', {})).result.models.map(row => row.id), ['img-a']);
+    assert.equal(document.nodes.length, 1);
+    assert.equal(document.nodes[0].apiConfigId, 'old');
 });
 
 test('saved Canvas MCP projects and validates OpenAI GIF frame and edit guide settings', async () => {

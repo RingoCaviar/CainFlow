@@ -1,4 +1,6 @@
 import { imageVariantId } from '../execution/seedream.js';
+import { restoreProviderSelection } from '../model-api/index.js';
+import { canUseProviderModel } from '../execution/model-runtime.js';
 import { getNodeDefinition } from '../../nodes/registry.js';
 import { prepareAssetKitNode } from '../workflow/asset-kit-controller.js';
 import { findAssetKitConnection } from '../workflow/asset-kit-actions.js';
@@ -62,7 +64,7 @@ function applyImageParameters(node, parameters, plan, step, models, providers) {
     const { aspect, generationCount, prompt, resolution, customWidth, customHeight, ...other } = parameters;
     const hasSettings = Object.keys(parameters).length || plan.modelOverrides?.[step.id];
     if (!hasSettings) return;
-    if (!model || !provider) throw new Error('生图节点需要已配置的模型和供应商');
+    if (!model || !provider || !canUseProviderModel(model, provider)) throw new Error('生图节点需要已配置的模型和供应商');
     const capabilities = imageParameterCapabilities(model, provider);
     if (plan.imageBatch && capabilities.maxReferences === 0) throw new Error('当前生图模型不支持参考图输入');
     const fields = { ...other, ...(generationCount === undefined ? {} : { count: generationCount }) };
@@ -93,16 +95,18 @@ function applyImageParameters(node, parameters, plan, step, models, providers) {
 export function createSavedCanvasDocument({ document = { nodes: [], connections: [] }, revision, models = [], providers = [],
     runningIds = [], rpc }) {
     let updatedDocument = null;
+    const selectedNode = node => restoreProviderSelection({ ...node.data, ...node }, models);
     function arkVideo(node) {
         if (node?.type !== 'VideoGenerate') return false;
-        const model = models.find(item => item.id === (node.apiConfigId ?? node.data?.apiConfigId));
-        const provider = model && getResolvedProviderForModel(model, providers, node.providerId ?? node.data?.providerId);
+        const { apiConfigId, providerId } = selectedNode(node);
+        const model = models.find(item => item.id === apiConfigId);
+        const provider = model && getResolvedProviderForModel(model, providers, providerId);
         return Boolean(model && getEffectiveProtocol(model, provider) === ARK_VIDEO_PROTOCOL_ID);
     }
     const context = () => createCanvasContext({
         workflowId: document.workflowId,
         nodes: document.nodes.map(node => {
-            const snapshot = { ...node.data, ...node };
+            const snapshot = selectedNode(node);
             return arkVideo(node) ? projectArkVideoCanvasParameters(snapshot) : snapshot;
         }),
         connections: document.connections,
@@ -115,9 +119,10 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
         },
         getGenerationContext(id) {
             const node = document.nodes.find(item => item.id === id);
-            const model = models.find(item => item.id === (node.apiConfigId ?? node.data?.apiConfigId));
-            const provider = model && getModelProviders(model, providers).find(item => item.id === (node.providerId ?? node.data?.providerId));
-            if (!model || !provider) return null;
+            const { apiConfigId, providerId } = selectedNode(node);
+            const model = models.find(item => item.id === apiConfigId);
+            const provider = model && getModelProviders(model, providers).find(item => item.id === providerId);
+            if (!model || !provider || !canUseProviderModel(model, provider)) return null;
             const protocol = getEffectiveProtocol(model, provider);
             return {
                 parameterSchema: {
@@ -299,12 +304,7 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
     });
 
     const actions = createCanvasMcpActions({
-        canvasAdapter, getSavedRevision: () => revision, getImageModels, appActions,
-        getImageDefaults: () => {
-            const available = getImageModels();
-            const model = available.find(item => item.providers.length === 1);
-            return model ? { modelId: model.id, providerIds: { [model.id]: model.providers[0].id } } : {};
-        }
+        canvasAdapter, getSavedRevision: () => revision, getImageModels, appActions
     });
     return {
         async dispatch(method, args) {

@@ -17,6 +17,9 @@ async function listen(t, calls, expected, path) {
             const authorized = request.headers.authorization === 'Bearer fixture-' + expected;
             calls.push({ site: expected, path: request.url, method: request.method, body, authorized });
             if (!authorized) return response.writeHead(401).end();
+            if (request.url === '/v1/videos/' + expected + '-task/content' && request.method === 'GET') {
+                return response.writeHead(200, { 'content-type': 'video/mp4' }).end('fixture-video');
+            }
             const reject = expected === 'prior' && body.duration === '10s';
             response.writeHead(reject ? 400 : 200, { 'content-type': 'application/json' });
             return response.end(JSON.stringify(reject ? { error: { message: 'duration 10s unavailable: token=demo' } } :

@@ -50,6 +50,10 @@ export async function dispatchSavedVisualReview(method, { context, revision, arg
         const index = args.targetIndex ?? 0;
         const selected = validated[index];
         if (!selected) throw targetError('审图目标序号无效。');
+        const reviewed = snapshot.targets[index];
+        const model = imageModels.find(item => item.id === (args.modelId ?? reviewed.modelId));
+        const provider = model?.providers.find(item => item.id === (args.providerId ?? reviewed.providerId));
+        if (!model || !provider) throw targetError('请明确选择已配置的生图模型和供应商。');
         const capturedImages = [];
         if (args.strategy === 'edit' && selected.historyId != null) {
             const { mimeType, body } = await rpc('historyMedia', { id: selected.historyId, fileVersion: selected.historyVersion });
@@ -66,12 +70,6 @@ export async function dispatchSavedVisualReview(method, { context, revision, arg
         const plan = await buildVisualRefinementPlan(context, { snapshot, diagnosis: { refinement: args.refinement } }, {
             targetIndex: index, strategy: args.strategy, capturedImages
         });
-        const reviewed = snapshot.targets[index];
-        const model = imageModels.find(item => item.id === (args.modelId || reviewed.modelId)) ||
-            (!args.modelId && imageModels.length === 1 ? imageModels[0] : null);
-        const provider = model?.providers.find(item => item.id === (args.providerId || reviewed.providerId)) ||
-            (!args.providerId && model?.providers.length === 1 ? model.providers[0] : null);
-        if (!model || !provider) throw targetError('请明确选择已配置的生图模型和供应商。');
         const referenceCount = plan.connections.filter(edge => edge.type === 'image').length;
         if (referenceCount && provider.maxReferences != null && referenceCount > provider.maxReferences) throw targetError('模型不支持所选参考图数量。');
         plan.modelOverrides = { generate: model.id };

@@ -472,6 +472,9 @@ class CanvasMcpServiceTests(unittest.TestCase):
             image = self.call(port, 'get_visual_review_image', {**scope, 'target': targets[0]})
             self.assertEqual(base64.b64decode(image['data']), originals[1])
             arguments = {**scope, 'targets': targets, 'strategy': 'edit', 'targetIndex': 0, 'refinement': '突出轮廓'}
+            for method in ('preview_visual_refinement', 'apply_visual_refinement'):
+                self.assertEqual(external(port, method, arguments)[1]['errorCode'], 'invalid_arguments')
+            arguments.update(modelId='model', providerId='provider')
             preview = self.call(port, 'preview_visual_refinement', arguments)
             self.assertEqual(preview['plan']['steps'][0]['assetKey'], keys[1])
             applied = self.call(port, 'apply_visual_refinement', arguments)

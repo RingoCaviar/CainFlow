@@ -171,8 +171,7 @@ export function createCanvasMcpActions({ canvasAdapter, getImageDefaults = () =>
             if (choice) {
                 const model = models.find(model => model.id === modelId);
                 if (!model) throw actionError('invalid_arguments', '请选择 list_models 返回的生图模型 ID。');
-                providerId = choice.providerId ?? (node?.modelId === modelId ? node.providerId : undefined)
-                    ?? (model.providers.length === 1 ? model.providers[0].id : undefined);
+                providerId = choice.providerId ?? (node?.modelId === modelId ? node.providerId : undefined);
                 if (!model.providers.some(provider => provider.id === providerId)) {
                     throw actionError('invalid_arguments', '请明确指定 list_models 中绑定到该模型的供应商 ID。');
                 }

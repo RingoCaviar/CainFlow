@@ -10,13 +10,68 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from backend.services import canvas_mcp_app_data
-from backend.services.canvas_mcp_bridge import CanvasMcpError
+from backend.services.canvas_mcp_bridge import CanvasMcpError, CanvasMcpService
 from backend.services.canvas_mcp_worker import CanvasWorker
 from backend.services.media_library import MediaLibrary
 from backend.services.storage_service import StorageService
 
 
 class CanvasMcpGeneratedHistoryTests(unittest.TestCase):
+    def test_worker_receives_only_model_configuration_and_scoped_grant_metadata(self):
+        private = 'private-marker'
+        grant = dict(deploymentId='d', providerId='p', targets=[dict(id='e', version=2,
+                     auth={'value': private}, headers={'X-Api-Key': private})], value=private)
+        session = dict(models=[dict(id='m', providerId='p', modelApi=dict(bindings={'p': dict(authorization=grant)}),
+                                    apiKey=private, preview='data:image/png;base64,' + private),
+                               dict(id='old', providerIds=['legacy'], taskType='image')],
+                       providers=[dict(id='p', endpoint='https://relay.invalid', modelAccess={'headers': {'k': private},
+                                       'targets': [dict(operation='models', url=private),
+                                                   dict(operation='create', endpointId='create', extra=private)]},
+                                       apikey=private, apiKey=private, Authorization=private, notes=private),
+                                  dict(id='legacy', endpoint='https://old.invalid', apikey=private),
+                                  dict(id='legacy', endpoint='https://other.invalid', modelAccess={}, apikey=private)],
+                       attachments=[private])
+        with patch.object(canvas_mcp_app_data, '_session', return_value=session), patch.object(
+                canvas_mcp_app_data, 'load_protocol_overrides', return_value={'custom': {'Authorization': private}}):
+            config = canvas_mcp_app_data.get_runtime_configuration()
+        self.assertNotIn(private, json.dumps(config))
+        self.assertEqual(config['models'][0]['modelApi']['bindings']['p']['authorization'],
+                         dict(deploymentId='d', providerId='p', targets=[dict(id='e', version=2)]))
+        self.assertEqual(config['providers'][0]['modelAccess']['targets'], [dict(operation='create', endpointId='create')])
+        self.assertTrue(config['providers'][1]['apikey'].startswith('cf-local-ref-'))
+        self.assertNotIn('apikey', config['providers'][2])
+        self.assertEqual(session['providers'][1]['apikey'], private)
+
+    def test_worker_cannot_launch_against_replaced_connection_or_call_provider_during_edit(self):
+        config = {'providers': [dict(id='p', endpoint='https://a.invalid')], 'models': []}
+        service = CanvasMcpService('x' * 40)
+        worker = Mock()
+        saved = {'document': {'workflowId': 'w', 'connections': [],
+                              'nodes': [{'id': 'n', 'apiKey': 'private', 'data': {
+                                  'Authorization': 'private', 'fileImport': {'id': 'ref', 'path': 'D:/private'}}}],
+                              'providers': [{'apikey': 'private'}],
+                              'promptAgent': {'messages': [{'text': 'private', 'runs': [
+                                  {'runId': 'original', 'mediaAssetKeys': ['media:private']}]}]}}, 'revision': 'r'}
+        def execute(command, callbacks):
+            self.assertNotIn('private', json.dumps(command))
+            if command['method'] != 'execute':
+                self.assertFalse({'modelBridge', 'requestProvider', 'historyMedia', 'loadMedia'} & callbacks.keys())
+                return {'document': {**command['document'], 'notes': ['edited']}, 'ownerLists': []}
+            self.assertEqual(command['providers'], config['providers'])
+            return callbacks['modelBridge']({'action': 'open', 'data': {'providerId': 'p'}})
+        worker.execute.side_effect = execute
+        changed = {**config, 'providers': [dict(id='p', endpoint='https://b.invalid')]}
+        with patch.object(canvas_mcp_app_data, 'get_runtime_configuration', return_value=changed), \
+                patch('backend.routes.model_routes.ModelChannel') as channel:
+            edited = service._worker('edit_canvas', {}, saved, worker=worker)
+            self.assertEqual(edited['document'], {**saved['document'], 'notes': ['edited']})
+            self.assertEqual(edited['ownerLists'], [dict(ownerType='prompt-agent-result', ownerId='original',
+                                                         assetKeys=['media:private'])])
+            rejected = service._worker('execute', {}, saved, worker=worker, configuration=config)
+            self.assertEqual(rejected['error']['delivery'], 'not_sent')
+            self.assertEqual(rejected['error']['code'], 'revoked')
+            channel.return_value.assert_not_called()
+
     def test_history_media_rechecks_bytes_after_encoding_on_stamp_collision(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         storage = StorageService(database_path=str(root / 'db'), assets_dir=str(root / 'assets'),

@@ -491,7 +491,11 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 ...(partialGroups.has(id) ? { generatedHistory: partialGroups.get(id).generatedHistory } : {}) };
         } catch (error) {
             failureReport = error?.seedreamReport;
-            if (node.remoteTaskSubmitted) interruptTask(node);
+            if (node.remoteTaskSubmitted) {
+                interruptTask(node);
+                const task = node.data.mediaTaskBinding;
+                writeNode(node, { [task.kind === 'video' ? 'videoId' : 'imageTaskId']: task.remoteTaskId ?? '', mediaTaskBinding: task });
+            }
             if (failureReport) writeNode(node, { seedreamLastFailure: failureReport });
             const failureCategory = nodeSignal?.aborted || isNodeStopped(id) ? 'cancelled' : error?.failureCategory || 'execution_failed';
             result = { nodeId: id, succeeded: false, failureCategory, ...partialGroups.get(id),
@@ -522,7 +526,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             if (node.remoteTaskSubmitted) {
                 const task = node.data.mediaTaskBinding;
                 const field = task.kind === 'video' ? 'videoId' : 'imageTaskId';
-                writeNode(restored, { [field]: task.remoteTaskId, mediaTaskBinding: task });
+                writeNode(restored, { [field]: task.remoteTaskId ?? '', mediaTaskBinding: task });
             }
             if (failureReport && result.failureCategory !== 'history_save_failed') writeNode(restored, { seedreamLastFailure: failureReport });
             nodes.set(id, restored);

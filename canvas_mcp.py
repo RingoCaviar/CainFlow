@@ -88,7 +88,7 @@ class CanvasPlanStep(BaseModel):
     assetKey: str | None = Field(
         default=None, description='Saved image media key from read_canvas nodes[].assets for a new Import node (ImageImport).'
     )
-    modelId: str | None = Field(default=None, description='Configured ImageGenerate model ID from list_models.')
+    modelId: str | None = Field(default=None, description='For new ImageGenerate steps, provide both modelId and providerId from list_models.')
     providerId: str | None = Field(default=None, description='Provider ID bound to the chosen model in list_models.')
     execute: StrictBool | None = Field(default=None, description='Use false for default-only creation or structural edits.')
     patch: CanvasNodePatch | None = Field(default=None, description='Change an existing node title, position, enabled state or executionMode (active/disabled/bypass/freeze).')
@@ -406,9 +406,9 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
         workflowId: str, revision: str,
         prompt: Annotated[str, Field(min_length=1, max_length=25_000)],
         sourceNodeIds: BatchSourceIds,
+        modelId: str,
+        providerId: str,
         parameters: CanvasParameters | None = None,
-        modelId: str | None = None,
-        providerId: str | None = None,
         run: StrictBool = False,
     ) -> dict[str, Any]:
         """Wire one shared prompt and an independent generation branch per canvas image in one undoable edit.
@@ -483,7 +483,7 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
         strategy: Literal['regenerate', 'edit', 'in-place'], refinement: Annotated[str, Field(min_length=1, max_length=8000)],
         targetIndex: Offset = 0, modelId: str | None = None, providerId: str | None = None,
     ) -> dict[str, Any]:
-        """Preview a refinement from a pinned review target and an explicit strategy. Does not edit or execute the workflow."""
+        """Preview a refinement without editing or executing. Supply both IDs from list_models if the target has no binding."""
         return await call('preview_visual_refinement', workflowId=workflowId, revision=revision, strategy=strategy,
                           refinement=refinement, targetIndex=targetIndex,
                           modelId=modelId, providerId=providerId, targets=[target.model_dump(exclude_none=True) for target in targets])
@@ -494,7 +494,7 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
         strategy: Literal['regenerate', 'edit', 'in-place'], refinement: Annotated[str, Field(min_length=1, max_length=8000)],
         targetIndex: Offset = 0, modelId: str | None = None, providerId: str | None = None,
     ) -> dict[str, Any]:
-        """Apply a previewed visual refinement as an undoable edit after user confirmation. This does not run generation."""
+        """After user confirmation, apply the preview with the same modelId and providerId as an undoable edit. This does not run generation."""
         return await call('apply_visual_refinement', workflowId=workflowId, revision=revision, strategy=strategy,
                           refinement=refinement, targetIndex=targetIndex,
                           modelId=modelId, providerId=providerId, targets=[target.model_dump(exclude_none=True) for target in targets])

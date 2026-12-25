@@ -317,17 +317,104 @@ def _session():
     return value if isinstance(value, dict) else {}
 
 
+_MODEL_FIELDS = frozenset(('id', 'name', 'modelId', 'taskType', 'protocol', 'providerIds', 'providerId',
+                           'providerModelId', 'protocolId', 'protocolVersion', 'imports', 'modelApi',
+                           'seedreamModelId', 'mediaProfiles', 'thinking', 'capabilities', 'overrides'))
+_PROVIDER_FIELDS = frozenset(('id', 'name', 'endpoint', 'responsesEndpoint', 'type', 'autoComplete',
+                              'connectionVersion', 'modelAccess'))
+_MEDIA_TARGET_FIELDS = frozenset(('deploymentId', 'endpointId', 'protocolId', 'url', 'version', 'operation', 'authMethod'))
+_CHAT_TARGET_FIELDS = frozenset(('id', 'protocolId', 'url', 'version'))
+_PRIVATE_FIELDS = frozenset(('apikey', 'xapikey', 'xgoogapikey', 'ttapikey', 'token', 'accesstoken',
+                             'refreshtoken', 'auth', 'secret', 'password', 'credential', 'credentials',
+                             'headers', 'cookie', 'proxyauthorization', 'rawresponse', 'dataurl', 'base64'))
+_GRAPH_FIELDS = ('workflowId', 'nodes', 'connections', 'groups', 'notes')
+_PRIVATE_NODE_FIELDS = _PRIVATE_FIELDS | {'authorization', 'authentication', 'path', 'filepath',
+                                          'providers', 'models', 'modelapi', 'modelaccess'}
+
+
+def worker_node(node, original=None):
+    """Hide private legacy fields in both flat and nested nodes. Restore them only on server writes."""
+    def private(key):
+        return key.lower().replace('-', '').replace('_', '') in _PRIVATE_NODE_FIELDS
+
+    result = {key: value for key, value in node.items() if not private(key)}
+    if original:
+        result.update((key, value) for key, value in original.items() if private(key))
+    for field in ('data', 'fileImport'):
+        if isinstance(result.get(field), dict):
+            source = original.get(field) if original else None
+            result[field] = worker_node(result[field], source if isinstance(source, dict) else None)
+    return result
+
+
+def worker_document(document, original=None):
+    # Session exports, conversation history and unrelated media are not part of a canvas command.
+    result = {key: document[key] for key in _GRAPH_FIELDS if key in document}
+    if 'nodes' in result:
+        originals = {node['id']: node for node in original['nodes']} if original else {}
+        result['nodes'] = [worker_node(node, originals.get(node['id'])) for node in result['nodes']]
+    return result
+
+
+def merge_worker_document(document, response):
+    if 'document' not in response:
+        return response
+    response['document'] = {**document, **worker_document(response['document'], document)}
+    if document.get('promptAgent') and 'ownerLists' in response:
+        from backend.services.canvas_mcp_storage import _owner_manifest
+        owners, _ = _owner_manifest({'promptAgent': document['promptAgent']}, None)
+        response['ownerLists'].extend(owners)
+    return response
+
+
+def _runtime_fields(value):
+    """Keep declarative settings, including grant identities, never HTTP credential material."""
+    if isinstance(value, list):
+        return [_runtime_fields(item) for item in value]
+    if not isinstance(value, dict):
+        if isinstance(value, str) and re.match(r'^(?:data:|file:|(?:bearer|basic)\s+(?!\{apikey\}))', value, re.I):
+            return ''
+        return value
+    result = {}
+    for key, item in value.items():
+        field = key.lower().replace('-', '').replace('_', '')
+        if field in _PRIVATE_FIELDS:
+            continue
+        if field in ('authorization', 'modelaccess'):
+            if key not in ('authorization', 'modelAccess') or not isinstance(item, dict):
+                continue
+            chat = key == 'authorization'
+            allowed = _CHAT_TARGET_FIELDS if chat else _MEDIA_TARGET_FIELDS
+            metadata = ('deploymentId', 'providerId', 'version') if chat else ('connection',)
+            targets = item.get('targets')
+            item = {k: v for k, v in item.items() if k in metadata}
+            item['targets'] = [{k: v for k, v in target.items() if k in allowed} for target in targets
+                               if isinstance(target, dict) and (chat or target.get('operation') in
+                                  ('create', 'upload', 'poll', 'download'))] if isinstance(targets, list) else []
+        if field in ('url', 'endpoint', 'responsesendpoint', 'connection') and isinstance(item, str):
+            if re.search(r'[?#]|://[^/"]*@', item):
+                item = ''
+        result[key] = _runtime_fields(item)
+    return result
+
+
 def get_runtime_configuration():
-    from backend.services.legacy_model_access import public_session
+    from backend.services.legacy_model_access import is_reference, public_session
     session = public_session(_session())
-    options = {key: [row for row in session.get(key, []) if isinstance(row, dict)]
-               if isinstance(session.get(key), list) else [] for key in ('models', 'providers')}
-    legacy = {pid for model in options['models'] if 'modelApi' not in model and model.get('taskType') != 'chat'
+    options = {}
+    for key, allowed in (('models', _MODEL_FIELDS), ('providers', _PROVIDER_FIELDS)):
+        rows = session.get(key)
+        options[key] = [_runtime_fields({k: v for k, v in row.items() if k in allowed})
+                        for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    # Only pre-migration media may need a process-local reference. Never send a key.
+    legacy = {pid for model in options['models'] if not model.get('providerModelId')
+              and 'modelApi' not in model and model.get('taskType') != 'chat'
               for pid in (model.get('providerIds') or [model.get('providerId')]) if isinstance(pid, str)}
-    for index, provider in enumerate(options['providers']):
-        if 'modelAccess' in provider or provider.get('id') not in legacy:
-            options['providers'][index] = {k: v for k, v in provider.items() if k != 'apikey'}
-    options['protocolOverrides'] = load_protocol_overrides()
+    sources = [row for row in session['providers'] if isinstance(row, dict)] if options['providers'] else []
+    for provider, source in zip(options['providers'], sources):
+        if provider.get('id') in legacy and 'modelAccess' not in provider and is_reference(source.get('apikey')):
+            provider['apikey'] = source['apikey']
+    options['protocolOverrides'] = _runtime_fields(load_protocol_overrides())
     return options
 
 

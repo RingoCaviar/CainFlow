@@ -1,10 +1,10 @@
-import { savedMediaRequester } from '../execution/provider-access.js';
-import { readModelJson } from '../model-api/index.js';
+import { isUncertainDelivery, parseMediaResponse, savedMediaRequester } from '../execution/provider-access.js';
+import { canUseProviderModel, resolveProviderSelection } from '../execution/model-runtime.js';
 import { isSeedreamLayerMode } from '../execution/seedream-layers.js';
 import { consumeSeedreamResults } from '../execution/seedream-group-response.js';
 import { isSeedreamMultiResult } from '../execution/seedream-groups.js';
 import { imageVariantId, seedreamResultMetadata } from '../execution/seedream.js';
-import { rememberMediaTask, taskSession, taskDownload, taskStatus } from '../execution/media-task-runtime.js';
+import { rememberMediaTask, submittedTasks, taskSession, taskDownload, taskStatus } from '../execution/media-task-runtime.js';
 import { getPrimaryTextInput } from '../execution/execution-data-utils.js';
 import { buildImageRequestPrompt, createImageRequestPlan } from '../execution/image-request-plan.js';
 import { videoParameters } from '../execution/media-input-plan.js';
@@ -40,8 +40,18 @@ function providerFailure(status) {
 }
 
 function modelConfiguration(state, node, taskType) {
-    const model = state.models.find(item => item.id === node.data.apiConfigId && normalizeModelTaskType(item.taskType, item) === taskType);
+    const matches = state.models.filter(item => item.id === node.data.apiConfigId && normalizeModelTaskType(item.taskType, item) === taskType);
+    const model = matches.length === 1 ? matches[0] : null;
     const provider = model && getResolvedProviderForModel(model, state.providers, node.data.providerId);
+    if (model?.providerModelId) {
+        const selection = { providerId: node.data.providerId, providerModelId: model.providerModelId, taskType };
+        try {
+            const selected = resolveProviderSelection({ ...state, selection }, taskType);
+            if (selected.model !== model || selected.provider !== provider || !canUseProviderModel(model, provider)) {
+                throw savedExecutionError('provider_model_mismatch');
+            }
+        } catch { throw savedExecutionError('provider_model_mismatch'); }
+    }
     if (!provider || (taskType !== 'chat' && (!provider.endpoint || (provider.modelAccess === undefined && !provider.apikey)))) throw savedExecutionError('provider_model_mismatch');
     if (taskType === 'chat') return { model, provider };
     const protocol = getEffectiveProtocol(model, provider);
@@ -63,9 +73,10 @@ async function providerResponse(requestProvider, request, attachments) {
         response = await requestProvider(request);
     } catch (error) {
         if (request.signal?.aborted) throw error;
-        throw savedExecutionError('connection_interrupted');
+        throw Object.assign(savedExecutionError('connection_interrupted'), { delivery: error.delivery });
     }
     if (!response?.ok) {
+        await response?.body?.cancel().catch(() => {});
         const rejection = modelFileRejection(attachments, response?.status);
         if (rejection) throw fileAttachmentError(rejection);
         throw providerFailure(response?.status);
@@ -94,7 +105,7 @@ async function waitForAsyncImage(createResult, { node, index, checkpointTask, mo
     for (let attempt = 0; attempt < 180; attempt++) {
         signal?.throwIfAborted();
         const response = await providerResponse(request => polling.query(({ signal }) => requestProvider({ ...request, signal })), { url, operation: 'poll', method: 'GET', headers, signal });
-        const payload = await readModelJson(response);
+        const payload = await parseMediaResponse(response, JSON.parse, model);
         const result = extractAsyncImageResult(payload);
         const status = extractAsyncImageStatus(payload);
         taskStatus(node, status);
@@ -141,7 +152,7 @@ export async function generateSavedImages(node, inputs, { state, signal, transpo
             });
             continue;
         }
-        const responseBody = await readModelJson(response);
+        const responseBody = await parseMediaResponse(response, JSON.parse, model);
         const result = asyncImage ? await waitForAsyncImage(responseBody, { node, index, checkpointTask, model, provider, protocol, requestProvider, signal })
             : extractImageResult(provider, responseBody, model, body.output_format);
         let dataUrl = result?.dataUrl;
@@ -194,15 +205,18 @@ async function resolveVideoRequest(node, inputs, { state, model, provider, proto
     const prompt = [systemPrompt, userPrompt].filter(Boolean).join('\n');
     const videoInputs = resolved.inputs;
     const protocolParams = videoParameters({ model, provider, prompt, inputs: videoInputs, settings: node.data });
-    if (isDeclaredVideoProtocol(declared)) {
+    if (model.providerModelId && !prompt.trim()) throw savedExecutionError('input');
+    if (!model.providerModelId && isDeclaredVideoProtocol(declared)) {
         const plan = compileVideoProtocol({ protocol: declared, endpoint: provider.endpoint, autoComplete: provider.autoComplete, modelId: model.modelId,
             parameters: { ...protocolParams, prompt }, inputs: videoInputs, apiKey: provider.modelAccess === undefined ? provider.apikey : '' });
         const body = plan.create.encoding === 'multipart' ? buildMultipartFormData(plan.create.fields) : JSON.stringify(plan.create.body);
         return { plan, prompt, request: { ...plan.create, body } };
     }
 
-    const common = { modelCfg: model, prompt, inputs: videoInputs, aspectRatio: protocolParams.size || protocolParams.aspect_ratio || protocolParams.aspect || aspect,
-        useSizeParam: protocolParams.size !== undefined || useVideoSizeParam === true, duration: protocolParams.duration || '', loop: protocolParams.loop === true };
+    const common = { modelCfg: model, prompt, inputs: videoInputs, aspectRatio: protocolParams.size || protocolParams.aspect_ratio ||
+        protocolParams.aspect || (model.providerModelId ? '16:9' : aspect),
+        useSizeParam: protocolParams.size !== undefined || (!model.providerModelId && useVideoSizeParam === true),
+        duration: protocolParams.duration || '', loop: protocolParams.loop === true };
     const body = protocol === 'veo-openai' ? buildOpenAiVideoRequest(common) : protocol === 'doubao-video'
         ? buildDoubaoVideoRequest({ ...common, duration: protocolParams.duration ?? doubaoDuration, resolution: protocolParams.resolution ?? doubaoResolution,
             cameraFixed: protocolParams.camera_fixed ?? doubaoCameraFixed, generateAudio: protocolParams.generate_audio ?? doubaoGenerateAudio,
@@ -227,12 +241,14 @@ async function waitForVideoResult(id, { node, model, provider, protocol, request
             if (protocol !== 'veo-unified' || error.failureCategory !== 'model_not_found' || attempt >= 4) throw error;
             continue;
         }
-        const payload = await readModelJson(response);
+        const payload = await parseMediaResponse(response, JSON.parse, model);
+        const returnedId = model.providerModelId && extractVideoTaskId(payload, protocol);
+        if (returnedId && returnedId !== id) throw savedExecutionError('provider_request_failed');
         const status = plan ? plan.parseStatus(payload) : extractVideoStatus(payload, protocol);
         taskStatus(node, status);
         const resultUrl = plan ? plan.parseResultUrl(payload) : extractVideoResult(payload, protocol).url;
         if (failed.includes(status)) throw savedExecutionError('provider_request_failed');
-        if (resultUrl) return { url: resultUrl, headers: {} };
+        if (resultUrl && (!model.providerModelId || completed.includes(status))) return { url: resultUrl, headers: {} };
         if (completed.includes(status)) {
             if (protocol !== 'veo-openai') throw savedExecutionError('no_video_in_response');
             return { url: resolveProviderUrl(provider, model, 'video', { action: 'download', videoId: id }), headers: headersFor(provider, protocol, false) };
@@ -246,13 +262,21 @@ export async function generateSavedVideos(node, inputs, { state, signal, transpo
     requestProvider = savedMediaRequester(provider, requestProvider, transport, model);
     const { plan, prompt, request } = await resolveVideoRequest(node, inputs, { state, model, provider, protocol, signal, resolveMentions });
     const count = Math.max(1, parseInt(node.data.generationCount, 10) || 1);
+    const offset = node.remoteTaskSubmitted ? submittedTasks(node).length : 0;
     for (let index = 0; index < count; index++) {
         signal?.throwIfAborted();
-        const response = await providerResponse(requestProvider, { ...request, signal });
-        const creation = await readModelJson(response);
-        const id = plan ? plan.parseTaskId(creation) : extractVideoTaskId(creation, protocol);
-        if (!id) throw savedExecutionError('no_video_in_response');
-        rememberMediaTask(node, id, model, provider, index);
+        let response, id;
+        try {
+            response = await providerResponse(requestProvider, { ...request, signal });
+            const creation = await parseMediaResponse(response, JSON.parse, model);
+            id = plan ? plan.parseTaskId(creation) : extractVideoTaskId(creation, protocol);
+            if (!id) throw savedExecutionError('no_video_in_response');
+        } catch (error) {
+            if (!model.providerModelId || (!response && !isUncertainDelivery(error))) throw error;
+            rememberMediaTask(node, undefined, model, provider, offset + index, undefined, response ? 'response_received' : error.delivery);
+            throw savedExecutionError('submission_unknown');
+        }
+        rememberMediaTask(node, id, model, provider, offset + index);
         await checkpointTask?.(node, 'videoId', id);
         const result = await waitForVideoResult(id, { node, model, provider, protocol, requestProvider, signal, plan });
         const download = await taskDownload(node, () => providerResponse(requestProvider, { ...result, method: 'GET', signal }));

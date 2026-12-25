@@ -268,17 +268,18 @@ class CanvasMcpService:
             if self._active_run(workflow_id):
                 raise CanvasMcpError(409, '此工作流已有运行，请在运行结束后再修改或启动。', 'workflow_running')
 
-    def _worker(self, method, args, saved=None, *, staged=None, worker=None, commit_generation=None):
+    def _worker(self, method, args, saved=None, *, staged=None, worker=None, commit_generation=None, configuration=None):
         from backend.services import canvas_mcp_app_data as app, canvas_mcp_storage as storage
 
-        configuration = app.get_runtime_configuration()
+        if configuration is None:
+            configuration = app.get_runtime_configuration()
         command = {'method': method, 'args': args, **configuration}
         if saved:
             workflow_id = saved['document']['workflowId']
             with self._lock:
                 active = self._active_run(workflow_id)
                 running = list(active['nodeIds']) if active else []
-            command.update(document=saved['document'], revision=saved['revision'], runningIds=running)
+            command.update(document=app.worker_document(saved['document']), revision=saved['revision'], runningIds=running)
 
         def stage_media(parameters):
             self._require_open()
@@ -305,12 +306,16 @@ class CanvasMcpService:
                 raise CanvasWorkerError(str(error), 'input') from error
 
         callbacks = {
-            'loadMedia': load_media, 'hasMedia': lambda parameters: storage.workflow_media_exists(parameters['assetKey']),
+            'hasMedia': lambda parameters: storage.workflow_media_exists(parameters['assetKey']),
             'loadFileText': load_file_text,
             'stageMedia': stage_media, 'listHistory': app.list_history,
-            'historyMedia': app.history_media, 'getPrompt': app.get_prompt,
-            'requestProvider': lambda parameters: app.request_provider(parameters, configuration['providers']),
+            'getPrompt': app.get_prompt,
         }
+        if method in ('execute', 'get_visual_review_image', 'preview_visual_refinement', 'apply_visual_refinement'):
+            callbacks['loadMedia'] = load_media
+            callbacks['historyMedia'] = app.history_media
+        elif method == 'import_history':
+            callbacks['historyMedia'] = app.history_media
         if method in ('list_blueprints', 'get_blueprint', 'save_blueprint', 'insert_blueprint'):
             from backend.services import subflow_blueprint_service as blueprints
             if method == 'save_blueprint':
@@ -333,13 +338,31 @@ class CanvasMcpService:
             callbacks['commitGeneration'] = commit_generation
         if saved and method == 'execute':
             from backend.routes.model_routes import ModelChannel
+            from backend.services.model_credentials import GatewayError
+
+            def provider_scope(config, provider_id):
+                return ([row for row in config['providers'] if row.get('id') == provider_id],
+                        [row for row in config['models'] if row.get('providerId') == provider_id
+                         or provider_id in (row.get('providerIds') or [])])
+
+            def bridge(frame):
+                if frame.get('action') == 'open':
+                    self._require_open()
+                    provider_id = frame['data'].get('providerId')
+                    if provider_scope(configuration, provider_id) != provider_scope(app.get_runtime_configuration(), provider_id):
+                        return {'error': GatewayError('revoked').facts}
+                return channel(frame)
+
             channel = ModelChannel({p.get('id') for p in configuration.get('providers', []) if isinstance(p, dict)})
-            callbacks['modelBridge'] = channel
+            callbacks['modelBridge'] = bridge
+            callbacks['requestProvider'] = lambda parameters: app.request_provider(parameters, configuration['providers'])
             try:
-                return (worker or CanvasWorker()).execute(command, callbacks)
+                response = (worker or CanvasWorker()).execute(command, callbacks)
             finally:
                 channel.close()
-        return (worker or CanvasWorker()).execute(command, callbacks)
+        else:
+            response = (worker or CanvasWorker()).execute(command, callbacks)
+        return app.merge_worker_document(saved['document'], response) if saved else response
 
     def _commit(self, saved, response, *, record_history=True, restore_intent=None, prepare_media=None):
         from backend.services.canvas_mcp_storage import save_saved_workflow
@@ -415,9 +438,13 @@ class CanvasMcpService:
         return {**_scope(current), 'changed': True}
 
     def _start_run(self, saved, args):
+        from backend.services.canvas_mcp_app_data import get_runtime_configuration
+
         workflow_id = saved['document']['workflowId']
         input_args = {key: args[key] for key in ('nodeIds', 'targetNodeId', 'groupId') if key in args}
-        validation = self._worker('validate_run', {**input_args, 'imageBatch': args.get('imageBatch', False)}, saved)
+        configuration = get_runtime_configuration()
+        validation = self._worker('validate_run', {**input_args, 'imageBatch': args.get('imageBatch', False)},
+                                  saved, configuration=configuration)
         worker = CanvasWorker()
         run_id = uuid.uuid4().hex
         node_ids = validation['result']['nodeIds']
@@ -430,15 +457,15 @@ class CanvasMcpService:
                 del self._runs[old_id]
             run = {'workflowId': workflow_id, 'runId': run_id, 'status': 'running', 'revision': saved['revision'],
                    'worker': worker, 'launchRevision': saved['revision'], 'nodeIds': node_ids, 'nodeResults': [], 'images': {}}
-            run['thread'] = threading.Thread(target=self._execute_run, args=(run, saved, args), daemon=True)
+            run['thread'] = threading.Thread(target=self._execute_run, args=(run, saved, args, configuration), daemon=True)
             self._runs[run_id] = run
             started = _result_status(run)
             run['thread'].start()
         return started
 
-    def _execute_run(self, run, saved, args):
+    def _execute_run(self, run, saved, args, configuration=None):
         from backend.services import workflow_service
-        from backend.services.canvas_mcp_app_data import prepare_generated_history
+        from backend.services.canvas_mcp_app_data import prepare_generated_history, worker_node
         from backend.services.canvas_mcp_storage import cancel_workflow_media
 
         staged = []
@@ -478,7 +505,7 @@ class CanvasMcpService:
                 nodes[index] = {**nodes[index], field: node[field], 'mediaTaskBinding': task}
                 commit({'document': {**current['document'], 'nodes': nodes}})
                 return
-            nodes[index] = node
+            nodes[index] = worker_node(node, nodes[index])
             document = {**current['document'], 'nodes': nodes}
             try:
                 commit({'document': document}, lambda: prepare_generated_history(document, [result], published))
@@ -493,7 +520,7 @@ class CanvasMcpService:
 
         try:
             response = self._worker('execute', args, saved, staged=staged, worker=run['worker'],
-                                    commit_generation=commit_generation)
+                                    commit_generation=commit_generation, configuration=configuration)
             result = response['result']
             document = response.get('document')
             if document:
@@ -560,6 +587,8 @@ class CanvasMcpService:
                                 else '节点执行失败，请检查输入和模型设置。')
                 if category == 'history_save_failed':
                     row['error'] = '生成结果无法写入保存目录，请检查目录权限和剩余空间。'
+                elif category == 'submission_unknown':
+                    row['error'] = '任务提交结果未知，远程可能已开始计费。请先在原供应商处核实，避免重复提交。'
                 elif result.get('archiveDependency'):
                     row['error'] = '上游生成结果归档失败，此节点未执行。'
                 if category == 'commerce_reference':

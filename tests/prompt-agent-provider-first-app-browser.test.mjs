@@ -169,8 +169,16 @@ test('provider-first Agent keeps same-name models separate through chat, search,
             assert.equal(await evaluate(select + '.value'), 'chat-' + id);
         }
         assert.equal(calls.length, 14);
-        const send = () => evaluate(`document.querySelector('#prompt-agent-input').value='${prompt}';
-            document.querySelector('#prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))`);
+        const send = async () => {
+            // A streamed preview can appear before the previous request releases the form.
+            await waitFor("document.querySelector('#prompt-agent-send:enabled')");
+            await evaluate(`(() => {
+                const input = document.querySelector('#prompt-agent-input');
+                input.value = ${JSON.stringify(prompt)};
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                document.querySelector('#prompt-agent-send').click();
+            })()`);
+        };
         replies.push(chat('浏览器本地回复'));
         await send();
         await waitFor("document.body.innerText.includes('浏览器本地回复')");

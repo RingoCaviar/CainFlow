@@ -4,6 +4,51 @@ import { createModelTransport } from '../js/features/model-api/index.js';
 import { createImageRequestPlan } from '../js/features/execution/image-request-plan.js';
 import { generateSavedImages } from '../js/features/canvas-mcp/saved-canvas-provider-execution.js';
 import { executeSavedWorkflow } from '../js/features/canvas-mcp/saved-canvas-execution.js';
+import '../js/features/execution/protocols/veo-openai.js';
+
+test('saved video keeps uncertain submissions and refuses results returned for a different task', async () => {
+    const model = { id: 'v', providerModelId: 'local', providerId: 'p', providerIds: ['p'], taskType: 'video',
+        protocol: 'veo-openai', protocolId: 'veo-openai', modelId: 'alias' };
+    const endpoint = 'https://relay.invalid';
+    const provider = { id: 'p', endpoint, connectionVersion: 1,
+        modelAccess: { targets: [['create', ''], ['poll', '/{taskId}'], ['download', '/{taskId}/content']].map(
+            ([operation, suffix]) => ({ operation, deploymentId: 'd', endpointId: operation, protocolId: model.protocolId,
+                version: 1, url: endpoint + '/v1/videos' + suffix, authMethod: 'bearer' })) } };
+    const document = { workflowId: 'w', connections: [], nodes: [
+        { id: 'n', type: 'VideoGenerate', apiConfigId: 'v', providerId: 'p', prompt: 'boat', mediaAssetKeys: ['media:old'] }
+    ] };
+    for (const outcome of ['possibly_sent', 'response_received', 'mismatch']) {
+        const calls = [];
+        let chunk;
+        const transport = createModelTransport(({ action, data }) => {
+            if (action === 'open') {
+                calls.push(data.body.operation);
+                if (outcome === 'possibly_sent') return { error: { code: 'bridge_failed', delivery: outcome } };
+                chunk = btoa(JSON.stringify(outcome === 'response_received' ? {} :
+                    calls.length === 1 ? { id: 'original' } : { id: 'other', status: 'completed' }));
+                return { result: { status: 200, headers: {} } };
+            }
+            const result = chunk ? { chunk } : { done: true };
+            chunk = null;
+            return { result };
+        });
+        const run = await executeSavedWorkflow({ document, providers: [provider], models: [model], transport,
+            commitGeneration: async (_, result) => assert.ok(result.taskCheckpoint) });
+        const mismatch = outcome === 'mismatch';
+        assert.deepEqual(calls, mismatch ? ['create', 'poll'] : ['create']);
+        assert.equal(run.outcome, 'failed');
+        const { mediaTaskBinding: task, mediaAssetKeys } = run.document.nodes[0];
+        assert.deepEqual(mediaAssetKeys, ['media:old']);
+        assert.equal(task.providerId, 'p');
+        assert.equal(task.remoteTaskId, mismatch ? 'original' : undefined);
+        assert.equal(task.localStatus, 'interrupted');
+        if (!mismatch) {
+            assert.equal(run.nodeResults[0].failureCategory, 'submission_unknown');
+            assert.equal(task.generation, 'unknown');
+            assert.equal(task.delivery, outcome);
+        }
+    }
+});
 
 test('two saved image requests share execution identity and both retain the failed history commit', async () => {
     const model = { id: 'm', modelId: 'gpt-image-1', providerIds: ['p'], taskType: 'image', protocol: 'openai' };
