@@ -2,6 +2,8 @@
 
 [总览](README.md) · [路由](protocol-adapters.md) · [旧数据迁移](migration.md)
 
+新模型在供应商下直接选择各用途的[协议](../../../js/features/model-api/protocols/README.md)。下文描述已有独立部署和旧配置包的数据契约。新增同协议模型无需定义 Profile。
+
 ## 绑定与有效能力
 
 阶段 2 的离线入口为 [createModelRegistry](../../../js/features/model-api/index.js)。[最小测试目录](../../../tests/fixtures/model-api/catalog.mjs) 展示 schemaVersion 1 的输入。配置通过普通 JSON 数据传入，编码函数单独注册。
@@ -46,11 +48,9 @@
 
 「设置 → 供应商与模型 → 高级管理 · 模型能力库与配置包」提供[编辑器](../../../js/features/settings/model-library.js)。先选择部署或共享配置，修改思考等高级字段时展开 JSON。表单支持配置 ID、流式响应、温度和输出上限。单部署草稿只改 profileId 和 overrides。可展开查看当前各端点的能力、来源和限制。
 
-[配置包](../../../js/features/model-api/profiles/library.js)使用 `format = cainflow.model-library`、`schemaVersion = 1`、metadata、dependencies 和 resources。resources 下的 profiles、protocols、templates 分别存放共享配置、使用已注册适配器的协议声明和公开供应商模板。新建模板提供不可联网的示例地址。默认导出整个库及依赖，模板部署差异须勾选。模板创建独立的未授权供应商和部署，须通过[本机授权](migration.md)启用。
+[配置包](../../../js/features/model-api/profiles/library.js)使用 `format = cainflow.model-library`、`schemaVersion = 1`、metadata、dependencies 和 resources。resources 下的 profiles、protocols、templates 分别存放共享配置、使用已注册适配器的协议声明和公开供应商模板。仅存在独立部署或旧库时显示该面板。旧模板可查看和导出，不能据此创建新供应商或部署。
 
-导入后先离线预检。冲突默认保留本地，选择合并、替换或另存后重新预检。缺依赖时可修正 JSON，或保留有效项，再从完整草稿继续修复。过新格式可导出原始数据。确认前检查影响范围。撤销恢复最近一次库和部署覆盖变更，不删除已经从模板创建的供应商。
-
-供应商管理负责连接和认证，模型管理负责部署绑定，能力库负责 Profile 与分享，协议开发者面板负责协议映射。可视化与 JSON 编辑共用数据，模式切换不得破坏高级字段。
+导入后先离线预检。冲突默认保留本地，选择合并、替换或另存后重新预检。缺依赖时可修正 JSON，或保留有效项，再从完整草稿继续修复。过新格式可导出原始数据。确认前检查影响范围。应用和撤销只修改旧库与独立部署，不改变供应商下新增模型的协议选择。
 
 JSON 包含格式、schemaVersion、元数据、资源和依赖。可组合能力配置、声明式协议、供应商模板。默认携完整依赖，也可独立展平。模板可带公开地址、认证方式、端点及部署，部署差异须主动选入，只作用于对应新部署。排除凭据、Cookie、私有路径、请求历史及可执行代码。导入离线展示全部外发目标，不自动绑定密钥。地址变更重新确认授权。首版本地导入和独立发布，不自动下载。
 

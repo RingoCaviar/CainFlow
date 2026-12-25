@@ -5,13 +5,13 @@ import { parseColor, contrastRatio, renderComputedFixture } from './helpers/brow
 
 import { themes } from './helpers/theme-audit-fixture.mjs';
 
-test('feature colors cannot reintroduce missing palette names or leak protocol button colors', () => {
-    for(const file of ['css/prompt-agent.css','css/protocol-developer-panel.css','css/features/image-mention-picker.css']) {
+test('feature colors cannot reintroduce missing palette names or leak settings button colors', () => {
+    for(const file of ['css/prompt-agent.css','css/features/settings.css','css/features/image-mention-picker.css']) {
         const css=readFileSync(new URL(`../${file}`,import.meta.url),'utf8');
         assert.doesNotMatch(css,/var\(--(?:bg-primary|bg-secondary|bg-tertiary|accent-color|accent-subtle|danger-color|success-color|warning-color)[,)]/);
     }
-    const protocol=readFileSync(new URL('../css/protocol-developer-panel.css',import.meta.url),'utf8');
-    assert.doesNotMatch(protocol,/^\.btn-(?:primary|secondary|danger|ghost)[\s:{]/m);
+    const settings=readFileSync(new URL('../css/features/settings.css',import.meta.url),'utf8');
+    assert.doesNotMatch(settings,/^\.btn-(?:primary|secondary|danger|ghost)[\s:{]/m);
     for(const theme of themes) {
         const css=readFileSync(new URL(`../css/themes/${theme}.css`,import.meta.url),'utf8');
         assert.doesNotMatch(css,/\.update-download-toast__cancel/);

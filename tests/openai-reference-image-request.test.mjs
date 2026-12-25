@@ -254,22 +254,6 @@ test('Seedream blocks incompatible protocol overrides before sending', async t =
     assert.equal(requests.length, 0);
 });
 
-test('Seedream migration checks live nodes before changing the model or any existing connection', async () => {
-    const { planSeedreamMigration } = await import('../js/features/settings/model-settings.js');
-    const { node, state, elements } = createImageRequestHarness({ modelId: 'doubao-seedream-4-5-251128' });
-    const dom = { getElementById: id => elements.get(id), querySelectorAll: () => [] };
-    const result = planSeedreamMigration(state, state.models[0], dom);
-    assert.equal(result.target.modelId, 'doubao-seedream-5-0-pro-260628');
-    assert.equal(result.nodes[0].controls.customWidth, '1024');
-    assert.equal(state.models[0].modelId, 'doubao-seedream-4-5-251128');
-    elements.get('image-generate-resolution').value = '4K';
-    assert.throws(() => planSeedreamMigration(state, state.models[0], dom), /分辨率/);
-    elements.get('image-generate-resolution').value = '';
-    state.connections.push({ from: { nodeId: 'source', port: 'image' }, to: { nodeId: node.id, port: 'mask' } });
-    assert.throws(() => planSeedreamMigration(state, state.models[0], dom), /蒙版/);
-    assert.equal(state.connections.length, 1);
-});
-
 test('OpenAI image edit uploads multiple references using the official image[] multipart field', async () => {
     const harness = createImageRequestHarness({ captureOnly: true });
     const { api, node, state, elements } = harness;
@@ -695,4 +679,18 @@ test('manual OpenAI edits endpoint with a trailing slash still uploads multipart
     }, new AbortController().signal);
     assert.match(requests[0].headers.get('content-type'), /^multipart\/form-data; boundary=/);
     assert.equal(await (await requests[0].formData()).get('image').text(), 'first');
+});
+
+test('startup keeps legacy Seedream IDs, original size and mask connections without substituting a newer model', async () => {
+    const { importProviderSession } = await import('../js/features/settings/provider-import.js');
+    const { resolveImageRequestSize } = await import('../js/features/execution/image-generation-size.js');
+    const { state, node } = createImageRequestHarness({ modelId: 'doubao-seedream-4-5-251128', protocol: 'seedream' });
+    const mask = { from: { nodeId: 'source', port: 'image' }, to: { nodeId: node.id, port: 'mask' } };
+    for (const resolution of ['1024x1024', '4K']) {
+        const original = JSON.stringify({ ...state, nodes: [{ ...node, resolution }], connections: [mask] });
+        await importProviderSession({ getItem: () => original, setItem: assert.fail }, 'session', assert.fail, assert.fail);
+    }
+    assert.throws(() => resolveImageRequestSize({
+        protocol: 'seedream', modelId: 'doubao-seedream-5-0-pro-260628', resolution: '4K'
+    }), /分辨率/);
 });

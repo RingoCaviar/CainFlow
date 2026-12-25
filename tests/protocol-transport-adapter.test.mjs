@@ -39,6 +39,9 @@ test('multipart adapter resolves ordered parameter, media, and literal parts', (
 });
 
 test('unsupported adapter versions and fields block save or execution with an explanation', () => {
+    assert.throws(() => validateTransportAdapterConfiguration({
+        transportAdapter: { adapterId: 'vendor-custom', version: 1 }
+    }), /不支持 Transport adapter/);
     assert.throws(
         () => validateTransportAdapterConfiguration({ transportAdapter: { adapterId: 'multipart', version: 1, headers: {} } }, {}),
         /不支持字段.*headers/
@@ -50,6 +53,19 @@ test('unsupported adapter versions and fields block save or execution with an ex
         () => validateTransportAdapterConfiguration({ transportAdapter: { adapterId: 'multipart', version: 2 } }, {}),
         /只能只读保留/
     );
+});
+
+test('legacy override part declarations require names, supported sources and their values', () => {
+    for (const [part, error] of [
+        [{}, /缺少 name/],
+        [{ name: 'prompt', source: 'parameter' }, /需要 path/],
+        [{ name: 'prompt', source: 'future', path: 'prompt' }, /source 不受支持/],
+        [{ name: 'prompt', source: 'literal' }, /literal 需要 value/]
+    ]) {
+        assert.throws(() => validateTransportAdapterConfiguration({
+            transportAdapter: { adapterId: 'multipart', version: 1, parts: [part] }
+        }), error);
+    }
 });
 
 test('explicit adapter and request encoding conflicts block save instead of being ignored', () => {

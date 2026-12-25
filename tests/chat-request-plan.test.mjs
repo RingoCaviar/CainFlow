@@ -72,6 +72,6 @@ test('deployment capabilities control parameters and media before any transport'
 test('unbound and stale configurations cannot use a legacy key or a fabricated plan', async () => {
     const args = input('openai');
     delete args.model.modelApi;
-    assert.throws(() => createChatRequestPlan(args), /迁移/);
+    assert.throws(() => createChatRequestPlan(args), /未绑定.*供应商与模型.*对话协议/);
     await assert.rejects(requestChatCompletion({ url: provider.endpoint, requestBody: {} }, { fetchRef: assert.fail }));
 });

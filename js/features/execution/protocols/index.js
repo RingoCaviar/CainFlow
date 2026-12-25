@@ -1,6 +1,6 @@
 /**
  * 协议注册中心
- * 自动加载和管理所有协议插件
+ * 加载内置协议并读取旧版覆盖记录
  */
 
 import { wrapConfigProtocol } from './request-builder.js';
@@ -233,13 +233,7 @@ export function loadBuiltInProtocols(overrides = {}) {
 // 延迟导入协议以避免循环依赖
 // 实际的协议注册将在各协议文件被导入时发生
 export async function loadProtocols() {
-    console.log('[loadProtocols] 开始加载协议...');
-
-    // 动态导入所有协议
-    // 注意：这些导入会触发各协议文件中的 registerProtocol() 调用
-    // Fetch override records before built-in modules register so each baseline
-    // is resolved exactly once during startup. A failed request is equivalent
-    // to an empty override set and leaves built-ins usable.
+    // Legacy overrides are data. Never discover or execute modules from a user directory.
     let overrides;
     try {
         const overrideResponse = await fetch('/api/protocol/overrides', { cache: 'no-store' });
@@ -251,71 +245,5 @@ export async function loadProtocols() {
         console.warn('[loadProtocols] 获取协议覆盖记录失败，仅加载内置基线:', error);
     }
 
-    const builtInModules = loadBuiltInProtocols(overrides);
-    const legacyStaticLoaders = [];
-    const userProtocolLoaders = [];
-
-    console.log('[loadProtocols] 内置协议已加入队列，准备加载用户协议...');
-
-    // 动态加载用户创建的协议文件
-    try {
-        const response = await fetch('/api/protocol/list');
-        console.log('[loadProtocols] API响应状态:', response.ok, response.status);
-
-        if (response.ok) {
-            const result = await response.json();
-            console.log('[loadProtocols] API返回数据:', result);
-
-            if (result.protocols && Array.isArray(result.protocols)) {
-                console.log('[loadProtocols] 找到', result.protocols.length, '个协议文件');
-
-                const userProtocolIds = Array.isArray(result.userProtocols)
-                    ? result.userProtocols
-                    : [];
-                const userProtocolIdSet = new Set(userProtocolIds);
-
-                result.protocols.forEach(protocolId => {
-                    if (!/^[a-z][a-z0-9\-]*$/.test(protocolId)) return;
-                    if (!BUILT_IN_PROTOCOL_IDS.has(protocolId) && !userProtocolIdSet.has(protocolId)) {
-                        console.log('[loadProtocols] 准备导入静态用户协议:', protocolId);
-                        legacyStaticLoaders.push(() => (
-                            import(`./${protocolId}.js`)
-                                .then(module => {
-                                    console.log('[loadProtocols] 成功加载静态用户协议:', protocolId);
-                                    return module;
-                                })
-                                .catch(err => {
-                                    console.error(`[loadProtocols] 加载静态用户协议 ${protocolId} 失败:`, err);
-                                })
-                        ));
-                    } else if (BUILT_IN_PROTOCOL_IDS.has(protocolId)) {
-                        console.log('[loadProtocols] 跳过内置协议:', protocolId);
-                    }
-                });
-
-                userProtocolIds.forEach(protocolId => {
-                    if (!/^[a-z][a-z0-9\-]*$/.test(protocolId)) return;
-                    console.log('[loadProtocols] 准备导入持久协议:', protocolId);
-                    userProtocolLoaders.push(() => (
-                        import(`/api/protocol/module/${encodeURIComponent(protocolId)}.js`)
-                            .then(module => {
-                                console.log('[loadProtocols] 成功加载持久协议:', protocolId);
-                                return module;
-                            })
-                            .catch(err => {
-                                console.error(`[loadProtocols] 加载持久协议 ${protocolId} 失败:`, err);
-                            })
-                    ));
-                });
-            }
-        }
-    } catch (error) {
-        console.warn('[loadProtocols] 获取协议列表失败，仅加载内置协议:', error);
-    }
-
-    await builtInModules;
-    await Promise.all(legacyStaticLoaders.map(load => load()));
-    await Promise.all(userProtocolLoaders.map(load => load()));
-    console.log('[loadProtocols] 所有协议加载完成，当前已注册:', PROTOCOLS.size, '个协议');
-    console.log('[loadProtocols] 协议列表:', Array.from(PROTOCOLS.keys()));
+    return loadBuiltInProtocols(overrides);
 }

@@ -62,7 +62,7 @@ def _header(name):
                                  'expect', 'te', 'trailer'} and not name.lower().startswith('proxy-'))
 
 
-OPERATIONS = {'chat': 'POST', 'models': 'GET', 'protocol-test': 'OPTIONS', 'create': 'POST', 'upload': 'POST',
+OPERATIONS = {'chat': 'POST', 'models': 'GET', 'create': 'POST', 'upload': 'POST',
               'poll': 'GET', 'download': 'GET'}
 
 

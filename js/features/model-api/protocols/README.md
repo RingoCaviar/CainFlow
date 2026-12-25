@@ -6,4 +6,10 @@ OpenAI 兼容定义在 openai，Google 兼容定义在 google。来源目录只�
 
 每份定义选择已实现的 adapter。对话编码器负责附件、工具、事件、错误和终止判断。request 把编码后的顶层字段重命名，output 把指定路径的响应值映射到适配器的顶层字段。空映射沿用适配器格式。位置只支持以点分隔的字段名。认证方式由网关执行。path 只能是相对路径，模板中的模型 ID 只作数据。更新已发布定义必须递增 version。新增交互和媒体格式需要先扩展对应适配器。
 
-[离线用例](../../../../tests/model-runtime.test.mjs)中的独立副本使用 /tenant/dialogue、engine 和 result.answers。运行 node --test tests/model-runtime.test.mjs tests/model-provider-onboarding.test.mjs 验证映射、无效文件、双站选择和重启。
+例如[中转站离线样本](../../../../tests/fixtures/model-api/relay-copies.json)复用 openai-chat，将路径改为 `/tenant/blue/dialogue:generate`，请求的 model 映射为 engine，响应从 result.answers 取 choices。对照 [OpenAI 副本](openai/copies.json) 或 [Google 副本](google/copies.json) 添加完整条目。保留任务类型、编码列表和完成条件，检查前后两个副本都可独立使用。样本仅用虚构凭据，补齐合法和拒绝响应。无需修改调用入口、维护逐模型规格表或执行用户目录中的脚本。
+
+在仓库根目录运行以下离线用例，验证映射、无效文件、双站选择和重启。
+
+```sh
+node --test tests/model-runtime.test.mjs tests/model-provider-onboarding.test.mjs tests/provider-protocol-cutover.test.mjs
+```

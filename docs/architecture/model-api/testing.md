@@ -72,11 +72,13 @@ node scripts/run-tests.mjs --mode daily --python .venv/Scripts/python.exe --chan
 
 ## 通过什么证明扩展成本
 
+按 [ADR 0039](../../adr/0039-provider-first-api.md) 验证新配置。旧独立部署继续使用下文阶段 4 的契约用例。退出旧路径后同时验证[设置及升级](../../../tests/model-provider-onboarding-app-browser.test.mjs)、[协议缺失](../../../tests/fetched-model-protocol.test.mjs)、[覆盖文件只读](../../../tests/test_protocol_routes.py)、[旧目录桥接停用](../../../tests/test_model_bridges.py)和[原任务恢复](../../../tests/provider-video-app-browser.test.mjs)。每次清理后重新运行本文 A、B、C 三类，单独记录未实测范围。
+
 | 级别 | 允许改动 | 离线反例及断言 |
 |---|---|---|
 | L0 同协议供应商 | 仅供应商、授权端点和部署数据 | 新中转站使用非标准路径与不含 GPT 的别名。文本、Agent、MCP 不新增枚举或应用代码，完整及流式结果一致 |
-| L1 新模型或同名部署 | 仅 Profile、绑定或覆盖 | 新模型支持图片、流式和 low/high，禁温度，输出上限 16384。检查控件、连线冲突、预览、思考档位，无模型名判断 |
-| L2 局部编码差异 | 声明式映射或族内受控扩展 | 改一个媒体字段或枚举映射，不改调用方，拒绝重复写入目标字段 |
+| L1 新模型或同名部署 | 在各供应商下添加原始模型 ID 并按用途选协议 | 两个站点可有同名模型。协议决定控件、参数和预览。失效、删除和重启均不换站 |
+| L2 已有适配器可表达的差异 | 仅[协议文件和样本](../../../js/features/model-api/protocols/README.md) | 改相对路径、认证方式或请求与响应字段映射。核对双站点实发内容和重复字段拒绝，无逐模型判断 |
 | L3 新协议族 | 适配器、注册、配置、测试样本及说明 | 仅测试注册虚构协议，以 engine、turns、speaker、segments 和 fragment、finished 替代现有字段。不得改业务、聚合器或通用传输 |
 | L4 新语义或传输 | 先提交无法表达的具体案例和必要的核心变化 | 例如真正的双向实时交互。不得借口“供应商特殊”跳过分类 |
 

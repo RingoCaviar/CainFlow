@@ -26,8 +26,7 @@ const BLOCKING_MODAL_SELECTOR = [
     '.dialog-style-1:not(.hidden)',
     '.reference-image-count-dialog:not(.hidden)',
     '.provider-models-dialog:not(.hidden)',
-    '.api-settings-help-dialog:not(.hidden)',
-    '#protocol-developer-panel:not(.hidden)'
+    '.api-settings-help-dialog:not(.hidden)'
 ].join(', ');
 
 const CATEGORY_BADGES = Object.freeze({

@@ -20,7 +20,7 @@ export function getModelConfigurationIssue({ model, providers = [], taskType, pr
     }
     if ((taskType || model.taskType) === 'chat' && provider && model.protocol) {
         if (provider && canUseBoundModel(model, provider)) return null;
-        return { message: '请检查模型的部署绑定与本机授权', target: { ...target, field: 'providerIds' } };
+        return { message: '请检查原部署的供应商连接与密钥', target: { ...target, field: 'providerIds' } };
     }
     const protocol = getModelProtocolConfig(getArkModelProtocol(provider, taskType || model.taskType, model.protocol) || model.protocol);
     if (!protocol || (taskType && !protocol.defaultTaskTypes.includes(taskType))) {

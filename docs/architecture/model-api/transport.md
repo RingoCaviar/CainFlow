@@ -14,7 +14,7 @@
 
 ## 凭据和诊断
 
-后端保存、替换和清除凭据，前端允许录入，已保存内容仅显示脱敏状态。支持 Bearer、自定义 Header Key、Query Key、静态附加头和无认证，复杂签名用受控实现。限制认证头覆盖。密钥不得进入 URL 诊断、错误详情、快照、导出包、Worker 或预览。
+后端保存、替换和清除凭据。设置中默认打码，用户主动查看或复制时才按当前供应商、目录目标和版本读取。能操作已打开桌面应用的人也能主动查看密钥。Worker 无此权限。支持 Bearer、自定义 Header Key、Query Key、静态附加头和无认证，复杂签名用受控实现。限制认证头覆盖。密钥不得进入 URL 诊断、错误详情、快照、导出包、Worker 或预览。
 
 默认仅记录关联标识、模型、供应商、端点选择理由、HTTP 状态、耗时、字节数、已知用量与错误分类。详细诊断按需启用，样本脱敏、截断并遵守容量限制。业务对话与资产历史单独保存。
 
@@ -22,19 +22,18 @@
 
 浏览器使用 `createModelTransport(createHttpBridge())`，Worker 在已保存画布执行范围内使用 `createModelTransport(createRpcBridge(rpc))`。两个工厂由[公共入口](../../../js/features/model-api/index.js)导出。
 
-1. 本机 HTTP POST `/api/model/bridge` 遵守桌面会话策略并检查本机同源 Origin。消息为 `{ action, data }`。仅桌面通道接受 prepare、status、revoke。prepare 提交 grant 和预期旧版本 expected，首次为 0。grant 包含 deploymentId、providerId、endpointId、protocolId、url，可含 auth、headers 和幂等开关 idempotency。状态只返回 authorized 与 version。变更目标必须显式提交新授权。
+1. 本机 HTTP POST `/api/model/bridge` 遵守桌面会话策略并检查本机同源 Origin。消息为 `{ action, data }`。仅桌面通道接受 stageMigration、revealProviderKey、prepare、status、revoke。保存连接和启动导入用 stageMigration 暂存受保护凭据，随会话一起提交。查看或复制使用 revealProviderKey。独立部署的 prepare 提交 grant 和预期旧版本 expected，首次为 0。grant 包含 deploymentId、providerId、endpointId、protocolId、url，可含 auth、headers 和幂等开关 idempotency。状态只返回 authorized 与 version。变更目标必须显式提交新授权。
 2. 目标版本写入 `authorization.targets[].version`。网关不接受客户端指定出站 URL 或认证头。凭据只允许发往 HTTPS 或回环 HTTP。Windows 使用当前用户 DPAPI 保护 SQLite 中的授权内容。其他系统缺少保护实现时拒绝保存。prepare 验证本地写入，不清除旧数据。
 3. HTTP 和 RPC 的 modelBridge 共用 open、read、cancel。调用 `await transport.open(plan, attempt)` 后先检查 status 或调用 requireSuccess，再按 mode 消费 json()、events() 或 bytes()，只读一次。在 finally 调用 close()。每次 read 最多取 32 KiB。结束标记由适配器判定。
 4. 默认文本响应上限为 16 MiB，bytes 模式为 256 MiB，显式 maxBytes 对两者均生效。SSE 单事件限 1 Mi 个 UTF-16 代码单元。连接、响应头和空闲上限分别为 15、60、45 秒，单次总时长取剩余预算与 30 分钟的较小值。测试通过 `createMockTransport(reply)` 注入原始字节块。
 
-阶段 5 的[设置和媒体入口](../../../js/features/execution/provider-access.js)通过 `provider.modelAccess.targets[]` 引用授权。各项包含 deploymentId、endpointId、protocolId、url、version 和 operation。相同操作与地址必须唯一匹配。后端按授权核对操作和方法，省略 operation 仅允许 chat。Worker 禁止管理授权、拉取模型和测试协议。
+[设置和媒体入口](../../../js/features/execution/provider-access.js)通过 `provider.modelAccess.targets[]` 引用授权。各项包含 deploymentId、endpointId、protocolId、url、version 和 operation。相同操作与地址必须唯一匹配。后端按授权核对操作和方法，省略 operation 仅允许 chat。Worker 禁止管理授权、读取密钥和拉取模型。所有通道均拒绝旧的协议探测操作。
 
-未迁移的本机会话由[后端](../../../backend/services/legacy_model_access.py)将旧密钥替换为进程内引用。引用绑定供应商、地址和旧密钥。保存时在事务内核对原记录，失效引用不能覆盖新值。旧媒体和模型列表只能在原协议、主机和端口解析该引用，禁止携带凭据重定向。更换地址需重新提供凭据。显式迁移时后端核对目标并将凭据转入受保护存储。引用不可跨进程使用，也不能用作文本部署授权。
+未迁移的本机会话由[后端](../../../backend/services/legacy_model_access.py)将旧密钥替换为进程内引用。引用绑定供应商、地址和旧密钥。保存时在事务内核对原记录，失效引用不能覆盖新值。旧媒体只能在原协议、主机和端口解析该引用，禁止携带凭据重定向。更换地址需重新提供凭据。启动导入时后端核对目标并将凭据转入受保护存储。引用不可跨进程使用，也不能用作模型列表或文本部署授权。模型列表统一走下表的 models 操作，旧目录桥接和协议测试操作已移除。
 
 | operation | 方法 | 允许的输入 |
 |---|---|---|
 | models | GET | 已授权地址，可附 pageToken |
-| protocol-test | OPTIONS | 用户显式测试的目标 |
 | create | POST | JSON 或保留原顺序和重复字段的 Multipart，含边界的 Multipart 编码前最多 12 MiB |
 | upload | POST | 独立授权的固定地址。当前图片附件中转编码使用 JSON，返回 fileUri 和可选的 expiresAt |
 | poll、download | GET | 固定地址，或路径中独占一段的 `{taskId}` 模板 |

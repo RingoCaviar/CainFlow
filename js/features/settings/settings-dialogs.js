@@ -2,11 +2,12 @@
  * Manages settings-owned floating panels, help overlays, and dialogs.
  */
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
+import { recommendProtocol } from '../model-api/index.js';
+
 export function createSettingsDialogs({ ctx, store, getDeps }) {
     const {
         state,
         settingsModal,
-        modelsList,
         documentRef,
         windowRef
     } = ctx;
@@ -24,142 +25,6 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
-    }
-
-    function cleanupFloatingModelProviderPanelListeners() {
-        store.floatingModelProviderPanelCleanup.forEach((cleanup) => {
-            try {
-                cleanup();
-            } catch {}
-        });
-        store.floatingModelProviderPanelCleanup = [];
-    }
-
-    function closeFloatingModelProviderPanel({ preserveOpenState = false } = {}) {
-        surfaces?.forgetPopover('settings-providers');
-        cleanupFloatingModelProviderPanelListeners();
-        if (store.floatingModelProviderPanel) {
-            store.floatingModelProviderPanel.remove();
-            store.floatingModelProviderPanel = null;
-        }
-        if (!preserveOpenState) {
-            store.openModelProviderPanelId = '';
-            modelsList?.querySelectorAll?.('.provider-multiselect-trigger')
-                .forEach((trigger) => trigger.setAttribute('aria-expanded', 'false'));
-        }
-    }
-
-    function getModelProviderTrigger(modelId) {
-        if (!modelId) return null;
-        return modelsList?.querySelector?.(`.provider-multiselect-trigger[data-id="${modelId}"]`) || null;
-    }
-
-    function syncFloatingModelProviderPanelPosition() {
-        if (!store.floatingModelProviderPanel || !store.openModelProviderPanelId) return;
-        const trigger = getModelProviderTrigger(store.openModelProviderPanelId);
-        if (!trigger) {
-            closeFloatingModelProviderPanel();
-            return;
-        }
-        const rect = trigger.getBoundingClientRect();
-        const viewportWidth = windowRef.innerWidth || documentRef.documentElement.clientWidth || 0;
-        const viewportHeight = windowRef.innerHeight || documentRef.documentElement.clientHeight || 0;
-        const width = Math.max(rect.width, 220);
-        const maxHeight = Math.min(280, Math.floor(viewportHeight * 0.42));
-        store.floatingModelProviderPanel.style.setProperty('--provider-panel-width', `${width}px`);
-        store.floatingModelProviderPanel.style.maxHeight = `${Math.max(160, maxHeight)}px`;
-
-        const panelHeight = Math.min(store.floatingModelProviderPanel.scrollHeight, Math.max(160, maxHeight));
-        const spaceBelow = viewportHeight - rect.bottom - 6;
-        const spaceAbove = rect.top - 6;
-        const top = (spaceBelow >= panelHeight || spaceBelow >= spaceAbove)
-            ? rect.bottom + 6
-            : Math.max(8, rect.top - panelHeight - 6);
-        const left = Math.min(
-            Math.max(8, rect.left),
-            Math.max(8, viewportWidth - width - 8)
-        );
-
-        store.floatingModelProviderPanel.style.top = `${Math.round(top)}px`;
-        store.floatingModelProviderPanel.style.left = `${Math.round(left)}px`;
-    }
-
-    function renderFloatingModelProviderPanel(modelId, onToggleProvider) {
-        const previousScrollTop = store.floatingModelProviderPanel?.dataset?.id === modelId
-            ? store.floatingModelProviderPanel.scrollTop
-            : 0;
-        closeFloatingModelProviderPanel({ preserveOpenState: true });
-        if (!modelId || settingsModal.classList.contains('hidden')) return;
-
-        const deps = getDeps();
-        const model = state.models.find((candidate) => candidate.id === modelId);
-        const trigger = getModelProviderTrigger(modelId);
-        if (!model || !trigger) {
-            store.openModelProviderPanelId = '';
-            return;
-        }
-
-        const visibleProviders = deps.getVisibleSettingsProviders();
-        if (visibleProviders.length === 0) {
-            store.openModelProviderPanelId = '';
-            return;
-        }
-
-        const boundProviderIds = new Set(deps.getModelProviderIds(model));
-        const panel = documentRef.createElement('div');
-        panel.className = 'provider-multiselect-panel provider-multiselect-panel-floating';
-        panel.dataset.id = modelId;
-        panel.innerHTML = visibleProviders.map((providerItem) => `
-            <div class="provider-multiselect-option" role="option" aria-selected="${boundProviderIds.has(providerItem.id) ? 'true' : 'false'}" data-id="${modelId}" data-provider-id="${providerItem.id}">
-                <input type="checkbox" tabindex="-1" aria-hidden="true" data-id="${modelId}" data-field="providerIds" value="${providerItem.id}" ${boundProviderIds.has(providerItem.id) ? 'checked' : ''} />
-                <span>${escapeHtml(providerItem.name || providerItem.id)}</span>
-            </div>
-        `).join('');
-        panel.addEventListener('click', (event) => {
-            event.stopPropagation();
-            const option = event.target.closest('.provider-multiselect-option');
-            if (!option) return;
-            event.preventDefault();
-            onToggleProvider(option.dataset.id, option.dataset.providerId);
-        });
-        documentRef.body.appendChild(panel);
-        store.floatingModelProviderPanel = panel;
-        surfaces?.openPopover('settings-providers', { element: panel, trigger, owner: settingsModal,
-            close: () => closeFloatingModelProviderPanel() });
-        syncFloatingModelProviderPanelPosition();
-        if (previousScrollTop > 0) {
-            const maxScrollTop = Math.max(0, panel.scrollHeight - panel.clientHeight);
-            panel.scrollTop = Math.min(previousScrollTop, maxScrollTop);
-        }
-
-        const handlePointerDown = (event) => {
-            if (panel.contains(event.target)) return;
-            const activeTrigger = getModelProviderTrigger(store.openModelProviderPanelId);
-            if (activeTrigger?.contains(event.target)) return;
-            closeFloatingModelProviderPanel();
-            deps.renderModels();
-        };
-        const handleReposition = () => {
-            syncFloatingModelProviderPanelPosition();
-        };
-        const handleEscape = (event) => {
-            if (event.key !== 'Escape') return;
-            event.preventDefault();
-            event.stopPropagation();
-            closeFloatingModelProviderPanel();
-            deps.renderModels();
-        };
-
-        documentRef.addEventListener('pointerdown', handlePointerDown, true);
-        windowRef.addEventListener('resize', handleReposition);
-        windowRef.addEventListener('scroll', handleReposition, true);
-        documentRef.addEventListener('keydown', handleEscape);
-        store.floatingModelProviderPanelCleanup = [
-            () => documentRef.removeEventListener('pointerdown', handlePointerDown, true),
-            () => windowRef.removeEventListener('resize', handleReposition),
-            () => windowRef.removeEventListener('scroll', handleReposition, true),
-            () => documentRef.removeEventListener('keydown', handleEscape)
-        ];
     }
 
     function formatGeneralSettingsHelpContent(value) {
@@ -504,7 +369,7 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
                     </section>
                     <section class="api-settings-help-section">
                         <h4>5. 升级与维护</h4>
-                        <p>升级时会自动导入可确认的配置。按提示为个别站点补填密钥或重选协议。请保留在途任务的原站点和模型，直到结果保存完成。</p>
+                        <p>升级时会自动导入可确认的配置。按提示为个别站点补填密钥或重选内置协议。相同协议提供相同的参数选项。原工作流、历史和归档会保留。请保留在途任务的原站点和模型，直到结果保存完成。</p>
                         <p>在“批量管理”中选择管理供应商或当前供应商的模型。删除供应商会一并移除本机密钥和名下模型。仅删除模型会保留连接。确认前请检查受影响的节点。</p>
                     </section>
                     <section class="api-settings-help-section">
@@ -549,15 +414,15 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
                 ? `匹配 ${visibleCount} 个 / 共 ${totalCount} 个模型`
                 : `共获取 ${totalCount} 个模型`;
         const modelRows = filteredModels.map((model) => {
-            const modelProtocol = deps.inferFetchedModelProtocol(provider, model);
-            const exists = deps.modelAlreadyExists(provider.id, model.id, modelProtocol, model.taskType);
+            const recommendation = recommendProtocol(model.id);
+            const exists = deps.modelAlreadyExists(provider.id, model.id);
             return `
                 <div class="provider-models-row">
                     <div class="provider-models-row-main">
                         <div class="provider-models-row-name">${escapeHtml(model.name)}</div>
                         <div class="provider-models-row-id">${escapeHtml(model.id)}</div>
                     </div>
-                    <span class="provider-models-badge">${escapeHtml(deps.getFetchedModelTaskTypeLabel(model.taskType))} · ${escapeHtml(deps.getModelCompatibilityFormatLabel(modelProtocol))}</span>
+                    <span class="provider-models-badge">${escapeHtml(deps.getFetchedModelTaskTypeLabel(model.taskType))} · ${escapeHtml(recommendation?.name || '待补充协议')}</span>
                     <label class="catalog-select"><input type="checkbox" class="catalog-check" data-model-id="${escapeHtml(model.id)}" aria-label="选择 ${escapeHtml(model.id)}" ${exists ? 'checked disabled' : selected.has(model.id) ? 'checked' : ''} />${exists ? '已添加' : '选择'}</label>
                 </div>
             `;
@@ -651,17 +516,11 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
         closeProviderModelsDialog();
         closeNetworkProxyHintDialog();
         closeGeneralSettingsHelpPopovers(documentRef.getElementById('general-settings'));
-        closeFloatingModelProviderPanel();
     }
 
     function closeTopSettingsOverlay() {
         if (store.generalSettingsHelpOverlay && !store.generalSettingsHelpOverlay.classList.contains('hidden')) {
             closeGeneralSettingsHelpPopovers(documentRef.getElementById('general-settings'));
-            return true;
-        }
-        if (store.floatingModelProviderPanel) {
-            closeFloatingModelProviderPanel();
-            getDeps().renderModels();
             return true;
         }
         const overlayClosers = [
@@ -680,8 +539,6 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
 
     return {
         escapeHtml,
-        renderFloatingModelProviderPanel,
-        closeFloatingModelProviderPanel,
         renderGeneralSettingsHelpLabel,
         initGeneralSettingsHelpInteractions,
         closeGeneralSettingsHelpPopovers,

@@ -18,6 +18,10 @@
   ],
   "rules": [
     {
+      "pattern": "^(?:css/protocol-developer-panel[.]css|js/features/settings/(?:card-toggle-gesture|protocol-developer-panel|provider-setup|settings-card-order)[.]js)$",
+      "tests": ["tests/model-library-app-browser.test.mjs", "tests/model-provider-onboarding-app-browser.test.mjs", "tests/protocol-overrides.test.mjs"]
+    },
+    {
       "pattern": "^(js/features/model-api/|tests/fixtures/model-api/.*\\.mjs$)",
       "tests": [
         "tests/model-api-chat.test.mjs",
@@ -591,9 +595,9 @@
     },
     "tests/model-provider-onboarding-app-browser.test.mjs": {
       "tier": "browser", "groups": ["settings", "protocol", "nodes"],
-      "sources": ["js/app/bootstrap-impl.js", "js/services/storage-documents.js", "js/features/settings/model-settings.js", "js/features/settings/provider-settings.js", "js/features/settings/provider-setup.js", "js/features/settings/provider-import.js", "js/features/settings/provider-workspace.js", "js/features/settings/provider-models.js", "js/nodes/provider-picker.js", "js/features/settings/settings-removal.js", "js/features/settings/model-cutover.js", "js/features/execution/model-runtime.js", "backend/services/storage_service.py"]
+      "sources": ["js/app/bootstrap-impl.js", "js/services/storage-documents.js", "js/features/settings/model-settings.js", "js/features/settings/provider-settings.js", "js/features/settings/provider-import.js", "js/features/settings/provider-workspace.js", "js/features/settings/provider-models.js", "js/nodes/provider-picker.js", "js/features/settings/settings-removal.js", "js/features/settings/model-cutover.js", "js/features/execution/model-runtime.js", "backend/services/storage_service.py"]
     },
-    "tests/model-runtime-access.test.mjs": {"tier":"integration","groups":["protocol","settings","canvas"],"sources":["js/features/execution/provider-access.js","js/features/execution/async-media-execution.js","js/features/settings/protocol-developer-panel.js"]},
+    "tests/model-runtime-access.test.mjs": {"tier":"integration","groups":["protocol","settings","canvas"],"sources":["js/features/execution/provider-access.js","js/features/execution/async-media-execution.js","js/features/settings/model-settings.js"]},
     "tests/provider-import-recovery.test.mjs": {"tier": "integration", "groups": ["settings", "protocol"], "sources": ["js/features/settings/provider-import.js", "backend/services/model_credentials.py", "backend/services/storage_service.py"]},
     "tests/provider-image-groups-app-browser.test.mjs": {"tier": "browser", "groups": ["settings", "protocol", "nodes", "media"], "sources": ["js/features/execution/execution-core.js", "js/features/execution/workflow-runner.js", "js/nodes/image-parameter-controls.js"]},
     "tests/provider-request-diagnostics.test.mjs": {"tier": "integration", "groups": ["protocol", "settings", "media"], "sources": ["backend/services/model_diagnostics.py", "js/features/model-api/client.js", "js/features/model-api/transport/diagnostics.js"]},
@@ -727,7 +731,6 @@
     "tests/protocol-overrides.test.mjs": {"tier": "fast", "groups": ["protocol"]},
     "tests/protocol-registry-refresh.test.mjs": {"tier": "browser", "groups": ["protocol"]},
     "tests/protocol-transport-adapter.test.mjs": {"tier": "fast", "groups": ["protocol"]},
-    "tests/provider-card-collapse-icon.test.mjs": {"tier": "fast", "groups": ["protocol", "settings"]},
     "tests/provider-model-list-url.test.mjs": {"tier": "fast", "groups": ["protocol", "settings"], "sources": ["js/features/execution/model-protocol-registry.js"]},
     "tests/provider-multiselect-floating-panel-browser.test.mjs": {"tier": "browser", "groups": ["protocol", "settings"]},
     "tests/reference-gallery-lazy-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"]},
@@ -758,8 +761,6 @@
     "tests/settings-automation-browser.test.mjs": {"tier": "browser", "groups": ["settings"], "sources": ["tests/fixtures/settings-automation.html", "js/features/settings/general-settings.js", "js/services/diagnostic-client.js"]},
     "tests/settings-backdrop-dismissal.test.mjs": {"tier": "fast", "groups": ["settings"]},
     "tests/settings-card-header-hit-area.test.mjs": {"tier": "fast", "groups": ["settings"]},
-    "tests/settings-card-order.test.mjs": {"tier": "fast", "groups": ["settings"]},
-    "tests/settings-card-title-selection.test.mjs": {"tier": "fast", "groups": ["settings", "canvas"]},
     "tests/settings-close-coordinator.test.mjs": {"tier": "fast", "groups": ["settings"]},
     "tests/settings-theme-surface-browser.test.mjs": {"tier": "browser", "groups": ["settings", "ui", "theme"], "sources": ["css/components/form-controls.css"]},
     "tests/settings-theme-visual.test.mjs": {"tier": "browser", "groups": ["settings", "ui", "theme"], "sources": ["css/components/form-controls.css"], "full": false, "reason": "设置页七主题截图专项；默认保留语义状态和表面可读性。"},
@@ -801,7 +802,7 @@
     "tests/test_media_safety_gate.py": {"tier": "python", "groups": ["media", "backend"]},
     "tests/test_notification_routes.py": {"tier": "python", "groups": ["ui", "backend"]},
     "tests/test_prompt_agent_media.py": {"tier": "python", "groups": ["agent", "media", "backend"]},
-    "tests/test_protocol_routes.py": {"tier": "python", "groups": ["protocol", "backend"]},
+    "tests/test_protocol_routes.py": {"tier": "python", "groups": ["protocol", "backend"], "sources": ["backend/handler.py", "backend/routes/protocol_routes.py"]},
     "tests/test_runtime_cache.py": {"tier": "python", "groups": ["media", "backend"]},
     "tests/test_search_image_service.py": {"tier": "python", "groups": ["media", "nodes", "backend"]},
     "tests/test_storage_routes.py": {"tier": "python", "groups": ["workflow", "backend"], "sources": ["backend/services/http_helpers.py", "backend/services/svg_image.py"]},
@@ -813,7 +814,7 @@
     "tests/text-chat-compact-browser.test.mjs": {"tier": "browser", "groups": ["conversation", "nodes"]},
     "tests/text-chat-options-browser.test.mjs": {"tier": "browser", "groups": ["conversation", "nodes"]},
     "tests/text-chat-reference-images-batching.test.mjs": {"tier": "fast", "groups": ["conversation", "media", "nodes"]},
-    "tests/theme-color-audit-browser.test.mjs": {"tier": "browser", "groups": ["theme", "agent"], "sources": ["css/prompt-agent.css", "css/protocol-developer-panel.css", "css/features/image-mention-picker.css"]},
+    "tests/theme-color-audit-browser.test.mjs": {"tier": "browser", "groups": ["theme", "agent"], "sources": ["css/prompt-agent.css", "css/features/settings.css", "css/features/image-mention-picker.css"]},
     "tests/theme-live-color-audit-browser.test.mjs": {"tier": "browser", "groups": ["theme", "agent"], "sources": ["js/features/prompt-agent/prompt-agent-canvas-ui.js", "js/features/ui/image-mention-picker.js", "css/features/image-mention-picker.css", "css/features/panels.css", "css/layout/workbench.css", "css/modules/13-drawers-history-log.css", "js/features/history/history-panel.js"], "full": false, "reason": "七主题实时切换的组件对比度专项；默认保留调色板和主操作按钮对比度。"},
     "tests/thinking-config.test.mjs": {"tier": "fast", "groups": ["protocol", "settings"], "sources": ["js/features/execution/openai-chat-capabilities.js"]},
     "tests/thinking-controls-browser.test.mjs": {"tier": "browser", "groups": ["protocol", "settings", "agent"], "sources": ["js/features/execution/thinking-control.js"]},

@@ -117,7 +117,7 @@ test('deployment preview and execution preserve ordered references and validate 
     const args = fixture();
     assert.deepEqual(boundThinking(args.model, args.provider).levels, ['low', 'high']);
     assert.throws(() => createChatRequestPlan({ ...args, customParams: { temperature: 2 } }), /temperature/);
-    assert.throws(() => createChatRequestPlan({ ...args, provider: { id: 'stale' } }), /重新绑定/);
+    assert.throws(() => createChatRequestPlan({ ...args, provider: { id: 'stale' } }), /对话模型未绑定.*供应商与模型.*原站点和对话协议/);
     const urls = ['data:image/png;base64,QUJD','data:image/png;base64,REVG'];
     const plan = createChatRequestPlan({ ...args, media: urls.map(url => ({ url })),
         attachments: [{ name: 'doc.pdf', mimeType: 'application/pdf', data: 'QUJD' }],

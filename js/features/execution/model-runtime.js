@@ -45,7 +45,7 @@ function binding(model, provider) {
     checkProviderConnection(provider);
     const config = model.modelApi;
     const selected = config?.bindings?.[provider?.id];
-    if (!selected || !provider?.id) throw new Error('请在设置中完成本机凭据与部署迁移，或重新绑定供应商。');
+    if (!selected || !provider?.id) throw new Error('对话模型未绑定，请在「供应商与模型」中检查原站点和对话协议。');
     const registry = createModelRegistry(config.catalog);
     const deployment = registry.getDeployments(model.id).find(d => d.id === selected.deploymentId);
     if (config.converted && (deployment?.upstreamModelId !== model.modelId || config.protocol !== model.protocol)) {

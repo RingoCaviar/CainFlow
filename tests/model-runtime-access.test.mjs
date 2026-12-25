@@ -48,17 +48,16 @@ function setup() {
     return { provider, endpoint, fetchImpl, requests, transport };
 }
 
-test('catalog and OPTIONS use operation-specific references, missing grants stop locally', async () => {
+test('catalog uses a scoped reference and even a saved OPTIONS grant cannot start a retired probe', async () => {
     const { provider, endpoint, fetchImpl, requests } = setup();
     const settings = createModelSettings({ ctx: { state: {}, fetchImpl, windowRef: globalThis },
         store: { constants: { MODEL_FETCH_CLIENT_TIMEOUT_SECONDS: 5 } } });
-    const result = await settings.fetchProviderModelPayload(endpoint + '/v1/models?pageToken=abc', 'google', provider);
+    const result = await settings.fetchProviderModelPayload(endpoint + '/v1/models?pageToken=abc', provider);
     assert.equal(result.data[0].id, 'example');
     assert.equal(requests[0].body.pageToken, 'abc');
-    await (await requestAccess(provider, endpoint + '/create', 'protocol-test', {}, fetchImpl)).text();
-    assert.equal(requests[1].method, 'OPTIONS');
+    await assert.rejects(requestAccess(provider, endpoint + '/create', 'protocol-test', {}, fetchImpl), /不支持/);
     await assert.rejects(requestAccess(provider, endpoint + '/wrong', 'models', {}, fetchImpl), /授权/);
-    assert.equal(requests.length, 2);
+    assert.equal(requests.length, 1);
 });
 
 test('HTTP and saved worker use scoped multipart, poll and binary download without exposing auth or URLs', async () => {

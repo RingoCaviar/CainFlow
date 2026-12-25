@@ -1,6 +1,5 @@
 <!doctype html><html lang="zh-CN" data-app-theme="light"><head><meta charset="utf-8">
 <link rel="stylesheet" href="../../index.css"><link rel="stylesheet" href="../../css/prompt-agent.css">
-<link rel="stylesheet" href="../../css/protocol-developer-panel.css">
 <style>#surface-result{display:none} #prompt-agent-panel { position:fixed; top:20px; right:12px; bottom:0 } #test-toolbar{position:fixed;top:0;left:0;z-index:7500} </style>
 </head><body><div id="test-toolbar"></div><div id="canvas-container" style="position:fixed;inset:0"><div id="nodes-layer"></div></div><pre id="surface-result"></pre>
 <script type="module">
@@ -13,7 +12,6 @@ import { openDialogStyle1 as showDialog } from '../../js/features/ui/dialog-styl
 import { createThemeControllerApi } from '../../js/features/ui/theme-controller.js';
 import { createMediaControllerApi } from '../../js/features/media/media-controller.js';
 import { createImagePainterApi } from '../../js/features/media/image-painter.js';
-import { createProtocolDeveloperPanel } from '../../js/features/settings/protocol-developer-panel.js';
 // Deterministic frame scheduling under Chromium's virtual-time budget. The test
 // checks layout/hit targets and lifecycles, not animation timing.
 window.requestAnimationFrame=callback=>setTimeout(()=>callback(performance.now()),0);
@@ -40,7 +38,7 @@ try {
         documentRef:document,windowRef:window,localStorageRef:localStorage,showToast(){},saveState(){saves++;},addLog(){}, getHandle:async()=>null,
         diagnosticClient:{}, getActiveWorkflowId:()=> 'w' });
     const modal = createSettingsModalApi({ settingsModal:document.getElementById('settings-modal'),onOpen:()=>{settings.renderProviders();settings.renderModels();} });
-    settings.initSettingsUI({settingsModalApi:modal,protocolDeveloperPanelApi:{openPanel(){}}});
+    settings.initSettingsUI({settingsModalApi:modal});
     const controller = createPromptAgentController({ documentRef:document,panelManager:manager,getChatModels:()=>state.models,
         getSearchModels:()=>state.models,getProviders:()=>state.providers,getSelectedModelId:()=> 'chat',getImageModels:()=>[],
         openModelSettings:target=>settings.openModelSettings(target),getPanelWidth:()=>300,resizeObserverFactory:()=>null,
@@ -83,10 +81,9 @@ try {
     dialogButtons[0].dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true}));
     check(document.activeElement===dialogButtons.at(-1),'Tab stays in top confirmation');
     escape();await confirm;await tick();check(!document.getElementById('settings-modal').classList.contains('hidden'),'Escape closes only child');
-    const protocolUi=createProtocolDeveloperPanel({documentRef:document,showToast(){}});
-    await protocolUi.openPanel();await tick();
-    check(surfaces.topModal()?.id==='protocol-developer-panel','protocol editor belongs above settings');
-    escape();await tick();check(document.getElementById('protocol-developer-panel').classList.contains('hidden')&&!document.getElementById('settings-modal').classList.contains('hidden'),'protocol Escape retains settings');
+    document.getElementById('btn-api-settings-help').click();await tick();
+    check(surfaces.topModal()?.id==='api-settings-help-dialog','provider help belongs above settings');
+    escape();await tick();check(document.getElementById('api-settings-help-dialog').classList.contains('hidden')&&!document.getElementById('settings-modal').classList.contains('hidden'),'help Escape retains settings');
     escape();await tick();check(document.getElementById('settings-modal').classList.contains('hidden'),'second Escape closes settings');
     controller.open();const canvas=document.getElementById('canvas-container');
     const pointer=(type,x)=>canvas.dispatchEvent(new PointerEvent(type,{bubbles:true,button:0,pointerId:1,clientX:x,clientY:10}));

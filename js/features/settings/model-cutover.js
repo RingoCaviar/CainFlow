@@ -28,11 +28,11 @@ function targetsFor(provider, models, listUrl, repairs) {
             issue('invalid_target');
             return;
         }
-        const method = operation === 'protocol-test' || protocolId === 'new-api-pricing' ? 'none' : definition?.auth ?? provider.authMethod ??
+        const method = protocolId === 'new-api-pricing' ? 'none' : definition?.auth ?? provider.authMethod ??
             protocolCatalog.get(protocolId)?.auth ?? authMethod(protocolId);
         if (!deploymentId) {
             const same = targets.filter(t => t.url === url && t.operation === operation);
-            if (same.some(t => t.protocolId === protocolId) || (same.length && operation === 'protocol-test')) return;
+            if (same.some(t => t.protocolId === protocolId)) return;
             deploymentId = 'access/' + encodeURIComponent(provider.id);
             endpointId = operation + '/' + encodeURIComponent(url);
             if (definition && (definition.id !== definition.adapter || definition.version > 1)) {
@@ -59,7 +59,6 @@ function targetsFor(provider, models, listUrl, repairs) {
             if (!d) { issue('missing_binding', model.id); continue; }
             for (const endpoint of api.catalog.endpoints.filter(e => d.endpointIds.includes(e.id))) {
                 add('chat', endpoint.url, endpoint.protocolId, d.id, endpoint.id, definition);
-                add('protocol-test', endpoint.url, endpoint.protocolId);
             }
             continue;
         }
@@ -71,7 +70,6 @@ function targetsFor(provider, models, listUrl, repairs) {
             media('create', create);
             const upload = mediaProfile(model, provider)?.upload;
             if (upload && protocol === 'google' && model.taskType === 'image') add('upload', upload.url, protocol);
-            add('protocol-test', create, protocol);
             if (model.taskType === 'image') media('create', resolve({ action: 'create', inputs: { image: 'data:image/png;base64,AA==' } }));
             if (model.taskType === 'video' || protocol === 'newapi-image-async' || protocol === 'ark-3d') {
                 for (const action of ['query', 'download']) {

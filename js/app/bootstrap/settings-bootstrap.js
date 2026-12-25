@@ -120,7 +120,6 @@ export function createSettingsFeature({
     const settingsModalApi = createSettingsModalApi({
         settingsModal,
         onOpen: () => {
-            settingsControllerApi.collapseAllConfigCards();
             settingsControllerApi.renderProviders();
             settingsControllerApi.renderGeneralSettings();
             settingsControllerApi.initProxyPanel();

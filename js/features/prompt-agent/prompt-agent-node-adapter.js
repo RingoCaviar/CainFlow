@@ -3,7 +3,7 @@ import { canUseProviderModel } from '../execution/model-runtime.js';
 import { imageVariantId } from '../execution/seedream.js';
 import { replaceAgentSizeFields, resolveAgentSize, sizeFields } from './prompt-agent-size.js';
 import { resolveAgentProvider } from './prompt-agent-provider.js';
-import { getEffectiveProtocol, getGenerationInputProtocolId, getModelProviders, getModelsForTask, getResolvedProviderForModel } from '../execution/provider-request-utils.js';
+import { getEffectiveProtocol, getGenerationInputProtocolId, getImageDraftProtocol, getModelProviders, getModelsForTask, getResolvedProviderForModel } from '../execution/provider-request-utils.js';
 import { getModelProtocolConfig } from '../execution/model-protocol-registry.js';
 import { getArkModelProtocol } from '../execution/model-compatibility-format.js';
 import { normalizeImageSizeControls } from '../execution/image-generation-size.js';
@@ -336,7 +336,7 @@ export function createPromptAgentNodeAdapter({
         const sizeModel = state.models?.find(model => model.id === modelId);
         const providerId = readValue(node, 'provider', node.providerId || '');
         const provider = getResolvedProviderForModel(sizeModel, state.providers, providerId);
-        const protocol = getEffectiveProtocol(sizeModel, provider);
+        const protocol = getImageDraftProtocol(sizeModel, provider);
         if (plan.prompt !== undefined && !plan.prompt.trim() && !isSeedreamLayerMode(protocol, { ...node.data?.protocolParams, ...plan.parameters?.protocolParams })) return false;
         let parameters;
         try {

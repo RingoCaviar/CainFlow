@@ -102,10 +102,7 @@ export function createSettingsContext({
 
     const store = {
         constants,
-        pendingKeys: new Map(),
         activeProviderId: '',
-        providerCollapseState: new Map(),
-        modelCollapseState: new Map(),
         modelFetchDialogState: {
             selected: new Set(),
             task: '',
@@ -122,9 +119,6 @@ export function createSettingsContext({
             result: null
         },
         activeModelFetchRequestId: 0,
-        openModelProviderPanelId: '',
-        floatingModelProviderPanel: null,
-        floatingModelProviderPanelCleanup: [],
         generalSettingsHelpDismissBound: false,
         generalSettingsHelpOverlay: null,
         activeGeneralSettingsHelpTrigger: null

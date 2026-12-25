@@ -82,24 +82,6 @@ function getProtocolValue(protocol) {
     return isKnownModelProtocol(protocol) ? protocol : '';
 }
 
-function getFingerprintProtocol(model = {}) {
-    const fingerprint = `${model?.name || ''} ${model?.modelId || ''}`.toLowerCase();
-    if (fingerprint.includes('ttapi-openai') || fingerprint.includes('ttapi openai')) return 'ttapi-openai';
-    if (fingerprint.includes('ttapi')) return 'ttapi';
-    if (fingerprint.includes('gemini')) return 'google';
-    if (
-        fingerprint.includes('gpt-') ||
-        fingerprint.includes('dall-e') ||
-        fingerprint.includes('gpt image') ||
-        fingerprint.includes('gpt-image') ||
-        fingerprint.includes('nana-banana') ||
-        fingerprint.includes('openai')
-    ) {
-        return 'openai';
-    }
-    return '';
-}
-
 function normalizeUniqueStringList(values = []) {
     const seen = new Set();
     const result = [];
@@ -243,15 +225,11 @@ export function normalizeProviderType(type, provider = {}, fallbackProtocol = ''
 
 export function normalizeModelProtocol(protocol, model = {}, provider = null) {
     const savedProtocol = protocol === 'relay-video' ? 'async-video-api' : protocol;
-    if (isKnownModelProtocol(savedProtocol)) {
-        return savedProtocol;
-    }
+    // Keep missing or obsolete explicit IDs for repair, including unavailable user protocols.
+    if (savedProtocol !== undefined) return typeof savedProtocol === 'string' ? savedProtocol : null;
     return getArkModelProtocol(provider, normalizeModelTaskType(model?.taskType, model))
-        || getProtocolValue(savedProtocol)
         || getProtocolValue(provider?.type)
-        || inferProtocolFromEndpoint(provider?.endpoint)
-        || getFingerprintProtocol(model)
-        || 'openai';
+        || inferProtocolFromEndpoint(provider?.endpoint);
 }
 
 export function getEffectiveProtocol(modelCfg = {}, apiCfg = null) {
@@ -264,21 +242,31 @@ export function getGenerationInputProtocolId(modelCfg = {}, apiCfg = null) {
     return getEffectiveProtocol(modelCfg, apiCfg);
 }
 
-export function getImageResolutionOptionsForModel(model = {}, providers = null, preferredProviderId = '') {
-    const provider = getResolvedProviderForModel(model, providers, preferredProviderId);
+// Only for editing image drafts. A draft can predate model selection or have
+// different controls per legacy site. Neither case establishes an execution target.
+export function getImageDraftProtocol(model, provider) {
+    if (!model) return 'openai';
     const protocol = getEffectiveProtocol(model, provider);
+    if (protocol || model.providerModelId || model.protocol !== '') return protocol;
+    const sites = getModelProviderIds(model);
+    return sites.length > 1 && sites.includes(provider?.id) ? getProtocolValue(provider.type) : protocol;
+}
+
+export function getImageResolutionOptionsForModel(model, providers = null, preferredProviderId = '') {
+    const provider = getResolvedProviderForModel(model, providers, preferredProviderId);
+    const protocol = getImageDraftProtocol(model, provider);
     return getImageResolutionOptionsForProtocol(protocol, imageVariantId(model, protocol));
 }
 
-export function getImageAspectOptionsForModel(model = {}, providers = null, preferredProviderId = '') {
+export function getImageAspectOptionsForModel(model, providers = null, preferredProviderId = '') {
     const provider = getResolvedProviderForModel(model, providers, preferredProviderId);
-    const protocol = getEffectiveProtocol(model, provider);
+    const protocol = getImageDraftProtocol(model, provider);
     return getImageAspectOptionsForProtocol(protocol, imageVariantId(model, protocol));
 }
 
-export function normalizeImageResolutionForModel(resolution, model = {}, providers = null, preferredProviderId = '') {
+export function normalizeImageResolutionForModel(resolution, model, providers = null, preferredProviderId = '') {
     const provider = getResolvedProviderForModel(model, providers, preferredProviderId);
-    const protocol = getEffectiveProtocol(model, provider);
+    const protocol = getImageDraftProtocol(model, provider);
     return normalizeImageSizeControls({ resolution }, protocol, imageVariantId(model, protocol)).resolution;
 }
 

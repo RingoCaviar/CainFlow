@@ -118,7 +118,8 @@ test('the settings feature skin owns button and toggle interaction states', asyn
     assert.match(stylesheet, /\.toggle-switch input:checked \+ \.toggle-slider/);
     assert.match(stylesheet, /\.toggle-switch input:disabled \+ \.toggle-slider/);
     assert.match(stylesheet, /\.card-btn-delete/);
-    assert.match(stylesheet, /\.btn-delete-protocol/);
+    assert.match(stylesheet, /\.btn-danger[^{}]*\{[^}]*var\(--settings-action-danger-/);
+    assert.doesNotMatch(stylesheet, /\.btn-delete-protocol|\.provider-multiselect/);
 });
 
 test('theme files cannot target settings DOM after migration', async () => {
@@ -136,6 +137,8 @@ test('real settings controls and body copy do not bypass the semantic skin inlin
     const sources = await Promise.all([
         '../js/features/settings/model-settings.js',
         '../js/features/settings/provider-settings.js',
+        '../js/features/settings/provider-workspace.js',
+        '../js/features/settings/provider-models.js',
         '../index.html',
     ].map((path) => readFile(new URL(path, import.meta.url), 'utf8')));
     const source = sources.join('\n');

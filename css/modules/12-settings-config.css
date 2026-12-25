@@ -172,42 +172,6 @@
     min-width: 0;
 }
 
-.card-drag-handle {
-    width: 20px;
-    height: 24px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: 0 0 20px;
-    color: var(--text-dim);
-    font-size: 17px;
-    line-height: 1;
-    cursor: grab;
-    user-select: none;
-    touch-action: none;
-}
-
-.card-drag-handle:hover {
-    color: var(--text-primary);
-}
-
-.card-drag-handle:active,
-.api-config-card.is-dragging .card-drag-handle {
-    cursor: grabbing;
-}
-
-.api-config-card.is-dragging {
-    pointer-events: none;
-}
-
-.api-config-card.is-drag-target {
-    position: relative;
-}
-
-.api-configs-list.is-card-sorting .api-config-card {
-    transition: border-color var(--transition), opacity 0.12s ease;
-}
-
 .api-config-card .card-header .card-header-actions {
     display: flex;
     align-items: center;

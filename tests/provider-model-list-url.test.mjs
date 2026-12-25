@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { createModelSettings } from '../js/features/settings/model-settings.js';
 import { createProviderSettings } from '../js/features/settings/provider-settings.js';
-import { createFetchedModelConfig } from '../js/features/execution/model-compatibility-format.js';
+import { getArkModelProtocol, getArkCatalogProtocol } from '../js/features/execution/model-compatibility-format.js';
 
 test('Ark discovery uses v3 and maps opaque IDs from the advertised model domains', async () => {
     const provider = { id: 'ark', type: 'google', endpoint: 'https://ark.cn-beijing.volces.com/api/v3/responses', apikey: 'test-key' };
@@ -14,9 +14,8 @@ test('Ark discovery uses v3 and maps opaque IDs from the advertised model domain
     ];
     const { requests, dialog } = await fetchCatalog(provider, () => ({ data }));
     assert.deepEqual(requests.map(request => request.url), ['https://ark.cn-beijing.volces.com/api/v3/models']);
-    assert.deepEqual(dialog.models.map(fetchedModel => {
-        const { modelId, taskType, protocol } = createFetchedModelConfig({ provider, fetchedModel, taskType: fetchedModel.taskType });
-        return [modelId, taskType, protocol];
+    assert.deepEqual(dialog.models.map(({ id, taskType, raw }) => {
+        return [id, taskType, taskType === 'chat' ? getArkModelProtocol(provider, taskType) : getArkCatalogProtocol(raw)];
     }), [
         ['a', 'chat', 'ark-responses'], ['b', 'image', 'seedream'], ['c', 'video', 'ark-video'],
         ['d', 'inference', 'ark-3d'], ['e', 'inference', 'ark-audio'],
@@ -27,16 +26,32 @@ test('Ark discovery uses v3 and maps opaque IDs from the advertised model domain
 function catalogFixture(providers, routes) {
     const state = { providers, models: [], proxy: { enabled: false } };
     const dialog = { query: 'gemini' };
-    const requests = [];
+    const requests = [], chunks = new Map();
     const providerSettings = createProviderSettings({ ctx: { state }, store: {}, dialogs: {}, getDeps: () => ({}) });
     const settings = createModelSettings({
         ctx: {
             state,
             fetchImpl: async (url, options) => {
-                const request = JSON.parse(options.body);
-                requests.push(request);
-                const payload = await routes(request);
-                return new Response(JSON.stringify(payload || { error: 'unavailable' }), { status: payload ? 200 : 404 });
+                assert.equal(url, '/api/model/bridge');
+                assert.doesNotMatch(options.body, /apikey|test-key|fake-|https?:/);
+                const { action, data } = JSON.parse(options.body);
+                if (action === 'open') {
+                    const grant = state.providers.find(p => p.id === data.providerId).modelAccess.targets
+                        .find(t => t.endpointId === data.endpointId);
+                    const target = new URL(grant.url);
+                    assert.equal(data.body.operation, 'models');
+                    assert.equal(data.method, 'GET');
+                    assert.equal(data.protocolId, grant.protocolId);
+                    if (data.body.pageToken) target.searchParams.set('pageToken', data.body.pageToken);
+                    const request = { url: target.href, protocol: data.protocolId };
+                    requests.push(request);
+                    const payload = await routes(request);
+                    chunks.set(data.attemptId, Buffer.from(JSON.stringify(payload || {})).toString('base64'));
+                    return Response.json({ result: { status: payload ? 200 : 404, headers: {} } });
+                }
+                const chunk = chunks.get(data.attemptId);
+                chunks.delete(data.attemptId);
+                return Response.json({ result: chunk ? { chunk } : { done: true } });
             },
             windowRef: { AbortController, setTimeout, clearTimeout },
             showToast() {}
@@ -46,6 +61,14 @@ function catalogFixture(providers, routes) {
         providerSettings,
         getDeps: () => ({})
     });
+    for (const provider of providers) {
+        const protocols = providerSettings.getModelFetchProtocol(provider) === 'google' ? ['google', 'openai'] : ['openai'];
+        if (provider.endpoint.includes('ark.cn-')) protocols.splice(0, 1);
+        provider.modelAccess = { targets: protocols.map(protocolId => ({
+            deploymentId: 'catalog', endpointId: protocolId, operation: 'models', protocolId,
+            version: 1, url: settings.getProviderModelListUrl(provider, protocolId)
+        })) };
+    }
     return { requests, dialog, settings };
 }
 
@@ -84,7 +107,7 @@ test('a relay saved with the default Google type merges both catalogs and follow
             return { data: [{ id: 'gpt-4o' }, { id: 'claude-sonnet-4' }, { id: 'gemini-2.5-flash' }] };
         }
         if (target.pathname !== '/gateway/v1beta/models' || protocol !== 'google') return null;
-        assert.equal(target.searchParams.get('key'), 'test-key');
+        assert.equal(target.searchParams.has('key'), false);
         if (target.searchParams.has('pageToken')) {
             assert.equal(target.searchParams.get('pageToken'), 'next + /');
             return { models: [{ name: 'models/imagen-4' }] };
@@ -93,7 +116,7 @@ test('a relay saved with the default Google type merges both catalogs and follow
     });
 
     assert.equal(requests.length, 3);
-    assert.ok(requests.every(({ apikey }) => apikey === 'test-key'));
+    assert.ok(requests.every(({ url }) => !url.includes('test-key')));
     assert.deepEqual(dialog.models.map(({ id }) => id), ['claude-sonnet-4', 'gemini-2.5-flash', 'gpt-4o', 'imagen-4']);
     assert.equal(dialog.error, '');
     assert.equal(dialog.query, '');
@@ -149,80 +172,17 @@ test('a provider changed from the default Google URL to the official OpenAI URL 
         id: 'custom', name: 'OpenAI', type: 'google',
         endpoint: 'https://api.openai.com/v1', apikey: 'test-key'
     };
-    const state = { providers: [provider], models: [], proxy: { enabled: false } };
-    const dialogState = {};
-    const requests = [];
-    const providerSettings = createProviderSettings({ ctx: { state }, store: {}, dialogs: {}, getDeps: () => ({}) });
-    const settings = createModelSettings({
-        ctx: {
-            state,
-            fetchImpl: async (url, options) => {
-                const body = JSON.parse(options.body);
-                requests.push(body);
-                const ok = body.url === 'https://api.openai.com/v1/models' && body.protocol === 'openai';
-                return { ok, status: ok ? 200 : 404, text: async () => ok
-                    ? JSON.stringify({ data: [{ id: 'gpt-4o', object: 'model' }] })
-                    : '请求失败 (404)' };
-            },
-            windowRef: { AbortController, setTimeout, clearTimeout },
-            showToast() {}
-        },
-        store: {
-            modelFetchDialogState: dialogState,
-            constants: { MODEL_FETCH_CLIENT_TIMEOUT_SECONDS: 1 },
-            activeModelFetchRequestId: 0
-        },
-        dialogs: { renderProviderModelsDialog() {} },
-        providerSettings,
-        getDeps: () => ({})
-    });
-
-    await settings.fetchProviderModels(provider.id);
-
-    assert.deepEqual(requests.map(({ url, protocol, apikey }) => ({ url, protocol, apikey })), [
-        { url: 'https://api.openai.com/v1/models', protocol: 'openai', apikey: 'test-key' }
-    ]);
-    assert.deepEqual(dialogState.models.map((model) => model.id), ['gpt-4o']);
-    assert.equal(dialogState.error, '');
+    const { requests, dialog } = await fetchCatalog(provider, () => ({ data: [{ id: 'gpt-4o' }] }));
+    assert.deepEqual(requests, [{ url: 'https://api.openai.com/v1/models', protocol: 'openai' }]);
+    assert.deepEqual(dialog.models.map(m => m.id), ['gpt-4o']);
+    assert.equal(dialog.error, '');
 });
 
-test('fetching models from an OpenAI models URL sends the API key and displays the response', async () => {
-    const provider = {
-        id: 'openai', name: 'OpenAI', type: 'openai',
-        endpoint: 'https://api.openai.com/v1/models', apikey: 'test-key'
-    };
-    const state = { providers: [provider], models: [], proxy: { enabled: false } };
-    const dialogState = {};
-    let request;
-    const settings = createModelSettings({
-        ctx: {
-            state,
-            fetchImpl: async (url, options) => {
-                request = { url, body: JSON.parse(options.body) };
-                return { ok: true, text: async () => JSON.stringify({ data: [{ id: 'gpt-4o', object: 'model' }] }) };
-            },
-            windowRef: { AbortController, setTimeout, clearTimeout },
-            showToast() {}
-        },
-        store: {
-            modelFetchDialogState: dialogState,
-            constants: { MODEL_FETCH_CLIENT_TIMEOUT_SECONDS: 1 },
-            activeModelFetchRequestId: 0
-        },
-        dialogs: { renderProviderModelsDialog() {} },
-        providerSettings: {
-            getModelFetchProtocol: () => 'openai',
-            getSafeProviderName: () => 'OpenAI',
-            isVectorEngineEndpoint: () => false
-        },
-        getDeps: () => ({})
-    });
-
-    await settings.fetchProviderModels(provider.id);
-
-    assert.equal(request.url, '/api/provider_models');
-    assert.equal(request.body.url, 'https://api.openai.com/v1/models');
-    assert.equal(request.body.apikey, 'test-key');
-    assert.deepEqual(dialogState.models.map((model) => model.id), ['gpt-4o']);
-    assert.equal(dialogState.error, '');
+test('a saved key without a catalog grant cannot be used for discovery', async () => {
+    const provider = { id: 'p', endpoint: 'https://relay.test/v1/models', apikey: 'test-key' };
+    const { requests, settings, dialog } = catalogFixture([provider], assert.fail);
+    delete provider.modelAccess;
+    await settings.fetchProviderModels('p');
+    assert.deepEqual(requests, []);
+    assert.match(dialog.error, /获取失败/);
 });

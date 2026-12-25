@@ -16,11 +16,6 @@ export const seedreamModels = Object.freeze({
     [modelFlash]: { ...five, label: '5.0 Flash' },
     [model55]: { ...five, label: '5.5', defaultFormat: 'png', maxPixels: 2880 ** 2 }
 });
-export const seedreamReplacements = new Map([
-    ['doubao-seedream-4-0-250828', model40],
-    ...['doubao-seedream-3-0-t2i-250415', 'doubao-seedream-4-5-251128',
-        'doubao-seedream-5-0-lite-260128', 'doubao-seedream-5-0-260128'].map(id => [id, modelPro])
-]);
 
 export function imageVariantId(model, protocol = model?.protocol) {
     if (model?.providerModelId) return '';

@@ -49,10 +49,8 @@
                     </article>
                 </section>
                 <div id="general-settings" style="position:absolute;left:-9999px"><span class="version-badge">v3.8.6</span></div>
-                <section id="providers-list" style="position:absolute;left:-9999px">
-                    <article class="api-config-card provider-config-card">
-                        <div class="card-header"><span class="card-drag-handle">⠿</span><label class="card-name-editor"><input id="card-name-probe" class="card-name" value="新供应商" aria-label="供应商名称"><svg class="card-name-edit-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m16 3 5 5M3 21l5-1L21 7a2.12 2.12 0 0 0-4-4L4 16l-1 5Z" /></svg></label></div>
-                    </article>
+                <section id="provider-connection" style="position:absolute;left:-9999px">
+                    <label>供应商名称<input id="card-name-probe" data-field="name" autocomplete="off"></label>
                 </section>
             </main>
             <footer class="modal-footer"><span class="footer-left">设置会自动保存</span></footer>
@@ -204,7 +202,6 @@
                         cardNameBackground: cardNameStyle.backgroundColor,
                         cardNameBorder: cardNameStyle.borderTopColor,
                         cardNameBottomBorder: cardNameStyle.borderBottomColor,
-                        cardNameIconColor: getComputedStyle(cardName.nextElementSibling).color,
                         cardNameBorderWidth: cardNameStyle.borderTopWidth,
                         cardNameShadow: cardNameStyle.boxShadow,
                         cardNameFocusShadow: focusedCardNameShadow,

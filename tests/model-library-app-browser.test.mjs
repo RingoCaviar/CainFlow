@@ -12,7 +12,7 @@ test('desktop migration persists a verified reference with no legacy secret and 
         const original = await app.evaluate("fetch('/api/storage/documents/session').then(r=>r.text())");
         assert.doesNotMatch(original, /local-demo-secret/);
         await app.evaluate("document.getElementById('btn-settings').click()");
-        assert.equal(await app.evaluate("document.getElementById('model-cutover')"), null);
+        assert.equal(await app.evaluate("document.querySelector('#model-cutover,#btn-open-protocol-dev,#protocol-developer-panel,#library-template,#model-library:not([hidden]),.model-allow,.provider-multiselect-trigger')"), null);
         assert.equal(await app.evaluate("document.querySelector('#provider-connection [data-field=apikey]').type"), 'password');
         const saved = await app.evaluate("fetch('/api/storage/documents/session').then(r=>r.json()).then(r=>r.value)");
         assert.doesNotMatch(JSON.stringify(saved), /local-demo-secret/);
@@ -35,7 +35,7 @@ test('desktop migration persists a verified reference with no legacy secret and 
 });
 
 test('offline library keeps JSON rules across visual edits, applies and undoes', async () => {
-    await withAppBrowser({}, async app => {
+    await withAppBrowser({ modelLibrary: { resources: { profiles: [], templates: [], protocols: [] } } }, async app => {
         await app.evaluate("document.getElementById('btn-settings').click();document.getElementById('model-library').open=true");
         await app.waitFor("document.getElementById('library-json').value.length>0");
         const result = await app.evaluate(`(() => {

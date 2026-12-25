@@ -15,7 +15,7 @@ async function capture(send, name) {
     await writeFile(join(process.env.CAINFLOW_QA_SCREENSHOT_DIR, `${name}.png`), Buffer.from(shot.data, 'base64'));
 }
 
-test('dynamic Agent and protocol surfaces remain readable across seven live theme switches', { timeout: 60000 }, async () => {
+test('dynamic Agent and provider surfaces remain readable across seven live theme switches', { timeout: 60000 }, async () => {
     const withMention = { ...session, nodes: [{ id: 'mention-node', type: 'ImageImport', customTitle: '参考图片', x: 20, y: 60 }], connections: [] };
     await withAppBrowser(withMention, async ({ evaluate, send, waitFor }) => {
         const failures = [];
@@ -61,24 +61,16 @@ test('dynamic Agent and protocol surfaces remain readable across seven live them
         await send('Emulation.setDeviceMetricsOverride', { width: 1700, height: 1000, deviceScaleFactor: 1, mobile: false });
         await evaluate(`document.getElementById('btn-settings').dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));`);
         assert.equal(await evaluate("document.getElementById('btn-open-protocol-dev')"), null);
-        // Legacy editor styling remains testable in isolation after its settings entry was retired.
-        await evaluate(`import('/js/features/settings/protocol-developer-panel.js').then(m =>
-            m.createProtocolDeveloperPanel({ documentRef: document, getProviders: () => [], showToast() {}, refreshImageGenerateNodes() {} }).openPanel())`);
-        await waitFor(`Boolean(document.querySelector('.btn-edit-protocol'))`);
-        await evaluate(`document.querySelector('.btn-edit-protocol').click()`);
-        await waitFor(`Boolean(document.querySelector('.parameter-row input'))`);
-        await evaluate(`document.querySelectorAll('.parameter-card.collapsed .parameter-card-header').forEach(header => header.click())`);
+        await waitFor(`Boolean(document.querySelector('.provider-model .card-header'))`);
+        await evaluate(`document.querySelector('.provider-model .card-header').click()`);
+        await waitFor(`Boolean(document.querySelector('.provider-model select'))`);
         for (const theme of themes) {
-            await evaluate(`document.documentElement.dataset.appTheme='${theme}'; getComputedStyle(document.querySelector('.parameter-row input')).backgroundColor`);
-            await waitFor(`!document.querySelector('.protocol-developer-panel').getAnimations({subtree:true})
+            await evaluate(`document.documentElement.dataset.appTheme='${theme}'; getComputedStyle(document.querySelector('.provider-model input')).backgroundColor`);
+            await waitFor(`!document.querySelector('.provider-workspace').getAnimations({subtree:true})
                 .some(animation => animation instanceof CSSTransition && (animation.pending || animation.playState === 'running'))`);
-            const rows=await evaluate(`readColors('.protocol-dev-header h2, .protocol-field input, .parameter-row input, .parameter-row textarea, .preview-key, .preview-string, .preview-number, .preview-boolean, .preview-method, .protocol-save-status')`);
-            assert.ok(rows.length>5);check(rows, theme, 'protocol');
-            for (const status of ['saving','dirty','success','error']) {
-                await evaluate(`document.querySelector('.protocol-save-status').dataset.status='${status}'`);
-                check(await evaluate(`readColors('.protocol-save-status')`),theme,`protocol ${status}`);
-            }
-            await capture(send, `protocol-${theme}`);
+            const rows=await evaluate(`readColors('#provider-connection input, #provider-connection label, .provider-model button, .provider-model input, .provider-model select, .provider-capability label, .provider-model small')`);
+            assert.ok(rows.length>5);check(rows, theme, 'provider');
+            await capture(send, `provider-${theme}`);
         }
         assert.deepEqual([...new Set(failures)], []);
     });

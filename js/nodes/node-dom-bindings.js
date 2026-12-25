@@ -26,6 +26,7 @@ import {
     DOUBAO_VIDEO_RESOLUTION_OPTIONS,
     getEffectiveProtocol,
     getGenerationInputProtocolId,
+    getImageDraftProtocol,
     getImageResolutionOptionsForModel,
     getModelProviders,
     getResolvedProviderForModel,
@@ -862,7 +863,7 @@ export function createNodeDomBindingsApi({
         node.data = node.data || {};
         node.generationInputProjection = inputProjection;
         node.data.videoCardExecutionBlockedReason = inputProjection.blockedReason || connectedInputReason || (hasSafeCardError
-            ? '当前视频协议未声明完整的模型变体或可编辑参数；请在协议编辑器中补齐后重试。'
+            ? '当前视频协议未声明完整的模型变体或可编辑参数；请在供应商与模型设置中检查视频协议。'
             : '');
         refreshVideoGenerateProtocolParams(id);
         syncVideoReferenceImagePorts(id);
@@ -1683,7 +1684,7 @@ ${escapeHtml(part)}</pre>
         const model = state.models.find((candidate) => candidate.id === modelSelect.value) || null;
         const providerId = providerSelect?.value || state.nodes.get(id)?.providerId || '';
         const provider = getResolvedProviderForModel(model, state.providers, providerId);
-        const protocolId = getEffectiveProtocol(model, provider);
+        const protocolId = getImageDraftProtocol(model, provider);
         const drafts = state.nodes.get(id)?.data?.protocolParams;
         return getImageGenerateExtraProtocol(getProtocol(protocolId) || builtInImageProtocols.get(protocolId), imageVariantId(model, protocolId), drafts);
     }
@@ -1741,7 +1742,7 @@ ${escapeHtml(part)}</pre>
         const selected = state.models.find(model => model.id === documentRef.getElementById(`${id}-apiconfig`)?.value);
         const providerId = documentRef.getElementById(`${id}-provider`)?.value || node.providerId;
         const provider = getResolvedProviderForModel(selected, state.providers, providerId);
-        const protocol = getEffectiveProtocol(selected, provider);
+        const protocol = getImageDraftProtocol(selected, provider);
         const key = getProtocolVariantDraftKey(protocol, imageVariantId(selected, protocol));
         const oldKey = container.dataset.imageDraftKey || node.data.protocolVariantKey;
         if (key && oldKey !== key && (protocol === 'seedream' || node.data.protocolVariantKey)) {
@@ -1886,9 +1887,9 @@ ${escapeHtml(part)}</pre>
         const resolvedVariant = resolveProtocolVariant(selectedProtocol, model?.modelId);
         const hasVariant = Boolean(resolvedVariant.variant);
         const protocolError = hasVariants && !hasVariant && selectedProtocol.id !== ARK_VIDEO_PROTOCOL_ID
-            ? '当前协议未配置此模型变体；请更换模型或在协议编辑器中补齐变体。'
+            ? '当前协议未配置此模型变体；请在供应商与模型设置中检查视频协议。'
             : selectedProtocol && Object.keys(selectedProtocol.parameters || {}).length === 0
-                ? '当前协议未声明可编辑视频参数；请在协议编辑器中补齐后重试。'
+                ? '当前协议未声明可编辑视频参数；请在供应商与模型设置中检查视频协议。'
                 : '';
         if (error) {
             error.textContent = protocolError;
@@ -2069,7 +2070,7 @@ ${escapeHtml(part)}</pre>
 
         const { model, providerId: selectedProviderId } = syncNodeProviderOptions(id, 'ImageGenerate');
         const provider = getResolvedProviderForModel(model, state.providers, selectedProviderId);
-        const protocol = getEffectiveProtocol(model, provider);
+        const protocol = getImageDraftProtocol(model, provider);
         const variantId = imageVariantId(model, protocol);
         const sizeDraft = imageSizeControlsForVariant(state.nodes.get(id), resolutionSelect, protocol, variantId, {
             resolution: resolutionSelect.value,
@@ -2203,7 +2204,7 @@ ${escapeHtml(part)}</pre>
         const model = state.models.find((candidate) => candidate.id === modelId);
         const providerId = documentRef.getElementById(`${id}-provider`)?.value || '';
         const provider = getResolvedProviderForModel(model, state.providers, providerId);
-        const protocol = getEffectiveProtocol(model, provider);
+        const protocol = getImageDraftProtocol(model, provider);
         const resolution = documentRef.getElementById(`${id}-resolution`)?.value || '';
         const output = documentRef.getElementById(`${id}-requested-resolution`);
         updateImageGenerateAspectAvailability(id, protocol, null, model?.modelId);
@@ -2237,7 +2238,7 @@ ${escapeHtml(part)}</pre>
 
         const model = state.models.find(item => item.id === documentRef.getElementById(`${id}-apiconfig`)?.value);
         const provider = getResolvedProviderForModel(model, state.providers, documentRef.getElementById(`${id}-provider`)?.value);
-        const result = validateModelImageSize(model, widthInput.value, heightInput.value, getEffectiveProtocol(model, provider));
+        const result = validateModelImageSize(model, widthInput.value, heightInput.value, getImageDraftProtocol(model, provider));
         const isValid = result.valid;
         hint.textContent = isValid ? '' : result.errors.join(' ');
         hint.style.display = isValid ? 'none' : 'block';
@@ -3101,7 +3102,7 @@ ${escapeHtml(part)}</pre>
             resolutionSelect?.addEventListener('change', () => {
                 const model = state.models.find((candidate) => candidate.id === modelSelect?.value);
                 const provider = getResolvedProviderForModel(model, state.providers, providerSelect?.value || '');
-                const protocol = getEffectiveProtocol(model, provider);
+                const protocol = getImageDraftProtocol(model, provider);
                 if (usesOpenAiImageSize(protocol) && resolutionSelect.value === 'custom') {
                     const requested = queryNodeControl(el, `#${id}-requested-resolution`)?.textContent || '';
                     const previousSize = requested.match(/(\d+)\s*×\s*(\d+)/);
@@ -3118,7 +3119,7 @@ ${escapeHtml(part)}</pre>
                 const aspectSelect = queryNodeControl(el, `#${id}-aspect`);
                 const model = state.models.find((candidate) => candidate.id === modelSelect?.value);
                 const provider = getResolvedProviderForModel(model, state.providers, providerSelect?.value || '');
-                if (usesOpenAiImageSize(getEffectiveProtocol(model, provider)) && resolutionSelect) {
+                if (usesOpenAiImageSize(getImageDraftProtocol(model, provider)) && resolutionSelect) {
                     if (aspectSelect.value && !resolutionSelect.value) resolutionSelect.value = '1K';
                     updateImageGenerateCustomResolutionVisibility(id);
                 }

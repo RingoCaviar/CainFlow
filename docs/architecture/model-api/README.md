@@ -2,7 +2,7 @@
 
 **状态**　2026-12-24 新配置在供应商下添加模型，分别为对话、生图和视频选择[内置协议](../../../js/features/model-api/protocols/README.md)。启动时尝试导入旧配置。部分专用媒体、独立部署及未完成任务保留原执行路径。参见[迁移范围](migration.md)、[媒体任务](media-tasks.md)、[离线验收](testing.md)和 [ADR 0039](../../adr/0039-provider-first-api.md)。
 
-**接入目标**　已有协议、认证和参数表达范围内，接入中转站只需供应商配置，接入普通模型只需能力配置。新增协议只扩展适配器与注册信息。新增业务语义或传输方式需先说明现有契约为何无法表达。
+**接入目标**　在供应商下添加原始模型 ID，为各用途选择协议。复用已有编码、认证和交付方式的站点差异只需[协议文件和离线样本](../../../js/features/model-api/protocols/README.md)。无需维护逐模型规格表。只有现有适配器无法表示的交互才扩展适配器，新增业务语义或传输方式须先说明现有契约的限制。
 
 ## 从任务进入
 
@@ -10,7 +10,8 @@
 |---|---|
 | 接入文本节点、Agent、MCP，定义输入和结果 | [统一业务契约](unified-ir.md) |
 | 接入供应商、端点或新协议 | [协议适配与路由](protocol-adapters.md) |
-| 增加模型、处理参数冲突、分享和升级配置 | [模型能力配置](model-profiles.md) |
+| 增加模型、修复连接 | [供应商和本机连接](migration.md#供应商和本机连接) |
+| 处理参数冲突、维护已有独立部署及配置包 | [模型能力配置](model-profiles.md) |
 | 实现鉴权、HTTP、RPC、上传或 SSE | [传输规范](transport.md) |
 | 处理搜索、授权、重试、预算与故障恢复 | [执行规则](execution.md) |
 | 处理组图、视频、媒体交付 | [媒体任务](media-tasks.md) |
@@ -62,7 +63,7 @@ Resolver、执行策略、聚合器、媒体准备、轮询与诊断是内部协
 
 | 身份 | 作用域 |
 |---|---|
-| `logicalModelId` → `deploymentId` | 用户选择逻辑模型，调用前确定唯一部署。统一请求必填后者 |
+| `providerModelId`、用途 → `deploymentId` | 供应商内模型及用途确定唯一部署。同名模型不合并。旧独立部署仍可读取 `logicalModelId` 绑定 |
 | `providerId`、`upstreamModelId` | 服务方及该部署发送给上游的模型名或接入点，别名保持原样 |
 | `endpointId`、`protocolId`、`profileId` | 已授权入口、编解码协议族、绑定的能力配置 |
 | `executionId` → `requestId` → `attemptId` | 业务执行、逻辑请求、单次网络尝试。重试只换尝试身份 |

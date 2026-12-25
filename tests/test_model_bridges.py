@@ -96,27 +96,19 @@ class BridgeTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     access.resolve_media_access(url, headers)
 
-    def test_legacy_model_list_checks_origin_before_opening(self):
+    def test_retired_model_list_rejects_both_same_origin_and_other_origin(self):
         from backend.routes import settings_routes as route
         from backend.services.legacy_model_access import public_session
         session = dict(providers=[dict(id='p', endpoint='https://provider.invalid', apikey='old-key')])
         public = public_session(session)
-        data = dict(url='https://other.invalid/models', apikey=public['providers'][0]['apikey'])
-        handler = object()
-        with patch('backend.services.storage_service.storage_service') as storage, \
-                patch.object(route, 'read_json_body', return_value=data), \
-                patch.object(route, 'is_safe_url', return_value=True), \
-                patch.object(route, 'write_error') as reject, patch.object(route, 'write_bytes'), \
-                patch.object(route.urllib.request, 'build_opener') as opener:
-            storage.get_document.return_value = {'value': session}
-            route._get_provider_models(handler)
-            opener.assert_not_called()
-            self.assertEqual(reject.call_args.args[1], 403)
-            data['url'] = 'https://provider.invalid/models'
-            route._get_provider_models(handler)
-            request = opener.return_value.open.call_args.args[0]
-            self.assertEqual(request.get_header('Authorization'), 'Bearer old-key')
-            opener.return_value.add_handler.assert_called_once()
+        handler = type('Request', (), {'path': '/api/provider_models'})()
+        for url in ['https://other.invalid/models', 'https://provider.invalid/models']:
+            data = dict(url=url, apikey=public['providers'][0]['apikey'])
+            with patch.object(route, 'read_json_body', return_value=data) as read, \
+                    patch('urllib.request.build_opener') as opener:
+                self.assertFalse(route.handle_post(handler))
+                read.assert_not_called()
+                opener.assert_not_called()
 
     def test_only_desktop_can_stage_migration(self):
         worker = ModelChannel({'p'}, self.store)

@@ -186,7 +186,7 @@ test('cutover isolates repairs, keeps a keyless backup and survives interrupted 
         messages: [{ role: 'user', content: 'hello' }] });
     assert.equal(request().requestBody.model, 'Alias');
     state.providers[0].endpoint = 'https://changed.invalid';
-    assert.throws(request, /重新授权/);
+    assert.throws(request, /连接目标已变化.*重新填写密钥/);
 });
 test('an unavailable credential store or modified plan leaves the old session intact', async () => {
     const state = fixture();

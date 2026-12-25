@@ -20,7 +20,7 @@ export function saveMediaResponse(source, save) {
     return measureModelStage(source, 'save', save);
 }
 
-const methods = { models: 'GET', 'protocol-test': 'OPTIONS', create: 'POST', upload: 'POST', poll: 'GET', download: 'GET' };
+const methods = { models: 'GET', create: 'POST', upload: 'POST', poll: 'GET', download: 'GET' };
 
 export function isUncertainDelivery(error) {
     return error?.delivery === 'possibly_sent' || error?.delivery === 'response_received';
@@ -32,7 +32,7 @@ export function providerConnection(provider) {
 
 export function checkProviderConnection(provider) {
     if (provider?.modelAccess?.connection && provider.modelAccess.connection !== providerConnection(provider)) {
-        throw new Error('连接目标已变化，请重新授权。');
+        throw new Error('连接目标已变化，请在「供应商与模型」中核对服务地址并重新填写密钥。');
     }
 }
 
@@ -84,6 +84,7 @@ async function encodeBody(operation, url, body) {
 // No caller headers, URL or credentials cross this bridge. Only the backend grant selects the target.
 export async function requestAccess(provider, url, operation, { body, signal, attempt, executionId, firstByteTimeoutMs, selectedProtocol } = {}, fetchRef, transport) {
     signal?.throwIfAborted();
+    if (!Object.hasOwn(methods, operation)) throw new Error('不支持的供应商操作。');
     const encoded = await encodeBody(operation, url, body);
     const { target, taskId } = targetFor(provider, encoded.url, operation, selectedProtocol);
     if (taskId) encoded.args.taskId = taskId;
@@ -91,7 +92,7 @@ export async function requestAccess(provider, url, operation, { body, signal, at
     const client = transport ?? createModelTransport(createHttpBridge(fetchRef));
     const response = await client.open({ deploymentId, providerId: provider.id, endpointId, protocolId,
         generation: 1, authorizationVersion: version, method: methods[operation], responseMode: 'bytes',
-        body: encoded.args, firstByteTimeoutMs, timeoutMs: operation === 'models' || operation === 'protocol-test' ? 30000 : attempt?.remainingMs ?? 1800000 },
+        body: encoded.args, firstByteTimeoutMs, timeoutMs: operation === 'models' ? 30000 : attempt?.remainingMs ?? 1800000 },
     attempt ?? { executionId: executionId ?? crypto.randomUUID(), requestId: crypto.randomUUID(), attemptId: crypto.randomUUID(), signal });
     const { status, headers } = response;
     const iterator = response.bytes();

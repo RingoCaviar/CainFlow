@@ -1,31 +1,16 @@
 export function createSettingsCloseCoordinator({
-    getModels = () => [],
-    isKnownModelProtocol,
-    guideIncompleteModel,
+    busy = () => false,
     closeTopSettingsOverlay = () => false,
     closeSettingsOverlays,
     closeSettingsModal,
     pauseNotificationAudio
 }) {
-    function requestCloseSettings({ bypassValidation = false } = {}) {
-        const incompleteModels = bypassValidation
-            ? []
-            : getModels().filter((model) => !isKnownModelProtocol(String(model?.protocol || '').trim()));
-
-        if (incompleteModels.length > 0) {
-            const firstIncompleteModel = incompleteModels[0];
-            guideIncompleteModel(firstIncompleteModel, incompleteModels.length);
-            return {
-                closed: false,
-                incompleteModelCount: incompleteModels.length,
-                firstIncompleteModelId: firstIncompleteModel.id
-            };
-        }
-
+    function requestCloseSettings() {
+        if (busy()) return { closed: false };
         closeSettingsOverlays();
         closeSettingsModal();
         pauseNotificationAudio();
-        return { closed: true, incompleteModelCount: 0, firstIncompleteModelId: '' };
+        return { closed: true };
     }
 
     function handleEscape() {

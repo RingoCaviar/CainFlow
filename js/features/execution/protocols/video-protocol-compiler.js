@@ -321,7 +321,7 @@ export function validateVideoProtocolConfiguration(rawProtocol = {}) {
     return true;
 }
 
-export function importVideoProtocolConfiguration(json) {
+function readConfiguration(json, requireVideo) {
     let parsed;
     try {
         parsed = typeof json === 'string' ? JSON.parse(json) : clone(json);
@@ -329,8 +329,16 @@ export function importVideoProtocolConfiguration(json) {
         throw new Error(`协议 JSON 无法解析：${error.message}`);
     }
     const migrated = migrateProtocolConfiguration(parsed);
-    if (!migrated.readOnly) validateVideoProtocolConfiguration(migrated);
+    if (!migrated.readOnly && (requireVideo || migrated.taskTypes?.includes('video'))) validateVideoProtocolConfiguration(migrated);
     return migrated;
+}
+
+export function importDeclarativeProtocolConfiguration(json) {
+    return readConfiguration(json, false);
+}
+
+export function importVideoProtocolConfiguration(json) {
+    return readConfiguration(json, true);
 }
 
 export function compileVideoProtocol({ protocol: rawProtocol, endpoint, autoComplete, modelId, parameters = {}, inputs = {}, apiKey = '', queryOnly = false } = {}) {

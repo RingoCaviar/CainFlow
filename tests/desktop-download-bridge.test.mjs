@@ -45,7 +45,7 @@ test('programmatic download links join the document before they are clicked', as
     const sources = await Promise.all([
         '../js/features/persistence/project-io.js',
         '../js/features/workflow/workflow-manager.js',
-        '../js/features/settings/protocol-developer-panel.js',
+        '../js/features/settings/model-library.js',
         '../js/features/ui/ui-controller.js'
     ].map((path) => readFile(new URL(path, import.meta.url), 'utf8')));
 

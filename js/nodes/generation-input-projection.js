@@ -57,7 +57,7 @@ export function resolveGenerationInputProjection({ protocol, modelId, taskType }
             protocolId: protocol.id || '', modelId: modelId || '', ports: [], promptPortIds: ['prompt'],
             isDeclared: true, isIncomplete: false, isUnmatched: true,
             summary: `${protocol.label || protocol.id} · ${modelId || '未选择模型'} · 未配置变体`,
-            blockedReason: '当前协议未配置此模型变体；请更换模型或在协议编辑器中补齐变体。'
+            blockedReason: '当前协议未配置此模型变体；请在供应商与模型设置中检查视频协议。'
         };
     }
 
@@ -91,7 +91,7 @@ export function resolveGenerationInputProjection({ protocol, modelId, taskType }
     if (!promptPortIds.includes('prompt')) promptPortIds.unshift('prompt');
     const blockedReason = unsupported.length > 0
         ? `当前协议包含不支持的输入类型：${unsupported.join('、')}。`
-        : (Object.keys(parameters).length === 0 ? '当前协议未声明可编辑视频参数；请在协议编辑器中补齐后重试。' : '');
+        : (Object.keys(parameters).length === 0 ? '当前协议未声明可编辑视频参数；请在供应商与模型设置中检查视频协议。' : '');
     const isIncomplete = Object.keys(parameters).length === 0;
     return {
         protocolId: protocol.id || '', modelId: modelId || '', ports, promptPortIds,

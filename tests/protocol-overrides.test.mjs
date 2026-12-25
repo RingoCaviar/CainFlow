@@ -6,6 +6,7 @@ import {
     getProtocol,
     getProtocolOverride,
     getProtocolSnapshot,
+    loadProtocols,
     registerProtocol,
     setProtocolOverride
 } from '../js/features/execution/protocols/index.js';
@@ -14,7 +15,7 @@ import {
     createProtocolOverrideExport,
     parseProtocolOverrideImport
 } from '../js/features/execution/protocols/protocol-overrides.js';
-import { importDeclarativeProtocolConfiguration } from '../js/features/settings/protocol-developer-panel.js';
+import { importDeclarativeProtocolConfiguration } from '../js/features/execution/protocols/video-protocol-compiler.js';
 
 test('built-in overrides preserve stable ID and merge independently from the baseline', () => {
     const base = getProtocol('openai');
@@ -106,4 +107,17 @@ test('override imports accept non-video built-in declarative protocols', () => {
     assert.equal(imported.id, 'openai');
     assert.deepEqual(imported.taskTypes, ['chat', 'image']);
     assert.equal(imported.label, 'OpenAI 覆盖');
+});
+
+test('startup reads only existing override data and never requests user modules', async t => {
+    const urls = [];
+    t.mock.method(globalThis, 'fetch', async url => {
+        urls.push(url);
+        return Response.json({ overrides: { openai: { protocolId: 'openai', baseSchemaVersion: 1,
+            revision: 3, config: { id: 'openai', label: '旧配置' } } } });
+    });
+    t.after(() => clearProtocolOverride('openai'));
+    await loadProtocols();
+    assert.deepEqual(urls, ['/api/protocol/overrides']);
+    assert.equal(getProtocol('openai').label, '旧配置');
 });

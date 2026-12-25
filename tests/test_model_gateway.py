@@ -324,7 +324,6 @@ class GatewayTests(unittest.TestCase):
         form = b'--abc\r\nContent-Disposition: form-data; name="file"\r\n\r\n\xff\r\n--abc--\r\n'
         for operation, method, path, args in [
             ('models', 'GET', '/models', {'pageToken': 'a&b'}),
-            ('protocol-test', 'OPTIONS', '/test', {}),
             ('create', 'POST', '/upload', {'multipart': base64.b64encode(form).decode(),
                                           'contentType': 'multipart/form-data; boundary=abc'}),
             ('upload', 'POST', '/files', {'json': {'data': 'YWJj'}}),
@@ -350,7 +349,11 @@ class GatewayTests(unittest.TestCase):
                                   dict(operation='download', url='https://invalid.test')]):
             with self.assertRaises(GatewayError):
                 self.gateway.open(dict(self.packet, attemptId='bad-' + str(i), body=body))
-        self.assertEqual(len(self.server.seen), 6)
+        with self.assertRaises(GatewayError):
+            self.grant('/test', operation='protocol-test')
+        with self.assertRaises(GatewayError):
+            self.gateway.open(dict(self.packet, method='OPTIONS', attemptId='retired', body={'operation': 'protocol-test'}))
+        self.assertEqual(len(self.server.seen), 5)
 
     def test_media_report_links_only_scoped_tasks_and_never_records_input(self):
         for index, (operation, task) in enumerate([

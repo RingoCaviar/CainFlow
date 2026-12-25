@@ -83,7 +83,7 @@ dialog[open]:not(.dialog-style-1),
 }
 
 /* Immersive editors already fade on their active class. Keep that lifecycle. */
-:is(.fullscreen-overlay, .painter-overlay, .image-compare-advanced-overlay, .protocol-developer-panel) {
+:is(.fullscreen-overlay, .painter-overlay, .image-compare-advanced-overlay) {
     transition-duration: var(--surface-panel-duration);
 }
 

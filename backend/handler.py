@@ -141,8 +141,6 @@ class ProxyHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
                 return
             if media_routes.handle_post(self):
                 return
-            if protocol_routes.handle_post(self):
-                return
             if storage_routes.handle_post(self):
                 return
             if conversation_routes.handle_post(self):
@@ -177,8 +175,6 @@ class ProxyHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
             if settings_routes.handle_delete(self):
                 return
             if workflow_routes.handle_delete(self):
-                return
-            if protocol_routes.handle_delete(self):
                 return
             if storage_routes.handle_delete(self):
                 return

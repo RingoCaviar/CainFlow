@@ -1,7 +1,6 @@
 /**
  * Thin facade that assembles settings submodules while preserving the public API.
  */
-import { getModelProviderIds } from '../execution/provider-request-utils.js';
 import { createSettingsContext } from './settings-context.js';
 import { mountModelLibrary } from './model-library.js';
 import { createSettingsRemoval } from './settings-removal.js';
@@ -18,47 +17,32 @@ import { createSettingsCloseCoordinator } from './settings-close-coordinator.js'
 export function createSettingsControllerApi(options) {
     const { ctx, store } = createSettingsContext(options);
 
-    let providerSettingsApi = null;
-    let modelSettingsApi = null;
-    let proxyNetworkSettingsApi = null;
-    let generalSettingsApi = null;
     let navigateToModelSettings = () => {};
-    let setup;
+    let setup, refreshLibrary;
 
     const getDeps = () => ({
         setup,
-        getModelProviderIds,
-        getVisibleSettingsProviders: (...args) => providerSettingsApi.getVisibleSettingsProviders(...args),
         getSafeProviderName: (...args) => providerSettingsApi.getSafeProviderName(...args),
-        inferFetchedModelProtocol: (...args) => modelSettingsApi.inferFetchedModelProtocol(...args),
         modelAlreadyExists: (...args) => modelSettingsApi.modelAlreadyExists(...args),
         getFetchedModelTaskTypeLabel: (...args) => modelSettingsApi.getFetchedModelTaskTypeLabel(...args),
-        getModelCompatibilityFormatLabel: (...args) => modelSettingsApi.getModelCompatibilityFormatLabel(...args),
         fetchProviderModels: (...args) => modelSettingsApi.fetchProviderModels(...args),
-        renderModels: () => setup.render(),
-        updateAllNodeModelDropdowns: (...args) => modelSettingsApi.updateAllNodeModelDropdowns(...args)
     });
 
     const dialogs = createSettingsDialogs({ ctx, store, getDeps });
-    providerSettingsApi = createProviderSettings({ ctx, store, dialogs, getDeps });
-    modelSettingsApi = createModelSettings({ ctx, store, dialogs, providerSettings: providerSettingsApi, getDeps });
-    proxyNetworkSettingsApi = createProxyNetworkSettings({ ctx, store, dialogs });
-    generalSettingsApi = createGeneralSettings({ ctx, dialogs, systemNotificationApi: options.systemNotificationApi });
-
-    function collapseAllConfigCards() {
-        providerSettingsApi.collapseAllProviderConfigCards();
-        modelSettingsApi.collapseAllModelConfigCards();
-    }
+    const providerSettingsApi = createProviderSettings({ ctx });
+    const modelSettingsApi = createModelSettings({ ctx, store, dialogs, providerSettings: providerSettingsApi });
+    const proxyNetworkSettingsApi = createProxyNetworkSettings({ ctx, store, dialogs });
+    const generalSettingsApi = createGeneralSettings({ ctx, dialogs, systemNotificationApi: options.systemNotificationApi });
 
     function initSettingsUI({ settingsModalApi }) {
-        const { documentRef, settingsModal, modelsList, state, showToast, saveState, windowRef } = ctx;
+        const { documentRef, settingsModal, modelsList, state, windowRef } = ctx;
         const refreshModels = () => {
             setup.render();
             modelSettingsApi.updateAllNodeModelDropdowns();
         };
         setup = createProviderWorkspace(ctx, store, dialogs, modelSettingsApi);
         const removal = createSettingsRemoval(ctx, store, refreshModels);
-        mountModelLibrary(ctx, refreshModels);
+        refreshLibrary = mountModelLibrary(ctx, refreshModels);
         const backdropDismissal = createBackdropDismissalGuard({
             overlay: settingsModal,
             panel: settingsModal.querySelector('.modal-panel')
@@ -84,6 +68,7 @@ export function createSettingsControllerApi(options) {
 
         const closeCoordinator = createSettingsCloseCoordinator({
             closeTopSettingsOverlay: dialogs.closeTopSettingsOverlay,
+            busy: () => setup.busy,
             closeSettingsOverlays: () => {
                 removal.reset();
                 setup.reset();
@@ -92,10 +77,7 @@ export function createSettingsControllerApi(options) {
             closeSettingsModal: () => settingsModalApi.closeSettingsModal(),
             pauseNotificationAudio: () => state.notificationAudio?.pause()
         });
-        const requestCloseSettings = (options) => {
-            if (setup.busy) return { closed: false };
-            return closeCoordinator.requestCloseSettings(options);
-        };
+        const { requestCloseSettings } = closeCoordinator;
         const handleEscape = () => {
             const matches = documentRef.getElementById('provider-matches');
             if (matches && !matches.hidden) {
@@ -103,7 +85,7 @@ export function createSettingsControllerApi(options) {
                 documentRef.getElementById('provider-search').focus();
                 return { closed: false, overlayClosed: true };
             }
-            return dialogs.closeTopSettingsOverlay() ? { closed: false, overlayClosed: true } : requestCloseSettings();
+            return closeCoordinator.handleEscape();
         };
         function focusConfigurationTarget(target = {}) {
             const model = state.models.find(m => m.id === target.modelId);
@@ -132,7 +114,6 @@ export function createSettingsControllerApi(options) {
             handleEscape
         };
 
-        // 协议编辑按钮
         documentRef.getElementById('btn-settings').addEventListener('click', () => settingsModalApi.openSettingsModal());
         documentRef.getElementById('settings-close').addEventListener('click', () => {
             requestCloseSettings();
@@ -174,8 +155,7 @@ export function createSettingsControllerApi(options) {
         checkNetworkConnectivity: proxyNetworkSettingsApi.checkNetworkConnectivity,
         checkNetworkProxyMismatch: proxyNetworkSettingsApi.checkNetworkProxyMismatch,
         syncProxyToServer: proxyNetworkSettingsApi.syncProxyToServer,
-        collapseAllConfigCards,
-        renderProviders: () => setup?.render(),
+        renderProviders: () => { refreshLibrary?.(); setup?.render(); },
         renderModels: () => setup?.render(),
         playNotificationSound: generalSettingsApi.playNotificationSound,
         renderGeneralSettings: generalSettingsApi.renderGeneralSettings,

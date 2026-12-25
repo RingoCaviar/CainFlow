@@ -53,7 +53,7 @@
     white-space: nowrap;
 }
 
-.setup-next, .setup-result, .catalog-actions, .bulk-actions {
+.catalog-actions, .bulk-actions {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -62,27 +62,19 @@
     line-height: 1.5;
 }
 
-.setup-next > span, .setup-result > div, .catalog-actions > span {
+.catalog-actions > span {
     flex: 1 1 140px;
     overflow-wrap: anywhere;
 }
 
-.setup-next, .catalog-actions {
+.catalog-actions {
     border-top: 1px solid var(--settings-dialog-divider);
     padding-top: 10px;
 }
 
 .catalog-actions { padding: 12px 18px; }
 .catalog-actions > span { text-align: right; flex-basis: 78px; }
-.setup-result { padding: 12px; margin-bottom: 10px; background: var(--panel-accent-bg); border-radius: 10px; }
-.setup-result p { margin: 3px 0 0; }
-.setup-next > span, .setup-summary { color: var(--text-secondary); font-size: 12px; }
-.setup-summary { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.model-allow { align-self: flex-start; max-width: 100%; }
 .card-btn-fetch-models:disabled { opacity: .45; cursor: not-allowed; }
-.provider-advanced summary { cursor: pointer; color: var(--text-link); font-size: 13px; }
-.provider-advanced[open] summary { margin-bottom: 10px; }
-.provider-advanced .provider-toggle-row { margin-top: 8px; }
 .key-replace {
     position: absolute;
     inset: 2px 6px 2px auto;
@@ -95,19 +87,9 @@
 }
 .catalog-select, .bulk-actions label { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; cursor: pointer; }
 .catalog-check, .bulk-actions input { width: 16px; height: 16px; accent-color: var(--text-link); }
-.is-selecting .card-header > .bulk-pick { width: 17px; height: 17px; flex: none; accent-color: var(--text-link); }
-.is-selecting :is(.card-drag-handle, .card-btn-delete) { display: none !important; }
-.setup-next .card-btn-fetch-models { height: 32px; }
-html:root #settings-modal.modal-overlay .setup-next .card-fetch-icon { display: none; }
-html:root #settings-modal.modal-overlay .setup-next .card-fetch-label { display: inline; }
 #settings-modal:has(#settings-tab-api.active) :is(.footer-left, #btn-factory-reset) { display: none; }
 #settings-modal:has(#settings-tab-api.active) .modal-footer { justify-content: flex-end; }
 #settings-tab-api .settings-toolbar { flex-wrap: wrap; gap: 8px; }
-#settings-tab-api:has(.provider-config-card:not(.is-collapsed) .setup-manual:not([hidden])) #btn-add-model {
-    display: none;
-}
-.provider-advanced .settings-toggle-row { justify-content: flex-start; font-size: 13px; margin-bottom: 8px; }
-.provider-advanced .setup-no-key { width: 16px; height: 16px; }
 .key-replace { font-size: 13px; }
 #settings-tab-api [hidden], .catalog-actions [hidden] { display: none !important; }
 .provider-tools { margin-bottom: 16px; }
@@ -138,13 +120,8 @@ html:root #settings-modal.modal-overlay .setup-next .card-fetch-label { display:
 }
 #app-action-dialog .dialog-style-1-note { white-space: pre-line; }
 @media (max-width: 640px) {
-    .setup-next > span, .setup-result > div { flex-basis: 100%; }
-    .setup-next, .setup-result { justify-content: flex-end; }
     .catalog-actions { padding: 10px; gap: 6px; }
     .catalog-actions > span { flex: auto; font-size: 12px; }
-    .api-config-card .card-header:has(.setup-summary) { flex-wrap: wrap; }
-    .setup-summary { order: 5; flex-basis: 100%; padding-left: 24px; }
-    .setup-summary:empty { display: none; }
 }
 
 .settings-toolbar-title {
@@ -434,182 +411,6 @@ html:root #settings-modal.modal-overlay .setup-next .card-fetch-label { display:
     line-height: 1.6;
 }
 
-.provider-multiselect {
-    position: relative;
-}
-
-#models-list .api-config-card {
-    z-index: 0;
-    overflow: visible;
-}
-
-#providers-list .provider-config-card.is-collapsed,
-#models-list .model-config-card.is-collapsed {
-    cursor: pointer;
-}
-
-#providers-list .provider-config-card.is-collapsed .card-header,
-#models-list .model-config-card.is-collapsed .card-header {
-    min-height: 28px;
-}
-
-#models-list .api-config-card:has(.provider-multiselect-trigger[aria-expanded="true"]) {
-    z-index: 20;
-}
-
-.provider-multiselect-trigger {
-    width: 100%;
-    min-height: 36px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 8px 10px;
-    border: 1px solid transparent;
-    border-radius: var(--radius-xs);
-    font-family: var(--font);
-    font-size: 12px;
-    text-align: left;
-    cursor: pointer;
-    transition: border-color var(--transition), background var(--transition);
-}
-
-.provider-multiselect-summary {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.provider-multiselect-caret {
-    flex: 0 0 auto;
-    width: 6px;
-    height: 6px;
-    margin: -3px 2px 0 0;
-    border: solid currentColor;
-    border-width: 0 1.5px 1.5px 0;
-    transform: rotate(45deg);
-}
-
-.provider-multiselect-panel {
-    position: absolute;
-    top: calc(100% + 6px);
-    left: 0;
-    right: 0;
-    z-index: 30;
-    max-height: min(280px, 42vh);
-    overflow-x: hidden;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-gutter: stable;
-    padding: 8px;
-    border: 1px solid transparent;
-    border-radius: 8px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.provider-multiselect-panel::-webkit-scrollbar {
-    width: 8px;
-}
-
-.provider-multiselect-panel.hidden {
-    display: none;
-}
-
-.provider-multiselect-panel-floating {
-    position: fixed;
-    left: 0;
-    top: 0;
-    right: auto;
-    width: var(--provider-panel-width, 240px);
-    z-index: var(--layer-modal-popover);
-}
-
-.provider-multiselect-option {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    position: relative;
-    min-height: 34px;
-    padding: 7px 9px;
-    border: 1px solid transparent;
-    border-radius: 7px;
-    font-family: var(--font);
-    font-size: 12px;
-    font-weight: 400;
-    line-height: 1.35;
-    cursor: pointer;
-    user-select: none;
-    transition: border-color var(--transition), background var(--transition);
-}
-
-.provider-multiselect-option::before {
-    content: "";
-    flex: 0 0 auto;
-    width: 17px;
-    height: 17px;
-    border: 1px solid transparent;
-    border-radius: 5px;
-    transition:
-        background var(--transition),
-        border-color var(--transition),
-        box-shadow var(--transition),
-        transform var(--transition);
-}
-
-.provider-multiselect-option[aria-selected="true"]::before,
-.provider-multiselect-option:has(input[type="checkbox"]:checked)::before {
-    transform: scale(1.02);
-}
-
-.provider-multiselect-option:hover {
-    transform: translateY(-1px);
-}
-
-.provider-multiselect-option:hover::before {
-    transform: translateY(-1px);
-}
-
-.provider-multiselect-option span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-#settings-modal .provider-multiselect-option input[type="checkbox"],
-.provider-multiselect-panel-floating .provider-multiselect-option input[type="checkbox"] {
-    position: absolute !important;
-    width: 1px !important;
-    height: 1px !important;
-    margin: 0 !important;
-    opacity: 0 !important;
-    pointer-events: none !important;
-    appearance: none !important;
-    -webkit-appearance: none !important;
-    border: 0 !important;
-}
-
-#settings-modal .provider-multiselect-option input[type="checkbox"]::after,
-.provider-multiselect-panel-floating .provider-multiselect-option input[type="checkbox"]::after {
-    content: none;
-}
-
-#settings-modal .provider-multiselect-option:hover input[type="checkbox"],
-.provider-multiselect-panel-floating .provider-multiselect-option:hover input[type="checkbox"] {
-    transform: none;
-}
-
-#settings-modal .provider-multiselect-option input[type="checkbox"]:checked::after,
-#settings-modal .provider-multiselect-option[aria-selected="true"] input[type="checkbox"]::after,
-.provider-multiselect-panel-floating .provider-multiselect-option input[type="checkbox"]:checked::after,
-.provider-multiselect-panel-floating .provider-multiselect-option[aria-selected="true"] input[type="checkbox"]::after {
-    content: none;
-}
-
 .settings-toggle-row {
     display: inline-flex;
     align-items: center;
@@ -620,27 +421,6 @@ html:root #settings-modal.modal-overlay .setup-next .card-fetch-label { display:
 
 .settings-toggle-text {
     line-height: 1.4;
-}
-
-.provider-toggle-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-}
-
-.provider-toggle-row .endpoint-preview {
-    flex: 1;
-    min-width: 0;
-    font-size: 12px;
-    line-height: 1.5;
-    overflow-wrap: anywhere;
-}
-
-.provider-toggle-label {
-    flex-shrink: 0;
-    font-size: 12px;
-    white-space: nowrap;
 }
 
 #settings-modal .modal-panel {

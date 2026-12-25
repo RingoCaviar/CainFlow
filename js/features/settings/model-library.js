@@ -1,4 +1,4 @@
-import { createModelRegistry, emptyLibrary, flattenProfile, libraryPackage, previewLibrary, repairLibrarySubset, templateCatalog } from '../model-api/index.js';
+import { createModelRegistry, emptyLibrary, flattenProfile, libraryPackage, previewLibrary, repairLibrarySubset } from '../model-api/index.js';
 import { diskStorage } from '../../services/storage-documents.js';
 
 const pretty = value => JSON.stringify(value, null, 2);
@@ -6,7 +6,7 @@ const generic = 'builtin/generic-chat';
 const resourcesOf = state => state.modelLibrary?.resources ?? emptyLibrary();
 
 function deployments(models) {
-    return models.flatMap(model => (model.modelApi?.catalog?.deployments ?? [])
+    return models.filter(model => !model.providerModelId).flatMap(model => (model.modelApi?.catalog?.deployments ?? [])
         .filter(d => model.modelApi.bindings?.[d.providerId]?.deploymentId === d.id)
         .map(d => ({ model, d })));
 }
@@ -19,7 +19,7 @@ function capture(state) {
 export function projectLibrary(models, resources, settings) {
     const affected = [];
     const projected = models.map(model => {
-        if (!model.modelApi?.catalog) return model;
+        if (model.providerModelId || !model.modelApi?.catalog) return model;
         const catalog = structuredClone(model.modelApi.catalog);
         const profiles = new Map((catalog.profiles ?? []).filter(p => !model.modelApi.libraryIds?.includes(p.id)).map(p => [p.id, p]));
         for (const p of resources.profiles) profiles.set(p.id, p);
@@ -59,30 +59,13 @@ export async function applyLibrary(state, next, save, undo = false) {
     }
 }
 
-async function instantiate(state, template, save) {
-    const providerId = 'prov_' + crypto.randomUUID(), id = 'mod_' + crypto.randomUUID();
-    const catalog = templateCatalog(resourcesOf(state), template, providerId, id);
-    const deploymentId = catalog.deployments[0].id;
-    createModelRegistry(catalog).getCapabilities(deploymentId);
-    const provider = { id: providerId, endpoint: template.url, name: template.id, autoComplete: false,
-        type: 'openai', modelAccess: { targets: [] }, authMethod: template.authMethod };
-    const model = { id, providerIds: [providerId], providerId, taskType: 'chat', name: template.id,
-        protocol: 'openai', modelId: template.upstreamModelId,
-        modelApi: { catalog, bindings: { [providerId]: { deploymentId } } } };
-    state.providers.push(provider);
-    state.models.push(model);
-    try {
-        if (!await save()) throw new Error('无法保存模板部署');
-    } catch (error) {
-        state.providers.pop();
-        state.models.pop();
-        throw error;
-    }
-}
-
 export function mountModelLibrary({ documentRef: doc, state, saveState }, refresh) {
     const panel = doc.getElementById('model-library');
     if (!panel) return;
+    const showLegacyLibrary = () => {
+        panel.hidden = !state.modelLibrary && !deployments(state.models).length;
+    };
+    showLegacyLibrary();
     const el = name => doc.getElementById('library-' + name);
     const json = el('json'), item = el('item'), report = el('report');
     async function persist() {
@@ -128,7 +111,6 @@ export function mountModelLibrary({ documentRef: doc, state, saveState }, refres
         choices = {};
         el('conflicts').replaceChildren();
         el('sources').textContent = '';
-        el('apply').textContent = selected?.template ? '创建未授权部署' : '确认应用';
         json.readOnly = !!selected?.template;
         if (selected?.d) {
             const { model, d } = selected;
@@ -168,19 +150,6 @@ export function mountModelLibrary({ documentRef: doc, state, saveState }, refres
         syncFields();
     });
     el('new').onclick = guard(() => { item.selectedIndex = rows.length - 1; load(); });
-    el('template').onclick = guard(() => {
-        item.selectedIndex = rows.length - 1;
-        load();
-        json.value = pretty(libraryPackage({
-            profiles: [],
-            protocols: [{ id: 'user/chat', revision: 1, adapter: 'openai-chat',
-                encodes: ['chat', 'instructions', 'temperature', 'maxOutputTokens', 'stream'] }],
-            templates: [{ id: 'user/relay', revision: 1, protocolId: 'user/chat', authMethod: 'bearer',
-                profileId: generic, url: 'https://relay.invalid/v1/chat/completions', upstreamModelId: 'model-id' }]
-        }));
-        json.closest('details').open = true;
-        syncFields();
-    });
     json.oninput = () => { invalidate(); choices = {}; el('conflicts').replaceChildren(); };
     json.onchange = guard(syncFields);
     el('overrides').onchange = invalidate;
@@ -227,7 +196,9 @@ export function mountModelLibrary({ documentRef: doc, state, saveState }, refres
         const link = doc.createElement('a');
         link.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
         link.download = 'model-library.json';
+        doc.body?.appendChild(link);
         link.click();
+        link.remove();
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     });
     el('subset').onclick = guard(() => {
@@ -249,8 +220,10 @@ export function mountModelLibrary({ documentRef: doc, state, saveState }, refres
         const next = structuredClone(capture(state));
         const lines = [];
         if (selected?.template) {
-            lines.push('将新建供应商与模型，请另行授权', selected.template.url);
-        } else if (selected?.d) {
+            report.textContent = '旧模板仅供查看和导出。请在供应商下添加模型。';
+            return;
+        }
+        if (selected?.d) {
             const edit = JSON.parse(json.value);
             const setting = next.settings.find(s => s.id === selected.d.id && s.modelId === selected.model.id);
             Object.assign(setting, { profileId: edit.profileId, overrides: edit.overrides });
@@ -284,8 +257,7 @@ export function mountModelLibrary({ documentRef: doc, state, saveState }, refres
         if (pending?.original !== pretty(capture(state))) throw new Error('配置已变更，请重新预检');
         el('apply').disabled = true;
         el('undo').disabled = true;
-        if (selected?.template) await instantiate(state, selected.template, persist);
-        else await applyLibrary(state, pending.next, persist);
+        await applyLibrary(state, pending.next, persist);
         refresh();
         render();
         report.textContent = '已应用';
@@ -297,4 +269,5 @@ export function mountModelLibrary({ documentRef: doc, state, saveState }, refres
         render();
         report.textContent = '已撤销';
     });
+    return showLegacyLibrary;
 }

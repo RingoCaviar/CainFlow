@@ -352,6 +352,8 @@ test('catalog keeps cross-filter selection and persists 18 ready and 2 pending m
         await click('#btn-settings');
         await click('#btn-add-provider');
         assert.equal(await app.evaluate("document.querySelector('[data-field=endpoint]').value"), '');
+        assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#provider-connection input')].map(i=>[i.labels[0].textContent.trim(),i.type])"),
+            [['供应商名称', 'text'], ['服务地址', 'url'], ['API 密钥', 'password']]);
         const data = {name:'本机测试', endpoint, apikey:'fixture-guide'};
         await fillConnection(app, data);
         await app.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 800, deviceScaleFactor: 1, mobile: false });
@@ -377,6 +379,16 @@ test('catalog keeps cross-filter selection and persists 18 ready and 2 pending m
         const saved = await app.evaluate("fetch('/api/storage/documents/session').then(r=>r.json()).then(r=>r.value)");
         assert.doesNotMatch(JSON.stringify(saved), /fixture-guide/);
         assert.equal(saved.models.length, 20);
+        assert.equal(saved.providers[0].modelAccess.targets.some(t => t.operation === 'protocol-test'), false);
+        const models = "#models-list .provider-model";
+        await click(models + ' button');
+        assert.equal(await app.evaluate("document.querySelector('.provider-model button').getAttribute('aria-expanded')"), 'true');
+        assert.doesNotMatch(await app.evaluate("document.getElementById('models-list').innerHTML"),
+            /data-field="(?:agentSearch|autoCompactTokenLimit)"|思考兼容方式|默认思考设置|provider-multiselect|model-allow/);
+        await app.evaluate("document.querySelector('.provider-model input').select()");
+        assert.equal(await app.evaluate("document.querySelectorAll('.provider-model [aria-expanded=true]').length"), 1);
+        await click(models + ' button');
+        assert.equal(await app.evaluate("document.querySelector('.provider-model button').getAttribute('aria-expanded')"), 'false');
         assert.equal(saved.models.filter(m=>m.modelApi?.bindings[saved.providers[0].id].authorization.targets.length).length, 18);
         assert.equal(await app.evaluate("document.querySelector('#models-list').innerText.match(/待补充/g)?.length"), 2);
         await click('.key-replace');
