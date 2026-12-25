@@ -58,10 +58,23 @@ test('a storage failure or damaged backup aborts the whole import before writing
     await assert.rejects(importProviderSession(storage, 'session', list, assert.fail), /停止导入/);
 });
 
+test('damaged configuration collections cannot be mistaken for a session without providers', async () => {
+    const read = data => importProviderSession({ getItem: () => JSON.stringify(data), setItem: assert.fail },
+        'session', list, assert.fail);
+    for (const data of [{ providers: {}, models: [] }, { providers: [], models: 'corrupt' },
+        { providers: [], models: [], modelMigration: { schemaVersion: 99 } }]) {
+        await assert.rejects(read(data), /停止导入/);
+    }
+    await read({ nodes: [], apiConfigs: [] });
+    await read({ providers: [], models: [] });
+});
+
 test('resuming another site neither restores deleted targets nor overwrites newer protocols', async () => {
     const providers = ['a', 'b', 'pending'].map(id => provider(id, 'https://example.invalid'));
-    const nodes = [{ mediaTaskBinding: { providerId: 'pending' } }];
-    let raw = JSON.stringify({ providers, nodes, models: [model('shared', 'a', 'b'), model('later', 'pending')] });
+    const pending = { providerId: 'pending', remoteTaskId: 'in-flight', generation: 'running' };
+    const nodes = [{ mediaTaskBinding: { providerId: 'a', publication: 'completed', earlier: [pending] } }];
+    let raw = JSON.stringify({ providers, nodes: [], workflowTabs: [{ data: { nodes } }],
+        models: [model('shared', 'a', 'b'), model('later', 'pending')] });
     const storage = { getItem: () => raw, setItem: (_, value) => { raw = value; }, waitForKey() {} };
     const staged = [];
     const bridge = async ({ data }) => {
@@ -75,7 +88,9 @@ test('resuming another site neither restores deleted targets nor overwrites newe
     const changed = state.models[0];
     Object.assign(changed, { protocol: 'responses', protocolId: 'openai-responses' });
     await commitCutover(state, previewCutover(state, list, 'b'), bridge, () => true, '', { guided: true, atomic: true });
-    state.nodes[0].mediaTaskBinding.publication = 'completed';
+    assert.deepEqual(state.workflowTabs[0].data.nodes, nodes);
+    assert.deepEqual(staged, ['a', 'b', 'b']);
+    state.workflowTabs[0].data.nodes[0].mediaTaskBinding.earlier[0].publication = 'completed';
     raw = JSON.stringify(state);
     staged.length = 0;
     await importProviderSession(storage, 'session', list, bridge);

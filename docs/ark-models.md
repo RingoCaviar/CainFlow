@@ -1,6 +1,12 @@
 # 在 CainFlow 中使用火山方舟模型
 
-## 配置供应商与模型
+## 新建连接
+
+在「设置 → 供应商与模型」填写服务地址和密钥。获取列表或手动添加模型，按用途选择与服务匹配的内置协议。若没有等价的协议，请保留原配置和已有任务，参见[升级与恢复](architecture/model-api/migration.md#旧配置启动导入)。目录中出现模型只表示站点返回了该记录。
+
+## 旧版专用配置
+
+以下说明用于核对旧版工作流中的方舟专用格式和参数。新版设置仅显示当前发布的协议。
 
 1. 在供应商设置中填入 `https://ark.cn-beijing.volces.com/api/v3` 和方舟 API Key，开启「自动补全」。CainFlow 会按模型的兼容格式补全接口路径。[方舟鉴权与服务地址](https://docs.volcengine.com/docs/ark/base-url-and-authentication?lang=zh)
 2. 从供应商获取模型时，CainFlow 会使用方舟返回的模型领域和输入模态填写用途与兼容格式。也可手动添加模型，选择用途和与方舟接口对应的兼容格式。[模型目录 API](https://docs.volcengine.com/docs/ark/models-api?lang=zh) · [方舟模型列表](https://docs.volcengine.com/docs/ark/model-list?lang=zh)

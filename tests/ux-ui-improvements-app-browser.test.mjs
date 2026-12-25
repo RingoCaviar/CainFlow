@@ -335,6 +335,9 @@ test('settings forms reflow, expose labels and keep navigation visible after scr
         const help = await app.evaluate("(()=>{const body=document.querySelector('#api-settings-help-dialog .api-settings-help-body');return {text:body.textContent,fits:body.scrollWidth<=body.clientWidth+1}})()");
         assert.doesNotMatch(help.text, /常规设置\s*>\s*安全|允许内网\s*\/\s*本地/);
         assert.match(help.text, /代理设置/);
+        assert.match(help.text, /可选用.*调用成功/);
+        assert.match(help.text, /批量管理/);
+        assert.match(help.text, /恢复原任务/);
         assert.equal(help.fits, true, 'help text remains readable without sideways scrolling');
     });
 });

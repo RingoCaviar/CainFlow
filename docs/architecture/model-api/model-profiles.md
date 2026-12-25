@@ -44,7 +44,7 @@
 
 ## 能力库与导入
 
-阶段 6 在「设置 → API 相关 → 模型能力库与配置包」提供[编辑器](../../../js/features/settings/model-library.js)。先选择部署或共享配置，修改思考等高级字段时展开 JSON。表单支持配置 ID、流式响应、温度和输出上限。单部署草稿只改 profileId 和 overrides。可展开查看当前各端点的能力、来源和限制。
+「设置 → 供应商与模型 → 高级管理 · 模型能力库与配置包」提供[编辑器](../../../js/features/settings/model-library.js)。先选择部署或共享配置，修改思考等高级字段时展开 JSON。表单支持配置 ID、流式响应、温度和输出上限。单部署草稿只改 profileId 和 overrides。可展开查看当前各端点的能力、来源和限制。
 
 [配置包](../../../js/features/model-api/profiles/library.js)使用 `format = cainflow.model-library`、`schemaVersion = 1`、metadata、dependencies 和 resources。resources 下的 profiles、protocols、templates 分别存放共享配置、使用已注册适配器的协议声明和公开供应商模板。新建模板提供不可联网的示例地址。默认导出整个库及依赖，模板部署差异须勾选。模板创建独立的未授权供应商和部署，须通过[本机授权](migration.md)启用。
 

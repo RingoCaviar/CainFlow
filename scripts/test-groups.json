@@ -581,13 +581,17 @@
     "tests/model-media-tasks.test.mjs": {"tier": "integration", "groups": ["media", "workflow"], "sources": ["js/features/model-api/media/tasks.js", "js/features/execution/media-task-runtime.js", "js/features/execution/async-media-execution.js", "js/features/canvas-mcp/saved-canvas-provider-execution.js", "js/features/canvas-mcp/saved-canvas-worker.mjs", "js/features/workflow/workflow-runtime-manager.js"]},
     "tests/model-api-boundaries.test.mjs": {"tier": "fast", "groups": ["protocol"]},
     "tests/model-runtime-canvas.test.mjs": {"tier":"integration","groups":["canvas","agent","protocol"],"sources":["js/features/canvas-mcp/saved-canvas-worker.mjs"]},
+    "tests/provider-protocol-cutover.test.mjs": {
+      "tier": "integration", "groups": ["settings", "protocol"],
+      "sources": ["tests/fixtures/model-api/relay-copies.json", "js/features/settings/model-cutover.js", "js/features/model-api/protocols/catalog.js", "js/features/execution/model-runtime.js"]
+    },
     "tests/model-provider-onboarding.test.mjs": {
       "tier": "integration", "groups": ["settings", "protocol", "agent", "canvas"],
       "sources": ["js/features/settings/model-cutover.js", "js/features/execution/model-runtime.js", "js/features/prompt-agent/prompt-agent-model.js", "js/features/canvas-mcp/saved-canvas-provider-execution.js", "js/features/canvas-mcp/saved-canvas-worker.mjs", "backend/routes/model_routes.py", "backend/services/model_gateway.py", "backend/services/model_credentials.py"]
     },
     "tests/model-provider-onboarding-app-browser.test.mjs": {
       "tier": "browser", "groups": ["settings", "protocol", "nodes"],
-      "sources": ["js/features/settings/model-settings.js", "js/features/settings/provider-settings.js", "js/features/settings/provider-setup.js", "js/features/settings/provider-import.js", "js/features/settings/provider-workspace.js", "js/features/settings/provider-models.js", "js/nodes/provider-picker.js", "js/features/settings/settings-removal.js", "js/features/settings/model-cutover.js", "js/features/execution/model-runtime.js", "backend/services/storage_service.py"]
+      "sources": ["js/app/bootstrap-impl.js", "js/services/storage-documents.js", "js/features/settings/model-settings.js", "js/features/settings/provider-settings.js", "js/features/settings/provider-setup.js", "js/features/settings/provider-import.js", "js/features/settings/provider-workspace.js", "js/features/settings/provider-models.js", "js/nodes/provider-picker.js", "js/features/settings/settings-removal.js", "js/features/settings/model-cutover.js", "js/features/execution/model-runtime.js", "backend/services/storage_service.py"]
     },
     "tests/model-runtime-access.test.mjs": {"tier":"integration","groups":["protocol","settings","canvas"],"sources":["js/features/execution/provider-access.js","js/features/execution/async-media-execution.js","js/features/settings/protocol-developer-panel.js"]},
     "tests/provider-import-recovery.test.mjs": {"tier": "integration", "groups": ["settings", "protocol"], "sources": ["js/features/settings/provider-import.js", "backend/services/model_credentials.py", "backend/services/storage_service.py"]},
@@ -765,7 +769,7 @@
     "tests/startup-reload-app-browser.test.mjs": {"tier": "browser", "groups": ["workflow"]},
     "tests/startup-shell-lifecycle.test.mjs": {"tier": "integration", "groups": ["workflow"]},
     "tests/static-http-connections.test.mjs": {"tier": "browser", "groups": ["canvas"]},
-    "tests/storage-documents.test.mjs": {"tier": "fast", "groups": ["workflow"], "sources": ["js/features/prompts/prompt-library-store.js"]},
+    "tests/storage-documents.test.mjs": {"tier": "fast", "groups": ["workflow"], "sources": ["js/features/prompts/prompt-library-store.js", "js/services/storage-documents.js"]},
     "tests/surface-coordinator-browser.test.mjs": {"tier": "browser", "groups": ["ui"]},
     "tests/system-notification-service.test.mjs": {"tier": "fast", "groups": ["ui"]},
     "tests/temporary-connection-direction.test.mjs": {"tier": "fast", "groups": ["canvas"]},
@@ -871,7 +875,7 @@
     "tests/workflow-visible-node-layout.test.mjs": {"tier": "fast", "groups": ["workflow", "nodes", "canvas", "ui"]},
     "tests/workspace-mode-controller.test.mjs": {"tier": "fast", "groups": ["canvas"]},
     "tests/workspace-polish-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "ui"]},
-    "tests/ux-ui-improvements-app-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "ui", "settings", "workflow", "nodes"], "sources": ["css/components/form-controls.css", "js/features/help/help-panel.js", "js/features/prompt-agent/prompt-agent-controller.js", "js/features/ui/workflow-toolbar-status.js"]},
+    "tests/ux-ui-improvements-app-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "ui", "settings", "workflow", "nodes"], "sources": ["css/components/form-controls.css", "js/features/help/help-panel.js", "js/features/settings/settings-dialogs.js", "js/features/prompt-agent/prompt-agent-controller.js", "js/features/ui/workflow-toolbar-status.js"]},
     "tests/model-configuration-readiness.test.mjs": {"tier": "fast", "groups": ["nodes", "settings", "workflow"]}
   }
 }

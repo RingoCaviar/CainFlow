@@ -2241,7 +2241,9 @@ function getStartupControllerApi() {
                 try {
                     await settingsControllerApi.importProviders(diskStorage, STORAGE_KEY);
                 } catch {
-                    showToast('供应商配置导入未完成，请检查本机存储。', 'warning');
+                    // Per-site repairs are already isolated by the importer. A failed
+                    // transaction must leave session autosave disabled until reload.
+                    throw new Error('供应商配置导入未完成，已停止写入。请检查本机存储后重新加载。');
                 }
                 return projectIoFeature.loadState(...args);
             },

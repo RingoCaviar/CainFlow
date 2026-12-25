@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, writeFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
-import { withAppBrowser } from './helpers/model-browser.mjs';
+import { withAppBrowser, expectToastDuring } from './helpers/model-browser.mjs';
 
 test('asset kit displays managed images and inserts an independently owned file with undo', { timeout: 60000 }, async () => {
     const png = await readFile(new URL('./fixtures/reference-red.png', import.meta.url));
@@ -49,12 +49,12 @@ test('asset kit displays managed images and inserts an independently owned file 
         await app.waitFor("document.querySelector('.asset-kit-drag b')?.textContent === '3 项'");
         await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 266, y: 218, buttons: 1, button: 'left' });
         assert.equal(await app.evaluate("document.querySelector('.asset-kit-drag').getBoundingClientRect().left"), 276);
-        await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 266, y: 218, button: 'left', clickCount: 1 });
+        await expectToastDuring(app, '已插入素材', () =>
+            app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 266, y: 218, button: 'left', clickCount: 1 }));
         await app.waitFor("document.querySelectorAll('#nodes-layer .node').length === 3 && !document.querySelector('.asset-kit-drag')");
         const rect = await app.evaluate("document.querySelector('#nodes-layer .node').getBoundingClientRect().toJSON()");
         assert.ok(Math.abs(rect.x - 266) < 3 && Math.abs(rect.y - 218) < 3, JSON.stringify(rect));
         assert.equal(await app.evaluate("document.querySelectorAll('.asset-kit-item.selected').length"), 3);
-        await app.waitFor("document.querySelector('#toast-container')?.textContent.includes('已插入素材')");
         await app.evaluate("document.getElementById('asset-kit-close').click()");
         await app.evaluate("document.getElementById('canvas-container').dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true,cancelable:true}))");
         await app.waitFor("document.querySelectorAll('#nodes-layer .node').length === 0");

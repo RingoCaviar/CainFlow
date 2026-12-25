@@ -24,8 +24,8 @@ test('Ark discovery uses v3 and maps opaque IDs from the advertised model domain
     ]);
 });
 
-async function fetchCatalog(provider, routes) {
-    const state = { providers: [provider], models: [], proxy: { enabled: false } };
+function catalogFixture(providers, routes) {
+    const state = { providers, models: [], proxy: { enabled: false } };
     const dialog = { query: 'gemini' };
     const requests = [];
     const providerSettings = createProviderSettings({ ctx: { state }, store: {}, dialogs: {}, getDeps: () => ({}) });
@@ -35,7 +35,7 @@ async function fetchCatalog(provider, routes) {
             fetchImpl: async (url, options) => {
                 const request = JSON.parse(options.body);
                 requests.push(request);
-                const payload = routes(request);
+                const payload = await routes(request);
                 return new Response(JSON.stringify(payload || { error: 'unavailable' }), { status: payload ? 200 : 404 });
             },
             windowRef: { AbortController, setTimeout, clearTimeout },
@@ -46,9 +46,30 @@ async function fetchCatalog(provider, routes) {
         providerSettings,
         getDeps: () => ({})
     });
+    return { requests, dialog, settings };
+}
+
+async function fetchCatalog(provider, routes) {
+    const { requests, dialog, settings } = catalogFixture([provider], routes);
     await settings.fetchProviderModels(provider.id);
     return { requests, dialog };
 }
+
+test('a late catalog cannot replace results after switching providers', async () => {
+    const providers = ['a', 'b'].map(id => ({ id, type: 'openai', endpoint: 'https://' + id + '.test', apikey: 'fake-' + id }));
+    const late = Promise.withResolvers();
+    const { settings, requests, dialog } = catalogFixture(providers, request =>
+        new URL(request.url).hostname === 'a.test' ? late.promise : { data: [{ id: 'current' }] });
+    const first = settings.fetchProviderModels('a');
+    await settings.fetchProviderModels('b');
+    assert.equal(dialog.providerId, 'b');
+    assert.deepEqual(dialog.models.map(row => row.id), ['current']);
+    late.resolve({ data: [{ id: 'other-site' }] });
+    await first;
+    assert.equal(dialog.providerId, 'b');
+    assert.deepEqual(dialog.models.map(row => row.id), ['current']);
+    assert.deepEqual(requests.map(request => new URL(request.url).hostname), ['a.test', 'b.test']);
+});
 
 test('a relay saved with the default Google type merges both catalogs and follows Gemini pages', async () => {
     const provider = {

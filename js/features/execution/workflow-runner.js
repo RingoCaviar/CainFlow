@@ -1701,6 +1701,9 @@ export function createWorkflowRunnerApi({
 
     function requiresExplicitRetry(node, error) {
         if (error?.modelApiFailure) return true;
+        // Creative stages select their own models. Replaying the whole node after
+        // parsing or persistence fails can repeat a completed, billable request.
+        if (['ProductRetouch', 'ECommerceImageSet', 'VisualStyle', 'VideoGenerate'].includes(node.type)) return true;
         const id = documentRef.getElementById(`${node.id}-apiconfig`)?.value || node.apiConfigId || node.data?.apiConfigId;
         return !!id && state.models?.some(model => model.id === id && model.providerModelId);
     }

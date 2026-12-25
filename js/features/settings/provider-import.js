@@ -83,12 +83,14 @@ export async function importProviderSession(storage, key, listUrl, bridge = crea
     const raw = storage.getItem(key);
     if (!raw) return;
     const data = JSON.parse(raw);
-    if (!Array.isArray(data?.providers) || !Array.isArray(data.models) || !data.providers.length) return;
     const imported = data.modelMigration?.providerImport;
-    if ((data.modelMigration && data.modelMigration.schemaVersion !== 1) ||
+    if ((data.providers != null && !Array.isArray(data.providers)) ||
+        (data.models != null && !Array.isArray(data.models)) ||
+        (data.modelMigration && data.modelMigration.schemaVersion !== 1) ||
         (imported && (imported.version !== 1 || !Array.isArray(imported.mapping)))) {
         throw new Error('无法读取旧配置，已停止导入');
     }
+    if (!data.providers?.length || !data.models) return;
     const refresh = new Set(data.models.filter(row => {
         const definition = protocolCatalog.get(row.protocolId);
         return row.providerModelId && definition && definition.version !== row.protocolVersion &&
@@ -102,7 +104,8 @@ export async function importProviderSession(storage, key, listUrl, bridge = crea
         (m.mediaProfiles || m.protocolVariant || m.variant || protocolCatalog.get(m.protocol)?.task !== m.taskType ||
         (m.protocol === 'openai' && getOpenAiImageCapabilities(m.modelId)) || m.taskType === 'video'));
     const protectedSites = new Set(pendingMedia.flatMap(getModelProviderIds));
-    for (const node of data.nodes || []) {
+    const openNodes = (data.workflowTabs || []).flatMap(tab => tab?.data?.nodes || []);
+    for (const node of [...(data.nodes || []), ...openNodes]) {
         const binding = node.mediaTaskBinding || node.data?.mediaTaskBinding;
         if (!binding) continue;
         for (const task of [binding, ...(binding.earlier || [])]) {

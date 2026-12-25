@@ -2,6 +2,19 @@
 
 [实施计划](implementation.md) · [项目测试规则](../../testing.md)
 
+## 供应商切换集成验收
+
+按[默认入口与停止条件](migration.md#默认入口与停止条件)核对每个入口。以下均使用隔离数据与虚构凭据，站点请求数不含本机配置、工作流保存和桥接通信。各样本独立统计。
+
+| 场景 | 样本及判据 |
+|---|---|
+| A 从空配置到交付 | [设置与节点](../../../tests/model-provider-onboarding-app-browser.test.mjs)手填模型，配置对话、保留待补充的生图，搜索、重载，节点与助手各交付一次。换站后未填新密钥时零请求，补填后仅新站收到一次目录请求。[目录时序](../../../tests/provider-model-list-url.test.mjs)验证旧站迟到的响应不能覆盖当前列表 |
+| A 三种布局和帮助 | [视频参数](../../../tests/provider-video-app-browser.test.mjs)核对内嵌、浮层、停靠的模型、时长和焦点。[设置帮助](../../../tests/ux-ui-improvements-app-browser.test.mjs)在 320 像素宽检查无横向溢出 |
+| B 两站协议差异 | [独立副本](../../../tests/provider-protocol-cutover.test.mjs)在测试进程用[完整 JSON](../../../tests/fixtures/model-api/relay-copies.json)替换副本清单。重启后两站各一次，同名模型分别发送 model 和 engine，读取 choices 和 result.answers。缺失协议时零新增请求 |
+| B 单次执行和任务恢复 | [专项工具](../../../tests/provider-creative-tools-app-browser.test.mjs)对照各阶段的预览、真实请求和保留成果。[精修故障](../../../tests/product-retouch-execution.test.mjs)开启自动重试，本地保存失败时分析、编辑和保存各一次。[组图](../../../tests/provider-image-groups-app-browser.test.mjs)和[视频](../../../tests/provider-video-app-browser.test.mjs)同时重启页面与服务，保留原索引、任务和资产 |
+| B 入口与诊断 | [双站对照](../../../tests/model-provider-onboarding.test.mjs)从每个入口分别执行预设请求，核对桌面、Agent 和 Worker 的编码、用量和权限。[请求诊断](../../../tests/provider-request-diagnostics.test.mjs)用 5 次调用覆盖成功、限流、流中断、敏感回显和重定向，读取报告不增加请求 |
+| C 中断与回退 | [读取失败](../../../tests/storage-documents.test.mjs)阻止把无效会话当成新安装。[混合旧库](../../../tests/provider-import-recovery.test.mjs)核对中断重入、局部损坏、工作流和后台标签的在途任务。[批量删除](../../../tests/model-provider-onboarding-app-browser.test.mjs)在真实删除后模拟协议升级，阻断首次写入后用启动恢复入口重载，核对删除记录与剩余站点，整个过程零上游请求 |
+
 ## 供应商引导验收
 
 [协议目录](../../../js/features/model-api/protocols/README.md)内的副本可改变相对路径、认证方式、请求字段名和结果路径。使用 [模型运行时样本](../../../tests/model-runtime.test.mjs)验证独立副本、无效定义和错误脱敏。使用 [媒体计划样本](../../../tests/model-media-plan.test.mjs)核对不再支持的显式质量和原默认值。两台本地服务在重启前均不接收生成请求。重启后甲站拒绝 10 秒，改成 5 秒再提交，乙站接受 10 秒，两站各轮询一次并各生成一张模拟图片，共七次请求。浏览器另行在开启自动重试时核对一次拒绝只提交一次。模拟服务仅验证路由、参数和状态，不代表真实上游的可用性或计费行为。
@@ -16,7 +29,7 @@
 
 两台[本机模拟服务](../../../tests/fixtures/model-api/relay.mjs)使用不同端口、路径和虚构凭据。新建模型在各自供应商下独立保存，上游 ID 可以相同。兼容用例同时保留旧多站绑定样本。
 
-1. 在「设置 → API 相关」添加两家供应商。分别添加相同原始 ID 的模型，启用对话并选择协议。检查显示名、站点、所选能力和原始 ID。
+1. 在「设置 → 供应商与模型」添加两家供应商。分别添加相同原始 ID 的模型，启用对话并选择协议。检查显示名、站点、所选能力和原始 ID。
 2. [浏览器用例](../../../tests/model-provider-onboarding-app-browser.test.mjs)从空配置开始，验证失焦保存、手填、目录选择、重启和单次调用。验证查看密钥的桌面权限和临时显示，不在日志中输出密钥。
 3. [跨入口用例](../../../tests/model-provider-onboarding.test.mjs)重启隔离后端，分别用完整 JSON 与 SSE 执行文本、Agent 和已保存画布。每种模式各 3 次请求。文本和 MCP 请求体与预览一致，正文及用量相同。Agent 返回经过解析的相同消息。MCP 从桌面已保存的文本节点读取绑定，`edit_canvas` 的显式模型选择仅适用于生图步骤。
 4. 预览后撤销新供应商的授权，三个入口都应失败，两台上游均无新增请求。手动选择原供应商仍能成功。[异步图片恢复](../../../tests/image-async-resume-app-browser.test.mjs)另行验证切换后只查原任务，不重新创建。

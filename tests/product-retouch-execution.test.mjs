@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { bindChat, fixtureGateway } from './fixtures/model-api/consumer.mjs';
 import test from 'node:test';
 import { createExecutionCoreApi } from '../js/features/execution/execution-core.js';
+import { createWorkflowRunnerApi } from '../js/features/execution/workflow-runner.js';
 import '../js/features/execution/protocols/openai.js';
 import '../js/features/execution/protocols/google.js';
 import '../js/features/execution/protocols/ttapi-openai.js';
@@ -105,13 +106,36 @@ function createRetouchFixture({
     });
     const execute = (image = original, signal) => core.executeNode(node, { image }, signal);
     return {
-        node, execute, requests, analysisRequests, logs, history, assets, saves, released, updates,
+        node, state, core, execute, requests, analysisRequests, logs, history, assets, saves, released, updates,
         getOutput: () => core.getCachedOutputValue(node, 'image'),
         setResponseData: data => { responseData = data; },
         setOnSave: callback => { onSave = callback; },
         setAnalyze: callback => { analyze = callback; }
     };
 }
+
+test('workflow auto retry never repeats retouch analysis or editing after local media persistence fails', async () => {
+    const { state, node, core, analysisRequests, requests, saves, setOnSave } = createRetouchFixture();
+    const noop = () => {};
+    const element = () => ({ dataset: {}, classList: { add: noop, remove: noop, toggle: noop },
+        querySelector: () => null, querySelectorAll: () => [], getBoundingClientRect: () => ({ width: 240 }),
+        setAttribute: noop, removeAttribute: noop, appendChild: noop, addEventListener: noop });
+    node.el = element();
+    state.nodes.set('source', { id: 'source', type: 'ImageImport', importMode: 'url', el: element(), data: {} });
+    state.connections.push({ id: 'ref', type: 'image', from: { nodeId: 'source', port: 'image' }, to: { nodeId: node.id, port: 'image' } });
+    Object.assign(state, { autoRetry: true, maxRetries: 1, selectedNodes: new Set([node.id]) });
+    setOnSave(() => []);
+    const runner = createWorkflowRunnerApi({ state, nodeConfigs: { ProductRetouch: { title: '精修', outputs: [{ name: 'image', type: 'image' }] } },
+        documentRef: { getElementById: () => null, querySelectorAll: () => [], createElement: element, addEventListener: noop,
+            defaultView: { requestAnimationFrame: callback => callback(), addEventListener: noop } },
+        confirmRef: () => true, normalizeRunOptions: core.normalizeRunOptions, resolveExecutionPlan: core.resolveExecutionPlan,
+        getCachedOutputValue: () => remoteOriginal, executeNode: core.executeNode, getActiveWorkflowId: () => 'workflow',
+        showToast: noop, addLog: noop, scheduleSave: noop, updatePortStyles: noop, getAbortMessage: () => '', playNotificationSound: noop });
+    await runner.runWorkflow({ mode: 'selected-only', selectedNodeIds: [node.id] });
+    assert.match(node.executionFailure?.message || '', /工作流媒体保存失败/);
+    assert.deepEqual([analysisRequests.length, requests.length, saves.length], [1, 1, 1]);
+    assert.deepEqual(node.data.productRetouchAnalysis, { prompt: advice });
+});
 
 test('product retouch analyzes the original before editing and exposes only the result downstream', async () => {
     const { node, execute, requests, analysisRequests, history, saves, updates, getOutput } = createRetouchFixture();

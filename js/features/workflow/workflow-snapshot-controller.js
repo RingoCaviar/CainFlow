@@ -94,8 +94,8 @@ export function createWorkflowSnapshotController({ getDocument, getWorkflowId, i
         if (busy) return;
         busy = true;
         try {
-            status.textContent = '';
-            await action();
+            status.textContent = action ? '' : '正在读取快照…';
+            if (action) await action();
             await refresh();
         } catch (error) {
             status.textContent = error.message;
@@ -105,7 +105,7 @@ export function createWorkflowSnapshotController({ getDocument, getWorkflowId, i
 
     async function refresh() {
         const data = await request('list', { document: current() });
-        if (data.manualLimitReached) status.textContent = '手动快照已达到 50 个，可以清理不再需要的里程碑。';
+        status.textContent = data.manualLimitReached ? '手动快照已达到 50 个，可以清理不再需要的里程碑。' : '';
         list.replaceChildren();
         if (!data.snapshots.length) append(list, 'p', '暂无快照');
         for (const item of data.snapshots) {
@@ -163,10 +163,11 @@ export function createWorkflowSnapshotController({ getDocument, getWorkflowId, i
     async function open() {
         if (busy) return;
         workflowId = getWorkflowId();
+        list.replaceChildren();
         modal.classList.remove('hidden');
         el('snapshot-name').value = new Date().toLocaleString();
         el('snapshot-description').value = '';
-        await perform(async () => {});
+        await perform();
     }
     el('btn-workflow-snapshots').addEventListener('click', open);
     el('btn-close-workflow-snapshots').addEventListener('click', close);

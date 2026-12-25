@@ -1,0 +1,16 @@
+[
+  {
+    "id": "blue-chat",
+    "name": "Blue Relay Chat",
+    "version": 1,
+    "task": "chat",
+    "adapter": "openai-chat",
+    "path": "/tenant/blue/dialogue:generate",
+    "method": "POST",
+    "auth": "bearer",
+    "request": { "model": "engine" },
+    "output": { "choices": "result.answers" },
+    "encodes": ["chat", "instructions"],
+    "completion": "terminal"
+  }
+]

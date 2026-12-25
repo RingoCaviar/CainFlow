@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reloadAppBrowser, withAppBrowser } from './helpers/app-browser.mjs';
+import { reloadAppBrowser, waitForAutosave, withAppBrowser } from './helpers/app-browser.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 import { startRelay, alias, prompt, answer, route } from './fixtures/model-api/relay.mjs';
 
-test('node waits for a provider and model, then delivers once using the saved connection', {
+test('empty settings to node and Agent delivery uses the chosen connection once per entry', {
     skip: process.platform !== 'win32', timeout: 60000
 }, async t => {
     const { calls, originalOrigin } = await startRelay(t);
@@ -22,6 +22,12 @@ test('node waits for a provider and model, then delivers once using the saved co
         await click('input[data-task=chat]');
         await app.evaluate("const s=document.querySelector('select[data-task=chat]');s.value='openai-chat';s.dispatchEvent(new Event('change'))");
         await app.waitFor("document.querySelector('#models-list').getAttribute('aria-busy')==='false'");
+        await click('input[data-task=image]');
+        await app.waitFor("document.querySelector('#models-list').getAttribute('aria-busy')==='false'");
+        await app.evaluate("const query=document.querySelector('#provider-search');query.value='cedar.spring-07';query.dispatchEvent(new Event('input'))");
+        await click('#provider-matches button');
+        assert.equal(await app.evaluate("document.querySelector('select[data-task=chat]').value"), 'openai-chat');
+        assert.equal(await app.evaluate("document.querySelector('select[data-task=image]').value"), '');
         assert.equal(calls.length, 0);
         await click('#settings-close');
         await reloadAppBrowser(app);
@@ -39,6 +45,21 @@ test('node waits for a provider and model, then delivers once using the saved co
         await app.waitFor("!document.querySelector('#chat-response .chat-response-placeholder')");
         await click('#btn-settings');
         assert.match(await app.evaluate("document.querySelector('#models-list').innerText"), /调用成功/);
+        assert.match(await app.evaluate("document.querySelector('#models-list').innerText"), /生图 · 待补充/);
+        await click('#settings-close');
+        const selected = await app.evaluate("document.querySelector('#chat-apiconfig').value");
+        await click('#btn-prompt-agent');
+        await app.evaluate("document.querySelector('#prompt-agent-model').nextElementSibling.click()");
+        await click('#prompt-agent-model-menu [data-model-id="' + selected + '"]');
+        await app.evaluate(`(() => {
+            const field = document.querySelector('#prompt-agent-input');
+            field.value = ${JSON.stringify(prompt)};
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+            document.querySelector('#prompt-agent-send').click();
+        })()`);
+        await app.waitFor(`document.querySelector('#prompt-agent-messages').textContent.includes('${answer}') && document.querySelector('#prompt-agent-cancel').hidden`);
+        assert.deepEqual(calls.map(c => [c.path, c.authorized, c.body.model]),
+            Array(2).fill(['/v1/chat/completions', true, alias]));
     });
 });
 
@@ -116,33 +137,38 @@ async function fillConnection(app, values) {
 
 test('provider connection autosaves locally and only explicit actions expose a key', {
     skip: process.platform !== 'win32', timeout: 45000
-}, async () => {
+}, async t => {
+    const { origin, originalOrigin, calls } = await startRelay(t);
     await withAppBrowser({ providers: [], models: [], autoCheckUpdatesOnLoad: false }, async app => {
         const { click } = controls(app);
         await click('#btn-settings');
         assert.equal(await app.evaluate("document.querySelector('#settings-tab-button-api').textContent"), '供应商与模型');
         await click('#btn-add-provider');
-        await fillConnection(app, { name: '本机', endpoint: 'http://127.0.0.1:30111', apikey: 'fixture-key' });
+        await fillConnection(app, { name: '本机', endpoint: originalOrigin, apikey: 'fixture-prior' });
         await app.waitFor("document.querySelector('.key-reveal')?.checkVisibility()");
         await reloadAppBrowser(app);
         await click('#btn-settings');
         const value = "document.querySelector('#provider-connection [data-field=apikey]').value";
-        assert.doesNotMatch(await app.evaluate(value), /fixture-key/);
+        assert.doesNotMatch(await app.evaluate(value), /fixture-prior/);
         await click('.key-reveal');
-        await app.waitFor(value + " === 'fixture-key'");
+        await app.waitFor(value + " === 'fixture-prior'");
         await app.evaluate("Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>window.copied=text}})");
         await click('.key-copy');
-        await app.waitFor("window.copied==='fixture-key'");
+        await app.waitFor("window.copied==='fixture-prior'");
         await app.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 800, deviceScaleFactor: 1, mobile: false });
         assert.ok(await app.evaluate("document.querySelector('#provider-connection').scrollWidth<=document.querySelector('#provider-connection').clientWidth"));
         await click('.key-replace');
-        await fillConnection(app, { endpoint: 'http://127.0.0.1:30112' });
+        await fillConnection(app, { endpoint: origin });
+        await click('.card-btn-fetch-models');
         assert.match(await app.evaluate("document.querySelector('#provider-connection output').textContent"), /密钥/);
-        await fillConnection(app, { apikey: 'fixture-new' });
-        await app.waitFor("document.querySelector('.key-reveal')?.checkVisibility()");
+        assert.deepEqual(calls, []);
+        await fillConnection(app, { apikey: 'fixture-relay' });
+        await click('.card-btn-fetch-models');
+        await app.waitFor("document.querySelectorAll('.catalog-check').length === 1");
+        assert.deepEqual(calls, [{ site: 'relay', path: '/v1/models', method: 'GET', authorized: true }]);
         const saved = await app.evaluate("fetch('/api/storage/documents/session').then(r=>r.json()).then(r=>r.value)");
-        assert.doesNotMatch(JSON.stringify(saved), /fixture-key|fixture-new/);
-        assert.equal(saved.providers[0].endpoint, 'http://127.0.0.1:30112');
+        assert.doesNotMatch(JSON.stringify(saved), /fixture-prior|fixture-relay/);
+        assert.equal(saved.providers[0].endpoint, origin);
     });
 });
 
@@ -215,7 +241,13 @@ test('a failed batch deletion can be retried without moving a node to the same I
     const { session, calls, origin } = await startRelay(t);
     session.providers.push({ ...session.providers[0], id: 'relay', name: 'Other', endpoint: origin, apikey: 'fixture-relay' });
     session.models[0].providerIds.push('relay');
-    session.nodes = [{ id: 'chat', type: 'TextChat', apiConfigId: 'text', providerId: 'prior', prompt, x: 300, y: 150 }];
+    session.nodes = [
+        { id: 'chat', type: 'TextChat', apiConfigId: 'text', providerId: 'prior', prompt, x: 300, y: 150 },
+        { id: 'retouch', type: 'ProductRetouch', productRetouch: { analysisModelId: 'text', analysisProviderId: 'prior' }, x: 600, y: 150 },
+        { id: 'style', type: 'VisualStyle', styleModelId: 'text', styleProviderId: 'prior', x: 900, y: 150 },
+        { id: 'set', type: 'ECommerceImageSet', commerceImageSet: { plannerModelId: 'text', plannerProviderId: 'prior' }, x: 1200, y: 150 },
+        { id: 'other', type: 'VisualStyle', styleModelId: 'text', styleProviderId: 'relay', x: 900, y: 450 }
+    ];
     await withAppBrowser(session, async app => {
         const { click, accept, cancel, preview } = controls(app);
         const saved = () => app.evaluate("fetch('/api/storage/documents/session').then(r=>r.json()).then(r=>r.value)");
@@ -239,7 +271,7 @@ test('a failed batch deletion can be retried without moving a node to the same I
         await click('#providers-list .bulk-pick');
         const remove = () => click('#provider-batch .btn-danger');
         await remove();
-        assert.match(await preview(), /当前画布受影响节点 1 个/);
+        assert.match(await preview(), /当前画布受影响节点 4 个/);
         await cancel();
         assert.equal(await app.evaluate('window.removals'), 0);
         await remove();
@@ -256,6 +288,46 @@ test('a failed batch deletion can be retried without moving a node to the same I
         assert.ok(after.modelMigration.removed.includes('prior'));
         assert.equal(await app.evaluate("document.querySelector('#chat-apiconfig').value"), prior.id);
         assert.match(await app.evaluate("document.querySelector('#chat-model-picker summary').textContent"), /失效/);
+
+        // A subsequent protocol upgrade must preserve the deletion, even if the
+        // first session commit fails. Restart both processes on the same data.
+        await waitForAutosave(app);
+        const before = await saved();
+        const previousVersion = before.models[0].protocolVersion;
+        before.models[0].protocolVersion = 0;
+        await app.send('Page.navigate', { url: 'about:blank' });
+        await app.waitFor("location.href === 'about:blank'");
+        const url = app.server.baseUrl + '/api/storage/documents/session';
+        assert.ok((await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ value: before }) })).ok);
+        const { pid } = app.server;
+        await app.server.restart();
+        assert.notEqual(app.server.pid, pid);
+        const fault = await app.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+            window.sessionWrites = 0;
+            const realFetch = window.fetch;
+            window.fetch = (url, options) => {
+                if (url === '/api/storage/documents/session' && options?.method === 'PUT') {
+                    window.sessionWrites++;
+                    return Promise.resolve(new Response('', {status: 503}));
+                }
+                return realFetch(url, options);
+            };` });
+        await app.send('Page.navigate', { url: app.server.baseUrl });
+        await app.waitFor("window.__cainflowAppReady === false && document.querySelector('#startup-recovery')?.checkVisibility()");
+        assert.equal(await app.evaluate('window.sessionWrites'), 1);
+        assert.deepEqual(await saved(), before);
+        await app.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: fault.identifier });
+        await click('#startup-recovery > button');
+        await click('#startup-reload-dialog .btn-danger');
+        await app.waitFor("window.__cainflowAppReady === true");
+        const recovered = await saved();
+        assert.deepEqual(recovered.modelMigration.removed, before.modelMigration.removed);
+        assert.deepEqual(recovered.modelMigration.providerImport, before.modelMigration.providerImport);
+        assert.deepEqual(recovered.models.map(m => [m.id, m.providerId, m.protocolVersion]),
+            [[before.models[0].id, 'relay', previousVersion]]);
+        assert.deepEqual(recovered.providers.map(p => p.id), ['relay']);
+        assert.equal(await app.evaluate("document.querySelector('#chat-apiconfig').value"), prior.id);
         assert.deepEqual(calls, []);
     });
 });

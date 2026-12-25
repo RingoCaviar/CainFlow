@@ -2,6 +2,25 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createPromptLibraryApi } from '../js/features/prompts/prompt-library.js';
 
+test('unreadable session stops startup before an empty workspace can overwrite it', async t => {
+    const { diskStorage: storage } = await import('../js/services/storage-documents.js?failed-session');
+    let session;
+    const requests = [];
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+        requests.push(options?.method || 'GET');
+        return url.endsWith('/session') ? session : Response.json({ value: null });
+    });
+    for (session of [new Response('', { status: 503 }), new Response('invalid'), Response.json({ value: [] })]) {
+        await assert.rejects(storage.hydrate(), /已停止写入/);
+        assert.equal(storage.hydrated, false);
+    }
+    const original = { providers: [{ id: 'preserved' }], models: [] };
+    session = Response.json({ value: original });
+    await storage.hydrate();
+    assert.deepEqual(JSON.parse(storage.getItem('nodeflow_ai_state')), original);
+    assert.ok(requests.every(method => method === 'GET'));
+});
+
 test('disk storage facade hydrates and persists legacy synchronous keys', async () => {
     const calls = [];
     globalThis.fetch = async (url, options = {}) => {

@@ -52,9 +52,15 @@ class DiskStorageFacade {
         const results = await Promise.all(names.map(async (name) => {
             try {
                 const response = await fetch(`/api/storage/documents/${encodeURIComponent(name)}`, { cache: 'no-store' });
-                if (!response.ok) return [name, null];
-                return [name, (await response.json()).value];
+                if (!response.ok) throw new Error('读取失败');
+                const { value } = await response.json();
+                if (name === 'session' && value !== null && (typeof value !== 'object' || Array.isArray(value))) {
+                    throw new Error('会话格式无效');
+                }
+                return [name, value];
             } catch {
+                // Only a successful null session means a new installation.
+                if (name === 'session') throw new Error('无法读取本机会话，已停止写入。请检查本机存储后重新加载。');
                 return [name, null];
             }
         }));

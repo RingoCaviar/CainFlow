@@ -469,8 +469,8 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
             <div class="api-settings-help-panel" role="dialog" aria-modal="true" aria-labelledby="api-settings-help-title">
                 <div class="api-settings-help-header">
                     <div>
-                        <h3 id="api-settings-help-title">API 设置帮助</h3>
-                        <div class="api-settings-help-subtitle">从密钥到模型，完成配置后仍需验证 API 连接。</div>
+                        <h3 id="api-settings-help-title">供应商与模型帮助</h3>
+                        <div class="api-settings-help-subtitle">保存配置不会试运行。使用节点或助手时才会调用模型。</div>
                     </div>
                     <button type="button" class="api-settings-help-close" data-close-api-help="true" title="关闭">×</button>
                 </div>
@@ -478,31 +478,40 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
                     <section class="api-settings-help-section">
                         <h4>1. 创建或复制 API 密钥</h4>
                         <p>先到你的模型服务商控制台创建 API Key。常见位置是“API Keys”“开发者”“密钥管理”或“令牌”。复制后粘贴到 CainFlow 的“API 密钥”输入框。</p>
-                        <p>不要发给他人，也不要写进工作流文件或截图里。</p>
+                        <p>能操作已打开应用的人可以查看和复制密钥。分享屏幕前请收起密钥，不要写进工作流或截图。</p>
                     </section>
                     <section class="api-settings-help-section">
                         <h4>2. 设置 API 供应商</h4>
                         <ul>
-                            <li><strong>供应商名称：</strong>随便起一个好认的名字，例如 Gemini、OpenAI、公司网关。</li>
+                            <li><strong>供应商名称</strong> 建议用能区分服务站点的名字，例如公司网关。</li>
                             <li><strong>服务地址</strong> 填写完整的 HTTP 或 HTTPS 地址，例如 <code>https://api.openai.com</code>。</li>
                             <li><strong>API 密钥</strong> 填写服务商提供的密钥。离开输入框后自动保存到本机，默认打码。只在安全环境中查看或复制。更换站点时请重新填写。</li>
                         </ul>
                     </section>
                     <section class="api-settings-help-section">
                         <h4>3. 在当前供应商下添加模型</h4>
-                        <p>点击“获取模型列表”后勾选并确认。没有目录时可手动输入完整模型 ID，保留大小写和标点。在同一模型下可启用多个用途，分别选择协议。待补充的项目可以稍后再选。保存不会试运行。</p>
+                        <p>点击“获取模型列表”后勾选并确认。关闭列表会放弃本次选择。没有目录时点“手动添加”，输入完整模型 ID 后回车。请保留大小写和标点。</p>
+                        <p>展开一个模型，为对话、生图、视频分别勾选用途并选择协议。改动会自动保存。待补充的用途可以稍后再选。</p>
+                    </section>
+                    <section class="api-settings-help-section">
+                        <h4>4. 在节点和助手中选用</h4>
+                        <p>先选供应商，再选该用途下的模型。遇到同名模型，请核对站点。电商套图和产品精修的不同步骤可以分别选站点。</p>
                         <ul>
-                            <li>对话模型选择“对话”，用于 TextChat 等文本生成节点。</li>
-                            <li>图片模型选择“生图”，用于 ImageGenerate 等图片生成节点。</li>
-                            <li>视频模型选择“视频”，用于 VideoGenerate 等视频生成节点。</li>
-                            <li>OpenAI 兼容服务通常选 OpenAI 协议；Gemini 官方接口选 Gemini / Google 协议。</li>
+                            <li>获取列表只读取目录。“可选用”表示本地配置齐全。“调用成功”按站点、模型和用途分别记录交付时间。</li>
+                            <li>供应商拒绝所选值时，检查错误并自行修改后再运行。协议更新后，旧参数失效时需手动取消或改选。协议缺失时，回到模型设置为对应用途重选。</li>
+                            <li>停止等待后，远程任务可能继续计费。已有任务请优先恢复原任务，提交结果未知时先到原站点核对。</li>
                         </ul>
                     </section>
                     <section class="api-settings-help-section">
-                        <h4>4. 常见问题</h4>
+                        <h4>5. 升级与维护</h4>
+                        <p>升级时会自动导入可确认的配置。按提示为个别站点补填密钥或重选协议。请保留在途任务的原站点和模型，直到结果保存完成。</p>
+                        <p>在“批量管理”中选择管理供应商或当前供应商的模型。删除供应商会一并移除本机密钥和名下模型。仅删除模型会保留连接。确认前请检查受影响的节点。</p>
+                    </section>
+                    <section class="api-settings-help-section">
+                        <h4>6. 常见问题</h4>
                         <ul>
-                            <li>请求失败或超时：检查 API 地址、密钥、代理设置，以及供应商后台余额或权限。</li>
-                            <li>本地或局域网接口无法访问：确认服务已启动，检查 http/https 地址、端口和防火墙；需要直连时，在“代理设置”关闭“启用代理”。</li>
+                            <li>请求失败或超时时，检查 API 地址、密钥、代理设置，以及供应商后台余额或权限。</li>
+                            <li>本地或局域网接口无法访问时，确认服务已启动，检查地址、端口和防火墙。需要直连时，在“代理设置”关闭“启用代理”。</li>
                             <li>节点找不到模型时，在设置中按名称或模型 ID 搜索，检查供应商连接、模型用途和对应协议。删除配置后需重新选择。</li>
                         </ul>
                     </section>

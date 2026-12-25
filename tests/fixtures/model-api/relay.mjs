@@ -12,6 +12,12 @@ async function listen(t, calls, expected, path) {
     const relay = createServer(async (request, response) => {
         const chunks = [];
         for await (const chunk of request) chunks.push(chunk);
+        if (request.method === 'GET' && request.url === '/v1/models') {
+            const authorized = request.headers.authorization === 'Bearer fixture-' + expected;
+            calls.push({ site: expected, path: request.url, method: request.method, authorized });
+            if (!authorized) return response.writeHead(401).end();
+            return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ id: alias }] }));
+        }
         if (request.url.startsWith('/v1/videos') || request.url.startsWith('/v1/images/')) {
             const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
             const authorized = request.headers.authorization === 'Bearer fixture-' + expected;
@@ -39,7 +45,8 @@ async function listen(t, calls, expected, path) {
         const text = agent ? JSON.stringify({ intent: 'chat', message: answer }) : answer;
         if (!body.stream) {
             response.writeHead(200, { 'content-type': 'application/json' });
-            response.end(JSON.stringify({ choices: [{ message: { content: text }, finish_reason: 'stop' }], usage }));
+            const choices = [{ message: { content: text }, finish_reason: 'stop' }];
+            response.end(JSON.stringify(body.engine ? { result: { answers: choices }, usage } : { choices, usage }));
             return;
         }
         response.writeHead(200, { 'content-type': 'text/event-stream' });

@@ -1,7 +1,37 @@
 import { confirmAction } from '../ui/app-dialogs.js';
 import { getModelProviderIds } from '../execution/provider-request-utils.js';
+import { restoreProviderSelection } from '../model-api/index.js';
 import { providerModels } from './provider-models.js';
 import { saveAuthorizedSettings } from './model-cutover.js';
+
+function modelReferences(node, doc) {
+    const data = node.data || {};
+    const refs = [{
+        type: node.type,
+        providerId: doc.getElementById(node.id + '-provider')?.value || node.providerId || data.providerId,
+        apiConfigId: doc.getElementById(node.id + '-apiconfig')?.value || node.apiConfigId || data.apiConfigId
+    }];
+    if (node.type === 'ProductRetouch') {
+        const settings = data.productRetouch || {};
+        refs.push({ type: 'TextChat', providerId: settings.analysisProviderId, apiConfigId: settings.analysisModelId },
+            { type: 'ImageGenerate', providerId: settings.providerId, apiConfigId: settings.modelId });
+    } else if (node.type === 'ECommerceImageSet') {
+        const settings = data.commerceImageSet || {};
+        refs.push({ type: 'TextChat', providerId: settings.plannerProviderId, apiConfigId: settings.plannerModelId },
+            { type: 'ImageGenerate', providerId: settings.imageProviderId, apiConfigId: settings.imageModelId });
+    } else if (node.type === 'VisualStyle') {
+        refs.push({ type: 'TextChat', providerId: data.styleProviderId, apiConfigId: data.styleModelId });
+    }
+    const binding = data.mediaTaskBinding;
+    if (binding) {
+        for (const task of [binding, ...(binding.earlier || [])]) {
+            if (task.publication !== 'completed' && task.generation !== 'failed') {
+                refs.push({ type: node.type, providerId: task.providerId, apiConfigId: task.modelId });
+            }
+        }
+    }
+    return refs;
+}
 
 export function createSettingsRemoval({ state, documentRef: doc, saveState, showToast }, store, refresh) {
     const menu = doc.getElementById('provider-manage');
@@ -28,11 +58,10 @@ export function createSettingsRemoval({ state, documentRef: doc, saveState, show
         const groups = (deletingSites ? providers.flatMap(p => providerModels(state.models, p.id)) :
             providerModels(state.models, scope.site).filter(group => selected.has(group.id)));
         const ids = new Set(groups.flatMap(group => group.rows.map(row => row.id)));
-        const nodes = [...state.nodes.values()].filter(n => {
-            const site = doc.getElementById(n.id + '-provider')?.value || n.providerId || n.data?.providerId;
-            const model = doc.getElementById(n.id + '-apiconfig')?.value || n.apiConfigId || n.data?.apiConfigId;
-            return deletingSites ? selected.has(site) : ids.has(model) && (!site || site === scope.site);
-        }).map(n => n.name || n.title || n.id);
+        const nodes = [...state.nodes.values()].filter(n => modelReferences(n, doc).some(reference => {
+            const { providerId, apiConfigId } = restoreProviderSelection(reference, state.models);
+            return deletingSites ? selected.has(providerId) : ids.has(apiConfigId) && (!providerId || providerId === scope.site);
+        })).map(n => n.name || n.title || n.id);
         const keys = providers.filter(p => p.apikey || p.modelAccess?.targets?.length).length;
         return { providers, groups, nodes, keys };
     }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/model-browser.mjs';
+import { withAppBrowser, reloadAppBrowser, waitForAutosave, expectToastDuring } from './helpers/model-browser.mjs';
 
 test('restoring a deleted image node allows autosave, manual save and exit flush', { timeout: 60000 }, async () => {
     const graph = { workflowId: 'snapshot-save', nodes: [
@@ -153,13 +153,16 @@ test('current workflow running blocks original recovery while allowing snapshot 
         await app.evaluate("document.getElementById('btn-close-workflow-snapshots').click()");
         await app.evaluate("document.querySelector('#group [data-group-action=run]').click()");
         await app.waitFor("window.snapshotRequestPending === true");
-        await app.evaluate("document.getElementById('btn-workflow-snapshots').click()");
+        assert.equal(await app.evaluate(`(() => {
+            document.getElementById('btn-workflow-snapshots').click();
+            return !document.querySelector('#workflow-snapshot-list button') &&
+                document.getElementById('snapshot-status').textContent.includes('正在读取快照');
+        })()`), true);
         await app.waitFor("document.querySelectorAll('#workflow-snapshot-list article').length === 1");
         const click = label => app.evaluate(`[...document.querySelectorAll('#workflow-snapshot-list button')].find(button=>button.textContent===${JSON.stringify(label)}).click()`);
         await click('原地恢复');
         await app.waitFor("document.getElementById('snapshot-status').textContent.includes('正在运行')");
-        await click('新建副本');
-        await app.waitFor("document.getElementById('toast-container').textContent.includes('已新建工作流')");
+        await expectToastDuring(app, '已新建工作流', () => click('新建副本'));
         const snapshotId = await app.evaluate("document.querySelector('#workflow-snapshot-list article').dataset.snapshotId");
         await app.evaluate("document.getElementById('btn-close-workflow-snapshots').click()");
         await app.evaluate(`(() => {
