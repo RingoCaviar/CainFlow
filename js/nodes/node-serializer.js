@@ -69,6 +69,7 @@ export function createNodeSerializer({ state, documentRef }) {
             if (node.data?.modelDrafts) serialized.modelDrafts = structuredClone(node.data.modelDrafts);
             if (node.data?.mediaTaskBinding) serialized.mediaTaskBinding = structuredClone(node.data.mediaTaskBinding);
             if (node.data?.mediaResult) serialized.mediaResult = structuredClone(node.data.mediaResult);
+            if (node.data?.interruptedMediaResult) serialized.interruptedMediaResult = structuredClone(node.data.interruptedMediaResult);
             if (node.data?.imagePromptMentions?.length) serialized.imagePromptMentions = normalizePromptImageMentions(node.data.imagePromptMentions);
             if (node.isClone === true && typeof node.cloneSourceId === 'string' && node.cloneSourceId) {
                 serialized.isClone = true;

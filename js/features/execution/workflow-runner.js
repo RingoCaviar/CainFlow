@@ -1,6 +1,7 @@
 import { interruptTask } from './media-task-runtime.js';
 import { isUncertainDelivery } from './provider-access.js';
-import { aggregateMediaResult } from '../model-api/index.js';
+import { aggregateMediaResult, protocolCatalog } from '../model-api/index.js';
+import { recordModelDelivery } from './model-runtime.js';
 import { resetImageDeliveries, retainImageSave, resumeImageDelivery } from './image-delivery.js';
 import { setNodeRunningLock } from '../../nodes/node-controls.js';
 import { isSeedreamMultiResult } from './seedream-groups.js';
@@ -1584,7 +1585,7 @@ export function createWorkflowRunnerApi({
         }
     }
 
-    async function persistConcurrentImageResults(node, images, signal) {
+    async function stageImageResults(node, images, signal) {
         const workflowId = getActiveWorkflowId();
         if (!workflowId || !node?.id || images.length === 0
             || getNodeImageResultPersistence(node.type) !== IMAGE_RESULT_PERSISTENCE.PERSISTENT) return false;
@@ -1602,6 +1603,12 @@ export function createWorkflowRunnerApi({
         }
         node.data = node.data || {};
         rememberWorkflowMediaOperation(node, assets);
+        return keys;
+    }
+
+    async function persistConcurrentImageResults(node, images, signal) {
+        const keys = await stageImageResults(node, images, signal);
+        if (!keys) return false;
         node.data.mediaAssetKeys = keys;
         node.data.imageAssetKey = keys[0];
         markRecoverableImageAssetReady(node, keys[0], keys.length);
@@ -1793,7 +1800,7 @@ export function createWorkflowRunnerApi({
         });
     }
 
-    function createConcurrentRequestStatusTracker(node, total, { recipeFingerprint, previous, retained = [] } = {}) {
+    function createConcurrentRequestStatusTracker(node, total, { recipeFingerprint, previous, retained = [], origin } = {}) {
         const safeTotal = Math.max(1, parseInt(total, 10) || 1);
         removeConcurrentRequestStatusPanel(node);
         const isImage = node.type === 'ImageGenerate';
@@ -1895,7 +1902,7 @@ export function createWorkflowRunnerApi({
                 }
                 publish();
             },
-            finish({ mapResults = true } = {}) {
+            finish({ mapResults = true, interruptedKeys } = {}) {
                 let resultIndex = 0;
                 for (const request of status.requests) {
                     if (request.status === 'queued' || request.status === 'running') {
@@ -1915,17 +1922,18 @@ export function createWorkflowRunnerApi({
                         mapResults ? 'completed' : 'failed';
                     const keepPrior = node.preserveImageResult && !mapResults;
                     const result = aggregateMediaResult({
-                        requestId: status.batchId || crypto.randomUUID(), terminal, policy: 'allowPartial',
+                        requestId: status.batchId || node.activeMediaOperationId || crypto.randomUUID(), terminal, policy: 'allowPartial',
                         members: status.requests.map(item => ({
                             index: item.index, status: item.uncertain ? 'unknown' : item.status === 'canceled' ? 'cancelled' : item.status,
-                            persistence: !mapResults && item.status === 'success' ? 'saved' : undefined,
-                            assetId: mapResults && item.status === 'success' ? node.data.mediaAssetKeys?.[item.resultIndex] : undefined,
+                            assetId: mapResults && item.status === 'success'
+                                ? node.data.mediaAssetKeys?.[item.resultIndex] : interruptedKeys?.[item.index],
                             error: item.deliveryStage || (item.status === 'failed' && !item.uncertain ? 'generation_failed' : undefined)
                         }))
                     });
-                    if (keepPrior) node.data.interruptedMediaResult = result;
+                    const receipt = origin ? { ...result, origin } : result;
+                    if (keepPrior) node.data.interruptedMediaResult = receipt;
                     else {
-                        node.data.mediaResult = result;
+                        node.data.mediaResult = receipt;
                         delete node.data.interruptedMediaResult;
                     }
                 }
@@ -1966,15 +1974,16 @@ export function createWorkflowRunnerApi({
         }
     }
 
-    async function executeTrackedImageBatches(node, batches, signal, recipe) {
+    async function executeTrackedImageBatches(node, batches, signal, recipe, origin) {
         node.deliveryBatchId = node.data?.concurrentRequestStatus?.batchId;
         resetImageDeliveries(node);
         node.deliveryBatchId = node.activeMediaOperationId;
         const tracker = createConcurrentRequestStatusTracker(node, getApiNodeRunCount(node, batches.length), {
-            recipeFingerprint: recipe?.ready ? recipe.fingerprint : ''
+            recipeFingerprint: recipe?.ready ? recipe.fingerprint : '', origin
         });
         const completed = [];
         const concurrentBatches = isConcurrentRequestModeEnabled() && batches.length > 1;
+        let interruptedKeys;
         let firstError;
         let mapResults = false;
         try {
@@ -2001,7 +2010,17 @@ export function createWorkflowRunnerApi({
                 }
             }
             const results = tracker.images.filter(Boolean);
-            if (isUncertainDelivery(firstError) && node.preserveImageResult) throw firstError;
+            if (isUncertainDelivery(firstError) && node.preserveImageResult) {
+                // Retain this attempt separately. Never replace the last published output on an unknown response.
+                if (results.length) {
+                    const keys = await stageImageResults(node, results, signal);
+                    if (keys) {
+                        let next = 0;
+                        interruptedKeys = tracker.images.map(image => image ? keys[next++] : undefined);
+                    }
+                }
+                throw firstError;
+            }
             const images = results.length ? results : completed.flatMap(result => normalizeImageList(result?.images || result?.image));
             if (images.length === 0 && firstError) throw firstError;
             const current = getCanonicalImageList(node, { includeResizePreview: false });
@@ -2019,11 +2038,11 @@ export function createWorkflowRunnerApi({
             mapResults ||= !!firstError && !node.preserveImageResult && !tracker.images.some(Boolean);
             throw error;
         } finally {
-            tracker.finish({ mapResults });
+            tracker.finish({ mapResults, interruptedKeys });
         }
     }
 
-    async function retryImageBatchSlot(node, batches, signal, plan, recipe) {
+    async function retryImageBatchSlot(node, batches, signal, plan, recipe, origin) {
         const status = normalizeConcurrentRequestStatusPayload(node.data?.concurrentRequestStatus);
         const index = plan.imageRetryIndex;
         const requestsPerBatch = getConfiguredImageGenerationCount(node);
@@ -2032,7 +2051,9 @@ export function createWorkflowRunnerApi({
             || status.total !== requestsPerBatch * batches.length) {
             throw new Error('这张图片已不属于当前批次，请刷新结果后重试。');
         }
-        if (!recipe?.ready || status.recipeFingerprint !== recipe.fingerprint) {
+        const original = node.data.mediaResult?.origin;
+        if (!recipe?.ready || status.recipeFingerprint !== recipe.fingerprint ||
+            (original && Object.keys(original).some(key => original[key] !== origin?.[key]))) {
             throw new Error('生图参数或输入已变更，请重新生成当前批次。');
         }
 
@@ -2047,7 +2068,7 @@ export function createWorkflowRunnerApi({
         signal?.throwIfAborted();
         const { status: priorStatus, error: priorError } = request;
         node.apiGenerationProgress = { completed: successful.length, total: status.total };
-        const tracker = createConcurrentRequestStatusTracker(node, status.total, { previous: status, retained });
+        const tracker = createConcurrentRequestStatusTracker(node, status.total, { previous: status, retained, origin });
         tracker.mark(index, 'running');
         try {
             node.deliveryBatchId = status.batchId;
@@ -2183,10 +2204,17 @@ export function createWorkflowRunnerApi({
                 for (const batch of batches) await executeNode(node, batch, signal, { seedreamRun });
                 return batches.at(-1);
             }
+            // Freeze only public identities so a later settings change cannot reassign this batch.
+            const origin = model?.providerModelId && provider ? {
+                providerId: provider.id, connectionVersion: provider.connectionVersion,
+                modelId: model.id, providerModelId: model.providerModelId, upstreamModelId: model.modelId,
+                protocolId: model.protocolId, protocolVersion: protocolCatalog.get(model.protocolId)?.version
+            } : undefined;
+            if (plan?.imageRetryNodeId === node.id) return retryImageBatchSlot(node, batches, signal, plan, recipe, origin);
+            prepareApiNodeGenerationProgress(node, batches.length);
+            return executeTrackedImageBatches(node, batches, signal, recipe, origin);
         }
-        if (plan?.imageRetryNodeId === node.id) return retryImageBatchSlot(node, batches, signal, plan, recipe);
         prepareApiNodeGenerationProgress(node, batches.length);
-        if (node.type === 'ImageGenerate') return executeTrackedImageBatches(node, batches, signal, recipe);
 
         if (!shouldRunBatches) {
             await executeNode(node, inputs, signal, {
@@ -2327,14 +2355,29 @@ export function createWorkflowRunnerApi({
         const token = generationRevisionApi?.beginAttempt(node, inputs, {
             sources: recipeSourcesByInputs.get(inputs), runToken: node.activeMediaOperationId
         });
+        const batchId = plan?.imageRetryNodeId === node.id ? plan.imageRetryBatchId : node.activeMediaOperationId;
+        const currentImageReceipt = () => node.type === 'ImageGenerate' && node.data.mediaResult?.requestId === batchId
+            ? node.data.mediaResult : null;
         try {
             const result = await executeNodeWithInputBatches(node, inputs, signal, connections, plan, token?.recipe);
             // Durable source identities must settle before a downstream recipe is captured.
-            await waitForPendingImageAssetSaves({ nodeId: node.id, requireSuccess: true });
+            try {
+                await waitForPendingImageAssetSaves({ nodeId: node.id, requireSuccess: true });
+            } catch (error) {
+                const receipt = currentImageReceipt();
+                if (receipt?.origin) node.data.mediaResult = { ...receipt, publish: false, terminal: 'failed' };
+                throw error;
+            }
             if (signal?.aborted && !node.productRetouchResultCommitted) {
                 const error = new Error('Node run aborted'); error.name = 'AbortError'; throw error;
             }
             generationRevisionApi?.completeAttempt(token, { succeeded: true, partial: node.generationAttemptIncomplete === true });
+            const receipt = currentImageReceipt();
+            if (receipt?.origin && receipt.publish && !receipt.partial && !node.generationAttemptIncomplete &&
+                receipt.items.every(item => item.assetId && item.persistence === 'saved')) {
+                const { modelId, providerModelId, protocolId, providerId, connectionVersion } = receipt.origin;
+                recordModelDelivery({ id: modelId, providerModelId, protocolId }, { id: providerId, connectionVersion });
+            }
             return result;
         } catch (error) {
             generationRevisionApi?.completeAttempt(token, { succeeded: false });

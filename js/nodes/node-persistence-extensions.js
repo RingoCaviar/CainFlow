@@ -4,7 +4,7 @@ const knownFields = new Set(`
     visualStyle styleModelId styleProviderId styleDetailLevel visualStyleSnapshot
     id type x y width height userResized collapsed collapsedExpandedHeight collapsedCollapsedExpandedHeight enabled lastDuration
     isClone cloneSourceId customTitle defaultTitle data thinking textareaHeights chatLayoutVersion commerceImageSet productRetouch productRetouchComparison imagePromptMentions
-    productRetouchAnalysis productRetouchStage modelDrafts mediaTaskBinding mediaResult
+    productRetouchAnalysis productRetouchStage modelDrafts mediaTaskBinding mediaResult interruptedMediaResult
     prompt sysprompt negativePrompt apiConfigId providerId aspect aspectRatio resolution customWidth customHeight customResolution
     quality moderation background search fixed generationCount generationCompletedCount referenceImageCount referenceImageInputCount
     advancedExpanded imageSizeDrafts seedreamLastFailure seedreamResults protocolParams protocolVariantDrafts protocolVariantKey generationRevision generationDirty generationAttemptIncomplete

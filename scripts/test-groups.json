@@ -591,6 +591,7 @@
     },
     "tests/model-runtime-access.test.mjs": {"tier":"integration","groups":["protocol","settings","canvas"],"sources":["js/features/execution/provider-access.js","js/features/execution/async-media-execution.js","js/features/settings/protocol-developer-panel.js"]},
     "tests/provider-import-recovery.test.mjs": {"tier": "integration", "groups": ["settings", "protocol"], "sources": ["js/features/settings/provider-import.js", "backend/services/model_credentials.py", "backend/services/storage_service.py"]},
+    "tests/provider-image-groups-app-browser.test.mjs": {"tier": "browser", "groups": ["settings", "protocol", "nodes", "media"], "sources": ["js/features/execution/execution-core.js", "js/features/execution/workflow-runner.js", "js/nodes/image-parameter-controls.js"]},
     "tests/model-runtime-agent.test.mjs": {"tier":"integration","groups":["agent","protocol"]},
     "tests/model-runtime.test.mjs": {"tier":"fast","groups":["protocol","nodes"],"sources":["scripts/benchmark-model-api.mjs","js/features/execution/model-runtime.js","tests/fixtures/model-api/consumer.mjs"]},
     "tests/model-cutover.test.mjs": {"tier":"integration","groups":["settings","protocol"],"sources":["js/features/settings/model-cutover.js","js/features/persistence/workflow-model-resolver.js"]},

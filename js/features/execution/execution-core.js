@@ -1,4 +1,3 @@
-import { recordModelDelivery } from './model-runtime.js';
 import { isUncertainDelivery, linkModelDiagnostics, parseMediaResponse, requestAccess, requestMedia, saveMediaResponse, checkMediaRejection } from './provider-access.js';
 import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl, originalFileRequestHeaders } from '../workflow/file-import.js';
 import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileMime, modelFileRejection, prepareModelFileAttachments, previewFileAttachments } from './model-file-attachments.js';
@@ -2929,7 +2928,6 @@ export function createExecutionCoreApi({
                     if (!prepared && !singleRetry && !executionContext.concurrentExecution) {
                         commitImageGenerateOutputs(node, completedImages, prompt, signal);
                         node.isSucceeded = true;
-                        if (completedImages.length === generationCount) recordModelDelivery(modelCfg, apiCfg);
                         await refreshDependentImageResizePreviews(id);
                         connectionProjection?.nodeGeometryChanged(id);
                     }
@@ -3064,7 +3062,6 @@ export function createExecutionCoreApi({
                     if (getImageHistorySidebarActive()) renderHistoryList();
                     if (nextGenerationIndex === generationCount) {
                         commitImageGenerateOutputs(node, replacement, prompt, signal);
-                        if (replacement.length === generationCount) recordModelDelivery(modelCfg, apiCfg);
                         await refreshDependentImageResizePreviews(id);
                     }
                 }

@@ -6,6 +6,7 @@ import { createImageGenerationRevisionApi } from '../js/nodes/image-generation-r
 import { registerProtocol } from '../js/features/execution/protocols/index.js';
 import { OpenaiProtocol } from '../js/features/execution/protocols/openai.js';
 import { projectImageCardRunStatus } from '../js/nodes/image-node-run-state.js';
+import { onModelDelivery } from '../js/features/execution/model-runtime.js';
 
 const noop = () => {};
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=';
@@ -207,23 +208,53 @@ test('automatic retry enters a new waiting attempt with the old partial outputs,
     assert.equal(f.node.generationDirty, false);
 });
 
+function providerBatch({ timeout, rejected, ...options }) {
+    const attempts = [], chunks = new Map();
+    const f = fixture({ count: 2, ...options, fetchRef: async (_url, init) => {
+        const { action, data } = JSON.parse(init.body);
+        if (action === 'open') {
+            attempts.push(data);
+            if (attempts.length === timeout) return Response.json({ error: { code: 'first_byte_timeout', delivery: 'possibly_sent' } });
+            const failed = attempts.length === rejected;
+            chunks.set(data.attemptId, btoa(JSON.stringify(failed ? { error: { message: 'member rejected' } } : { data: [{ b64_json: png }] })));
+            return Response.json({ result: { status: failed ? 400 : 200, headers: { 'content-type': 'application/json' } } });
+        }
+        const chunk = chunks.get(data.attemptId);
+        chunks.delete(data.attemptId);
+        return Response.json({ result: chunk ? { chunk } : { done: true } });
+    } });
+    Object.assign(f.state.models[0], { providerId: 'provider', providerModelId: 'pm', protocolId: 'openai' });
+    Object.assign(f.state.providers[0], { connectionVersion: 3, modelAccess: { targets: ['generations', 'edits'].map(endpointId => ({
+        url: 'https://controlled.test/v1/images/' + endpointId, version: 1, operation: 'create',
+        deploymentId: 'd', endpointId, protocolId: 'openai', authMethod: 'bearer'
+    })) } });
+    return { ...f, attempts };
+}
+
+test('a provider image batch records one success only after all output assets are saved', async () => {
+    const deliveries = [];
+    onModelDelivery(event => deliveries.push(event));
+    for (const concurrent of [false, true]) {
+        let failSave = true;
+        const f = providerBatch({ concurrent, saveMedia: index => failSave ? null : { asset_key: 'media:photo-' + index } });
+        deliveries.length = 0;
+        const result = await f.run();
+        assert.equal(f.attempts.length, 2, f.node.executionFailure?.message || JSON.stringify(result));
+        assert.equal(f.node.isFailed, true);
+        assert.equal(f.node.data.mediaResult.publish, false);
+        assert.deepEqual(deliveries, []);
+        failSave = false;
+        await f.run();
+        assert.equal(f.node.isSucceeded, true, f.node.executionFailure?.message);
+        assert.deepEqual(deliveries.map(({ id, providerId, success }) => [id, providerId, success.connection]),
+            [['image', 'provider', 3]]);
+    }
+});
+
 test('a possibly sent image request never retries or replaces a previous batch on timeout', async () => {
     for (const [concurrent, replace] of [[false, false], [true, false], [false, true], [true, true]]) {
-        const attempts = [], chunks = new Map();
-        const f = fixture({ concurrent, count: 2, autoRetry: true, fetchRef: async (url, init) => {
-            const { action, data } = JSON.parse(init.body);
-            if (action === 'open') {
-                attempts.push(data);
-                if (attempts.length === 2) return Response.json({ error: { code: 'first_byte_timeout', delivery: 'possibly_sent' } });
-                chunks.set(data.attemptId, btoa(JSON.stringify({ data: [{ b64_json: png }] })));
-                return Response.json({ result: { status: 200, headers: { 'content-type': 'application/json' } } });
-            }
-            const chunk = chunks.get(data.attemptId);
-            chunks.delete(data.attemptId);
-            return Response.json({ result: chunk ? { chunk } : { done: true } });
-        } });
-        f.state.providers[0].modelAccess = { targets: [{ url: 'https://controlled.test/v1/images/generations',
-            version: 1, operation: 'create', deploymentId: 'd', endpointId: 'image', protocolId: 'openai' }] };
+        const f = providerBatch({ concurrent, autoRetry: true, timeout: 2 });
+        const { attempts } = f;
         if (replace) {
             f.node.data.mediaAssetKeys = ['media:previous'];
             f.node.data.mediaResult = { requestId: 'previous', publish: true };
@@ -240,6 +271,9 @@ test('a possibly sent image request never retries or replaces a previous batch o
         }
         const result = replace ? f.node.data.interruptedMediaResult : f.node.data.mediaResult;
         assert.equal(result.publish, false);
+        assert.equal(result.origin.providerModelId, 'pm');
+        assert.equal(result.origin.providerId, 'provider');
+        assert.ok(result.items[0].assetId);
         assert.deepEqual(result.items.map(m => m.status), ['success', 'unknown']);
         await f.run();
         assert.equal(attempts.length, 4);
@@ -247,6 +281,25 @@ test('a possibly sent image request never retries or replaces a previous batch o
         assert.equal(f.node.data.mediaResult.publish, true);
         assert.equal(f.node.data.mediaAssetKeys.length, 2);
     }
+});
+
+test('a manual retry only replaces the failed member on the original provider connection', async () => {
+    const f = providerBatch({ rejected: 2, concurrent: true, autoRetry: true });
+    await f.run();
+    const { requestId, items } = f.node.data.mediaResult;
+    assert.deepEqual(items.map(m => m.status), ['success', 'failed']);
+    const retry = () => f.runner.runWorkflow({ mode: 'selected-only', selectedNodeIds: [f.node.id],
+        imageRetryNodeId: f.node.id, imageRetryIndex: 1, imageRetryBatchId: requestId });
+    f.state.providers[0].connectionVersion++;
+    await retry();
+    assert.equal(f.attempts.length, 2);
+    assert.match(f.node.executionFailure.message, /参数或输入已变更/);
+    f.state.providers[0].connectionVersion--;
+    await retry();
+    assert.equal(f.attempts.length, 3, f.node.executionFailure?.message);
+    assert.equal(f.node.data.mediaResult.requestId, requestId);
+    assert.deepEqual(f.node.data.mediaResult.items.map(m => m.id), items.map(m => m.id));
+    assert.deepEqual(f.node.data.mediaResult.items.map(m => m.status), ['success', 'success']);
 });
 
 test('partial concurrent provider success keeps changed settings pending', async () => {

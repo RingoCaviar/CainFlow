@@ -1517,6 +1517,7 @@ export function createNodeLifecycleApi({
                 ...(effectiveRestoreData?.thinking && { thinking: clonePlainValue(effectiveRestoreData.thinking) }),
                 ...(effectiveRestoreData?.modelDrafts && { modelDrafts: clonePlainValue(effectiveRestoreData.modelDrafts) }),
                 ...(effectiveRestoreData?.mediaResult && { mediaResult: clonePlainValue(effectiveRestoreData.mediaResult) }),
+                ...(effectiveRestoreData?.interruptedMediaResult && { interruptedMediaResult: clonePlainValue(effectiveRestoreData.interruptedMediaResult) }),
                 ...(effectiveRestoreData?.mediaTaskBinding && { mediaTaskBinding: clonePlainValue(effectiveRestoreData.mediaTaskBinding) })
             },
             imageData: null,
