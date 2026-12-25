@@ -54,7 +54,10 @@ test('seven themes preserve model routes and ordered reference disclosures in co
             return [style.animationName, style.animationDuration];
         })()`);
 
-        async function selectModel(id, value, provider) {
+        // Imported multi-site models have a distinct local row for each provider.
+        const mapping = await app.evaluate("fetch('/api/storage/documents/session').then(r => r.json()).then(r => r.value.modelMigration.providerImport.mapping)");
+        async function selectModel(id, originalId, provider) {
+            const { to: value } = mapping.find(row => row.from === originalId && row.providerId === provider);
             await nativeClick(app, '#' + id + ' + .prompt-agent-model-trigger');
             assert.ok(await app.evaluate(`(() => {
                 const overview = document.querySelector('${modelSettings}');

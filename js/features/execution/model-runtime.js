@@ -210,7 +210,8 @@ export async function runBoundChat(plan, { fetchRef, transport, signal, onText, 
         const code = result?.error?.code || (result?.finishReason === 'stop' ? 'empty_response' : result?.finishReason) || 'empty_response';
         const status = result?.httpStatus >= 400 ? 'HTTP ' + result.httpStatus : code;
         throw Object.assign(new Error('模型回复未通过验收（' + status + '）' + (result?.rejection || '')), { code, status: result?.httpStatus,
-            modelApiFailure: true, failureCategory: 'provider_request_failed' });
+            modelApiFailure: true, failureCategory: 'provider_request_failed',
+            ...(result?.rejection ? { rejection: result.rejection } : {}) });
     }
     const searchNotice = plan.searchEnabled && result.searchEvidence.status !== 'verified'
         ? '本次回复没有可核验的联网搜索记录。' : '';

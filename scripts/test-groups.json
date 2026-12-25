@@ -683,6 +683,7 @@
     "tests/prompt-agent-model.test.mjs": {"tier": "browser", "groups": ["agent", "protocol", "settings"]},
     "tests/prompt-agent-node-adapter.test.mjs": {"tier": "browser", "groups": ["agent", "nodes", "canvas"], "sources": ["js/features/media/reference-image-catalog.js", "js/features/prompt-agent/prompt-agent-reference-source.js", "js/features/prompt-agent/prompt-agent-canvas-plan.js"]},
     "tests/prompt-agent-panel.test.mjs": {"tier": "browser", "groups": ["agent"]},
+    "tests/prompt-agent-provider-first-app-browser.test.mjs": {"tier": "browser", "groups": ["agent", "protocol", "settings", "canvas"], "sources": ["js/features/prompt-agent/prompt-agent-model.js", "js/features/execution/model-runtime.js", "js/features/prompt-agent/prompt-agent-request.js"]},
     "tests/prompt-agent-provider-initial-selection-browser.test.mjs": {"tier": "browser", "groups": ["agent", "protocol", "settings", "canvas"]},
     "tests/prompt-agent-provider-label-browser.test.mjs": {"tier": "browser", "groups": ["agent", "protocol", "settings"]},
     "tests/prompt-agent-provider-selection-browser.test.mjs": {"tier": "browser", "groups": ["agent", "protocol", "settings", "canvas"]},
