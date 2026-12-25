@@ -231,6 +231,31 @@ class CredentialStore:
         with self.lock, closing(sqlite3.connect(self.path)) as db:
             return self._confirmed_catalog_secret(db, provider, [catalog], version)
 
+    @staticmethod
+    def _migration_source(db, provider, replace):
+        row = db.execute('SELECT payload FROM migration_backup WHERE provider=?', (provider,)).fetchone()
+        if not row:
+            return None
+        try:
+            return json.loads(_protect(row[0], True))
+        except GatewayError as error:
+            if not replace or error.code != 'protection_failed':
+                raise
+        # Only an explicit new key can replace an unreadable backup. Recover the
+        # ownership list for retiring old grants, never a secret for reuse.
+        targets = []
+        for deployment, endpoint, payload in db.execute(
+                'SELECT deployment,endpoint,payload FROM grants WHERE payload IS NOT NULL'):
+            try:
+                _, grant = json.loads(_protect(payload, True))
+            except GatewayError as error:
+                if error.code != 'protection_failed':
+                    raise
+                continue
+            if grant['providerId'] == provider:
+                targets.append({'deploymentId': deployment, 'endpointId': endpoint})
+        return [provider, targets, None]
+
     def stage_migration(self, provider, targets, secret, replace=False, *, confirmed_catalog_version=None,
                         strict=False, session_id=None):
         """Stage one provider atomically. Interrupted session writes can replay identical grants."""
@@ -240,8 +265,7 @@ class CredentialStore:
         with self.lock, closing(sqlite3.connect(self.path)) as db, db:
             db.execute('BEGIN IMMEDIATE')
             db.execute('CREATE TABLE IF NOT EXISTS migration_backup (provider TEXT PRIMARY KEY, payload BLOB)')
-            row = db.execute('SELECT payload FROM migration_backup WHERE provider=?', (provider,)).fetchone()
-            original = json.loads(_protect(row[0], True)) if row else None
+            original = self._migration_source(db, provider, replace)
             if session_id is not None:
                 require(strict and text(session_id) and len(session_id) <= 128)
                 db.execute('SAVEPOINT prepare_session')
@@ -287,7 +311,9 @@ class CredentialStore:
                     results.append({'error': 'invalid_target' if secret else 'credential_required'})
                     continue
                 old = self._row(db, key)
-                if old and old[1] and json.loads(_protect(old[1], True)) == [old[0], grant]:
+                # A user-entered replacement gets a fresh version, even if the old grant
+                # can no longer be decrypted. Automatic reuse still requires readback.
+                if not replace and old and old[1] and json.loads(_protect(old[1], True)) == [old[0], grant]:
                     results.append({'version': old[0]})
                     continue
                 # Switching back to a removed capability may create a NEW version. A grant

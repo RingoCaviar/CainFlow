@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { createHttpBridge } from '../js/features/model-api/index.js';
+import { commitCutover, previewCutover } from '../js/features/settings/model-cutover.js';
+import { importProviderSession } from '../js/features/settings/provider-import.js';
+import { startRelay, alias } from './fixtures/model-api/relay.mjs';
+import { startCainflowServer } from './helpers/browser-theme-fixture.mjs';
+
+const list = p => p.endpoint + '/v1/models';
+const provider = (id, endpoint) => ({ id, name: id, type: 'openai', endpoint, apikey: 'fixture-' + id });
+const model = (id, ...providerIds) => ({ id, name: id, modelId: alias, taskType: 'chat', protocol: 'openai', providerIds });
+
+test('startup imports only explicit, equivalent bindings and keeps repairs without a working credential', async () => {
+    const site = provider('p', 'https://example.invalid');
+    delete site.apikey;
+    const source = { providers: [site], models: [
+        model('old', 'gone', 'p'), { ...model('image', 'p'), taskType: 'image' },
+        { ...model('custom', 'p'), modelId: 'custom', protocolVariant: 'different-wire' },
+        { ...model('other', 'p'), modelId: 'conflict' },
+        { ...model('another', 'p'), modelId: 'conflict', protocol: 'responses' }
+    ] };
+    let raw = JSON.stringify(source);
+    await importProviderSession({ getItem: () => raw, setItem: (_, value) => { raw = value; }, waitForKey() {} }, 'session', list, assert.fail);
+    const { models, modelMigration } = JSON.parse(raw);
+    const chat = models.find(row => row.providerId === 'p' && row.protocolId === 'openai-chat');
+    assert.ok(chat?.providerModelId);
+    assert.equal(chat.providerModelId, models.find(row => row.taskType === 'image').providerModelId);
+    assert.equal(chat.imports[0].single, false);
+    assert.equal(models.find(row => row.modelId === 'custom').protocolId, '');
+    assert.equal(models.find(row => row.modelId === 'conflict').protocolId, '');
+    assert.deepEqual(modelMigration.providerImport.mapping.filter(item => ['other', 'another'].includes(item.from))
+        .map(item => item.protocol), ['openai', 'responses']);
+    assert.ok(modelMigration.repairs.some(r => r.code === 'missing_provider' && r.providerId === 'gone' && r.modelId === 'old'));
+    assert.ok(modelMigration.repairs.some(r => r.code === 'credential_required' && r.providerId === 'p'));
+    assert.ok(modelMigration.repairs.some(r => r.code === 'conflicting_protocol'));
+    await importProviderSession({ getItem: () => raw, setItem: assert.fail }, 'session', list, assert.fail);
+});
+
+test('a storage failure or damaged backup aborts the whole import before writing any new selection', async () => {
+    const source = { providers: ['a', 'b'].map(id => provider(id, 'https://example.invalid')), models: [model('old', 'a', 'b')] };
+    const storage = { getItem: () => JSON.stringify(source), setItem: assert.fail };
+    for (const code of ['storage_failed', 'bridge_failed', 'protection_unavailable']) {
+        await assert.rejects(importProviderSession(storage, 'session', list, async ({ data }) =>
+            data.providerId === 'a' ? { result: data.targets.map(() => ({ version: 1 })) } : { error: { code } }),
+        new RegExp(code));
+    }
+    source.modelMigration = { schemaVersion: 1, backup: { schemaVersion: 99 } };
+    await assert.rejects(importProviderSession(storage, 'session', list, assert.fail), /停止导入/);
+});
+
+test('resuming another site neither restores deleted targets nor overwrites newer protocols', async () => {
+    const providers = ['a', 'b', 'pending'].map(id => provider(id, 'https://example.invalid'));
+    const nodes = [{ mediaTaskBinding: { providerId: 'pending' } }];
+    let raw = JSON.stringify({ providers, nodes, models: [model('shared', 'a', 'b'), model('later', 'pending')] });
+    const storage = { getItem: () => raw, setItem: (_, value) => { raw = value; }, waitForKey() {} };
+    const staged = [];
+    const bridge = async ({ data }) => {
+        staged.push(data.providerId);
+        return { result: data.targets.map(() => ({ version: 1 })) };
+    };
+    await importProviderSession(storage, 'session', list, bridge);
+    const state = JSON.parse(raw);
+    const deleted = state.models.shift();
+    state.modelMigration.removed = [JSON.stringify(['a', deleted.providerModelId])];
+    const changed = state.models[0];
+    Object.assign(changed, { protocol: 'responses', protocolId: 'openai-responses' });
+    await commitCutover(state, previewCutover(state, list, 'b'), bridge, () => true, '', { guided: true, atomic: true });
+    state.nodes[0].mediaTaskBinding.publication = 'completed';
+    raw = JSON.stringify(state);
+    staged.length = 0;
+    await importProviderSession(storage, 'session', list, bridge);
+    const saved = JSON.parse(raw);
+    assert.deepEqual(staged, ['pending']);
+    assert.deepEqual(saved.models[0], state.models[0]);
+    assert.ok(!saved.models.some(m => m.id === deleted.id));
+    assert.deepEqual(saved.modelMigration.removed, state.modelMigration.removed);
+    assert.equal(saved.modelMigration.providerImport.mapping.length, 3);
+    await importProviderSession({ getItem: () => raw, setItem: assert.fail }, 'session', list, assert.fail);
+});
+
+test('mixed upgraded database survives interruption, isolated credential damage and repeated startup', {
+    skip: process.platform !== 'win32', timeout: 60000
+}, async t => {
+    const { calls, origin, originalOrigin } = await startRelay(t);
+    const app = await startCainflowServer();
+    t.after(() => app.stop());
+    const url = app.baseUrl + '/api/storage/documents/session';
+    const read = async () => (await (await fetch(url)).json()).value;
+    const save = async value => (await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value }) })).ok;
+    const bridge = createHttpBridge((path, init) => fetch(app.baseUrl + path,
+        { ...init, headers: { ...init.headers, Origin: app.baseUrl } }));
+    const legacy = ['prior', 'stale', 'unreadable', 'damaged'];
+    const state = { providers: legacy.map(id => provider(id, originalOrigin)), models: [model('shared', ...legacy)] };
+    // The old deployment format used one logical model and locally protected grants.
+    await commitCutover(state, previewCutover(state, list), bridge, () => true);
+    const catalog = site => site.modelAccess.targets.find(t => t.operation === 'models');
+    catalog(state.providers[1]).version += 100;
+    const target = catalog(state.providers[2]);
+    const db = new DatabaseSync(join(app.dataDir, 'model-grants.sqlite3'));
+    try {
+        assert.equal(db.prepare("UPDATE grants SET payload=x'00' WHERE deployment=? AND endpoint=?")
+            .run(target.deploymentId, target.endpointId).changes, 1);
+        assert.equal(db.prepare("UPDATE migration_backup SET payload=x'00' WHERE provider='damaged'").run().changes, 1);
+    } finally {
+        db.close();
+    }
+    const video = { ...model('video', 'media'), taskType: 'video', protocolVariant: 'special' };
+    const independent = { ...model('independent', 'separate'), modelApi: { bindings: { separate: { deploymentId: 'external' } } } };
+    state.providers.push(provider('relay', origin), provider('media', origin), { id: 'separate', endpoint: origin });
+    state.models.push(model('fresh', 'relay'), video, independent);
+    assert.ok(await save(state));
+    async function startup(interrupt = false) {
+        let raw = JSON.stringify(await read());
+        let writes = 0;
+        await importProviderSession({
+            getItem: () => raw,
+            setItem: (_, next) => { raw = next; writes++; },
+            async waitForKey() {
+                if (interrupt) throw new Error('interrupted before session write');
+                assert.ok(await save(JSON.parse(raw)));
+            }
+        }, 'session', list, bridge);
+        return writes;
+    }
+    await assert.rejects(startup(true), /interrupted before session write/);
+    await app.restart();
+    assert.equal((await read()).modelMigration.providerImport, undefined);
+    assert.equal(await startup(), 1);
+    const first = await read();
+    assert.deepEqual(first.models.slice(-2), [video, independent]);
+    assert.deepEqual(first.modelMigration.backup, state.modelMigration.backup);
+    assert.equal(first.modelMigration.providerImport.mapping.length, 5);
+    for (const id of ['prior', 'relay']) {
+        const row = first.models.find(m => m.providerId === id);
+        assert.ok(row.modelApi.bindings[id].authorization.targets.length);
+    }
+    for (const id of ['stale', 'unreadable', 'damaged']) {
+        assert.ok(first.modelMigration.repairs.some(r => r.providerId === id && r.code === 'credential_required'));
+        assert.deepEqual(first.providers.find(p => p.id === id).modelAccess.targets, []);
+    }
+    assert.doesNotMatch(JSON.stringify(first), /fixture-/);
+    await app.restart();
+    assert.equal(await startup(), 0);
+    const after = await read();
+    assert.deepEqual(after.modelMigration, first.modelMigration);
+    const plan = previewCutover(after, list, 'unreadable');
+    await commitCutover(after, plan, bridge, () => save(after), 'fixture-repaired', { guided: true, atomic: true });
+    await app.restart();
+    assert.equal(await startup(), 0);
+    const repaired = await read();
+    assert.ok(catalog(repaired.providers[2]));
+    assert.ok(!repaired.modelMigration.repairs.some(r => r.providerId === 'unreadable' && r.code === 'credential_required'));
+    assert.ok(repaired.modelMigration.repairs.some(r => r.providerId === 'stale' && r.code === 'credential_required'));
+    const previous = state.models[0].modelApi.bindings.damaged;
+    const status = async () => (await bridge({ action: 'status', data: { deploymentId: previous.deploymentId,
+        endpointId: previous.authorization.targets[0].id } })).result.authorized;
+    assert.equal(await status(), true);
+    await commitCutover(repaired, previewCutover(repaired, list, 'damaged'), bridge, () => save(repaired),
+        'fixture-repaired-again', { guided: true, atomic: true });
+    assert.equal(await status(), false);
+    assert.ok(catalog((await read()).providers[3]));
+    assert.deepEqual(calls, []);
+});

@@ -590,6 +590,7 @@
       "sources": ["js/features/settings/model-settings.js", "js/features/settings/provider-settings.js", "js/features/settings/provider-setup.js", "js/features/settings/provider-import.js", "js/features/settings/provider-workspace.js", "js/features/settings/provider-models.js", "js/nodes/provider-picker.js", "js/features/settings/settings-removal.js", "js/features/settings/model-cutover.js", "js/features/execution/model-runtime.js", "backend/services/storage_service.py"]
     },
     "tests/model-runtime-access.test.mjs": {"tier":"integration","groups":["protocol","settings","canvas"],"sources":["js/features/execution/provider-access.js","js/features/execution/async-media-execution.js","js/features/settings/protocol-developer-panel.js"]},
+    "tests/provider-import-recovery.test.mjs": {"tier": "integration", "groups": ["settings", "protocol"], "sources": ["js/features/settings/provider-import.js", "backend/services/model_credentials.py", "backend/services/storage_service.py"]},
     "tests/model-runtime-agent.test.mjs": {"tier":"integration","groups":["agent","protocol"]},
     "tests/model-runtime.test.mjs": {"tier":"fast","groups":["protocol","nodes"],"sources":["scripts/benchmark-model-api.mjs","js/features/execution/model-runtime.js","tests/fixtures/model-api/consumer.mjs"]},
     "tests/model-cutover.test.mjs": {"tier":"integration","groups":["settings","protocol"],"sources":["js/features/settings/model-cutover.js","js/features/persistence/workflow-model-resolver.js"]},

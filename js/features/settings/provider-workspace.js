@@ -5,6 +5,34 @@ import { commitCutover, previewCutover, saveAuthorizedSettings } from './model-c
 
 const catalogOf = provider => provider?.modelAccess?.targets?.find(t => t.operation === 'models');
 
+function importNotice(state, provider) {
+    if (!provider) return '';
+    const rows = providerModels(state.models, provider.id).flatMap(group => group.rows);
+    const repairs = state.modelMigration?.repairs || [];
+    const local = repairs.filter(issue => issue.providerId === provider.id);
+    const messages = [];
+    if (local.some(r => r.code === 'credential_required')) {
+        messages.push('无法读取此供应商的密钥，请重新填写。');
+    } else if (local.some(r => r.code === 'invalid_target')) {
+        messages.push('无法确认服务地址，请核对地址并重新填写密钥。');
+    }
+    if (rows.some(row => !row.providerModelId)) {
+        messages.push('已保留旧配置和原任务。任务结束后重启会重试导入，专用格式仍使用原配置。');
+    }
+    for (const row of rows) {
+        if (row.protocolId || !row.imports?.length) continue;
+        const conflict = local.some(r => r.code === 'conflicting_protocol' && r.modelId === row.id);
+        messages.push(row.modelId + (conflict ? ' 的旧协议冲突' : ' 的旧协议无法匹配') + '，请展开模型选择协议。');
+    }
+    for (const issue of repairs.filter(r => r.code === 'missing_provider')) {
+        const row = state.models.find(m => m.id === issue.modelId);
+        if (row || rows.some(m => m.imports?.some(item => item.id === issue.modelId))) {
+            messages.push((issue.upstreamModelId || row?.modelId || issue.modelId) + ' 的旧供应商缺失，请添加供应商后手动绑定。');
+        }
+    }
+    return messages.join('');
+}
+
 export function createProviderWorkspace(ctx, store, dialogs, models) {
     const { state, documentRef: doc, providersList, modelsList } = ctx;
     const panel = doc.getElementById('provider-connection');
@@ -318,11 +346,7 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
             return;
         }
         renderConnection(current());
-        if (state.modelMigration?.repairs?.some(r => r.providerId === current()?.id && r.code === 'credential_required')) {
-            message('无法读取此供应商的密钥，请重新填写。');
-        } else if (current() && providerModels(state.models, current().id).some(g => g.rows.some(r => !r.providerModelId))) {
-            message('已保留旧配置和原任务。任务结束后重启会重试导入，专用格式仍使用原配置。');
-        }
+        message(importNotice(state, current()));
         renderModels();
     }
 

@@ -63,6 +63,45 @@ test('startup imports an unambiguous legacy connection once without sending a re
     });
 });
 
+test('startup shows a local repair for a stale grant, keeps other keys masked and never probes the sites', {
+    skip: process.platform !== 'win32', timeout: 60000
+}, async t => {
+    const { session, calls, origin } = await startRelay(t);
+    session.providers.push({ id: 'stale', name: 'Stale', type: 'openai', endpoint: origin,
+        modelAccess: { targets: [{ operation: 'models', version: 123 }] } });
+    session.models[0].providerIds.push('stale', 'gone');
+    session.models.push({ ...session.models[0], id: 'custom', modelId: 'custom', name: 'custom',
+        protocolVariant: 'custom-wire', providerIds: ['prior'] });
+    await withAppBrowser(session, async app => {
+        const { click } = controls(app);
+        const field = "document.querySelector('#provider-connection [data-field=apikey]')";
+        const notice = "document.querySelector('#provider-connection output').textContent";
+        const saved = () => app.evaluate("fetch('/api/storage/documents/session').then(r=>r.json()).then(r=>r.value)");
+        await click('#btn-settings');
+        assert.equal(await app.evaluate(field + '.value'), '••••••••');
+        assert.match(await app.evaluate(notice), /供应商缺失/);
+        assert.match(await app.evaluate(notice), /协议/);
+        assert.match(await app.evaluate("document.querySelector('#models-list').innerText"), /待补充协议/);
+        await click('#providers-list [data-provider-id=stale]');
+        assert.match(await app.evaluate(notice), /无法读取.*密钥.*重新填写/);
+        assert.equal(await app.evaluate(field + '.readOnly'), false);
+        assert.equal(await app.evaluate(field + '.value'), '');
+        const first = await saved();
+        await fillConnection(app, { apikey: 'fixture-repaired' });
+        await app.waitFor("document.querySelector('.key-reveal')?.checkVisibility()");
+        await reloadAppBrowser(app);
+        await click('#btn-settings');
+        await click('#providers-list [data-provider-id=stale]');
+        assert.equal(await app.evaluate(field + '.value'), '••••••••');
+        assert.doesNotMatch(await app.evaluate(notice), /无法读取/);
+        const after = await saved();
+        assert.deepEqual(after.modelMigration.providerImport, first.modelMigration.providerImport);
+        assert.deepEqual(after.providers[0].modelAccess, first.providers[0].modelAccess);
+        assert.doesNotMatch(JSON.stringify(after), /fixture-prior|fixture-repaired/);
+        assert.deepEqual(calls, []);
+    });
+});
+
 async function fillConnection(app, values) {
     await app.evaluate(`(() => {
         for (const [field, value] of Object.entries(${JSON.stringify(values)})) {

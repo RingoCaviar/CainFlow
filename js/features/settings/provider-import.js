@@ -4,46 +4,75 @@ import { commitCutover, previewCutover } from './model-cutover.js';
 import { createHttpBridge, preflightModelMigration, protocolCatalog } from '../model-api/index.js';
 
 const chat = new Map([['openai', 'openai-chat'], ['responses', 'openai-responses'], ['google', 'google-generate-content']]);
+const localFailures = new Set(['reauthorization_required', 'credential_required', 'protection_failed', 'invalid_target']);
+
+function validEndpoint(site) {
+    if (!URL.canParse(site.endpoint) || /[?#\\\s]/.test(site.endpoint)) return false;
+    const url = new URL(site.endpoint);
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
+}
+
+function equivalentProtocol(row, provider, binding) {
+    if (row.protocolVariant || row.protocolOverrides || row.variant || row.profileId) return '';
+    const protocolId = row.taskType === 'chat' ? chat.get(row.protocol) : row.protocol;
+    if (!protocolId || protocolCatalog.get(protocolId)?.task !== row.taskType) return '';
+    if (!row.modelApi) return protocolId;
+    const deployment = row.modelApi.catalog?.deployments?.find(d => d.id === binding?.deploymentId);
+    const endpoint = row.modelApi.catalog?.endpoints?.find(e => e.id === deployment?.defaultEndpointId);
+    if (deployment?.upstreamModelId !== row.modelId || deployment.providerId !== provider.id ||
+        endpoint?.protocolId !== protocolId || endpoint.encoding || deployment.endpointIds?.length !== 1) return '';
+    if (row.taskType === 'chat') {
+        if (!validEndpoint(provider)) return '';
+        const config = protocolCatalog.chatConfig({ ...row, protocolId }, provider);
+        if (config.catalog.endpoints[0].url !== endpoint.url) return '';
+    }
+    return protocolId;
+}
 
 function splitBindings(models, providers, protectedSites) {
     const result = [], groups = new Map(), mapping = [], repairs = [];
+    const byId = new Map(providers.map(p => [p.id, p]));
     for (const row of models) {
         const sites = getModelProviderIds(row);
         if (row.providerModelId || sites.some(id => protectedSites.has(id))) {
             result.push(row);
             continue;
         }
-        if (!sites.length || !row.modelId || sites.some(id => !providers.some(p => p.id === id))) {
+        if (!sites.length || !row.modelId || !sites.some(id => byId.has(id))) {
             repairs.push({ modelId: row.id, code: !row.modelId ? 'missing_upstream_model' : 'missing_provider' });
             result.push(row);
             continue;
         }
         for (const providerId of sites) {
+            const provider = byId.get(providerId);
+            if (!provider) {
+                repairs.push({ providerId, modelId: row.id, upstreamModelId: row.modelId, taskType: row.taskType,
+                    protocol: row.protocol, code: 'missing_provider' });
+                continue;
+            }
             const key = JSON.stringify([providerId, row.modelId]);
             const group = groups.get(key) || { id: 'import-' + encodeURIComponent(key), rows: new Map() };
             groups.set(key, group);
             const id = sites.length === 1 ? row.id : 'site-' + encodeURIComponent(JSON.stringify([row.id, providerId]));
             const binding = row.modelApi?.bindings?.[providerId];
-            const deployment = row.modelApi?.catalog?.deployments?.find(d => d.id === binding?.deploymentId);
-            const endpoint = row.modelApi?.catalog?.endpoints?.find(e => e.id === deployment?.defaultEndpointId);
-            const protocol = row.taskType === 'chat' ? chat.get(row.protocol) : row.protocol;
-            const known = protocolCatalog.get(protocol)?.task === row.taskType &&
-                (!row.modelApi || (deployment?.upstreamModelId === row.modelId && deployment?.providerId === providerId &&
-                endpoint?.protocolId === protocol && !endpoint.encoding && deployment.endpointIds.length === 1));
+            const protocolId = equivalentProtocol(row, provider, binding);
             const previous = group.rows.get(row.taskType);
             const model = previous || { ...row, id, providerId, providerIds: [providerId], providerModelId: group.id,
-                protocolId: known ? protocol : '' };
+                protocolId, protocolVersion: protocolCatalog.get(protocolId)?.version };
             if (!previous) {
+                // Never expose another site's old grants, even when staging this site fails.
+                delete model.modelApi;
                 model.imports = [];
                 group.rows.set(row.taskType, model);
                 result.push(model);
             }
-            if (!known || model.protocolId !== protocol) {
+            if (!protocolId || model.protocolId !== protocolId) {
                 model.protocolId = '';
-                repairs.push({ providerId, modelId: id, code: previous ? 'conflicting_protocol' : 'missing_protocol' });
+                delete model.protocolVersion;
+                repairs.push({ providerId, modelId: model.id, code: previous ? 'conflicting_protocol' : 'missing_protocol' });
             }
             mapping.push({ from: row.id, providerId, to: model.id, taskType: row.taskType,
-                deploymentId: binding?.deploymentId });
+                protocol: row.protocol, deploymentId: binding?.deploymentId });
             model.imports.push({ id: row.id, deploymentId: binding?.deploymentId, single: sites.length === 1 });
         }
     }
@@ -54,12 +83,16 @@ export async function importProviderSession(storage, key, listUrl, bridge = crea
     const raw = storage.getItem(key);
     if (!raw) return;
     const data = JSON.parse(raw);
-    if (!Array.isArray(data?.providers) || !Array.isArray(data.models) ||
-        !data.providers.some(p => p.apikey || p.modelAccess?.targets?.length)) return;
+    if (!Array.isArray(data?.providers) || !Array.isArray(data.models) || !data.providers.length) return;
     const imported = data.modelMigration?.providerImport;
+    if ((data.modelMigration && data.modelMigration.schemaVersion !== 1) ||
+        (imported && (imported.version !== 1 || !Array.isArray(imported.mapping)))) {
+        throw new Error('无法读取旧配置，已停止导入');
+    }
     const refresh = new Set(data.models.filter(row => {
         const definition = protocolCatalog.get(row.protocolId);
-        return row.providerModelId && definition && definition.version !== row.protocolVersion;
+        return row.providerModelId && definition && definition.version !== row.protocolVersion &&
+            !data.modelMigration?.repairs?.some(r => r.providerId === row.providerId && localFailures.has(r.code));
     }).map(row => row.providerId));
     if (!refresh.size && data.models.every(row => row.providerModelId) && (imported || data.models.length)) return;
     const original = { models: data.models, providers: data.providers };
@@ -83,7 +116,8 @@ export async function importProviderSession(storage, key, listUrl, bridge = crea
     for (const row of data.models) {
         if (row.modelApi && !row.providerModelId) {
             for (const id of getModelProviderIds(row)) {
-                if (!data.providers.find(provider => provider.id === id)?.modelAccess) protectedSites.add(id);
+                const site = data.providers.find(provider => provider.id === id);
+                if (site && !site.modelAccess) protectedSites.add(id);
             }
         }
     }
@@ -115,18 +149,23 @@ export async function importProviderSession(storage, key, listUrl, bridge = crea
             repairs.push({ providerId: site.id, code: 'retained_legacy' });
             continue;
         }
-        if (!site.apikey && !site.modelAccess?.targets?.length) {
-            repairs.push({ providerId: site.id, code: 'credential_required' });
-            continue;
-        }
         try {
+            if (!validEndpoint(site)) throw new Error('invalid_target');
+            const catalog = site.modelAccess?.targets?.find(target => target.operation === 'models');
+            if (!site.apikey && (!Number.isSafeInteger(catalog?.version) || catalog.version <= 0)) {
+                throw new Error('credential_required');
+            }
             const plan = previewCutover(next, listUrl, site.id);
-            if (plan.batches[0].targets.some(t => new URL(t.url).origin !== new URL(site.endpoint).origin)) {
-                throw new Error('origin_changed');
+            const targets = plan.batches[0].targets;
+            if (!targets.some(t => t.operation === 'models') ||
+                targets.some(t => new URL(t.url).origin !== new URL(site.endpoint).origin)) {
+                throw new Error('invalid_target');
             }
             await commitCutover(next, plan, bridge, () => true, '', { guided: true, atomic: true });
-        } catch {
-            repairs.push({ providerId: site.id, code: 'credential_required' });
+        } catch (error) {
+            // A broken bridge or database is not evidence that a particular user's key is bad.
+            if (!localFailures.has(error.message)) throw error;
+            repairs.push({ providerId: site.id, code: error.message === 'invalid_target' ? 'invalid_target' : 'credential_required' });
             const provider = next.providers.find(p => p.id === site.id);
             if (provider.modelAccess) provider.modelAccess = { targets: [] };
         }
