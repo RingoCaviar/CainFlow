@@ -5,6 +5,7 @@ import { createWorkflowRunnerApi, showNodeExecutionFailure } from '../js/feature
 import { createImageGenerationRevisionApi } from '../js/nodes/image-generation-revision.js';
 import { registerProtocol } from '../js/features/execution/protocols/index.js';
 import { OpenaiProtocol } from '../js/features/execution/protocols/openai.js';
+import '../js/features/execution/protocols/newapi-image-async.js';
 import { projectImageCardRunStatus } from '../js/nodes/image-node-run-state.js';
 import { onModelDelivery } from '../js/features/execution/model-runtime.js';
 
@@ -37,7 +38,8 @@ test('card indicators report current work and never revive a restored attempt', 
 const element = () => ({ style: {}, dataset: {}, classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
     querySelector: () => null, querySelectorAll: () => [], getBoundingClientRect: () => ({ width: 240 }), setAttribute: noop, removeAttribute: noop,
     appendChild: noop, remove: noop, addEventListener: noop });
-function fixture({ fetchRef, onState = noop, autoRetry = false, concurrent = false, count = 1, saveDelay = 0, saveMedia } = {}) {
+function fixture({ fetchRef, onState = noop, autoRetry = false, concurrent = false, count = 1, saveDelay = 0, saveMedia,
+    saveHistoryEntry = async () => true } = {}) {
     registerProtocol(OpenaiProtocol);
     const node = { id: 'target', type: 'ImageGenerate', enabled: true, apiConfigId: 'image', providerId: 'provider',
         data: { prompt: 'original prompt', resolution: 'auto', generationCount: count }, el: element() };
@@ -45,7 +47,7 @@ function fixture({ fetchRef, onState = noop, autoRetry = false, concurrent = fal
         canvas: { zoom: 1, x: 0, y: 0 }, autoRetry, maxRetries: 1, concurrentRequestMode: concurrent, requestTimeoutEnabled: false,
         models: [{ id: 'image', modelId: 'controlled-image', name: 'controlled image', protocol: 'openai', providerIds: ['provider'], taskType: 'image' }],
         providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'fixture' }] };
-    const documentRef = { getElementById: id => id === 'target-apiconfig' ? { value: 'image' } : id === 'target-provider' ? { value: 'provider' } : null,
+    const documentRef = { getElementById: id => id === 'target-apiconfig' ? { value: 'image' } : id === 'target-provider' ? { value: node.providerId } : null,
         querySelectorAll: () => [], addEventListener: noop, createElement: element, defaultView: { requestAnimationFrame: callback => callback(), addEventListener: noop } };
     let serial = 0;
     const saveAsset = async () => { if (saveDelay) await new Promise(resolve => setTimeout(resolve, saveDelay)); return saveMedia ? saveMedia(++serial) : { asset_key: `media:output-${++serial}` }; };
@@ -56,9 +58,10 @@ function fixture({ fetchRef, onState = noop, autoRetry = false, concurrent = fal
         getActiveWorkflowId: () => state.activeWorkflowId, saveWorkflowNodeMediaAsset: saveAsset,
         saveWorkflowNodeMediaAssets: images => Promise.all(images.map(saveAsset)),
         getImageAsset: async () => `data:image/png;base64,${png}`,
-        getProxyHeaders: () => ({}), showToast: noop, addLog: noop, logRequestToPanel: noop, recordNodeRequest: noop,
+        getProxyHeaders: url => ({ url }), showToast: noop, addLog: noop, logRequestToPanel: noop, recordNodeRequest: noop,
+        blobToDataUrl: async blob => 'data:image/png;base64,' + Buffer.from(await blob.arrayBuffer()).toString('base64'),
         onNodeResultUpdated: () => revision?.observeAll(),
-        saveHistoryEntry: async () => true, refreshDependentImageResizePreviews: async () => {}, fitNodeToContent: noop, scheduleSave: noop, getAbortMessage: () => '' });
+        saveHistoryEntry, refreshDependentImageResizePreviews: async () => {}, fitNodeToContent: noop, scheduleSave: noop, getAbortMessage: () => '' });
     revision = createImageGenerationRevisionApi({ state, documentRef, getActiveWorkflowId: () => state.activeWorkflowId, getCachedOutputValue: core.getCachedOutputValue });
     revision.initializeNode(node.id);
     const runner = createWorkflowRunnerApi({ state, nodeConfigs: { ImageGenerate: { title: 'image', outputs: [{ name: 'image', type: 'image' }] } }, documentRef,
@@ -79,6 +82,112 @@ test('public generation completes the captured recipe, and records a minimal tru
     assert.equal(f.node.generationDirty, false);
     assert.match(f.node.data.generationRevision.successFingerprint, /^gen1-/);
     assert.equal(f.node.data.mediaAssetKeys.length, 1);
+});
+
+function asyncImageBatches(options) {
+    const f = fixture(options);
+    f.state.models[0].protocol = 'newapi-image-async';
+    f.state.nodes.set('prompts', { id: 'prompts', type: 'Text', enabled: true, data: { texts: ['first', 'second'] }, el: element() });
+    f.state.connections.push({ id: 'batch-input', from: { nodeId: 'prompts', port: 'text' }, to: { nodeId: f.node.id, port: 'prompt' }, type: 'text' });
+    return f;
+}
+
+for (const concurrent of [true, false]) test(`async image batches archive each member once and publish in input order (concurrent=${concurrent})`, async () => {
+    const history = [], sent = [], gate = Promise.withResolvers();
+    const f = asyncImageBatches({ concurrent, count: 2,
+        saveHistoryEntry: async ({ image }) => {
+            const id = Buffer.from(image.split(',')[1], 'base64').toString();
+            history.push(id);
+            if (id === 'second-1') gate.resolve();
+            return true;
+        },
+        fetchRef: async (url, { body, headers }) => {
+            if (url !== '/proxy') return new Response(url.split('/').at(-1), { headers: { 'content-type': 'image/png' } });
+            if (body) {
+                const prompt = JSON.parse(body).prompt;
+                const id = prompt + '-' + (sent.filter(value => value.startsWith(prompt)).length + 1);
+                sent.push(id);
+                return Response.json({ id, status: 'queued' });
+            }
+            const id = headers.url.split('/').at(-1);
+            if (concurrent && id === 'first-1') await gate.promise;
+            return Response.json({ id, status: 'completed', image_url: 'https://files.invalid/' + id });
+        }
+    });
+    await f.run();
+    const ids = ['first-1', 'first-2', 'second-1', 'second-2'];
+    assert.equal(f.node.isSucceeded, true, f.node.executionFailure?.message);
+    assert.deepEqual(sent.sort(), ids);
+    assert.deepEqual(history.sort(), ids);
+    assert.deepEqual(f.node.imageGenerationRequestImages.map(image => Buffer.from(image.split(',')[1], 'base64').toString()), ids);
+    const { mediaTaskBinding: task, mediaAssetKeys, mediaResult } = f.node.data;
+    const members = [...task.earlier, task].sort((a, b) => a.index - b.index);
+    assert.deepEqual(members.map(m => m.remoteTaskId), ids);
+    assert.deepEqual(members.map(m => m.index), [0, 1, 2, 3]);
+    assert.deepEqual(members.map(m => m.assetId), mediaAssetKeys);
+    assert.deepEqual(mediaResult.items.map(m => m.assetId), mediaAssetKeys);
+    for (const item of members) {
+        assert.equal(item.publication, 'completed');
+        assert.deepEqual(item.counts, { generation: 1, poll: 1, download: 1 });
+    }
+});
+
+test('a failed async image member keeps its original slot when the user retries only that member', async () => {
+    const sent = [], published = [];
+    const f = asyncImageBatches({ concurrent: true, saveHistoryEntry: async entry => { published.push(entry.prompt); return true; },
+        fetchRef: async (url, { body, headers }) => {
+            if (url !== '/proxy') return new Response('image', { headers: { 'content-type': 'image/png' } });
+            if (body) {
+                const { prompt } = JSON.parse(body);
+                sent.push(prompt);
+                if (prompt === 'second' && sent.length === 2) throw Error('creation rejected');
+                return Response.json({ id: prompt, status: 'queued' });
+            }
+            const id = headers.url.split('/').at(-1);
+            return Response.json({ id, status: 'completed', image_url: 'https://files.invalid/' + id });
+        }
+    });
+    await f.run();
+    const { batchId } = f.node.data.concurrentRequestStatus;
+    const first = structuredClone(f.node.data.mediaTaskBinding);
+    assert.equal(first.publication, 'completed');
+    assert.equal(first.assetId, f.node.data.mediaAssetKeys[0]);
+    await f.runner.runWorkflow({ mode: 'selected-only', selectedNodeIds: [f.node.id],
+        imageRetryNodeId: f.node.id, imageRetryIndex: 1, imageRetryBatchId: batchId });
+    const task = f.node.data.mediaTaskBinding;
+    assert.deepEqual(sent, ['first', 'second', 'second']);
+    assert.deepEqual(published, ['first', 'second']);
+    assert.equal(task.index, 1);
+    assert.equal(task.assetId, f.node.data.mediaAssetKeys[1]);
+    assert.deepEqual(task.earlier, [first]);
+});
+
+test('a failed async image replacement cannot send the previous task to the newly selected site', async () => {
+    const calls = [];
+    const f = fixture({ fetchRef: async (url, { body, headers }) => {
+        if (url !== '/proxy') return new Response('image', { headers: { 'content-type': 'image/png' } });
+        calls.push(headers.url);
+        if (body && calls.length === 1) return Response.json({ id: 'original', status: 'queued' });
+        if (body) throw Error('new site rejected creation');
+        if (calls.length === 2) throw Error('lost poll');
+        return Response.json({ id: 'original', status: 'completed', image_url: 'https://files.invalid/original' });
+    } });
+    Object.assign(f.state.models[0], { protocol: 'newapi-image-async', providerIds: ['provider', 'other'] });
+    f.state.providers.push({ id: 'other', endpoint: 'https://other.invalid/v1', apikey: 'fictional' });
+    await f.run();
+    const original = structuredClone(f.node.data.mediaTaskBinding);
+    assert.equal(original.remoteTaskId, 'original');
+    f.node.providerId = 'other';
+    await f.run();
+    assert.match(f.node.executionFailure.message, /new site rejected creation/);
+    f.node.data = JSON.parse(JSON.stringify(f.node.data));
+    f.node.data.imageTaskId = 'original';
+    await f.core.resumeAsyncImageGeneration(f.node.id, new AbortController().signal);
+    assert.equal(calls.length, 4);
+    assert.match(calls[2], /^https:\/\/other\.invalid\//);
+    assert.equal(calls[3], calls[1]);
+    assert.equal(f.node.data.mediaTaskBinding.localTaskId, original.localTaskId);
+    assert.equal(f.node.data.mediaTaskBinding.providerId, 'provider');
 });
 
 test('a delegated image batch bounds concurrency and finishes independent branches after a provider rejects one', async () => {

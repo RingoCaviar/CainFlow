@@ -1,4 +1,4 @@
-import { interruptTask } from './media-task-runtime.js';
+import { interruptTask, publishTask, submittedTasks } from './media-task-runtime.js';
 import { isUncertainDelivery } from './provider-access.js';
 import { aggregateMediaResult, protocolCatalog } from '../model-api/index.js';
 import { recordModelDelivery } from './model-runtime.js';
@@ -666,8 +666,13 @@ export function createWorkflowRunnerApi({
         }
 
         if (node.type === 'ImageGenerate') {
+            const settings = readImageGenerationSettings(node, documentRef);
+            const binding = node.data.mediaTaskBinding;
+            const sameProtocol = binding && state.models?.find(model => model.id === settings.apiConfigId)?.protocol === binding.protocol;
             return {
-                ...readImageGenerationSettings(node, documentRef),
+                ...settings,
+                ...(binding && { mediaTaskBinding: binding }),
+                ...(sameProtocol && { imageTaskId: node.data.imageTaskId }),
                 ...(node.data.generationRevision ? { generationRevision: { ...node.data.generationRevision } } : {}),
                 ...(node.data.imageSizeDrafts ? { imageSizeDrafts: node.data.imageSizeDrafts } : {}),
                 ...(node.data.protocolVariantKey ? { protocolVariantKey: node.data.protocolVariantKey,
@@ -1931,6 +1936,14 @@ export function createWorkflowRunnerApi({
                         }))
                     });
                     const receipt = origin ? { ...result, origin } : result;
+                    if (node.activeMediaOperationId && node.data.mediaTaskBinding?.executionId === node.activeMediaOperationId) {
+                        for (const task of submittedTasks(node)) {
+                            if (task.persistence !== 'completed' || task.publication === 'completed') continue;
+                            const item = result.items[task.index];
+                            if (mapResults && item?.status === 'success' && item.assetId) publishTask(node, item.assetId, task);
+                            else interruptTask(node, task);
+                        }
+                    }
                     if (keepPrior) node.data.interruptedMediaResult = receipt;
                     else {
                         node.data.mediaResult = receipt;
@@ -1947,6 +1960,7 @@ export function createWorkflowRunnerApi({
         return {
             requestOffset,
             requestsPerBatch,
+            total: requestStatusTracker?.total,
             markRequestStatus(relativeIndex, status, error = null, image = '', imageMetadata) {
                 const safeIndex = Math.max(0, parseInt(relativeIndex, 10) || 0);
                 if (safeIndex >= requestsPerBatch) return;
@@ -2073,7 +2087,9 @@ export function createWorkflowRunnerApi({
         try {
             node.deliveryBatchId = status.batchId;
             const result = request.deliveryStage ? await resumeImageDelivery(node, index, signal)
-                : await executeNode(node, batches[Math.floor(index / requestsPerBatch)], signal, { imageRetry: true, retrySlot: index });
+                : await executeNode(node, batches[Math.floor(index / requestsPerBatch)], signal, {
+                    imageRetry: true, retrySlot: index, concurrentRequestStatus: { requestOffset: index }
+                });
             const image = normalizeImageList(result?.images || result?.image)[0];
             if (!image) throw new Error('供应商未返回图片，请重试。');
             const resultIndex = successful.filter(item => item.index < index).length;

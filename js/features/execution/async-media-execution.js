@@ -716,9 +716,9 @@ export function createAsyncMediaExecutionApi({
         throw new Error('图片异步生成轮询超时，请稍后使用任务 ID 恢复进度');
     }
 
-    async function finalizeAsyncImageGeneration(node, finalResult, signal, { collectOnly = false, apiCfg } = {}) {
-        const imageData = await saveTaskMedia(node, async () => finalResult.imageData ||
-            blobToDataUrl(await downloadGeneratedImage(finalResult.imageUrl, signal, apiCfg, node.data?.mediaTaskBinding?.executionId)),
+    async function finalizeAsyncImageGeneration(node, finalResult, signal, { collectOnly = false, apiCfg, owner = node } = {}) {
+        const imageData = await saveTaskMedia(owner, async () => finalResult.imageData ||
+            blobToDataUrl(await downloadGeneratedImage(finalResult.imageUrl, signal, apiCfg, owner.data?.mediaTaskBinding?.executionId)),
         image => saveImageGenerationHistoryEntry({
             nodeId: node.id, image, prompt: finalResult.prompt || node.data?.prompt || '',
             model: finalResult.modelName || '', generationDurationSeconds: getNodeGenerationDurationSeconds(node)
@@ -741,7 +741,7 @@ export function createAsyncMediaExecutionApi({
             prompt: finalResult.prompt || node.data?.prompt || '',
             progress: finalResult.progress
         });
-        publishTask(node);
+        publishTask(owner);
         await refreshDependentImageResizePreviews(node.id);
         if (getImageHistorySidebarActive()) renderHistoryList();
         connectionProjection?.nodeGeometryChanged(node.id);
@@ -764,6 +764,8 @@ export function createAsyncMediaExecutionApi({
         const responseArea = documentRef.getElementById(`${id}-image-async-response`);
         const executionId = node.activeMediaOperationId || crypto.randomUUID();
         const results = [];
+        const offset = concurrentRequestStatus?.requestOffset ?? 0;
+        const aggregate = concurrentRequestStatus?.total > generationCount;
         if (!collectOnly) {
             renderNodeApiGenerationProgress(node, { current: 0, total: generationCount });
             updateAsyncImageGenerationStatus(id, '创建中：正在提交图片异步任务...', 'progress');
@@ -771,6 +773,8 @@ export function createAsyncMediaExecutionApi({
         }
 
         for (let index = 0; index < generationCount; index += 1) {
+            let task;
+            let taskNode;
             try {
                 concurrentRequestStatus?.markRequestStatus?.(index, 'running');
                 const requestBody = requestPlan.buildBody();
@@ -845,6 +849,7 @@ export function createAsyncMediaExecutionApi({
                     };
                 }, { nodeType: 'ImageGenerate' });
                 if (createResultPayload.recoveredImage?.dataUrl) {
+                    // A result recovered directly from a failed create must not use a previous job.
                     const imageData = await finalizeAsyncImageGeneration(node, {
                         imageTaskId: `recovered:${Date.now()}`,
                         imageData: createResultPayload.recoveredImage.dataUrl,
@@ -855,7 +860,7 @@ export function createAsyncMediaExecutionApi({
                         recovered: true,
                         recoverySource: createResultPayload.recoveredImage.source || 'backend',
                         modelName: modelCfg.name
-                    }, signal, { collectOnly });
+                    }, signal, { collectOnly: collectOnly || aggregate, owner: { ...node, data: {} } });
                     if (collectOnly) return { image: imageData, images: [imageData], prompt };
                     results.push({
                         imageTaskId: createResultPayload.recoveredImage.id || `recovered:${Date.now()}`,
@@ -872,7 +877,10 @@ export function createAsyncMediaExecutionApi({
                 }
                 const { createResult, imageTaskId, responseStatus } = createResultPayload;
 
-                rememberMediaTask(node, imageTaskId, modelCfg, apiCfg, index, executionId);
+                task = rememberMediaTask(node, imageTaskId, modelCfg, apiCfg, offset + index, executionId);
+                // Keep the checkpoint on the visible node, but never let a sibling's
+                // acknowledgement replace this member's poll session or delivery cache.
+                taskNode = { ...node, data: { ...node.data, mediaTaskBinding: task } };
                 if (collectOnly) {
                     node.data.imageTaskId = imageTaskId;
                     onNodeResultUpdated(id);
@@ -911,7 +919,7 @@ export function createAsyncMediaExecutionApi({
                 }
 
                 const finalResult = await pollAsyncImageGeneration({
-                    node,
+                    node: taskNode,
                     apiCfg,
                     modelCfg,
                     imageTaskId,
@@ -921,7 +929,11 @@ export function createAsyncMediaExecutionApi({
                 const imageData = await finalizeAsyncImageGeneration(node, {
                     ...finalResult,
                     modelName: modelCfg.name
-                }, signal, { collectOnly, apiCfg });
+                }, signal, { collectOnly: collectOnly || aggregate, apiCfg, owner: taskNode });
+                if (aggregate && node.data.mediaTaskBinding === task) commitAsyncImageTaskState(node, {
+                    imageTaskId, imageTaskStatus: finalResult.status, imageTaskStatusText: finalResult.statusText,
+                    imageTaskUrl: finalResult.imageUrl, progress: finalResult.progress
+                });
                 if (collectOnly) return { image: imageData, images: [imageData], prompt };
                 results.push({
                     imageData,
@@ -932,8 +944,8 @@ export function createAsyncMediaExecutionApi({
                 incrementNodeApiGenerationProgress(node, 1, { current: index + 1, total: generationCount });
                 concurrentRequestStatus?.markRequestStatus?.(index, 'success', null, imageData);
             } catch (error) {
-                if (node.remoteTaskSubmitted) {
-                    interruptTask(node);
+                if (task) {
+                    interruptTask(node.data.mediaTaskBinding === task ? node : taskNode, task);
                     onNodeResultUpdated(node.id);
                     scheduleSave();
                 }
@@ -943,6 +955,7 @@ export function createAsyncMediaExecutionApi({
         }
 
         const completedImages = results.map((result) => result.imageData).filter(Boolean);
+        if (aggregate) return { image: completedImages.at(-1), images: completedImages };
         commitImageGenerateOutputs(node, completedImages, prompt);
         const lastResult = results[results.length - 1] || {};
         commitAsyncImageTaskState(node, {
