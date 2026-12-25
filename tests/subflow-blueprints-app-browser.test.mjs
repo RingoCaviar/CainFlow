@@ -107,7 +107,9 @@ test('subflow blueprints: save group (stripped), copy-on-insert with model degra
         // 2. Insert blueprint from library modal -> Copy-on-Insert + non-blocking model degradation badge + atomic undo
         await app.evaluate("document.querySelector('#blueprint-library-grid [data-blueprint-action=\"insert\"]').click()");
         await app.waitFor("document.querySelectorAll('#groups-layer .canvas-group').length === 2 && document.querySelectorAll('#nodes-layer .node').length === 7 && document.querySelectorAll('#notes-layer .canvas-note').length === 2");
-        assert.equal(await app.evaluate("document.querySelectorAll('.blueprint-model-warning-badge').length >= 1"), true);
+        const inserted = await app.evaluate("document.querySelector('.blueprint-model-warning-badge').closest('.node').id");
+        assert.deepEqual(await app.evaluate(`['apiconfig','provider'].map(field=>document.getElementById('${inserted}-'+field).value)`),
+            ['m_missing_old', 'p_missing_old']);
         assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer .node.selected').length"), 3);
         await app.waitFor("document.getElementById('toast-container').textContent.includes('已插入')");
 

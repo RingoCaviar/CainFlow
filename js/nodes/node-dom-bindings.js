@@ -1626,7 +1626,7 @@ ${escapeHtml(part)}</pre>
         }
         const currentProviderId = providerSelect?.value || node?.providerId || '';
         const resolvedProviderId = getResolvedProviderIdForModel(selectedModel, state.providers, currentProviderId);
-        if (selectedModel?.modelApi !== undefined && currentProviderId && !resolvedProviderId) {
+        if (currentProviderId && !resolvedProviderId) {
             if (node) node.providerId = currentProviderId;
             if (providerSelect) {
                 providerSelect.replaceChildren(new Option('缺失供应商 · ' + currentProviderId, currentProviderId),
@@ -1641,6 +1641,7 @@ ${escapeHtml(part)}</pre>
             providerSelect.innerHTML = modelProviders.length > 0
                 ? modelProviders.map((provider) => `<option value="${provider.id}">${provider.name || provider.id}</option>`).join('')
                 : '<option value="">-- 暂无可用供应商 --</option>';
+            if (!resolvedProviderId && modelProviders.length) providerSelect.prepend(new Option('选择供应商', ''));
             providerSelect.value = resolvedProviderId;
         }
         if (providerField) {

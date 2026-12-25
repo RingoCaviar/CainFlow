@@ -24,17 +24,9 @@ import {
     serializeNoteRecord
 } from '../canvas-organization/group-note-model.js';
 import { resolveWorkflowModelReferences } from '../persistence/workflow-model-resolver.js';
-import { getModelProviderIds, normalizeModelTaskType } from '../execution/provider-request-utils.js';
 
 export const BLUEPRINT_EXPORT_FORMAT = 'cainflow-subflow-blueprints';
 export const BLUEPRINT_EXPORT_VERSION = 1;
-
-const MODEL_NODE_TASK_TYPES = Object.freeze({
-    ImageGenerate: 'image',
-    VideoGenerate: 'video',
-    TextChat: 'chat',
-    ArkInference: 'inference'
-});
 
 const STRIPPED_NODE_KEYS = new Set([
     'images', 'imageData', 'imageDataList', 'image', 'generatedImages', 'generatedHistory',
@@ -292,22 +284,6 @@ export function computeBlueprintSummary(graph = {}) {
     };
 }
 
-function findAvailableFallbackModel(taskType, currentModels, currentProviders) {
-    const providerMap = new Map((currentProviders || []).map(p => [p?.id, p]));
-    const isProviderReady = (provider) => Boolean(provider && String(provider.endpoint || '').trim());
-    const candidates = (currentModels || []).filter(model =>
-        model && normalizeModelTaskType(model.taskType, model) === taskType
-    );
-    for (const model of candidates) {
-        const providerIds = getModelProviderIds(model);
-        const readyProviderId = providerIds.find(pid => isProviderReady(providerMap.get(pid)));
-        if (readyProviderId) {
-            return { model, providerId: readyProviderId };
-        }
-    }
-    return null;
-}
-
 function computeNonOverlappingAnchor(anchor, graph, existingNodes = [], exactAnchor = false) {
     const base = {
         x: Number.isFinite(Number(anchor?.x)) ? Math.round(Number(anchor.x)) : 120,
@@ -373,76 +349,28 @@ export function expandSubflowBlueprintGraph({
         };
     });
 
-    // 2. Resolve model/provider references via shared workflow model resolver + non-blocking fallback
-    const resolved = resolveWorkflowModelReferences(
-        { nodes: rawExpandedNodes },
-        { models, providers }
-    );
-    const missingModelIds = new Set(resolved.missingModels.map(item => item.id));
-    const missingProviderModelIds = new Set(resolved.missingProviders.map(item => item.modelId));
-    const providerMap = new Map((providers || []).map(p => [p?.id, p]));
-    const modelMap = new Map((models || []).map(m => [m?.id, m]));
-    const isProviderReady = (provider) => Boolean(provider && String(provider.endpoint || '').trim());
+    // 2. Keep unresolved selections on their own nodes for manual repair.
+    const resolved = resolveWorkflowModelReferences({ nodes: rawExpandedNodes }, { models, providers });
+    const missingModels = new Set(resolved.missingModels.map(item => item.nodeId));
+    const missingProviders = new Set(resolved.missingProviders.map(item => item.nodeId));
+    const repairs = new Map(resolved.configurationIssues.map(item => [item.nodeId, item.message]));
     const degradedNodes = [];
     const unboundFileNodeIds = [];
 
     const nodes = resolved.nodes.map(node => {
         const next = { ...node };
-        const taskType = MODEL_NODE_TASK_TYPES[next.type];
-        const originalModelId = String(next.apiConfigId || '').trim();
-        const needsModelFallback = Boolean(taskType && originalModelId && missingModelIds.has(originalModelId));
-        let needsProviderFallback = false;
-        if (taskType && originalModelId && !needsModelFallback) {
-            const currentModel = modelMap.get(originalModelId);
-            const allowedProviders = currentModel ? getModelProviderIds(currentModel) : [];
-            const activeProvider = providerMap.get(next.providerId);
-            const currentProviderValid = Boolean(next.providerId && allowedProviders.includes(next.providerId) && isProviderReady(activeProvider));
-            if (!currentProviderValid) {
-                const readyBoundId = allowedProviders.find(pid => isProviderReady(providerMap.get(pid)));
-                if (readyBoundId) {
-                    next.providerId = readyBoundId;
-                } else {
-                    needsProviderFallback = true;
-                }
-            } else if (missingProviderModelIds.has(originalModelId)) {
-                needsProviderFallback = true;
-            }
-        }
-
-        if (needsModelFallback || needsProviderFallback) {
-            const fallback = findAvailableFallbackModel(taskType, models, providers);
-            if (fallback) {
-                next.apiConfigId = fallback.model.id;
-                next.providerId = fallback.providerId;
-                const fallbackName = fallback.model.name || fallback.model.modelId || fallback.model.id;
-                const warning = needsModelFallback
-                    ? `原模型 (${originalModelId}) 不可用，已自动降级为「${fallbackName}」`
-                    : `原供应商不可用，已自动切换为「${fallbackName}」`;
-                next.blueprintModelWarning = warning;
-                degradedNodes.push({
-                    nodeId: next.id,
-                    title: next.customTitle || next.type,
-                    type: next.type,
-                    originalModelId,
-                    fallbackModelId: fallback.model.id,
-                    fallbackModelName: fallbackName,
-                    reason: needsModelFallback ? 'missing-model-fallback' : 'missing-provider-fallback'
-                });
-            } else {
-                next.apiConfigId = '';
-                next.providerId = '';
-                const warning = `原模型 (${originalModelId}) 在当前环境不可用且无同能力默认模型，请手动选择`;
-                next.blueprintModelWarning = warning;
-                degradedNodes.push({
-                    nodeId: next.id,
-                    title: next.customTitle || next.type,
-                    type: next.type,
-                    originalModelId,
-                    fallbackModelId: '',
-                    fallbackModelName: '',
-                    reason: 'missing-model-cleared'
-                });
-            }
+        const reason = missingModels.has(node.id) ? 'missing-model'
+            : missingProviders.has(node.id) ? 'missing-provider' : repairs.has(node.id) ? 'incomplete-configuration' : '';
+        if (reason) {
+            next.blueprintModelWarning = repairs.get(node.id) ||
+                `原选择（${node.providerId || '未选择供应商'} / ${node.apiConfigId}）不可用，请重新选择`;
+            degradedNodes.push({
+                nodeId: next.id,
+                title: next.customTitle || next.type,
+                type: next.type,
+                originalModelId: node.apiConfigId,
+                reason
+            });
         }
 
         if (isOriginalFileImport(next) && !next.fileImport?.id) {

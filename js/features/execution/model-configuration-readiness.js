@@ -9,6 +9,9 @@ export function getModelConfigurationIssue({ model, providers = [], taskType, pr
     if (!model) return { message: '请先配置并选择模型', target };
     if (!String(model.modelId || '').trim()) return { message: '请填写模型代码（Model ID）', target: { ...target, field: 'modelId' } };
     if (taskType && normalizeModelTaskType(model.taskType, model) !== taskType) {
+        if (model.providerModelId && model.taskType === taskType) {
+            return { message: '请在供应商与模型设置中补充当前用途的协议', target: { ...target, field: 'protocol' } };
+        }
         return { message: '所选模型用途与当前节点不匹配', target: { ...target, field: 'taskType' } };
     }
     const provider = getResolvedProviderForModel(model, providers, providerId);

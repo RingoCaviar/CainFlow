@@ -77,7 +77,8 @@ function convertEndpoints(provider, model, id) {
 
 export function restoreProviderSelection(node, models) {
     if (!node?.apiConfigId || !Array.isArray(models)) return node;
-    const candidates = models.filter(m => m.providerModelId && Array.isArray(m.imports) &&
+    const task = { TextChat: 'chat', ImageGenerate: 'image', VideoGenerate: 'video', ArkInference: 'inference' }[node.type];
+    const candidates = models.filter(m => (!task || m.taskType === task) && m.providerModelId && Array.isArray(m.imports) &&
         m.imports.some(original => original.id === node.apiConfigId &&
             (node.providerId ? m.providerId === node.providerId : original.single)));
     if (candidates.length !== 1) return node;
@@ -95,7 +96,7 @@ export function restoreTextDraft(node, models) {
     node = restoreProviderSelection(node, models);
     if (node?.type !== 'TextChat' || node.modelDrafts) return node;
     const model = models?.find(m => m.id === node.apiConfigId);
-    const providerId = node.providerId || model?.providerIds?.[0] || model?.providerId;
+    const providerId = node.providerId || (model?.providerIds?.length > 1 ? '' : model?.providerIds?.[0] || model?.providerId);
     const id = model?.modelApi?.bindings?.[providerId]?.deploymentId;
     if (!id) return node;
     const params = { ...node.customParams };
@@ -142,7 +143,7 @@ export function convertBindings(source, repairs, secrets) {
         if (!order.length) issue('missing_binding');
         const invalid = start !== repairs.length;
         const byProvider = new Map();
-        bindings.set(modelId, { byProvider, preferred: order.find(key => providers.has(key)) });
+        bindings.set(modelId, { byProvider, preferred: order.length === 1 ? order[0] : undefined });
         if (invalid) continue;
         for (const providerId of order) {
             const provider = providers.get(providerId);

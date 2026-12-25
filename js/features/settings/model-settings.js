@@ -816,7 +816,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
         const selectedProviderId = providerSelect?.value || '';
         const provider = providerSettings.getResolvedModelProvider(model, selectedProviderId);
         const normalizedProviderId = providerSettings.getResolvedModelProviderId(model, selectedProviderId);
-        if (providerSelect && providerSelect.value !== normalizedProviderId) {
+        if (providerSelect && normalizedProviderId && providerSelect.value !== normalizedProviderId) {
             providerSelect.value = normalizedProviderId;
         }
         const protocol = getEffectiveProtocol(model, provider);
@@ -924,8 +924,8 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings, get
                     .join('');
                 const selectedModel = models.find((model) => model.id === currentModelId) || models[0];
                 modelSelect.value = selectedModel.id;
-                if (currentProviderId && !state.providers.some(p => p.id === currentProviderId)) {
-                    providerSelect?.replaceChildren(new Option('供应商已删除，请重新选择', currentProviderId),
+                if (currentProviderId && !providerSettings.getResolvedModelProviderId(selectedModel, currentProviderId)) {
+                    providerSelect?.replaceChildren(new Option('供应商不可用，请重新选择', currentProviderId),
                         ...providerSettings.getModelBoundProviders(selectedModel).map(p => new Option(p.name, p.id)));
                     providerField?.classList.remove('hidden');
                     continue;

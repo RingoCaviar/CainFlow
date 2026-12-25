@@ -5,6 +5,9 @@ import test from 'node:test';
 import { createHttpBridge } from '../js/features/model-api/index.js';
 import { commitCutover, previewCutover } from '../js/features/settings/model-cutover.js';
 import { importProviderSession } from '../js/features/settings/provider-import.js';
+import { resolveWorkflowModelReferences } from '../js/features/persistence/workflow-model-resolver.js';
+import { expandSubflowBlueprintGraph } from '../js/features/subflow-blueprints/subflow-blueprint-model.js';
+import { getNodeModelConfigurationIssue } from '../js/features/execution/model-configuration-readiness.js';
 import { startRelay, alias } from './fixtures/model-api/relay.mjs';
 import { startCainflowServer } from './helpers/browser-theme-fixture.mjs';
 
@@ -30,6 +33,11 @@ test('startup imports only explicit, equivalent bindings and keeps repairs witho
     assert.equal(chat.imports[0].single, false);
     assert.equal(models.find(row => row.modelId === 'custom').protocolId, '');
     assert.equal(models.find(row => row.modelId === 'conflict').protocolId, '');
+    const graph = { nodes: ['custom', 'another'].map(id => ({ id, type: 'TextChat', providerId: 'p', apiConfigId: id })) };
+    const pending = resolveWorkflowModelReferences(graph, { models, providers: [site] });
+    assert.deepEqual(pending.configurationIssues.map(issue => issue.nodeId), ['custom', 'another']);
+    assert.ok(pending.configurationIssues.every(issue => issue.message.includes('协议')));
+    assert.equal(pending.nodes[1].apiConfigId, 'other');
     assert.deepEqual(modelMigration.providerImport.mapping.filter(item => ['other', 'another'].includes(item.from))
         .map(item => item.protocol), ['openai', 'responses']);
     assert.ok(modelMigration.repairs.some(r => r.code === 'missing_provider' && r.providerId === 'gone' && r.modelId === 'old'));
@@ -80,6 +88,22 @@ test('resuming another site neither restores deleted targets nor overwrites newe
     await importProviderSession({ getItem: () => raw, setItem: assert.fail }, 'session', list, assert.fail);
 });
 
+test('neither unique display names nor surviving provider order can replace a lost reference', () => {
+    const choice = { id: 'chat', type: 'TextChat', apiConfigId: 'missing', providerId: 'gone' };
+    const state = { providers: [provider('remaining', 'http://127.0.0.1')],
+        models: [{ ...model('current', 'remaining', 'gone'), name: 'Same' }] };
+    const source = { models: [{ ...model('missing', 'gone'), name: 'Same' }], nodes: [
+        choice, { ...choice, id: 'lost', apiConfigId: 'current' },
+        { ...choice, id: 'unknown', apiConfigId: 'current', providerId: '' },
+        { ...choice, id: 'wrong-task', apiConfigId: 'current', type: 'ImageGenerate', providerId: 'remaining' }
+    ] };
+    const resolved = resolveWorkflowModelReferences(source, state);
+    assert.deepEqual(resolved.nodes, source.nodes);
+    assert.deepEqual(resolved.missingModels.map(item => item.nodeId), ['chat', 'wrong-task']);
+    assert.deepEqual(resolved.missingProviders.map(item => item.nodeId), ['lost', 'unknown']);
+    for (const node of resolved.nodes) assert.ok(getNodeModelConfigurationIssue({ state, node }));
+});
+
 test('mixed upgraded database survives interruption, isolated credential damage and repeated startup', {
     skip: process.platform !== 'win32', timeout: 60000
 }, async t => {
@@ -111,6 +135,16 @@ test('mixed upgraded database survives interruption, isolated credential damage 
     const independent = { ...model('independent', 'separate'), modelApi: { bindings: { separate: { deploymentId: 'external' } } } };
     state.providers.push(provider('relay', origin), provider('media', origin), { id: 'separate', endpoint: origin });
     state.models.push(model('fresh', 'relay'), video, independent);
+    const old = state.models[0].modelApi.bindings.prior.deploymentId;
+    const original = { id: 'n', type: 'TextChat', providerId: 'prior', apiConfigId: 'shared', lastText: 'before',
+        modelDrafts: { [old]: { temperature: 0, 'reasoning.enabled': false } } };
+    const graph = { nodes: [{ id: 's', type: 'Text', text: 'source' }, original,
+        { ...original, id: 'ambiguous', providerId: '' }], connections: [
+        { id: 'wire', from: { nodeId: 's', port: 'text' }, to: { nodeId: 'n', port: 'prompt' }, type: 'text' }
+    ] };
+    const historical = { modelId: 'shared', providerId: 'prior', mediaAssetKeys: ['delivered-key'], text: 'before' };
+    const sources = { workflowTabs: [{ name: 'old', data: graph }], history: [historical], archives: [{ messages: [historical] }] };
+    Object.assign(state, structuredClone(sources));
     assert.ok(await save(state));
     async function startup(interrupt = false) {
         let raw = JSON.stringify(await read());
@@ -130,6 +164,28 @@ test('mixed upgraded database survives interruption, isolated credential damage 
     assert.equal((await read()).modelMigration.providerImport, undefined);
     assert.equal(await startup(), 1);
     const first = await read();
+    const assertRestored = data => {
+        for (const [key, value] of Object.entries(sources)) assert.deepEqual(data[key], value);
+        const row = data.models.find(m => m.providerId === 'prior');
+        const deployment = row.modelApi.bindings.prior.deploymentId;
+        const resolved = resolveWorkflowModelReferences(data.workflowTabs[0].data, data);
+        const restored = resolved.nodes[1];
+        assert.equal(restored.apiConfigId, row.id);
+        assert.equal(row.modelId, alias);
+        assert.equal(restored.lastText, original.lastText);
+        assert.deepEqual(restored.modelDrafts[deployment], original.modelDrafts[old]);
+        assert.equal(getNodeModelConfigurationIssue({ state: data, node: restored }), null);
+        assert.deepEqual(resolved.nodes[2], graph.nodes[2]);
+        const expanded = expandSubflowBlueprintGraph({ graph, models: data.models, providers: data.providers });
+        assert.equal(expanded.nodes[1].apiConfigId, row.id);
+        assert.equal(expanded.nodes[1].providerId, 'prior');
+        assert.deepEqual(expanded.nodes[1].modelDrafts[deployment], original.modelDrafts[old]);
+        assert.deepEqual(expanded.degradedNodes.map(item => item.nodeId), [expanded.nodes[2].id]);
+        assert.equal(expanded.connections[0].from.nodeId, expanded.nodes[0].id);
+        assert.equal(expanded.connections[0].to.nodeId, expanded.nodes[1].id);
+        assert.deepEqual(data.workflowTabs[0].data, graph);
+    };
+    assertRestored(first);
     assert.deepEqual(first.models.slice(-2), [video, independent]);
     assert.deepEqual(first.modelMigration.backup, state.modelMigration.backup);
     assert.equal(first.modelMigration.providerImport.mapping.length, 5);
@@ -145,12 +201,14 @@ test('mixed upgraded database survives interruption, isolated credential damage 
     await app.restart();
     assert.equal(await startup(), 0);
     const after = await read();
+    assertRestored(after);
     assert.deepEqual(after.modelMigration, first.modelMigration);
     const plan = previewCutover(after, list, 'unreadable');
     await commitCutover(after, plan, bridge, () => save(after), 'fixture-repaired', { guided: true, atomic: true });
     await app.restart();
     assert.equal(await startup(), 0);
     const repaired = await read();
+    assertRestored(repaired);
     assert.ok(catalog(repaired.providers[2]));
     assert.ok(!repaired.modelMigration.repairs.some(r => r.providerId === 'unreadable' && r.code === 'credential_required'));
     assert.ok(repaired.modelMigration.repairs.some(r => r.providerId === 'stale' && r.code === 'credential_required'));

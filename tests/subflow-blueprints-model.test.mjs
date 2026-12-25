@@ -187,11 +187,11 @@ test('expandSubflowBlueprintGraph remaps all IDs, degrades missing models non-bl
     assert.equal(expanded.connections[0].from.nodeId, fileNode.id);
     assert.equal(expanded.connections[0].to.nodeId, imgNode.id);
 
-    // Missing image model falls back to available same-capability model; missing video model clears to blank
-    assert.equal(imgNode.apiConfigId, 'cur_img');
-    assert.equal(imgNode.providerId, 'cur_prov');
-    assert.equal(vidNode.apiConfigId, '');
-    assert.equal(vidNode.providerId, '');
+    // Keep both references, even when exactly one other model has the same capability.
+    assert.equal(imgNode.apiConfigId, 'old_img_model');
+    assert.equal(imgNode.providerId, 'old_prov');
+    assert.equal(vidNode.apiConfigId, 'old_vid_model');
+    assert.equal(vidNode.providerId, 'old_prov');
     assert.equal(expanded.degradedNodes.length, 2);
     assert.ok(imgNode.blueprintModelWarning);
     assert.ok(vidNode.blueprintModelWarning);

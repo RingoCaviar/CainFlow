@@ -42,6 +42,17 @@ test('workflow selection, nested snapshot and blueprint project only binding and
     assert.ok(!JSON.stringify(documents).includes('obsolete'));
 });
 
+test('ambiguous multi-site workflows do not acquire a deployment when one of the sites disappears', () => {
+    const src = fresh();
+    delete src.workflows[0].nodes[1].providerId;
+    for (let i = 0; i < 2; i++) {
+        const report = preflightModelMigration(src);
+        assert.equal(report.documents.workflows[0].nodes[1].deploymentId, undefined);
+        assert.ok(report.repairs.some(r => r.code === 'unresolved_binding' && r.nodeId === 'n2'));
+        src.providers.shift();
+    }
+});
+
 test('lost explicit reference and custom protocol never fall back, healthy siblings can resume', () => {
     const src = fresh();
     src.providers.shift();

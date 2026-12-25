@@ -12,6 +12,7 @@ import { createNodeSerializer } from '../../nodes/node-serializer.js';
 import { createSelectionApi } from '../../canvas/selection.js';
 import { serializeGroupRecord, serializeNoteRecord } from '../canvas-organization/group-note-model.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
+import { getNodeModelConfigurationIssue } from '../execution/model-configuration-readiness.js';
 
 const API_BASE = '/api/subflow-blueprints';
 
@@ -251,6 +252,14 @@ export function createSubflowBlueprintController({
         }
         badge.textContent = `⚠ ${warningText}`;
         badge.title = warningText;
+        const fields = ['apiconfig', 'provider'].map(key => documentRef.getElementById(`${nodeId}-${key}`));
+        function recheck() {
+            if (getNodeModelConfigurationIssue({ state, node, documentRef })) return;
+            delete node.data.blueprintModelWarning;
+            badge.remove();
+            for (const field of fields) field?.removeEventListener('change', recheck);
+        }
+        for (const field of fields) field?.addEventListener('change', recheck);
     }
 
     function getViewportCenterCanvasPoint() {
@@ -373,7 +382,7 @@ export function createSubflowBlueprintController({
         if (expanded.degradedNodes.length > 0) {
             const names = expanded.degradedNodes.slice(0, 3).map(item => item.title).join('、');
             const more = expanded.degradedNodes.length > 3 ? ` 等 ${expanded.degradedNodes.length} 个节点` : '';
-            notices.push(`${names}${more} 的模型已降级或待重选`);
+            notices.push(`${names}${more} 的原选择不可用，请检查供应商与模型`);
         }
         if (expanded.unboundFileNodeIds.length > 0) {
             notices.push(`${expanded.unboundFileNodeIds.length} 个文件导入节点待定位原文件`);

@@ -154,11 +154,8 @@ export function getResolvedProviderIdForModel(model = {}, providers = null, pref
         : configuredProviderIds;
 
     if (model?.providerModelId && (configuredProviderIds.length !== 1 || model.providerId !== configuredProviderIds[0])) return '';
-    if ((model?.providerModelId || model?.modelApi !== undefined) && preferredId && !availableProviderIds.includes(preferredId)) return '';
-    if (preferredId && availableProviderIds.includes(preferredId)) {
-        return preferredId;
-    }
-    return availableProviderIds[0] || configuredProviderIds[0] || '';
+    if (preferredId) return availableProviderIds.includes(preferredId) ? preferredId : '';
+    return configuredProviderIds.length === 1 ? availableProviderIds[0] || '' : '';
 }
 
 export function getResolvedProviderForModel(model = {}, providers = null, preferredProviderId = '') {

@@ -11,7 +11,7 @@
   ],
   "workflows": [{ "id": "w", "nodes": [
     { "id": "n1", "apiConfigId": "m", "providerId": "p1", "customParams": { "temperature": 0, "max_tokens": 16 } },
-    { "id": "n2", "apiConfigId": "m", "searchEnabled": false, "searchModelId": "obsolete" }
+    { "id": "n2", "apiConfigId": "m", "providerId": "p2", "searchEnabled": false, "searchModelId": "obsolete" }
   ] }],
   "snapshots": [{ "id": "s", "nodes": [{ "id": "n", "data": { "apiConfigId": "m2" } }] }],
   "blueprints": [{ "id": "b", "nodes": [{ "id": "n", "apiConfigId": "m", "providerId": "p2", "reasoning_effort": "high" }] }],

@@ -274,7 +274,17 @@ function renderApiConfigOptions(models, providers, selectedId, taskType) {
 function getSelectedModelForTask(models, selectedId, taskType) {
     const filteredModels = getModelsForTask(models, taskType);
     return filteredModels.find((model) => model.id === selectedId) ||
-        (filteredModels.some(m => m.providerModelId) ? null : filteredModels[0] || null);
+        (selectedId || filteredModels.some(m => m.providerModelId) ? null : filteredModels[0] || null);
+}
+
+function renderProviderOptions(model, providers, requestedId, resolvedId) {
+    // Without an explicit selected option the browser silently activates the first site.
+    const missing = requestedId && !resolvedId
+        ? `<option value="${escapeHtml(requestedId)}" selected>缺失供应商 · ${escapeHtml(requestedId)}</option>`
+        : !resolvedId && model ? '<option value="" selected>选择供应商</option>' : '';
+    return missing + getModelProviders(model, providers).map(provider =>
+        `<option value="${escapeHtml(provider.id)}" ${resolvedId === provider.id ? 'selected' : ''}>${escapeHtml(provider.name || provider.id)}</option>`
+    ).join('');
 }
 
 function renderImageResolutionOptions(model, providers, selectedResolution, providerId) {
@@ -483,10 +493,7 @@ function renderImageGenerateBody(id, restoreData, models, providers) {
     const opts = renderApiConfigOptions(models, providers, rd.apiConfigId, 'image');
     const selectedModel = getSelectedModelForTask(models, rd.apiConfigId, 'image');
     const selectedProviderId = getResolvedProviderIdForModel(selectedModel, providers, rd.providerId || '');
-    const modelProviders = getModelProviders(selectedModel, providers);
-    const providerOptions = modelProviders
-        .map((provider) => `<option value="${provider.id}" ${selectedProviderId === provider.id ? 'selected' : ''}>${provider.name || provider.id}</option>`)
-        .join('');
+    const providerOptions = renderProviderOptions(selectedModel, providers, rd.providerId, selectedProviderId);
     const selectedProvider = getResolvedProviderForModel(selectedModel, providers, selectedProviderId);
     const protocol = getEffectiveProtocol(selectedModel, selectedProvider);
     const isNewApiAsyncImage = !!selectedModel && protocol === 'newapi-image-async';
@@ -653,10 +660,7 @@ function renderVideoGenerateBody(id, restoreData, models, providers) {
     const opts = renderApiConfigOptions(models, providers, rd.apiConfigId, 'video');
     const selectedModel = getSelectedModelForTask(models, rd.apiConfigId, 'video');
     const selectedProviderId = getResolvedProviderIdForModel(selectedModel, providers, rd.providerId || '');
-    const modelProviders = getModelProviders(selectedModel, providers);
-    const providerOptions = modelProviders
-        .map((provider) => `<option value="${provider.id}" ${selectedProviderId === provider.id ? 'selected' : ''}>${provider.name || provider.id}</option>`)
-        .join('');
+    const providerOptions = renderProviderOptions(selectedModel, providers, rd.providerId, selectedProviderId);
     const selectedProvider = getResolvedProviderForModel(selectedModel, providers, selectedProviderId);
     const protocol = getEffectiveProtocol(selectedModel, selectedProvider);
     const declaredProtocol = getProtocol(getGenerationInputProtocolId(selectedModel, selectedProvider));
@@ -917,12 +921,7 @@ function renderTextChatBody(id, restoreData, models, providers) {
     const opts = renderApiConfigOptions(models, providers, rd.apiConfigId, 'chat');
     const selectedModel = getSelectedModelForTask(models, rd.apiConfigId, 'chat');
     const selectedProviderId = getResolvedProviderIdForModel(selectedModel, providers, rd.providerId || '');
-    const modelProviders = getModelProviders(selectedModel, providers);
-    const missing = selectedModel?.modelApi !== undefined && rd.providerId && !selectedProviderId
-        ? `<option value="${escapeHtml(rd.providerId)}" selected>缺失供应商 · ${escapeHtml(rd.providerId)}</option>` : '';
-    const providerOptions = missing + modelProviders
-        .map((provider) => `<option value="${provider.id}" ${selectedProviderId === provider.id ? 'selected' : ''}>${provider.name || provider.id}</option>`)
-        .join('');
+    const providerOptions = renderProviderOptions(selectedModel, providers, rd.providerId, selectedProviderId);
 
     return `
         <section class="node-parameter-section" aria-labelledby="${id}-question-heading">
@@ -1376,9 +1375,7 @@ function renderCustomParamsBody(id, restoreData = {}) {
 function renderArkInferenceBody(id, rd, { models, providers }) {
     const model = getSelectedModelForTask(models, rd.apiConfigId, 'inference');
     const providerId = getResolvedProviderIdForModel(model, providers, rd.providerId);
-    const providerOptions = getModelProviders(model, providers).map(provider =>
-        `<option value="${escapeHtml(provider.id)}" ${providerId === provider.id ? 'selected' : ''}>${escapeHtml(provider.name || provider.id)}</option>`
-    ).join('');
+    const providerOptions = renderProviderOptions(model, providers, rd.providerId, providerId);
     return `
         ${renderNodeModelSettings(id, renderApiConfigOptions(models, providers, rd.apiConfigId, 'inference'), providerOptions)}
         <div class="node-field node-form-field">
