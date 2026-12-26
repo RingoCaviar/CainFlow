@@ -8,6 +8,7 @@ import sqlite3
 import uuid
 from contextlib import nullcontext
 from collections import Counter
+from copy import deepcopy
 from pathlib import Path
 
 from backend import config
@@ -102,6 +103,10 @@ def _encode_document(document):
 
 
 def create_saved_workflow(name=None):
+    return _create_saved_document(name, {})
+
+
+def _create_saved_document(name, graph):
     if name is not None:
         if not isinstance(name, str):
             raise CanvasMcpError(400, 'Invalid workflow name.', 'invalid_arguments')
@@ -110,8 +115,12 @@ def create_saved_workflow(name=None):
                 or _WINDOWS_DEVICE_NAME.match(name)):
             raise CanvasMcpError(400, 'Invalid workflow name.', 'invalid_arguments')
 
-    document = {'workflowId': str(uuid.uuid4()), 'mediaOwnershipRevision': 1,
-                'version': '1.3', 'canvas': {'x': 0, 'y': 0, 'zoom': 1}, 'nodes': [], 'connections': []}
+    epoch = storage_service.get_storage_safety_status()['storageEpoch']
+    document = {'version': '1.3', 'canvas': {'x': 0, 'y': 0, 'zoom': 1}, 'nodes': [], 'connections': [],
+                **graph, 'workflowId': str(uuid.uuid4()), 'mediaOwnershipRevision': 1, 'mediaOwnershipStorageEpoch': epoch}
+    document.pop('mediaOwnershipRestoreOwnerIds', None)
+    document.pop(workflow_service.MCP_WRITE_REVISION, None)
+    owners, _ = _owner_manifest(document, None)
     body = _encode_document(document)
 
     def create():
@@ -130,9 +139,18 @@ def create_saved_workflow(name=None):
             if label.casefold() in existing or path.exists() or path.is_symlink():
                 raise CanvasMcpError(409, 'A workflow with this name already exists.', 'workflow_name_conflict')
             workflow_service._atomic_write_workflow(path, body)
+            try:
+                if not storage_service.commit_workflow_media_owners(document, epoch, owners):
+                    raise StorageError('新工作流的素材引用未能完成保存。')
+            except (OSError, sqlite3.Error, StorageError):
+                # The name was free and remains locked. Only this unpublished-to-callers
+                # document can be rolled back, never another writer's later version.
+                path.unlink()
+                storage_service.release_workflow_media_references(document['workflowId'])
+                raise
             return _saved_result(label, body, document)
 
-    return storage_service.run_at_storage_epoch(None, create)
+    return storage_service.run_at_storage_epoch(epoch, create)
 
 
 def load_workflow_media(asset_key):
@@ -170,27 +188,7 @@ def _owner_identity(node):
 
 
 def _saved_media_keys(node):
-    data = node.get('data') if isinstance(node.get('data'), dict) else {}
-    keys = storage_service._workflow_node_owned_keys(node)
-    if not keys:
-        import_key = node.get('imageImportAssetKey') or data.get('imageImportAssetKey')
-        if isinstance(import_key, str) and import_key.startswith('media:'):
-            keys.append(import_key)
-    videos = data.get('videos', node.get('videos'))
-    single = data.get('video', node.get('video'))
-    if isinstance(videos, list) and videos:
-        video_keys = [item.get('assetKey') for item in videos if isinstance(item, dict)]
-    else:
-        video_keys = [(single.get('assetKey') if isinstance(single, dict) else None)
-                      or data.get('videoAssetKey') or node.get('videoAssetKey')]
-    available, required = Counter(keys), Counter()
-    for key in video_keys:
-        if not isinstance(key, str) or not key.startswith('media:'):
-            continue
-        required[key] += 1
-        if required[key] > available[key]:
-            keys.append(key)
-    return keys
+    return storage_service._workflow_node_owned_keys(node)
 
 
 def _owner_manifest(document, owner_lists):
@@ -200,7 +198,7 @@ def _owner_manifest(document, owner_lists):
         owner_lists = []
         for (owner_type, owner_id), node in consumers.items():
             keys = _saved_media_keys(node)
-            if keys or node.get('type') in MEDIA_OWNER_NODE_TYPES | {'VideoGenerate'} or owner_type == 'prompt-agent-result':
+            if keys or node.get('type') in MEDIA_OWNER_NODE_TYPES or owner_type == 'prompt-agent-result':
                 owner_lists.append({'ownerType': owner_type, 'ownerId': owner_id, 'assetKeys': keys})
     if not isinstance(owner_lists, list):
         raise CanvasMcpError(400, 'Invalid Media asset ownership manifest.', 'invalid_arguments')
@@ -245,22 +243,21 @@ def _operation_owner_ids(workflow_id, owner, node):
         keys = staged.get('assetKeys')
         if (isinstance(pieces, list) and len(pieces) == 3 and pieces[:2] == [workflow_id, consumer_id]
                 and isinstance(keys, list) and keys and all(key in owner['assetKeys'] for key in keys)):
-            yield staged['ownerId']
+            yield staged['ownerId'], keys
 
 
 def _ownership_plan(workflow_id, document, owner_lists, next_revision, restore_intent):
     owner_lists, consumers = _owner_manifest(document, owner_lists)
-    owners = {(owner['ownerType'], owner['ownerId']): (owner, 'save') for owner in owner_lists}
+    owners = {(owner['ownerType'], owner['ownerId']): owner for owner in owner_lists}
     restore_markers = []
     for previous in storage_service.list_media_owner_reference_lists(workflow_id):
         identity = previous['ownerType'], previous['ownerId']
         if identity not in owners and not previous['tombstoned']:
             kind, node_id = identity
-            owners[identity] = ({'ownerType': kind, 'ownerId': node_id, 'assetKeys': []}, 'delete')
+            owners[identity] = {'ownerType': kind, 'ownerId': node_id, 'assetKeys': [], 'deleted': True}
         elif identity in owners and previous['tombstoned']:
             if restore_intent not in {'undo', 'redo'}:
                 raise CanvasMcpError(409, 'A deleted Media asset owner cannot be reused.', 'stale_revision')
-            owners[identity] = (owners[identity][0], restore_intent)
             restore_markers.append({'ownerId': ':'.join(identity), 'intent': restore_intent, 'documentRevision': next_revision})
     return owners, consumers, restore_markers
 
@@ -268,22 +265,15 @@ def _ownership_plan(workflow_id, document, owner_lists, next_revision, restore_i
 def _commit_ownership(document, epoch, owners, consumers):
     workflow_id = document['workflowId']
     revision = document['mediaOwnershipRevision']
-    storage_service.record_media_workflow_revision(workflow_id, revision, epoch, [owner for owner, _ in owners.values()])
-    for (owner_type, owner_id), (owner, intent) in owners.items():
-        current = storage_service.get_media_owner_reference_list(workflow_id, owner_type, owner_id)
-        operation = f'workflow-{intent}:{revision}'
-        transition = storage_service.replace_media_owner_references(
-            workflow_id=workflow_id, owner_type=owner_type, owner_id=owner_id,
-            operation_id=operation, idempotency_key=f'{workflow_id}:{operation}:{owner_type}:{owner_id}',
-            expected_generation=(current or {}).get('generation', 0), document_revision=revision,
-            storage_epoch=epoch, asset_keys=owner['assetKeys'], intent=intent,
-        )
-        if transition['status'] not in {'committed', 'already-committed'}:
-            return False
-        node = consumers.get((owner_type, owner_id))
+    if not storage_service.commit_workflow_media_owners(document, epoch, list(owners.values())):
+        return False
+    guard = {'workflowId': workflow_id, 'documentRevision': revision, 'storageEpoch': epoch}
+    for identity, owner in owners.items():
+        node = consumers.get(identity)
         if node:
-            for staged_id in _operation_owner_ids(workflow_id, owner, node):
-                storage_service.remove_media_reference('workflow-operation', staged_id)
+            for staged_id, keys in _operation_owner_ids(workflow_id, owner, node):
+                for key in dict.fromkeys(keys):
+                    storage_service.remove_media_reference('workflow-operation', staged_id, key, workflow_guard=guard)
     return True
 
 
@@ -308,7 +298,8 @@ def save_saved_workflow(workflow_id, expected_revision, document, *, owner_lists
             except (ValueError, TypeError, OverflowError) as error:
                 raise CanvasMcpError(409, 'The saved workflow has an invalid document revision.', 'invalid_workflow') from error
             owners, consumers, restore_markers = _ownership_plan(workflow_id, document, owner_lists, next_revision, restore_intent)
-            saved = {**document, 'mediaOwnershipRevision': next_revision, workflow_service.MCP_WRITE_REVISION: next_revision}
+            saved = {**document, 'mediaOwnershipRevision': next_revision, 'mediaOwnershipStorageEpoch': epoch,
+                     workflow_service.MCP_WRITE_REVISION: next_revision}
             saved.pop('mediaOwnershipRestoreOwnerIds', None)
             if restore_markers:
                 saved['mediaOwnershipRestoreOwnerIds'] = restore_markers
@@ -332,19 +323,79 @@ def save_saved_workflow(workflow_id, expected_revision, document, *, owner_lists
         raise CanvasMcpError(409, 'The local Media asset storage could not save the workflow.', 'storage_conflict') from error
 
 
+def _copy_node_with_missing_media(node, missing):
+    """Retain result positions as placeholders and publish only assets the copy can own."""
+    node = deepcopy(node)
+    data = node.get('data') if isinstance(node.get('data'), dict) else {}
+    primary = data.get('mediaAssetKeys', node.get('mediaAssetKeys'))
+    if not isinstance(primary, list) or not primary:
+        videos = data.get('videos') or node.get('videos')
+        video = data.get('video') or node.get('video')
+        single = (video.get('assetKey') if isinstance(video, dict) else None)
+        primary = ([row.get('assetKey') for row in videos if isinstance(row, dict)] if videos else
+                   [node.get('imageImportAssetKey') or data.get('imageImportAssetKey') or single
+                    or data.get('videoAssetKey') or node.get('videoAssetKey')])
+
+    def unavailable(key):
+        return isinstance(key, str) and key in missing
+
+    def retain_keys(holder, field):
+        if isinstance(holder.get(field), list):
+            holder[field] = [key for key in holder[field] if not unavailable(key)]
+
+    def retain_records(holder, field, key):
+        if isinstance(holder.get(field), list):
+            holder[field] = [row for row in holder[field] if not isinstance(row, dict) or not unavailable(row.get(key))]
+
+    missing_slots = [{'position': i, 'assetKey': key} for i, key in enumerate(primary) if unavailable(key)]
+    for holder in (node, data):
+        retain_keys(holder, 'mediaAssetKeys')
+        for field in ('imageImportAssetKey', 'imageAssetKey', 'videoAssetKey'):
+            if unavailable(holder.get(field)):
+                holder.pop(field)
+        video = holder.get('video')
+        if isinstance(video, dict) and unavailable(video.get('assetKey')):
+            holder.pop('video')
+        retain_records(holder, 'videos', 'assetKey')
+        comparison = holder.get('productRetouchComparison')
+        if isinstance(comparison, dict) and any(unavailable(comparison.get(k)) for k in ('originalAssetKey', 'resultAssetKey')):
+            holder.pop('productRetouchComparison')
+        interrupted = holder.get('interruptedMediaResult')
+        if isinstance(interrupted, dict):
+            for item in interrupted.get('items') or []:
+                if isinstance(item, dict) and unavailable(item.get('assetId')):
+                    item.pop('assetId')
+                    item['persistence'] = 'missing'
+        sweep = holder.get('batchSweepRound')
+        if isinstance(sweep, dict):
+            retain_records(sweep, 'referenceIdentities', 'assetKey')
+        commerce = holder.get('commerceImageSet')
+        if isinstance(commerce, dict):
+            for field, key in [('results', 'assetKey'), ('candidates', 'assetKey'), ('previousExportResults', 'outputKey')]:
+                retain_records(commerce, field, key)
+            references = commerce.get('shotReferences')
+            if isinstance(references, dict):
+                for slot in references:
+                    retain_keys(references, slot)
+            for candidate in commerce.get('candidates') or []:
+                draft = candidate.get('draft') if isinstance(candidate, dict) else None
+                if isinstance(draft, dict):
+                    retain_keys(draft, 'referenceAssetKeys')
+                    retain_keys(draft, 'sharedReferenceAssetKeys')
+        if missing_slots:
+            holder['mediaIntegrity'] = {'state': 'missing', 'itemCount': len(primary), 'missingItems': missing_slots}
+    return node
+
+
 def create_saved_workflow_copy(document, name):
     """Publish an independent workflow with the existing canvas and retained media."""
-    created = create_saved_workflow(name)
-    copy = {**document, 'workflowId': created['workflowId']}
-    try:
-        owners, _ = _owner_manifest(copy, None)
-        for owner in owners:
-            owner['assetKeys'] = [key for key in owner['assetKeys'] if workflow_media_exists(key)]
-        saved = save_saved_workflow(created['workflowId'], created['revision'], copy, owner_lists=owners)
-        if saved.get('ownershipPending'):
-            raise ValueError('副本媒体引用未能完成保存。')
-    except Exception:
-        workflow_service.delete_workflow(created['name'])
-        storage_service.release_workflow_media_references(created['workflowId'])
-        raise
+    keys_by_node = [_saved_media_keys(node) for node in document['nodes']]
+    all_keys = {key for keys in keys_by_node for key in keys}
+    missing = {key for key in all_keys if not workflow_media_exists(key)}
+    if missing:
+        document = {**document, 'nodes': [
+            _copy_node_with_missing_media(node, missing) if missing.intersection(keys) else node
+            for node, keys in zip(document['nodes'], keys_by_node)
+        ]}
+    saved = _create_saved_document(name, document)
     return {'workflowId': saved['workflowId'], 'name': saved['name']}

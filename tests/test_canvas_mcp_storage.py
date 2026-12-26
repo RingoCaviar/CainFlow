@@ -390,3 +390,61 @@ class CanvasMcpStorageTests(unittest.TestCase):
         canvas_mcp_storage.release_workflow_undo('mcp', 'before-delete')
         canvas_mcp_storage.end_workflow_undo('mcp')
         self.assertEqual(owner['assetKeys'], self.storage.get_media_owner_reference_list(identity, 'workflow-node', 'image')['assetKeys'])
+
+    def test_interrupted_mcp_batch_reopens_in_editor_with_all_operations_protected_until_commit(self):
+        saved = canvas_mcp_storage.create_saved_workflow('Shared')
+        workflow_id = saved['workflowId']
+        epoch = self.storage.get_storage_safety_status()['storageEpoch']
+        first, second = [canvas_mcp_storage.stage_workflow_media(workflow_id, node, ['data:image/png;base64,YQ=='])
+                         for node in ('first', 'second')]
+        nodes = [{'id': node, 'type': 'ImageGenerate', 'mediaAssetKeys': operation['assetKeys'],
+                  'data': {'mediaOwnershipTemporaryOwners': [operation]}}
+                 for node, operation in [('first', first), ('second', second)]]
+        nodes.append({'id': 'empty-sweep', 'type': 'BatchSweep'})
+        replace = self.storage.replace_media_owner_references
+
+        def interrupt(**request):
+            if request['owner_id'] == 'second':
+                raise OSError('interrupted after the first owner')
+            return replace(**request)
+
+        with patch.object(self.storage, 'replace_media_owner_references', side_effect=interrupt):
+            pending = canvas_mcp_storage.save_saved_workflow(workflow_id, saved['revision'], {**saved['document'], 'nodes': nodes})
+        self.assertTrue(pending['ownershipPending'])
+        with self.storage._connect() as db:
+            self.assertEqual(2, db.execute("SELECT COUNT(*) FROM media_asset_refs WHERE owner_type='workflow-operation'").fetchone()[0])
+        reopened = canvas_mcp_storage.read_saved_workflow(workflow_id)
+        self.assertEqual(epoch, reopened['document']['mediaOwnershipStorageEpoch'])
+        self.assertEqual(epoch, saved['document']['mediaOwnershipStorageEpoch'])
+        self.assertEqual(0, self.storage.recover_workflow_operation_owners([reopened['document']])['unresolved'])
+        self.assertTrue(self.storage.workflow_media_protected(reopened['document']))
+        self.assertEqual([], self.storage.get_media_owner_reference_list(workflow_id, 'workflow-node', 'empty-sweep')['assetKeys'])
+        self.assertEqual(pending['revision'], canvas_mcp_storage.read_saved_workflow(workflow_id)['revision'])
+
+    def test_copy_keeps_missing_slots_visible_without_binding_a_different_manifest_on_restart(self):
+        key = self.storage.put_media_asset_list(['data:image/png;base64,YQ=='], 'gallery', 'asset')[0]['asset_key']
+        missing = 'media:' + '9' * 64
+        node = {'id': 'images', 'type': 'ImageGenerate', 'executionMode': 'freeze',
+                'mediaAssetKeys': [key, missing, key], 'imageCount': 3}
+        source = {'nodes': [node], 'connections': []}
+        with patch.object(workflow_service, '_atomic_write_workflow', wraps=workflow_service._atomic_write_workflow) as publish:
+            copied = canvas_mcp_storage.create_saved_workflow_copy(source, 'Partial copy')
+        self.assertEqual(1, publish.call_count)
+        self.assertEqual('images', json.loads(publish.call_args.args[1])['nodes'][0]['id'])
+        saved = canvas_mcp_storage.read_saved_workflow(copied['workflowId'])['document']
+        self.assertEqual([key, missing, key], node['mediaAssetKeys'])
+        self.assertEqual(0, self.storage.recover_workflow_operation_owners([saved])['unresolved'])
+        self.assertTrue(self.storage.workflow_media_protected(saved))
+        self.assertEqual([key, key], saved['nodes'][0]['mediaAssetKeys'])
+        self.assertEqual([{'position': 1, 'assetKey': missing}], saved['nodes'][0]['mediaIntegrity']['missingItems'])
+        owner = self.storage.get_media_owner_reference_list(copied['workflowId'], 'workflow-node', 'images')
+        self.assertEqual([key, key], owner['assetKeys'])
+
+    def test_failed_initial_manifest_rolls_back_only_the_new_file_and_allows_retry(self):
+        original = canvas_mcp_storage.create_saved_workflow('Original')
+        with patch.object(self.storage, 'commit_workflow_media_owners', side_effect=OSError('disk unavailable')):
+            with self.assertRaises(OSError):
+                canvas_mcp_storage.create_saved_workflow_copy({'nodes': [], 'connections': []}, 'Copy')
+        self.assertFalse((self.workflows / 'Copy.json').exists())
+        self.assertEqual(original['revision'], canvas_mcp_storage.read_saved_workflow(original['workflowId'])['revision'])
+        self.assertEqual('Copy', canvas_mcp_storage.create_saved_workflow('Copy')['name'])

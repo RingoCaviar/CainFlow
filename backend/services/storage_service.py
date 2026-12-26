@@ -28,7 +28,7 @@ SCHEMA_VERSION = 10
 MEDIA_TRANSITION_INTENTS = {'save', 'delete', 'undo', 'redo'}
 MEDIA_OWNER_NODE_TYPES = {
     'ImageGenerate', 'ImagePreview', 'ImageImport', 'ImageResize', 'ImageSave', 'ImageCompare', 'ImageMerge',
-    'ECommerceImageSet', 'ProductRetouch'
+    'ECommerceImageSet', 'ProductRetouch', 'VideoGenerate', 'BatchSweep'
 }
 COMMERCE_CANDIDATE_LIMIT = 4
 COMMERCE_CANDIDATE_ASSET = re.compile(r'media:[a-zA-Z0-9_-]+')
@@ -372,7 +372,7 @@ class StorageService(UndoMediaMixin):
                 os.remove(temporary_path)
 
     @staticmethod
-    def _commerce_candidate_asset_keys(commerce):
+    def _commerce_saved_candidates(commerce):
         """Read canonical candidate records emitted by workflow serialization."""
         if not isinstance(commerce, dict):
             return []
@@ -389,7 +389,7 @@ class StorageService(UndoMediaMixin):
             planned = {shot['id']: shot for shot in plan_shots
                        if isinstance(shot, dict) and isinstance(shot.get('id'), str)}
         versions_by_shot = {}
-        asset_keys = []
+        retained = []
         for candidate in candidates:
             if not isinstance(candidate, dict):
                 continue
@@ -412,8 +412,15 @@ class StorageService(UndoMediaMixin):
             versions = versions_by_shot.setdefault(shot_id, set())
             if version_key not in versions and len(versions) < COMMERCE_CANDIDATE_LIMIT:
                 versions.add(version_key)
-                asset_keys.append(asset_key)
-        return list(dict.fromkeys(asset_keys))
+                retained.append(candidate)
+        return retained
+
+    @staticmethod
+    def _commerce_reference_keys(values):
+        if not isinstance(values, list):
+            return []
+        return list(dict.fromkeys(key for key in values
+                                  if isinstance(key, str) and COMMERCE_CANDIDATE_ASSET.fullmatch(key)))[:3]
 
     @staticmethod
     def _commerce_previous_export_asset_keys(commerce):
@@ -490,8 +497,14 @@ class StorageService(UndoMediaMixin):
                               and isinstance(row.get('detailOutputKey'), str) and row['detailOutputKey'] in active
                               and isinstance(row.get('assetKey'), str) and COMMERCE_CANDIDATE_ASSET.fullmatch(row['assetKey'])
                               ] if isinstance(results, list) else []
+            candidates = cls._commerce_saved_candidates(commerce)
+            references = commerce.get('shotReferences') if isinstance(commerce, dict) else None
+            shot_lists = references.values() if isinstance(references, dict) else ()
             history = dict.fromkeys([
-                *cls._commerce_candidate_asset_keys(commerce), *cls._commerce_previous_export_asset_keys(commerce), *detail_sources
+                *(row['assetKey'] for row in candidates), *cls._commerce_previous_export_asset_keys(commerce),
+                *detail_sources, *(key for values in shot_lists for key in cls._commerce_reference_keys(values)),
+                *(key for row in candidates for field in ('referenceAssetKeys', 'sharedReferenceAssetKeys')
+                  for key in cls._commerce_reference_keys(row['draft'].get(field))),
             ])
             normalized.extend(key for key in history if key not in active)
             return normalized
@@ -514,28 +527,15 @@ class StorageService(UndoMediaMixin):
         node_id = str(node.get('id') or '').strip() if isinstance(node, dict) else ''
         if not workflow_id or not node_id:
             return None
-        if node.get('type') in {'ProductRetouch', 'ECommerceImageSet', 'BatchSweep'} or (
-                node.get('type') == 'ImageGenerate' and (node.get('interruptedMediaResult')
-                                                        or (node.get('data') or {}).get('interruptedMediaResult'))):
-            ordered = cls._workflow_node_owned_keys(node)
-        elif node.get('type') == 'PromptAgentResult':
-            ordered = list(node.get('data', {}).get('mediaAssetKeys') or [])
-        else:
-            keys = []
-            stack = [node]
-            while stack:
-                value = stack.pop()
-                if isinstance(value, dict):
-                    for key, child in value.items():
-                        if key in {'assetKey', 'mediaAssetKey'} and isinstance(child, str) and child:
-                            keys.append(child)
-                        elif key in {'assetKeys', 'mediaAssetKeys'} and isinstance(child, list):
-                            keys.extend(str(item) for item in child if item)
-                        else:
-                            stack.append(child)
-                elif isinstance(value, list):
-                    stack.extend(value)
-            ordered = list(dict.fromkeys(keys))
+        ordered = cls._workflow_node_owned_keys(node)
+        if not ordered and not workflow.get('mediaOwnershipStorageEpoch'):
+            # Pre-ownership documents could store results in an explicit output
+            # record. Prompt mentions and operation metadata are not outputs.
+            output = node.get('output')
+            if isinstance(output, dict):
+                keys = output.get('assetKeys') or [output.get('assetKey')]
+                if isinstance(keys, list):
+                    ordered = [key for key in keys if isinstance(key, str) and key]
         if not ordered:
             return None
         return {
@@ -556,19 +556,17 @@ class StorageService(UndoMediaMixin):
         conversation = workflow.get('promptAgent') or {} if isinstance(workflow, dict) else {}
         if not isinstance(conversation, dict):
             return nodes
-        seen = set()
+        groups, runs = {}, {}
         for message in [*(conversation.get('archivedMessages') or []), *(conversation.get('messages') or [])]:
             group = message.get('proposalGroup') if isinstance(message, dict) else None
-            if isinstance(group, dict) and group.get('id'):
-                group_id = f"proposal:{group['id']}"
-                if group_id not in seen:
-                    seen.add(group_id)
-                    nodes.append({'id': group_id, 'type': 'PromptAgentResult', 'data': group})
+            if isinstance(group, dict) and isinstance(group.get('id'), str) and group['id']:
+                groups[f"proposal:{group['id']}"] = group
             for run in (message.get('runs') or []) if isinstance(message, dict) else []:
-                if not isinstance(run, dict) or not run.get('runId') or run['runId'] in seen:
-                    continue
-                seen.add(run['runId'])
-                nodes.append({'id': run['runId'], 'type': 'PromptAgentResult', 'data': run})
+                if isinstance(run, dict) and isinstance(run.get('runId'), str) and run['runId']:
+                    runs.setdefault(run['runId'], run)
+        for collection in (groups, runs):
+            nodes.extend({'id': identity, 'type': 'PromptAgentResult', 'data': data}
+                         for identity, data in collection.items())
         return nodes
 
     @classmethod
@@ -1161,11 +1159,6 @@ class StorageService(UndoMediaMixin):
         files = set(partitions['files'])
         unreadable_files = {error['item'] for error in partitions['sourceErrors'] if error['source'] == 'files'}
         expected = partitions['workflows']
-        manifests_by_workflow = {}
-        for item in expected:
-            manifests_by_workflow.setdefault((item['workflowId'], item['revision']), []).append({
-                'ownerType': item['ownerType'], 'ownerId': item['ownerId'], 'assetKeys': item['assetKeys'],
-            })
         repaired = 0
         epoch = str(self._safety_status['storageEpoch'])
         repair_groups = {}
@@ -1179,27 +1172,29 @@ class StorageService(UndoMediaMixin):
                 repair_groups.setdefault((item['workflowId'], item['revision']), []).append(item)
         now = int(time.time() * 1000)
         for (workflow_id, revision), repairs in repair_groups.items():
+            bound_repairs = []
             with self._connect() as db:
                 db.execute('BEGIN IMMEDIATE')
                 current = db.execute('SELECT document_revision, storage_epoch FROM media_workflow_revisions WHERE workflow_id=?',
                                      (workflow_id,)).fetchone()
                 if current and (current['document_revision'] > revision or current['storage_epoch'] != epoch):
                     continue
-                db.execute('''INSERT INTO media_workflow_revisions(workflow_id, document_revision, storage_epoch, updated_at)
-                    VALUES(?, ?, ?, ?) ON CONFLICT(workflow_id) DO UPDATE SET
-                    document_revision=excluded.document_revision, storage_epoch=excluded.storage_epoch,
-                    updated_at=excluded.updated_at''', (workflow_id, revision, epoch, now))
-                db.execute('DELETE FROM media_workflow_owner_lists WHERE workflow_id=?', (workflow_id,))
-                for manifest in manifests_by_workflow[(workflow_id, revision)]:
-                    db.execute('''INSERT INTO media_workflow_owner_lists(
-                        workflow_id, document_revision, owner_type, owner_id, target_digest) VALUES(?, ?, ?, ?, ?)''',
-                        (workflow_id, revision, manifest['ownerType'], manifest['ownerId'],
-                         self._reference_list_digest(manifest['assetKeys'])))
+                if db.execute('SELECT 1 FROM meta WHERE key=?', (f'media_workflow_tombstone:{workflow_id}',)).fetchone():
+                    continue
                 for item in repairs:
+                    if current and current['document_revision'] == revision:
+                        bound = db.execute('''SELECT target_digest FROM media_workflow_owner_lists
+                            WHERE workflow_id=? AND document_revision=? AND owner_type=? AND owner_id=?''',
+                            (workflow_id, revision, item['ownerType'], item['ownerId'])).fetchone()
+                        if not bound or bound[0] != self._reference_list_digest(item['assetKeys']):
+                            continue
                     existing_owner = db.execute('''SELECT generation, document_revision, tombstoned
                         FROM media_asset_owners WHERE workflow_id=? AND owner_type=? AND owner_id=?''',
                         (workflow_id, item['ownerType'], item['ownerId'])).fetchone()
                     if existing_owner:
+                        continue
+                    if current and current['document_revision'] == revision:
+                        bound_repairs.append(item)
                         continue
                     db.execute('''INSERT INTO media_asset_owners(
                         workflow_id, owner_type, owner_id, generation, document_revision, tombstoned, updated_at)
@@ -1215,6 +1210,14 @@ class StorageService(UndoMediaMixin):
                         owner_type, owner_id, asset_key, created_at) VALUES(?, ?, ?, ?)''', [
                         (item['ownerType'], reference_owner_id, key, now) for key in item['assetKeys']])
                     repaired += 1
+            for item in bound_repairs:
+                kind, node_id = item['ownerType'], item['ownerId']
+                operation = f'workflow-save:{revision}'
+                result = self.replace_media_owner_references(
+                    workflow_id=workflow_id, owner_type=kind, owner_id=node_id, operation_id=operation,
+                    idempotency_key=f'{workflow_id}:{operation}:{kind}:{node_id}', expected_generation=0,
+                    document_revision=revision, storage_epoch=epoch, asset_keys=item['assetKeys'])
+                repaired += result['status'] == 'committed'
         return repaired
 
     def _classify_integrity_damage(self, partitions, workflows):
@@ -2482,6 +2485,7 @@ class StorageService(UndoMediaMixin):
     def get_media_owner_reference_list(self, workflow_id, owner_type, owner_id):
         self.initialize()
         with self._connect() as db:
+            db.execute('BEGIN')
             owner = db.execute('''
                 SELECT generation, document_revision, workflow_id, tombstoned
                 FROM media_asset_owners WHERE workflow_id=? AND owner_type=? AND owner_id=?
@@ -2504,9 +2508,19 @@ class StorageService(UndoMediaMixin):
         self.initialize()
         workflow_id = str(workflow_id)
         with self._connect() as db:
-            owners = db.execute('''SELECT owner_type, owner_id FROM media_asset_owners
-                WHERE workflow_id=? ORDER BY owner_type, owner_id''',
-                (workflow_id,)).fetchall()
+            db.execute('BEGIN')
+            owners = {}
+            for row in db.execute('''SELECT o.owner_type, o.owner_id, o.generation, o.document_revision,
+                    o.tombstoned, i.asset_key FROM media_asset_owners o LEFT JOIN media_asset_owner_items i
+                    USING (workflow_id, owner_type, owner_id) WHERE o.workflow_id=?
+                    ORDER BY o.owner_type, o.owner_id, i.position''', (workflow_id,)):
+                identity = row['owner_type'], row['owner_id']
+                if identity not in owners:
+                    owners[identity] = {'workflowId': workflow_id, 'ownerType': identity[0], 'ownerId': identity[1],
+                        'generation': row['generation'], 'documentRevision': row['document_revision'],
+                        'tombstoned': bool(row['tombstoned']), 'assetKeys': []}
+                if row['asset_key'] is not None:
+                    owners[identity]['assetKeys'].append(row['asset_key'])
             # A legacy node may be deleted before its first formal save. Include
             # its exact, unambiguous identity so the normal save protocol can
             # commit a tombstone instead of leaving an undiscoverable alias.
@@ -2518,13 +2532,10 @@ class StorageService(UndoMediaMixin):
                         AND substr(owner_id, 1, ?)=? AND length(owner_id)>?
                         AND instr(substr(owner_id, ?), ':')=0''',
                                     (len(prefix) + 1, len(prefix), prefix, len(prefix), len(prefix) + 1)).fetchall()
-        result = [self.get_media_owner_reference_list(workflow_id, owner['owner_type'], owner['owner_id']) | {
-            'ownerType': owner['owner_type'], 'ownerId': owner['owner_id']
-        } for owner in owners]
-        identities = {(owner['owner_type'], owner['owner_id']) for owner in owners}
+        result = list(owners.values())
         result.extend({'workflowId': workflow_id, 'ownerType': owner['owner_type'], 'ownerId': owner['node_id'],
                        'generation': 0, 'documentRevision': 0, 'tombstoned': False, 'assetKeys': []}
-                      for owner in legacy if (owner['owner_type'], owner['node_id']) not in identities)
+                      for owner in legacy if (owner['owner_type'], owner['node_id']) not in owners)
         return result
 
     @staticmethod
@@ -2558,7 +2569,7 @@ class StorageService(UndoMediaMixin):
                 raise StorageError('Deleted Workflow identity cannot receive media revisions')
             if storage_epoch != self._safety_status['storageEpoch']:
                 raise StorageError('Workflow storage epoch changed')
-            current = db.execute('SELECT document_revision FROM media_workflow_revisions WHERE workflow_id=?',
+            current = db.execute('SELECT document_revision, storage_epoch FROM media_workflow_revisions WHERE workflow_id=?',
                                  (workflow_id,)).fetchone()
             if current and revision < current['document_revision']:
                 raise StorageError('Workflow document revision cannot move backwards')
@@ -2569,7 +2580,19 @@ class StorageService(UndoMediaMixin):
                         FROM media_workflow_owner_lists
                         WHERE workflow_id=? AND document_revision=?''', (workflow_id, revision))
                 }
-                if existing != set(manifests):
+                if existing == set(manifests) and current['storage_epoch'] == storage_epoch:
+                    return revision
+                # Earlier integrity scans could replace this index with a list
+                # of nonempty references. Restore it only when the entire request
+                # independently matches the completed journal and current owners.
+                committed = {tuple(row) for row in db.execute('''
+                    SELECT t.owner_type, t.owner_id, t.target_digest FROM media_asset_transitions t
+                    JOIN media_asset_owners o USING(workflow_id, owner_type, owner_id, document_revision)
+                    WHERE t.workflow_id=? AND t.document_revision=? AND t.storage_epoch=?
+                        AND t.status='completed' AND t.result_generation=o.generation
+                        AND o.tombstoned=(t.intent='delete')''', (workflow_id, revision, storage_epoch))}
+                if (not committed or current['storage_epoch'] != storage_epoch or committed != set(manifests)
+                        or {row[:2] for row in existing} - {row[:2] for row in committed}):
                     raise StorageError('Workflow document revision is already bound to different media references')
             db.execute('''INSERT INTO media_workflow_revisions(workflow_id, document_revision, storage_epoch, updated_at)
                 VALUES(?, ?, ?, ?) ON CONFLICT(workflow_id) DO UPDATE SET
@@ -2603,6 +2626,12 @@ class StorageService(UndoMediaMixin):
                 or workflow_id == 'owner' or ':' in workflow_id or ':' in owner_id):
             return 0
         alias = f'{workflow_id}:{owner_id}'
+        # Inline-only migrations may survive a restart with just the canonical
+        # keys in the file. Retire their staging refs once these exact keys
+        # belong to this node, including repeated output positions.
+        db.execute('''DELETE FROM media_asset_refs WHERE owner_type='workflow-migration' AND owner_id=?
+            AND (? IS NULL OR created_at<=?) AND asset_key IN (SELECT asset_key FROM media_asset_owner_items
+                WHERE workflow_id=? AND owner_type=? AND owner_id=?)''', ('migration:' + alias, cutoff, cutoff, *identity))
         rows = db.execute('''SELECT asset_key FROM media_asset_refs
             WHERE owner_type=? AND owner_id=? AND (? IS NULL OR created_at<=?)''',
                           (owner_type, alias, cutoff, cutoff)).fetchall()
@@ -2716,7 +2745,7 @@ class StorageService(UndoMediaMixin):
                     document_revision=transition['document_revision'], storage_epoch=transition['storage_epoch'],
                     asset_keys=payload['assetKeys'],
                 )
-                if outcome['status'] in {'committed', 'already-committed'}:
+                if outcome['status'] in {'committed', 'already-committed', 'superseded'}:
                     result['completed'] += 1
                 else:
                     result['unresolved'] += 1
@@ -2781,6 +2810,31 @@ class StorageService(UndoMediaMixin):
                           else 'workflow-import' if node.get('type') == 'ImageImport' else 'workflow-node')
             yield node, (owner_type, node_id), keys, data.get('mediaOwnershipTemporaryOwners') or []
 
+    def commit_workflow_media_owners(self, workflow, epoch, owner_lists):
+        """Publish one manifest and replay the same per-owner operations as the editor."""
+        workflow_id = workflow['workflowId']
+        revision = workflow['mediaOwnershipRevision']
+        self.record_media_workflow_revision(workflow_id, revision, epoch, owner_lists)
+        restores = {marker['ownerId']: marker['intent'] for marker in workflow.get('mediaOwnershipRestoreOwnerIds') or []
+                    if isinstance(marker, dict) and isinstance(marker.get('ownerId'), str)
+                    and marker.get('documentRevision') == revision and marker.get('intent') in ('undo', 'redo')}
+        for owner in owner_lists:
+            kind, node_id = owner['ownerType'], owner['ownerId']
+            current = self.get_media_owner_reference_list(workflow_id, kind, node_id) or {}
+            same_revision = current.get('documentRevision') == revision
+            intent = 'delete' if owner.get('deleted') else 'save'
+            if intent == 'save' and (current.get('tombstoned') or same_revision):
+                intent = restores.get(f'{kind}:{node_id}', intent)
+            operation = f'workflow-{intent}:{revision}'
+            result = self.replace_media_owner_references(
+                workflow_id=workflow_id, owner_type=kind, owner_id=node_id, operation_id=operation,
+                idempotency_key=f'{workflow_id}:{operation}:{kind}:{node_id}',
+                expected_generation=max(0, current.get('generation', 0) - int(same_revision)),
+                document_revision=revision, storage_epoch=epoch, asset_keys=owner['assetKeys'], intent=intent)
+            if result['status'] not in ('committed', 'already-committed'):
+                return False
+        return True
+
     @staticmethod
     def _workflow_operation_keys(workflow_id, identity, node, keys, temporary):
         owner_type, node_id = identity
@@ -2806,7 +2860,7 @@ class StorageService(UndoMediaMixin):
         self.initialize()
         workflow_id = workflow.get('workflowId')
         revision = workflow.get('mediaOwnershipRevision')
-        epoch = workflow.get('mediaOwnershipStorageEpoch')
+        epoch = self._published_storage_epoch(workflow)
         if not workflow_id or type(revision) is not int or revision < 1 or not epoch:
             return False
         with self._lock, self._connect() as db:
@@ -2850,16 +2904,31 @@ class StorageService(UndoMediaMixin):
                     return False
             return True
 
+    def _published_storage_epoch(self, workflow):
+        epoch = workflow.get('mediaOwnershipStorageEpoch')
+        revision = workflow.get('mediaOwnershipRevision')
+        if epoch or not revision or workflow.get('canvasMcpWriteRevision') != revision:
+            return epoch
+        # Earlier MCP publications omitted the epoch from JSON. Their exact
+        # revision must already be bound by this store before it can be replayed.
+        with self._connect() as db:
+            saved = db.execute('''SELECT storage_epoch FROM media_workflow_revisions
+                WHERE workflow_id=? AND document_revision=?''', (workflow['workflowId'], revision)).fetchone()
+        return saved[0] if saved else None
+
     def recover_workflow_operation_owners(self, workflows):
         """Promote operation owners proven by durable workflow documents; retain all uncertain owners."""
         self.initialize()
         result = {'completed': 0, 'unresolved': 0}
+        identities = Counter(w.get('workflowId') for w in workflows or []
+                             if isinstance(w, dict) and isinstance(w.get('workflowId'), str))
         for workflow in workflows or []:
             try:
                 workflow_id = str(workflow.get('workflowId') or '').strip()
                 revision = int(workflow.get('mediaOwnershipRevision') or 0)
-                if not workflow_id or revision < 1:
+                if not workflow_id or revision < 1 or identities[workflow_id] != 1:
                     continue
+                published_epoch = self._published_storage_epoch(workflow)
                 owner_lists = []
                 recoverable = []
                 for node, identity, keys, operations in self._workflow_recovery_consumers(workflow):
@@ -2874,47 +2943,37 @@ class StorageService(UndoMediaMixin):
                             epochs = {row[0] for row in operation_db.execute(
                                 'SELECT storage_epoch FROM media_operation_owner_items WHERE owner_id=?',
                                 (temporary['ownerId'],))}
+                        if not epochs and published_epoch:
+                            # An immutable document can mention a staging operation
+                            # already released by the successful foreground commit.
+                            continue
                         if len(epochs) != 1:
                             result['unresolved'] += 1
                             continue
                         recoverable.append((owner_type, node_id, temporary['ownerId'], temporary_keys, epochs.pop()))
-                self._recover_snapshot_restores(workflow_id, revision, workflow)
-                if not recoverable:
+                if not recoverable and not published_epoch:
+                    self._recover_snapshot_restores(workflow_id, revision, workflow)
                     continue
                 epoch = str(self.get_storage_safety_status()['storageEpoch'])
-                if (workflow.get('mediaOwnershipStorageEpoch', epoch) != epoch
+                if ((published_epoch and published_epoch != epoch)
                         or any(operation_epoch != epoch for *_, operation_epoch in recoverable)):
-                    result['unresolved'] += len(recoverable)
+                    result['unresolved'] += max(1, len(recoverable))
                     continue
-                identities = {(owner['ownerType'], owner['ownerId']) for owner in owner_lists}
+                self._recover_snapshot_restores(workflow_id, revision, workflow)
+                live_owners = {(owner['ownerType'], owner['ownerId']) for owner in owner_lists}
                 for previous in self.list_media_owner_reference_lists(workflow_id):
                     identity = (previous['ownerType'], previous['ownerId'])
-                    if identity not in identities and (not previous['tombstoned'] or previous['documentRevision'] == revision):
+                    if identity not in live_owners and (not previous['tombstoned'] or previous['documentRevision'] == revision):
                         owner_lists.append({'ownerType': identity[0], 'ownerId': identity[1],
                                             'assetKeys': [], 'deleted': True})
-                self.record_media_workflow_revision(workflow_id, revision, epoch, owner_lists)
+                if not self.commit_workflow_media_owners(workflow, epoch, owner_lists):
+                    result['unresolved'] += 1
+                    continue
                 release_guard = {'workflowId': workflow_id, 'documentRevision': revision, 'storageEpoch': epoch}
-                for owner in owner_lists:
-                    owner_type, node_id, keys = owner['ownerType'], owner['ownerId'], owner['assetKeys']
-                    current = self.get_media_owner_reference_list(workflow_id, owner_type, node_id)
-                    expected = (max(0, int(current['generation']) - 1)
-                                if current and int(current.get('documentRevision') or 0) == revision
-                                else int((current or {}).get('generation') or 0))
-                    outcome = self.replace_media_owner_references(
-                        workflow_id=workflow_id, owner_type=owner_type, owner_id=node_id,
-                        operation_id=f'workflow-save:{revision}',
-                        idempotency_key=f'{workflow_id}:workflow-save:{revision}:{owner_type}:{node_id}',
-                        expected_generation=expected, document_revision=revision, storage_epoch=epoch,
-                        asset_keys=keys, intent='delete' if owner.get('deleted') else 'save')
-                    if outcome['status'] not in {'committed', 'already-committed'}:
-                        result['unresolved'] += 1
-                        break
-                else:
-                    for temporary_owner in recoverable:
-                        for key in dict.fromkeys(temporary_owner[3]):
-                            self.remove_media_reference('workflow-operation', temporary_owner[2], key,
-                                                        workflow_guard=release_guard)
-                    result['completed'] += len(owner_lists)
+                for temporary_owner in recoverable:
+                    for key in dict.fromkeys(temporary_owner[3]):
+                        self.remove_media_reference('workflow-operation', temporary_owner[2], key, workflow_guard=release_guard)
+                result['completed'] += len(owner_lists)
             except (StorageError, ValueError, TypeError, AttributeError, json.JSONDecodeError):
                 result['unresolved'] += 1
         return result
@@ -2995,9 +3054,23 @@ class StorageService(UndoMediaMixin):
                 ))
                 if binding != persisted_binding:
                     raise StorageError('Idempotency key is already bound to different transition content')
-                replay = self._replay_media_transition(db, transition)
-                if replay is not None:
-                    return replay
+                if transition['status'] == 'needs-reconciliation' and transition['result_generation'] is None:
+                    # No promotion took place. Recheck the epoch, current target
+                    # and asset availability just as on the original attempt.
+                    if storage_epoch == self._safety_status['storageEpoch'] and db.execute('''
+                        SELECT 1 FROM media_workflow_revisions
+                        WHERE workflow_id=? AND document_revision>? AND storage_epoch=?
+                        UNION ALL SELECT 1 FROM meta WHERE key=?''',
+                        (workflow_id, document_revision, storage_epoch, f'media_workflow_tombstone:{workflow_id}')).fetchone():
+                        db.execute("UPDATE media_asset_transitions SET status='superseded' WHERE idempotency_key=?",
+                                   (idempotency_key,))
+                        return {'status': 'superseded', 'generation': None}
+                    db.execute("UPDATE media_asset_transitions SET status='prepared' WHERE idempotency_key=?",
+                               (idempotency_key,))
+                else:
+                    replay = self._replay_media_transition(db, transition)
+                    if replay is not None:
+                        return replay
             else:
                 db.execute('''INSERT INTO media_asset_transitions(
                         idempotency_key, workflow_id, owner_type, owner_id, operation_id, intent, target_digest,
@@ -3041,7 +3114,7 @@ class StorageService(UndoMediaMixin):
             if missing:
                 db.execute("UPDATE media_asset_transitions SET status='needs-reconciliation' WHERE idempotency_key=?",
                            (idempotency_key,))
-                return {'status': 'needs-reconciliation', 'generation': generation}
+                return {'status': 'needs-reconciliation', 'generation': generation, 'reason': 'missing-asset'}
             for key in dict.fromkeys(keys):
                 self._restore_before_reference(db, key)
             transition_owner_id = f'transition:{hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()}'
@@ -3723,12 +3796,14 @@ class StorageService(UndoMediaMixin):
             # Legacy migration owners use unescaped "migration:workflow:node".
             # Additional separators make ownership ambiguous, so retain those references.
             cursor = db.execute('''DELETE FROM media_asset_refs
-                WHERE (owner_type IN ('workflow-node', 'workflow-import', 'workflow-undo')
-                    AND substr(owner_id, 1, length(?) + 1) = ? || ':')
+                WHERE (owner_type IN ('workflow-node', 'workflow-import') AND ? <> 'owner'
+                    AND owner_id NOT GLOB '*:*:*' AND substr(owner_id, 1, length(?) + 1) = ? || ':')
+                    OR (owner_type='workflow-undo' AND substr(owner_id, 1, length(?) + 1) = ? || ':')
                     OR (owner_type='workflow-migration' AND instr(owner_id, ?)=1
                         AND owner_id NOT GLOB 'migration:*:*:*')
-                    OR (owner_type='workflow-operation' AND json_extract(owner_id, '$[0]')=?) ''',
-                (workflow_id, workflow_id, f'migration:{workflow_id}:', workflow_id))
+                    OR (owner_type='workflow-operation' AND json_valid(owner_id) AND json_array_length(owner_id)=3
+                        AND json_extract(owner_id, '$[0]')=?) ''',
+                (workflow_id, workflow_id, workflow_id, workflow_id, workflow_id, f'migration:{workflow_id}:', workflow_id))
             references_deleted += cursor.rowcount
             for row in db.execute("SELECT DISTINCT owner_id FROM media_asset_refs WHERE owner_type='prompt-agent-result' AND owner_id LIKE 'session:%'").fetchall():
                 try:
@@ -3738,9 +3813,9 @@ class StorageService(UndoMediaMixin):
                 if isinstance(identity, list) and identity and identity[0] == workflow_id:
                     references_deleted += db.execute("DELETE FROM media_asset_refs WHERE owner_type='prompt-agent-result' AND owner_id=?",
                                                      (row['owner_id'],)).rowcount
-            db.execute("DELETE FROM media_operation_owner_items WHERE json_extract(owner_id, '$[0]')=?",
+            db.execute("DELETE FROM media_operation_owner_items WHERE json_valid(owner_id) AND json_array_length(owner_id)=3 AND json_extract(owner_id, '$[0]')=?",
                        (workflow_id,))
-            db.execute("DELETE FROM media_cancelled_operation_owners WHERE json_extract(owner_id, '$[0]')=?",
+            db.execute("DELETE FROM media_cancelled_operation_owners WHERE json_valid(owner_id) AND json_array_length(owner_id)=3 AND json_extract(owner_id, '$[0]')=?",
                        (workflow_id,))
         cleanup = self.cleanup_unreferenced_media_assets()
         return {'referencesDeleted': references_deleted, **cleanup}

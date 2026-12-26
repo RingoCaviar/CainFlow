@@ -16,6 +16,82 @@ from backend.services.storage_service import StorageError, StorageService
 
 
 class StorageServiceTests(unittest.TestCase):
+    def test_integrity_scan_and_editor_share_ordered_outputs_and_preserve_the_saved_manifest(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = self.make_service(root, verified=False)
+            epoch = service.get_storage_safety_status()['storageEpoch']
+            key, source = [service.put_media_asset(data, 'image/png', 'history', 'entry')['asset_key']
+                           for data in (b'result', b'input')]
+            mention = [{'source': {'assetKey': source}}]
+            workflow = {'workflowId': 'wf', 'mediaOwnershipRevision': 3, 'mediaOwnershipStorageEpoch': epoch,
+                        'nodes': [{'id': 'generated', 'type': 'ImageGenerate', 'mediaAssetKeys': [key, key],
+                                   'imagePromptMentions': mention},
+                                  {'id': 'blank', 'type': 'ImageGenerate', 'imagePromptMentions': mention},
+                                  {'id': 'import', 'type': 'ImageImport', 'imageImportAssetKey': source}]}
+            owners = [{'ownerType': kind, 'ownerId': node, 'assetKeys': keys} for kind, node, keys in [
+                ('workflow-node', 'generated', [key, key]), ('workflow-node', 'blank', []),
+                ('workflow-import', 'import', [source]), ('workflow-node', 'deleted', [])]]
+            service.record_media_workflow_revision('wf', 3, epoch, owners)
+            for owner in owners:
+                if owner['ownerId'] == 'import':
+                    continue  # Interrupted after recording the manifest and before this promotion.
+                intent = 'delete' if owner['ownerId'] == 'deleted' else 'save'
+                service.replace_media_owner_references(workflow_id='wf', owner_type=owner['ownerType'],
+                    owner_id=owner['ownerId'], operation_id=f'workflow-{intent}:3', idempotency_key=owner['ownerId'],
+                    expected_generation=0, document_revision=3, storage_epoch=epoch, asset_keys=owner['assetKeys'], intent=intent)
+            report, repaired = self.finish_integrity_scan(service, [workflow])
+            self.assertEqual(3, service.record_media_workflow_revision('wf', 3, epoch, owners))
+            self.assertEqual(1, repaired)
+            self.assertEqual([], report['report']['damageItems'])
+            self.assertEqual([key, key], service.get_media_owner_reference_list('wf', 'workflow-node', 'generated')['assetKeys'])
+            self.assertTrue(service.workflow_media_protected(workflow))
+
+    def test_reopen_recovers_a_manifest_overwritten_by_an_older_scanner_only_with_matching_commits(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = self.make_service(root)
+            epoch = service.get_storage_safety_status()['storageEpoch']
+            image = service.put_media_asset(b'output', 'image/png', 'history', 'one')['asset_key']
+            owner = {'ownerType': 'workflow-node', 'ownerId': 'image', 'assetKeys': [image, image]}
+            service.record_media_workflow_revision('wf', 1, epoch, [owner])
+            service.replace_media_owner_references(workflow_id='wf', owner_type='workflow-node', owner_id='image',
+                operation_id='workflow-save:1', idempotency_key='wf:workflow-save:1:workflow-node:image',
+                expected_generation=0, document_revision=1, storage_epoch=epoch, asset_keys=owner['assetKeys'])
+            with service._connect() as db:
+                db.execute('UPDATE media_workflow_owner_lists SET target_digest=?',
+                           (service._reference_list_digest([image, 'media:input']),))
+            reopened = self.make_service(root)
+            with self.assertRaises(StorageError):
+                reopened.record_media_workflow_revision('wf', 1, epoch, [{**owner, 'assetKeys': [image]}])
+            self.assertEqual(1, reopened.record_media_workflow_revision('wf', 1, epoch, [owner]))
+            self.assertEqual(1, reopened.get_media_owner_reference_list('wf', 'workflow-node', 'image')['generation'])
+
+    def test_interrupted_handoff_can_resume_when_the_missing_asset_arrives(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = self.make_service(root)
+            epoch = service.get_storage_safety_status()['storageEpoch']
+            self.record_manifest(service, 'wf', 3, epoch, 'image', ['media:arriving'])
+            request = dict(workflow_id='wf', owner_type='workflow-node', owner_id='image', operation_id='save:3',
+                           idempotency_key='wf-save', expected_generation=0, document_revision=3, storage_epoch=epoch,
+                           asset_keys=['media:arriving'])
+            self.assertEqual('needs-reconciliation', service.replace_media_owner_references(**request)['status'])
+            service.put_asset('media:arriving', b'arrived', 'image/png', 'media')
+            reopened = self.make_service(root)
+            self.assertEqual(1, reopened.recover_media_owner_transitions()['completed'])
+            self.assertEqual('already-committed', reopened.replace_media_owner_references(**request)['status'])
+
+    def test_deleting_a_workflow_retains_ambiguous_aliases_and_unrelated_legacy_operations(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = self.make_service(root)
+            shared = service.put_media_asset(b'shared', 'image/png', 'workflow-node', 'team:draft:node')['asset_key']
+            service.add_media_reference('workflow-node', 'team:node', shared)
+            with service._connect() as db:
+                db.execute("INSERT INTO media_asset_refs VALUES ('workflow-operation','old-unscoped-id',?,1)", (shared,))
+            service.release_workflow_media_references('team')
+            with service._connect() as db:
+                self.assertEqual({'team:draft:node', 'old-unscoped-id'}, {r[0] for r in db.execute(
+                    'SELECT owner_id FROM media_asset_refs WHERE asset_key=?', (shared,))})
+            self.assertEqual(b'shared', service.get_asset(shared)[1])
+
     def test_prompt_library_conditional_write_survives_reopen_and_rejects_an_older_snapshot(self):
         with tempfile.TemporaryDirectory() as root:
             service = self.make_service(root)
@@ -1446,6 +1522,7 @@ else:
 
     def test_commerce_candidate_ownership_validates_records_and_caps_versions_per_shot(self):
         current = self.commerce_candidate('angle', 'media:one', 'current', 'v1-aa371420-1016f2b1-17')
+        current['draft'].update(referenceAssetKeys=['media:shot', 'media:past'], sharedReferenceAssetKeys=['media:shared'])
         older = self.commerce_candidate('angle', 'media:two', 'older', 'v1-74061dfb-f243277f-15')
         same_pixels = self.commerce_candidate('angle', 'media:one', 'same bytes', 'v1-c4c07aac-ee106659-20')
         fourth = self.commerce_candidate('angle', 'media:four', 'fourth', 'v1-78d3bb61-44a19e7c-16')
@@ -1457,6 +1534,7 @@ else:
             'id': 'commerce', 'type': 'ECommerceImageSet', 'mediaAssetKeys': ['media:one', 'media:one'],
             'commerceImageSet': {
                 'platformId': 'amazon', 'galleryAspect': '1:1', 'detailAspect': '9:16', 'selectedShotIds': ['main', 'angle'],
+                'shotReferences': {'*': ['media:shared'], 'angle': ['media:shot', 'media:shot', 'invalid', 'media:two', 'media:third', 'media:over-limit']},
                 'plan': {'version': 1, 'platformId': 'amazon', 'sourceKey': 'source', 'confirmed': True, 'sellingPoints': [],
                          'shots': [{'id': 'main', 'source': 'reference', 'aspect': '1:1'},
                                    {'id': 'angle', 'source': 'generate', 'aspect': '1:1', 'prompt': 'current'}]},
@@ -1466,8 +1544,18 @@ else:
                 ],
             },
         }]}
-        self.assertEqual(['media:one', 'media:one', 'media:two', 'media:four'],
+        self.assertEqual(['media:one', 'media:one', 'media:two', 'media:four', 'media:shared', 'media:shot', 'media:third', 'media:past'],
                          StorageService._workflow_media_references([workflow])[0]['assetKeys'])
+
+    def test_saved_conversation_uses_latest_proposal_and_first_run_like_the_editor(self):
+        archived = {'proposalGroup': {'id': 'g', 'mediaAssetKeys': ['media:old']},
+                    'runs': [{'runId': 'r', 'mediaAssetKeys': ['media:first']}]}
+        active = {'proposalGroup': {'id': 'g', 'mediaAssetKeys': ['media:new', 'media:new']},
+                  'runs': [{'runId': 'r', 'mediaAssetKeys': ['media:second']}]}
+        document = {'workflowId': 'wf', 'promptAgent': {'archivedMessages': [archived], 'messages': [active]}}
+        references = StorageService._workflow_media_references([document])
+        self.assertEqual({'proposal:g': ['media:new', 'media:new'], 'r': ['media:first']},
+                         {owner['ownerId']: owner['assetKeys'] for owner in references})
 
     def test_commerce_detail_keeps_the_source_of_a_published_slice(self):
         node = {

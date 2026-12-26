@@ -259,9 +259,12 @@ def _recover_media_transitions_initial():
                 continue
         return workflows
 
-    workflows = load_current_workflows()
     storage_service.release_legacy_undo_media_references()
-    storage_service.recover_workflow_operation_owners(workflows)
+    def recover_published():
+        with workflow_service.lock_workflow_files():
+            return storage_service.recover_workflow_operation_owners(load_current_workflows())
+
+    storage_service.run_at_storage_epoch(None, recover_published)
     cursor = ''
     while not _storage_recovery_stop.is_set():
         try:
