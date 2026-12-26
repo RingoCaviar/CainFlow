@@ -90,7 +90,7 @@ dialog[open]:not(.dialog-style-1),
 /* Reserve notice space immediately when a drawer takes over the left edge.
    Otherwise an actionable notice can sweep across the opening drawer. */
 body:has(.drawer-left.active, .help-panel.active) #floating-notices-container {
-    transition: none;
+    transition: var(--floating-notices-follow, none);
 }
 
 @supports (appearance: base-select) and selector(::picker(select)) {

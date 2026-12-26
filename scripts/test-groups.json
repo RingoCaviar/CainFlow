@@ -828,7 +828,7 @@
     "tests/toast-canvas-navigation-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "ui"]},
     "tests/toolbar-button-edges-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "ui"]},
     "tests/toolbar-focus-zoom.test.mjs": {"tier": "fast", "groups": ["canvas", "ui"]},
-    "tests/toolbar-groups-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "ui", "agent"], "sources": ["js/features/ui/runtime-controller.js", "css/layout/workbench.css", "css/modules/13-drawers-history-log.css", "css/prompt-agent.css"]},
+    "tests/toolbar-groups-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "ui", "agent"], "sources": ["js/features/ui/runtime-controller.js", "css/layout/workbench.css", "css/modules/13-drawers-history-log.css", "css/modules/14-sidebar-notices-errors.css", "css/components/surface-motion.css", "css/prompt-agent.css"]},
     "tests/toolbar-more-controls.test.mjs": {"tier": "fast", "groups": ["canvas", "ui"]},
     "tests/ui-layout-contract.test.mjs": {"tier": "fast", "groups": ["ui"]},
     "tests/undo-media-protection.test.mjs": {"tier": "fast", "groups": ["workflow", "media"], "sources": ["js/features/persistence/snapshot-media-keys.js"]},

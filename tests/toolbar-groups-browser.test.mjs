@@ -23,6 +23,43 @@ function resizeAgentToMaximum(app) {
     return app.evaluate("document.getElementById('prompt-agent-resize').dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))");
 }
 
+test('network notices sit flush against the canvas edge and the revealed toolbar', { timeout: 30000 }, async () => {
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes: [], connections: [] }, async app => {
+        const movePointer = y => app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 480, y });
+        await movePointer(480);
+        await app.evaluate(`(async () => {
+            const { registry } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
+            registry.floatingNoticesApi.upsertNotice({
+                id: 'toolbar-edge-test', priority: -1, className: 'update-canvas-notice network-proxy-notice',
+                title: '检测到网络代理', icon: '!', dismissible: true
+            });
+            document.body.classList.remove('toolbar-pinned');
+            document.getElementById('canvas-container').focus();
+        })()`);
+
+        const notice = "document.querySelector('[data-notice-id=toolbar-edge-test]')";
+        const toolbar = "document.getElementById('toolbar')";
+        const edge = "document.getElementById('canvas-container').getBoundingClientRect().top";
+        const noticeTop = `${notice}.getBoundingClientRect().top`;
+        const toolbarBottom = `${toolbar}.getBoundingClientRect().bottom`;
+        for (const width of [1100, 540]) {
+            await app.send('Emulation.setDeviceMetricsOverride', { width, height: 720, deviceScaleFactor: 1, mobile: false });
+            await movePointer(480);
+            await app.waitFor(`Math.abs(${toolbarBottom} - ${edge}) < 1 && Math.abs(${noticeTop} - ${edge}) < 1`);
+            await movePointer(2);
+            await app.waitFor(`document.body.classList.contains('toolbar-peek-active')
+                && Math.abs(${toolbarBottom} - ${edge} - ${toolbar}.offsetHeight) < 1
+                && Math.abs(${noticeTop} - ${toolbarBottom}) < 1`);
+        }
+        assert.deepEqual(await app.evaluate(`(() => {
+            const style = getComputedStyle(${notice});
+            return [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomLeftRadius];
+        })()`), ['0px', '0px', '12px']);
+        await movePointer(480);
+        await app.waitFor(`Math.abs(${noticeTop} - ${edge}) < 1 && Math.abs(${toolbarBottom} - ${edge}) < 1`);
+    });
+});
+
 test('toolbar-local activity keeps notice clearance for keyboard and expanded controls', { timeout: 30000 }, async () => {
     await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes: [], connections: [] }, async app => {
         await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 600 });

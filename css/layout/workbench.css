@@ -419,7 +419,7 @@ body {
     gap: var(--density-toolbar-gap) 10px;
     box-shadow: var(--elevation-panel);
     transition:
-        transform var(--motion-standard),
+        transform var(--toolbar-slide-motion, var(--motion-standard)),
         opacity var(--motion-fast),
         box-shadow var(--motion-standard),
         border-color var(--motion-fast);
@@ -537,11 +537,21 @@ body.toolbar-controls-active,
 body.toolbar-peek-active,
 body.toolbar-pinned {
     --floating-notices-top-offset: calc(var(--toolbar-height, 48px) + 12px);
+    --visible-toolbar-height: var(--toolbar-height, 48px);
 }
 
-/* A lone network hint should not jump over cards whenever Run reveals the toolbar. */
-#floating-notices-container:has(> .network-proxy-notice:not(.hidden)):not(:has(> .floating-notice:not(.hidden, .network-proxy-notice))) {
-    --floating-notices-top-offset: calc(var(--toolbar-height, 48px) + 12px);
+@media (hover: none), (pointer: coarse) {
+    body { --visible-toolbar-height: var(--toolbar-height, 48px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html:not(.panel-motion-ignore-system) { --toolbar-slide-motion: 0s; }
+}
+
+/* Keep the notice stack against the canvas edge or the revealed toolbar. */
+#floating-notices-container:has(> .network-proxy-notice:not(.hidden)) {
+    --floating-notices-top-offset: var(--visible-toolbar-height, 0px);
+    --floating-notices-follow: top var(--toolbar-slide-motion, var(--motion-standard));
 }
 
 #toast-container {
@@ -582,7 +592,7 @@ body:has(#prompt-agent-panel.active) {
 }
 
 body:has(#prompt-agent-panel.active) #floating-notices-container {
-    transition: none;
+    transition: var(--floating-notices-follow, none);
     overflow: hidden;
 }
 

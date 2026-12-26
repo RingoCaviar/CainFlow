@@ -19,6 +19,7 @@
     width: var(--floating-notices-width-limit, min(420px, calc(100% - 28px)));
     pointer-events: none;
     transition:
+        var(--floating-notices-follow, top 0s),
         left 0.22s cubic-bezier(0.22, 1, 0.36, 1),
         width 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -132,7 +133,10 @@
     gap: 6px;
     padding: 4px 8px;
     flex-wrap: wrap;
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
 }
+.network-proxy-notice.clickable:hover { transform: none; }
 .network-proxy-notice .update-canvas-notice-title { white-space: normal; overflow-wrap: anywhere; }
 
 .network-proxy-notice .notice-icon {
