@@ -287,7 +287,8 @@ test('canvas toolbar keeps action groups together across themes and wrapped widt
         await waitFor("getComputedStyle(document.getElementById('help-panel')).left === '0px'");
         assert.equal(await evaluate("getComputedStyle(document.getElementById('help-panel')).left"), '0px');
         assert.equal(await evaluate("parseFloat(getComputedStyle(document.getElementById('floating-notices-container')).left) >= document.getElementById('help-panel').offsetWidth"), true);
-        await evaluate("document.querySelector('#toolbar-workflow-more summary').click(); document.querySelector('#toolbar-workflow-more summary').focus(); document.querySelector('#toolbar-workflow-more summary').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+        await evaluate("document.querySelector('#toolbar-workflow-more summary').click()");
+        await evaluate("document.querySelector('#toolbar-workflow-more summary').focus(); document.querySelector('#toolbar-workflow-more summary').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
         assert.equal(await evaluate("document.getElementById('toolbar-workflow-more').open"), false);
         assert.equal(await evaluate("document.getElementById('help-panel').classList.contains('active')"), true, 'Escape should dismiss More before the drawer behind it');
         await evaluate("document.getElementById('btn-close-help').click()");

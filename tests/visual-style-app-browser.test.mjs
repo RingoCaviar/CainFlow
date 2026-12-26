@@ -201,7 +201,7 @@ test('画面风格编辑、显式提取、普通生图与保存恢复', { timeou
             await captureStyleScreenshot(app, `screenshots/${theme}.png`);
         }
         await app.evaluate("document.querySelector('#image-parameter-panel details').open=true");
-        await app.waitFor("document.querySelector('#image-parameter-panel [data-style-model]').getBoundingClientRect().height>0");
+        await app.waitFor("document.querySelector('#image-parameter-panel .provider-picker summary').getBoundingClientRect().height>0");
         await captureStyleScreenshot(app, 'screenshots/expanded.png');
         await app.send('Emulation.setDeviceMetricsOverride', { width: 520, height: 560, deviceScaleFactor: 1, mobile: false });
         await app.waitFor("document.getElementById('image-parameter-panel').getBoundingClientRect().right <= innerWidth");

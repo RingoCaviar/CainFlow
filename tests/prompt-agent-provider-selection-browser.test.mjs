@@ -5,9 +5,14 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 const providers = [{ id: 'a', name: '供应商甲', endpoint: 'https://first.test/v1', apikey: 'first-key' },
     { id: 'b', name: '供应商乙', endpoint: 'https://second.test/v1', apikey: 'second-key' }];
-const models = [{ id: 'chat', name: '对话模型', modelId: 'test-chat', taskType: 'chat', protocol: 'openai', providerIds: ['a','b'], agentSearch: 'images' },
-    { id: 'other', name: '另一对话模型', modelId: 'other', taskType: 'chat', protocol: 'openai', providerIds: ['a','b'] },
-    { id: 'image', name: '图片模型', modelId: 'gpt-image-1', taskType: 'image', protocol: 'openai', providerIds: ['a','b'] }];
+const models = [
+    { id: 'chat-a', name: '对话模型', modelId: 'test-chat', taskType: 'chat', protocol: 'openai', providerIds: ['a'], agentSearch: 'images' },
+    { id: 'chat-b', name: '对话模型', modelId: 'test-chat', taskType: 'chat', protocol: 'openai', providerIds: ['b'], agentSearch: 'images' },
+    { id: 'other-a', name: '另一对话模型', modelId: 'other', taskType: 'chat', protocol: 'openai', providerIds: ['a'] },
+    { id: 'other-b', name: '另一对话模型', modelId: 'other', taskType: 'chat', protocol: 'openai', providerIds: ['b'] },
+    { id: 'image-a', name: '图片模型', modelId: 'gpt-image-1', taskType: 'image', protocol: 'openai', providerIds: ['a'] },
+    { id: 'image-b', name: '图片模型', modelId: 'gpt-image-1', taskType: 'image', protocol: 'openai', providerIds: ['b'] }
+];
 
 test('four combined menus preserve model/provider identities; real requests and statistics survive reconstruction', { timeout: 90000 }, async () => {
     await withAppBrowser({ autoCheckUpdatesOnLoad: false, models, providers }, async ({ evaluate, send, waitFor }) => {
@@ -25,16 +30,16 @@ test('four combined menus preserve model/provider identities; real requests and 
             assert.equal(await evaluate(`Boolean(document.querySelector('#${id}-menu [data-provider-id=""]:not(:disabled)'))`), false);
             await evaluate(`document.querySelector('#${id}-menu [data-model-id="${model}"][data-provider-id="${provider}"]').click()`);
         };
-        await choose('prompt-agent-model','chat','b');
+        await choose('prompt-agent-model','chat-b','b');
         assert.equal(await evaluate('modelChanges'),1);
-        assert.equal(await evaluate("document.getElementById('prompt-agent-model').value"),'chat');
+        assert.equal(await evaluate("document.getElementById('prompt-agent-model').value"),'chat-b');
         await waitFor("document.querySelector('#prompt-agent-model + button')?.textContent.includes('供应商乙')");
         assert.match(await evaluate("document.querySelector('#prompt-agent-model + button').textContent"),/供应商乙/);
-        await choose('prompt-agent-model','other','a');
-        await evaluate("const sel=document.getElementById('prompt-agent-model');sel.value='chat';sel.dispatchEvent(new Event('change',{bubbles:true}))");
+        await choose('prompt-agent-model','other-a','a');
+        await evaluate("const sel=document.getElementById('prompt-agent-model');sel.value='chat-b';sel.dispatchEvent(new Event('change',{bubbles:true}))");
         await waitFor("document.querySelector('#prompt-agent-model + button')?.textContent.includes('供应商乙')");
         assert.match(await evaluate("document.querySelector('#prompt-agent-model + button').textContent"),/供应商乙/);
-        await choose('prompt-agent-image-model','image','b');
+        await choose('prompt-agent-image-model','image-b','b');
         await evaluate("document.getElementById('prompt-agent-model').parentElement.querySelector('.thinking-control > summary').click();document.getElementById('prompt-agent-search-menu').open=true");
         assert.equal(await evaluate("document.getElementById('prompt-agent-search-enabled').disabled"),false);
         assert.equal(await evaluate("document.getElementById('prompt-agent-search-menu').open"),true);
@@ -54,7 +59,7 @@ test('four combined menus preserve model/provider identities; real requests and 
         assert.doesNotMatch(JSON.stringify(headers), /second-key/);
         const stepId=await evaluate("document.querySelector('select[id^=agent-step-model]').id");
         await evaluate("document.querySelector('.prompt-agent-step-settings').open=true");
-        await choose(stepId,'image','a');
+        await choose(stepId,'image-a','a');
         await evaluate("[...document.querySelectorAll('.prompt-agent-canvas-actions button')].find(b=>b.textContent==='运行').click()");
         await waitFor("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('执行结束')");
         assert.equal(await evaluate('calls.length'),2);
@@ -65,7 +70,7 @@ test('four combined menus preserve model/provider identities; real requests and 
         const providerValue = `document.getElementById(${JSON.stringify(generatedId+'-provider')}).value`;
         assert.equal(await evaluate(providerValue),'a');
         const appliedNodes = await evaluate("[...document.querySelectorAll('#nodes-layer .node')].map(node=>node.id)");
-        await choose(stepId,'image','b');
+        await choose(stepId,'image-b','b');
         assert.match(await evaluate("document.querySelector('.prompt-agent-change-list').textContent"), /供应商：供应商乙/);
         await evaluate("[...document.querySelectorAll('.prompt-agent-canvas-actions button')].find(b=>b.textContent==='仅应用').click()");
         await waitFor("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('已应用并保存') && document.querySelectorAll('#nodes-layer .node').length===2");
@@ -89,12 +94,11 @@ test('four combined menus preserve model/provider identities; real requests and 
         await evaluate("document.getElementById('btn-toggle-statistics').click()");
         assert.equal(await evaluate("document.getElementById('statistics-total-requests').textContent"),'2');
         await evaluate(`import('/js/app/bootstrap.js').then(m=>m.bootstrapCainFlowApp()).then(({state, registry}) => {
-            state.models.find(m=>m.id==='chat').modelApi.bindings.b.authorization.targets = [];
+            state.models.find(m=>m.id==='chat-b').modelApi.bindings.b.authorization.targets = [];
             registry.promptAgentController.refreshModels();
         })`);
-        await waitFor("document.getElementById('prompt-agent-model-hint').textContent.includes('授权')");
-        await waitFor("document.querySelector('#prompt-agent-model + button')?.textContent.includes('供应商乙')");
-        assert.match(await evaluate("document.querySelector('#prompt-agent-model + button').textContent"),/供应商乙/);
+        await waitFor("document.getElementById('prompt-agent-model-hint').textContent.includes('不可用')");
+        assert.match(await evaluate("document.querySelector('#prompt-agent-model + button').textContent"), /不可用/);
         await evaluate("document.getElementById('prompt-agent-input').value='不要回退';document.getElementById('prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))");
         await delay(100);
         assert.equal(await evaluate('calls.length'),0, 'invalid supplier must not use first provider');

@@ -33,6 +33,9 @@ async function run(app, count) {
     await app.evaluate(runWorkflowShortcut);
     await app.waitFor(`fetch('/api/storage/documents/session').then(response=>response.json()).then(document=>document.value?.nodes.find(node=>node.id==='source')?.mediaAssetKeys?.length===${count})`);
     await app.waitFor("!document.getElementById('source-prompt').disabled && Boolean(document.querySelector('#source-image-results .image-node-result-preview'))");
+    await app.waitFor("document.querySelector('#source-image-results .image-node-result-preview img')?.naturalWidth > 0");
+    await app.waitFor("document.getElementById('source').classList.contains('node-media-aspect')");
+    await app.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
 }
 async function openBatch(app, count) {
     await app.evaluate("document.querySelector('#source-image-results .image-node-result-count').click()");

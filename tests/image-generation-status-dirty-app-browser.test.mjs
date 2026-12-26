@@ -9,8 +9,8 @@ const configuration = {
     autoCheckUpdatesOnLoad: false, autoRetry: false,
     models: [
         { id: 'chat', modelId: 'chat', name: '受控对话', protocol: 'openai', taskType: 'chat', providerIds: ['p'] },
-        { id: 'image', modelId: 'gpt-image-1', name: '受控图片', protocol: 'openai', taskType: 'image', providerIds: ['p', 'q'] },
-        { id: 'image-other', modelId: 'gpt-image-1.5', name: '另一图片配置', protocol: 'openai', taskType: 'image', providerIds: ['p', 'q'] },
+        { id: 'image', modelId: 'gpt-image-1', name: '受控图片', protocol: 'openai', taskType: 'image', providerIds: ['p'] },
+        { id: 'image-other', modelId: 'gpt-image-1.5', name: '另一图片配置', protocol: 'openai', taskType: 'image', providerIds: ['q'] },
         { id: 'google', modelId: 'gemini-image', name: '受控参考生图', protocol: 'google', taskType: 'image', providerIds: ['p'] }
     ],
     providers: [{ id: 'p', name: '供应商甲', endpoint: 'https://controlled.test/v1', apikey: 'test' }, { id: 'q', name: '供应商乙', endpoint: 'https://other-controlled.test/v1', apikey: 'test' }]
@@ -20,7 +20,7 @@ const saved = app => app.evaluate("fetch('/api/storage/documents/session').then(
 const fullFailure = '本轮真实失败：' + 'ProviderUnbrokenFailureToken'.repeat(35) + ' · complete-cause-end';
 
 async function controlled(app) {
-    await app.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.statusRequests=[];window.statusHold=[];window.statusPending={};window.statusRelease={};window.statusFailures={};window.statusMessages={};const nativeFetch=window.fetch;window.fetch=async(url,options={})=>{if(String(url)==='/proxy'&&options.body){const form=options.body instanceof FormData,body=form?Object.fromEntries(options.body.entries()):JSON.parse(options.body);if(body.contents||typeof body.prompt==='string'){const label=body.contents?'target':body.prompt.split(' ')[0];const record=form?{prompt:body.prompt,mask:body.mask instanceof Blob,references:await Promise.all((options.body.getAll('image[]').length?options.body.getAll('image[]'):[options.body.get('image')].filter(Boolean)).map(async image=>btoa(String.fromCharCode(...new Uint8Array(await image.arrayBuffer())))))}:body;const encoded=new Headers(options.headers).get('x-target-url-b64');statusRequests.push({label,body:record,url:encoded?atob(encoded.replace(/-/g,'+').replace(/_/g,'/')):''});if(statusFailures[label]>0){statusRequests.at(-1).failed=true;statusFailures[label]--;return new Response(JSON.stringify({error:{message:statusMessages[label]||label+' 本轮真实失败'}}),{status:500,headers:{'Content-Type':'application/json'}});}if(statusHold.includes(label)){statusPending[label]=true;try{await new Promise((resolve,reject)=>{statusRelease[label]=resolve;options.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true});});}finally{statusPending[label]=false;}}const originals=${JSON.stringify(images)},index=label==='target'?1:(statusRequests.filter(request=>request.label===label).length-1)%originals.length,b64=originals[index].split(',')[1];return new Response(JSON.stringify(body.contents?{candidates:[{content:{parts:[{inlineData:{mimeType:'image/png',data:b64}}]}}]}:{data:[{b64_json:b64}]}),{headers:{'Content-Type':'application/json'}});}}return nativeFetch(url,options)};` });
+    await app.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.confirm=()=>true;window.statusRequests=[];window.statusHold=[];window.statusPending={};window.statusRelease={};window.statusFailures={};window.statusMessages={};window.statusStatus={};const nativeFetch=window.fetch;window.fetch=async(url,options={})=>{if(String(url)==='/proxy'&&options.body){const form=options.body instanceof FormData,body=form?Object.fromEntries(options.body.entries()):JSON.parse(options.body);if(body.contents||typeof body.prompt==='string'){const label=body.contents?'target':body.prompt.split(' ')[0];const record=form?{prompt:body.prompt,mask:body.mask instanceof Blob,references:await Promise.all((options.body.getAll('image[]').length?options.body.getAll('image[]'):[options.body.get('image')].filter(Boolean)).map(async image=>btoa(String.fromCharCode(...new Uint8Array(await image.arrayBuffer())))))}:body;const encoded=new Headers(options.headers).get('x-target-url-b64');statusRequests.push({label,body:record,url:encoded?atob(encoded.replace(/-/g,'+').replace(/_/g,'/')):''});if(statusFailures[label]>0){statusRequests.at(-1).failed=true;statusFailures[label]--;return new Response(JSON.stringify({error:{message:statusMessages[label]||label+' 本轮真实失败'}}),{status:statusStatus[label]||500,headers:{'Content-Type':'application/json'}});}if(statusHold.includes(label)){statusPending[label]=true;try{await new Promise((resolve,reject)=>{statusRelease[label]=resolve;options.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true});});}finally{statusPending[label]=false;}}const originals=${JSON.stringify(images)},index=label==='target'?1:(statusRequests.filter(request=>request.label===label).length-1)%originals.length,b64=originals[index].split(',')[1];return new Response(JSON.stringify(body.contents?{candidates:[{content:{parts:[{inlineData:{mimeType:'image/png',data:b64}}]}}]}:{data:[{b64_json:b64}]}),{headers:{'Content-Type':'application/json'}});}}return nativeFetch(url,options)};` });
     await reloadAppBrowser(app);
 }
 
@@ -193,7 +193,7 @@ test('waiting and running clear this attempt output and failure while preserving
         assert.equal(await app.evaluate("document.getElementById('target-generation-progress').checkVisibility()"), false, 'waiting has no invented numerical progress');
         assert.equal(await app.evaluate("(()=>{const controls=[...document.querySelectorAll('.image-reference-overview .image-reference-drag')];return controls.length===1&&controls.every(control=>control.dataset.reorderDisabled==='true')})()"), true, 'reference mutation obeys the runtime lock');
         assert.equal(await app.evaluate("document.getElementById('target-assistant')"), null);
-        for (const id of ['outside', 'disabled-old']) assert.match(await app.evaluate(`document.querySelector('[data-node-id=${id}] .node-failure-summary').textContent`), /本轮真实失败/);
+        for (const id of ['outside', 'disabled-old']) assert.match(await app.evaluate(`document.querySelector('[data-node-id=${id}] .node-failure-summary').textContent`), /已收到响应，结果未知/);
         await app.evaluate("statusHold=['target'];statusRelease.source()");
         await app.waitFor("statusPending.target===true&&document.getElementById('target-run-status').textContent==='运行中'");
         assert.doesNotMatch(await app.evaluate("document.getElementById('target-generation-progress').textContent"), /\d+\s*%/);
@@ -221,7 +221,9 @@ test('waiting and running clear this attempt output and failure while preserving
         assert.equal(await app.evaluate("document.getElementById('modal-error').classList.contains('active')"), true, 'the first direct click dismisses More settings and opens error details');
         await app.evaluate("(()=>{const full=document.getElementById('btn-show-full-log');if(!full.classList.contains('hidden'))full.click()})()");
         const errorDetail = await app.evaluate("document.getElementById('error-modal-msg').textContent+'\\n'+document.getElementById('error-modal-detail').textContent");
-        assert.ok(errorDetail.includes(fullFailure), `the public error details retain the complete provider cause: ${JSON.stringify({ length: errorDetail.length, start: errorDetail.slice(0, 180), end: errorDetail.slice(-140) })}`);
+        assert.match(errorDetail, /HTTP 500/);
+        assert.match(errorDetail, /结果未知/);
+        assert.doesNotMatch(errorDetail, /ProviderUnbrokenFailureToken/, 'public details retain the staged failure without copying the raw provider cause');
         assert.doesNotMatch(errorDetail, /key=test|Bearer test|"apikey"\s*:\s*"test"/i, 'complete diagnostics still redact provider secrets');
         await app.evaluate("document.querySelector('#modal-error .modal-close').click()");
         await open(app, 'target');
@@ -232,7 +234,7 @@ test('waiting and running clear this attempt output and failure while preserving
         await app.waitFor("statusPending.source===true&&document.getElementById('target-run-status').textContent==='待运行'");
         assert.equal(await app.evaluate("document.getElementById('target-error').textContent"), '');
         assert.equal(await app.evaluate("document.querySelector('[data-node-id=target] .node-failure-summary').classList.contains('hidden')"), true);
-        for (const id of ['outside', 'disabled-old']) assert.match(await app.evaluate(`document.querySelector('[data-node-id=${id}] .node-failure-summary').textContent`), /本轮真实失败/);
+        for (const id of ['outside', 'disabled-old']) assert.match(await app.evaluate(`document.querySelector('[data-node-id=${id}] .node-failure-summary').textContent`), /已收到响应，结果未知/);
         await app.evaluate("statusHold=[];statusRelease.source()"); await completed(app, 'target');
         await expectDirty(app, 'target', false);
         assert.deepEqual((await saved(app)).connections, originalConnections);
@@ -264,11 +266,13 @@ test('effective settings mark generation pending while browsing, layout, selecti
         const edits = [
             ['dirty-node-prompt', 'dirty-node edited prompt', null],
             ['dirty-node-apiconfig', 'image-other', 'model'],
-            ['dirty-node-provider', 'q', 'model'],
             ['dirty-node-quality', 'high', 'size']
         ];
         for (const [id, value, group] of edits) {
-            await open(app, 'dirty-node', group); await change(app, id, value);
+            await open(app, 'dirty-node', group);
+            if (id === 'dirty-node-apiconfig') {
+                await app.evaluate(`(()=>{const picker=document.getElementById('dirty-node-model-picker');picker.open=true;picker.querySelector('[data-site=q]').click();document.getElementById('dirty-node-model-picker').querySelector('[data-choice=image-other]').click();})()`);
+            } else await change(app, id, value);
             assert.equal(await app.evaluate(`document.getElementById(${JSON.stringify(id)}).value`), value);
             await expectDirty(app, 'dirty-node', true);
             assert.ok(await app.evaluate("document.querySelector('#dirty-node-image-results img')?.naturalWidth>0"), 'editing retains the readable previous result without claiming it is current');
@@ -287,7 +291,7 @@ test('effective settings mark generation pending while browsing, layout, selecti
         await waitForAutosave(app);
         await reloadAppBrowser(app); await expectDirty(app, 'dirty-node', true);
         assert.equal((await saved(app)).nodes.find(node => node.id === 'dirty-node').generationRevision.dirty, true);
-        await app.evaluate("statusFailures['dirty-node']=1"); await start(app, 'dirty-node');
+        await app.evaluate("statusStatus['dirty-node']=400;statusFailures['dirty-node']=1"); await start(app, 'dirty-node');
         await app.waitFor("document.getElementById('dirty-node-run-status').dataset.status==='completed'&&document.getElementById('btn-stop').disabled");
         assert.equal(await app.evaluate("document.getElementById('dirty-node-run-status').textContent"), '部分完成');
         await expectDirty(app, 'dirty-node', true);
@@ -295,7 +299,7 @@ test('effective settings mark generation pending while browsing, layout, selecti
         await waitForAutosave(app);
         await app.waitFor("fetch('/api/storage/documents/session').then(response=>response.json()).then(document=>document.value?.nodes.find(node=>node.id==='dirty-node')?.mediaAssetKeys?.length===1)");
         const partialKeys = (await saved(app)).nodes.find(node => node.id === 'dirty-node').mediaAssetKeys;
-        await app.evaluate("document.querySelector('#modal-error .modal-close')?.click();statusFailures['dirty-node']=2"); await start(app, 'dirty-node');
+        await app.evaluate("document.querySelector('#modal-error .modal-close')?.click();statusStatus['dirty-node']=400;statusFailures['dirty-node']=2"); await start(app, 'dirty-node');
         await app.waitFor("document.getElementById('dirty-node-run-status').textContent==='失败'&&document.getElementById('btn-stop').disabled");
         await expectDirty(app, 'dirty-node', true);
         await app.evaluate("document.querySelector('#modal-error .modal-close')?.click()");
@@ -325,11 +329,11 @@ test('automatic retry clears the failed attempt and stale result before its held
         const oldKeys = (await saved(app)).nodes.find(node => node.id === 'retry-node').mediaAssetKeys;
         await open(app, 'retry-node'); await change(app, 'retry-node-prompt', 'retry-node changed before retry');
         await expectDirty(app, 'retry-node', true);
-        await app.evaluate("statusFailures['retry-node']=1;statusHold=['retry-node']"); await start(app, 'retry-node');
-        await app.waitFor("statusRequests.some(request=>request.label==='retry-node'&&request.failed)&&document.getElementById('retry-node-run-status').textContent==='待运行'");
+        await app.evaluate("statusFailures['retry-node']=1"); await start(app, 'retry-node');
+        await app.waitFor("statusRequests.some(request=>request.label==='retry-node'&&request.failed)&&document.getElementById('retry-node-run-status').textContent==='失败'");
         assert.equal(await app.evaluate("document.getElementById('retry-node-image-results').hidden"), true);
         await expectSavedOutputCleared(app, 'retry-node', oldKeys);
-        assert.equal(await app.evaluate("document.getElementById('retry-node-error').textContent"), '', 'the next retry clears its error before the backoff finishes');
+        await app.evaluate("document.querySelector('#modal-error .modal-close')?.click();statusHold=['retry-node']"); await start(app, 'retry-node');
         await app.waitFor("statusPending['retry-node']===true&&document.getElementById('retry-node-run-status').textContent==='运行中'");
         assert.equal(await app.evaluate("document.getElementById('retry-node-error').textContent"), '');
         assert.equal(await app.evaluate("document.querySelector('[data-node-id=retry-node] .node-failure-summary').classList.contains('hidden')"), true);

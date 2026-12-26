@@ -163,11 +163,16 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         }
         // Canvas navigation must not cover the
         // parameter footer, especially in short/narrow viewports.
+        let navLimit = bottom, navOverlap = false;
         for (const control of [documentRef.getElementById('canvas-navigation')]) {
             if (!control?.getClientRects().length) continue;
             const area = control.getBoundingClientRect();
-            if (area.right > left && area.left < right) bottom = Math.min(bottom, area.top - 8);
+            if (area.right > left && area.left < right) navLimit = Math.min(navLimit, area.top - 8);
         }
+        // Reserve navigation only when it still leaves a usable editing area;
+        // in very short windows the editor overlays it and stays reachable.
+        if (navLimit - top >= 120) bottom = navLimit;
+        else if (navLimit < bottom) navOverlap = true;
         // In narrow windows the horizontal navigation docks below Agent.
         // Keep its raised composer reachable when parameters are in front.
         if (agentPanel?.classList.contains('active') && agentPanel.classList.contains('needs-navigation-space') && !agentPanel.hidden) {
@@ -176,7 +181,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         }
         bottom = Math.max(top + 1, bottom);
         const maxPanelLeft = clamp(agentEdge ?? right, left, right);
-        return { left, right, bottom, width: right - left, height: Math.max(1, bottom - top), top, maxPanelLeft };
+        return { left, right, bottom, width: right - left, height: Math.max(1, bottom - top), top, maxPanelLeft, navOverlap };
     };
     function updateMode() {
         const docked = isDocked();
@@ -391,6 +396,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             }
         }
         panel.style.maxHeight = `${bounds.height}px`;
+        panel.classList.toggle('overlaps-canvas-navigation', Boolean(bounds.navOverlap));
         panel.style.minWidth = `${Math.min(280, bounds.width)}px`;
         if (expanded) {
             ordinary.editorChanged();

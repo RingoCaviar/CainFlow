@@ -95,8 +95,15 @@ test('canvas prompt mentions use the reference gallery numbers even when selecte
         for (const [token, name] of [['@图片4', '配色'], ['@图片(4#2)', '背景']]) {
             const mention = `.image-mention-token[data-mention-token="${token}"]`;
             await app.waitFor(`Boolean(document.querySelector('${mention}'))`);
-            await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await centerOf(app, mention) });
-            await app.waitFor(`document.querySelector('.image-mention-preview')?.textContent.includes(${JSON.stringify(name)})`);
+            let shown = false;
+            for (let attempt = 0; attempt < 3 && !shown; attempt++) {
+                await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+                await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await centerOf(app, mention) });
+                try {
+                    await app.waitFor(`document.querySelector('.image-mention-preview')?.textContent.includes(${JSON.stringify(name)})`, 2500);
+                    shown = true;
+                } catch (error) { if (attempt === 2) throw error; }
+            }
         }
     });
 });

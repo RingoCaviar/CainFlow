@@ -52,8 +52,8 @@ test('menu and dialog semantic states render in all supported themes', () => {
         assert.deepEqual(parseColor(result.providerStates.search.background), parseColor(result.semantic['--panel-input-bg']));
         assert.deepEqual(parseColor(result.providerStates.search.border), parseColor(result.semantic['--panel-input-border']));
         assert.deepEqual(parseColor(result.providerStates.row.background), parseColor(result.semantic['--menu-hover-bg']));
-        assert.deepEqual(parseColor(result.providerStates.badge.background), parseColor(result.semantic['--panel-accent-bg']));
-        assert.deepEqual(parseColor(result.providerStates.badge.border), parseColor(result.semantic['--panel-accent-border']));
+        assert.equal(parseColor(result.providerStates.badge.background)[3], 0, `${result.themeId} provider badge uses plain muted text`);
+        assert.deepEqual(parseColor(result.providerStates.badge.color), parseColor(result.semantic['--dialog-muted-text']));
         assert.deepEqual(parseColor(result.providerStates.action.background), parseColor(result.semantic['--panel-control-bg']));
         assert.deepEqual(parseColor(result.providerStates.focusedAction.background), parseColor(result.semantic['--panel-control-hover-bg']));
         assert.notEqual(result.providerStates.focusedAction.outline, 'none');

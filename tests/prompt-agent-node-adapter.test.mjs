@@ -6,7 +6,7 @@ import { createPromptAgentReferenceSource } from '../js/features/prompt-agent/pr
 import { createPromptAgentInput } from '../js/features/prompt-agent/prompt-agent-input.js';
 import { assertCanvasPlanCurrent, promptPlanToCanvas } from '../js/features/prompt-agent/prompt-agent-canvas-plan.js';
 import { createCanvasContext } from '../js/features/prompt-agent/prompt-agent-canvas-context.js';
-import { withFixtureGateway } from './fixtures/model-api/consumer.mjs';
+import { bindFixtureModels, withFixtureGateway } from './fixtures/model-api/consumer.mjs';
 import { createPromptAgentModelReply as rawcreatePromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
 const createPromptAgentModelReply = withFixtureGateway(rawcreatePromptAgentModelReply);
 
@@ -206,6 +206,7 @@ test('selection changes do not retarget bound plans or hide their context', () =
     state.selectedNodes = new Set([other.id]);
     state.models = [{ id: 'image-model', modelId: 'image-test', taskType: 'image', protocol: 'openai', providerIds: ['provider'] }];
     state.providers = [{ id: 'provider', endpoint: 'https://example.test', apikey: 'controlled-key' }];
+    bindFixtureModels(state);
     const plan = { targetNodeId: node.id, prompt: '修改原目标', parameters: {} };
     assert.equal(adapter.getContext(node.id).nodeId, node.id);
     assert.equal(adapter.getSelectedContext().nodeId, other.id);
@@ -219,10 +220,12 @@ test('selection changes do not retarget bound plans or hide their context', () =
 function creationHarness({ models, providers, selected = [] } = {}) {
     const provider = { id: 'provider-1', endpoint: 'https://example.test/v1', apikey: 'controlled-key' };
     const model = { id: 'image-model', modelId: 'gpt-image-test', taskType: 'image', protocol: 'openai', providerIds: [provider.id] };
-    const state = {
+    const state = bindFixtureModels({
         nodes: new Map(), selectedNodes: new Set(selected), connections: [],
         models: models ?? [model], providers: providers ?? [provider]
-    };
+    });
+    const canonicalModel = state.models.find(item => item.id === model.id) || state.models[0] || model;
+    const canonicalProvider = state.providers.find(item => item.id === provider.id) || state.providers[0] || provider;
     const creations = [];
     const adapter = createPromptAgentNodeAdapter({
         state, documentRef: { getElementById: () => null },
@@ -233,7 +236,7 @@ function creationHarness({ models, providers, selected = [] } = {}) {
             return id;
         }
     });
-    return { adapter, creations, state, model, provider };
+    return { adapter, creations, state, model: canonicalModel, provider: canonicalProvider };
 }
 
 test('unassigned plans create one configured image node and bound retries reuse it', () => {
@@ -276,16 +279,17 @@ test('image-model choices filter unusable configurations and creation uses the e
         { id: 'blank', endpoint: '   ', apikey: 'controlled-key' }, { id: 'second', endpoint: 'https://second.test', apikey: 'controlled-key' },
         { id: 'preferred', endpoint: 'https://preferred.test', apikey: 'controlled-key' }
     ];
-    const base = { modelId: 'image-test', taskType: 'image', protocol: 'openai', providerIds: ['blank', 'preferred', 'second'] };
-    const models = [
-        { ...base, id: 'chat', taskType: 'chat' }, { ...base, id: 'unknown', protocol: '' },
-        { ...base, id: 'video-format', protocol: 'async-video-api' },
-        { ...base, id: 'orphan', providerIds: ['missing'] },
-        { ...base, id: 'valid' }, { ...base, id: 'later' }
+    const make = (id, extra = {}) => ({ id, modelId: 'm-' + id, taskType: 'image', protocol: 'openai', providerIds: ['preferred'], ...extra });
+    const rawModels = [
+        make('chat', { taskType: 'chat' }), make('unknown', { protocol: '' }),
+        make('video-format', { protocol: 'async-video-api' }),
+        make('orphan', { providerIds: ['missing'] }),
+        make('valid'), make('later')
     ];
-    const { adapter, creations } = creationHarness({ models, providers });
-    assert.deepEqual(getAvailablePromptAgentImageModels(models, providers).map((model) => model.id), ['valid', 'later']);
-    assert.throws(() => adapter.ensureTarget({ prompt: '草稿', parameters: {} }, { modelId: 'later', providerId: 'blank' }), /地址/);
+    const bound = bindFixtureModels({ models: rawModels, providers });
+    const { adapter, creations } = creationHarness({ models: bound.models, providers: bound.providers });
+    assert.deepEqual(getAvailablePromptAgentImageModels(bound.models, bound.providers).map((model) => model.id), ['valid', 'later']);
+    assert.throws(() => adapter.ensureTarget({ prompt: '草稿', parameters: {} }, { modelId: 'later', providerId: 'blank' }), /解绑/);
     adapter.ensureTarget({ prompt: '草稿', parameters: {} }, { modelId: 'later', providerId: 'preferred' });
     assert.equal(creations[0].model.id, 'later');
     assert.equal(creations[0].provider.id, 'preferred');
@@ -315,15 +319,20 @@ test('empty, unknown and removed model choices never fall back or create a node'
 
 function configuredNodeHarness() {
     const result = harness();
-    result.state.models = [
-        { id: 'first', modelId: 'first-image', taskType: 'image', protocol: 'openai', providerIds: ['provider-1', 'provider-2'] },
-        { id: 'second', modelId: 'second-image', taskType: 'image', protocol: 'google', providerIds: ['provider-3', 'provider-2'] }
+    const providers = [1, 2, 3].map((index) => ({ id: `provider-${index}`, endpoint: `https://provider${index}.test`, apikey: 'controlled-key' }));
+    const models = [
+        { id: 'first-1', modelId: 'first-image', taskType: 'image', protocol: 'openai', providerIds: ['provider-1'] },
+        { id: 'first-2', modelId: 'first-image', taskType: 'image', protocol: 'openai', providerIds: ['provider-2'] },
+        { id: 'second-2', modelId: 'second-image', taskType: 'image', protocol: 'google', providerIds: ['provider-2'] },
+        { id: 'second-3', modelId: 'second-image', taskType: 'image', protocol: 'google', providerIds: ['provider-3'] }
     ];
-    result.state.providers = [1, 2, 3].map((index) => ({ id: `provider-${index}`, endpoint: `https://provider${index}.test`, apikey: 'controlled-key' }));
-    result.controls['image-1-apiconfig'] = control('first');
-    result.controls['image-1-provider'] = control('provider-2');
-    result.node.apiConfigId = 'first';
-    result.node.providerId = 'provider-2';
+    const state = { ...result.state, models, providers };
+    bindFixtureModels(state);
+    Object.assign(result.state, { models: state.models, providers: state.providers });
+    result.controls['image-1-apiconfig'] = control('first-1');
+    result.controls['image-1-provider'] = control('provider-1');
+    result.node.apiConfigId = 'first-1';
+    result.node.providerId = 'provider-1';
     return result;
 }
 
@@ -332,11 +341,11 @@ test('bound nodes require a valid explicit choice even when their DOM has fallen
     const plan = { targetNodeId: node.id, prompt: '新方案', parameters: {} };
     assert.throws(() => adapter.ensureTarget(plan), /选择生图模型/);
     assert.throws(() => adapter.ensureTarget(plan, { modelId: 'missing' }), /生图模型已不可用/);
-    node.apiConfigId = 'second';
-    state.models = state.models.filter((model) => model.id !== 'second');
-    assert.throws(() => adapter.ensureTarget(plan, { modelId: 'second', providerId: 'provider-3' }), /生图模型已不可用/);
-    assert.equal(node.apiConfigId, 'second');
-    assert.equal(controls['image-1-apiconfig'].value, 'first');
+    node.apiConfigId = 'second-3';
+    state.models = state.models.filter((model) => model.id !== 'second-3');
+    assert.throws(() => adapter.ensureTarget(plan, { modelId: 'second-3', providerId: 'provider-3' }), /生图模型已不可用/);
+    assert.equal(node.apiConfigId, 'second-3');
+    assert.equal(controls['image-1-apiconfig'].value, 'first-1');
     assert.equal(node.data.prompt, '数据提示词');
     assert.equal(getSaves(), 0);
 });
@@ -349,10 +358,10 @@ test('an explicit choice switches the bound node through model and provider chan
         input.dispatchEvent = (event) => { if (event.type === 'change') changes.push([suffix, input.value]); };
     }
     const plan = { targetNodeId: node.id, prompt: '新方案', parameters: {} };
-    assert.equal(adapter.ensureTarget(plan, { modelId: 'second', providerId: 'provider-3' }), plan);
-    assert.deepEqual(changes, [['apiconfig', 'second'], ['provider', 'provider-3']]);
-    assert.equal(node.apiConfigId, 'second');
-    assert.equal(node.data.apiConfigId, 'second');
+    assert.equal(adapter.ensureTarget(plan, { modelId: 'second-3', providerId: 'provider-3' }), plan);
+    assert.deepEqual(changes, [['apiconfig', 'second-3'], ['provider', 'provider-3']]);
+    assert.equal(node.apiConfigId, 'second-3');
+    assert.equal(node.data.apiConfigId, 'second-3');
     assert.equal(node.providerId, 'provider-3');
     assert.equal(node.data.providerId, 'provider-3');
     assert.equal(node.data.prompt, '数据提示词');
@@ -361,12 +370,12 @@ test('an explicit choice switches the bound node through model and provider chan
 
 test('an explicit valid model overrides a stale dropdown fallback and uses the explicitly chosen provider', () => {
     const { adapter, node, controls } = configuredNodeHarness();
-    node.apiConfigId = 'second';
-    // The model settings refresh has implicitly moved the DOM to "first".
+    node.apiConfigId = 'second-3';
+    // The model settings refresh has implicitly moved the DOM to "first-1".
     // Explicitly choosing it in Agent must still configure that exact model.
     const plan = { targetNodeId: node.id, prompt: '新方案', parameters: {} };
-    adapter.ensureTarget(plan, { modelId: 'first', providerId: 'provider-1' });
-    assert.equal(node.apiConfigId, 'first');
+    adapter.ensureTarget(plan, { modelId: 'first-1', providerId: 'provider-1' });
+    assert.equal(node.apiConfigId, 'first-1');
     assert.equal(node.providerId, 'provider-1');
     assert.equal(controls['image-1-provider'].value, 'provider-1');
     assert.deepEqual(controls['image-1-apiconfig'].dispatches, ['input', 'change']);
@@ -375,17 +384,17 @@ test('an explicit valid model overrides a stale dropdown fallback and uses the e
 test('explicit provider remains selected and an unavailable provider never falls back; missing provider is rejected', () => {
     const { adapter, node, state, controls } = configuredNodeHarness();
     const plan = { targetNodeId: node.id, prompt: '新方案', parameters: {} };
-    adapter.ensureTarget(plan, { modelId: 'first', providerId: 'provider-2' });
-    assert.equal(node.providerId, 'provider-2');
+    adapter.ensureTarget(plan, { modelId: 'first-1', providerId: 'provider-1' });
+    assert.equal(node.providerId, 'provider-1');
     assert.deepEqual(controls['image-1-apiconfig'].dispatches, []);
     assert.deepEqual(controls['image-1-provider'].dispatches, []);
-    state.providers.find((provider) => provider.id === 'provider-2').endpoint = '';
-    assert.throws(() => adapter.ensureTarget(plan, { modelId: 'first', providerId: 'provider-2' }), /地址/);
-    assert.equal(node.providerId, 'provider-2');
-    assert.throws(() => adapter.ensureTarget(plan, { modelId: 'first' }), /请选择供应商/);
-    adapter.ensureTarget(plan, { modelId: 'first', providerId: 'provider-1' });
+    state.providers.find((provider) => provider.id === 'provider-1').endpoint = '';
+    assert.throws(() => adapter.ensureTarget(plan, { modelId: 'first-1', providerId: 'provider-1' }), /生图模型已不可用/);
     assert.equal(node.providerId, 'provider-1');
-    assert.equal(controls['image-1-provider'].value, 'provider-1');
+    assert.throws(() => adapter.ensureTarget(plan, { modelId: 'first-2' }), /请选择供应商/);
+    adapter.ensureTarget(plan, { modelId: 'first-2', providerId: 'provider-2' });
+    assert.equal(node.providerId, 'provider-2');
+    assert.equal(controls['image-1-provider'].value, 'provider-2');
 });
 
 test('model changes rebuild parameter controls before application and incompatible plans keep their target', () => {
@@ -395,12 +404,12 @@ test('model changes rebuild parameter controls before application and incompatib
         if (event.type === 'change') controls['image-1-aspect'].options = [{ value: '1:1' }];
     };
     const plan = { targetNodeId: node.id, prompt: '不得部分应用', parameters: { aspectRatio: '16:9' } };
-    const bound = adapter.ensureTarget(plan, { modelId: 'second', providerId: 'provider-3' });
+    const bound = adapter.ensureTarget(plan, { modelId: 'second-3', providerId: 'provider-3' });
     assert.equal(bound.targetNodeId, node.id);
     assert.equal(adapter.applyPromptPlan(bound), false);
     assert.equal(node.data.prompt, '数据提示词');
     assert.equal(controls['image-1-prompt'].value, '原始提示词');
-    assert.equal(node.apiConfigId, 'second');
+    assert.equal(node.apiConfigId, 'second-3');
 
     const created = creationHarness();
     const newBound = created.adapter.ensureTarget({ prompt: '新图', parameters: { unsupported: true } }, { modelId: 'image-model', providerId: 'provider-1' });
@@ -416,12 +425,12 @@ test('running targets reject preparation and application without changing model,
         if (marker === 'state') state.runningNodeIds = new Set([node.id]);
         else node.el = { classList: { contains: (name) => name === 'running' } };
         const plan = { targetNodeId: node.id, prompt: '不得修改', parameters: {} };
-        assert.throws(() => adapter.ensureTarget(plan, { modelId: 'second', providerId: 'provider-3' }), /节点正在运行/);
+        assert.throws(() => adapter.ensureTarget(plan, { modelId: 'second-3', providerId: 'provider-3' }), /节点正在运行/);
         assert.equal(adapter.applyPromptPlan(plan), false);
-        assert.equal(node.apiConfigId, 'first');
-        assert.equal(node.providerId, 'provider-2');
+        assert.equal(node.apiConfigId, 'first-1');
+        assert.equal(node.providerId, 'provider-1');
         assert.equal(node.data.prompt, '数据提示词');
-        assert.equal(controls['image-1-apiconfig'].value, 'first');
+        assert.equal(controls['image-1-apiconfig'].value, 'first-1');
         assert.equal(getSaves(), 0);
     }
 });
@@ -430,18 +439,18 @@ test('workflow startup blocks new targets and bound mutations until the executio
     const { adapter, node, state, controls, getSaves } = configuredNodeHarness();
     const plan = { targetNodeId: node.id, prompt: '启动后才应用', parameters: {} };
     state.isRunStarting = true;
-    assert.throws(() => adapter.ensureTarget(plan, { modelId: 'second', providerId: 'provider-3' }), /工作流正在启动/);
+    assert.throws(() => adapter.ensureTarget(plan, { modelId: 'second-3', providerId: 'provider-3' }), /工作流正在启动/);
     assert.equal(adapter.applyPromptPlan(plan), false);
-    assert.equal(node.apiConfigId, 'first');
-    assert.equal(node.providerId, 'provider-2');
+    assert.equal(node.apiConfigId, 'first-1');
+    assert.equal(node.providerId, 'provider-1');
     assert.equal(node.data.prompt, '数据提示词');
     assert.deepEqual(controls['image-1-apiconfig'].dispatches, []);
     assert.deepEqual(controls['image-1-provider'].dispatches, []);
     assert.equal(getSaves(), 0);
     state.isRunStarting = false;
-    assert.equal(adapter.ensureTarget(plan, { modelId: 'second', providerId: 'provider-3' }), plan);
+    assert.equal(adapter.ensureTarget(plan, { modelId: 'second-3', providerId: 'provider-3' }), plan);
     assert.equal(adapter.applyPromptPlan(plan), true);
-    assert.equal(node.apiConfigId, 'second');
+    assert.equal(node.apiConfigId, 'second-3');
     assert.equal(node.data.prompt, plan.prompt);
 
     const created = creationHarness();
@@ -725,7 +734,9 @@ test('size clarification happens before target creation; valid destination enabl
 test('applies a legacy pixel size to a fixed-size model and rejects unsupported sizes before writing', () => {
     const { adapter, controls, node, state } = harness();
     node.apiConfigId = 'image';
-    state.models = [{ id: 'image', modelId: 'gpt-image-1.5', protocol: 'openai' }];
+    state.models = [{ id: 'image', modelId: 'gpt-image-1.5', taskType: 'image', protocol: 'openai', providerIds: ['p'] }];
+    state.providers = [{ id: 'p', endpoint: 'https://example.test/v1', apikey: 'controlled-key' }];
+    bindFixtureModels(state);
     controls['image-1-resolution'].options = [{ value: '' }, { value: '1K' }];
     controls['image-1-aspect'].options = [{ value: '1:1' }, { value: '2:3' }, { value: '3:2' }];
 

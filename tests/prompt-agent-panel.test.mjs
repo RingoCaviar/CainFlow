@@ -4,7 +4,7 @@ import test from 'node:test';
 import { createPromptAgentController } from '../js/features/prompt-agent/prompt-agent-controller.js';
 import { createPromptAgentConversationStore } from '../js/features/prompt-agent/prompt-agent-conversation-store.js';
 import { measurePromptAgentContext } from '../js/features/prompt-agent/prompt-agent-token-budget.js';
-import { bindChat, withFixtureGateway } from './fixtures/model-api/consumer.mjs';
+import { bindChat, bindFixtureModels, withFixtureGateway } from './fixtures/model-api/consumer.mjs';
 import { createPromptAgentModelReply as rawcreatePromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
 const createPromptAgentModelReply = withFixtureGateway(rawcreatePromptAgentModelReply);
 
@@ -12,6 +12,10 @@ const TEST_CHAT_MODEL = { id: 'chat-1', modelId: 'chat-test', name: 'Chat test',
 const TEST_COMPACTION_MODEL = { id: 'compact-1', modelId: 'compact-test', name: 'Compact test', providerIds: ['fixture'] };
 const TEST_COMPACTION_PROVIDER = { id: 'fixture', endpoint: 'https://controlled.test/v1', apikey: 'test' };
 const TEST_IMAGE_MODEL = { id: 'image-model-1', modelId: 'image-test', name: 'Image test' };
+function boundImageModel(modelId = 'image-test', protocol = 'openai') {
+    return bindFixtureModels({ models: [{ ...TEST_IMAGE_MODEL, providerIds: [TEST_COMPACTION_PROVIDER.id], modelId, taskType: 'image', protocol }],
+        providers: [TEST_COMPACTION_PROVIDER] }).models[0];
+}
 
 test('a background compaction error stays with its workflow and is visible when returning', async () => {
     let fail;
@@ -290,6 +294,7 @@ test('removing a mentioned image during compaction or image loading cancels subm
         const app = createWorkflowHarness(async () => { requests++; return { message: 'unexpected' }; }, {
             getChatModels: () => [bindChat(TEST_CHAT_MODEL, [TEST_COMPACTION_PROVIDER])],
             getProviders: () => [TEST_COMPACTION_PROVIDER],
+            getSelectedModelId: () => TEST_CHAT_MODEL.id,
             ...(phase === 'compaction' ? {
             getAutoCompactTokenLimit: () => 4000,
             createCompaction: () => new Promise(resolve => { finish = () => resolve({ summary: '压缩摘要' }); })
@@ -1997,9 +2002,9 @@ test('typing the next draft during automatic compaction does not erase it when t
 
 test('a fixed-size model retains a draft with an unsupported ratio and accepts a supported answer', async()=>{
  let requests=0,applies=0;
- const {controller,elements}=createHarness(async()=>{requests++;return {intent:'generate',message:'横幅',promptPlan:{targetNodeId:'image-1',prompt:'poster',parameters:{}}};},
+ const {controller,elements}=createHarness(async()=>{requests++;return {intent:'generate',message:'横幅',promptPlan:{targetNodeId:'image-1',prompt:'poster',parameters:{}},sizeIntent:{aspectRatio:'7:5'}};},
  {getSelectedContext:()=>null,applyPromptPlan:()=>{applies++;return true;}}, null,
- {getImageModels:()=>[{...TEST_IMAGE_MODEL, protocol:'openai', modelId:'gpt-image-1'}]});
+ {getImageModels:()=>[boundImageModel('gemini-3-pro-image','google')], getProviders:()=>[TEST_COMPACTION_PROVIDER]});
  enterText(elements,'生成横幅，画幅7:5');await controller.submit();
  assert.equal(applies,0);
  enterText(elements,'用3:2');await controller.submit();
@@ -2014,9 +2019,9 @@ test('a bare size answer still updates a plan outside the mounted history page',
     let requests = 0;
     const { controller, elements } = createHarness(async () => {
         requests++;
-        return { intent: 'generate', message: '横幅', promptPlan: { targetNodeId: 'image-1', prompt: 'poster', parameters: {} } };
+        return { intent: 'generate', message: '横幅', promptPlan: { targetNodeId: 'image-1', prompt: 'poster', parameters: {} }, sizeIntent: { aspectRatio: '7:5' } };
     }, { getSelectedContext: () => null }, null,
-    { getImageModels: () => [{ ...TEST_IMAGE_MODEL, protocol: 'openai', modelId: 'gpt-image-1' }] });
+    { getImageModels: () => [boundImageModel('gemini-3-pro-image', 'google')], getProviders: () => [TEST_COMPACTION_PROVIDER] });
     enterText(elements, '生成横幅，画幅7:5');
     await controller.submit();
     const saved = controller.snapshotWorkflow();

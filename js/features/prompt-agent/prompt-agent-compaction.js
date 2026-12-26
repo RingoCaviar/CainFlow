@@ -137,7 +137,7 @@ export async function createPromptAgentCompaction({
     [model, providers] = JSON.parse(JSON.stringify([model, providers]));
     const provider = model ? resolveAgentProvider(model, providers, providerId) : null;
     if (!provider) {
-        throw new Error('请先在设置中配置一个可用的对话模型和 Provider');
+        throw new Error('请先在设置中配置一个可用的对话模型和供应商');
     }
     const batches = createBatches(projectConversation(conversation));
     if (!batches.length) throw new Error('当前没有可压缩的上下文。');

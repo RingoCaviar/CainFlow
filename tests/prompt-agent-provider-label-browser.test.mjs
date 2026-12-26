@@ -16,21 +16,25 @@ test('Agent model labels follow configured Provider order without exposing conne
     assert.equal(getAgentModelLabel({ modelId: 'fallback', providerIds: ['missing'] }, providers), 'fallback · 请选择供应商');
 });
 
-test('Agent requires an explicit replacement after restoring a deleted sole binding', { timeout: 45000 }, async () => {
-    await withAppBrowser({ autoCheckUpdatesOnLoad: false, models: [{ ...models[0], providerIds: ['a', 'b'] }, models[1]],
+const canonicalModels = [
+    { ...models[0], id: 'chat-a', providerIds: ['a'] },
+    { ...models[0], id: 'chat-b', providerIds: ['b'] },
+    { ...models[1], id: 'image-a', providerIds: ['a'] },
+    { ...models[1], id: 'image-b', providerIds: ['b'] }
+];
+
+test('Agent requires an explicit model replacement after restoring a deleted sole provider', { timeout: 45000 }, async () => {
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false, models: canonicalModels,
         providers: [providers[0], { ...providers[1], endpoint: 'https://replacement.test/v1' }] }, async app => {
         await app.evaluate(`(async () => {
             const {state, registry} = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
             window.agent = registry.promptAgentController;
-            window.chat = state.models.find(m => m.id === 'chat');
-            const stale = {chatModelId:'chat', imageModelId:'image',
-                providerSettings:{chat:{chat:'a'}, image:{image:'a'}}, messages:[]};
+            const stale = {chatModelId:'chat-a', imageModelId:'image-a',
+                providerSettings:{chat:{'chat-a':'a'}, image:{'image-a':'a'}}, messages:[]};
             agent.restoreWorkflow(stale);
             document.getElementById('btn-prompt-agent').click();
             state.providers = state.providers.filter(p => p.id !== 'a');
-            chat.providerIds = [];
             agent.refreshModels();
-            window.rebind = () => { chat.providerIds = ['b']; agent.refreshModels(); };
             window.reopen = () => agent.restoreWorkflow(stale);
             window.targets = [];
             const original = window.fetch;
@@ -41,18 +45,16 @@ test('Agent requires an explicit replacement after restoring a deleted sole bind
             };
         })()`);
         const hidden = "document.getElementById('prompt-agent-model-hint').hidden";
-        const choice = "agent.snapshotWorkflow().providerSettings.chat.chat";
         assert.equal(await app.evaluate(hidden), false);
-        await app.evaluate('rebind()');
-        assert.equal(await app.evaluate(choice), 'a');
         await app.evaluate('reopen()');
-        assert.equal(await app.evaluate(choice), 'a');
-        await app.evaluate("document.getElementById('prompt-agent-add-model').click()");
-        await app.waitFor("document.querySelector('#prompt-agent-model-menu [data-provider-id=b]')");
-        await app.evaluate("document.querySelector('#prompt-agent-model-menu [data-provider-id=b]').click()");
+        assert.equal(await app.evaluate(hidden), false);
+        await app.evaluate("document.querySelector('#prompt-agent-model + button').click()");
+        await app.waitFor("document.querySelector('#prompt-agent-model-menu [data-model-id=chat-b][data-provider-id=b]')");
+        await app.evaluate("document.querySelector('#prompt-agent-model-menu [data-model-id=chat-b][data-provider-id=b]').click()");
+        assert.equal(await app.evaluate("document.getElementById('prompt-agent-model').value"), 'chat-b');
         assert.equal(await app.evaluate(hidden), true);
-        assert.equal(await app.evaluate(choice), 'b');
-        assert.equal(await app.evaluate('agent.snapshotWorkflow().providerSettings.image.image'), 'b');
+        assert.equal(await app.evaluate('agent.snapshotWorkflow().chatModelId'), 'chat-b');
+        assert.equal(await app.evaluate("agent.snapshotWorkflow().providerSettings.chat['chat-b']"), 'b');
         await app.evaluate(`document.getElementById('prompt-agent-input').value='你好';
             document.getElementById('prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))`);
         await app.waitFor("targets.length > 0");
@@ -61,21 +63,21 @@ test('Agent requires an explicit replacement after restoring a deleted sole bind
     });
 });
 
-test('Agent asks for an explicit choice when several replacements are bound', { timeout: 45000 }, async () => {
-    await withAppBrowser({ autoCheckUpdatesOnLoad: false, models: [{...models[0], providerIds:['a','b']}], providers }, async app => {
+test('Agent asks for an explicit model choice when several canonical replacements are bound', { timeout: 45000 }, async () => {
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false,
+        models: [{ ...models[0], id: 'chat-a', providerIds: ['a'] }, { ...models[0], id: 'chat-b', providerIds: ['b'] }], providers }, async app => {
         await app.evaluate(`(async () => {
             window.agent = (await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp()).registry.promptAgentController;
-            agent.restoreWorkflow({chatModelId:'chat', providerSettings:{chat:{chat:'removed'}}, messages:[]});
+            agent.restoreWorkflow({chatModelId:'removed', providerSettings:{chat:{removed:'removed'}}, messages:[]});
             document.getElementById('btn-prompt-agent').click();
         })()`);
-        const choice = "agent.snapshotWorkflow().providerSettings.chat.chat";
-        assert.equal(await app.evaluate(choice), 'removed');
-        assert.equal(await app.evaluate("document.getElementById('prompt-agent-add-model').textContent"), '选择供应商');
-        await app.evaluate("document.getElementById('prompt-agent-add-model').click()");
-        const option = "document.querySelector('#prompt-agent-model-menu [data-provider-id=b]')";
+        assert.equal(await app.evaluate("agent.snapshotWorkflow().chatModelId"), 'removed');
+        assert.equal(await app.evaluate("document.getElementById('prompt-agent-add-model').textContent"), '修复对话模型配置');
+        await app.evaluate("document.querySelector('#prompt-agent-model + button').click()");
+        const option = "document.querySelector('#prompt-agent-model-menu [data-model-id=chat-b][data-provider-id=b]')";
         await app.waitFor(option);
         await app.evaluate(option + '.click(); agent.refreshModels()');
-        assert.equal(await app.evaluate(choice), 'b');
+        assert.equal(await app.evaluate("agent.snapshotWorkflow().chatModelId"), 'chat-b');
         assert.equal(await app.evaluate("document.getElementById('prompt-agent-model-hint').hidden"), true);
     });
 });

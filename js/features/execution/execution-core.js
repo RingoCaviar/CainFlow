@@ -1073,7 +1073,14 @@ export function createExecutionCoreApi({
         const signal = typeof AbortSignal !== 'undefined' && options instanceof AbortSignal
             ? options
             : options?.signal || null;
-        if (options?.provider?.modelAccess !== undefined) {
+        const localAsset = (() => {
+            try {
+                const parsed = new URL(videoUrl, typeof location === 'undefined' ? 'http://127.0.0.1/' : location.href);
+                return parsed.origin === (typeof location === 'undefined' ? '' : location.origin)
+                    && /^\/api\/storage\/(?:assets|media-assets)\//.test(parsed.pathname);
+            } catch { return false; }
+        })();
+        if (options?.provider?.modelAccess !== undefined && !localAsset) {
             const res = await requestAccess(options.provider, videoUrl, 'download', {
                 signal, selectedProtocol: options.selectedProtocol, executionId: options.executionId
             }, fetchRef);

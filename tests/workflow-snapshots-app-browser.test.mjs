@@ -205,6 +205,7 @@ test('a retired experiment snapshot restores its images as a locked preview', { 
         await app.evaluate("document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]').click()");
         await app.waitFor("document.querySelector('#old-images.node-preview')?.dataset.executionMode === 'freeze'");
         await app.waitFor("document.querySelector('#old-images img')?.naturalWidth > 0");
+        await waitForAutosave(app);
         const saved = await fetch(app.server.baseUrl + '/api/workflows/' + encodeURIComponent(name)).then(res => res.json());
         assert.deepEqual(saved.nodes[0].mediaAssetKeys, keys);
         assert.equal(saved.nodes[0].type, 'ImagePreview');
@@ -230,6 +231,7 @@ test('a missing result is restored as an explicit media placeholder', { timeout:
         await app.waitFor("document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]')");
         await app.evaluate("document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]').click()");
         await app.waitFor("document.getElementById('toast-container').textContent.includes('部分媒体缺失')");
+        await waitForAutosave(app);
         const persisted = await fetch(app.server.baseUrl + '/api/workflows/' + encodeURIComponent(name)).then(res => res.json());
         assert.equal(persisted.nodes[0].mediaIntegrity.state, 'missing');
         assert.equal(persisted.nodes[0].mediaIntegrity.missingItems.length, 1);

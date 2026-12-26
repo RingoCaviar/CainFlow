@@ -336,7 +336,7 @@ test('local originals can be mentioned from each canvas prompt editor and the Ag
         { id: 'commerce', type: 'ECommerceImageSet', commerceImageSet: commerce }
     ];
     await withAppBrowser({ autoCheckUpdatesOnLoad: false,
-        models: [['chat', 'openai', 'gpt-4o'], ['image', 'openai', 'gpt-image-2'], ['video', 'doubao-video', 'doubao-seedance-1-5-pro']]
+        models: [['chat', 'openai', 'gpt-4o'], ['image', 'openai', 'gpt-image-2'], ['video', 'veo-openai', 'veo-3']]
             .map(([id, protocol, modelId]) => ({ id, protocol, modelId, taskType: id, name: id, providerIds: ['p'] })),
         providers: [{ id: 'p', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
         nodes: [{ id: 'file', type: 'ImageImport', fileImport: { id: 'a'.repeat(32), kind: 'image', name: 'cover.png' } },
@@ -378,8 +378,6 @@ test('local originals can be mentioned from each canvas prompt editor and the Ag
         await openParameters(app, 'commerce');
         await app.evaluate("document.querySelector('[data-commerce-shot-id=detail] .commerce-image-set-shot-toggle').click()");
         await choose('[data-commerce-shot-id=detail] [data-commerce-shot-field=prompt]');
-        await choose('#video-param-prompt');
-        await choose('#video-param-systemPrompt');
         assert.match(await app.evaluate("document.getElementById('video-prompt').placeholder"), /@ 引用图片/,
             'the fallback video prompt retains its picker binding when a protocol supplies the visible editor');
         await app.evaluate("document.getElementById('image').dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0})); document.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,button:0}))");

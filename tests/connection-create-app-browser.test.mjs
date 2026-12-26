@@ -403,15 +403,15 @@ test('creating a text split node from a prompt input connects the actual initial
 
 test('creating a protocol-driven video node from an image output uses its selected model reference input', { timeout: 30000 }, async () => {
     await withAppBrowser({ ...session,
-        models: [...session.models, { id: 'video', modelId: 'kling-o3', name: '受控视频', protocol: 'async-video-api', taskType: 'video', providerIds: ['p'] }],
+        models: [...session.models, { id: 'video', modelId: 'veo-3', name: '受控视频', protocol: 'veo-openai', taskType: 'video', providerIds: ['p'] }],
         nodeDefaults: { VideoGenerate: { apiConfigId: 'video', providerId: 'p' } }
     }, async app => {
         await dragFromPort(app, '#source .node-port[data-direction="output"] .port-dot', { x: 620, y: 200 });
         await click(app, '#connection-create-popup [data-popup-node-type="VideoGenerate"]');
         await app.waitFor("document.querySelectorAll('.node-video-generate').length===1");
         const target = await app.evaluate("document.querySelector('.node-video-generate').id");
-        await assertConnected(app, 'source', target, 'referenceImages');
-        assert.deepEqual(await savedConnections(app), [{ from: { nodeId: 'source', port: 'image' }, to: { nodeId: target, port: 'referenceImages' } }]);
+        await assertConnected(app, 'source', target, 'image_1');
+        assert.deepEqual(await savedConnections(app), [{ from: { nodeId: 'source', port: 'image' }, to: { nodeId: target, port: 'image_1' } }]);
     });
 });
 

@@ -4,7 +4,8 @@ import { withAppBrowser, reloadAppBrowser } from './helpers/model-browser.mjs';
 
 const models = [
     { id: 'chat', modelId: 'main-chat', name: '日常对话', taskType: 'chat', protocol: 'openai', providerIds: ['a'] },
-    { id: 'compact', modelId: 'cheap-chat', name: '压缩模型', taskType: 'chat', protocol: 'openai', providerIds: ['b','c'] }
+    { id: 'compact-b', modelId: 'cheap-chat', name: '压缩模型', taskType: 'chat', protocol: 'openai', providerIds: ['b'] },
+    { id: 'compact-c', modelId: 'cheap-chat', name: '压缩模型', taskType: 'chat', protocol: 'openai', providerIds: ['c'] }
 ];
 const providers = ['a','b','c'].map(id=>({ id, name: `供应商${id}`, endpoint: `https://${id}.test/v1`, apikey: `${id}-test-key` }));
 const conversation = { version: 1, messages: [{ role: 'user', text: '保留创作目标' }, { role: 'agent', text: '已有创作上下文' }], providerSettings: { chat: { chat: 'a', compact: 'b' } } };
@@ -80,9 +81,9 @@ test('compaction chooses and retains its own supplier while follow-chat keeps th
         await settings(app);
         await app.evaluate("document.getElementById('setting-agent-discard-over-limit-context').click()");
         assert.equal(await app.evaluate("document.getElementById('setting-agent-discard-over-limit-context').checked"), false);
-        await app.evaluate("(()=>{const select=document.getElementById('setting-agent-compaction-model');select.value='compact';select.dispatchEvent(new Event('change',{bubbles:true}))})()");
+        await app.evaluate("(()=>{const select=document.getElementById('setting-agent-compaction-model');select.value='compact-b';select.dispatchEvent(new Event('change',{bubbles:true}))})()");
         assert.equal(await app.evaluate("document.getElementById('setting-agent-compaction-model').value"), '', 'selecting a model alone must not infer a supplier');
-        await app.evaluate("import('/js/services/storage-documents.js').then(({diskStorage})=>diskStorage.setItem('cainflow_prompt_agent_compaction_model_id','compact'))");
+        await app.evaluate("import('/js/services/storage-documents.js').then(({diskStorage})=>diskStorage.setItem('cainflow_prompt_agent_compaction_model_id','compact-b'))");
         await closeSettings(app);
         await settings(app);
         assert.match(await app.evaluate("document.getElementById('setting-agent-compaction-model-trigger').textContent"), /重新选择压缩模型/);
@@ -92,16 +93,16 @@ test('compaction chooses and retains its own supplier while follow-chat keeps th
         await app.waitFor("document.getElementById('prompt-agent-command-status').textContent.includes('供应商') && document.getElementById('prompt-agent-cancel').hidden");
         assert.equal(await app.evaluate('compactCalls.length'), 0, 'a legacy model without an explicit supplier does not submit a request');
         await settings(app);
-        await choose(app, 'setting-agent-compaction-model', 'compact', 'b');
+        await choose(app, 'setting-agent-compaction-model', 'compact-b', 'b');
         await closeSettings(app);
         await openAgent(app);
-        await choose(app, 'prompt-agent-model', 'compact', 'c');
+        await choose(app, 'prompt-agent-model', 'compact-c', 'c');
         await choose(app, 'prompt-agent-model', 'chat', 'a');
         await settings(app);
         assert.match(await app.evaluate("document.querySelector('#setting-agent-compaction-model + button').textContent"), /压缩模型.*供应商b/, 'an explicit compression pair retains its supplier independently of later conversation choices');
         await app.evaluate("document.querySelector('#setting-agent-compaction-model + button').click()");
-        assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#setting-agent-compaction-model-menu [data-model-id=compact]')].map(option=>option.dataset.providerId).sort()"), ['b', 'c'], 'compression settings expose only actual model and supplier pairs');
-        await app.evaluate("document.querySelector('#setting-agent-compaction-model-menu [data-model-id=compact][data-provider-id=c]').click()");
+        assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#setting-agent-compaction-model-menu [data-model-id^=compact-]')].map(option=>[option.dataset.modelId,option.dataset.providerId])"), [['compact-b', 'b'], ['compact-c', 'c']], 'compression settings expose only actual model and supplier pairs');
+        await app.evaluate("document.querySelector('#setting-agent-compaction-model-menu [data-model-id=compact-c][data-provider-id=c]').click()");
         assert.match(await app.evaluate("document.querySelector('#setting-agent-compaction-model + button').textContent"), /压缩模型.*供应商c/);
         await closeSettings(app);
         await openAgent(app);
@@ -134,10 +135,10 @@ test('compaction chooses and retains its own supplier while follow-chat keeps th
         assert.equal(await app.evaluate("compactCalls[0].body.model"), 'main-chat');
         assert.equal(await app.evaluate("compactCalls[0].target"), 'https://a.test/v1/chat/completions');
         await settings(app);
-        await choose(app, 'setting-agent-compaction-model', 'compact', 'c');
+        await choose(app, 'setting-agent-compaction-model', 'compact-c', 'c');
         await app.evaluate("document.querySelector('.modal-tab-btn[data-tab=api]').click()");
         await app.evaluate(`import('/js/app/bootstrap.js').then(m=>m.bootstrapCainFlowApp()).then(({ state }) => {
-            state.models.find(m=>m.id==='compact').modelApi.bindings.c.authorization.targets = [];
+            state.models.find(m=>m.id==='compact-c').modelApi.bindings.c.authorization.targets = [];
         })`);
         await closeSettings(app);
         await openAgent(app);
@@ -145,7 +146,7 @@ test('compaction chooses and retains its own supplier while follow-chat keeps th
         await app.waitFor("compactCalls.length===2&&document.getElementById('prompt-agent-cancel').hidden");
         const transcript = await app.evaluate("document.getElementById('prompt-agent-messages').textContent");
         await command(app, '/compact');
-        await app.waitFor("document.getElementById('prompt-agent-command-status').textContent.includes('授权')&&document.getElementById('prompt-agent-cancel').hidden");
+        await app.waitFor("document.getElementById('prompt-agent-cancel').hidden && document.getElementById('prompt-agent-command-status').textContent.includes('压缩模型不可用')");
         assert.equal(await app.evaluate('compactCalls.length'), 2, 'invalid explicit compression supplier cannot fall back to the other supplier or conversation model');
         assert.equal(await app.evaluate("document.getElementById('prompt-agent-messages').textContent"), transcript, 'failed compression retains the conversation');
     });

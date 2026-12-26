@@ -109,7 +109,7 @@ async function restart(app, whileStopped = async () => {}) {
 async function assertCanvasCardSizesAfterRestart(videoModel = null) {
     const models = videoModel ? [...configuration.models, videoModel] : configuration.models;
     const connections = videoModel
-        ? [connection('video-reference', 'imported-size', 'sized-video', 'referenceImages')]
+        ? [connection('video-reference', 'imported-size', 'sized-video', 'image_1')]
         : [];
     const nodes = [
         { id: 'sized-text', type: 'Text', x: 30, y: 60, text: '保存在工作流中的正文。'.repeat(12) },
@@ -185,8 +185,8 @@ test('canvas cards keep their rendered dimensions after an app restart', { timeo
 
 test('canvas card sizes survive restart with a configured video protocol and connected reference', { timeout: 45000 }, async () => {
     await assertCanvasCardSizesAfterRestart({
-        id: 'video', modelId: 'kling-o3', name: '受控视频',
-        protocol: 'async-video-api', taskType: 'video', providerIds: ['p']
+        id: 'video', modelId: 'veo-3', name: '受控视频',
+        protocol: 'veo-openai', taskType: 'video', providerIds: ['p']
     });
 });
 

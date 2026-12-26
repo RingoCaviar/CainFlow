@@ -55,7 +55,8 @@ test('thinking controls persist Agent choices, apply to nodes and reach actual c
             ['跟随模型设置','接口默认（不传思考参数）']);
         assert.equal(await evaluate("document.querySelector('.prompt-agent-thinking-menu .thinking-control-status').textContent"), '');
         assert.equal(await evaluate("Boolean(document.querySelector('.prompt-agent-thinking-menu .prompt-agent-model-search'))"), false);
-        assert.equal(await evaluate("Boolean(document.querySelector('.prompt-agent-thinking-menu .thinking-control-advanced'))"), false);
+        assert.deepEqual(await evaluate(`(()=>{const d=document.querySelector('.prompt-agent-thinking-menu .thinking-control-advanced');return {exists:Boolean(d),open:d?.open,summary:d?.querySelector('summary')?.textContent,values:[...(d?.querySelectorAll('[data-thinking-value]')||[])].map(node=>node.dataset.thinkingValue)};})()`),
+            { exists: true, open: false, summary: '更多选项', values: ['off'] });
         await evaluate(`const choice=document.querySelector('.prompt-agent-thinking-menu [data-thinking-value="level:low"]');choice.focus();choice.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));`);
         assert.equal(await evaluate("document.querySelector('.prompt-agent-thinking-menu [data-thinking-value=\"level:medium\"]').getAttribute('aria-checked')"), 'true');
         await evaluate(`document.querySelector('.prompt-agent-thinking-menu [data-thinking-value="level:high"]').click()`);

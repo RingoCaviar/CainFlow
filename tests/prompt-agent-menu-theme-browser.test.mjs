@@ -8,7 +8,7 @@ import { parseColor, composite, contrastRatio } from './helpers/browser-theme-fi
 const themes = ['dark', 'pro', 'paper', 'light', 'glass-light', 'glass-dark', 'pink'];
 
 test('unchanged Agent model refresh preserves native options and labels while real configuration changes remain visible', { timeout: 30000 }, async () => {
-    const image = { id: 'image-a', modelId: 'gpt-image-1', name: '图片甲', protocol: 'openai', taskType: 'image', providerIds: ['p', 'q'] };
+    const image = { id: 'image-a', modelId: 'gpt-image-1', name: '图片甲', protocol: 'openai', taskType: 'image', providerIds: ['p'] };
     await withAppBrowser({
         autoCheckUpdatesOnLoad: false,
         models: [{ id: 'chat', modelId: 'chat', name: '对话', protocol: 'openai', taskType: 'chat', providerIds: ['p'] }, image],
@@ -103,12 +103,12 @@ test('unchanged Agent model refresh preserves native options and labels while re
         { value: 'image-b', label: '图片乙 · 供应商甲', stableOptions: true });
 
         await app.evaluate(`(() => {
-            const { controller } = modelRefresh, snapshot = controller.snapshotWorkflow();
-            controller.syncWorkflowState({ ...snapshot, providerSettings: { ...snapshot.providerSettings,
-                image: { ...snapshot.providerSettings.image, 'image-b': 'q' } } });
+            const { controller } = modelRefresh;
+            modelRefresh.state.providers.find(provider => provider.id === 'p').name = '供应商丙';
+            controller.refreshModels();
         })()`);
-        assert.equal(await app.evaluate('modelRefresh.trigger.textContent'), '图片乙 · 供应商乙',
-            'a provider-only change updates the trigger without rebuilding native options');
+        assert.equal(await app.evaluate('modelRefresh.trigger.textContent'), '图片乙 · 供应商丙',
+            'a provider-only rename updates the trigger without rebuilding native options');
         assert.equal(await app.evaluate('[...modelRefresh.select.options].every((option, index) => option === modelRefresh.options[index])'), true);
 
         await app.evaluate(`modelRefresh.state.models = modelRefresh.state.models.filter(model => model.taskType !== 'image'); modelRefresh.controller.refreshModels()`);

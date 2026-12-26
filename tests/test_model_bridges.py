@@ -166,7 +166,8 @@ class BridgeTests(unittest.TestCase):
                                          endpointIds=['e'], defaultEndpointId='e')])
         auth = dict(deploymentId='d', providerId='p', targets=[dict(endpoint, version=self.packet['authorizationVersion'])])
         config = dict(catalog=catalog, bindings={'p': dict(deploymentId='d', authorization=auth)})
-        model = dict(id='m', protocol='openai', modelId='alias', taskType='chat', providerIds=['p'], modelApi=config)
+        model = dict(id='m', protocol='openai', modelId='alias', taskType='chat', providerIds=['p'], providerId='p',
+                    providerModelId='fixture-m', protocolId='openai-chat', modelApi=config)
         session = dict(models=[model], providers=[dict(id='p', endpoint=self.base, apikey='legacy-value')])
         with patch.object(canvas_mcp_app_data, '_session', return_value=session), patch.object(
                 canvas_mcp_app_data, 'load_protocol_overrides', return_value={}):

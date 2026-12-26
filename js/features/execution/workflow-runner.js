@@ -2954,6 +2954,7 @@ export function createWorkflowRunnerApi({
                 }
                 if (!request || (retry && request.deliveryStage)) continue;
                 if (runOptions.requestSource === 'agent' || runOptions.agentSequential || runOptions.imageBatch) {
+                    if (!needsNewGeneration(request)) continue;
                     return { started: false, executed: false, reason: 'image-recovery-required',
                         error: '请在画布核对原任务，确认是否需要新生成。' };
                 }

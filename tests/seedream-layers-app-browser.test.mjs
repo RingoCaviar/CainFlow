@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
+import { bindFixtureModels } from './fixtures/model-api/consumer.mjs';
 
 test('canvas decomposes a poster, reopens positioned layers, copies and exports OCR, and retains all layers on failure', { timeout: 90000 }, async t => {
     const modelId = 'doubao-seedream-5-5-261028';
@@ -30,12 +31,12 @@ test('canvas decomposes a poster, reopens positioned layers, copies and exports 
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     t.after(() => new Promise(resolve => server.close(resolve)));
-    await withAppBrowser({ models: [{ id: 'm', name: 'Seedream 5.5', modelId, protocol: 'seedream', taskType: 'image', providerIds: ['p'] }],
+    await withAppBrowser(bindFixtureModels({ models: [{ id: 'm', name: 'Seedream 5.5', modelId, protocol: 'seedream', taskType: 'image', providerIds: ['p'] }],
         providers: [{ id: 'p', name: '方舟替身', endpoint: 'http://127.0.0.1:' + server.address().port, apikey: 'test' }],
         nodes: [{ id: 'source', type: 'ImageGenerate', apiConfigId: 'm', providerId: 'p', prompt: '海报', x: 0, y: 0 },
             { id: 'layers', type: 'ImageGenerate', apiConfigId: 'm', providerId: 'p', prompt: '', x: 420, y: 0 }],
         connections: [{ id: 'art', from: { nodeId: 'source', port: 'image' }, to: { nodeId: 'layers', port: 'referenceImages' }, type: 'image', order: 0 }]
-    }, async app => {
+    }), async app => {
         [source, layer] = await app.evaluate(`['white', 'rgba(255,0,0,.5)'].map(fill => {
             const el=document.createElement('canvas');el.width=el.height=512;const ctx=el.getContext('2d');
             ctx.fillStyle=fill;ctx.fillRect(0,0,512,512);return el.toDataURL().split(',')[1];

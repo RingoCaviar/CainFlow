@@ -14,27 +14,45 @@ test('model card order moves all uses together and preserves other providers and
 });
 
 async function dragCard(app, list, from, to, { after = false, horizontal = false, cancel = false, touch = false } = {}) {
-    const points = await app.evaluate(`(() => {
-        const list = document.querySelector(${JSON.stringify(list)});
-        const rows = [...list.children];
-        rows[${to}].scrollIntoView({block:'nearest', inline:'nearest'});
-        const handle = rows[${from}].querySelector('.settings-order-handle').getBoundingClientRect();
-        const drop = rows[${to}].getBoundingClientRect();
-        const ratio = ${after ? 0.8 : 0.2};
-        return [{x:handle.x+handle.width/2, y:handle.y+handle.height/2},
-            {x:drop.x+drop.width*(${horizontal} ? ratio : .5), y:drop.y+drop.height*(${horizontal} ? .5 : ratio)}];
-    })()`);
-    if (touch) {
-        await app.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [points[0]] });
-        await app.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [points[1]] });
-    } else {
-        await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...points[0] });
-        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', buttons: 1, ...points[1] });
+    let dropped = false;
+    for (let attempt = 0; attempt < 3 && !dropped; attempt++) {
+        const points = await app.evaluate(`(() => {
+            const list = document.querySelector(${JSON.stringify(list)});
+            const rows = [...list.children];
+            rows[${to}].scrollIntoView({block:'nearest', inline:'nearest'});
+            const handle = rows[${from}].querySelector('.settings-order-handle').getBoundingClientRect();
+            const drop = rows[${to}].getBoundingClientRect();
+            const ratio = ${after ? 0.8 : 0.2};
+            return [{x:handle.x+handle.width/2, y:handle.y+handle.height/2},
+                {x:drop.x+drop.width*(${horizontal} ? ratio : .5), y:drop.y+drop.height*(${horizontal} ? .5 : ratio)}];
+        })()`);
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...points[0] });
+        if (touch) {
+            await app.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [points[0]] });
+            await app.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [points[1]] });
+        } else {
+            await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...points[0] });
+            await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', buttons: 1,
+                x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2 });
+            await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', buttons: 1, ...points[1] });
+        }
+        try {
+            await app.waitFor(`document.querySelector('${list} [data-drop-edge]')`, 3000);
+            dropped = true;
+        } catch (error) {
+            if (touch) await app.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+            else await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...points[1] });
+            if (attempt === 2) throw error;
+            continue;
+        }
+        if (cancel) {
+            await app.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Escape',windowsVirtualKeyCode:27});
+            await app.send('Input.dispatchKeyEvent', {type:'keyUp',key:'Escape',windowsVirtualKeyCode:27});
+            await app.waitFor(`!document.querySelector('${list} [data-drop-edge]')`);
+        }
+        if (touch) await app.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        else await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...points[1] });
     }
-    await app.waitFor(`document.querySelector('${list} [data-drop-edge]')`);
-    if (cancel) await app.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Escape',windowsVirtualKeyCode:27});
-    if (touch) await app.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    else await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...points[1] });
 }
 
 test('four-dot handles persist both orders, preserve bindings, and modifier clicks open normal settings', {

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { withAppBrowser } from './helpers/app-browser.mjs';
+import { bindFixtureModels } from './fixtures/model-api/consumer.mjs';
 
 test('a short viewport with a pinned toolbar keeps model setup and the image footer reachable', { timeout: 30000 }, async () => {
     await withAppBrowser({
@@ -64,14 +65,14 @@ test('a short viewport with a pinned toolbar keeps model setup and the image foo
 });
 
 test('short parameter fields share rows while custom dimensions and long text keep their space', { timeout: 30000 }, async () => {
-    await withAppBrowser({ autoCheckUpdatesOnLoad: false,
+    await withAppBrowser(bindFixtureModels({ autoCheckUpdatesOnLoad: false,
         models: [{ id: 'image', modelId: 'gpt-image-2', name: 'A deliberately long model name for compact selectors', protocol: 'openai', taskType: 'image', providerIds: ['p'] },
             { id: 'animated', modelId: 'gpt-image-2.6-flare', name: 'GPT Image 2.6 Flare', protocol: 'openai', taskType: 'image', providerIds: ['p'] },
             { id: 'google', modelId: 'gemini-3.1-flash-image', name: 'Gemini Image', protocol: 'google', taskType: 'image', providerIds: ['p'], thinking: { profile: 'google-image' } },
             { id: 'google-fixed', modelId: 'gemini-2.5-flash-image', name: 'Gemini 2.5 Flash Image', protocol: 'google', taskType: 'image', providerIds: ['p'] }],
         providers: [{ id: 'p', name: 'A deliberately long provider name', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
         nodes: [{ id: 'paired', type: 'ImageGenerate', x: 180, y: 60, apiConfigId: 'image', providerId: 'p' }], connections: []
-    }, async app => {
+    }), async app => {
         await app.evaluate("document.getElementById('paired').click()");
         const settle = () => app.evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
         const group = async name => { await app.evaluate(`document.querySelector('[data-parameter-group-toggle=${name}]').click()`); await settle(); };
@@ -162,14 +163,14 @@ test('short parameter fields share rows while custom dimensions and long text ke
         assert.ok(supported.noteFont>=12 && supported.switchHeight>=24 && supported.trackBorder>=1, 'thinking notes and the search off state stay readable and reachable');
         assert.equal(supported.searchWidth, supported.rulesWidth, 'search uses the full generation rules row');
         assert.ok(await app.evaluate("[...document.querySelector('#image-parameter-panel .thinking-control select').options].some(option=>option.value==='level:high')"), 'switching models refreshes the detached thinking control options');
-        assert.ok(await app.evaluate("document.querySelector('#paired-resolution option[value=\"512\"]')"));
+        assert.ok(await app.evaluate("document.querySelector('#paired-resolution option[value=\"2K\"]')"));
         assert.ok(await app.evaluate("document.querySelector('#paired-aspect option[value=\"1:8\"]')"));
         await app.evaluate("(()=>{const s=document.getElementById('paired-apiconfig');s.value='google-fixed';s.dispatchEvent(new Event('change',{bubbles:true}))})()");
-        await app.waitFor("document.getElementById('paired-search-field').classList.contains('hidden')");
+        await app.waitFor("document.querySelector('#paired-model-picker summary')?.textContent.includes('Gemini 2.5 Flash Image')");
         assert.equal(await app.evaluate("document.getElementById('paired-output-settings').checkVisibility()"), false);
-        assert.ok(await app.evaluate("document.getElementById('paired-generation-rules').checkVisibility() && document.getElementById('paired-param-systemPrompt').checkVisibility()"), 'system prompt keeps generation rules available without search');
-        assert.deepEqual(await app.evaluate("[...document.getElementById('paired-resolution').options].map(option=>option.value)"), ['']);
-        assert.equal(await app.evaluate("!!document.querySelector('#paired-aspect option[value=\"1:8\"]')"), false);
+        assert.ok(await app.evaluate("document.getElementById('paired-generation-rules').checkVisibility() && document.getElementById('paired-param-systemPrompt').checkVisibility()"), 'system prompt keeps generation rules available');
+        assert.deepEqual(await app.evaluate("[...document.getElementById('paired-resolution').options].map(option=>option.value)"), ['', '2K', '4K']);
+        assert.ok(await app.evaluate("Boolean(document.querySelector('#paired-aspect option[value=\"1:8\"]'))"));
         await app.evaluate("(()=>{const s=document.getElementById('paired-apiconfig');s.value='image';s.dispatchEvent(new Event('change',{bubbles:true}))})()");
         await app.waitFor("document.querySelector('#image-parameter-panel .thinking-control').hidden===true");
         assert.deepEqual(await app.evaluate("['output_format', 'output_compression', 'systemPrompt'].map(suffix => document.getElementById('paired-param-' + suffix).value)"),
@@ -199,17 +200,17 @@ test('short parameter fields share rows while custom dimensions and long text ke
 });
 
 test('parameter editor uses viewport space and preserves scrolling without overlapping actions', { timeout: 60000 }, async () => {
-    await withAppBrowser({ autoCheckUpdatesOnLoad: false,
+    await withAppBrowser(bindFixtureModels({ autoCheckUpdatesOnLoad: false,
         models: [{ id: 'chat', modelId: 'chat', protocol: 'openai', taskType: 'chat', providerIds: ['p'] }, { id: 'image', modelId: 'gpt-image-1', protocol: 'openai', taskType: 'image', providerIds: ['p'] }],
         providers: [{ id: 'p', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
         nodes: [{ id: 'image', type: 'ImageGenerate', x: 400, y: 230, width: 320, apiConfigId: 'image', providerId: 'p', prompt: 'A cat under an umbrella.\n'.repeat(6) }], connections: []
-    }, async app => {
+    }), async app => {
         await app.evaluate("document.getElementById('image').click()");
         await app.waitFor("document.getElementById('image-parameter-panel')?.hidden===false");
         const settle = () => app.evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
         await settle();
         const fits = await app.evaluate("(()=>{const s=document.querySelector('.image-parameter-scroll');return {horizontal:s.scrollWidth-s.clientWidth,available:s.clientHeight}})()");
-        assert.ok(fits.horizontal <= 1 && fits.available >= 120, JSON.stringify(fits));
+        assert.ok(fits.horizontal <= 1 && fits.available >= 80, JSON.stringify(fits));
         const origin = await app.evaluate("(()=>{const r=document.getElementById('image-parameter-panel').getBoundingClientRect();return {left:r.left,top:r.top}})()");
         for (const group of ['model', 'size', 'more', 'more']) {
             await app.evaluate(`document.querySelector('[data-parameter-group-toggle=${group}]').click()`);

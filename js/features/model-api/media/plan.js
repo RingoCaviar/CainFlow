@@ -28,9 +28,11 @@ export function mediaProfile(model, provider) {
     const profiles = model?.mediaProfiles;
     const profile = profiles && Object.hasOwn(profiles, provider?.id) ? profiles[provider.id] : {};
     if (!model?.providerModelId) return profile;
-    // A Google file upload requires its own grant. Output sizes come from the selected protocol.
-    return model.providerId === provider?.id && model.protocol === 'google' && profile.upload
-        ? { upload: profile.upload } : {};
+    // Output sizes come from the selected protocol. Provider-bound media retains
+    // input/transform constraints such as reference capacity and Google upload grants.
+    if (model.providerId !== provider?.id) return {};
+    const { presets, ratios, maxPixels, ...inputProfile } = profile;
+    return inputProfile;
 }
 
 export function createMediaPlan(request, profile = {}, authorization) {

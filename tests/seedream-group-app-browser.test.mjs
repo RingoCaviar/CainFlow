@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
+import { bindFixtureModels } from './fixtures/model-api/consumer.mjs';
 
 test('a completely failed first group reopens with its final usage and each member error', { timeout: 60000 }, async t => {
     let requests = 0;
@@ -17,12 +18,12 @@ test('a completely failed first group reopens with its final usage and each memb
     });
     await new Promise(resolve => ark.listen(0, '127.0.0.1', resolve));
     t.after(() => new Promise(resolve => ark.close(resolve)));
-    await withAppBrowser({
+    await withAppBrowser(bindFixtureModels({
         models: [{ id: 'm', modelId: 'doubao-seedream-4-0-260415', protocol: 'seedream', taskType: 'image', providerIds: ['p'] }],
         providers: [{ id: 'p', endpoint: 'http://127.0.0.1:' + ark.address().port, apikey: 'test' }],
         nodes: [{ id: 'failedgroup', type: 'ImageGenerate', apiConfigId: 'm', providerId: 'p',
             prompt: '组图', protocolParams: { sequential_image_generation: 'auto', max_images: 2 } }], connections: []
-    }, async app => {
+    }), async app => {
         await app.evaluate(runWorkflowShortcut);
         const button = '#failedgroup-image-results:not([hidden]) details summary';
         await app.waitFor("fetch('/api/storage/documents/session').then(r=>r.json()).then(d=>d.value.nodes.find(n=>n.id==='failedgroup')?.seedreamLastFailure?.completed)");
@@ -61,12 +62,12 @@ test('Ark 4.0 shows an early image before completion and reopens the ordered mix
     });
     await new Promise(resolve => ark.listen(0, '127.0.0.1', resolve));
     t.after(() => { finish?.(); ark.closeAllConnections(); return new Promise(resolve => ark.close(resolve)); });
-    await withAppBrowser({
+    await withAppBrowser(bindFixtureModels({
         models: [{ id: 'm', modelId: 'doubao-seedream-4-0-260415', protocol: 'seedream', taskType: 'image', providerIds: ['p'] }],
         providers: [{ id: 'p', name: '方舟', endpoint: 'http://127.0.0.1:' + ark.address().port, apikey: 'test' }],
         nodes: [{ id: 'g', type: 'ImageGenerate', x: 50, y: 50, apiConfigId: 'm', providerId: 'p', prompt: '组图',
             protocolParams: { sequential_image_generation: 'auto', max_images: 4, stream: 'true' } }], connections: []
-    }, async app => {
+    }), async app => {
         const library = () => app.evaluate("fetch('/api/storage/library').then(r => r.json())");
         const node = "fetch('/api/storage/documents/session').then(r => r.json()).then(doc => doc.value.nodes.find(n => n.id === 'g'))";
         await app.evaluate(runWorkflowShortcut);

@@ -59,10 +59,10 @@ test('parameter widths follow the node group, survive reload and recover after s
     });
 });
 const videoProtocolParams = { prompt: '树影在傍晚随风晃动', systemPrompt: '固定节奏' };
-const videoDraftKey = getProtocolVariantDraftKey('doubao-video', 'doubao-seedance-1-5-pro');
+const videoDraftKey = getProtocolVariantDraftKey('veo-openai', 'veo-3');
 const session = {
     autoCheckUpdatesOnLoad: false,
-    models: [{ id: 'video-model', modelId: 'doubao-seedance-1-5-pro', name: '视频模型', protocol: 'doubao-video', taskType: 'video', providerIds: ['p'] }],
+    models: [{ id: 'video-model', modelId: 'veo-3', name: '视频模型', protocol: 'veo-openai', taskType: 'video', providerIds: ['p'] }],
     providers: [{ id: 'p', name: '视频供应商', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
     nodes: [
         { id: 'inline-video', type: 'VideoGenerate', width: 360, userResized: true, x: 60, y: 50,
@@ -598,15 +598,15 @@ test('inline node parameters group declared controls, preserve drafts and keep l
         assert.deepEqual(await sectionHeadings('inline-video'), ['创作内容', '输出设置', '任务与结果']);
         assert.deepEqual(await app.evaluate(`(() => {
             const field = suffix => document.getElementById('inline-video-param-' + suffix);
-            return ['prompt', 'duration', 'resolution', 'generate_audio', 'systemPrompt', 'camera_fixed'].map(suffix => {
+            return ['prompt', 'duration', 'size', 'systemPrompt', 'loop'].map(suffix => {
                 const control = field(suffix);
                 return [control.closest('[data-video-protocol-fields]').dataset.videoProtocolFields,
                     control.closest('#inline-video-protocol-params')?.id];
             });
-        })()`), ['content', 'output', 'output', 'output', 'advanced', 'advanced'].map(section => [section, 'inline-video-protocol-params']));
+        })()`), ['content', 'output', 'output', 'advanced', 'advanced'].map(section => [section, 'inline-video-protocol-params']));
         const video = suffix => `document.getElementById('inline-video-${suffix}')`;
         assert.equal(await app.evaluate(`${video('param-prompt')}.value`), '树影在傍晚随风晃动');
-        const audioToggle = video('param-generate_audio');
+        const audioToggle = video('use-size-param');
         const audioTrackColor = `getComputedStyle(${audioToggle}.nextElementSibling).backgroundColor`;
         const offColor = await app.evaluate(audioTrackColor);
         assert.equal(offColor, await app.evaluate("getComputedStyle(document.querySelector('#inline-split-merge-output-enabled + .toggle-slider')).backgroundColor"));

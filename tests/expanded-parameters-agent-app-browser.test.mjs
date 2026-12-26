@@ -10,7 +10,7 @@ const session = {
     models: [
         { id: 'chat', modelId: 'chat', name: '受控对话', protocol: 'openai', taskType: 'chat', providerIds: ['p'] },
         { id: 'image', modelId: 'gpt-image-1', name: '受控图片', protocol: 'openai', taskType: 'image', providerIds: ['p'] },
-        { id: 'image-other', modelId: 'gpt-image-1', name: '另一个图片模型', protocol: 'openai', taskType: 'image', providerIds: ['p'] }
+        { id: 'image-other', modelId: 'gpt-image-1.5', name: '另一个图片模型', protocol: 'openai', taskType: 'image', providerIds: ['p'] }
     ],
     providers: [{ id: 'p', name: '受控供应商', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
     nodes: [

@@ -114,14 +114,16 @@ test('canvas detail followups keep the selected provider and count independent r
 });
 
 test('provider thinking incompatibility and missing current credentials block without fallback or counting', async () => {
-    const thinkingModel = bindChat({ ...model, agentSearch: 'web', thinking: { profile: 'openai-basic', providers: { b: 'none' }, default: { mode: 'level', value: 'high' } } }, providers);
+    const thinkingConfig = { ...model, agentSearch: 'web', thinking: { profile: 'openai-basic', providers: { b: 'none' }, default: { mode: 'level', value: 'high' } } };
+    const thinkingModel = bindChat(thinkingConfig, providers, 'b');
+    const thinkingModelA = bindChat(thinkingConfig, providers, 'a');
     thinkingModel.modelApi.catalog.deployments.find(d => d.providerId === 'b').capabilities['reasoning.effort'] = { status: 'unsupported' };
     const records = [];
     await assert.rejects(createPromptAgentModelReply({ model: thinkingModel, providers, providerId: 'b', message: 'hello',
         recordRequest: record => records.push(record), fetchRef: () => assert.fail() }), /reasoning/);
     assert.equal(records.length, 0);
     assert.equal(getAgentSearchAvailability({ model, providers, providerId: 'b' }).available, false);
-    assert.equal(getAgentSearchAvailability({ model: thinkingModel, providers, providerId: 'a' }).provider.id, 'a');
+    assert.equal(getAgentSearchAvailability({ model: thinkingModelA, providers, providerId: 'a' }).provider.id, 'a');
     const selected = { ...model, id: 'search', agentSearch: 'web' };
     const availability = getAgentSearchAvailability({ model, models: [selected], providers: [providers[0]], settings: { modelId: 'search', providerId: 'b' } });
     assert.equal(availability.available, false); assert.equal(availability.target.modelId, model.id);

@@ -505,7 +505,7 @@ export async function createPromptAgentModelReply({
     assertActive();
     if (!model) throw new Error('请先配置对话模型和供应商。');
     const provider = resolveAgentProvider(model, providers, providerId);
-    if (!model || !provider) throw new Error('请先在设置中配置一个可用的对话模型和 Provider');
+    if (!model || !provider) throw new Error('请先在设置中配置一个可用的对话模型和供应商');
     const execution = agentExecution(signal);
     model.capabilities = { ...model.capabilities, imageInput: canUseBoundModel(model, provider, 'image') };
     if (isVisualReviewRequest(message, referenceImages)) {

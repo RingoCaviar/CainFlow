@@ -141,7 +141,7 @@ async function sampleRenderedImageColors(app, selector) {
 
 async function waitForRecoveredSplitColors(app) {
     // The split layout is restored before the compositor paints both recovered images.
-    await app.waitFor(async () => isDeepStrictEqual(await sampleRenderedImageColors(app, compareStage), [red, blue]));
+    await waitForRenderedColors(app, compareStage, [red, blue]);
 }
 
 function assertRenderedColor(pixels, color) {
@@ -149,6 +149,20 @@ function assertRenderedColor(pixels, color) {
         assert.ok(pixel.every((channel, index) => Math.abs(channel - color[index]) <= 8),
             `expected ${pixel} to show fixture color ${color}`);
     }
+}
+
+async function waitForRenderedColor(app, selector, color) {
+    await waitForRenderedColors(app, selector, [color, color]);
+}
+
+async function waitForRenderedColors(app, selector, expected) {
+    await app.waitFor(async () => {
+        try {
+            const pixels = await sampleRenderedImageColors(app, selector);
+            return pixels.length === expected.length && pixels.every((pixel, index) => pixel.every(
+                (channel, component) => Math.abs(channel - expected[index][component]) <= 8));
+        } catch { return false; }
+    }, 30000);
 }
 
 async function openComparison(app) {
@@ -237,7 +251,7 @@ async function verifyPreviewWheelZoom(app, image, pairedImage = null) {
     if (pairedImage) {
         assert.deepEqual(await readBounds(pairedImage), enlarged, 'both halves share the same enlarged bounds');
         assert.equal(await app.evaluate(`document.querySelector('${dialogSlider}').value`), '50', 'zoom preserves the split position');
-        assert.deepEqual(await sampleRenderedImageColors(app, dialogFrame), [red, blue]);
+        await waitForRenderedColors(app, dialogFrame, [red, blue]);
         assert.ok(await dragComparisonDivider(app, dialogSlider) < 40, 'the divider remains draggable while the images are enlarged');
         assert.deepEqual(await readBounds(image), enlarged, 'moving the divider keeps the image zoom and position');
         await app.evaluate(`(() => {
@@ -350,7 +364,7 @@ async function verifyCardPreviewInteraction(app) {
     await assertPreviewOverlayLayout(app, { centered: true });
     await app.waitFor(`document.querySelector('${dialogFrame}').dataset.comparison === 'split'`);
     assert.equal(await app.evaluate(`document.querySelector('${dialogSlider}').value`), '50');
-    assert.deepEqual(await sampleRenderedImageColors(app, dialogFrame), [red, blue]);
+    await waitForRenderedColors(app, dialogFrame, [red, blue]);
     await verifyPreviewWheelZoom(app, dialogImage, dialogOriginal);
     assert.equal(await app.evaluate(`Boolean(document.querySelector('${compareDialog} footer, ${compareDialog} [data-retouch-open-image]'))`), false,
         'the preview has no footer or separate large-image action');
@@ -363,9 +377,9 @@ async function verifyCardPreviewInteraction(app) {
     assert.ok(await dragComparisonDivider(app, dialogSlider) < 40, 'the preview divider follows the pointer to the right');
     await app.evaluate(`document.querySelector('${dialogSlider}').focus()`);
     await key(app, 'Home');
-    assert.deepEqual(await sampleRenderedImageColors(app, dialogFrame), [red, red]);
+    await waitForRenderedColors(app, dialogFrame, [red, red]);
     await key(app, 'End');
-    assert.deepEqual(await sampleRenderedImageColors(app, dialogFrame), [blue, blue]);
+    await waitForRenderedColors(app, dialogFrame, [blue, blue]);
     await resizeViewport(app, 500, 560);
     await app.waitFor(`document.querySelector('${dialogFrame}').dataset.comparison === 'switch' &&
         document.activeElement.matches('${compareDialog} [data-retouch-view=result]')`);
@@ -620,12 +634,12 @@ async function exerciseDockWidth(app) {
     await assertDockLayout(app);
     await resizeViewport(app, 1100, 820);
     await app.waitFor(`${comparisonMode} === 'split'`);
-    assertRenderedColor(await sampleRenderedImageColors(app, compareStage), red);
+    await waitForRenderedColor(app, compareStage, red);
     await zoomCanvas(app, 0.25);
     await assertCanvasResultOnly(app);
     assert.ok(await app.evaluate(`document.querySelector('${compareStage}').getBoundingClientRect().width < 180`), 'zoom out actually shrinks the comparison card');
     assert.equal(await app.evaluate(retouchCardHeight), initialCardHeight, 'the card keeps the same unscaled height when comparison no longer fits');
-    assertRenderedColor(await sampleRenderedImageColors(app, compareStage), blue);
+    await waitForRenderedColor(app, compareStage, blue);
     await zoomCanvas(app, 1);
     await app.waitFor(`${comparisonMode} === 'split'`);
     assert.equal(await app.evaluate(`document.querySelector('${compareSlider}').value`), sliderValue);
@@ -845,7 +859,7 @@ test('product retouch analyzes and edits the same original in one run and preser
             && Array.from(document.querySelectorAll('${compareStage} img')).filter(image => image.complete && image.naturalWidth).length === 2`);
         assert.equal(await app.evaluate(`document.querySelector('${compareSlider}').value`), '50');
         assert.equal(await app.evaluate(`document.querySelector('${compareStage} .product-retouch-compare-labels span:last-child').textContent.trim()`), '精修');
-        assert.deepEqual(await sampleRenderedImageColors(app, compareStage), [red, blue]);
+        await waitForRenderedColors(app, compareStage, [red, blue]);
         await verifyCardPreviewInteraction(app);
         await verifyDoubleClickNearDock(app);
         await app.waitFor(`${comparisonMode} === 'split'`);
@@ -866,12 +880,12 @@ test('product retouch analyzes and edits the same original in one run and preser
         await app.evaluate(`document.querySelector('${compareSlider}').focus()`);
         await key(app, 'Home');
         assert.equal(await app.evaluate(`document.querySelector('${compareSlider}').value`), '0');
-        assert.deepEqual(await sampleRenderedImageColors(app, compareStage), [red, red]);
+        await waitForRenderedColors(app, compareStage, [red, red]);
         const fromOriginal = await dragComparisonDivider(app, compareSlider, { ...canvasDivider, gripOffset: -6, target: 0.5 });
         assert.ok(fromOriginal >= 40 && fromOriginal <= 60, 'the in-frame portion of the original endpoint handle remains draggable');
         await key(app, 'End');
         assert.equal(await app.evaluate(`document.querySelector('${compareSlider}').value`), '100');
-        assert.deepEqual(await sampleRenderedImageColors(app, compareStage), [blue, blue]);
+        await waitForRenderedColors(app, compareStage, [blue, blue]);
         const fromRetouch = await dragComparisonDivider(app, compareSlider, { ...canvasDivider, gripOffset: 6, target: 0.5 });
         assert.ok(fromRetouch >= 40 && fromRetouch <= 60, 'the in-frame portion of the retouch endpoint handle remains draggable');
         await key(app, 'Home');
@@ -938,7 +952,7 @@ test('product retouch analyzes and edits the same original in one run and preser
         await resizeViewport(app, 620, 560);
         await nativeClick(app, closeDock);
         await assertCanvasResultOnly(app);
-        assertRenderedColor(await sampleRenderedImageColors(app, compareStage), blue);
+        await waitForRenderedColor(app, compareStage, blue);
         await openCardPreview(app);
         assert.deepEqual(await comparisonImageColors(app, 'original'), [red, red]);
         await key(app, 'Escape');
@@ -966,10 +980,10 @@ test('product retouch analyzes and edits the same original in one run and preser
         const comparisonHint = `${panel} [data-retouch-comparison-status]`;
         await app.waitFor(`document.querySelector('${comparisonHint}').checkVisibility()`);
         assert.equal(await app.evaluate(`document.querySelector('${inspect}').textContent.trim()`), '查看精修结果');
-        assert.deepEqual(await sampleRenderedImageColors(app, compareStage), [blue, blue]);
+        await waitForRenderedColors(app, compareStage, [blue, blue]);
         await openCardPreview(app);
         await app.waitFor(`document.querySelector('${dialogFrame}').dataset.comparison === 'switch'`);
-        assert.deepEqual(await sampleRenderedImageColors(app, dialogImage), [blue, blue]);
+        await waitForRenderedColors(app, dialogImage, [blue, blue]);
         await closeComparison(app, cardPreview);
         await app.send('Network.setBlockedURLs', { urls: [] });
         await nativeClick(app, `${panel} [data-retouch-retry-original]`);
@@ -1001,7 +1015,7 @@ test('product retouch analyzes and edits the same original in one run and preser
             const result = document.querySelector('${compareStage} [data-retouch-result]');
             return [original.checkVisibility(), result.naturalWidth / result.naturalHeight, getComputedStyle(result).objectFit];
         })()`), [false, 2, 'contain']);
-        assertRenderedColor(await sampleRenderedImageColors(app, compareStage), blue);
+        await waitForRenderedColor(app, compareStage, blue);
         await openCardPreview(app);
         await app.waitFor(`document.querySelector('${dialogFrame}').dataset.comparison === 'switch'
             && !document.querySelector('${dialogSlider}').checkVisibility()`);

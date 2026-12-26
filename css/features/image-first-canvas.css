@@ -41,6 +41,7 @@
 }
 
 .image-parameter-panel[hidden] { display: none; }
+.image-parameter-panel.overlaps-canvas-navigation { z-index: calc(var(--layer-toolbar) + 1) !important; }
 .image-parameter-panel { --parameter-secondary-font-size: 11px; }
 .image-parameter-context { display: none; }
 .image-parameter-configuration { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px; margin: 8px 0; border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-secondary); font-size: 13px; line-height: 1.5; }
@@ -2350,6 +2351,9 @@ html:root #canvas-container .node.node-text .text-node-editor:not(:focus) { scro
 .image-parameter-panel[data-node-type="ImageGenerate"][data-mode="normal"] .image-parameter-scroll > :not(.image-first-parameter-content.node-body),
 .image-parameter-panel[data-node-type="ImageGenerate"][data-mode="normal"] .image-first-parameter-content.node-body > :not(.image-node-prompt-field) { flex-shrink: 0; }
 .image-parameter-panel[data-node-type="ImageGenerate"][data-mode="normal"] .image-first-parameter-content.node-body:has(.image-generate-prompt) { flex-shrink: 1; }
+@media (max-height: 540px) {
+    .image-parameter-panel[data-node-type="ImageGenerate"][data-mode="normal"] .image-first-parameter-content.node-body:has(.image-generate-prompt) { min-height: min-content; }
+}
 .image-parameter-panel[data-node-type="ImageGenerate"][data-mode="normal"] .image-node-prompt-field:has(.image-generate-prompt) {
     min-height: calc(2lh + 14px);
     font-size: 15px;

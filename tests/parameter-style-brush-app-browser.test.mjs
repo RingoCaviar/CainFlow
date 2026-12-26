@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { withAppBrowser } from './helpers/app-browser.mjs';
+import { bindFixtureModels } from './fixtures/model-api/consumer.mjs';
 
-const baseSession = {
+const baseSession = bindFixtureModels({
     autoCheckUpdatesOnLoad: false,
     models: [
         { id: 'img-a', modelId: 'gpt-image-1', name: '模型 A', protocol: 'openai', taskType: 'image', providerIds: ['p'] },
-        { id: 'img-b', modelId: 'gpt-image-1', name: '模型 B', protocol: 'openai', taskType: 'image', providerIds: ['p'] }
+        { id: 'img-b', modelId: 'gpt-image-2', name: '模型 B', protocol: 'openai', taskType: 'image', providerIds: ['p'] }
     ],
     providers: [{ id: 'p', name: '受控供应商', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
     nodes: [
@@ -17,7 +18,7 @@ const baseSession = {
         { id: 'ecom_excluded', type: 'ECommerceImageSet', x: 440, y: 500 }
     ],
     connections: []
-};
+});
 
 test('parameter style copy/paste syncs whitelisted fields, preserves prompts/freeze, skips incompatible types, and uses single atomic undo', { timeout: 45000 }, async () => {
     await withAppBrowser(baseSession, async app => {

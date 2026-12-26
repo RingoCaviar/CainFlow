@@ -58,6 +58,7 @@ test('asset kit displays managed images and inserts an independently owned file 
         await app.evaluate("document.getElementById('asset-kit-close').click()");
         await app.evaluate("document.getElementById('canvas-container').dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true,cancelable:true}))");
         await app.waitFor("document.querySelectorAll('#nodes-layer .node').length === 0");
+        await app.waitFor("import('/js/app/bootstrap.js').then(m => m.bootstrapCainFlowApp()).then(({ state }) => !state.historyTransitionInProgress && !state.canvasPlanApplying)");
         await app.evaluate("document.getElementById('btn-asset-kit').click()");
         await app.evaluate("document.getElementById('asset-kit-all').click();document.getElementById('asset-kit-all').click()");
         assert.equal(await app.evaluate("document.querySelectorAll('.asset-kit-item.selected').length"), 0);

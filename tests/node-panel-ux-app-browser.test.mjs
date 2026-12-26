@@ -193,10 +193,11 @@ test('model summaries, accessible video controls and dock recovery name their ac
         assert.match(await app.evaluate(model + ".title"),/受控供应商/);
         await openParameters(app,'retouch');
         assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#image-parameter-panel [data-retouch-configure-task]')].map(b=>[b.dataset.retouchConfigureTask,b.getBoundingClientRect().height>=32])"),[['chat',true],['image',true]]);
+        const rowIds = await app.evaluate(`import('/js/app/bootstrap.js').then(m=>m.bootstrapCainFlowApp()).then(({state}) => Object.fromEntries(state.models.map(model=>[model.id, model.providerModelId || model.id])))`);
         for (const [task, modelId] of [['chat','chat'], ['image','image']]) {
             await app.evaluate(`document.querySelector('[data-retouch-configure-task="${task}"]').focus()`);
             await key(app, 'Enter');
-            await app.waitFor(`document.activeElement.closest('[data-model-id]')?.dataset.modelId === '${modelId}'`);
+            await app.waitFor(`document.activeElement.closest('[data-model-id]')?.dataset.modelId === ${JSON.stringify(rowIds[modelId])}`);
             await key(app, 'Escape');
             await app.waitFor("document.querySelector('#settings-modal').classList.contains('hidden')");
         }

@@ -1,36 +1,46 @@
 import { previewCutover } from '../../../js/features/settings/model-cutover.js';
 import { splitProviderModels } from '../../../js/features/settings/provider-import.js';
 import { providerConnection } from '../../../js/features/execution/provider-access.js';
+import { normalizeProviderType } from '../../../js/features/execution/provider-request-utils.js';
 
 export function withFixtureGateway(call) {
     return options => {
         const providers = options.providers ?? [options.provider];
-        const model = bindChat(options.model, providers);
-        const models = options.models?.map(m => bindChat(m, providers));
+        const model = bindChat(options.model, providers, options.providerId);
+        const models = options.models?.map(m => bindChat(m, providers, options.providerId));
         const fetchRef = fixtureGateway([model, ...models ?? []].filter(Boolean), options.fetchRef);
         return call({ ...options, model, models, fetchRef });
     };
 }
 
-// Explicit test-only grants. Production migration and gateway tests supply their own configurations.
-export function bindChat(model, providers) {
-    if (!model || model.modelApi || (model.taskType && model.taskType !== 'chat')) return model;
+function boundChatRows(model, providers) {
+    if (!model || model.modelApi || (model.taskType && model.taskType !== 'chat')) return [model];
     const source = { id: 'chat', modelId: model.id || 'chat', protocol: 'openai', ...model, taskType: 'chat',
         providerIds: model.providerIds ?? (model.providerId ? [model.providerId] : providers.map(p => p.id)),
         capabilities: { imageInput: model.capabilities?.imageInput ?? model.modelId !== 'gpt-3.5-turbo' } };
     const { models } = splitProviderModels([source], providers);
-    const { models: [bound] } = previewCutover({ models, providers: providers.map(({ apikey, ...p }) => p) }, () => '');
-    if (!bound?.modelApi) return source;
-    const { catalog, bindings } = bound.modelApi;
-    for (const d of catalog.deployments) {
-        const supported = { status: 'supported' };
-        Object.assign(d.capabilities, { file: supported, audio: supported, video: supported, json: supported,
-            temperature: supported, topP: supported, maxOutputTokens: supported, 'search.web': supported,
-            'search.images': supported });
-        const targets = catalog.endpoints.filter(e => d.endpointIds.includes(e.id)).map(e => ({ ...e, version: 1 }));
-        bindings[d.providerId].authorization = { deploymentId: d.id, providerId: d.providerId, targets };
-    }
-    return { ...bound, capabilities: model.capabilities };
+    const { models: rows } = previewCutover({ models, providers: providers.map(({ apikey, ...p }) => p) }, () => '');
+    return rows.map(bound => {
+        const { catalog, bindings } = bound.modelApi ?? {};
+        if (!catalog) return bound;
+        for (const d of catalog.deployments) {
+            const supported = { status: 'supported' };
+            Object.assign(d.capabilities, { file: supported, audio: supported, video: supported, json: supported,
+                temperature: supported, topP: supported, maxOutputTokens: supported, 'search.web': supported,
+                'search.images': supported });
+            if (model.capabilities?.imageInput === false) d.capabilities.image = { status: 'unsupported' };
+            const targets = catalog.endpoints.filter(e => d.endpointIds.includes(e.id)).map(e => ({ ...e, version: 1 }));
+            bindings[d.providerId].authorization = { deploymentId: d.id, providerId: d.providerId, targets };
+        }
+        return { ...bound, capabilities: model.capabilities };
+    });
+}
+
+// Explicit test-only grants. Production migration and gateway tests supply their own configurations.
+export function bindChat(model, providers, providerId = '') {
+    const rows = boundChatRows(model, providers);
+    if (!rows.length || !providerId) return rows[0];
+    return rows.find(row => row?.providerId === providerId) || rows[0];
 }
 
 // Seed explicitly configured offline consumers through the same protocol projection as Settings.
@@ -38,17 +48,18 @@ export function bindFixtureModels(state) {
     const { models } = splitProviderModels(state.models, state.providers);
     const plan = previewCutover({ models, providers: state.providers }, () => '');
     state.models = plan.models;
-    state.providers = state.providers.map(({ apikey, ...site }) => {
-        const batch = plan.batches.find(item => item.providerId === site.id);
-        const targets = batch.targets.filter(t => t.operation !== 'chat').map(t => ({ ...t, version: 1 }));
-        return { ...site, modelAccess: { targets, connection: providerConnection(site) } };
+    state.providers = state.providers.map((site) => {
+        const normalized = { ...site, type: normalizeProviderType(site.type, site) };
+        const batch = plan.batches.find(item => item.providerId === normalized.id);
+        const targets = (batch?.targets || []).filter(t => t.operation !== 'chat').map(t => ({ ...t, version: 1 }));
+        return { ...normalized, modelAccess: { targets, connection: providerConnection(normalized) } };
     });
     for (const model of state.models) {
         const binding = model.modelApi?.bindings?.[model.providerId];
         if (!binding) continue;
         const batch = plan.batches.find(item => item.providerId === model.providerId);
         binding.authorization = { deploymentId: binding.deploymentId, providerId: model.providerId,
-            targets: batch.targets.filter(target => target.deploymentId === binding.deploymentId)
+            targets: (batch?.targets || []).filter(target => target.deploymentId === binding.deploymentId)
                 .map(t => ({ id: t.endpointId, protocolId: t.protocolId, url: t.url, version: 1 })) };
     }
     return state;

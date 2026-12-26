@@ -93,7 +93,7 @@ test('reference gallery uses a paged thumbnail strip with overlay numbers and pr
         const selectModel = id => app.evaluate(`(()=>{const field=document.getElementById('target-apiconfig');field.value=${JSON.stringify(id)};field.dispatchEvent(new Event('change',{bubbles:true}))})()`);
         await selectModel('gemini-image');
         assert.equal(await app.evaluate("document.querySelector('#target-reference-sources .image-reference-capacity')?.textContent"),
-            '参考图 8 / 3 张 · 已超出当前模型上限');
+            '参考图 8 / 5 张 · 已超出当前模型上限');
         assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#target-reference-sources [data-reference-connection]')].map(row=>row.dataset.referenceConnection)"),
             ['edge-single-a', 'edge-single-b', 'edge-batch']);
         assert.equal(await app.evaluate("document.querySelectorAll('#target-reference-sources [data-reference-number]').length"), 8);
@@ -155,6 +155,7 @@ test('thumbnail hover actions and native drag reorder or disconnect a whole sour
         const close = '[data-reference-connection=edge-batch] .image-reference-disconnect';
         await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
         assert.equal(await app.evaluate(`getComputedStyle(document.querySelector('${close}')).opacity`), '0', 'disconnect is hidden at rest');
+        await app.waitFor("!document.querySelector('.toast')", 15000);
         await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await point(batchTile) });
         assert.equal(await app.evaluate(`getComputedStyle(document.querySelector('${close}')).opacity`), '1', 'hover reveals the close button on the thumbnail');
 

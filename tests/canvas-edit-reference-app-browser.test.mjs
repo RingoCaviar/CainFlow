@@ -411,12 +411,14 @@ test('preserving deletion expands a merged reference in place and undo redo rest
 async function generatedReferences(app) {
     await app.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.controlledRequests=[];const nativeFetch=fetch;window.fetch=async(url,options={})=>{
         if(String(url)==='/proxy'&&options.body){const body=options.body instanceof FormData?Object.fromEntries(options.body):JSON.parse(options.body);controlledRequests.push(body);if(window.holdTarget&&body.prompt==='target')await new Promise(resolve=>window.releaseTarget=resolve);return new Response(JSON.stringify({data:[{b64_json:${JSON.stringify(referencePixels)}[(controlledRequests.length-1)%5]}]}),{headers:{'Content-Type':'application/json'}})}return nativeFetch(url,options)};` });
+    await waitForAutosave(app);
     await reload(app,"window.__cainflowAppReady===true&&Boolean(document.getElementById('target-prompt'))");
     for (const [id, count] of [['a',3],['b',2]]) {
         await action(app, id, 'context-menu-run-to-here');
         await app.waitFor(`document.querySelector('#${id}-image-results .image-node-result-count')?.textContent.endsWith('/ ${count}')`);
         await saved(app, `s=>s.nodes.find(n=>n.id==='${id}')?.mediaAssetKeys?.length===${count}`);
     }
+    await waitForAutosave(app);
 }
 
 const generatedSession = { ...session, nodes: session.nodes.map(node => ({...node,type:'ImageGenerate',apiConfigId:'image',providerId:'p',prompt:node.id,generationCount:node.id==='a'?3:node.id==='b'?2:1})) };
@@ -429,6 +431,7 @@ test('copying generated reference sources retains the complete original batches 
         await key(app,'c');
         await paste(app);
         const graph=await saved(app,'s=>s.nodes.length===6');
+        await waitForAutosave(app);
         const copies=graph.nodes.filter(node=>!['a','b','target'].includes(node.id));
         for(const title of ['甲','乙']) {
             assert.deepEqual(copies.find(node=>node.customTitle===title).mediaAssetKeys,original.nodes.find(node=>node.customTitle===title).mediaAssetKeys,'copy retains every original asset position');
@@ -438,6 +441,7 @@ test('copying generated reference sources retains the complete original batches 
         await select(app,['a','b']);
         await action(app,'a','context-menu-delete-nodes');
         await saved(app,'s=>s.nodes.length===4');
+        await waitForAutosave(app);
         await undo(app);
         await saved(app,'s=>s.nodes.length===6');
         await redo(app);
@@ -445,6 +449,7 @@ test('copying generated reference sources retains the complete original batches 
         await action(app,target.id,'context-menu-run-to-here');
         await app.waitFor("controlledRequests.some(request=>request.prompt==='target')&&!document.getElementById('"+target.id+"-prompt').disabled");
         await saved(app,`s=>s.nodes.find(n=>n.id==='${target.id}')?.mediaAssetKeys?.length===1`);
+        await waitForAutosave(app);
         await reload(app,`window.__cainflowAppReady===true&&!!document.getElementById('${target.id}-prompt')`);
         assert.deepEqual(await referenceOrder(app,target.id),['乙','甲']);
         for(const node of copies.filter(node=>node.customTitle!=='目标')) {

@@ -84,14 +84,14 @@ test('OpenAI and Google expose actual input usage without counting generated out
 });
 
 test('Agent uses the configured Ark Responses model and retains its reported input usage', async () => {
-    const arkProvider = { ...provider, endpoint: 'https://ark.cn-beijing.volces.com/api/v3' };
-    const arkModel = bindChat({ ...model, modelId: 'ep-agent-model', protocol: 'ark-responses' }, [arkProvider]);
+    const arkProvider = { ...provider, endpoint: 'https://ark.cn-beijing.volces.com/api/v3/responses', autoComplete: false };
+    const arkModel = bindChat({ ...model, modelId: 'ep-agent-model', protocol: 'responses' }, [arkProvider]);
     assert.deepEqual(getAvailablePromptAgentModels([arkModel], [arkProvider]), [arkModel]);
 
     const reply = await createPromptAgentModelReply({ model: arkModel, providers: [arkProvider], providerId: arkProvider.id, message: '你好',
         fetchRef: async (_, options) => {
             const headers = new Headers(options.headers);
-            assert.equal(atob(headers.get('x-target-url-b64')), `${arkProvider.endpoint}/responses`);
+            assert.equal(atob(headers.get('x-target-url-b64')), 'https://ark.cn-beijing.volces.com/api/v3/responses');
             assert.equal(headers.get('authorization'), null);
             assert.equal(JSON.parse(options.body).model, arkModel.modelId);
             return Response.json({
@@ -672,10 +672,15 @@ test('the chat request exposes the selected image model request parameters witho
     const providerConfig = { ...provider, apikey: 'image-provider-secret' };
     for (const [imageModel, expected] of [
         [{ protocol: 'openai', modelId: 'gpt-image-2' }, {
-            quality: ['', 'auto', 'low', 'medium', 'high'], format: ['', 'png', 'jpeg', 'webp'], maxReferences: 16
+            quality: ['', 'auto', 'low', 'medium', 'high', 'xhigh', 'max', 'standard', 'hd'],
+            formats: ['', 'png', 'jpeg', 'webp', 'gif', 'svg'], maxReferences: 16,
+            frameCount: { type: 'integer', minimum: 2, maximum: 16, requiresOutputFormat: ['gif'] },
+            frameDuration: { type: 'integer', minimum: 20, maximum: 2000, requiresOutputFormat: ['gif'] },
+            editGuide: ['', 'mask', 'markup']
         }],
         [{ protocol: 'openai', modelId: 'gpt-image-2.6-sunburst' }, {
-            quality: ['', 'auto', 'low', 'medium', 'high', 'xhigh', 'max'], formats: ['', 'png', 'jpeg', 'webp', 'gif', 'svg'], maxReferences: 16,
+            quality: ['', 'auto', 'low', 'medium', 'high', 'xhigh', 'max', 'standard', 'hd'],
+            formats: ['', 'png', 'jpeg', 'webp', 'gif', 'svg'], maxReferences: 16,
             frameCount: { type: 'integer', minimum: 2, maximum: 16, requiresOutputFormat: ['gif'] },
             frameDuration: { type: 'integer', minimum: 20, maximum: 2000, requiresOutputFormat: ['gif'] },
             editGuide: ['', 'mask', 'markup']

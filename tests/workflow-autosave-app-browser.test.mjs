@@ -323,7 +323,7 @@ test('Enter creates a blank workflow during an interrupted four-input handoff an
         const openA = async () => {
             await app.evaluate(`document.querySelector(${JSON.stringify(source)}).click()`);
             await app.waitFor(`document.querySelector('#workflow-confirm-dialog:not(.hidden) [data-dialog-style-1-action=save]')?.checkVisibility()
-                && document.getElementById('workflow-confirm-dialog').textContent.includes(${JSON.stringify(sample.a.label)})`);
+                && document.getElementById('workflow-confirm-dialog').textContent.includes(${JSON.stringify(sample.a.label)})`, 15000);
         };
         await app.evaluate("document.getElementById('btn-toggle-workflow').click()");
         await app.waitFor(`Boolean(document.querySelector(${JSON.stringify(source)}))`);

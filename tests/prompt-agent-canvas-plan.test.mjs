@@ -7,7 +7,7 @@ import { normalizeCanvasPlan, assertCanvasPlanCurrent, promptPlanToCanvas, descr
     createSelectedReferenceClearReply } from '../js/features/prompt-agent/prompt-agent-canvas-plan.js';
 import { createPromptAgentConversationStore } from '../js/features/prompt-agent/prompt-agent-conversation-store.js';
 import { createPromptAgentInput } from '../js/features/prompt-agent/prompt-agent-input.js';
-import { withFixtureGateway } from './fixtures/model-api/consumer.mjs';
+import { bindFixtureModels, withFixtureGateway } from './fixtures/model-api/consumer.mjs';
 import { createPromptAgentModelReply as rawcreatePromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
 const createPromptAgentModelReply = withFixtureGateway(rawcreatePromptAgentModelReply);
 import { restoreGeneratedReference } from '../js/features/prompt-agent/prompt-agent-result-reference.js';
@@ -589,20 +589,20 @@ test('applying new canvas nodes focuses one after save and does not refocus on r
 test('multi-step models require explicit user choices and never fall back after deletion', () => {
     const first = { id: 'first', modelId: 'image-one', taskType: 'image', protocol: 'openai', providerIds: ['p'] };
     const second = { ...first, id: 'second', modelId: 'image-two' };
-    const state = { models: [first, second], providers: [{ id: 'p', endpoint: 'https://example.test', apikey: 'controlled-key' }] };
+    const state = bindFixtureModels({ models: [first, second], providers: [{ id: 'p', endpoint: 'https://example.test', apikey: 'controlled-key' }] });
     const adapter = createPromptAgentCanvasAdapter({ state }); const plan = normalizeCanvasPlan(draft(), graph());
     assert.throws(() => adapter.modelsFor(plan, ''), /手动/);
     plan.agentProviders = {first:'p',second:'p'};
     assert.equal(adapter.modelsFor(plan, 'second').hero.model.id, 'second');
     plan.modelOverrides.hero = 'first'; assert.equal(adapter.modelsFor(plan, 'second').hero.model.id, 'first');
-    state.models = [second]; assert.throws(() => adapter.modelsFor(plan, 'second'), /手动/);
+    state.models = state.models.filter(model => model.id !== 'first'); assert.throws(() => adapter.modelsFor(plan, 'second'), /手动/);
     delete plan.modelOverrides.hero; state.providers = []; assert.throws(() => adapter.modelsFor(plan, 'second'));
 });
 
 test('retired Agent image thinking preferences are ignored while model defaults and step overrides remain', () => {
     const image = { id: 'gem', modelId: 'gemini-3.1-flash-image-preview', taskType: 'image', protocol: 'google', providerIds: ['p'],
         thinking: { profile: 'google-image', default: { mode: 'level', value: 'minimal' } } };
-    const state = { models: [image], providers: [{ id: 'p', endpoint: 'https://generativelanguage.googleapis.com', apikey: 'test-key' }] };
+    const state = bindFixtureModels({ models: [image], providers: [{ id: 'p', endpoint: 'https://generativelanguage.googleapis.com', apikey: 'test-key' }] });
     const adapter = createPromptAgentCanvasAdapter({ state });
     const plan = { steps: [{ id: 'generate', type: 'ImageGenerate', title: '生成', parameters: {} }], agentProviders: { gem: 'p' },
         agentThinking: { gem: { mode: 'level', value: 'high' } } };
@@ -612,22 +612,25 @@ test('retired Agent image thinking preferences are ignored while model defaults 
 });
 
 test('in-place image edits inherit the actual model, provider and thinking until explicitly overridden', () => {
-    const configured = { id: 'configured', modelId: 'gemini-3.1-flash-image-preview', taskType: 'image', protocol: 'google', providerIds: ['existing-provider', 'panel-provider'],
+    const configured = { id: 'configured', modelId: 'gemini-3.1-flash-image-preview', taskType: 'image', protocol: 'google', providerIds: ['existing-provider'],
         thinking: { profile: 'google-image', default: { mode: 'level', value: 'minimal' } } };
     const panel = { ...configured, id: 'panel', providerIds: ['panel-provider'] };
     const providers = ['existing-provider', 'panel-provider'].map(id => ({ id, endpoint: 'https://generativelanguage.googleapis.com', apikey: 'test-key' }));
     const node = { id: 'target', type: 'ImageGenerate', prompt: 'old', apiConfigId: configured.id,
         providerId: providers[0].id, thinking: { mode: 'level', value: 'high' } };
-    const state = { models: [configured, panel], providers, connections: [], selectedNodes: new Set([node.id]) };
+    const state = bindFixtureModels({ models: [configured, panel], providers, connections: [], selectedNodes: new Set([node.id]) });
+    const boundConfigured = state.models.find(model => model.id === 'configured');
+    const boundPanel = state.models.find(model => model.id === 'panel');
+    const boundProviders = state.providers;
     const adapter = createPromptAgentCanvasAdapter({ state, serializeNodes: () => [node], getWorkflowId: () => 'workflow-a' });
     const plan = normalizeCanvasPlan({ version: 1, steps: [
         { id: 'edit', type: 'ImageGenerate', nodeId: node.id, parameters: { prompt: 'updated' }, execute: false }
     ] }, adapter.context());
     plan.applyInPlace = true;
-    plan.agentProviders = { [configured.id]: providers[1].id, [panel.id]: providers[1].id };
-    assert.deepEqual(adapter.modelsFor(plan, panel.id).edit, { model: configured, provider: providers[0], thinking: node.thinking });
+    plan.agentProviders = { [configured.id]: boundProviders[1].id, [panel.id]: boundProviders[1].id };
+    assert.deepEqual(adapter.modelsFor(plan, panel.id).edit, { model: boundConfigured, provider: boundProviders[0], thinking: node.thinking });
     plan.modelOverrides.edit = panel.id;
-    assert.deepEqual(adapter.modelsFor(plan, panel.id).edit, { model: panel, provider: providers[1], thinking: panel.thinking.default });
+    assert.deepEqual(adapter.modelsFor(plan, panel.id).edit, { model: boundPanel, provider: boundProviders[1], thinking: panel.thinking.default });
 });
 
 test('historical pixels become fixed import assets and legacy plans retain generation patches', () => {
@@ -814,7 +817,8 @@ test('reference protection handles negative instructions, partial replacement an
 test('application guard blocks a historical destructive plan before any graph mutation',async()=>{
     const nodes=[{id:'source',type:'ImageImport',mediaAssetKeys:['media:source']},{id:'target',type:'ImageGenerate',apiConfigId:'manual',providerId:'p',prompt:'old'}];
     const connections=[{from:{nodeId:'source',port:'image'},to:{nodeId:'target',port:'referenceImages'},order:0}];
-    const state={nodes:new Map(nodes.map(node=>[node.id,node])),connections,models:[{id:'manual',modelId:'gpt-image',protocol:'openai',taskType:'image',providerIds:['p']}],providers:[{id:'p',endpoint:'https://controlled.test/v1',apikey:'test'}],runningNodeIds:new Set(),selectedNodes:new Set()};
+    const state = bindFixtureModels({ models: [{ id: 'manual', modelId: 'gpt-image', protocol: 'openai', taskType: 'image', providerIds: ['p'] }], providers: [{ id: 'p', endpoint: 'https://controlled.test/v1', apikey: 'test' }] });
+    Object.assign(state, { nodes: new Map(nodes.map(node => [node.id, node])), connections, runningNodeIds: new Set(), selectedNodes: new Set() });
     const context=createCanvasContext({workflowId:'workflow-a',nodes,connections});
     const plan=normalizeCanvasPlan({version:1,steps:[{id:'g',nodeId:'target',type:'ImageGenerate',parameters:{prompt:'new'}}]},context,{mentionedIds:['target'],message:'优化提示词'});
     delete plan.referenceInputChange;plan.agentProviders={manual:'p'};plan.disconnects=[{ref:'g',port:'referenceImages'}];

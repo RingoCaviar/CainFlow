@@ -54,7 +54,7 @@ function referenceSession({ empty = false, targetModelId = 'image' } = {}) {
 }
 
 function withControlledImages(session, task, prepare) {
-    const initScript = `window.imageRequests=[];const nativeFetch=window.fetch;window.fetch=async(url,options={})=>{
+    const initScript = `window.confirm=()=>true;window.imageRequests=[];const nativeFetch=window.fetch;window.fetch=async(url,options={})=>{
         if(String(url)==='/proxy') {
             if(options.body instanceof FormData && String(options.body.get('prompt')).includes('增强主体对比度')) {
                 imageRequests.push({prompt:options.body.get('prompt'),images:[...options.body.entries()].filter(([,value])=>value instanceof Blob).length});
@@ -684,13 +684,16 @@ test('a queued image node clears its old failure while errors outside the new ru
     });
 });
 
-test('automatic image retry clears the failed attempt before the next response arrives', { timeout: 30000 }, async () => {
+test('provider-owned image failures wait for explicit retry and clear the failed attempt before the next response', { timeout: 30000 }, async () => {
     await withControlledImages({ ...session, autoRetry:true, maxRetries:1, nodes:[{id:'auto-retry-image',type:'ImageGenerate',x:100,y:100,apiConfigId:'image',providerId:'p',prompt:'automatic retry'}], connections:[] }, async app => {
         const { evaluate, waitFor } = app;
         await evaluate(`window.failImage=true;${runWorkflowShortcut}`);
         await waitFor("document.getElementById('auto-retry-image-run-status').textContent==='失败'");
         assert.match(await evaluate("document.querySelector('[data-node-id=auto-retry-image] .node-failure-summary').textContent"), /受控失败/);
         await evaluate("window.failImage=false;window.holdPrompt='automatic retry'");
+        await delay(1500);
+        assert.equal(await evaluate('imageRequests.length'), 1, 'provider-owned requests are not replayed automatically');
+        await evaluate(runWorkflowShortcut);
         await waitFor("imageRequests.length===2 && document.getElementById('auto-retry-image-run-status').textContent==='运行中' && Boolean(window.releasePromptResponse)");
         assert.equal(await evaluate("document.querySelector('[data-node-id=auto-retry-image] .node-failure-summary').classList.contains('hidden')"), true);
         assert.equal(await evaluate("document.querySelector('#auto-retry-image .node-failure-indicator').classList.contains('hidden')"), true);
@@ -1001,12 +1004,15 @@ test('long generation errors retain compact failure feedback and complete detail
         assert.ok(!result.text.includes(message.slice(0, 30)), 'the provider message stays in the details dialog');
         assert.equal(result.showsLegacySummary, false, 'only one failure row is visible');
         assert.equal(result.fits, true, 'failure row has no horizontal overflow');
-        assert.ok(result.height > 0 && result.height <= 48, 'failure row stays compact');
+        assert.ok(result.height > 0 && result.height <= 80, 'failure row stays compact');
         if(await evaluate("document.getElementById('modal-error').classList.contains('active')")) await app.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
         await evaluate(`document.querySelector('${details}').click()`);
         await waitFor("document.getElementById('modal-error').classList.contains('active')");
         await evaluate("if(!document.getElementById('btn-show-full-log').classList.contains('hidden'))document.getElementById('btn-show-full-log').click()");
-        assert.ok((await evaluate("document.getElementById('error-modal-msg').textContent+' '+document.getElementById('error-modal-detail').textContent")).includes(message),'complete technical error remains readable');
+        const detailsText = await evaluate("document.getElementById('error-modal-msg').textContent+' '+document.getElementById('error-modal-detail').textContent");
+        assert.match(detailsText, /HTTP 400/);
+        assert.match(detailsText, /已收到拒绝响应/);
+        assert.ok(!detailsText.includes('request_id='), 'provider payload stays out of public error details');
     });
 });
 

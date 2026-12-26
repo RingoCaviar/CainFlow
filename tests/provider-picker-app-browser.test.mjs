@@ -195,8 +195,11 @@ test('a provider with no models, a missing image protocol and a revoked connecti
         ]) {
             await openParameters(app, 'photo', 'model');
             if (!await app.evaluate(button(picker) + '.open')) await nativeClick(app, picker + ' summary');
-            await nativeClick(app, group(site));
-            await frame(app);
+            for (let attempt = 0; attempt < 3; attempt++) {
+                await nativeClick(app, group(site));
+                await frame(app);
+                if (await app.evaluate(button(group(site)) + '?.getAttribute("aria-pressed") === "true"')) break;
+            }
             assert.match(await app.evaluate(button(picker + ' .picker-status') + '.textContent'), message);
             assert.ok(await app.evaluate(button(generate) + '.disabled'));
             assert.equal(await app.evaluate(button(picker + ' [data-choice]')), null);

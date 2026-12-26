@@ -326,12 +326,14 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
             await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...sendPoint });
             assert.ok(await evaluate(`(()=>{return [...document.querySelectorAll('#prompt-agent-panel button, #prompt-agent-search-menu button')].every(button=>{
                 const style=getComputedStyle(button);return style.boxShadow==='none' && style.backgroundImage==='none' && style.textShadow==='none' && style.filter==='none';});})()`), `${theme}: normal, disabled and hovered Agent buttons stay flat`);
-            assert.ok(await evaluate(`(()=>{const panel=document.getElementById('prompt-agent-panel'), input=document.getElementById('prompt-agent-input'), send=document.getElementById('prompt-agent-send');
+            const layout = await evaluate(`(()=>{const panel=document.getElementById('prompt-agent-panel'), input=document.getElementById('prompt-agent-input'), send=document.getElementById('prompt-agent-send');
                 const a=input.getBoundingClientRect(), b=send.getBoundingClientRect();
                 const plus=document.getElementById('prompt-agent-add-reference').getBoundingClientRect();
-                return panel.scrollWidth<=panel.clientWidth+1 && plus.right<=a.left && a.right<=b.left
+                const hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);
+                return { ok:panel.scrollWidth<=panel.clientWidth+1 && plus.right<=a.left && a.right<=b.left
                     && Math.abs((a.top+a.bottom)/2-(b.top+b.bottom)/2)<=2 && Math.abs((a.top+a.bottom)/2-(plus.top+plus.bottom)/2)<=2
-                    && send.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));})()`), `${theme}: input and actions fit and remain clickable`);
+                    && send.contains(hit), overflow:panel.scrollWidth-panel.clientWidth, plus:[plus.left,plus.right,plus.top,plus.bottom], input:[a.left,a.right,a.top,a.bottom], send:[b.left,b.right,b.top,b.bottom], hit:hit?.outerHTML?.slice(0,120) };})()`);
+            assert.ok(layout.ok, `${theme}: input and actions fit and remain clickable ${JSON.stringify(layout)}`);
             await evaluate("document.getElementById('prompt-agent-model-settings-toggle').click()");
             const fit = await evaluate(`(()=>{const panel=document.getElementById('prompt-agent-panel'), name=document.querySelector('.prompt-agent-settings .prompt-agent-model-name'), provider=document.querySelector('.prompt-agent-settings .prompt-agent-model-provider');
                 return {providerFits:provider.clientWidth>0 && provider.scrollWidth<=provider.clientWidth+1, provider:provider.textContent,
@@ -342,6 +344,7 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
             assert.ok(await evaluate(planRows), `${theme}: the plan presents the impact before details and actions`);
             await assertModelRows(theme, true);
             await evaluate("document.getElementById('prompt-agent-model-settings-toggle').click()");
+            await waitFor("document.getElementById('prompt-agent-model-settings').hidden && getComputedStyle(document.getElementById('prompt-agent-model-settings')).display==='none'");
             if (process.env.CAINFLOW_QA_SCREENSHOT_DIR) {
                 await mkdir(process.env.CAINFLOW_QA_SCREENSHOT_DIR, { recursive: true });
                 const shot = await send('Page.captureScreenshot', { format: 'png' });
@@ -378,6 +381,7 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
             await evaluate("document.getElementById('prompt-agent-model-settings-toggle').click()");
             await assertModelRows(`${viewport}px viewport`, true);
             await evaluate("document.getElementById('prompt-agent-model-settings-toggle').click()");
+            await waitFor("document.getElementById('prompt-agent-model-settings').hidden && getComputedStyle(document.getElementById('prompt-agent-model-settings')).display==='none'");
             const inlineActions = await evaluate(`(() => {
                 const input = document.getElementById('prompt-agent-input').getBoundingClientRect();
                 const add = document.getElementById('prompt-agent-add-reference').getBoundingClientRect();
@@ -420,6 +424,7 @@ test('conversation prose and compact plan remain usable in seven themes at 300px
             document.querySelector('#prompt-agent-image-model + button').click();
             document.querySelector('#prompt-agent-image-model-menu [data-model-id=image][data-provider-id=p]').click();
             document.getElementById('prompt-agent-model-settings-toggle').click();`);
+        await waitFor("document.getElementById('prompt-agent-model-settings').hidden && getComputedStyle(document.getElementById('prompt-agent-model-settings')).display==='none'");
         await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 560, deviceScaleFactor: 1, mobile: false });
         await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
         await evaluate(`(() => {

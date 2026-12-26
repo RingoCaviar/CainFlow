@@ -85,7 +85,7 @@ export async function reloadAppBrowser({ evaluate, send, waitFor }) {
 
 // Legacy graph fixtures intentionally retain their Save nodes. Cancel only the
 // retirement prompt; migration tests can opt out and exercise either response.
-export async function withAppBrowser(session, task, { repoDirectory, initScript, mediaFeatures, preserveRetiredSaveNodes = true } = {}) {
+export async function withAppBrowser(session, task, { repoDirectory, initScript, mediaFeatures, preserveRetiredSaveNodes = true, commandTimeoutMs = 15000 } = {}) {
     const serverStart = performance.now();
     const server = await startCainflowServer({ session, repoDirectory });
     testMetrics.serverStartMs += performance.now() - serverStart;
@@ -170,7 +170,7 @@ export async function withAppBrowser(session, task, { repoDirectory, initScript,
             if (value.method === 'Runtime.exceptionThrown') errors.push(value.params.exceptionDetails.exception?.description || value.params.exceptionDetails.text);
             if (value.method === 'Runtime.consoleAPICalled' && value.params.type === 'error') errors.push(value.params.args.map(arg => arg.description || arg.value).join(' '));
             if (pending.has(value.id)) { pending.get(value.id)(value); pending.delete(value.id); } });
-        const send = async (method, params = {}, timeout = 15000) => {
+        const send = async (method, params = {}, timeout = commandTimeoutMs) => {
             const id = ++sequence;
             const response = await new Promise((resolve, reject) => {
                 const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Browser command timed out: ${method}`)); }, timeout);
