@@ -252,6 +252,12 @@ export function createGlobalInteractionsApi({
 
             const data = e.clipboardData;
             if (!data) return;
+            if (clipboardControllerApi.shouldPreferInternalClipboard(data)) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                pasteNode();
+                return;
+            }
 
             const items = Array.from(data.items || []);
             let imageFile = null;
@@ -302,10 +308,6 @@ export function createGlobalInteractionsApi({
                         showToast('已从剪贴板导入图片', 'success');
                     }
                 }
-            } else if (clipboardControllerApi.shouldPreferInternalClipboard()) {
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                pasteNode();
             } else if (textContent && textContent.trim().length > 0) {
                 e.preventDefault();
                 e.stopImmediatePropagation();
@@ -319,10 +321,6 @@ export function createGlobalInteractionsApi({
                     showToast('已从剪贴板导入文本', 'success');
                     scheduleSave();
                 }
-            } else if (clipboardControllerApi.hasClipboardNodes()) {
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                pasteNode();
             }
         });
     }

@@ -148,8 +148,8 @@ async function referenceOrder(app, id) {
     return app.evaluate(`[...document.querySelectorAll('#${id}-reference-sources .image-reference-group')].map(el=>el.getAttribute('aria-label').split(' · ')[0])`);
 }
 
-async function key(app, key, { shiftKey = false } = {}) {
-    await app.evaluate(`(()=>{const canvas=document.getElementById('canvas-container');canvas.focus();canvas.dispatchEvent(new KeyboardEvent('keydown',{key:'${key}',ctrlKey:true,shiftKey:${shiftKey},bubbles:true,cancelable:true}))})()`);
+async function key(app, key, { shiftKey = false, altKey = false } = {}) {
+    await app.evaluate(`(()=>{const canvas=document.getElementById('canvas-container');canvas.focus();canvas.dispatchEvent(new KeyboardEvent('keydown',{key:'${key}',ctrlKey:true,shiftKey:${shiftKey},altKey:${altKey},bubbles:true,cancelable:true}))})()`);
 }
 
 async function paste(app) {
@@ -232,6 +232,69 @@ async function select(app, ids) {
     }
     assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#nodes-layer > .node.selected')].map(n=>n.id).sort()"), [...ids].sort());
 }
+
+test('copying an image generation node over clipboard pixels pastes its type and settings', { timeout: 30000 }, async () => {
+    const generator = {
+        ...session.nodes[2], prompt: '海边的白色灯塔', apiConfigId: 'image',
+        images: [`data:image/png;base64,${referencePixels[3]}`], imageCount: 1
+    };
+    await withAppBrowser({ ...session, nodes: [generator], connections: [] }, async app => {
+        await app.waitFor("document.querySelector('#target-image-results img')?.naturalWidth > 0");
+        await app.evaluate(`(() => {
+            const canvas = document.getElementById('canvas-container');
+            const pixels = Uint8Array.from(atob('${referencePixels[0]}'), ch => ch.charCodeAt(0));
+            let clipboard;
+            window.copyExternalImage = () => {
+                clipboard = new DataTransfer();
+                clipboard.items.add(new File([pixels], 'clipboard.png', { type: 'image/png' }));
+            };
+            window.copyExternalText = text => {
+                clipboard = new DataTransfer();
+                clipboard.setData('text/plain', text);
+            };
+            // Keep the test clipboard local to this browser, including synchronous copy commands.
+            document.execCommand = command => {
+                if (command !== 'copy') return false;
+                const data = new DataTransfer();
+                const event = new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: data });
+                if (canvas.dispatchEvent(event)) return false;
+                clipboard = data;
+                return true;
+            };
+            window.pasteOnCanvas = () => canvas.dispatchEvent(new ClipboardEvent('paste', {
+                bubbles: true, cancelable: true, clipboardData: clipboard
+            }));
+            window.copyExternalImage();
+        })()`);
+        await action(app, generator.id, 'context-menu-copy-nodes');
+        await app.evaluate('window.pasteOnCanvas()');
+        const first = await saved(app, 's => s.nodes.length === 2');
+        assert.equal(first.nodes.find(node => node.id !== generator.id).type, generator.type);
+
+        // The first paste selects the new generator. A keyboard copy must replace the pixels again.
+        await app.evaluate('window.copyExternalImage()');
+        await key(app, 'c');
+        await app.evaluate("window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus'))");
+        await app.evaluate('window.pasteOnCanvas(); window.pasteOnCanvas()');
+        const graph = await saved(app, 's => s.nodes.length === 4');
+        assert.equal(new Set(graph.nodes.map(node => node.id)).size, 4);
+        for (const node of graph.nodes) {
+            assert.deepEqual([node.type, node.prompt, node.apiConfigId], [generator.type, generator.prompt, generator.apiConfigId]);
+            assert.equal(node.imageCount, 1);
+        }
+
+        // An external writer may replace the clipboard without sending the page a copy or focus event.
+        await key(app, 'C');
+        await app.evaluate("window.copyExternalText('外部文字')");
+        await key(app, 'c', { altKey: true }); // Copying parameter style has its own clipboard.
+        await app.evaluate('window.pasteOnCanvas()');
+        const textGraph = await saved(app, 's => s.nodes.length === 5');
+        assert.equal(textGraph.nodes.find(node => node.type === 'Text')?.text, '外部文字');
+        await app.evaluate('window.copyExternalImage(); window.pasteOnCanvas()');
+        const imageGraph = await saved(app, 's => s.nodes.length === 6');
+        assert.equal(imageGraph.nodes.filter(node => node.type === 'ImageImport').length, 1);
+    });
+});
 
 test('cloning with upstream connections retains every reference source in explicit order', { timeout: 30000 }, async () => {
     await withAppBrowser(session, async app => {

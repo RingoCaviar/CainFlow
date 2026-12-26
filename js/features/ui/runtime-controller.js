@@ -221,7 +221,11 @@ export function createRuntimeControllerApi({
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') e.preventDefault();
             if ((e.ctrlKey || e.metaKey) && e.key === 'e') { e.preventDefault(); exportWorkflow(); }
             if ((e.ctrlKey || e.metaKey) && e.key === 'o') { e.preventDefault(); documentRef.getElementById('import-file')?.click(); }
-            if ((e.ctrlKey || e.metaKey) && e.key === 'c' && canvasShortcutsEnabled && !hasTextSelection) { e.preventDefault(); copySelectedNode(); }
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'c'
+                && canvasShortcutsEnabled && !hasTextSelection) {
+                e.preventDefault();
+                copySelectedNode();
+            }
             if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'v' || e.key === 'V') && canvasShortcutsEnabled) {
                 e.preventDefault();
                 e.stopPropagation();
@@ -323,21 +327,14 @@ export function createRuntimeControllerApi({
         // The ES module normally initializes after `load` (disk hydration happens first),
         // so registering only a load listener can miss the event entirely.
         initToolbarObserver();
-        documentRef.addEventListener('copy', () => {
-            clipboardControllerApi.markNativeClipboardEvent(Date.now());
-        });
-        documentRef.addEventListener('cut', () => {
-            clipboardControllerApi.markNativeClipboardEvent(Date.now());
-        });
-        windowRef.addEventListener('focus', () => {
-            state.lastFocusTime = Date.now();
-        });
+        documentRef.addEventListener('copy', clipboardControllerApi.markNativeClipboardEvent);
+        documentRef.addEventListener('cut', clipboardControllerApi.markNativeClipboardEvent);
+        windowRef.addEventListener('focus', clipboardControllerApi.markNativeClipboardEvent);
         windowRef.addEventListener('blur', () => {
-            state.lastFocusTime = Date.now();
+            clipboardControllerApi.markNativeClipboardEvent();
             state.isSpacePressed = false;
             canvasContainer.classList.remove('space-pan-active');
         });
-        state.lastFocusTime = Date.now();
     }
 
     function initModalBindings() {

@@ -19,6 +19,32 @@ import {
     serializeNoteRecord
 } from '../canvas-organization/group-note-model.js';
 
+const CANVAS_CLIPBOARD_TYPE = 'application/x-cainflow-canvas';
+
+function writeCanvasClipboardMarker(documentRef, id) {
+    if (typeof documentRef.execCommand !== 'function') return false;
+    let wroteMarker = false;
+    const onCopy = event => {
+        if (!event.clipboardData) return;
+        try {
+            event.clipboardData.setData(CANVAS_CLIPBOARD_TYPE, id);
+            event.preventDefault();
+            wroteMarker = true;
+        } catch {
+            // Some WebViews expose copy events but reject custom formats.
+        }
+    };
+    documentRef.addEventListener('copy', onCopy, true);
+    try {
+        // Publish during the copy gesture. The graph and its protected media stay in memory.
+        return documentRef.execCommand('copy') && wroteMarker;
+    } catch {
+        return false;
+    } finally {
+        documentRef.removeEventListener('copy', onCopy, true);
+    }
+}
+
 export function createClipboardControllerApi({
     state,
     selectionApi = createSelectionApi({ state }),
@@ -34,19 +60,11 @@ export function createClipboardControllerApi({
     onConnectionsChanged = () => {},
     getCanvasOrgApi = () => null
 }) {
-    function markNativeClipboardWrite(duration = 200) {
-        const now = Date.now();
-        state.nativeClipboardChangeTimestamp = now;
-        state.ignoreNativeClipboardEventUntil = now + Math.max(0, duration);
-        return now;
-    }
+    let publishedClipboardId = null;
+    let localCopyIsLatest = false;
 
-    function markNativeClipboardEvent(timestamp = Date.now()) {
-        if (state.ignoreNativeClipboardEventUntil && timestamp <= state.ignoreNativeClipboardEventUntil) {
-            return false;
-        }
-        state.nativeClipboardChangeTimestamp = timestamp;
-        return true;
+    function markNativeClipboardEvent() {
+        localCopyIsLatest = false;
     }
 
     function hasClipboardNodes() {
@@ -59,24 +77,30 @@ export function createClipboardControllerApi({
         );
     }
 
-    function shouldPreferInternalClipboard() {
+    function shouldPreferInternalClipboard(data) {
         if (!hasClipboardNodes()) return false;
-        return state.clipboardTimestamp > Math.max(
-            state.lastFocusTime || 0,
-            state.nativeClipboardChangeTimestamp || 0
-        );
+        if (!data) return localCopyIsLatest;
+        const marker = data.getData?.(CANVAS_CLIPBOARD_TYPE);
+        if (publishedClipboardId && marker) return marker === publishedClipboardId;
+        const hasNativeContent = data.types?.length || data.items?.length
+            || data.files?.length || data.getData?.('text/plain');
+        if (!hasNativeContent) return true;
+        // A WebView that refused the marker can still paste the most recent local copy.
+        return !publishedClipboardId && localCopyIsLatest;
     }
 
     const nodeSerializer = createNodeSerializer({ state, documentRef });
     let clipboardMediaSnapshot = null;
 
-    function replaceClipboard(clipboard) {
+    function replaceClipboard(clipboard, { publish = true } = {}) {
         const next = { historyId: `clipboard:${crypto.randomUUID()}`, nodes: clipboard.nodes || [] };
         mediaProtection.protect(next, getWorkflowId());
         const previous = clipboardMediaSnapshot;
         clipboardMediaSnapshot = next;
         state.clipboard = clipboard;
         if (previous) void mediaProtection.release(previous);
+        publishedClipboardId = publish && writeCanvasClipboardMarker(documentRef, next.historyId) ? next.historyId : null;
+        localCopyIsLatest = true;
     }
 
     function serializeOneNode(nodeId) {
@@ -97,7 +121,8 @@ export function createClipboardControllerApi({
             const images = getCanonicalImageList(node, { includeResizePreview: false });
             if (images.length && !(node.type === 'ImageImport' && copy.importMode === 'url')) {
                 copy.images = images.slice();
-                copy.imageData = images[0];
+                // Canonical image nodes restore the whole batch. A scalar alias would append the first result twice.
+                if (!hasNodeCapability(node.type, NODE_CAPABILITIES.CANONICAL_IMAGES)) copy.imageData = images[0];
                 copy.imageCount = images.length;
             }
         }
@@ -126,8 +151,6 @@ export function createClipboardControllerApi({
                     y: groupSnapshot.y + groupSnapshot.height / 2
                 }
             });
-            state.clipboardTimestamp = Date.now();
-            state.ignoreNativeClipboardEventUntil = 0;
             showToast(`已复制分组「${groupSnapshot.title}」（${nodes.length} 节点${notes.length ? `，${notes.length} 便签` : ''}）`, 'success');
             return;
         }
@@ -146,8 +169,6 @@ export function createClipboardControllerApi({
                     y: noteSnapshot.y + noteSnapshot.height / 2
                 }
             });
-            state.clipboardTimestamp = Date.now();
-            state.ignoreNativeClipboardEventUntil = 0;
             showToast('已复制注释便签', 'success');
             return;
         }
@@ -181,9 +202,6 @@ export function createClipboardControllerApi({
             externalConnections,
             center: { x: (minX + maxX) / 2, y: (minY + maxY) / 2 }
         });
-        state.clipboardTimestamp = Date.now();
-        state.ignoreNativeClipboardEventUntil = 0;
-
         showToast(`已复制 ${nodes.length} 个节点`, 'success');
     }
 
@@ -354,13 +372,12 @@ export function createClipboardControllerApi({
         pasteNode,
         hasClipboardNodes,
         shouldPreferInternalClipboard,
-        markNativeClipboardWrite,
+        markNativeClipboardWrite: markNativeClipboardEvent,
         markNativeClipboardEvent,
         hydrateClipboard(data = null) {
             if (!data || typeof data !== 'object') return null;
             const migrated = migrateLegacyWorkflowData(data);
-            replaceClipboard(migrated);
-            state.clipboardTimestamp = Date.now();
+            replaceClipboard(migrated, { publish: false });
             return migrated;
         }
     };
