@@ -147,11 +147,31 @@ test('opening a saved workflow keeps loading visible until its content is ready'
         await app.evaluate(`const originalOpenFetch=window.fetch;window.fetch=async(url,options)=>{
             if(String(url).includes('/api/workflows/LoadingTarget') && (!options?.method || options.method==='GET')) await new Promise(resolve=>window.releaseWorkflowLoad=resolve);
             return originalOpenFetch(url,options);
-        };import('/js/app/bootstrap.js').then(module=>module.bootstrapCainFlowApp()).then(app=>{window.openLoadingWorkflow=app.workflowManagerApi.openWorkflow('LoadingTarget');});`);
+        };import('/js/app/bootstrap.js').then(module=>module.bootstrapCainFlowApp()).then(app=>{
+            const maintenance = app.registry.connectionProjectionApi.maintenance;
+            const restore = maintenance.workflowRestored;
+            maintenance.workflowRestored = async function(options) {
+                if (document.getElementById('loaded-target')) {
+                    maintenance.workflowRestored = restore;
+                    await new Promise(resolve => window.finishConnectionRestore = resolve);
+                }
+                return restore.call(this, options);
+            };
+            window.openLoadingWorkflow=app.workflowManagerApi.openWorkflow('LoadingTarget');
+        });`);
         await app.waitFor('typeof window.releaseWorkflowLoad === "function"');
         assert.equal(await app.evaluate("document.getElementById('canvas-empty-state').hidden"), true);
         assert.equal(await app.evaluate("document.getElementById('canvas-loading-state').hidden"), false);
         await app.evaluate('window.releaseWorkflowLoad()');
+        await app.waitFor('typeof window.finishConnectionRestore === "function"');
+        const mounted = await app.evaluate(`(() => ({
+            node: document.getElementById('loaded-target').checkVisibility(),
+            loader: document.getElementById('canvas-loading-state').checkVisibility(),
+            animations: document.querySelector('.canvas-loading-indicator').getAnimations().length
+        }))()`);
+        await app.evaluate('window.finishConnectionRestore()');
+        assert.deepEqual(mounted, { node: true, loader: false, animations: 0 },
+            'the mounted workflow must not share the canvas with the loading indicator while its connections settle');
         await app.waitFor("Boolean(document.getElementById('loaded-target')) && document.getElementById('canvas-loading-state').hidden");
         assert.equal(await app.evaluate('window.openLoadingWorkflow'), true);
         assert.equal(await app.evaluate("document.getElementById('canvas-empty-state').hidden"), true);

@@ -181,17 +181,28 @@ test('startup schedules network checks quietly and still runs connectivity then 
 
 
 test('only the latest canvas load can settle progress and failure never becomes an empty canvas', async () => {
-    const { beginCanvasLoad } = await import('../js/features/ui/canvas-load-state.js');
+    const { beginCanvasLoad, getActiveCanvasLoad } = await import('../js/features/ui/canvas-load-state.js');
     const progress = { hidden: false }, label = { textContent: '' };
     const loading = { hidden: false, querySelector: selector => selector === '[data-canvas-load-progress]' ? progress : label };
     const canvas = { setAttribute(name, value) { this[name] = value; } };
     const doc = { documentElement: { dataset: {} }, getElementById: id => id === 'canvas-container' ? canvas : loading };
-    const old = beginCanvasLoad(doc), latest = beginCanvasLoad(doc);
+    const old = beginCanvasLoad(doc);
+    const oldView = getActiveCanvasLoad(doc);
+    const latest = beginCanvasLoad(doc);
+    const latestView = getActiveCanvasLoad(doc);
+    oldView.contentMounted();
     old();
     assert.equal(doc.documentElement.dataset.canvasLoadState, 'loading');
     assert.equal(loading.hidden, false);
+    latestView.contentMounted();
+    assert.equal(loading.hidden, true);
+    assert.equal(progress.hidden, true);
+    assert.equal(doc.documentElement.dataset.canvasLoadState, 'loading');
+    assert.equal(canvas['aria-busy'], 'true');
     latest(true);
+    latestView.contentMounted();
     assert.equal(doc.documentElement.dataset.canvasLoadState, 'error');
+    assert.equal(loading.hidden, false);
     assert.equal(progress.hidden, true);
     assert.match(label.textContent, /加载失败/);
     old();

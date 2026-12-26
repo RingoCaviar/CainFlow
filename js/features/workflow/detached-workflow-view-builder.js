@@ -1,3 +1,5 @@
+import { getActiveCanvasLoad } from '../ui/canvas-load-state.js';
+
 const EDITOR_STATE_KEYS = ['nodes', 'connections', 'selectedNodes', 'canvas'];
 
 function getWorkflowViewKey(workflowReference, workflowData) {
@@ -66,6 +68,7 @@ export function createDetachedWorkflowViewBuilder({
 
     async function prepare(workflowReference, workflowData) {
         if (!visibleNodesLayer) throw new Error('Visible workflow editor root is unavailable');
+        const canvasLoad = getActiveCanvasLoad(visibleNodesLayer.ownerDocument);
         const key = getWorkflowViewKey(workflowReference, workflowData);
         if (!key) throw new Error('Stable workflow editor view identity is required');
         const cachedEntry = entries.get(key);
@@ -130,6 +133,9 @@ export function createDetachedWorkflowViewBuilder({
                 visibleNodesLayer.replaceChildren(...entry.nodes);
                 applyState(entry.state);
                 onCommitGroupsAndNotes?.(entry.groups || [], entry.notes || []);
+                if (entry.state.nodes.size || entry.groups.length || entry.notes.length) {
+                    canvasLoad?.contentMounted();
+                }
                 if (!entry.bound) {
                     entry.state.nodes.forEach((node) => bindVisibleNodeInteractions({
                         id: node.id,

@@ -773,7 +773,7 @@
     "tests/seven-theme-port-status-contract.test.mjs": {"tier": "browser", "groups": ["theme"]},
     "tests/start-cainflow-bat.test.mjs": {"tier": "fast", "groups": ["desktop", "tooling"], "sources": ["scripts/smoke-test-cainflow.ps1"]},
     "tests/startup-recovery-browser.test.mjs": {"tier": "browser", "groups": ["workflow"], "sources": ["css/components/dialog-style-1.css"]},
-    "tests/startup-reload-app-browser.test.mjs": {"tier": "browser", "groups": ["workflow"]},
+    "tests/startup-reload-app-browser.test.mjs": {"tier": "browser", "groups": ["workflow"], "sources": ["js/features/ui/canvas-load-state.js", "js/features/workflow/detached-workflow-view-builder.js"]},
     "tests/startup-shell-lifecycle.test.mjs": {"tier": "integration", "groups": ["workflow"]},
     "tests/static-http-connections.test.mjs": {"tier": "browser", "groups": ["canvas"]},
     "tests/storage-documents.test.mjs": {"tier": "fast", "groups": ["workflow"], "sources": ["js/features/prompts/prompt-library-store.js", "js/services/storage-documents.js"]},
