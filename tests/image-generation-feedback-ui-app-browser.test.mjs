@@ -18,6 +18,46 @@ const section = `${panel} .image-generation-batch`;
 const toggle = `${section} [data-image-batch-toggle]`;
 const submit = `${panel} [data-parameter-action=generate]`;
 
+test('a generating node keeps one frame after a canvas pan', { timeout: 30000 }, async () => {
+    const node = generate('edge-card', 180, 180, 320);
+    await withAppBrowser({ ...configuration, nodes: [node], connections: [], canvas: { x: 0, y: 0, zoom: 0.72 } }, async app => {
+        await controlled(app, true);
+        await open(app, node.id);
+        await press(app, submit);
+        await app.waitFor("feedbackRequests.length === 1 && document.querySelector('#edge-card.running')");
+
+        // Settling a canvas pan refreshes the execution decorations during the held request.
+        await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 850, y: 150, button: 'middle', buttons: 4, clickCount: 1 });
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 870, y: 162, buttons: 4 });
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 870, y: 162, button: 'middle', buttons: 0, clickCount: 1 });
+        await app.waitFor("document.querySelector('#edge-card > .node-execution-ribbon[data-state=running]')?.checkVisibility()");
+        for (const selected of [true, false]) {
+            if (!selected) {
+                const point = { x: 870, y: 162, button: 'left', clickCount: 1 };
+                await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point });
+                await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point });
+                await app.waitFor("!document.getElementById('edge-card').classList.contains('selected')");
+            }
+            const surface = await app.evaluate(`(() => {
+                const card = document.getElementById('edge-card');
+                const box = card.getBoundingClientRect();
+                const stripes = [...card.children].filter(element => {
+                    const rect = element.getBoundingClientRect();
+                    return element.checkVisibility() && rect.width >= box.width * 0.95 && rect.height > 0 && rect.height <= 4
+                        && Math.abs(box.bottom - rect.bottom) <= 2 && getComputedStyle(element).backgroundColor !== 'rgba(0, 0, 0, 0)';
+                });
+                return { selected: card.classList.contains('selected'), stripes: stripes.map(el => el.className),
+                    status: card.querySelector('.node-card-run-status').innerText };
+            })()`);
+            assert.equal(surface.selected, selected);
+            assert.match(surface.status, /运行中/);
+            assert.deepEqual(surface.stripes, [], 'the bottom edge has no extra full-width stripe');
+        }
+        await app.evaluate('releaseFeedback()');
+        await app.waitFor("document.getElementById('edge-card-run-status').dataset.status === 'completed'");
+    });
+});
+
 // Keep these upstream fixtures on the same public bridge as the application.
 const imageBridge = `
     window.confirm = () => true;

@@ -7,6 +7,7 @@ import {
     EDGE_VISUAL_STATES,
     NODE_VISUAL_STATES
 } from './execution-visual-state.js';
+import { createBezierLengthSampler } from './geometry.js';
 import { findMatchingBypassIncomingEdge, getNodeBypassPassthrough } from '../nodes/execution-mode.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -18,14 +19,12 @@ const RIBBON_META = Object.freeze({
     [NODE_VISUAL_STATES.ERROR]: { icon: '✕', label: '失败' },
     [NODE_VISUAL_STATES.DISABLED]: { icon: '⊘', label: '已停用' },
     [NODE_VISUAL_STATES.BYPASS]: { icon: '↷', label: '跳过直通' },
-    [NODE_VISUAL_STATES.FREEZE]: { icon: '🔒', label: '已锁定' },
     [NODE_VISUAL_STATES.PRUNED]: { icon: '✂', label: '上游已剪枝' },
     [NODE_VISUAL_STATES.BLOCKED]: { icon: '✕', label: '上游阻塞' }
 });
 
 const EDGE_BADGE_META = Object.freeze({
     [EDGE_VISUAL_STATES.RUNNING]: { text: '▶', className: 'edge-badge--running' },
-    [EDGE_VISUAL_STATES.FREEZE_REUSE]: { text: '🔒 复用', className: 'edge-badge--freeze-reuse' },
     [EDGE_VISUAL_STATES.BLOCKED]: { text: '✕ 阻塞', className: 'edge-badge--blocked' }
 });
 
@@ -54,15 +53,30 @@ function getRibbonDetailText(node, visualState, documentRef) {
     return '';
 }
 
-function ensureNodeRibbonAndLod(node, documentRef) {
-    if (!node?.el) return { ribbon: null, lodCard: null, progressBar: null };
+function syncNodeRibbon(node, visualState, meta, documentRef) {
     let ribbon = node.el.querySelector(':scope > .node-execution-ribbon');
+    if (!meta) {
+        ribbon?.remove();
+        return;
+    }
+    const detail = getRibbonDetailText(node, visualState, documentRef);
+    const signature = `${visualState}|${detail}`;
+    if (ribbon?.dataset.renderSig === signature) return;
     if (!ribbon) {
         ribbon = documentRef.createElement('div');
-        ribbon.className = 'node-execution-ribbon hidden';
+        ribbon.className = 'node-execution-ribbon';
         ribbon.setAttribute('aria-live', 'off');
         node.el.prepend(ribbon);
     }
+    ribbon.dataset.renderSig = signature;
+    ribbon.dataset.state = visualState;
+    ribbon.innerHTML = `<span class="node-execution-ribbon__icon" aria-hidden="true">${meta.icon}</span>`
+        + `<span class="node-execution-ribbon__label">${meta.label}</span>`
+        + (detail ? '<span class="node-execution-ribbon__detail"></span>' : '');
+    if (detail) ribbon.querySelector('.node-execution-ribbon__detail').textContent = detail;
+}
+
+function syncNodeLodCard(node, visualState, meta, documentRef) {
     let lodCard = node.el.querySelector(':scope > .node-lod-status-card');
     if (!lodCard) {
         lodCard = documentRef.createElement('div');
@@ -70,21 +84,18 @@ function ensureNodeRibbonAndLod(node, documentRef) {
         lodCard.setAttribute('aria-hidden', 'true');
         node.el.append(lodCard);
     }
-    let progressBar = node.el.querySelector(':scope > .node-execution-progress-bar');
-    if (!progressBar) {
-        progressBar = documentRef.createElement('div');
-        progressBar.className = 'node-execution-progress-bar functional-animation hidden';
-        progressBar.setAttribute('aria-hidden', 'true');
-        node.el.append(progressBar);
-    }
-    return { ribbon, lodCard, progressBar };
+    const title = node.customTitle || node.defaultTitle || node.type;
+    const signature = `${visualState}|${title}`;
+    if (lodCard.dataset.renderSig === signature) return;
+    lodCard.dataset.renderSig = signature;
+    lodCard.dataset.state = visualState;
+    lodCard.innerHTML = `<span class="node-lod-status-card__icon">${meta ? meta.icon : '○'}</span>`
+        + '<span class="node-lod-status-card__title"></span>';
+    lodCard.querySelector('.node-lod-status-card__title').textContent = title;
 }
 
-function renderBadgeGroup(documentRef, x, y, text, className) {
-    const g = createSvgElement(documentRef, 'g', {
-        class: `edge-status-badge ${className}`,
-        transform: `translate(${Math.round(x)}, ${Math.round(y)})`
-    });
+function renderBadgeGroup(documentRef, { text, className }) {
+    const g = createSvgElement(documentRef, 'g', { class: `edge-status-badge ${className}` });
     const width = Math.max(22, text.length * 10 + 12);
     const rect = createSvgElement(documentRef, 'rect', {
         x: -width / 2,
@@ -103,6 +114,39 @@ function renderBadgeGroup(documentRef, x, y, text, className) {
     return g;
 }
 
+function getBadgeMidpoint(path, d) {
+    if (!d) return null;
+    const sampler = createBezierLengthSampler(d);
+    if (sampler) return sampler.length > 40 ? sampler.pointAtLength(sampler.length / 2) : null;
+    try {
+        const length = path.getTotalLength();
+        return length > 40 ? path.getPointAtLength(length / 2) : null;
+    } catch {
+        return null;
+    }
+}
+
+function syncEdgeGeometry(path, decoration) {
+    const { group, badge, pulse } = decoration;
+    // Group dragging can translate an unchanged path. Inherit that transform exactly once.
+    const transform = path.getAttribute('transform') || '';
+    if (transform !== decoration.transform) {
+        group.setAttribute('transform', transform);
+        decoration.transform = transform;
+    }
+    const d = path.getAttribute('d') || '';
+    if (d === decoration.d) return;
+    decoration.d = d;
+    pulse?.setAttribute('d', d);
+    const mid = getBadgeMidpoint(path, d);
+    if (mid) {
+        badge.setAttribute('transform', `translate(${mid.x}, ${mid.y})`);
+        if (!badge.parentNode) group.appendChild(badge);
+    } else {
+        badge.remove();
+    }
+}
+
 export function createExecutionVisualsController({
     state,
     canvasContainer,
@@ -111,6 +155,12 @@ export function createExecutionVisualsController({
     documentRef = document
 }) {
     let scheduled = false;
+    const edgeDecorations = new Map();
+    const geometryObserver = new documentRef.defaultView.MutationObserver(records => {
+        for (const path of new Set(records.map(record => record.target))) {
+            syncEdgeGeometry(path, edgeDecorations.get(path));
+        }
+    });
 
     function ensureOverlayGroup() {
         if (!connectionsGroup) return null;
@@ -154,79 +204,36 @@ export function createExecutionVisualsController({
             if (node.el.dataset.visualState !== visualState) {
                 node.el.dataset.visualState = visualState;
             }
-            const { ribbon, lodCard, progressBar } = ensureNodeRibbonAndLod(node, documentRef);
             const meta = RIBBON_META[visualState];
-            const showProgress = visualState === NODE_VISUAL_STATES.RUNNING;
-            if (progressBar && progressBar.classList.contains('hidden') === showProgress) {
-                progressBar.classList.toggle('hidden', !showProgress);
-            }
-            const detail = meta ? getRibbonDetailText(node, visualState, documentRef) : '';
-            const ribbonSig = meta ? `${visualState}|${detail}` : 'hidden';
-            if (ribbon.dataset.renderSig !== ribbonSig) {
-                ribbon.dataset.renderSig = ribbonSig;
-                if (!meta) {
-                    ribbon.classList.add('hidden');
-                    ribbon.textContent = '';
-                } else {
-                    ribbon.classList.remove('hidden');
-                    ribbon.dataset.state = visualState;
-                    ribbon.innerHTML = `<span class="node-execution-ribbon__icon" aria-hidden="true">${meta.icon}</span>`
-                        + `<span class="node-execution-ribbon__label">${meta.label}</span>`
-                        + (detail ? `<span class="node-execution-ribbon__detail"></span>` : '');
-                    if (detail) {
-                        const detailEl = ribbon.querySelector('.node-execution-ribbon__detail');
-                        if (detailEl) detailEl.textContent = detail;
-                    }
-                }
-            }
-            if (lodCard) {
-                const title = node.customTitle || node.defaultTitle || node.type;
-                const lodSig = `${visualState}|${title}`;
-                if (lodCard.dataset.renderSig !== lodSig) {
-                    lodCard.dataset.renderSig = lodSig;
-                    lodCard.dataset.state = visualState;
-                    lodCard.innerHTML = `<span class="node-lod-status-card__icon">${meta ? meta.icon : '○'}</span>`
-                        + `<span class="node-lod-status-card__title"></span>`;
-                    const titleEl = lodCard.querySelector('.node-lod-status-card__title');
-                    if (titleEl) titleEl.textContent = title;
-                }
-            }
+            syncNodeRibbon(node, visualState, meta, documentRef);
+            syncNodeLodCard(node, visualState, meta, documentRef);
         }
 
         // 2. Update connection SVG path states + midpoint badges + pulse overlays + Bypass bridges
         const overlay = ensureOverlayGroup();
         if (!overlay) return;
+        geometryObserver.disconnect();
+        edgeDecorations.clear();
         overlay.replaceChildren();
 
         const paths = connectionsGroup.querySelectorAll('path[data-conn-id]');
         for (const path of paths) {
             const connId = path.getAttribute('data-conn-id');
             const edgeState = edgeVisualStates.get(connId) || EDGE_VISUAL_STATES.IDLE;
-            path.dataset.edgeVisualState = edgeState;
-            const d = path.getAttribute('d');
-            if (!d) continue;
-
-            if (edgeState === EDGE_VISUAL_STATES.RUNNING) {
-                const pulse = createSvgElement(documentRef, 'path', {
-                    d,
-                    class: 'edge-pulse-overlay',
-                    'data-pulse-for': connId
-                });
-                overlay.appendChild(pulse);
-            }
-
+            if (path.dataset.edgeVisualState !== edgeState) path.dataset.edgeVisualState = edgeState;
             const badgeMeta = EDGE_BADGE_META[edgeState];
-            if (badgeMeta && typeof path.getTotalLength === 'function') {
-                try {
-                    const len = path.getTotalLength();
-                    if (len > 40) {
-                        const mid = path.getPointAtLength(len / 2);
-                        overlay.appendChild(renderBadgeGroup(documentRef, mid.x, mid.y, badgeMeta.text, badgeMeta.className));
-                    }
-                } catch {
-                    // Ignore unmounted/zero-length SVG paths.
-                }
-            }
+            if (!badgeMeta) continue;
+            const group = createSvgElement(documentRef, 'g', { 'data-edge-decoration-for': connId });
+            const badge = renderBadgeGroup(documentRef, badgeMeta);
+            const pulse = edgeState === EDGE_VISUAL_STATES.RUNNING
+                ? createSvgElement(documentRef, 'path', { class: 'edge-pulse-overlay', 'data-pulse-for': connId })
+                : null;
+            if (pulse) group.appendChild(pulse);
+            overlay.appendChild(group);
+            const decoration = { group, badge, pulse, transform: '', d: null };
+            edgeDecorations.set(path, decoration);
+            syncEdgeGeometry(path, decoration);
+            geometryObserver.observe(path, { attributes: true, attributeFilter: ['d', 'transform'] });
         }
 
         // 3. Join the real incoming and outgoing wire endpoints inside the bypassed node.

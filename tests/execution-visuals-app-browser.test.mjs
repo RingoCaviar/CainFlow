@@ -23,6 +23,89 @@ const visualSession = {
     ]
 };
 
+async function checkExecutionBadgesDuringDrag(connectionLineType) {
+    await withAppBrowser({
+        ...visualSession,
+        connectionLineType,
+        nodes: [
+            { ...visualSession.nodes[1], id: 'source', x: 80, y: 120 },
+            { ...visualSession.nodes[3], x: 670, y: 270 }
+        ],
+        connections: [{ id: 'wire', from: { nodeId: 'source', port: 'text' }, to: { nodeId: 'n_idle', port: 'text' }, type: 'text' }]
+    }, async app => {
+        const frozenWire = "document.querySelector('path[data-conn-id=wire]')?.dataset.edgeVisualState === 'freeze-reuse'";
+        const decorationCount = "document.querySelectorAll('#source > .node-execution-ribbon, #execution-visuals-overlay > *').length";
+        const toggleLock = "document.querySelector('#source .node-mode-freeze-btn').click()";
+        await app.waitFor(frozenWire);
+        assert.equal(await app.evaluate(decorationCount), 0, 'a restored lock creates neither a ribbon nor an edge decoration');
+        await app.evaluate(toggleLock);
+        await app.waitFor("Boolean(document.querySelector('#source > .node-execution-ribbon[data-state=completed]'))");
+        await app.evaluate(toggleLock);
+        await app.waitFor(frozenWire);
+        assert.equal(await app.evaluate(decorationCount), 0, 'locking removes the previous completion ribbon');
+        await app.evaluate(toggleLock);
+        await app.waitFor("document.getElementById('source').dataset.executionMode === 'active'");
+        await app.evaluate(`(async () => {
+            const { state, registry } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
+            state.nodes.get('source').isFailed = true;
+            registry.executionVisualsController.refreshNow();
+        })()`);
+        await app.waitFor("Boolean(document.querySelector('.edge-badge--blocked'))");
+        const pathData = await app.evaluate("document.querySelector('path[data-conn-id=wire]').getAttribute('d')");
+        assert.match(pathData, connectionLineType === 'bezier' ? / C / : / L /);
+        const drags = await app.evaluate(`(async () => {
+            const frames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const sample = () => {
+                const wire = document.querySelector('path[data-conn-id=wire]');
+                const badge = document.querySelector('.edge-badge--blocked');
+                const mid = wire.getPointAtLength(wire.getTotalLength() / 2).matrixTransform(wire.getScreenCTM());
+                const center = new DOMPoint().matrixTransform(badge.getScreenCTM());
+                return { x: mid.x, y: mid.y, error: Math.hypot(mid.x - center.x, mid.y - center.y) };
+            };
+            const drag = async id => {
+                const header = document.querySelector('#' + id + ' .node-header');
+                const start = header.getBoundingClientRect();
+                const mouse = (type, dx, dy) => (type === 'mousedown' ? header : document).dispatchEvent(
+                    new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === 'mouseup' ? 0 : 1,
+                        clientX: start.left + 25 + dx, clientY: start.top + start.height / 2 + dy }));
+                const points = [sample()];
+                mouse('mousedown', 0, 0);
+                for (const dx of [12, 70, 140]) {
+                    mouse('mousemove', dx, dx / 2);
+                    await frames();
+                    points.push(sample());
+                }
+                mouse('mouseup', 140, 70);
+                await frames();
+                points.push(sample());
+                return points;
+            };
+            const single = await drag('source');
+            const canvas = document.getElementById('canvas-container');
+            canvas.focus();
+            canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true }));
+            await frames();
+            return [single, await drag('n_idle')];
+        })()`);
+        for (const [index, samples] of drags.entries()) {
+            const [start, , , held, released] = samples;
+            if (index === 0) {
+                assert.ok(Math.hypot(held.x - start.x, held.y - start.y) > 40, 'dragging one endpoint changes the curve');
+            } else {
+                assert.ok(Math.hypot(held.x - start.x - 140, held.y - start.y - 70) < 2, 'dragging both endpoints translates the whole wire');
+            }
+            assert.ok(Math.hypot(released.x - held.x, released.y - held.y) < 2, 'wire stays in place after release');
+            assert.ok(samples.every(sample => sample.error < 2), 'badge errors in pixels (start, dragging, release): ' +
+                samples.map(sample => sample.error.toFixed(1)).join(', '));
+        }
+    });
+}
+
+for (const lineType of ['bezier', 'orthogonal']) {
+    test(`freeze omits canvas labels and blocked ${lineType} wires keep their badge aligned during drags`,
+        { timeout: 30000 }, () => checkExecutionBadgesDuringDrag(lineType));
+}
+
 test('execution ribbon clears external titles on hover and selection', { timeout: 30000 }, async () => {
     await withAppBrowser({
         ...visualSession,
@@ -82,17 +165,16 @@ test('Variant B renders external top ribbons, port-aligned Bypass bridges, edge 
     await withAppBrowser(visualSession, async app => {
         await app.waitFor("document.getElementById('n_frozen')?.dataset.visualState === 'freeze'");
 
-        // 1. External top ribbons: non-idle visible above card (zero occlusion), idle hidden
-        assert.equal(await app.evaluate("document.querySelector('#n_idle > .node-execution-ribbon').classList.contains('hidden')"), true, 'idle node hides top ribbon');
-        assert.equal(await app.evaluate("document.querySelector('#n_frozen > .node-execution-ribbon').classList.contains('hidden')"), false, 'frozen node shows top ribbon');
+        // 1. Only states with a visible label allocate an external ribbon.
+        assert.equal(await app.evaluate("document.querySelectorAll('#n_idle > .node-execution-ribbon, #n_frozen > .node-execution-ribbon').length"), 0);
         assert.equal(await app.evaluate("document.getElementById('n_pruned_src').dataset.visualState"), 'pruned');
         assert.equal(await app.evaluate("document.getElementById('n_bypass').dataset.visualState"), 'bypass');
         assert.equal(await app.evaluate("document.getElementById('n_disabled').dataset.visualState"), 'disabled');
 
         // Top ribbon sits completely above card top (zero occlusion of card body)
         const aboveCard = await app.evaluate(`(() => {
-            const card = document.getElementById('n_frozen').getBoundingClientRect();
-            const ribbon = document.querySelector('#n_frozen > .node-execution-ribbon').getBoundingClientRect();
+            const card = document.getElementById('n_bypass').getBoundingClientRect();
+            const ribbon = document.querySelector('#n_bypass > .node-execution-ribbon').getBoundingClientRect();
             return ribbon.bottom <= card.top + 1;
         })()`);
         assert.equal(aboveCard, true, 'external top ribbon must sit above the node card with zero occlusion');
@@ -126,7 +208,7 @@ test('Variant B renders external top ribbons, port-aligned Bypass bridges, edge 
         await app.waitFor("document.getElementById('canvas-container').classList.contains('canvas-lod-birdseye')");
         assert.equal(await app.evaluate(endpointsMatch), true, 'bridge stays attached at birdseye zoom');
         const lodMetrics = await app.evaluate(`(() => {
-            const ribbonDisplay = getComputedStyle(document.querySelector('#n_frozen > .node-execution-ribbon')).display;
+            const ribbonDisplay = getComputedStyle(document.querySelector('#n_bypass > .node-execution-ribbon')).display;
             const lodDisplay = getComputedStyle(document.querySelector('#n_frozen > .node-lod-status-card')).display;
             const vectorEffect = getComputedStyle(document.querySelector('#connections-svg path[data-conn-id="e_pruned"]')).vectorEffect;
             return { ribbonDisplay, lodDisplay, vectorEffect };

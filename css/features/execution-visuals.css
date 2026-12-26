@@ -21,10 +21,6 @@
     z-index: 6;
 }
 
-.node-execution-ribbon.hidden {
-    display: none;
-}
-
 .node-execution-ribbon__detail {
     font-weight: 500;
     opacity: 0.85;
@@ -52,11 +48,6 @@
     color: var(--text-success, var(--accent-green));
 }
 
-.node-execution-ribbon[data-state="freeze"] {
-    border-color: var(--accent-cyan, var(--accent-blue));
-    color: var(--text-link, var(--accent-cyan, var(--accent-blue)));
-}
-
 .node-execution-ribbon[data-state="pruned"] {
     border-style: dashed;
     border-color: var(--text-dim);
@@ -79,22 +70,6 @@
 .node-execution-ribbon[data-state="blocked"] {
     border-color: var(--accent-red);
     color: var(--text-danger, var(--accent-red));
-}
-
-.node-execution-progress-bar {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 3px;
-    border-radius: 0 0 inherit inherit;
-    background: var(--accent-blue);
-    pointer-events: none;
-    z-index: 6;
-}
-
-.node-execution-progress-bar.hidden {
-    display: none;
 }
 
 .node[data-visual-state="pruned"] {
@@ -261,9 +236,6 @@
 
 .edge-badge--running rect { stroke: var(--accent-blue); }
 .edge-badge--running text { fill: var(--text-link, var(--accent-blue)); }
-
-.edge-badge--freeze-reuse rect { stroke: var(--accent-cyan, var(--accent-blue)); }
-.edge-badge--freeze-reuse text { fill: var(--text-link, var(--accent-cyan, var(--accent-blue))); }
 
 .edge-badge--blocked rect { stroke: var(--accent-red); }
 .edge-badge--blocked text { fill: var(--text-danger, var(--accent-red)); }
