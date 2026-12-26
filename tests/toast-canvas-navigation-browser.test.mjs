@@ -9,6 +9,6 @@ test('notifications stay clear of canvas navigation and its expanded search', as
         assert.ok(searching.toastBottom <= searching.searchTop - 8, JSON.stringify({ windowSize, searching }));
         assert.ok(zooming.toastBottom <= zooming.zoomTop - 8, JSON.stringify({ windowSize, zooming }));
         assert.ok(withPanel.toastBottom <= withPanel.navTop - 8, JSON.stringify({ windowSize, withPanel }));
-        assert.ok(withSettings.settingsBottom >= 128, JSON.stringify({ windowSize, withSettings }));
+        assert.equal(withSettings.toastBottom, withPanel.toastBottom, `settings preserves the ${windowSize} vertical anchor`);
     }
 });

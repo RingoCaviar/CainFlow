@@ -1,6 +1,7 @@
 import { getModelProviders } from '../execution/provider-request-utils.js';
 import { getAgentProviderLabel } from './prompt-agent-provider.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
+import { leaveMenu } from '../ui/menu-motion.js';
 export function getAgentModelLabel(model, providers = [], providerId = '') {
     return getAgentProviderLabel(model, providers, providerId);
 }
@@ -37,7 +38,8 @@ export function createPromptAgentModelMenus({ documentRef, selects, parent = nul
         current = null;
         if (overview) overview.inert = false;
         surfaces?.forgetPopover(menu.id);
-        menu.remove();
+        menu.removeAttribute('id');
+        leaveMenu(menu);
         trigger.setAttribute('aria-expanded', 'false');
         if (restoreFocus) trigger.focus();
     };

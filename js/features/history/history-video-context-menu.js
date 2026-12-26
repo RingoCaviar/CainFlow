@@ -2,6 +2,7 @@
  * Renders the video-only history-card action menu.
  */
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
+import { leaveMenu, positionMenuAt } from '../ui/menu-motion.js';
 export function createHistoryVideoContextMenu({ documentRef = document, windowRef = window }) {
     const surfaces = getSurfaceCoordinator(documentRef);
     let menu = null;
@@ -11,7 +12,7 @@ export function createHistoryVideoContextMenu({ documentRef = document, windowRe
         surfaces?.forgetPopover('history-video');
         if (closeHandler) documentRef.removeEventListener('pointerdown', closeHandler, true);
         closeHandler = null;
-        menu?.remove();
+        leaveMenu(menu);
         menu = null;
     }
 
@@ -49,14 +50,14 @@ export function createHistoryVideoContextMenu({ documentRef = document, windowRe
             await runRegeneration();
         });
         menu.appendChild(action);
+        menu.setAttribute('data-menu-positioning', '');
         documentRef.body.appendChild(menu);
         surfaces?.openPopover('history-video', { element: menu, trigger: event.target, close });
 
         const rect = menu.getBoundingClientRect();
-        const left = Math.max(8, Math.min(event.clientX, windowRef.innerWidth - rect.width - 8));
-        const top = Math.max(8, Math.min(event.clientY, windowRef.innerHeight - rect.height - 8));
-        menu.style.left = `${left}px`;
-        menu.style.top = `${top}px`;
+        const left = Math.max(8, Math.min(event.clientX, windowRef.innerWidth - (menu.offsetWidth || rect.width) - 8));
+        const top = Math.max(8, Math.min(event.clientY, windowRef.innerHeight - (menu.offsetHeight || rect.height) - 8));
+        positionMenuAt(menu, left, top, top < event.clientY - 8 ? 'above' : 'below');
         closeHandler = (pointerEvent) => {
             if (!menu?.contains(pointerEvent.target)) close();
         };

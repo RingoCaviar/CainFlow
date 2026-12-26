@@ -13,6 +13,7 @@ import { createProxyNetworkSettings } from './proxy-network-settings.js';
 import { createGeneralSettings } from './general-settings.js';
 import { createBackdropDismissalGuard } from './backdrop-dismissal.js';
 import { createSettingsCloseCoordinator } from './settings-close-coordinator.js';
+import { activateSettingsTab } from './settings-navigation.js';
 
 export function createSettingsControllerApi(options) {
     const { ctx, store } = createSettingsContext(options);
@@ -48,22 +49,6 @@ export function createSettingsControllerApi(options) {
         });
 
         const settingsTabs = [...settingsModal.querySelectorAll('.modal-tab-btn')];
-        const settingsBody = documentRef.getElementById('settings-body');
-        function activateSettingsTab(targetTab, focus = false) {
-            settingsTabs.forEach((button) => {
-                const selected = button.dataset.tab === targetTab;
-                button.classList.toggle('active', selected);
-                button.setAttribute('aria-selected', String(selected));
-                button.tabIndex = selected ? 0 : -1;
-                if (selected && focus) button.focus();
-            });
-            documentRef.querySelectorAll('.settings-tab-pane').forEach((pane) => {
-                const isTargetPane = pane.id === `settings-tab-${targetTab}`;
-                pane.classList.toggle('active', isTargetPane);
-                pane.hidden = !isTargetPane;
-            });
-            if (settingsBody) settingsBody.scrollTop = 0;
-        }
 
         const closeCoordinator = createSettingsCloseCoordinator({
             closeTopSettingsOverlay: dialogs.closeTopSettingsOverlay,
@@ -106,7 +91,6 @@ export function createSettingsControllerApi(options) {
         navigateToModelSettings = (target = {}) => {
             dialogs.closeAllSettingsOverlays();
             settingsModalApi.openSettingsModal({ taskType: target.taskType, onClose: target.onClose });
-            activateSettingsTab('api');
             focusConfigurationTarget(target);
         };
         windowRef.__cainflowSettingsModalApi = {
@@ -134,7 +118,7 @@ export function createSettingsControllerApi(options) {
             btn.addEventListener('click', () => {
                 if (btn.classList.contains('active')) return;
                 dialogs.closeAllSettingsOverlays();
-                activateSettingsTab(btn.dataset.tab);
+                activateSettingsTab(settingsModal, btn.dataset.tab);
             });
             btn.addEventListener('keydown', (event) => {
                 if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -143,7 +127,7 @@ export function createSettingsControllerApi(options) {
                 const index = event.key === 'Home' ? 0 : event.key === 'End' ? settingsTabs.length - 1
                     : (current + (event.key === 'ArrowRight' ? 1 : -1) + settingsTabs.length) % settingsTabs.length;
                 dialogs.closeAllSettingsOverlays();
-                activateSettingsTab(settingsTabs[index].dataset.tab, true);
+                activateSettingsTab(settingsModal, settingsTabs[index].dataset.tab, true);
             });
         });
 

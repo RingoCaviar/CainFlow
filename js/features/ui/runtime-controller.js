@@ -74,7 +74,7 @@ export function createRuntimeControllerApi({
         const syncToolbarActivity = () => {
             const active = !!(toolbar.matches?.(':hover')
                 || toolbar.querySelector?.(':focus-visible')
-                || toolbar.querySelector?.('.btn.active:not(#btn-prompt-agent), [aria-expanded="true"]:not(#btn-prompt-agent), #btn-stop:not([hidden])'));
+                || toolbar.querySelector?.('details[open], .btn.active:not(#btn-prompt-agent), [aria-expanded="true"]:not(#btn-prompt-agent), #btn-stop:not([hidden])'));
             if (body.classList.contains('toolbar-controls-active') !== active) {
                 body.classList.toggle('toolbar-controls-active', active);
             }
@@ -85,7 +85,7 @@ export function createRuntimeControllerApi({
         const MutationObserverCtor = documentRef.defaultView?.MutationObserver;
         if (MutationObserverCtor) {
             new MutationObserverCtor(syncToolbarActivity).observe(toolbar, {
-                subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'aria-expanded', 'hidden']
+                subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'aria-expanded', 'open', 'hidden']
             });
         }
         syncToolbarActivity();

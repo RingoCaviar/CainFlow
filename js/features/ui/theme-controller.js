@@ -119,6 +119,7 @@ export function createThemeControllerApi({
         if (!button || !menu) return;
 
         menu.classList.toggle('hidden', !isOpen);
+        menu.inert = !isOpen;
         button.setAttribute('aria-expanded', String(isOpen));
         if (isOpen) {
             surfaces?.openPopover('theme', { element: menu, trigger: button, close: closeThemeMenu });
@@ -152,7 +153,7 @@ export function createThemeControllerApi({
             >
                 <span class="theme-menu-item-label">${theme.label}</span>
                 <svg class="theme-menu-item-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                    <path d="M20 6L9 17l-5-5" />
+                    <path d="M20 6L9 17l-5-5" pathLength="1" />
                 </svg>
             </button>
         `).join('');

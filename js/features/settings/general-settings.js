@@ -11,6 +11,7 @@ import { getAvailablePromptAgentModels } from '../prompt-agent/prompt-agent-mode
 import { getModelProviders } from '../execution/provider-request-utils.js';
 import { createPromptAgentModelMenus } from '../prompt-agent/prompt-agent-model-menu.js';
 import { canvasMcpSettingsCard, createCanvasMcpSettings } from './canvas-mcp-settings.js';
+import { revealSettingsContent } from './settings-navigation.js';
 import {
     readAutoCompactTokens, readCompactionModelId, readCompactionProviderId, readDiscardOverLimitContext,
     writeAutoCompactTokens, writeCompactionModelId, writeCompactionProviderId, writeDiscardOverLimitContext
@@ -168,6 +169,8 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
         list.replaceChildren(note, navigation, ...panels);
         const buttons = [...navigation.querySelectorAll('button')];
         const activate = (id, focus = false) => {
+            const previous = buttons.findIndex(button => button.dataset.settingsCategory === activeCategory);
+            const next = buttons.findIndex(button => button.dataset.settingsCategory === id);
             activeCategory = id;
             dialogs.closeGeneralSettingsHelpPopovers(list);
             buttons.forEach(button => {
@@ -177,6 +180,7 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
                 if (selected && focus) button.focus();
             });
             panels.forEach(panel => { panel.hidden = panel.dataset.settingsPane !== id; });
+            if (next !== previous) revealSettingsContent(panels[next], next > previous ? 'right' : 'left');
             const body = documentRef.getElementById('settings-body');
             if (body) body.scrollTop = 0;
         };

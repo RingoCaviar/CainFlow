@@ -22,6 +22,7 @@ export function bindParameterEntrance(panel, windowRef, state) {
             if ((preference?.matches && state.panelMotionFollowsSystem !== false) || panel.ownerDocument.documentElement.classList.contains('animations-disabled')
                 || (!menu && panel.dataset.mode !== 'normal') || !surface.animate) return;
             const above = placement === 'above';
+            if (menu) surface.dataset.placement = placement;
             surface.style.transformOrigin = above ? 'center bottom' : 'center top';
             // Orthographic rotation keeps fields on the same horizontal grid.
             // A top-layer menu can already be flush with the viewport margin.
@@ -30,13 +31,16 @@ export function bindParameterEntrance(panel, windowRef, state) {
                 const edgeSpace = above ? windowRef.innerHeight - surface.offsetTop - surface.offsetHeight : surface.offsetTop;
                 shift = Math.max(0, Math.min(4, edgeSpace - 12)) * (above ? 1 : -1);
             }
-            const start = menu
-                ? `translateY(${shift}px) rotateX(${above ? 4 : -4}deg) scaleY(.98)`
-                : 'rotateX(-6deg) scaleY(.98)';
-            entrance = surface.animate([
-                { transform: start },
-                { transform: 'none' }
-            ], { duration: menu ? 140 : 160, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+            const styles = windowRef.getComputedStyle(surface);
+            const frames = menu ? [
+                { transform: `translateY(${shift}px) var(--menu-fold-${above ? 'up' : 'down'})`, opacity: 0 },
+                { offset: .65, opacity: 1 },
+                { transform: 'none', opacity: 1 }
+            ] : [{ transform: 'rotateX(-6deg) scaleY(.98)' }, { transform: 'none' }];
+            entrance = surface.animate(frames, {
+                duration: Number.parseFloat(styles.getPropertyValue(menu ? '--surface-menu-duration' : '--surface-panel-duration') || (menu ? '140' : '160')),
+                easing: styles.getPropertyValue(menu ? '--menu-entry-easing' : '--surface-entry-easing').trim() || 'ease-out'
+            });
             entrance.id = menu ? 'node-parameter-menu-entrance' : 'node-parameter-entrance';
             entrance.onfinish = event => {
                 if (event.target === entrance) entrance = null;

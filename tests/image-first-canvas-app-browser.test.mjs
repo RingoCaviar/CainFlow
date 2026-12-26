@@ -743,8 +743,9 @@ test('model entry restores its fields after Escape and reopening', { timeout: 30
             }
             await dismissChoices(app);
             await key(app, 'Escape');
-            assert.equal(await app.evaluate(modelFieldsVisible), false);
+            assert.equal(await app.evaluate("document.getElementById('editor-first-parameter-settings').matches(':popover-open')"), false);
             assert.ok(await app.evaluate('document.activeElement === ' + element(modelEntry)), 'Escape returns from the menu to its button');
+            await app.waitFor('!(' + modelFieldsVisible + ')');
         }
         for (const entry of ['settings', 'more']) {
             await hitControl(app, '#image-parameter-panel .image-parameter-' + entry + '-entry');

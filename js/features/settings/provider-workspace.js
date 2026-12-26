@@ -1,6 +1,7 @@
 import { createHttpBridge } from '../model-api/index.js';
 import { onModelDelivery } from '../execution/model-runtime.js';
 import { addProviderModels, protocolControl, providerModels, renderProviderModels, updateProviderStatus } from './provider-models.js';
+import { revealSettingsContent } from './settings-navigation.js';
 import { commitCutover, previewCutover, saveAuthorizedSettings } from './model-cutover.js';
 import { bindSettingsCardOrder, createOrderHandle, moveSettingsCard } from './settings-card-order.js';
 
@@ -28,6 +29,7 @@ function importNotice(state, provider) {
 export function createProviderWorkspace(ctx, store, dialogs, models) {
     const { state, documentRef: doc, providersList, modelsList } = ctx;
     const panel = doc.getElementById('provider-connection');
+    const detail = panel.closest('.provider-detail');
     const bridge = createHttpBridge(ctx.fetchImpl);
     onModelDelivery(({ id, providerId, success }) => {
         const row = state.models.find(m => m.id === id && m.providerId === providerId);
@@ -201,9 +203,10 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
     }
 
     async function reveal(provider, copy) {
+        const requestRevision = revision;
         const { version, ...catalog } = catalogOf(provider);
         const { result, error } = await bridge({ action: 'revealProviderKey', data: { providerId: provider.id, catalog, version } });
-        if (provider !== current() || editing) return;
+        if (requestRevision !== revision || provider !== current() || editing) return;
         if (error || !result) return message('无法读取密钥，请重新填写。');
         if (copy) {
             await ctx.windowRef.navigator.clipboard.writeText(result);
@@ -295,6 +298,7 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
             toggle(id) {
                 expanded = expanded === id ? null : id;
                 renderModels();
+                if (expanded) revealSettingsContent(modelsList.querySelector('.provider-model-editor'), 'in-place');
                 focusModel(id);
             },
             change(group, replacement, task) {
@@ -379,15 +383,23 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         revision++;
         editing = false;
         draft = undefined;
-        panel.replaceChildren();
+        // Keep the outgoing form's geometry through dismissal, but discard its key immediately.
+        const key = panel.querySelector('[data-field=apikey]');
+        if (key) {
+            key.type = 'password';
+            key.value = key.value ? '••••••••' : '';
+        }
     }
 
     function select(id, modelId) {
         if (writing) return;
+        const previous = state.providers.findIndex(provider => provider.id === store.activeProviderId);
+        const next = state.providers.findIndex(provider => provider.id === id);
         reset();
         store.activeProviderId = id;
         expanded = modelId;
         render();
+        if (next !== previous) revealSettingsContent(detail, next > previous ? 'below' : 'above');
     }
 
     function render() {
@@ -400,7 +412,12 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
             button.innerHTML = '<svg aria-hidden="true"><use href="#icon-provider"/></svg>';
             button.append(provider.name || provider.endpoint);
             button.setAttribute('aria-current', String(provider === current()));
-            button.onclick = () => select(provider.id);
+            button.onclick = () => {
+                if (writing || provider === current()) return;
+                const restoreFocus = doc.activeElement === button;
+                select(provider.id);
+                if (restoreFocus) providersList.querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
+            };
             const row = doc.createElement('div');
             row.className = 'provider-order-row';
             row.dataset.orderId = provider.id;
@@ -423,6 +440,7 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         editing = true;
         store.activeProviderId = crypto.randomUUID();
         render();
+        revealSettingsContent(detail, 'below');
         panel.querySelector('input').focus();
     }
 

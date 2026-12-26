@@ -1,4 +1,5 @@
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
+import { leaveMenu, positionMenuAt } from '../ui/menu-motion.js';
 
 let menuSequence = 0;
 
@@ -69,7 +70,7 @@ export function createImageResultActions({ documentRef, source, getWorkflowId, o
         trigger.setAttribute('aria-haspopup', 'menu'); trigger.setAttribute('aria-expanded', 'false');
         const surfaces = getSurfaceCoordinator(documentRef), menuId = `image-result-actions-${++menuSequence}`;
         let menu;
-        const close = () => { menu?.remove(); menu = null; trigger.setAttribute('aria-expanded', 'false'); surfaces?.forgetPopover(menuId); };
+        const close = () => { leaveMenu(menu); menu = null; trigger.setAttribute('aria-expanded', 'false'); surfaces?.forgetPopover(menuId); };
         trigger.addEventListener('click', event => {
             event.stopPropagation();
             if (menu) { close(); return; }
@@ -79,10 +80,13 @@ export function createImageResultActions({ documentRef, source, getWorkflowId, o
                 item.textContent = label; item.setAttribute('role', 'menuitem'); item.dataset.resultAction = action;
                 item.addEventListener('click', event => { event.stopPropagation(); close(); void execute(action); }); menu.append(item);
             }
+            menu.dataset.menuPositioning = '';
             documentRef.body.append(menu);
             const rect = trigger.getBoundingClientRect(), view = documentRef.defaultView;
-            Object.assign(menu.style, { position: 'fixed', left: `${Math.max(6, Math.min(rect.right - 170, view.innerWidth - 176))}px`,
-                top: `${Math.max(6, rect.top > menu.offsetHeight + 12 ? rect.top - menu.offsetHeight - 6 : Math.min(rect.bottom + 6, view.innerHeight - menu.offsetHeight - 6))}px` });
+            const above = rect.top > menu.offsetHeight + 12;
+            const left = Math.max(6, Math.min(rect.right - 170, view.innerWidth - 176));
+            const top = Math.max(6, above ? rect.top - menu.offsetHeight - 6 : Math.min(rect.bottom + 6, view.innerHeight - menu.offsetHeight - 6));
+            positionMenuAt(menu, left, top, above ? 'above' : 'below');
             trigger.setAttribute('aria-expanded', 'true');
             surfaces?.openPopover(menuId, { element: menu, trigger, owner: element.closest('#prompt-agent-panel, #history-preview-modal, .fullscreen-overlay'), close });
             menu.addEventListener('keydown', event => {

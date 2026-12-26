@@ -1,18 +1,33 @@
-/* Roles share the same two durations across themes and motion preferences. */
+/* Timing belongs to the surface, independently of its theme. */
 :root {
     --surface-menu-duration: 140ms;
     --surface-panel-duration: 160ms;
+    --surface-exit-duration: 110ms;
     --surface-entry-easing: cubic-bezier(.2, 0, 0, 1);
+    --surface-exit-easing: cubic-bezier(.4, 0, 1, 1);
+    --menu-entry-easing: cubic-bezier(.2, .75, .23, 1);
+    --menu-ink-easing: cubic-bezier(.12, .9, .22, 1);
+    --menu-exit-easing: cubic-bezier(.32, 0, .68, .48);
+    --menu-fold-down: rotateX(-7deg) scaleY(.94);
+    --menu-fold-up: rotateX(7deg) scaleY(.94);
+    --menu-from-top: translateY(-4px) var(--menu-fold-down);
+    --menu-from-bottom: translateY(4px) var(--menu-fold-up);
 }
 @media (prefers-reduced-motion: reduce) {
     html:not(.panel-motion-ignore-system) {
         --surface-menu-duration: 0s;
         --surface-panel-duration: 0s;
+        --surface-exit-duration: 0s;
+    }
+    /* Dismissal sets an inline animation on the same notice. */
+    html:not(.panel-motion-ignore-system) #toast-container .toast {
+        animation-duration: 0s !important;
     }
 }
 html.animations-disabled {
     --surface-menu-duration: 0s;
     --surface-panel-duration: 0s;
+    --surface-exit-duration: 0s;
 }
 
 #winter-snow {
@@ -35,37 +50,44 @@ html.animations-disabled {
     to { opacity: 1; }
 }
 
-[data-surface-menu-open]:not(.node-select-panel, .image-parameter-settings-popup),
-.context-menu:not(.hidden),
-details[open] > :is(.toolbar-more-menu, .workflow-header-menu, .canvas-zoom-options),
+:where([data-surface-menu-open]:not(.node-select-panel, .image-parameter-settings-popup, .theme-menu-panel)),
 .search-open .canvas-node-search,
 .image-mention-preview,
 .image-compare-thumb-context-menu.active,
 .painter-color-panel.active,
 .node-concurrent-status-error-popover:not(.hidden),
 .text-node-reader:popover-open {
-    animation: surface-appear var(--surface-menu-duration) var(--surface-entry-easing);
+    animation: var(--surface-reveal, surface-appear) var(--surface-menu-duration) var(--surface-reveal-easing, var(--surface-entry-easing));
 }
 
+/* The ink arrives first, then the trailing edge settles against its anchor. */
 @keyframes surface-menu-hinge {
-    from { transform: translateY(var(--menu-entry-shift, 0px)) rotateX(var(--menu-entry-angle, 0deg)) scaleY(.98); }
-    to { transform: none; }
+    from { opacity: 0; transform: var(--menu-fold, var(--menu-from-top)); }
+    65% { opacity: 1; }
+    to { opacity: 1; transform: none; }
 }
 
-.surface-menu-hinge[data-surface-menu-open] {
-    --menu-entry-shift: -4px;
-    --menu-entry-angle: -4deg;
+:where(.surface-menu-hinge, [role="menu"], [role="listbox"], .node-select-panel, .context-menu, #canvas-run-scope,
+    .prompt-agent-resize-controls, .toolbar-more-menu, .workflow-header-menu, #provider-matches) {
+    --surface-reveal: surface-menu-hinge;
+    --surface-reveal-easing: var(--menu-entry-easing);
     transform-origin: center top;
-    animation: surface-menu-hinge var(--surface-menu-duration) var(--surface-entry-easing);
 }
-.surface-menu-hinge[data-placement="above"] {
-    --menu-entry-shift: 4px;
-    --menu-entry-angle: 4deg;
+/* A pointer can already be over an action when a context menu appears.
+   Keep its full-height list from scaling rows past that point. */
+.context-menu {
+    --menu-from-top: translateY(-3px);
+    --menu-from-bottom: translateY(3px);
+}
+:is(.surface-menu-hinge, .node-select-panel, .image-parameter-settings-popup, .context-menu, #canvas-run-scope, .prompt-agent-message-actions-menu)[data-placement="above"],
+.canvas-zoom-options, .prompt-agent-command-menu {
+    --menu-fold: var(--menu-from-bottom);
     transform-origin: center bottom;
 }
+:is(.context-menu, .prompt-agent-message-actions-menu)[data-placement="right"] { --menu-fold: translateX(-4px) scaleX(.97); transform-origin: left center; }
+:is(.context-menu, .prompt-agent-message-actions-menu)[data-placement="left"] { --menu-fold: translateX(4px) scaleX(.97); transform-origin: right center; }
 
-.prompt-agent-panel.active,
-.modal-overlay:not(.hidden, #history-preview-modal, .product-retouch-compare-dialog) > :first-child,
+.modal-overlay:not(.hidden, #settings-modal, .prompt-library-overlay, #history-preview-modal, .product-retouch-compare-dialog) > :first-child,
 #history-preview-modal:not(.hidden) > :is(.preview-action-dock, .preview-zoom-controls),
 .product-retouch-dialog-panel > :is(.product-retouch-dialog-switch, .product-retouch-dialog-close),
 .modal.active > .modal-content,
@@ -75,6 +97,104 @@ dialog[open]:not(.dialog-style-1),
 :is(.prompt-import-dialog, .fullscreen-description-dialog):not(.hidden) {
     animation: surface-appear var(--surface-panel-duration) var(--surface-entry-easing);
 }
+
+/* The overlay owns the fade. The sheet settles into the canvas.
+   Discrete display keeps the real content painted until the exit completes. */
+#settings-modal, .prompt-library-overlay, .prompt-agent-panel {
+    --sheet-duration: var(--surface-panel-duration);
+    --sheet-easing: var(--surface-entry-easing);
+    transition: opacity var(--sheet-duration) var(--sheet-easing),
+        display var(--sheet-duration) allow-discrete;
+}
+#settings-modal > .modal-panel {
+    /* Reveal the edge without moving drag handles or native picker anchors. */
+    clip-path: inset(0 round 12px);
+    transition: clip-path var(--sheet-duration) var(--sheet-easing);
+}
+.prompt-library-overlay > .prompt-library-panel {
+    transform-origin: center 30%;
+    transition: transform var(--sheet-duration) var(--sheet-easing);
+}
+:is(#settings-modal, .prompt-library-overlay).hidden,
+.prompt-agent-panel:not(.active) {
+    --sheet-duration: var(--surface-exit-duration);
+    --sheet-easing: var(--surface-exit-easing);
+    opacity: 0;
+    pointer-events: none;
+    interactivity: inert;
+}
+#settings-modal.hidden > .modal-panel { clip-path: inset(5px 7px 2px round 12px); }
+.prompt-library-overlay.hidden > .prompt-library-panel {
+    transform: translateY(7px) scale(.985);
+}
+@starting-style {
+    :is(#settings-modal, .prompt-library-overlay):not(.hidden),
+    .prompt-agent-panel.active { opacity: 0; }
+    #settings-modal:not(.hidden) > .modal-panel { clip-path: inset(8px 10px 4px round 12px); }
+    .prompt-library-overlay:not(.hidden) > .prompt-library-panel { transform: translateY(10px) scale(.985); }
+}
+
+/* Only the incoming page travels. Headers, the provider rail and scroll geometry
+   stay in place. The starting style is committed only for a navigation action. */
+#settings-modal :is(.settings-tab-pane, .general-settings-category, .provider-detail, .provider-model-editor) {
+    transition: opacity var(--surface-panel-duration) var(--surface-entry-easing),
+        translate var(--surface-panel-duration) var(--surface-entry-easing);
+}
+/* Native focus scrolling, pickers and drag handles need their resting coordinates. */
+#settings-modal :is(.settings-tab-pane, .general-settings-category, .provider-detail):is(:active, :focus-within) {
+    transition-property: opacity;
+}
+#settings-modal [data-settings-from] {
+    opacity: .45;
+    transition: none;
+}
+#settings-modal [data-settings-from="left"]  { translate: -14px 0; }
+#settings-modal [data-settings-from="right"] { translate: 14px 0; }
+#settings-modal [data-settings-from="above"] { translate: 0 -8px; }
+#settings-modal [data-settings-from="below"] { translate: 0 8px; }
+
+/* Native disclosures keep their summary still. The zoom menu opens upwards. */
+:is(.toolbar-more-shell, .workflow-header-more, .canvas-zoom-menu):not([open])::details-content {
+    transition: content-visibility var(--surface-exit-duration) allow-discrete;
+}
+:is(.toolbar-more-menu, .workflow-header-menu, .canvas-zoom-options, .theme-menu-panel, .context-menu,
+    .prompt-agent-command-menu, .prompt-agent-message-actions-menu, .prompt-agent-resize-controls, :where(#provider-matches)) {
+    animation: none;
+    transition: opacity var(--surface-menu-duration) var(--menu-ink-easing),
+        transform var(--surface-menu-duration) var(--menu-entry-easing),
+        display var(--surface-menu-duration) allow-discrete;
+}
+details:not([open]) > :is(.toolbar-more-menu, .workflow-header-menu, .canvas-zoom-options),
+:is(#theme-menu, .context-menu, .surface-menu-hinge, .prompt-agent-command-menu, .prompt-agent-message-actions-menu,
+    .prompt-agent-resize-controls, #provider-matches):is(.hidden, [hidden], [data-menu-leaving]),
+:is(.node-select-panel, .image-parameter-settings-popup, #canvas-run-scope)[popover]:not(:popover-open) {
+    opacity: 0;
+    transform: var(--menu-fold, var(--menu-from-top));
+    pointer-events: none;
+    interactivity: inert;
+    animation: none;
+    transition: opacity var(--surface-exit-duration) var(--menu-exit-easing),
+        transform var(--surface-exit-duration) var(--menu-exit-easing),
+        display var(--surface-exit-duration) allow-discrete, overlay var(--surface-exit-duration) allow-discrete;
+}
+:is(#context-menu, .context-menu, .prompt-agent-message-actions-menu)[data-menu-positioning] {
+    opacity: 0;
+    transform: var(--menu-fold, var(--menu-from-top));
+    transition: none;
+}
+@starting-style {
+    details[open] > :is(.toolbar-more-menu, .workflow-header-menu, .canvas-zoom-options),
+    :is(#theme-menu, .context-menu, .prompt-agent-command-menu, .prompt-agent-message-actions-menu,
+        .prompt-agent-resize-controls, #provider-matches):not(.hidden, [hidden]) {
+        opacity: 0;
+        transform: var(--menu-fold, var(--menu-from-top));
+    }
+}
+:is(.toolbar-more-shell, .canvas-zoom-menu) > summary > span[aria-hidden] {
+    display: inline-block;
+    transition: transform var(--surface-menu-duration) var(--menu-entry-easing);
+}
+.canvas-zoom-menu[open] > summary > span[aria-hidden] { transform: rotate(180deg); }
 
 @media (max-width: 760px) {
     .conversation-list-pane:not(.is-collapsed) {
@@ -94,7 +214,19 @@ body:has(.drawer-left.active, .help-panel.active) #floating-notices-container {
 }
 
 @supports (appearance: base-select) and selector(::picker(select)) {
-    .ui-select:open::picker(select) {
-        animation: surface-appear var(--surface-menu-duration) var(--surface-entry-easing);
+    :is(.ui-select, #image-parameter-panel select, #nodes-layer .node-body select)::picker-icon {
+        transition: transform var(--surface-menu-duration) var(--menu-entry-easing);
+    }
+    .ui-select:open::picker-icon { transform: rotate(225deg); }
+    :is(.ui-select, #image-parameter-panel select, #nodes-layer .node-body select):open::picker(select) {
+        transform-origin: center top;
+        animation: surface-menu-hinge var(--surface-menu-duration) var(--menu-entry-easing);
+    }
+    :is(.ui-select, #image-parameter-panel select, #nodes-layer .node-body select):not(:open)::picker(select) {
+        opacity: 0;
+        transform: var(--menu-from-top);
+        transform-origin: center top;
+        transition: opacity var(--surface-exit-duration) var(--menu-exit-easing), transform var(--surface-exit-duration) var(--menu-exit-easing),
+            display var(--surface-exit-duration) allow-discrete, overlay var(--surface-exit-duration) allow-discrete;
     }
 }

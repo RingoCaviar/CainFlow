@@ -33,7 +33,7 @@ export function createUserMessageActions({ documentRef, text, onResend, disabled
             dismiss();
             return;
         }
-        const { width, height } = menu.getBoundingClientRect();
+        const width = menu.offsetWidth, height = menu.offsetHeight;
         const bubble = trigger.closest('.prompt-agent-message-user').getBoundingClientRect();
         const edge = 8, gap = 4;
         const left = anchor.left - gap - width;
@@ -43,6 +43,7 @@ export function createUserMessageActions({ documentRef, text, onResend, disabled
         if (left >= edge) x = left;
         else if (right + width <= view.innerWidth - edge) x = right;
         else y = below + height <= view.innerHeight - edge || above < edge && view.innerHeight - bubble.bottom >= bubble.top ? below : above;
+        menu.dataset.placement = x === left ? 'left' : x === right ? 'right' : y === above ? 'above' : 'below';
         menu.style.left = `${Math.max(edge, Math.min(x, view.innerWidth - width - edge))}px`;
         menu.style.top = `${Math.max(edge, Math.min(y, view.innerHeight - height - edge))}px`;
     };

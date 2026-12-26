@@ -1,3 +1,5 @@
+import { finishMenuExit } from './menu-motion.js';
+
 // Coordinates existing window lifecycles; closing always uses the owning feature.
 const coordinators = new WeakMap();
 const MODALS = '.modal-overlay, .modal.active, .fullscreen-overlay, .history-fullscreen-overlay, .history-download-progress[open], .painter-overlay, .image-compare-advanced-overlay, .camera-control-editor-overlay, .dialog-style-1, .reference-image-count-dialog, .provider-models-dialog, .api-settings-help-dialog';
@@ -206,10 +208,13 @@ export function getSurfaceCoordinator(documentRef) {
             || [entry.trigger, ...entry.relatedTriggers].some(trigger => trigger?.matches('button, [aria-expanded], [aria-haspopup]:not([aria-haspopup="false"]), [data-submenu-target]') && trigger.contains(event.target)))) {
             closePopovers();
             const owner = modelessStack().findLast(([element]) => element.contains(event.target))?.[0];
-            // A direct action in another modeless editor should both raise it
-            // and work on the first click. Blank canvas still only dismisses.
+            // A click on a menu trigger switches menus in one gesture.
+            // Background canvas clicks only dismiss the current surface.
             if (owner) api.bringToFront(owner);
-            else if (!event.target.closest('#btn-prompt-agent')) { event.preventDefault(); event.stopImmediatePropagation(); suppressClick = true; }
+            else if (!event.target.closest('#btn-prompt-agent') && !(event.button === 0 &&
+                event.target.closest('summary, button[aria-haspopup="menu"], button[aria-haspopup="listbox"]'))) {
+                event.preventDefault(); event.stopImmediatePropagation(); suppressClick = true;
+            }
         } else if (!top) {
             const owner = modelessStack().findLast(([element]) => element.contains(event.target))?.[0]
                 || [...popovers.values()].find(entry => entry.element.contains(event.target))?.owner;
@@ -291,6 +296,7 @@ export function getSurfaceCoordinator(documentRef) {
             for (const [otherId, other] of [...popovers]) {
                 if (!ancestors.has(otherId) && other.parent !== id && otherId !== id) closePopover(otherId);
             }
+            finishMenuExit(documentRef);
             // Some registrations own a permanent toolbar or card containing the
             // trigger. Its flyout has its own surface; keep the owner stationary.
             if (!element.contains(trigger) && !element.hasAttribute('data-surface-menu-open')) {

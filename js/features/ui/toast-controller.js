@@ -22,9 +22,15 @@ export function createToastControllerApi({
             const searchTop = navigation.classList.contains('search-open')
                 ? search?.getBoundingClientRect().top ?? navigationTop
                 : navigationTop;
-            const zoomTop = zoomMenu?.open ? zoomOptions?.getBoundingClientRect().top ?? navigationTop : navigationTop;
-            const clearance = Math.max(0, Math.ceil(windowRef.innerHeight - Math.min(navigationTop, searchTop, zoomTop) + 12));
+            const baseTop = Math.min(navigationTop, searchTop);
+            const clearance = Math.max(0, Math.ceil(windowRef.innerHeight - baseTop + 12));
+            // Use the open menu's layout edge. Its painted edge is still unfolding.
+            const parent = zoomMenu?.open && zoomOptions?.offsetParent;
+            const zoomTop = parent
+                ? parent.getBoundingClientRect().top + parent.clientTop + zoomOptions.offsetTop - parent.scrollTop
+                : baseTop;
             documentRef.body.style.setProperty('--toast-canvas-bottom-offset', `${clearance}px`);
+            documentRef.body.style.setProperty('--toast-zoom-lift', `${Math.min(0, Math.floor(zoomTop - baseTop))}px`);
         };
         syncNavigationClearance();
         windowRef.addEventListener('resize', () => {

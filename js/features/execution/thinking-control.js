@@ -1,4 +1,5 @@
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
+import { finishMenuExit, leaveMenu } from '../ui/menu-motion.js';
 import { getThinkingCapability, resolveThinking } from './thinking-config.js';
 let sequence = 0;
 // DOM-only shared control. Callers own persistence and undo; refresh never writes.
@@ -20,9 +21,11 @@ export function createThinkingControl({ documentRef, parent, parentPopoverId = n
         surfaces?.forgetPopover(popoverId);
         onClose?.();
         host.open = false;
-        if (content.parentNode === documentRef.body) host.appendChild(content);
-        content.classList.remove('prompt-agent-thinking-menu', 'surface-menu-hinge');
-        content.removeAttribute('style');
+        if (content.parentNode === documentRef.body) leaveMenu(content, () => {
+            host.appendChild(content);
+            content.classList.remove('prompt-agent-thinking-menu', 'surface-menu-hinge');
+            content.removeAttribute('style');
+        });
         summary.setAttribute('aria-expanded', 'false');
     };
     const position = () => {
@@ -177,6 +180,7 @@ export function createThinkingControl({ documentRef, parent, parentPopoverId = n
     };
     host.addEventListener('toggle', () => {
         if (host.open) {
+            finishMenuExit(documentRef);
             refresh();
             if (compact) {
                 content.classList.add('prompt-agent-thinking-menu', 'surface-menu-hinge'); content.setAttribute('role', 'dialog'); content.setAttribute('aria-label', title); documentRef.body.appendChild(content);

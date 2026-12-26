@@ -85,7 +85,7 @@ html:root .node-picker-panel :is(.node-picker-result, .node-picker-close):is(:ho
     --dialog-muted-text: var(--text-secondary);
 }
 
-html:root :is(.context-menu, .theme-menu-panel) {
+html:root :is(.context-menu, .theme-menu-panel, .toolbar-more-menu, .workflow-header-menu, .canvas-zoom-options) {
     background: var(--menu-surface);
     border-color: var(--menu-border);
     box-shadow: var(--menu-shadow);

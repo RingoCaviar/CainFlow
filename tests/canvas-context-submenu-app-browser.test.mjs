@@ -121,7 +121,7 @@ test('Escape dismisses just one canvas menu level above the workflow sidebar, ev
     await withCanvasMenu(session, async app => {
         const escape = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 };
         const state = () => app.evaluate(`(() => {
-            const visible = id => document.getElementById(id).checkVisibility();
+            const visible = id => !document.getElementById(id).classList.contains('hidden');
             return {
                 submenu: visible('context-menu-image-nodes'),
                 menu: visible('context-menu'),
@@ -152,7 +152,7 @@ test('Escape dismisses just one canvas menu level above the workflow sidebar, ev
 test('Escape returns from workflow actions to the same row and leaves the sidebar open', { timeout: 30000 }, async t => {
     const { session, calls } = await startRelay(t);
     await withCanvasMenu(session, async app => {
-        const visible = selector => app.evaluate(`!!document.querySelector('${selector}')?.checkVisibility()`);
+        const visible = selector => app.evaluate(`!!document.querySelector('${selector}:not(.hidden)')?.checkVisibility()`);
         const focused = selector => app.evaluate(`document.activeElement.matches('${selector}')`);
         const escape = () => press(app, 'Escape', 27);
         const summary = '#workflow-header-more summary';
@@ -215,7 +215,7 @@ test('Escape returns to the invoking node or canvas without creating a node or c
         const input = '#connection-create-popup input';
         const feedback = () => app.evaluate(`({
             picker: document.getElementById('connection-create-popup').checkVisibility(),
-            menu: document.getElementById('context-menu').checkVisibility(),
+            menu: !document.getElementById('context-menu').classList.contains('hidden'),
             focus: document.activeElement.id,
             nodes: [...document.querySelectorAll('#nodes-layer > .node')].map(node => node.id).sort(),
             connections: [...document.querySelectorAll('#connections-svg path[data-conn-id]')].map(line => line.dataset.connId),
@@ -310,6 +310,7 @@ test('Escape prioritizes IME, native pickers, search and confirmation inside set
             assert.deepEqual(await settings(), { ...search, dropdown: false, focus: 'remove' });
         }
         await escape();
+        await app.waitFor("!document.querySelector('#settings-modal').checkVisibility()");
         assert.deepEqual(await settings(), { ...search, modal: false, dropdown: false, focus: 'btn-settings' });
         assert.deepEqual(calls, []);
     });
@@ -359,7 +360,8 @@ test('canvas menu supports keyboard actions and returns focus through nested men
         await press(app, 'ContextMenu', 93);
         assert.equal(await app.evaluate("document.getElementById('context-menu').checkVisibility()"), true);
         await press(app, 'Tab', 9);
-        assert.equal(await app.evaluate("document.getElementById('context-menu').checkVisibility()"), false);
+        assert.ok(await app.evaluate("document.getElementById('context-menu').classList.contains('hidden')"));
+        await app.waitFor("!document.getElementById('context-menu').checkVisibility()");
 
         await openMenu(app, canvasPoint);
         await press(app, 'End', 35);

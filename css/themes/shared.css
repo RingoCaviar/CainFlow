@@ -49,7 +49,7 @@ html:root #toolbar #btn-theme-toggle {
     right: 8px;
     flex-shrink: 0;
     opacity: 0.72;
-    transition: transform var(--transition), opacity var(--transition);
+    transition: transform var(--surface-menu-duration) var(--menu-entry-easing), opacity var(--surface-menu-duration) var(--menu-ink-easing);
 }
 
 #btn-theme-toggle [data-role="theme-toggle-label"] {
@@ -131,11 +131,20 @@ html:root #toolbar #btn-theme-toggle {
     height: 16px;
     flex-shrink: 0;
     opacity: 0;
-    transition: opacity var(--transition);
+    transition: opacity var(--surface-menu-duration) var(--menu-ink-easing);
 }
 
 .theme-menu-item.is-active .theme-menu-item-check {
     opacity: 1;
+}
+
+.theme-menu-panel:not(.hidden) .is-active .theme-menu-item-check path {
+    stroke-dasharray: 1;
+    animation: theme-check-in var(--surface-menu-duration) var(--menu-entry-easing);
+}
+@keyframes theme-check-in {
+    from { stroke-dashoffset: 1; }
+    to { stroke-dashoffset: 0; }
 }
 
 :root:is([data-app-theme="dark"], [data-app-theme="pro"], [data-app-theme="glass-dark"]) .theme-menu-panel {

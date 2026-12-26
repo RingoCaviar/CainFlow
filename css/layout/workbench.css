@@ -24,6 +24,9 @@
     background: color-mix(in srgb, var(--panel-bg-strong) 92%, var(--panel-primary-action-bg));
     box-shadow: var(--panel-shadow-soft);
 }
+#canvas-navigation:has(.canvas-zoom-menu[open]) {
+    z-index: var(--layer-menu);
+}
 .canvas-viewport-tools { display: contents; }
 #canvas-navigation.has-space-for-run-scope:has(> .canvas-run-scope-trigger:not([hidden])) {
     align-items: stretch;
@@ -397,7 +400,6 @@ body:has(> #canvas-run-scope:popover-open input[value="target-node"]:checked) #n
     --floating-notices-workflow-width: min(420px, calc(100% - (var(--workflow-sidebar-width, 320px) + 34px)));
     --toast-right-offset: 20px;
     --toast-bottom-offset: 20px;
-    --toast-settings-bottom-offset: clamp(128px, 18vh, 220px);
     --workbench-frame-border: var(--panel-border, var(--border-subtle));
     --workbench-canvas-border: color-mix(in srgb, var(--workbench-frame-border) 82%, transparent);
 }
@@ -434,6 +436,7 @@ body {
 
 #toolbar:hover,
 #toolbar:has(:focus-visible),
+#toolbar:has(details[open]),
 #toolbar:has(.btn.active:not(#btn-prompt-agent)),
 #toolbar:has([aria-expanded="true"]:not(#btn-prompt-agent)),
 body.toolbar-peek-active #toolbar,
@@ -516,8 +519,7 @@ body.toolbar-pinned #toolbar {
  * - Keep avoidance state on body-level custom properties so floating notices and toasts read one source of truth.
  * - New left-edge drawers or help panels with top-left close/actions should extend
  *   --floating-notices-left-offset / --floating-notices-width-limit via body:has(#panel.active).
- * - New bottom-right modal footer actions should extend --toast-bottom-offset via the modal's visible state
- *   selector, for example body:has(#modal:not(.hidden)) or body:has(#modal.active).
+ * - Settings keeps the notification stack at its canvas anchor and receives pointer input through it.
  * - Canvas navigation sets --toast-canvas-bottom-offset from its measured top edge, including expanded search.
  * - If a legacy direct-positioning selector still overrides the variable result, add one bridge rule here on the
  *   real container instead of scattering new hard-coded offsets back into legacy modules or feature-local CSS.
@@ -564,10 +566,21 @@ body.toolbar-pinned {
     pointer-events: none;
     right: var(--toast-right-offset);
     bottom: max(var(--toast-bottom-offset), var(--toast-canvas-bottom-offset, 0px));
+    translate: 0 var(--toast-zoom-lift, 0px);
+    /* Give the closing zoom list time to clear before the notice returns. */
+    --toast-zoom-transition: translate var(--surface-menu-duration, 0s) var(--menu-entry-easing, ease-out) var(--surface-exit-duration, 0s);
+    /* Keep feedback above the sheet until its closing fade finishes. */
+    --toast-layer-transition: z-index 0s var(--surface-exit-duration, 0s);
     transition:
         top var(--motion-standard),
         right var(--motion-standard),
-        left var(--motion-standard);
+        left var(--motion-standard),
+        var(--toast-zoom-transition),
+        var(--toast-layer-transition);
+}
+
+body:has(.canvas-zoom-menu[open]) #toast-container {
+    --toast-zoom-transition: translate var(--surface-menu-duration, 0s) var(--menu-entry-easing, ease-out);
 }
 
 #toast-container .toast {
@@ -605,7 +618,7 @@ body:has(#prompt-agent-panel.active) #floating-notices-container {
 body:has(#prompt-agent-panel.active) #toast-container {
     max-width: max(0px, calc(100% - var(--toast-right-offset) - 16px));
     /* Track resizing immediately, without sweeping across the Agent surface. */
-    transition: none;
+    transition: var(--toast-zoom-transition), var(--toast-layer-transition);
     overflow: hidden;
 }
 
@@ -621,6 +634,7 @@ body:has(#prompt-agent-panel.active) #toast-container .toast-message {
 
 /* Right drawers own their viewport edge. Keep feedback visible on the canvas side. */
 body:has(#history-sidebar.active, #log-drawer.active, #asset-kit-drawer.active) #toast-container {
+    --toast-zoom-lift: 0px;
     right: auto;
     left: 20px;
     bottom: var(--toast-bottom-offset);
@@ -650,8 +664,8 @@ body:has(#workflow-sidebar.active) #toolbar + #main-layout #canvas-container #fl
     width: var(--floating-notices-workflow-width);
 }
 
-body:has(#settings-modal:not(.hidden)) {
-    --toast-bottom-offset: var(--toast-settings-bottom-offset);
+#settings-modal:not(.hidden) ~ #toast-container {
+    --toast-layer-transition: z-index 0s;
 }
 
 #selection-box {

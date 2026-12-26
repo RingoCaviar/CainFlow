@@ -812,6 +812,16 @@
     width: 1105px;
 }
 
+#settings-modal #settings-body {
+    min-height: 0;
+    max-height: none;
+    scroll-padding-block: 4px;
+}
+
+#settings-modal .modal-footer {
+    flex: none;
+}
+
 .settings-navigation {
     display: flex;
     align-items: stretch;

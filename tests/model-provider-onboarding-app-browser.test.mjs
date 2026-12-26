@@ -228,7 +228,8 @@ test('manual model keeps independent capabilities and exact identity across relo
         assert.equal(await app.evaluate("document.querySelector('select[data-task=chat]').value"), 'openai-chat');
         assert.equal(await app.evaluate("document.querySelector('select[data-task=image]').value"), '');
         await click('#settings-close');
-        assert.equal(await app.evaluate("document.querySelector('#settings-modal').checkVisibility()"), false);
+        assert.ok(await app.evaluate("document.querySelector('#settings-modal').inert"));
+        await app.waitFor("!document.querySelector('#settings-modal').checkVisibility()");
     });
 });
 

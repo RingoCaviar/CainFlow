@@ -92,7 +92,15 @@ html:root #settings-modal .footer-right {
     flex: 0 0 auto;
     flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
+    margin-inline-start: auto;
+    max-inline-size: 100%;
     gap: 8px;
+}
+
+#settings-modal .settings-transfer-actions {
+    display: flex;
+    gap: inherit;
 }
 
 html:root #settings-modal :is(.api-config-card, .general-settings-card),
@@ -120,7 +128,7 @@ html:root #settings-modal.modal-overlay .modal-tabs {
 
 html:root #settings-modal.modal-overlay .modal-tab-btn {
     color: var(--settings-dialog-muted-text);
-    transition: background 140ms ease, color 140ms ease;
+    transition: background var(--surface-menu-duration) ease, color var(--surface-menu-duration) ease;
 }
 
 html:root #settings-modal.modal-overlay .modal-tab-btn::after {
@@ -131,7 +139,7 @@ html:root #settings-modal.modal-overlay .modal-tab-btn::after {
     height: 2px;
     border-radius: 0;
     transform: none;
-    transition: background 140ms ease, opacity 140ms ease;
+    transition: background var(--surface-menu-duration) ease, opacity var(--surface-menu-duration) ease;
 }
 
 html:root #settings-modal.modal-overlay .modal-tab-btn.active::after {

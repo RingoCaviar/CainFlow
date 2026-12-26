@@ -61,6 +61,7 @@
 
 #toolbar:hover,
 #toolbar:has(:focus-visible),
+#toolbar:has(details[open]),
 #toolbar:has(.btn.active:not(#btn-prompt-agent)),
 #toolbar:has([aria-expanded="true"]:not(#btn-prompt-agent)),
 #toolbar:has(#btn-stop:not([hidden])),
@@ -68,7 +69,6 @@ body.toolbar-peek-active #toolbar,
 body.toolbar-pinned #toolbar {
     transform: translateY(0);
     opacity: 1;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
 }
 
 body.preview-active #toolbar {
@@ -82,6 +82,7 @@ body.preview-active #toolbar {
 
 #toolbar:hover::after,
 #toolbar:has(:focus-visible)::after,
+#toolbar:has(details[open])::after,
 #toolbar:has(.btn.active:not(#btn-prompt-agent))::after,
 #toolbar:has([aria-expanded="true"]:not(#btn-prompt-agent))::after,
 #toolbar:has(#btn-stop:not([hidden]))::after,
@@ -91,7 +92,7 @@ body.toolbar-pinned #toolbar::after {
     transform: translateX(-50%) scaleX(0.72);
 }
 
-html[data-app-theme] body:not(.toolbar-pinned):not(.toolbar-peek-active) #toolbar:not(:hover):not(:has(:focus-visible, .btn.active:not(#btn-prompt-agent), [aria-expanded="true"]:not(#btn-prompt-agent), #btn-stop:not([hidden]))) {
+html[data-app-theme] body:not(.toolbar-pinned):not(.toolbar-peek-active) #toolbar:not(:hover):not(:has(:focus-visible, details[open], .btn.active:not(#btn-prompt-agent), [aria-expanded="true"]:not(#btn-prompt-agent), #btn-stop:not([hidden]))) {
     box-shadow: none;
 }
 

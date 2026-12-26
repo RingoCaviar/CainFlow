@@ -205,7 +205,10 @@
     translate: calc(-100% - 24px) 0;
     opacity: 0;
     pointer-events: none;
-    transition: opacity var(--surface-panel-duration, 160ms) var(--surface-entry-easing, ease-out);
+    /* Leave the closing drawer painted until it fades, then park it offscreen. */
+    interactivity: inert;
+    transition: opacity var(--surface-exit-duration) var(--surface-exit-easing),
+        translate 0s var(--surface-exit-duration);
 }
 
 .help-panel {
@@ -219,6 +222,8 @@
     translate: none;
     opacity: 1;
     pointer-events: auto;
+    interactivity: auto;
+    transition: opacity var(--surface-panel-duration) var(--surface-entry-easing);
 }
 
 .help-close-btn {

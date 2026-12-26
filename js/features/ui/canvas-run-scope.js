@@ -121,6 +121,7 @@ export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, ge
         panel.style.width = `${width}px`;
         panel.style.left = `${Math.max(12, Math.min(anchor.left, windowRef.innerWidth - 12 - width))}px`;
         const below = opener !== trigger && windowRef.innerHeight - anchor.bottom > anchor.top;
+        panel.dataset.placement = below ? 'below' : 'above';
         panel.style.top = below ? `${anchor.bottom + 8}px` : 'auto';
         panel.style.bottom = below ? 'auto' : `${windowRef.innerHeight - anchor.top + 10}px`;
         panel.style.maxHeight = `${Math.max(32, below ? windowRef.innerHeight - anchor.bottom - 20 : anchor.top - 22)}px`;

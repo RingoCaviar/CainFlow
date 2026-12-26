@@ -118,7 +118,8 @@ test('seven themes preserve model routes and ordered reference disclosures in co
             assert.ok(await focusIs('#prompt-agent-model + button'));
             await key(app, 'Escape');
             assert.ok(await focusIs(modelToggle));
-            assert.equal(await visible(modelSettings), false);
+            assert.ok(await app.evaluate(`document.querySelector('${modelSettings}').hidden`));
+            await app.waitFor(`!document.querySelector('${modelSettings}').checkVisibility()`);
 
             await nativeClick(app, draftToggle);
             assert.deepEqual(await motion(gallery), ['surface-appear', '0.14s'], theme);

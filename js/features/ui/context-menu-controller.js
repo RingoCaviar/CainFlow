@@ -3,6 +3,7 @@
  */
 import { hasRunningEndpoint } from '../media/utils/ui-state-helpers.js';
 import { createNodePicker } from './node-picker.js';
+import { positionMenuAt } from './menu-motion.js';
 import {
     canEnableNodeBypass,
     canEnableNodeFreeze,
@@ -1168,6 +1169,7 @@ export function createContextMenuControllerApi({
         const padding = 8;
         menu.style.left = `${clientX}px`;
         menu.style.top = `${clientY}px`;
+        if (menu.classList.contains('hidden')) menu.dataset.menuPositioning = '';
         menu.classList.remove('hidden');
 
         const rect = menu.getBoundingClientRect();
@@ -1176,8 +1178,7 @@ export function createContextMenuControllerApi({
         // The opening animation scales the visual bounds without changing the menu's layout size.
         const nextLeft = Math.max(padding, Math.min(clientX, viewportWidth - (menu.offsetWidth || rect.width) - padding));
         const nextTop = Math.max(padding, Math.min(clientY, viewportHeight - (menu.offsetHeight || rect.height) - padding));
-        menu.style.left = `${nextLeft}px`;
-        menu.style.top = `${nextTop}px`;
+        positionMenuAt(menu, nextLeft, nextTop, nextTop < clientY - padding ? 'above' : 'below');
     }
 
     function positionSubmenu(submenu, trigger) {
@@ -1185,23 +1186,27 @@ export function createContextMenuControllerApi({
 
         const padding = 8;
         const gap = 6;
+        // Position a rapidly opened child against the parent's resting bounds.
+        trigger.closest('.context-menu')?.getAnimations().find(animation => animation.transitionProperty === 'transform')?.finish();
         const triggerRect = trigger.getBoundingClientRect();
         const viewportWidth = documentRef.defaultView?.innerWidth || documentRef.documentElement.clientWidth || 0;
         const viewportHeight = documentRef.defaultView?.innerHeight || documentRef.documentElement.clientHeight || 0;
 
         submenu.style.left = `${triggerRect.right + gap}px`;
         submenu.style.top = `${triggerRect.top}px`;
+        if (submenu.classList.contains('hidden')) submenu.dataset.menuPositioning = '';
         submenu.classList.remove('hidden');
 
         const rect = submenu.getBoundingClientRect();
-        const hasRoomRight = triggerRect.right + gap + rect.width <= viewportWidth - padding;
+        const width = submenu.offsetWidth || rect.width;
+        const height = submenu.offsetHeight || rect.height;
+        const hasRoomRight = triggerRect.right + gap + width <= viewportWidth - padding;
         const nextLeft = hasRoomRight
             ? triggerRect.right + gap
-            : Math.max(padding, triggerRect.left - rect.width - gap);
-        const nextTop = Math.max(padding, Math.min(triggerRect.top, viewportHeight - rect.height - padding));
+            : Math.max(padding, triggerRect.left - width - gap);
+        const nextTop = Math.max(padding, Math.min(triggerRect.top, viewportHeight - height - padding));
 
-        submenu.style.left = `${nextLeft}px`;
-        submenu.style.top = `${nextTop}px`;
+        positionMenuAt(submenu, nextLeft, nextTop, hasRoomRight ? 'right' : 'left');
     }
 
     function openContextSubmenu(trigger) {
