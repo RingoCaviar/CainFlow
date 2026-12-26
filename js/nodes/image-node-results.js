@@ -154,7 +154,10 @@ export function createImageNodeResults({ state, documentRef, createActions = () 
             })().finally(() => view.thumbnailRequests.delete(slot)));
             return view.thumbnailRequests.get(slot);
         };
-        const actions = createActions({ name: `${node.customTitle || '生成结果'} ${index + 1}`, assetKey,
+        const actions = createActions({
+            // The card can be renamed without recreating its result buttons.
+            get name() { return `${node.customTitle || '生成结果'} ${index + 1}`; },
+            assetKey,
             sourceNodeId: nodeId, sourcePort: 'image', sourceImageIndex: index, isCurrent, readOriginal,
             readPreviewBatch: count > 1 ? readPreviewBatch : undefined,
             restoreFocus: () => documentRef.getElementById(`${nodeId}-image-results`)?.querySelector('[data-result-action=preview]')?.focus({ preventScroll: true }) });

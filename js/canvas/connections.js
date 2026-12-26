@@ -11,7 +11,8 @@ import {
     applyReferenceImagePorts,
     getNextInputConnectionOrder,
     isMultiConnectionInput,
-    MAX_REFERENCE_IMAGE_COUNT
+    MAX_REFERENCE_IMAGE_COUNT,
+    REFERENCE_IMAGES_PORT
 } from '../nodes/reference-image-ports.js';
 import {
     getGenerationNodeInputConnectionPolicy,
@@ -2617,7 +2618,9 @@ export function createConnectionsApi({
             return;
         }
         const checked = check(candidate.target);
-        const text = describeConnectionIntent(checked);
+        const appendsReference = !checked.error && !checked.rewiredConnection && checked.toPort === REFERENCE_IMAGES_PORT
+            && checked.isMultiConnection && checked.inputConnections.length > 0;
+        const text = appendsReference ? '追加参考图，保留已有图片' : describeConnectionIntent(checked);
         if (connectionHint?.layout === layout && connectionHint.center === candidate.center &&
             connectionHint.text === text && connectionHint.blocked === Boolean(checked.error)) return;
         if (!connectionHint) {

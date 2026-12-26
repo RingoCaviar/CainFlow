@@ -205,6 +205,16 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         dragHandle.hidden = heightHandle.hidden = cornerHandle.hidden = !expanded;
         if (header.parentNode !== panel) panel.prepend(header);
     }
+    // A running image adds controls under the preview. Keep the editor on
+    // the same side if its auto-sized prompt can give up a few lines.
+    function measurePromptShrink() {
+        if (editor.current.type !== 'ImageGenerate') return 0;
+        const prompt = editor.current?.parameterRoot?.querySelector('.image-generate-prompt');
+        if (!prompt?.offsetHeight || prompt.style.height) return 0;
+        const minimum = parseFloat(windowRef.getComputedStyle(prompt).minHeight);
+        return Number.isFinite(minimum) && minimum > 0 ? Math.max(0, prompt.offsetHeight - Math.ceil(minimum)) : 0;
+    }
+
     function sizePrompt() {
         if (windowRef.CSS?.supports('field-sizing', 'content')) return;
         const prompt = editor.current?.parameterRoot?.querySelector('.image-generate-prompt');
@@ -423,7 +433,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             // Keep a field and footer usable. URL replacement needs its apply action inside the scroll area.
             const minHeight = Math.min(height, fixedHeight + 64);
             const fallbackHeight = panel.dataset.importMode === 'url' ? height : Math.min(height, fixedHeight + 140);
-            return { height, minHeight, fallbackHeight, ports: readNeighborObstacles() };
+            return { height, promptShrink: measurePromptShrink(), minHeight, fallbackHeight, ports: readNeighborObstacles() };
         }, canvas);
         applyOrdinaryPlacement(placement);
         sizePrompt();

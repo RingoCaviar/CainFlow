@@ -763,6 +763,10 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                 universal.dataset.nodeId = node.id; universal.dataset.port = 'auto';
                 universal.dataset.type = 'any'; universal.dataset.direction = 'input';
                 universal.innerHTML = '<div class="port-dot type-any"></div><span class="port-label">输入</span>';
+                if (node.type === 'ImageGenerate') {
+                    universal.title = '输入文字作为提示词，接入图片作为参考图。多张参考图依次添加，保留已连的图片。';
+                    universal.setAttribute('aria-description', universal.title);
+                }
                 inputSection.prepend(universal);
             }
             bindPorts(inputSection);

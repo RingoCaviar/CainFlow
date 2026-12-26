@@ -63,10 +63,24 @@ function fixture(data, { withObserver = true } = {}) {
         render: () => results.render(node.id),
         visibility: isIntersecting => notify([{ target: host, isIntersecting }]),
         readOriginal: () => latestActions.readOriginal(),
+        resultName: () => latestActions.name,
         image: () => find(host, item => item.tag === 'img'),
         preview: () => find(host, item => item.className === 'image-node-result-preview')
     };
 }
+
+test('a generated result takes its current card title and original slot when downloaded after renaming', () => {
+    const view = fixture({ imageCount: 2, mediaAssetKeys: ['media:first', 'media:second'] });
+    view.node.imagePreviewIndex = 1;
+    view.render();
+    assert.equal(view.resultName(), '生成结果 2');
+    view.node.customTitle = '05 B 换男脸';
+    assert.equal(view.resultName(), '05 B 换男脸 2');
+    view.node.customTitle = '红发 B';
+    assert.equal(view.resultName(), '红发 B 2');
+    delete view.node.customTitle;
+    assert.equal(view.resultName(), '生成结果 2');
+});
 
 test('offscreen generated previews defer the selected asset while original actions can still read it', async () => {
     const view = fixture({ imageCount: 2, mediaAssetKeys: ['media:first', 'media:second'] });

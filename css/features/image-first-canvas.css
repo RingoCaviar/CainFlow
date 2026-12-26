@@ -297,6 +297,15 @@ html:root #canvas-container .image-first-card:not(.selected):is(:focus-visible, 
 @media (hover: hover) {
     html:root #canvas-container .image-first-card:not(.selected):hover > .image-first-card-name { display: block; }
 }
+
+/* When card controls appear above the result, leave this strip clear.
+   Preserve the accumulated snow so it returns with the idle card. */
+.node:is(.image-first-card, .node-text).selected > .winter-snow-cap,
+.image-first-card:is(:focus-visible, :has(:focus-visible)) > .winter-snow-cap { visibility: hidden; }
+@media (hover: hover) {
+    .image-first-card:hover > .winter-snow-cap { visibility: hidden; }
+}
+
 .node:is(.image-first-card, .node-text) > .node-header .node-header-color { display: none; }
 .node:is(.image-first-card, .node-text) > .node-header .header-right { flex-shrink: 0; }
 .node:is(.image-first-card, .node-text) > .node-header .header-right button { opacity: .8; }
@@ -2336,6 +2345,26 @@ html:root #canvas-container .node.node-text .text-node-editor:not(:focus) { scro
     padding: var(--parameter-inset) var(--parameter-inset) var(--parameter-spacing);
 }
 .image-parameter-panel[data-node-type="ImageGenerate"] .image-first-parameter-content.node-body { gap: var(--parameter-spacing); }
+
+/* The editor sits in the remaining space after fixed actions. Only an auto-sized
+   prompt may give up lines, keeping the reference order in view as text grows. */
+.image-parameter-panel[data-node-type="ImageGenerate"][data-mode="normal"] .image-parameter-scroll:has(.image-generate-prompt) {
+    display: flex;
+    flex-direction: column;
+}
+.image-parameter-panel[data-node-type="ImageGenerate"][data-mode="normal"] .image-parameter-scroll > :not(.image-first-parameter-content.node-body),
+.image-parameter-panel[data-node-type="ImageGenerate"][data-mode="normal"] .image-first-parameter-content.node-body > :not(.image-node-prompt-field) { flex-shrink: 0; }
+.image-parameter-panel[data-node-type="ImageGenerate"][data-mode="normal"] .image-first-parameter-content.node-body:has(.image-generate-prompt) { flex-shrink: 1; }
+.image-parameter-panel[data-node-type="ImageGenerate"][data-mode="normal"] .image-node-prompt-field:has(.image-generate-prompt) {
+    min-height: calc(2lh + 14px);
+    font-size: 15px;
+    line-height: 1.55;
+}
+.image-parameter-panel[data-node-type="ImageGenerate"][data-mode="normal"] .image-node-prompt-field .image-generate-prompt {
+    flex-shrink: 1;
+    overflow-y: auto;
+}
+.image-parameter-panel[data-node-type="ImageGenerate"][data-mode="normal"] .image-node-prompt-field:has(.image-generate-prompt[style*="height:"]) { flex-shrink: 0; }
 .image-parameter-panel[data-node-type="ImageGenerate"] .image-node-prompt-field textarea { padding-inline: 12px; font-size: 15px; line-height: 1.55; }
 .image-parameter-panel .image-parameter-more-entry {
     display: flex; align-items: center; justify-content: center; box-sizing: border-box;

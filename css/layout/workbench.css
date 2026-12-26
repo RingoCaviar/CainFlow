@@ -539,6 +539,11 @@ body.toolbar-pinned {
     --floating-notices-top-offset: calc(var(--toolbar-height, 48px) + 12px);
 }
 
+/* A lone network hint should not jump over cards whenever Run reveals the toolbar. */
+#floating-notices-container:has(> .network-proxy-notice:not(.hidden)):not(:has(> .floating-notice:not(.hidden, .network-proxy-notice))) {
+    --floating-notices-top-offset: calc(var(--toolbar-height, 48px) + 12px);
+}
+
 #toast-container {
     pointer-events: none;
     right: var(--toast-right-offset);

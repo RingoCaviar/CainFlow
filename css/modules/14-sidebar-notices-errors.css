@@ -126,6 +126,15 @@
     flex: 0 0 auto;
 }
 
+/* Keep mode, settings and help readable in the available canvas gutter. */
+.network-proxy-notice {
+    width: fit-content;
+    gap: 6px;
+    padding: 4px 8px;
+    flex-wrap: wrap;
+}
+.network-proxy-notice .update-canvas-notice-title { white-space: normal; overflow-wrap: anywhere; }
+
 .network-proxy-notice .notice-icon {
     background: color-mix(in srgb, var(--accent-orange) 14%, transparent);
     color: var(--text-warning);

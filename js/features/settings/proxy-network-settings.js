@@ -223,7 +223,7 @@ export function createProxyNetworkSettings({ ctx, store, dialogs }) {
 
     function showNetworkProxyMismatchNotice(result) {
         if (!floatingNoticesApi) return;
-        const checkedTarget = result?.checkedTarget || '国外网络';
+        const proxyDetected = result?.effectiveMode === 'proxy';
         floatingNoticesApi.upsertNotice({
             id: constants.networkProxyNoticeId,
             priority: 25,
@@ -232,8 +232,7 @@ export function createProxyNetworkSettings({ ctx, store, dialogs }) {
             icon: '!',
             clickable: true,
             onClick: () => dialogs.renderNetworkProxyHintDialog(),
-            title: ['请注意网络设置'],
-            meta: ['检测到当前会以 ', { tag: 'span', text: result?.effectiveMode === 'proxy' ? '代理/透明代理' : '直连' }, ' 模式访问 ', { tag: 'span', text: checkedTarget }, '。这条链路和真实 API 请求一致。点击查看说明。'],
+            title: [proxyDetected ? '检测到网络代理' : '检测到网络直连'],
             actions: [
                 {
                     id: 'btn-network-proxy-hint-details',

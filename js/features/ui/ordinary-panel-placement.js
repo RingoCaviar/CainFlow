@@ -53,7 +53,7 @@ function chooseFallbackPosition(columns, rows, width, height, ports, dx, dy) {
     }
     return best;
 }
-export function solvePlacement({ rect, footprint, bounds, preferredWidth, height, minHeight, fallbackHeight, ports, fixedSize }, dx = 0, dy = 0) {
+export function solvePlacement({ rect, footprint, bounds, preferredWidth, height, minHeight, promptShrink = 0, fallbackHeight, ports, fixedSize }, dx = 0, dy = 0) {
     const gap = 12;
     const below = Math.max(bounds.top, footprint.bottom + dy + gap);
     const above = Math.min(bounds.bottom, footprint.top + dy - gap);
@@ -71,7 +71,7 @@ export function solvePlacement({ rect, footprint, bounds, preferredWidth, height
     let detached = false, vertical = true;
     const centered = clamp(rect.left + dx + rect.width / 2 - width / 2, bounds.left, bounds.right - width);
     let left = centered;
-    if (belowRoom >= height) {
+    if (belowRoom >= height - promptShrink) {
         top = below;
         maxHeight = belowRoom;
     } else if (sideRoom >= width || compactSideFitsBetter) {

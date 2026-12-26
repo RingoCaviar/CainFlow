@@ -72,6 +72,11 @@ test('startup results finish and cache during each canvas interaction without ch
         stop(h.state);
         h.tick();
         assert.deepEqual(h.presentations.map(item => item.kind), ['toast', 'notice', 'toast'], name);
+        const notice = h.presentations[1].notice;
+        assert.match(notice.title.join(''), /代理|直连/);
+        assert.equal(notice.meta, undefined, 'the compact canvas hint fits in one line');
+        assert.equal(notice.actions.length, 2);
+        assert.equal(notice.dismissible, true);
         assert.equal(h.timers.size, 0, `${name}: no timer survives completed presentation`);
         assert.equal(h.tick(), 0, name);
     }

@@ -59,9 +59,11 @@ function harness(ports = [
         connections: [], nodes,
         runningNodeIds: new Set(['running'])
     };
+    const hint = { style: {}, classList: classList(), setAttribute() {}, remove() {}, offsetWidth: 128, offsetHeight: 36 };
     const api = createConnectionsApi({
         state,
         canvasContainer: {
+            appendChild() {},
             getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 500 }),
             querySelector: selector => observeLayout && selector === '#nodes-layer' ? layer : null
         },
@@ -70,15 +72,40 @@ function harness(ports = [
         createBezierPath: () => '', getConnectionSamplePoints: () => [],
         addNode, pushHistory() {}, showToast, scheduleSave() {},
         documentRef: {
+            createElement: () => hint,
             defaultView: { MutationObserver },
             querySelectorAll: (selector) => selector === '.node-port' ? ports : []
         }
     });
     const deliverMutations = () => notifyLayout(mutations.splice(0));
-    return { api, ports, state, mutations, deliverMutations, source: {
+    return { api, ports, hint, state, mutations, deliverMutations, source: {
         nodeId: 'source', portName: 'out', dataType: 'image', isOutput: true
     } };
 }
+
+test('dragging a second source explains that the first reference stays; invalid drops keep their reason', () => {
+    const { api, state, hint } = harness([
+        port('source', 'image', 'image', 'output', 0, 0),
+        port('near', 'auto', 'any', 'input', 100, 100),
+        port('portrait', 'image', 'image', 'output', 10, 10)
+    ]);
+    state.nodes.get('source').type = 'ImageImport';
+    state.nodes.get('near').type = 'ImageGenerate';
+    state.nodes.get('portrait').type = 'ImageImport';
+    state.nodes.get('near').apiConfigId = 'image';
+    state.models = [{ id: 'image', modelId: 'gpt-image-1', name: '受控图片', protocol: 'openai', taskType: 'image', providerIds: ['p'] }];
+    state.providers = [{ id: 'p', name: '受控供应商', endpoint: 'https://controlled.test/v1', apikey: 'test' }];
+    const source = { dragged: true, nodeId: 'source', portName: 'image', dataType: 'image', isOutput: true };
+    const move = () => api.updateConnectionTargetFeedback(source, 100, 100);
+    move();
+    assert.match(hint.textContent, /参考图/);
+    state.connections.push({ id: 'first', type: 'image', from: { nodeId: 'portrait', port: 'image' }, to: { nodeId: 'near', port: 'referenceImages' } });
+    move();
+    assert.match(hint.textContent, /追加.*保留/);
+    state.connections.push({ id: 'second', type: 'image', from: { nodeId: 'source', port: 'image' }, to: { nodeId: 'near', port: 'referenceImages' } });
+    move();
+    assert.match(hint.textContent, /重复|已存在/);
+});
 
 test('every registered output offers the expected creation targets and concrete input endpoints', () => {
     const targets = {

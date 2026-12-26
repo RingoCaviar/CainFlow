@@ -10,6 +10,22 @@ function frameAt(x, y) {
 
 const content = () => ({ height: 200, minHeight: 100, fallbackHeight: 160, ports: [] });
 
+test('starting an image run keeps the editor below the result if the prompt can absorb the extra controls', () => {
+    const editor = createOrdinaryPanelPlacement();
+    const card = {};
+    const before = frameAt(510, 180);
+    const opened = editor.position(card, before, 0, content);
+    const live = { ...before, footprint: { ...before.footprint, bottom: before.rect.bottom + 50 } };
+    const typing = () => ({ ...content(), height: 236, promptShrink: 64 });
+    const running = editor.position(card, live, 0, typing);
+    assert.equal(running.left, opened.left);
+    assert.equal(running.top, opened.top + 50);
+    assert.ok(running.top + running.maxHeight <= live.bounds.bottom);
+    assert.ok(running.maxHeight >= 236 - 64);
+    const full = editor.position(card, live, 0, () => ({ ...typing(), promptShrink: 0 }));
+    assert.ok(full.left + full.width <= live.rect.left, 'the panel must still move if the editor cannot shrink');
+});
+
 test('editing retains the placement until disclosure, geometry change or editor replacement', () => {
     const layout = createOrdinaryPanelPlacement();
     const node = {}, frame = frameAt(280, 260);
