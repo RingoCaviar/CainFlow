@@ -299,7 +299,7 @@ async function assertSaveConflictPreservesDraft(persisted, message) {
             return {
                 ok: true,
                 status: 200,
-                json: async () => ({ ...persisted, nodes: [], connections: [] })
+                json: async () => ({ nodes: [], connections: [], ...persisted })
             };
         }
         if (url === '/api/workflows') {
@@ -360,6 +360,12 @@ test('saving refuses to overwrite a same-name Workflow with a different identity
 test('saving keeps the draft if Canvas MCP writes between a revision conflict and its readback', async () => {
     await assertSaveConflictPreservesDraft({ workflowId: 'workflow-in-editor', mediaOwnershipRevision: 2, canvasMcpWriteRevision: 2 },
         'Canvas MCP 已修改此工作流，请重新载入已保存的版本，或使用“另存为”保留当前修改');
+});
+
+test('a revision conflict with a second editor cannot overwrite its new nodes', async () => {
+    await assertSaveConflictPreservesDraft({ workflowId: 'workflow-in-editor', mediaOwnershipRevision: 2,
+        nodes: [{ id: 'other-editor', type: 'Text', text: 'keep my edit' }] },
+        '磁盘上的工作流已有其他修改，请重新载入，或使用“另存为”保留当前修改');
 });
 
 test('saving a new Workflow with an ImageGenerate node that omits optional data succeeds', async () => {

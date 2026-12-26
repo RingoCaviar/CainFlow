@@ -151,7 +151,7 @@ test('Session serialization joins presentation data to authoritative Open Workfl
     assert.equal(restoredState.workflowTabs[1].data.marker, 'document-b');
 });
 
-test('Session restoration refreshes only clean documents changed by Canvas MCP under the same workflow ID', async () => {
+test('Session restoration refreshes clean documents from the same storage or a newer Canvas MCP save', async () => {
     const state = { workflowTabs: [] };
     const desk = createWorkflowDesk({
         resolveSelection: async selection => selection,
@@ -166,13 +166,15 @@ test('Session restoration refreshes only clean documents changed by Canvas MCP u
             return { async commit() { return true; } };
         }
     });
-    const names = ['active', 'inactive', 'draft', 'unsaved-identity', 'reused-name', 'ordinary-write', 'missing-file'];
+    const names = ['active', 'inactive', 'draft', 'unsaved-identity', 'reused-name', 'ordinary-write', 'missing-file',
+        'other-editor', 'other-storage'];
     const workflowTabs = names.map(name => ({
         name,
         workflowId: name,
         dirty: name === 'draft',
         identityPendingSave: name === 'unsaved-identity',
-        data: { workflowId: name, mediaOwnershipRevision: 2, marker: 'cached' }
+        data: { workflowId: name, mediaOwnershipRevision: 2, marker: 'cached',
+            ...(['other-editor', 'other-storage'].includes(name) ? { mediaOwnershipStorageEpoch: 'local' } : {}) }
     }));
     const reads = [];
     const loadSavedWorkflow = async name => {
@@ -181,7 +183,8 @@ test('Session restoration refreshes only clean documents changed by Canvas MCP u
         return {
             workflowId: name === 'reused-name' ? 'replacement' : name,
             mediaOwnershipRevision: 5,
-            canvasMcpWriteRevision: name === 'ordinary-write' ? 2 : 4,
+            canvasMcpWriteRevision: ['ordinary-write', 'other-editor', 'other-storage'].includes(name) ? 2 : 4,
+            mediaOwnershipStorageEpoch: name === 'other-storage' ? 'different' : 'local',
             marker: 'saved'
         };
     };
@@ -194,8 +197,8 @@ test('Session restoration refreshes only clean documents changed by Canvas MCP u
 
     assert.equal(await selection.activate(restored('active'), { loadSavedWorkflow }), true);
     assert.equal(visibleDocument.marker, 'saved', 'the active canvas uses the newer saved graph');
-    assert.deepEqual(reads, ['active', 'inactive', 'reused-name', 'ordinary-write', 'missing-file']);
-    assert.deepEqual(state.workflowTabs.map(tab => tab.data.marker), ['saved', 'saved', 'cached', 'cached', 'cached', 'cached', 'cached']);
+    assert.deepEqual(reads, ['active', 'inactive', 'reused-name', 'ordinary-write', 'missing-file', 'other-editor', 'other-storage']);
+    assert.deepEqual(state.workflowTabs.map(tab => tab.data.marker), ['saved', 'saved', 'cached', 'cached', 'cached', 'cached', 'cached', 'saved', 'cached']);
 
     assert.equal(await selection.activate(restored('draft'), { loadSavedWorkflow }), true);
     assert.equal(visibleDocument.marker, 'active-cache', 'the active unsaved draft remains authoritative');

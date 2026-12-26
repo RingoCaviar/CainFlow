@@ -178,7 +178,8 @@ export function createWorkflowMediaOwnershipCommitter({
             if (!identities.has(`${previous.ownerType}\0${previous.ownerId}`)) {
                 if (previous.tombstoned && Number(previous.documentRevision) !== documentRevision) continue;
                 ownerReferenceLists.push({ ownerType: previous.ownerType, ownerId: previous.ownerId, assetKeys: [], deleted: true });
-            } else if (previous.tombstoned && restoredOwnerIntents.has(`${previous.ownerType}:${previous.ownerId}`)) {
+            } else if ((previous.tombstoned || Number(previous.documentRevision) === documentRevision)
+                    && restoredOwnerIntents.has(`${previous.ownerType}:${previous.ownerId}`)) {
                 const current = ownerReferenceLists.find((owner) => (
                     owner.ownerType === previous.ownerType && owner.ownerId === previous.ownerId
                 ));
@@ -220,7 +221,10 @@ export function createWorkflowMediaOwnershipCommitter({
                 reason: owner.deleted ? 'workflow-delete' : 'workflow-save'
             });
             expectedOwnerGenerations.delete(expectationKey);
-            if (!['committed', 'already-committed'].includes(result?.status)) return false;
+            if (!['committed', 'already-committed'].includes(result?.status)) {
+                progress.missingAsset = result?.reason === 'missing-asset';
+                return false;
+            }
         }
 
         // Recovery of an interrupted batch must never discard protection for

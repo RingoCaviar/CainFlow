@@ -111,7 +111,7 @@ test('missing image Media asset identities and ordered positions survive legacy 
 
     const stage = await coordinator.stageWorkflow({ workflowId: 'wf', nodes: [node] });
 
-    assert.ok(stage);
+    assert.equal(stage, null, 'managed media requires no legacy migration or cleanup');
     assert.deepEqual(node.data.mediaAssetKeys, [
         'media:present', 'media:missing', 'media:present-after-gap'
     ]);

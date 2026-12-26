@@ -4,6 +4,37 @@ import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
 
 const confirmName = '#workflow-name-dialog [data-dialog-style-1-action="confirm"]';
 
+test('one interrupted reference write finishes in the background at the original revision', async () => {
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false, nodes: [], connections: [] }, async app => {
+        const pending = await app.evaluate(`(async () => {
+            const { workflowManagerApi: manager } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
+            const id = manager.getActiveWorkflowId();
+            const native = window.fetch;
+            let interrupted = false, writes = 0;
+            window.fetch = (url, options = {}) => {
+                if (String(url).startsWith('/api/workflows/') && options.method === 'POST') writes++;
+                if (!interrupted && url === '/api/storage/media-assets' && options.method === 'POST'
+                    && JSON.parse(options.body).action === 'record-workflow-revision') {
+                    interrupted = true;
+                    return Promise.resolve(Response.json({error: 'temporarily offline'}, {status: 503}));
+                }
+                return native(url, options);
+            };
+            manager.markActiveWorkflowDirty();
+            const [first] = (await manager.flushAutosave([id])).results;
+            window.referenceRecovery = () => ({ ...manager.getWorkflowSaveState(id), writes });
+            return { first, toast: Boolean(document.querySelector('.toast .workflow-save-retry, .toast button[aria-label*=重试]')) };
+        })()`);
+        assert.equal(pending.first.documentPersisted, true);
+        assert.equal(pending.first.mediaStatus, 'pending-references');
+        assert.equal(pending.toast, false);
+        await app.waitFor("referenceRecovery().mediaStatus === 'committed'");
+        const done = await app.evaluate('referenceRecovery()');
+        assert.equal(done.documentRevision, pending.first.documentRevision);
+        assert.equal(done.writes, 1);
+    });
+});
+
 // Preview hydration queues a card fit for the next animation frame. Start the
 // edit after the fitted dimensions have been committed to the canvas.
 async function finishCanvasLayout(app) {

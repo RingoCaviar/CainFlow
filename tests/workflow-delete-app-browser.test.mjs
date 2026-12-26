@@ -74,7 +74,7 @@ test('confirmed deletion removes a workflow whose media references are pending',
         assert.equal(pending.documentPersisted, true);
         assert.equal(pending.mediaStatus, 'pending-references');
         await app.evaluate("document.getElementById('btn-toggle-workflow').click()");
-        await app.waitFor("document.querySelector('.workflow-item .workflow-save-retry')?.textContent.includes('引用待确认')");
+        await app.waitFor("document.querySelector('.workflow-item .workflow-save-retry')?.textContent.includes('素材同步未完成')");
         await deleteFromMenu(app, name);
         await app.waitFor(`!document.querySelector('${dialog}') && !document.body.inert`);
         assert.deepEqual(await app.evaluate('window.deleteRequests'), ['DELETE']);
@@ -94,7 +94,7 @@ test('folder deletion removes open and closed files when a saved workflow belong
     const active = 'Drafts/Old', archived = 'Drafts/Nested/Archived', survivor = 'Keep';
     await withAppBrowser(seedWorkflows([active, archived, survivor], { oldEpoch: [active], closed: [archived] }), async app => {
         await app.evaluate("document.getElementById('btn-toggle-workflow').click()");
-        await app.waitFor("document.querySelector('.workflow-item.is-active .workflow-save-retry')?.textContent.includes('引用待确认')");
+        await app.waitFor("document.querySelector('.workflow-item.is-active .workflow-save-retry')?.textContent.includes('素材库待核对')");
         await app.evaluate(`document.querySelector('.workflow-folder[data-folder-id="Drafts"]')
             .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
         await app.waitFor("document.querySelector('#workflow-folder-context-menu:not(.hidden)')");

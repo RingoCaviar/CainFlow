@@ -15,8 +15,12 @@ async function refreshCleanTab(tab, loadSavedWorkflow) {
         const saved = await loadSavedWorkflow(tab.name);
         const mcpRevision = saved?.canvasMcpWriteRevision;
         const savedRevision = Number(saved?.mediaOwnershipRevision);
-        if (saved?.workflowId !== tab.workflowId || !Number.isSafeInteger(mcpRevision)
-            || !Number.isSafeInteger(savedRevision) || mcpRevision <= cachedRevision || mcpRevision > savedRevision) return tab;
+        if (saved?.workflowId !== tab.workflowId || !Number.isSafeInteger(savedRevision) || savedRevision <= cachedRevision) return tab;
+        const cachedEpoch = tab.data?.mediaOwnershipStorageEpoch;
+        if (cachedEpoch && saved.mediaOwnershipStorageEpoch && saved.mediaOwnershipStorageEpoch !== cachedEpoch) return tab;
+        const sameStorage = cachedEpoch && saved.mediaOwnershipStorageEpoch === cachedEpoch;
+        const savedByMcp = Number.isSafeInteger(mcpRevision) && mcpRevision > cachedRevision && mcpRevision <= savedRevision;
+        if (!sameStorage && !savedByMcp) return tab;
         return { ...tab, data: saved };
     } catch {
         return tab;

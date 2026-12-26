@@ -49,10 +49,9 @@ export function createLegacyMediaMigrationCoordinator({
             const legacyKeys = legacyKeysFromNode(node);
             const temporaryOwner = `migration:${workflowId}:${node.id}`;
             if (existing.length) {
-                // A prior save may have reached disk before its formal owner was
-                // promoted. Reusing this stable temporary owner makes that state
-                // recoverable after restart without recreating the original.
-                staged.push({ node, assets: existing, legacyKeys, temporaryOwner, snapshot: null, created: false });
+                if (legacyKeys.length) {
+                    staged.push({ node, assets: existing, legacyKeys, temporaryOwner, snapshot: null, created: false });
+                }
                 continue;
             }
             let values = imageValuesFromNode(node);
@@ -86,6 +85,7 @@ export function createLegacyMediaMigrationCoordinator({
         if (!staged.length) return null;
         let done = false;
         return {
+            needsPublication: staged.some(item => item.created),
             async commit() {
                 if (done) return true;
                 for (const item of staged) {

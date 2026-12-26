@@ -2784,8 +2784,10 @@ ${escapeHtml(part)}</pre>
 
             const nodesToDrag = Array.from(state.selectedNodes);
             const dragging = createNodeDraggingState(nodesToDrag, pos, isCloneDrag);
-            if (isCloneDrag) pushHistory();
-            else dragging.promoteHistory = pushNodeMoveHistory(nodesToDrag);
+            dragging.prepareHistory = () => {
+                if (isCloneDrag) pushHistory();
+                else dragging.promoteHistory = pushNodeMoveHistory(nodesToDrag);
+            };
             state.dragging = dragging;
             return dragging;
         }

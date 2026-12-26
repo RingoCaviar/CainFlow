@@ -80,6 +80,36 @@ async function clickPreview(app, clickCount = 1) {
     await pointer(app, 'mouseReleased', point, clickCount);
 }
 
+test('opening an image node by double click keeps its saved workflow revision', async () => {
+    await withAppBrowser(session, async app => {
+        const before = await app.evaluate(`(async () => {
+            const { bootstrapCainFlowApp } = await import('/js/app/bootstrap.js');
+            const { workflowManagerApi: manager, state } = await bootstrapCainFlowApp();
+            await manager.saveActiveWorkflow();
+            window.readGestureRevision = async () => {
+                const name = manager.getActiveWorkflow().label;
+                const response = await fetch('/api/workflows/' + encodeURIComponent(name), { cache: 'no-store' });
+                return (await response.json()).mediaOwnershipRevision;
+            };
+            window.flushGesture = () => manager.flushAutosave();
+            window.readGestureState = async () => [await readGestureRevision(), state.undoStack.length, state.redoStack.length];
+            return readGestureState();
+        })()`);
+        const point = await app.evaluate(`(() => {
+            const rect = document.querySelector('#gesture-image .image-first-placeholder').getBoundingClientRect();
+            return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+        })()`);
+        for (const count of [1, 2]) {
+            await pointer(app, 'mousePressed', point, count);
+            await pointer(app, 'mouseReleased', point, count);
+        }
+        await app.waitFor("!document.getElementById('image-parameter-panel').hidden");
+        await delay(500);
+        await app.evaluate('flushGesture()');
+        assert.deepEqual(await app.evaluate('readGestureState()'), before);
+    });
+});
+
 test('node drag release does not open parameters and the next genuine click still works', { timeout: 30000 }, async () => {
     await withAppBrowser(session, async app => {
         await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]')?.click()");

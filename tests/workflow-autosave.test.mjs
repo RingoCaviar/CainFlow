@@ -60,6 +60,25 @@ test('failed save retains work and an explicit retry saves the latest edit', asy
     assert.equal(autosave.hasPending(), false);
 });
 
+test('a recoverable interruption retries without a new edit while a version conflict waits for action', async () => {
+    const time = clock(), attempts = [];
+    const autosave = createWorkflowAutosave({ ...time, save: async id => {
+        attempts.push(id);
+        if (id === 'conflict') throw Object.assign(new Error('another writer'), { outcome: { status: 409 } });
+        if (attempts.filter(value => value === id).length === 1) {
+            throw Object.assign(new Error('temporary interruption'), { outcome: { documentPersisted: true } });
+        }
+        return true;
+    } });
+    autosave.change('handoff');
+    autosave.change('conflict');
+    await time.advance(3000);
+    await time.advance(60000);
+    assert.deepEqual(attempts, ['handoff', 'conflict', 'handoff']);
+    assert.equal(autosave.isPending('handoff'), false);
+    assert.equal(autosave.isPending('conflict'), true);
+});
+
 test('timer defers atomic canvas transactions while their own commit may persist', async () => {
     const time = clock();
     let calls = 0;

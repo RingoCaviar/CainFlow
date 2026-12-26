@@ -66,7 +66,8 @@ test('normal save and subsequent node deletion use only formal owners', async (t
     const { manager, state, events, owners } = await fixture(t);
     assert.equal(await manager.saveActiveWorkflow({ silent: true }), true);
     assert.equal(events.some((event) => event.type === 'legacy'), false);
-    assert.ok(events.findIndex((event) => event.type === 'formal') < events.findIndex((event) => event.type === 'release'));
+    assert.ok(events.some((event) => event.type === 'formal'));
+    assert.equal(events.some((event) => event.type === 'release'), false, 'managed media has no legacy owner to release');
     state.nodes.clear();
     assert.equal(await manager.saveActiveWorkflow({ silent: true }), true);
     assert.deepEqual(owners.get('["wf","workflow-node","node"]').assetKeys, []);

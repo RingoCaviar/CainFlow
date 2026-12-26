@@ -88,6 +88,24 @@ test('new workflow leaves source recovery pending when only temporary release is
     assert.deepEqual(h.disk.get('New blank').nodes, []);
 });
 
+test('removing an unavailable image can save the new graph while its previous handoff is pending', async t => {
+    const results = [{ id: 'lost', type: 'ImageGenerate', mediaAssetKeys: ['media:missing'] }];
+    const h = await harness(t, { results, storage: {
+        replaceMediaOwnerReferenceList: async ({ assetKeys }) => ({
+            status: assetKeys.includes('media:missing') ? 'needs-reconciliation' : 'committed'
+        })
+    } });
+    h.edit('keep this first edit');
+    assert.equal((await h.manager.flushAutosave(['A'])).results[0].mediaStatus, 'pending-references');
+    results.length = 0;
+    h.edit('edited after deleting the missing image');
+    const saved = (await h.manager.flushAutosave(['A'])).results[0];
+    assert.equal(saved.status, 'committed');
+    assert.deepEqual(h.requests.map(request => request.mediaOwnershipRevision), [1, 2]);
+    assert.deepEqual(h.disk.get('A').nodes.map(node => node.id), ['text']);
+    assert.equal(h.disk.get('A').nodes[0].text, 'edited after deleting the missing image');
+});
+
 test('new workflow fences disk conflicts, unknown publication, replaced documents, storage changes and late edits', async t => {
     let proof = {};
     const h = await harness(t, { protection: () => ({ protected: true, ...proof }) });

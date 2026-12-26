@@ -2431,7 +2431,7 @@ export function createNodeLifecycleApi({
         const result = selectionApi.selectNode(id, { isMulti });
         if (result.added) {
             state.activeNodeId = id;
-            scheduleSave();
+            scheduleSave({ dirty: false });
         }
         refreshNodeRelationCache();
         return result;

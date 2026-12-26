@@ -255,6 +255,10 @@ export function createCanvasInteractionsApi({
         const dy = Math.abs(pos.y - dragging.startY);
         if (dx > 0.5 || dy > 0.5) dragging.hasMotion = true;
         if (dx > 2 || dy > 2) dragging.hasMoved = true;
+        if (dragging.hasMoved && dragging.prepareHistory) {
+            dragging.prepareHistory();
+            dragging.prepareHistory = null;
+        }
     }
 
     function queueNodeDragMovement(dragging, pos) {
@@ -262,7 +266,7 @@ export function createCanvasInteractionsApi({
         if (!dragging.captureTarget && dragging.nodes.length === 1 && isCurrentGesture(dragging)) {
             updateShakeDetach(dragging, pos);
         }
-        if (dragging.hasMotion) {
+        if (dragging.hasMoved) {
             queueGestureFrame(dragging, pos, applyNodeDragPosition);
         }
     }
@@ -362,7 +366,7 @@ export function createCanvasInteractionsApi({
         let cloned = false;
         if (isCurrent && dragging.hasMotion && pointer) {
             recordDragMotion(dragging, pointer);
-            cloned = applyNodeDragPosition(dragging, pointer, { settling: true });
+            if (dragging.hasMoved) cloned = applyNodeDragPosition(dragging, pointer, { settling: true });
         }
         const moved = dragging.hasMoved;
         if (isCurrent && moved && !abort) {
@@ -413,7 +417,7 @@ export function createCanvasInteractionsApi({
         }
         if (moved) documentRef.dispatchEvent?.(new CustomEvent('cainflow:node-drag-ended'));
         closeProjectionInteraction(CANVAS_INTERACTION_KIND.NODE_DRAG, abort ? 'abort' : 'finish');
-        scheduleSave();
+        if (moved) scheduleSave();
     }
 
     function applyNodeResizePointer(r, pos, { settling = false } = {}) {

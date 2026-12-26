@@ -35,7 +35,7 @@ def handle_get(handler):
                 except (ValueError, AttributeError, TypeError, StorageError, OSError) as exc:
                     write_error(handler, 500, 'Failed to verify workflow media references', exc)
             else:
-                write_bytes(handler, content, content_type='application/json; charset=utf-8')
+                write_bytes(handler, content, content_type='application/json; charset=utf-8', headers={'Cache-Control': 'no-store'})
         return True
 
     return False
