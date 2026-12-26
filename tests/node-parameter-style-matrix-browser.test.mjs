@@ -4,7 +4,7 @@ import { withAppBrowser } from './helpers/app-browser.mjs';
 import { openParameters, key } from './helpers/image-first-integrated-fixture.mjs';
 import { checkSelectorStyles, id, session } from './helpers/node-parameter-style-fixture.mjs';
 
-test('inline, floating and docked selectors share seven theme palettes', () => checkSelectorStyles(true));
+test('inline and floating parameter selectors share seven theme palettes', () => checkSelectorStyles(true));
 
 test('all grouped menus enter in both panel sizes and both kinds of field picker follow motion preferences', async () => {
     await withAppBrowser(session, async app => {
@@ -49,15 +49,13 @@ test('all grouped menus enter in both panel sizes and both kinds of field picker
                 return [d.open, s.transitionProperty, s.transitionDuration];
             })()`);
             assert.deepEqual(disclosure, [true, 'opacity', duration], 'inline advanced settings');
-            await openParameters(app, id('TextChat'), 'model');
             const custom = await app.evaluate(`(() => {
-                document.querySelector('#sample-TextChat-apiconfig + .node-select .node-select-trigger').click();
+                document.querySelector('#sample-VideoGenerate-param-duration + .node-select .node-select-trigger').click();
                 const list = document.querySelector('.node-select-panel:popover-open');
                 return [getComputedStyle(list).animationName, getComputedStyle(list).animationDuration, list.dataset.placement];
             })()`);
             assert.deepEqual(custom.slice(0, 2), ['surface-menu-hinge', duration]);
             assert.ok(['above', 'below'].includes(custom[2]));
-            await key(app, 'Escape');
             await key(app, 'Escape');
             await openParameters(app, id('ECommerceImageSet'));
             const field = "document.querySelector('#image-parameter-panel [data-commerce-field=platformId]')";

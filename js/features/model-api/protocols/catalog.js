@@ -103,6 +103,7 @@ export function createProtocolCatalog(definitions) {
             check(typeof path === 'string', 'operation');
             if (task === 'image' && provider.autoComplete === false) {
                 const endpoint = new URL(address(provider, model.modelId, def));
+                endpoint.pathname = endpoint.pathname.replace(/\/+$/, '') || '/';
                 if (operation === 'edit' && def.edit && def.edit !== def.path) {
                     // A full generation URL may have a custom prefix. Only replace the declared route.
                     const generation = def.path.replace(/^\/v\d+(?:beta)?\//, '/');

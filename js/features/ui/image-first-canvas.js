@@ -198,12 +198,13 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             surfaces?.openPopover?.(view.settingsPopup.id, { element: view.settingsPopup, trigger: view.groupButtons.get(group), relatedTriggers: [...view.groupButtons.values()], owner: panel, close: () => view.settingsPopup.hidePopover() });
             const placement = positionSettingsPopup();
             view.settingsPopup.scrollTop = 0;
+            // Keyboard focus must stay visible during the menu entrance.
+            entrance.play(view.settingsPopup, placement, { keepFocusVisible: focus });
             if (focus) {
                 const control = [...view.settingsPopup.querySelectorAll('button, input, select, textarea, summary, [tabindex]')]
                     .find(element => !element.disabled && element.tabIndex >= 0 && element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
                 control?.focus();
             }
-            entrance.play(view.settingsPopup, placement);
         }
         schedulePosition();
     }
@@ -227,7 +228,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             button.setAttribute('aria-expanded', 'false');
             button.setAttribute('aria-controls', settingsPopup.id);
             button.addEventListener('click', event => {
-                if (views.get(node)?.group === name && settingsPopup.matches(':popover-open')) settingsPopup.hidePopover();
+                if (views.get(node)?.group === name && settingsPopup.matches(':popover-open')) surfaces?.closePopovers?.(panel);
                 else setGroup(node, name, { focus: event.detail === 0 });
             });
             groupButtons.set(name, button);

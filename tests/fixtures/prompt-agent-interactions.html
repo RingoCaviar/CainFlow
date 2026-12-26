@@ -2,12 +2,21 @@
 <body><div id="app-container"><div id="toolbar"><button id="btn-prompt-agent" class="btn">Agent</button><button id="other" class="btn">Other</button></div><main id="main-layout"><div id="canvas-container"><div id="nodes-layer"><div id="node" class="node">Node</div></div><svg id="connections-layer"><path id="edge"/></svg><div id="canvas-navigation">Navigation</div></div></main></div><pre id="surface-result"></pre>
 <script type="module">
 import { createPromptAgentController } from '../../js/features/prompt-agent/prompt-agent-controller.js';
+import { protocolCatalog } from '../../js/features/model-api/index.js';
 const result = {};
 try {
     const page = new DOMParser().parseFromString(await (await fetch('../../index.html')).text(),'text/html');
     document.getElementById('main-layout').appendChild(document.importNode(page.getElementById('prompt-agent-panel'),true));
     let models = [{id:'first',modelId:'first',name:'第一个模型'}, {id:'second',modelId:'second',name:'第二个长名称模型用于验证浮层换行与完整显示'}];
-    const controller = createPromptAgentController({documentRef:document,getChatModels:()=>models.map(m=>({...m,providerIds:['p']})),getImageModels:()=>models.map(m=>({...m,providerIds:['p']})),getProviders:()=>[{id:'p',name:'测试渠道',endpoint:'https://controlled.test',apikey:'test'}],getPanelWidth:()=>300});
+    const provider = {id:'p',name:'测试渠道',endpoint:'https://controlled.test',apikey:'test'};
+    const chatModels = () => models.map(m => {
+        const chat = {...m, id:m.id, modelId:'chat-'+m.modelId, name:m.name, providerId:'p', providerIds:['p'],
+            providerModelId:'local-chat-'+m.id, protocol:'openai-chat', protocolId:'openai-chat', taskType:'chat'};
+        return {...chat, modelApi:protocolCatalog.chatConfig(chat, provider)};
+    });
+    const imageModels = () => models.map(m => ({...m, id:m.id, modelId:'image-'+m.modelId, name:m.name, providerId:'p', providerIds:['p'],
+        providerModelId:'local-image-'+m.id, protocol:'openai', protocolId:'openai', taskType:'image'}));
+    const controller = createPromptAgentController({documentRef:document,getChatModels:chatModels,getImageModels:imageModels,getProviders:()=>[provider],getPanelWidth:()=>300});
     controller.init(); controller.open();
     const panel = document.getElementById('prompt-agent-panel');
     const canvas = document.getElementById('canvas-container');

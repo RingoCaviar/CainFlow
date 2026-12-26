@@ -154,8 +154,11 @@ test('video generation archives every result without a save node and history rea
     await withAppBrowser(videoSession,async app=>{
         const bytes=await app.evaluate(`(async()=>{const canvas=document.createElement('canvas');canvas.width=64;canvas.height=64;const ctx=canvas.getContext('2d'),stream=canvas.captureStream(10),chunks=[],recorder=new MediaRecorder(stream,{mimeType:'video/webm'}),done=new Promise(resolve=>recorder.onstop=resolve);recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};recorder.start();for(let i=0;i<5;i++){ctx.fillStyle=i%2?'red':'blue';ctx.fillRect(0,0,64,64);await new Promise(resolve=>setTimeout(resolve,100))}recorder.stop();await done;stream.getTracks().forEach(t=>t.stop());return Array.from(new Uint8Array(await new Blob(chunks,{type:'video/webm'}).arrayBuffer()))})()`);
         await app.send('Page.addScriptToEvaluateOnNewDocument',{source:`window.videoCreates=0;const realFetch=fetch;window.fetch=async(url,options={})=>{
-            if(String(url).endsWith('/controlled-video.webm'))return new Response(new Uint8Array(${JSON.stringify(bytes)}),{headers:{'Content-Type':'video/webm'}});
-            if(String(url)==='/proxy')return new Response(JSON.stringify(options.body?{id:'task-'+(++videoCreates),task_id:'task-'+videoCreates,status:'submitted'}:{status:'completed',video_url:location.origin+'/controlled-video.webm'}),{headers:{'Content-Type':'application/json'}});
+            if(String(url)==='/proxy'){
+                const target=atob(options.headers['X-Target-URL-B64']||'');
+                if(target.endsWith('/content'))return new Response(new Uint8Array(${JSON.stringify(bytes)}),{headers:{'Content-Type':'video/webm'}});
+                return new Response(JSON.stringify(options.body?{id:'task-'+(++videoCreates),task_id:'task-'+videoCreates,status:'submitted'}:{status:'completed'}),{headers:{'Content-Type':'application/json'}});
+            }
             return realFetch(url,options)};`});
         await reloadAppBrowser(app);
         await app.evaluate(runWorkflowShortcut);

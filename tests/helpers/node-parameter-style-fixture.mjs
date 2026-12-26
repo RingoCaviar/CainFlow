@@ -20,28 +20,27 @@ export async function checkSelectorStyles(allThemes) {
             const e = document.querySelector(${JSON.stringify(selector)}), s = getComputedStyle(e);
             return [s.backgroundColor, s.color, s.borderRadius, s.height, s.fontSize, s.fontWeight];
         })()`);
-        const video = '#sample-VideoGenerate-apiconfig + .node-select .node-select-trigger';
-        const chat = '#sample-TextChat-apiconfig + .node-select .node-select-trigger';
+        // Model fields use the shared provider picker; inline duration is still a real custom selector.
+        const inline = '#sample-VideoGenerate-param-duration + .node-select .node-select-trigger';
         const retouch = '#image-parameter-panel select[data-retouch-field=lighting]';
         const colors = new Set();
         const themes = await app.evaluate("Array.from(document.querySelectorAll('.theme-menu-item[data-theme-id]'), item => item.dataset.themeId)");
         assert.ok(themes.length >= 7);
         for (const theme of (allThemes ? themes : themes.slice(0, 1))) {
             await app.evaluate(`document.querySelector('.theme-menu-item[data-theme-id="${theme}"]').click()`);
-            await openParameters(app, id('TextChat'), 'model');
-            const expected = await look(chat);
+            const expected = await look(inline);
             colors.add(expected[0]);
             assert.equal(expected[2], '6px', theme);
             assert.equal(expected[3], '32px', theme);
-            assert.deepEqual(await look(video), expected, theme + ' inline');
             await openParameters(app, id('ProductRetouch'));
-            assert.deepEqual(await look(retouch), expected, theme + ' dock');
+            assert.deepEqual(await look(retouch), expected, theme + ' floating');
         }
         if (allThemes) assert.ok(colors.size >= 5);
-        await app.evaluate(`document.getElementById('sample-VideoGenerate').click(); const b=document.querySelector('${video}'); for(const d of b.closest('.node-body').querySelectorAll('details')) if(d.contains(b))d.open=true; b.focus()`);
+        await app.evaluate("document.querySelector('#image-parameter-panel:not([hidden]) [data-parameter-action=close]')?.click()");
+        await app.evaluate(`document.querySelector('${inline}').focus()`);
         await key(app, 'ArrowDown');
         assert.ok(await app.evaluate("document.activeElement.matches('.node-select-panel:popover-open [role=menuitemradio]')"));
         await key(app, 'Escape');
-        assert.ok(await app.evaluate(`document.activeElement === document.querySelector('${video}')`));
+        assert.ok(await app.evaluate(`document.activeElement === document.querySelector('${inline}')`));
     });
 }

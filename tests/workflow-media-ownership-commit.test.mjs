@@ -172,25 +172,32 @@ test('the Media ownership coordinator exposes intent operations without storage 
     assert.equal(await coordinator.commitPersistentWorkflow({ workflowId: 'workflow-a', mediaOwnershipRevision: 1, nodes: [] }), true);
 });
 
-test('a temporary-owner release failure records a recoverable reconciliation state', async () => {
+test('failing to release a still-published asset keeps the handoff recoverable', async () => {
     const reconciliations = [];
+    const attempted = [];
     const committer = createWorkflowMediaOwnershipCommitter({
         getStorageSafetyStatus: async () => ({ storageEpoch: 'epoch-1' }),
         recordMediaWorkflowRevision: async () => true,
         getMediaOwnerReferenceList: async () => ({ generation: 0 }),
         listMediaOwnerReferenceLists: async () => [],
         replaceMediaOwnerReferenceList: async () => ({ status: 'committed' }),
-        removeMediaReference: async () => false,
+        removeMediaReference: async (_type, _owner, assetKey) => {
+            attempted.push(assetKey);
+            return assetKey !== 'media:current';
+        },
         recordMediaOwnershipReconciliation: async (record) => (reconciliations.push(record), true)
     });
     const workflow = {
         workflowId: 'workflow-a', mediaOwnershipRevision: 1,
         nodes: [{ id: 'node', type: 'ImageGenerate', data: {
             mediaAssetKeys: ['media:current'],
-            mediaOwnershipTemporaryOwners: [{ ownerId: 'op-1', assetKeys: ['media:temporary'] }]
+            mediaOwnershipTemporaryOwners: [{ ownerId: 'op-1', assetKeys: ['media:temporary', 'media:current'] }]
         } }]
     };
     assert.equal(await committer.commitPersistedWorkflow(workflow), false);
+    assert.deepEqual(attempted, ['media:current']);
+    assert.deepEqual(workflow.nodes[0].data.mediaOwnershipTemporaryOwners,
+        [{ ownerId: 'op-1', assetKeys: ['media:temporary', 'media:current'] }]);
     assert.deepEqual(reconciliations, [{
         workflowId: 'workflow-a', ownerType: 'workflow-node', ownerId: 'node',
         documentRevision: 1, reason: 'temporary-owner-release-failed', status: 'needs_reconciliation'
@@ -350,13 +357,13 @@ test('a workflow operation temporary owner is released only after formal promoti
     assert.equal(workflow.nodes[0].data.mediaOwnershipTemporaryOwners, undefined);
 });
 
-test('overlapping operation owners are all compensated after the newest formal list is promoted', async () => {
+test('overlapping operation owners release only assets still in the newest formal list', async () => {
     const released = [];
     const workflow = prepareWorkflowMediaOwnershipCommit({
         workflowId: 'workflow-a', nodes: [{ id: 'node', type: 'ImagePreview', data: {
             mediaAssetKeys: ['media:new'], mediaOwnershipTemporaryOwners: [
                 { ownerId: 'workflow-a:node:old', assetKeys: ['media:old'] },
-                { ownerId: 'workflow-a:node:new', assetKeys: ['media:new'] }
+                { ownerId: 'workflow-a:node:new', assetKeys: ['media:old', 'media:new'] }
             ]
         } }]
     });
@@ -369,9 +376,8 @@ test('overlapping operation owners are all compensated after the newest formal l
     });
 
     assert.equal(await committer.commitPersistedWorkflow(workflow), true);
-    assert.deepEqual(released, [
-        ['workflow-a:node:old', 'media:old'], ['workflow-a:node:new', 'media:new']
-    ]);
+    assert.deepEqual(released, [['workflow-a:node:new', 'media:new']]);
+    assert.equal(workflow.nodes[0].data.mediaOwnershipTemporaryOwners, undefined);
 });
 
 test('a stale owner promotion leaves the persisted Workflow commit unresolved', async () => {

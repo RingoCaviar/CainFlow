@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { withAppBrowser } from './helpers/model-browser.mjs';
 import { runUiFixture } from './helpers/ui-browser-fixture.mjs';
+import { bindFixtureModels } from './fixtures/model-api/consumer.mjs';
 test('Agent model menus, canvas dismissal and toolbar chrome coexist in all themes', async () => {
     const result = await runUiFixture('tests/fixtures/prompt-agent-interactions.html');
     assert.equal(result.error, undefined);
@@ -13,8 +14,9 @@ test('Agent popups expose valid controls and keep keyboard focus through attachm
     const session = {
         autoCheckUpdatesOnLoad: false,
         models: [{ id: 'chat', modelId: 'chat', name: '测试模型', protocol: 'openai', taskType: 'chat', providerIds: ['local'] }],
-        providers: [{ id: 'local', endpoint: 'https://controlled.test/v1', apikey: 'test' }]
+        providers: [{ id: 'local', type: 'openai', name: '测试供应商', endpoint: 'https://controlled.test/v1', apikey: 'test' }]
     };
+    bindFixtureModels(session);
     await withAppBrowser(session, async ({ evaluate, send, waitFor }) => {
         const press = async (key, windowsVirtualKeyCode, extra = {}) => {
             const params = { key, code: key, windowsVirtualKeyCode, ...extra };
@@ -64,7 +66,9 @@ test('Agent popups expose valid controls and keep keyboard focus through attachm
         assert.ok(modelNodes.some(node => node.role?.value === 'dialog' && node.name?.value === 'Prompt Agent 对话模型'));
         assert.ok(modelNodes.some(node => node.role?.value === 'searchbox' && property(node, 'focused') === true));
         await press('ArrowDown', 40);
+        await press('ArrowDown', 40);
         await press('Enter', 13, { text: '\r' });
+        assert.equal(await evaluate("document.getElementById('prompt-agent-model').value"), 'chat');
         assert.equal(await evaluate("document.activeElement === document.querySelector('#prompt-agent-model + button')"), true);
 
         await press('Escape', 27);

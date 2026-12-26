@@ -54,7 +54,7 @@ const versions = [
 ];
 
 for (const [version, legal, invalid] of versions) {
-    test(`Agent and saved MCP enforce the same Seedream options on ${version || 'an unbound endpoint'}`, async () => {
+    test(`archived Seedream options stay available to Agent drafts but cannot authorize saved MCP edits on ${version || 'an unbound endpoint'}`, async () => {
         const model = { id: 'm', modelId: 'ep-private', seedreamModelId: version, taskType: 'image',
             protocol: 'seedream', providerIds: [provider.id] };
         const scope = { workflowId: 'authorized', revision: 'stored-1' };
@@ -71,13 +71,13 @@ for (const [version, legal, invalid] of versions) {
         const edit = (fields, target = scope) => dispatch('edit_canvas', { ...target, plan: { version: 1, steps: [
             { id: 'edit', nodeId: 'art', type: 'ImageGenerate', execute: false, parameters: { protocolParams: fields } }
         ] } });
+        const before = (await dispatch('read_canvas', scope)).result.nodes[0];
         assert.deepEqual(applyAgent(legal).protocolParams, legal);
         assert.throws(() => applyAgent(invalid));
-        await assert.rejects(edit(invalid));
+        await assert.rejects(edit(legal), { code: 'edit_failed' });
+        await assert.rejects(edit(invalid), { code: 'edit_failed' });
         await assert.rejects(edit(legal, { ...scope, workflowId: 'elsewhere' }));
         await assert.rejects(edit(legal, { ...scope, revision: 'stale' }));
-        await edit(legal);
-        const read = await dispatch('read_canvas', scope);
-        assert.deepEqual(read.result.nodes[0].parameters.protocolParams, legal);
+        assert.deepEqual((await dispatch('read_canvas', scope)).result.nodes[0], before);
     });
 }

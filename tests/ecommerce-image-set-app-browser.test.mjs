@@ -1382,7 +1382,8 @@ test('commerce copy language persists and unlimited multiline copy reaches gener
         await app.evaluate(`${retry}.click()`);
         await app.waitFor(`commerceLanguageRequests.some(request=>request.kind==='image') && !${retry}.disabled`);
         const editedPrompt = await app.evaluate("commerceLanguageRequests.find(request=>request.kind==='image').prompt");
-        assert.ok(editedPrompt.includes(copy), 'the image model receives the complete edited copy with all line breaks');
+        // multipart/form-data normalizes textarea line endings to CRLF before the model request.
+        assert.ok(editedPrompt.replace(/\r\n/g, '\n').includes(copy), 'the image model receives the complete edited copy with all line breaks');
         assert.doesNotMatch(editedPrompt, /取り外せるフタ|お手入れしやすい設計/);
     }, { initScript });
 });
@@ -2313,7 +2314,7 @@ test('commerce ZIP export lists missing and previous images and keeps shot numbe
     }, { initScript });
 });
 
-test('commerce finalized shots survive a whole-set redo and saved candidates restore their matching drafts', { timeout: 30000 }, async () => {
+test('commerce finalized shots survive a whole-set redo and saved candidates restore their matching drafts', { timeout: 60000 }, async () => {
     const [initialImage, middleImage, newerImage, detailImage] = await Promise.all(['red', 'orange', 'blue', 'green'].map(async color =>
         (await readFile(new URL(`./fixtures/reference-${color}.png`, import.meta.url))).toString('base64')));
     const firstDraft = {

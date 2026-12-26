@@ -80,7 +80,7 @@ test('floating, docked and inline editors restore the original disabled state of
     });
 });
 
-test('inline, floating and docked selectors share sizing and keyboard operation', () => checkSelectorStyles(false));
+test('inline and floating selectors share sizing and keyboard operation', () => checkSelectorStyles(false));
 
 test('the shared floating panel hinges once, yields to interaction and respects reduced motion', async t => {
     const samples = nodes.filter(node => ['ImageGenerate', 'TextChat', 'ProductRetouch'].includes(node.type));

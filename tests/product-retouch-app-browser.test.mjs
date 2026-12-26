@@ -38,6 +38,31 @@ async function selectOption(app, name, value) {
     })()`);
 }
 
+const stagePicker = stage => `#image-parameter-panel #retouch-${stage}-picker`;
+
+async function showRetouchModels(app, stage, providerId) {
+    const picker = stagePicker(stage);
+    const site = picker + ` [data-site="${providerId}"]`;
+    await app.evaluate(`(() => {
+        for (let node = document.querySelector(${JSON.stringify(picker)}); node; node = node.parentElement) {
+            if (node.tagName === 'DETAILS') node.open = true;
+        }
+    })()`);
+    await app.waitFor(`document.querySelector(${JSON.stringify(site)})?.checkVisibility()`);
+    await app.evaluate(`document.querySelector(${JSON.stringify(site)}).click()`);
+    await app.waitFor(`document.querySelector(${JSON.stringify(site + '[aria-pressed=true]')}) !== null`);
+    return app.evaluate(`[...document.querySelectorAll(${JSON.stringify(picker + ' [data-choice]')})]
+        .filter(button => button.checkVisibility()).map(button => button.textContent)`);
+}
+
+async function chooseRetouchModel(app, stage, providerId, label) {
+    const picker = stagePicker(stage);
+    assert.ok((await showRetouchModels(app, stage, providerId)).includes(label), `${providerId} offers ${label}`);
+    await app.evaluate(`[...document.querySelectorAll(${JSON.stringify(picker + ' [data-choice]')})]
+        .find(button => button.checkVisibility() && button.textContent === ${JSON.stringify(label)}).click()`);
+    await app.waitFor(`document.querySelector(${JSON.stringify(picker + ' summary')})?.textContent.endsWith(${JSON.stringify(' · ' + label)})`);
+}
+
 async function selectWorkflow(app, name) {
     const row = `.workflow-item[data-name=${JSON.stringify(name)}]`;
     await app.evaluate("document.getElementById('btn-toggle-workflow').click()");
@@ -742,8 +767,10 @@ test('product retouch analyzes and edits the same original in one run and preser
         })()`), [['商品参考图', []], ['画面设置', ['background', 'lighting', 'shadow', 'finish']]]);
         assert.equal(await app.evaluate(`${background('white')}.checked`), true);
         assert.equal(await app.evaluate(`${runButton}.disabled`), true);
-        assert.equal(await app.evaluate(`${field('modelId')}.querySelector('option[value=generate-only]') === null`), true);
-        assert.equal(await app.evaluate(`${field('analysisModelId')}.querySelector('option[value=text-only]') === null`), true);
+        // Model names do not narrow what a shared protocol exposes. A provider that
+        // rejects an alias for this purpose reports the error at run time.
+        assert.ok((await showRetouchModels(app, 'image', 'p')).includes('仅生图模型'));
+        assert.ok((await showRetouchModels(app, 'chat', 'text-only-p')).includes('纯文字模型'));
 
         await app.evaluate(`${background('black')}.click()`);
         await selectOption(app, 'finish', 'polished');
@@ -772,12 +799,10 @@ test('product retouch analyzes and edits the same original in one run and preser
         }, { failOnRequests: ['/api/storage/media-assets', '/api/storage/documents/session'] });
         await openParameters(app, 'retouch');
         assert.equal(await app.evaluate(`${runButton}.disabled`), true, 'an original alone cannot run without model configurations');
-        await selectOption(app, 'modelId', 'image');
-        await selectOption(app, 'providerId', 'p');
+        await chooseRetouchModel(app, 'image', 'p', '受控精修模型');
         assert.equal(await app.evaluate(`${runButton}.disabled`), true, 'retouch requires the vision configuration too');
         assert.deepEqual(await app.evaluate('[analysisRequests.length, retouchRequests.length]'), [0, 0]);
-        await selectOption(app, 'analysisModelId', 'vision');
-        await selectOption(app, 'analysisProviderId', 'vision-p');
+        await chooseRetouchModel(app, 'chat', 'vision-p', '受控视觉分析模型');
         await app.waitFor(`${runButton}.checkVisibility() && !${runButton}.disabled`);
         await waitForAutosave(app);
         await app.evaluate('window.holdAnalysis = true; window.holdEdit = true');
@@ -881,10 +906,8 @@ test('product retouch analyzes and edits the same original in one run and preser
         await app.waitFor(`${widthOfDock} === ${savedDockWidth}`);
         assert.equal(await app.evaluate(`${background('black')}.checked`), true);
         assert.equal(await app.evaluate(`${field('finish')}.value`), 'polished');
-        assert.equal(await app.evaluate(`${field('modelId')}.value`), 'image');
-        assert.equal(await app.evaluate(`${field('providerId')}.value`), 'p');
-        assert.equal(await app.evaluate(`${field('analysisModelId')}.value`), 'vision');
-        assert.equal(await app.evaluate(`${field('analysisProviderId')}.value`), 'vision-p');
+        assert.equal(await app.evaluate(`document.querySelector(${JSON.stringify(stagePicker('image') + ' summary')}).textContent.endsWith('图像编辑供应商 · 受控精修模型')`), true);
+        assert.equal(await app.evaluate(`document.querySelector(${JSON.stringify(stagePicker('chat') + ' summary')}).textContent.endsWith('视觉分析供应商 · 受控视觉分析模型')`), true);
         await app.waitFor(outputIsBlue(cardResult));
         await app.waitFor(outputIsBlue(downstreamResult));
         assert.deepEqual(await app.evaluate('[analysisRequests.length, retouchRequests.length]'), [0, 0]);
@@ -995,8 +1018,8 @@ test('product retouch analyzes and edits the same original in one run and preser
         await openParameters(app, 'retouch-clone');
         assert.equal(await app.evaluate(`${background('black')}.checked && ${background('black')}.disabled`), true);
         assert.equal(await app.evaluate(`${field('finish')}.value`), 'polished');
-        assert.equal(await app.evaluate(`${field('modelId')}.value`), 'image');
-        assert.equal(await app.evaluate(`${field('analysisModelId')}.value`), 'vision');
+        assert.equal(await app.evaluate(`document.querySelector('#image-parameter-panel #retouch-clone-image-picker summary').textContent.endsWith('图像编辑供应商 · 受控精修模型')`), true);
+        assert.equal(await app.evaluate(`document.querySelector('#image-parameter-panel #retouch-clone-chat-picker summary').textContent.endsWith('视觉分析供应商 · 受控视觉分析模型')`), true);
 
         await app.evaluate(`document.getElementById('canvas-container').dispatchEvent(new MouseEvent('contextmenu',
             { bubbles: true, cancelable: true, clientX: 75, clientY: 380 }));`);

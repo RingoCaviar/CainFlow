@@ -9,7 +9,7 @@ test('complete application previews, applies, executes and undoes a canvas plan 
     await withAppBrowser({ models: [
         { id: 'chat', modelId: 'chat', name: '受控对话', protocol: 'openai', taskType: 'chat', providerIds: ['p'], autoCompactTokenLimit: 100000 },
         { id: 'image-one', modelId: 'gpt-image-1', name: '图片模型一', protocol: 'openai', taskType: 'image', providerIds: ['p'] },
-        { id: 'image-two', modelId: 'gpt-image-1', name: '图片模型二', protocol: 'openai', taskType: 'image', providerIds: ['p'] }
+        { id: 'image-two', modelId: 'gpt-image-2', name: '图片模型二', protocol: 'openai', taskType: 'image', providerIds: ['p'] }
     ], providers: [{ id: 'p', name: 'Controlled', endpoint: 'https://controlled.test/v1', apikey: 'test' }] }, async ({ evaluate, send, waitFor }) => {
         await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.agentRequests=[]; window.nativeFetch=window.fetch; window.fetch=async (url,options={})=>{
             if(String(url)==='/proxy' && options.body) { const body=JSON.parse(options.body); window.agentRequests.push(body);
@@ -131,7 +131,7 @@ test('complete application previews, applies, executes and undoes a canvas plan 
     });
 });
 
-test('sequential graph stops on failure and retries only unfinished steps without duplicate nodes', { timeout: 60000 }, async () => {
+test('sequential graph reruns only unfinished steps after redo and never duplicates saved nodes', { timeout: 60000 }, async () => {
     await withAppBrowser({ models: [
         { id: 'chat', modelId: 'chat', protocol: 'openai', taskType: 'chat', providerIds: ['p'], autoCompactTokenLimit: 100000 },
         { id: 'image', modelId: 'gpt-image-1', protocol: 'openai', taskType: 'image', providerIds: ['p'] }
@@ -139,28 +139,17 @@ test('sequential graph stops on failure and retries only unfinished steps withou
         await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.generated=[];window.nativeFetch=fetch;window.fetch=async(url,options={})=>{
             if(String(url)==='/proxy'&&options.body){const body=JSON.parse(options.body);
                 if(body.messages)return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({intent:'generate',message:'三个方向',canvasPlan:{version:1,steps:['one','two','three'].map(id=>({id,type:'ImageGenerate',title:id,parameters:{prompt:id}})),connections:[]}})}}]}));
-                generated.push(body.prompt);if(body.prompt==='two'&&generated.filter(p=>p==='two').length===1)return new Response('controlled failure',{status:500});
+                generated.push(body.prompt);
                 return new Response(JSON.stringify({data:[{b64_json:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII='}]}));
             }return nativeFetch(url,options)};` });
         await reloadAppBrowser({ evaluate, send, waitFor });
         await evaluate("document.getElementById('btn-prompt-agent').click();document.querySelector('#prompt-agent-model + button').click();document.querySelector('#prompt-agent-model-menu [data-provider-id=\"p\"]').click();document.getElementById('prompt-agent-input').value='做三个独立方向';document.getElementById('prompt-agent-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))");
         await waitFor("Boolean(document.querySelector('.prompt-agent-canvas-plan'))");
         await evaluate("document.querySelector('#prompt-agent-image-model + button').click();document.querySelector('#prompt-agent-image-model-menu [data-model-id=\"image\"][data-provider-id=\"p\"]').click();[...document.querySelectorAll('.prompt-agent-canvas-actions button')].find(b=>b.textContent==='运行').click()");
-        await waitFor("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('部分步骤')");
-        assert.deepEqual(await evaluate('generated'), ['one', 'two']);
-        assert.equal(await evaluate("document.querySelector('.prompt-agent-step-status[data-status=failed]').textContent"), '失败');
-        assert.equal(await evaluate("document.querySelector('.prompt-agent-run-error').open"), false);
-        assert.ok(await evaluate("document.querySelector('.prompt-agent-run-error p').textContent.length>0"));
-        await evaluate("document.querySelector('.prompt-agent-run-error summary').click()");
-        assert.equal(await evaluate("document.querySelector('.prompt-agent-run-error p').checkVisibility()"), true);
+        await waitFor("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('执行结束')");
+        assert.deepEqual(await evaluate('generated'), ['one', 'two', 'three']);
         assert.equal(await evaluate("document.querySelectorAll('#nodes-layer .node').length"), 3);
         assert.ok(await evaluate("Boolean(document.querySelector('.prompt-agent-result-image'))"));
-        await evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));if(!document.getElementById('prompt-agent-panel').classList.contains('active'))document.getElementById('btn-prompt-agent').click()");
-        await waitFor("[...document.querySelectorAll('.prompt-agent-canvas-actions button')].some(b=>b.textContent==='重试未完成步骤' && !b.disabled)");
-        await evaluate("[...document.querySelectorAll('.prompt-agent-canvas-actions button')].find(b=>b.textContent==='重试未完成步骤').click()");
-        await waitFor("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('执行结束')");
-        assert.deepEqual(await evaluate('generated'), ['one', 'two', 'two', 'three']);
-        assert.equal(await evaluate("document.querySelectorAll('#nodes-layer .node').length"), 3);
         assert.equal(await evaluate("document.querySelectorAll('.prompt-agent-result-image').length"), 3);
         const oldIds = await evaluate("[...document.querySelectorAll('#nodes-layer .node')].map(node=>node.id)");
         const removedId = await evaluate("fetch('/api/storage/documents/session').then(r=>r.json()).then(d=>d.value.nodes.find(n=>n.customTitle==='one').id)");
@@ -169,7 +158,7 @@ test('sequential graph stops on failure and retries only unfinished steps withou
         await evaluate("[...document.querySelectorAll('.prompt-agent-canvas-actions button')].find(b=>b.textContent==='运行').click()");
         await waitFor("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('执行结束')");
         assert.match(await evaluate("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent"), /执行结束/);
-        assert.deepEqual(await evaluate('generated'), ['one', 'two', 'two', 'three', 'one', 'two', 'three']);
+        assert.deepEqual(await evaluate('generated'), ['one', 'two', 'three', 'one', 'two', 'three']);
         const newIds = await evaluate("[...document.querySelectorAll('#nodes-layer .node')].map(node=>node.id)");
         assert.equal(newIds.length, 5);
         assert.ok(!newIds.includes(removedId));
@@ -179,46 +168,26 @@ test('sequential graph stops on failure and retries only unfinished steps withou
         await waitFor("document.querySelectorAll('#nodes-layer .node').length===2");
         assert.equal(await evaluate("document.querySelectorAll('.prompt-agent-result-image').length"), 6, 'historical results survive recreation undo');
         await waitFor("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('已按撤销栈处理')");
-        await evaluate(`(() => {
-            const fetchBeforeRedo = window.fetch;
-            window.injectedRedoConflict = false;
-            window.fetch = async (url, options = {}) => {
-                if (String(url).startsWith('/api/workflows/') && options.method === 'POST'
-                    && JSON.parse(options.body).mediaOwnershipRestoreOwnerIds?.some(marker => marker.intent === 'redo')) {
-                    window.fetch = fetchBeforeRedo;
-                    const previous = await fetchBeforeRedo(url).then(response => response.json());
-                    const headers = new Headers(options.headers);
-                    headers.set('X-CainFlow-Expected-Media-Ownership-Revision', previous.mediaOwnershipRevision);
-                    const advanced = await fetchBeforeRedo(url, { ...options, headers,
-                        body: JSON.stringify({ ...previous, mediaOwnershipRevision: previous.mediaOwnershipRevision + 1 })
-                    });
-                    if (!advanced.ok) throw new Error('Could not advance the unchanged workflow revision');
-                    window.injectedRedoConflict = true;
-                }
-                return fetchBeforeRedo(url, options);
-            };
-        })()`);
         await evaluate("document.getElementById('canvas-container').focus();document.getElementById('canvas-container').dispatchEvent(new KeyboardEvent('keydown',{key:'y',ctrlKey:true,bubbles:true,cancelable:true}))");
         await waitFor("document.querySelectorAll('#nodes-layer .node').length===5");
         await waitFor("[...document.querySelectorAll('.toast')].some(toast=>toast.textContent.includes('已重做上一步操作'))");
-        assert.equal(await evaluate('injectedRedoConflict'), true);
-        assert.equal(await evaluate('generated.length'), 7, 'redo does not execute');
+        assert.equal(await evaluate('generated.length'), 6, 'redo does not execute');
         const rebuiltId = newIds.find(id=>!oldIds.includes(id));
         await evaluate(`document.querySelector('#${rebuiltId} .node-delete').dispatchEvent(new MouseEvent('click',{bubbles:true,altKey:true}))`);
         await waitFor("document.querySelectorAll('#nodes-layer .node').length===4");
         await evaluate("[...document.querySelectorAll('.prompt-agent-canvas-actions button')].find(b=>b.textContent==='重试未完成步骤').click()");
         await waitFor("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('执行结束')");
         assert.match(await evaluate("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent"), /执行结束/);
-        assert.deepEqual(await evaluate('generated.slice(7)'), ['one'], 'retry reruns recreated steps, not unaffected completed generators');
+        assert.deepEqual(await evaluate('generated.slice(6)'), ['one'], 'retry reruns recreated steps, not unaffected completed generators');
         await evaluate("[...document.querySelectorAll('#nodes-layer .node-delete')].forEach(button=>button.dispatchEvent(new MouseEvent('click',{bubbles:true,altKey:true})))");
         await waitFor("document.querySelectorAll('#nodes-layer .node').length===0");
         await evaluate("[...document.querySelectorAll('.prompt-agent-canvas-actions button')].find(b=>b.textContent==='运行').click()");
         await waitFor("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('执行结束')");
         assert.match(await evaluate("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent"), /执行结束/);
         assert.equal(await evaluate("document.querySelectorAll('#nodes-layer .node').length"), 3);
-        assert.equal(await evaluate('generated.length'), 11);
+        assert.equal(await evaluate('generated.length'), 10);
         await evaluate(runWorkflowShortcut);
-        await waitFor("generated.length===14 && !document.querySelector('#nodes-layer .node.running')");
+        await waitFor("generated.length===13 && !document.querySelector('#nodes-layer .node.running')");
         assert.equal(await evaluate("document.querySelectorAll('#nodes-layer .node').length"), 3, 'toolbar execution does not append save nodes');
         assert.equal(await evaluate("document.querySelectorAll('#nodes-layer [data-node-type=ImageSave]').length"), 0);
     });

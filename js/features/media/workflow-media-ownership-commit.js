@@ -233,6 +233,12 @@ export function createWorkflowMediaOwnershipCommitter({
         for (const owner of ownerReferenceLists) {
             const temporaryOwner = temporaryOwners.get(`${owner.ownerType}\0${owner.ownerId}`);
             if (temporaryOwner) {
+                // A save may replace an asset that an older operation still lists as
+                // temporary. Guarded release only accepts assets in this owner's
+                // committed manifest. Older assets are no longer referenced by this
+                // consumer, so leave them for storage maintenance instead of reporting
+                // a failed handoff or bypassing the release guard.
+                const publishedAssetKeys = new Set(owner.assetKeys || []);
                 const released = await Promise.all(temporaryOwner.owners.map(async (candidate) => {
                     if (!Array.isArray(candidate?.assetKeys)) return { status: 'committed' };
                     return transition.releaseTemporaryOwner({
@@ -241,7 +247,8 @@ export function createWorkflowMediaOwnershipCommitter({
                         documentRevision,
                         owner: { ownerType: 'workflow-operation', ownerId: candidate.ownerId },
                         storageEpoch,
-                        nextAssetKeys: candidate.assetKeys,
+                        nextAssetKeys: [...new Set(candidate.assetKeys)]
+                            .filter(assetKey => publishedAssetKeys.has(assetKey)),
                         reason: 'temporary-owner-release'
                     });
                 }));

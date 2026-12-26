@@ -16,11 +16,16 @@ export function bindParameterEntrance(panel, windowRef, state) {
     });
     return {
         settle,
-        play(surface = panel, placement = 'below') {
+        play(surface = panel, placement = 'below', { keepFocusVisible = false } = {}) {
             settle();
             const menu = surface !== panel;
             if ((preference?.matches && state.panelMotionFollowsSystem !== false) || panel.ownerDocument.documentElement.classList.contains('animations-disabled')
                 || (!menu && panel.dataset.mode !== 'normal') || !surface.animate) return;
+            // Reopening during the CSS exit (for example, switching groups quickly)
+            // must not keep the old display/overlay transitions alongside the entrance.
+            for (const animation of surface.getAnimations()) {
+                if (animation.transitionProperty) animation.cancel();
+            }
             const above = placement === 'above';
             if (menu) surface.dataset.placement = placement;
             surface.style.transformOrigin = above ? 'center bottom' : 'center top';
@@ -33,7 +38,7 @@ export function bindParameterEntrance(panel, windowRef, state) {
             }
             const styles = windowRef.getComputedStyle(surface);
             const frames = menu ? [
-                { transform: `translateY(${shift}px) var(--menu-fold-${above ? 'up' : 'down'})`, opacity: 0 },
+                { transform: `translateY(${shift}px) var(--menu-fold-${above ? 'up' : 'down'})`, opacity: keepFocusVisible ? 1 : 0 },
                 { offset: .65, opacity: 1 },
                 { transform: 'none', opacity: 1 }
             ] : [{ transform: 'rotateX(-6deg) scaleY(.98)' }, { transform: 'none' }];

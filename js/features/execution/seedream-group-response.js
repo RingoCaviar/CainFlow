@@ -190,7 +190,11 @@ export async function consumeSeedreamResults(response, body, { signal, delivery 
             errors: [...errors.values()].sort((a, b) => a.image_index - b.image_index) };
         report.result = aggregate(report.status);
         error.seedreamReport = report;
-        if (published.length || (members.size && !error.deliveryStage && !signal?.aborted && !providerError)) {
+        // A split poster is only useful as a complete layer set. Unlike a
+        // regular group, a non-streamed layer response must not persist its
+        // already-downloaded layers when a later member fails validation or
+        // download. Streamed layers that were already presented stay saved.
+        if (published.length || (members.size && !body.layer_decomposition && !error.deliveryStage && !signal?.aborted && !providerError)) {
             const retained = snapshot().filter(member => !signal?.aborted || published.includes(member.metadata.image_index));
             if (retained.length) await save(retained);
         }

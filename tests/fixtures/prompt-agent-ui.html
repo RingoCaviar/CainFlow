@@ -24,6 +24,7 @@ import { createPromptAgentController } from '../../js/features/prompt-agent/prom
 import { createPromptAgentNodeAdapter } from '../../js/features/prompt-agent/prompt-agent-node-adapter.js';
 import { createPromptAgentReferenceSource } from '../../js/features/prompt-agent/prompt-agent-reference-source.js';
 import { createPromptAgentExecutionAdapter } from '../../js/features/prompt-agent/prompt-agent-execution-adapter.js';
+import { bindFixtureModels } from './model-api/consumer.mjs';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 async function waitFor(predicate, attempts = 40) {
@@ -51,7 +52,7 @@ try {
     const runs = [];
     const createdNodes = [];
     const previewRequests = [];
-    const imageModels = [
+    let imageModels = [
         { id: 'image-first', modelId: 'gpt-image-first', name: '生图模型一', protocol: 'openai', taskType: 'image', providerIds: ['provider-1'] },
         { id: 'image-second', modelId: 'gpt-image-second', name: '生图模型二', protocol: 'openai', taskType: 'image', providerIds: ['provider-1'] }
     ];
@@ -213,7 +214,11 @@ try {
         && closeButton.getAttribute('aria-label') === '关闭 Agent 面板' && document.activeElement === toolbar;
     input.value = '';
     input.dispatchEvent(new Event('input', { bubbles: true }));
-    chatModels = [{ id: 'chat-1', modelId: 'chat-test', name: 'Chat test', autoCompactTokenLimit: 100000, providerIds: ['provider-1'] }];
+    chatModels = [{ id: 'chat-1', modelId: 'chat-test', name: 'Chat test', autoCompactTokenLimit: 100000, protocol: 'openai', taskType: 'chat', providerIds: ['provider-1'] }];
+    const bound = bindFixtureModels({ models: [...imageModels, ...chatModels], providers: state.providers });
+    state.providers = bound.providers;
+    imageModels = bound.models.filter(model => model.taskType === 'image');
+    chatModels = bound.models.filter(model => model.taskType === 'chat');
 
     toolbar.click(); await tick();
     const imageSetup = document.getElementById('prompt-agent-add-image-model');
@@ -407,12 +412,13 @@ try {
     controller.open();
     const clearedForNewWorkflow = clearedWhileClosed && Boolean(messages.querySelector('.prompt-agent-empty'))
         && messages.querySelectorAll('[data-role="user"], [data-role="agent"]').length === 0;
+    document.querySelector('#prompt-agent-model + button').click();
+    document.querySelector('#prompt-agent-model-menu [data-model-id="chat-1"][data-provider-id="provider-1"]').click();
     input.value = '先讨论构图';
     await controller.submit();
     const discussion = messages.querySelector('[data-role="agent"]');
     const discussionHasNoActions = discussion?.textContent.includes('比较主体位置')
         && discussion.querySelectorAll('.prompt-agent-actions, .prompt-agent-plan').length === 0;
-
     document.getElementById('surface-result').textContent = JSON.stringify({
         opened, unavailable, subtleHint, addModelOpensSettings, addImageModelOpensSettings, selectIsModern, narrowHeaderFits,
         shellNamed, gripHitArea, examplePreservesDraft, closeRestoresFocus, contrastSamples, permissionGuidance,

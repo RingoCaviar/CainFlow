@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { createHttpBridge } from '../js/features/model-api/index.js';
+import { createHttpBridge, protocolCatalog } from '../js/features/model-api/index.js';
 import { commitCutover, previewCutover } from '../js/features/settings/model-cutover.js';
 import { importProviderSession } from '../js/features/settings/provider-import.js';
 import { resolveWorkflowModelReferences } from '../js/features/persistence/workflow-model-resolver.js';
@@ -49,7 +49,7 @@ test('startup imports only explicit, equivalent bindings and keeps repairs witho
 
 test('startup discards unowned models before authorization and never guesses a supplier', async () => {
     const owned = { ...model('kept', 'p'), providerId: 'p', providerModelId: 'local', protocolId: 'openai-chat',
-        protocolVersion: 1 };
+        protocolVersion: protocolCatalog.get('openai-chat').version };
     for (const providers of [[], [provider('p', 'https://example.invalid')]]) {
         const models = [model('empty'), model('lost', 'deleted'), { ...owned, id: 'missing', providerId: '' },
             { ...owned, id: 'wrong', providerId: 'deleted' }, owned];

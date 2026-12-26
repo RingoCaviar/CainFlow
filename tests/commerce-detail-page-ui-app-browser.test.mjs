@@ -13,6 +13,7 @@ const exportDialog = '#commerce-export-dialog';
 const query = selector => `document.querySelector(${JSON.stringify(selector)})`;
 const copy = '便携随行\n单手开合';
 const changedCopy = '顺手开盖\n单手开合';
+const promptIncludes = (prompt, text) => prompt.replace(/\r\n/g, '\n').includes(text);
 
 function readStoredZipImages(bytes) {
     const entries = [];
@@ -133,7 +134,7 @@ test('详情图由模型直接生成带文案的成品，连续预览与 ZIP 保
         const prompts = await app.evaluate("detailCalls.filter(call=>call.kind==='image').map(call=>call.prompt)");
         assert.equal(prompts.length, 2);
         assert.ok(prompts.every(prompt => prompt.includes(masterTypography) && prompt.includes('单手开合')));
-        assert.ok(prompts.find(prompt => prompt.includes(overview)).includes(copy));
+        assert.ok(promptIncludes(prompts.find(prompt => prompt.includes(overview)), copy));
         const viewport = await app.evaluate('({width:innerWidth,height:innerHeight,deviceScaleFactor:devicePixelRatio,mobile:false})');
         for (const [width, height] of [[viewport.width, viewport.height], [390, 560]]) {
             await app.send('Emulation.setDeviceMetricsOverride', { ...viewport, width, height });
@@ -197,7 +198,7 @@ test('详情图由模型直接生成带文案的成品，连续预览与 ZIP 保
         await click(retry);
         await app.waitFor(`${readSaved}.then(node=>node.mediaAssetKeys.length===2 && node.mediaAssetKeys[1]!==${JSON.stringify(before.mediaAssetKeys[1])})`);
         const updatedPrompt = await app.evaluate("detailCalls.filter(call=>call.kind==='image').at(-1).prompt");
-        assert.ok(updatedPrompt.includes(changedCopy));
+        assert.ok(promptIncludes(updatedPrompt, changedCopy));
         assert.match(updatedPrompt, /文案位于右上/);
 
         await app.evaluate(`(() => {

@@ -626,23 +626,34 @@ test('parameter run reuses an unfixed upstream text reply as its effective promp
     });
 });
 
-test('prompt grows from two to six lines, then scrolls and shrinks again until manually resized', { timeout: 30000 }, async () => {
+test('prompt grows up to six lines, yields lines in a tight editor, then scrolls until manually resized', { timeout: 30000 }, async () => {
     await withAppBrowser({ ...session, nodes: [{...session.nodes[0], textareaHeights: {prompt: 400}}] }, async app => {
         await openNode(app, 'editor-first');
         const measures = [];
+        const measure = async () => {
+            await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+            return app.evaluate("(()=>{const p=document.getElementById('editor-first-prompt'),s=getComputedStyle(p);return {h:p.offsetHeight,line:parseFloat(s.lineHeight),extra:parseFloat(s.paddingTop)+parseFloat(s.paddingBottom)+parseFloat(s.borderTopWidth)+parseFloat(s.borderBottomWidth),scroll:p.scrollHeight,client:p.clientHeight}})()");
+        };
         for (const lines of [1, 4, 12, 20, 1]) {
             await changeField(app, 'editor-first-prompt', Array(lines).fill('short line').join('\n'));
-            await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-            measures.push(await app.evaluate("(()=>{const p=document.getElementById('editor-first-prompt'),s=getComputedStyle(p);return {h:p.offsetHeight,line:parseFloat(s.lineHeight),extra:parseFloat(s.paddingTop)+parseFloat(s.paddingBottom)+parseFloat(s.borderTopWidth)+parseFloat(s.borderBottomWidth),scroll:p.scrollHeight,client:p.clientHeight}})()"));
+            measures.push(await measure());
         }
         assert.ok(Math.abs(measures[0].h-(measures[0].line*2+measures[0].extra))<=2, JSON.stringify(measures));
         assert.ok(measures[1].h>measures[0].h);
-        assert.ok(Math.abs(measures[2].h-(measures[2].line*6+measures[2].extra))<=2);
+        const minimum = measures[2].line*2+measures[2].extra;
+        const maximum = measures[2].line*6+measures[2].extra;
+        assert.ok(measures[2].h>=minimum-2, 'the auto-sized prompt never gives up its two-line minimum');
+        assert.ok(measures[2].h<maximum-2, 'a tight editor gives up prompt lines to keep its fixed actions in view');
         assert.equal(measures[2].h, measures[3].h);
         assert.ok(measures[3].scroll>measures[3].client);
         assert.equal(measures[4].h, measures[0].h);
 
+        await app.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 1200, deviceScaleFactor: 1, mobile: false });
         await changeField(app, 'editor-first-prompt', Array(12).fill('short line').join('\n'));
+        const roomy = await measure();
+        assert.ok(Math.abs(roomy.h-maximum)<=2, `a roomy editor caps the auto-sized prompt at six lines: ${JSON.stringify(roomy)}`);
+        assert.ok(roomy.scroll>roomy.client, 'long text scrolls at the six-line ceiling');
+
         const grip = await app.evaluate(`(async () => {
             const input = document.getElementById('editor-first-prompt');
             input.scrollIntoView({ block: 'center' });
@@ -656,7 +667,7 @@ test('prompt grows from two to six lines, then scrolls and shrinks again until m
         await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...end, button: 'left', buttons: 1 });
         await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', buttons: 0, clickCount: 1 });
         const height = "document.getElementById('editor-first-prompt').offsetHeight";
-        await app.waitFor(`${height} > ${measures[2].h + 30}`);
+        await app.waitFor(`${height} > ${roomy.h + 30}`);
         const manualHeight = await app.evaluate(height);
         await changeField(app, 'editor-first-prompt', 'short prompt after the drag');
         await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');

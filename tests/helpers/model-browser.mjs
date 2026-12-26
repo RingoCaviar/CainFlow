@@ -1,8 +1,14 @@
 import { withAppBrowser as run } from './app-browser.mjs';
-import { fixtureGateway } from '../fixtures/model-api/consumer.mjs';
+import { bindFixtureModels, fixtureGateway } from '../fixtures/model-api/consumer.mjs';
 export * from './app-browser.mjs';
 
 export function withAppBrowser(session, task, options = {}) {
+    // Browser fixtures seed saved settings directly. Project legacy model rows through
+    // the same cutover as an imported configuration before the app resolves models.
+    if (session.models?.some(m => !m.providerModelId) && session.providers) {
+        session = { ...session, models: structuredClone(session.models), providers: structuredClone(session.providers) };
+        bindFixtureModels(session);
+    }
     const seed = options.prepare ? baseUrl => options.prepare(baseUrl, session) : session;
     if (!session.models?.some(m => ['chat', 'image', 'video'].includes(m.taskType))) return run(seed, task, options);
     const initScript = `(() => {

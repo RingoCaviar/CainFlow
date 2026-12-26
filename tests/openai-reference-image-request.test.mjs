@@ -42,9 +42,11 @@ function createImageRequestHarness({
     const site = state.providers[0];
     for (const operation of protocol === 'google' ? ['create'] : ['create', 'edit']) {
         if (!protocolCatalog.get(protocol) || !URL.canParse(site.endpoint)) break;
+        const url = protocolCatalog.mediaUrl(state.models[0], site, 'image', operation);
+        if (site.modelAccess.targets.some(target => target.url === url)) continue;
         site.modelAccess.targets.push({ operation: 'create', deploymentId: 'd', endpointId: operation,
             protocolId: protocol, version: 1, authMethod: protocolCatalog.get(protocol).auth,
-            url: protocolCatalog.mediaUrl(state.models[0], site, 'image', operation) });
+            url });
     }
     const pending = new Set();
     const api = createExecutionCoreApi({
@@ -798,7 +800,8 @@ test('an unsupported adapter cannot send image references via the gateway', asyn
 
 test('reference images always select the published edit route and multipart encoding', async () => {
     const { api, node, requests } = createImageRequestHarness({
-        modelId: 'gpt-image-1.5', provider: { endpoint: 'https://relay.example.test/render', autoComplete: false }
+        modelId: 'gpt-image-1.5',
+        provider: { endpoint: 'https://relay.example.test/render/v1/images/generations', autoComplete: false }
     });
     const referenceImages = ['data:image/png;base64,Zmlyc3Q='];
     const inputs = { referenceImages, params: { seed: 42 } };
@@ -815,6 +818,7 @@ test('manual OpenAI edits endpoint with a trailing slash still uploads multipart
     await api.nodeHandlers.ImageGenerate(node, {
         referenceImages: ['data:image/png;base64,Zmlyc3Q=']
     }, new AbortController().signal);
+    assert.equal(requests[0].url, 'https://api.openai.com/v1/images/edits');
     assert.match(requests[0].headers.get('content-type'), /^multipart\/form-data; boundary=/);
     assert.equal(await (await requests[0].formData()).get('image').text(), 'first');
 });
