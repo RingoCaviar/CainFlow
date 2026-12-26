@@ -275,6 +275,21 @@ test('settings forms reflow, expose labels and keep navigation visible after scr
             assert.equal(form.fits, true, `${width}px supplier form must not scroll sideways`);
             assert.equal(form.labels, true, 'supplier fields retain associated labels');
             assert.ok(parseFloat(form.labelSize) >= 13);
+            const header = await app.evaluate(`(() => {
+                const modal = document.getElementById('settings-modal');
+                const tabs = modal.querySelector('[role=tablist]').getBoundingClientRect();
+                const link = modal.querySelector('.github-link').getBoundingClientRect();
+                const title = document.getElementById(modal.getAttribute('aria-labelledby')).getBoundingClientRect();
+                const close = document.getElementById('settings-close').getBoundingClientRect();
+                const body = document.getElementById('settings-body').getBoundingClientRect();
+                return {
+                    rightAligned: tabs.right <= link.left + 1 && link.right <= title.left + 1
+                        && title.right <= close.left + 1 && body.right - close.right <= 20,
+                    oneRow: [link, title, close].every(box => box.height > 0 && box.top >= tabs.top - 1 && box.bottom <= tabs.bottom + 1)
+                        && Math.abs(body.top - tabs.bottom) <= 2
+                };
+            })()`);
+            assert.deepEqual(header, { rightAligned: true, oneRow: true }, `${width}px settings tools share the tab row`);
             if (width <= 420) {
                 const footer = await app.evaluate(`(() => {
                     const footer = document.querySelector('#settings-modal .modal-footer');

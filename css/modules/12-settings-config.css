@@ -122,17 +122,16 @@
 .config-radio {
     display: flex;
     align-items: center;
+    min-block-size: 26px;
     gap: 10px;
     color: var(--text-secondary);
     font-size: 13px;
     cursor: pointer;
 }
 
-.config-check input,
-.config-radio input {
-    width: 16px;
-    height: 16px;
-    margin: 0;
+.config-check .toggle-switch,
+.config-radio .toggle-switch {
+    flex: none;
 }
 
 .api-config-card {

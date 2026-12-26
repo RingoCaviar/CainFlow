@@ -767,6 +767,60 @@
     width: 1105px;
 }
 
+.settings-navigation {
+    display: flex;
+    align-items: stretch;
+    flex: none;
+    min-inline-size: 0;
+    border-block-end: 1px solid var(--settings-dialog-divider);
+}
+
+.settings-navigation > .modal-tabs {
+    flex: 1 1 0;
+    min-inline-size: 0;
+    padding-inline-end: 4px;
+    border-block-end: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
+}
+
+.settings-navigation .modal-tab-btn {
+    flex: none;
+    white-space: nowrap;
+}
+
+.settings-navigation-tools {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    padding-inline: 4px 12px;
+    background: var(--settings-dialog-tabs-bg);
+}
+
+.settings-navigation-tools .github-link {
+    justify-content: center;
+    inline-size: 28px;
+    block-size: 32px;
+}
+
+.settings-navigation-tools h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--text-primary);
+}
+
+.settings-navigation-tools .modal-close-btn { margin-inline-start: 8px; }
+
+@media (max-width: 540px) {
+    .settings-navigation > .modal-tabs { gap: 6px; padding-inline-start: 8px; }
+    .settings-navigation-tools { gap: 2px; padding-inline-end: 4px; }
+    .settings-navigation-tools .modal-close-btn { margin-inline-start: 4px; }
+}
+
 #general-settings {
     width: 100%;
 }

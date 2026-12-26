@@ -1535,21 +1535,19 @@
     <!-- Settings Modal -->
     <div id="settings-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         <div class="modal-panel">
-            <div class="modal-header">
-                <div style="display: flex; align-items: center; gap: 10px;">
-                    <h2 id="settings-title">设置</h2>
-                    <a href="https://github.com/RingoCaviar/CainFlow" target="_blank" class="github-link" title="前往 GitHub 项目主页">
-                        <svg class="icon-sm">
-                            <use href="#icon-github" />
-                        </svg>
-                    </a>
+            <div class="settings-navigation">
+                <div class="modal-tabs" role="tablist" aria-label="设置分类">
+                    <button id="settings-tab-button-api" class="modal-tab-btn active" data-tab="api" role="tab" aria-selected="true" aria-controls="settings-tab-api">供应商与模型</button>
+                    <button id="settings-tab-button-general" class="modal-tab-btn" data-tab="general" role="tab" aria-selected="false" aria-controls="settings-tab-general" tabindex="-1">常规设置</button>
+                    <button id="settings-tab-button-proxy" class="modal-tab-btn" data-tab="proxy" role="tab" aria-selected="false" aria-controls="settings-tab-proxy" tabindex="-1">代理设置</button>
                 </div>
-                <button id="settings-close" class="modal-close-btn" aria-label="关闭设置">&times;</button>
-            </div>
-            <div class="modal-tabs" role="tablist" aria-label="设置分类">
-                <button id="settings-tab-button-api" class="modal-tab-btn active" data-tab="api" role="tab" aria-selected="true" aria-controls="settings-tab-api">供应商与模型</button>
-                <button id="settings-tab-button-general" class="modal-tab-btn" data-tab="general" role="tab" aria-selected="false" aria-controls="settings-tab-general" tabindex="-1">常规设置</button>
-                <button id="settings-tab-button-proxy" class="modal-tab-btn" data-tab="proxy" role="tab" aria-selected="false" aria-controls="settings-tab-proxy" tabindex="-1">代理设置</button>
+                <div class="settings-navigation-tools">
+                    <a href="https://github.com/RingoCaviar/CainFlow" target="_blank" rel="noopener" class="github-link" aria-label="前往 GitHub 项目主页" title="前往 GitHub 项目主页">
+                        <svg class="icon-sm" aria-hidden="true"><use href="#icon-github" /></svg>
+                    </a>
+                    <h2 id="settings-title">设置</h2>
+                    <button id="settings-close" class="modal-close-btn" type="button" aria-label="关闭设置">&times;</button>
+                </div>
             </div>
             <div class="modal-body" id="settings-body">
                 <div id="settings-tab-api" class="settings-tab-pane active" role="tabpanel" aria-labelledby="settings-tab-button-api">
@@ -1646,34 +1644,55 @@
                 <div class="config-section">
                     <div class="config-section-title">导出 / 导入范围</div>
                     <label class="config-check">
-                        <input id="config-export-providers" type="checkbox" checked />
+                        <span class="toggle-switch toggle-switch-compact">
+                            <input id="config-export-providers" type="checkbox" role="switch" checked />
+                            <span class="toggle-slider" aria-hidden="true"></span>
+                        </span>
                         <span>供应商数据</span>
                     </label>
                     <label class="config-check">
-                        <input id="config-export-models" type="checkbox" checked />
+                        <span class="toggle-switch toggle-switch-compact">
+                            <input id="config-export-models" type="checkbox" role="switch" checked />
+                            <span class="toggle-slider" aria-hidden="true"></span>
+                        </span>
                         <span>模型数据</span>
                     </label>
                     <label class="config-check">
-                        <input id="config-export-settings" type="checkbox" checked />
+                        <span class="toggle-switch toggle-switch-compact">
+                            <input id="config-export-settings" type="checkbox" role="switch" checked />
+                            <span class="toggle-slider" aria-hidden="true"></span>
+                        </span>
                         <span>通用设置</span>
                     </label>
                     <label class="config-check">
-                        <input id="config-export-prompts" type="checkbox" checked />
+                        <span class="toggle-switch toggle-switch-compact">
+                            <input id="config-export-prompts" type="checkbox" role="switch" checked />
+                            <span class="toggle-slider" aria-hidden="true"></span>
+                        </span>
                         <span>提示词库</span>
                     </label>
                     <label class="config-check">
-                        <input id="config-export-workflows" type="checkbox" checked />
+                        <span class="toggle-switch toggle-switch-compact">
+                            <input id="config-export-workflows" type="checkbox" role="switch" checked />
+                            <span class="toggle-slider" aria-hidden="true"></span>
+                        </span>
                         <span>工作流数据</span>
                     </label>
                 </div>
-                <div id="config-import-mode-group" class="config-section">
-                    <div class="config-section-title">导入模式</div>
+                <div id="config-import-mode-group" class="config-section" role="radiogroup" aria-labelledby="config-import-mode-title">
+                    <div id="config-import-mode-title" class="config-section-title">导入模式</div>
                     <label class="config-radio">
-                        <input id="config-import-mode-replace" type="radio" name="config-import-mode" value="replace" checked />
+                        <span class="toggle-switch toggle-switch-compact">
+                            <input id="config-import-mode-replace" type="radio" name="config-import-mode" value="replace" checked />
+                            <span class="toggle-slider" aria-hidden="true"></span>
+                        </span>
                         <span>替换当前数据</span>
                     </label>
                     <label class="config-radio">
-                        <input id="config-import-mode-append" type="radio" name="config-import-mode" value="append" />
+                        <span class="toggle-switch toggle-switch-compact">
+                            <input id="config-import-mode-append" type="radio" name="config-import-mode" value="append" />
+                            <span class="toggle-slider" aria-hidden="true"></span>
+                        </span>
                         <span>追加到当前数据</span>
                     </label>
                 </div>
@@ -1868,9 +1887,6 @@
         </dialog>
     </section>
     <script type="module" src="index.js" onerror="document.getElementById('startup-recovery').hidden=false"></script>
-<!-- impeccable-live-start -->
-<script src="http://localhost:8400/live.js?token=bf14f604-8178-4cfa-8557-bf09f0f46877"></script>
-<!-- impeccable-live-end -->
 </body>
 
 </html>
