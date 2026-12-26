@@ -417,14 +417,15 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
             const recommendation = recommendProtocol(model.id);
             const exists = deps.modelAlreadyExists(provider.id, model.id);
             return `
-                <div class="provider-models-row">
-                    <div class="provider-models-row-main">
-                        <div class="provider-models-row-name">${escapeHtml(model.name)}</div>
-                        <div class="provider-models-row-id">${escapeHtml(model.id)}</div>
-                    </div>
+                <label class="provider-models-row">
+                    <input type="checkbox" class="catalog-check" data-model-id="${escapeHtml(model.id)}" aria-label="${exists ? '已添加' : '选择'} ${escapeHtml(model.id)}" ${exists ? 'checked disabled' : selected.has(model.id) ? 'checked' : ''} />
+                    <span class="provider-models-row-main">
+                        ${model.name && model.name !== model.id ? `<span class="provider-models-row-name">${escapeHtml(model.name)}</span>` : ''}
+                        <span class="provider-models-row-id">${escapeHtml(model.id)}</span>
+                    </span>
                     <span class="provider-models-badge">${escapeHtml(deps.getFetchedModelTaskTypeLabel(model.taskType))} · ${escapeHtml(recommendation?.name || '待补充协议')}</span>
-                    <label class="catalog-select"><input type="checkbox" class="catalog-check" data-model-id="${escapeHtml(model.id)}" aria-label="选择 ${escapeHtml(model.id)}" ${exists ? 'checked disabled' : selected.has(model.id) ? 'checked' : ''} />${exists ? '已添加' : '选择'}</label>
-                </div>
+                    ${exists ? '<span class="catalog-existing">已添加</span>' : ''}
+                </label>
             `;
         }).join('');
 
@@ -454,7 +455,10 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
                     </select>
                     <button type="button" class="btn btn-secondary btn-sm" id="provider-models-refresh" ${modelFetchDialogState.loading ? 'disabled' : ''}>重新获取</button>
                 </div>
-                <div class="provider-models-count" role="status">${escapeHtml(countText)}${modelFetchDialogState.warning ? ` · ${escapeHtml(modelFetchDialogState.warning)}` : ''}</div>
+                <div class="provider-models-count">
+                    <label class="catalog-select"><input type="checkbox" id="catalog-all">全选当前结果</label>
+                    <span role="status">${escapeHtml(countText)}${modelFetchDialogState.warning ? ` · ${escapeHtml(modelFetchDialogState.warning)}` : ''}</span>
+                </div>
                 <div class="provider-models-list">
                     ${modelRows || `<div class="provider-models-empty">${escapeHtml(emptyText)}</div>`}
                 </div>
@@ -483,9 +487,22 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
             dialog.querySelector('#catalog-task').focus();
         };
         const add = dialog.querySelector('#catalog-add');
+        const all = dialog.querySelector('#catalog-all');
+        const available = [...dialog.querySelectorAll('.catalog-check:enabled')];
+        all.disabled = !available.length || modelFetchDialogState.loading;
+        all.onchange = () => {
+            for (const input of available) {
+                input.checked = all.checked;
+                if (all.checked) selected.add(input.dataset.modelId);
+                else selected.delete(input.dataset.modelId);
+            }
+            update();
+        };
         const update = () => {
+            const checked = available.filter(input => input.checked).length;
+            all.checked = checked > 0 && checked === available.length;
+            all.indeterminate = checked > 0 && checked < available.length;
             dialog.querySelector('.catalog-actions span').textContent = `已选择 ${selected.size} 个`;
-            add.textContent = `添加所选（${selected.size}）`;
             add.disabled = !selected.size || modelFetchDialogState.loading;
         };
         dialog.querySelector('.provider-models-list').onchange = event => {

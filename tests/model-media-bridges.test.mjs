@@ -53,11 +53,37 @@ test('saved video keeps uncertain submissions and refuses results returned for a
     }
 });
 
+test('the saved canvas blocks replay of unconfirmed image work and projects only public delivery facts', async () => {
+    const model = { id: 'm', providerModelId: 'local', providerId: 'p', protocolId: 'openai', modelId: 'gpt-image-1', providerIds: ['p'], taskType: 'image', protocol: 'openai' };
+    const provider = { id: 'p', name: 'Site A', endpoint: 'https://relay.invalid', modelAccess: { targets: [] } };
+    const url = createImageRequestPlan({ model, provider, settings: {}, prompt: 'boat', inputs: {} }).url;
+    const grant = { operation: 'create', url, version: 1, deploymentId: 'd', endpointId: 'create', protocolId: 'openai', authMethod: 'bearer' };
+    provider.modelAccess.targets.push(grant, { ...grant, url: provider.endpoint + '/v1/images/edits', endpointId: 'edit' });
+    let submissions = 0;
+    const transport = createModelTransport(({ action }) => {
+        if (action === 'open') submissions++;
+        return { error: { code: 'connection', delivery: 'possibly_sent', message: 'Bearer private http://signed.invalid?token=private' } };
+    });
+    const input = { workflowId: 'w', nodes: [{ id: 'i', type: 'ImageGenerate', apiConfigId: 'm', providerId: 'p', prompt: 'boat' }], connections: [] };
+    const run = document => executeSavedWorkflow({ document, nodeIds: ['i'], models: [model], providers: [provider], transport });
+    const result = await run(input);
+    assert.equal(submissions, 1, JSON.stringify(result.nodeResults));
+    assert.equal(result.nodeResults[0].succeeded, false);
+    const record = result.document.nodes[0].concurrentRequestStatus;
+    assert.match(record?.requests[0].error || '', /Site A.*gpt-image-1.*送达未知/s);
+    assert.doesNotMatch(JSON.stringify(result), /private|signed\.invalid|Bearer/);
+    const blocked = await run(result.document);
+    assert.equal(blocked.nodeResults[0].failureCategory, 'image_recovery_required');
+    assert.equal(submissions, 1);
+});
+
 test('two saved image requests share execution identity and both retain the failed history commit', async () => {
-    const model = { id: 'm', modelId: 'gpt-image-1', providerIds: ['p'], taskType: 'image', protocol: 'openai' };
+    const model = { id: 'm', providerModelId: 'local', providerId: 'p', protocolId: 'openai', modelId: 'gpt-image-1', providerIds: ['p'], taskType: 'image', protocol: 'openai' };
     const provider = { id: 'p', endpoint: 'https://relay.invalid', modelAccess: { targets: [] } };
     const url = createImageRequestPlan({ model, provider, settings: {}, prompt: 'boat', inputs: {} }).url;
-    provider.modelAccess.targets.push({ operation: 'create', url, version: 1, deploymentId: 'd', endpointId: 'e', protocolId: 'openai' });
+    const grant = (url, endpointId) => ({ operation: 'create', url, version: 1, deploymentId: 'd', endpointId,
+        protocolId: 'openai', authMethod: 'bearer' });
+    provider.modelAccess.targets.push(grant(url, 'create'), grant(provider.endpoint + '/v1/images/edits', 'edit'));
     const requests = [], stages = [], pending = new Set();
     const transport = createModelTransport(({ action, data }) => {
         if (action === 'open') {
@@ -69,7 +95,7 @@ test('two saved image requests share execution identity and both retain the fail
         if (pending.delete(data.attemptId)) return { result: { chunk: btoa('{"data":[{"b64_json":"YQ=="}]}') } };
         return { result: { done: true } };
     });
-    const document = { workflowId: 'w', nodes: [{ id: 'i', type: 'ImageGenerate', apiConfigId: 'm', prompt: 'boat',
+    const document = { workflowId: 'w', nodes: [{ id: 'i', type: 'ImageGenerate', apiConfigId: 'm', providerId: 'p', prompt: 'boat',
         generationCount: 2 }], connections: [] };
     const result = await executeSavedWorkflow({ document, nodeIds: ['i'], models: [model], providers: [provider], transport,
         saveMedia: async () => 'media:' + requests.length,
@@ -90,10 +116,10 @@ test('two saved image requests share execution identity and both retain the fail
 test('canvas HTTP and saved MCP bind the same authorized file slot only during execution', async () => {
     const endpoint = 'https://relay.invalid';
     const upload = { url: endpoint + '/upload' };
-    const model = { id: 'm', name: 'image', modelId: 'alias', providerIds: ['p'], taskType: 'image', protocol: 'google',
+    const model = { id: 'm', providerModelId: 'local', providerId: 'p', protocolId: 'google', name: 'image', modelId: 'alias', providerIds: ['p'], taskType: 'image', protocol: 'google',
         mediaProfiles: { p: { upload } } };
     const provider = { id: 'p', endpoint, modelAccess: { targets: [] } };
-    const target = (operation, url) => ({ operation, url, version: 2, deploymentId: 'd', endpointId: operation, protocolId: 'google' });
+    const target = (operation, url) => ({ operation, url, version: 2, deploymentId: 'd', endpointId: operation, protocolId: 'google', authMethod: 'google' });
     provider.modelAccess.targets.push(target('upload', upload.url));
     const file = { fileImport: { id: 'asset' }, name: 'a.pdf', mimeType: 'application/pdf', version: 'v1', size: 3 };
     const inputs = { fileAttachments: [file] };
@@ -141,13 +167,14 @@ test('canvas HTTP and saved MCP bind the same authorized file slot only during e
     assert.equal(file.fileImport.id, 'asset');
 });
 
-test('generation and edit wait for synchronous results, async submission retains the default', () => {
+test('synchronous generation and edits use the same first byte timeout across published image protocols', () => {
     const provider = { id: 'p', endpoint: 'https://relay.invalid' };
     for (const [protocol, inputs, expected] of [
         ['openai', {}, 180000], ['openai', { referenceImages: ['data:image/png;base64,YQ=='] }, 180000],
-        ['newapi-image-async', {}, undefined]
+        ['google', {}, 180000]
     ]) {
-        const model = { id: 'm', modelId: 'gpt-image-1', providerIds: ['p'], taskType: 'image', protocol };
+        const model = { id: 'm', modelId: 'gpt-image-1', providerIds: ['p'], providerId: 'p',
+            providerModelId: 'local', taskType: 'image', protocol, protocolId: protocol };
         const plan = createImageRequestPlan({ model, provider, settings: {}, prompt: 'test', inputs });
         assert.equal(plan.firstByteTimeoutMs, expected);
         if (inputs.referenceImages) assert.equal(plan.edit, true);

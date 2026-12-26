@@ -10,6 +10,7 @@ async function fixture(t, { legacy = false } = {}) {
     const node = { id: 'node', type: 'ImageGenerate', ...(legacy
         ? { imageAssetKey: 'old-image' } : { data: { mediaAssetKeys: ['media:image'] } }) };
     const workflow = { workflowId: 'wf', mediaOwnershipRevision: 0, nodes: [node], connections: [] };
+    let disk = structuredClone(workflow);
     const owners = new Map();
     const events = [];
     const settings = { failCommit: false, failWrite: false, failRelease: false };
@@ -19,11 +20,12 @@ async function fixture(t, { legacy = false } = {}) {
     globalThis.fetch = async (url, options = {}) => {
         if (options.method === 'POST') {
             events.push({ type: 'document', data: JSON.parse(options.body) });
+            if (!settings.failWrite) disk = JSON.parse(options.body);
             return { ok: !settings.failWrite, status: settings.failWrite ? 500 : 200,
                 json: async () => ({ success: !settings.failWrite, error: 'controlled save failure' }) };
         }
         if (url === '/api/workflows') return { ok: true, json: async () => ({ workflows: ['Work', 'Copy'], folders: [] }) };
-        return { ok: true, json: async () => structuredClone(workflow) };
+        return { ok: true, json: async () => structuredClone(disk) };
     };
     const identity = (workflowId, type, id) => JSON.stringify([workflowId, type, id]);
     const manager = createWorkflowManagerApi({
@@ -79,6 +81,7 @@ test('formal save failure retains migration protection until retry succeeds', as
     assert.equal(events.some((event) => event.type === 'release' || event.type === 'delete-old'), false);
     settings.failCommit = false;
     assert.equal(await manager.saveActiveWorkflow({ silent: true }), true);
+    assert.equal(events.filter(event => event.type === 'document').length, 1, 'retry continues the persisted migration');
     assert.ok(events.some((event) => event.type === 'release' && event.args[0] === 'workflow-migration'));
     assert.equal(events.some((event) => event.type === 'legacy'), false);
 });

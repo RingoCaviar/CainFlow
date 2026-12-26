@@ -23,7 +23,7 @@ function validate(def) {
     if (def.task !== 'video') check(!def.poll && !def.download, 'operation');
     if (def.task === 'chat') check(!def.parameters, 'parameters');
     if (def.task === 'image' && def.parameters) {
-        const allowed = { quality: ['auto', 'low', 'medium', 'high', 'standard', 'hd'],
+        const allowed = { quality: ['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'standard', 'hd'],
             moderation: ['auto', 'low'], background: ['auto', 'transparent', 'opaque'] };
         fields(def.parameters, 'parameters', Object.keys(allowed));
         for (const [field, values] of Object.entries(def.parameters)) {
@@ -85,7 +85,7 @@ export function createProtocolCatalog(definitions) {
         },
         media(model, provider, task) {
             const def = entries.get(model.protocolId);
-            if (!provider?.id || provider.id !== model.providerId || model.taskType !== task ||
+            if (!model?.providerModelId || !provider?.id || provider.id !== model.providerId || model.taskType !== task ||
                 def?.task !== task || def.adapter !== model.protocol || task === 'chat' ||
                 (model.protocolVersion !== undefined && model.protocolVersion !== def.version)) {
                 throw Error('请在设置中检查供应商、模型用途和协议。');

@@ -8,6 +8,8 @@ import { OpenaiProtocol } from '../js/features/execution/protocols/openai.js';
 import '../js/features/execution/protocols/newapi-image-async.js';
 import { projectImageCardRunStatus } from '../js/nodes/image-node-run-state.js';
 import { onModelDelivery } from '../js/features/execution/model-runtime.js';
+import { createModelTransport, createHttpBridge } from '../js/features/model-api/index.js';
+import { executeSavedWorkflow } from '../js/features/canvas-mcp/saved-canvas-execution.js';
 
 const noop = () => {};
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=';
@@ -38,7 +40,27 @@ test('card indicators report current work and never revive a restored attempt', 
 const element = () => ({ style: {}, dataset: {}, classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
     querySelector: () => null, querySelectorAll: () => [], getBoundingClientRect: () => ({ width: 240 }), setAttribute: noop, removeAttribute: noop,
     appendChild: noop, remove: noop, addEventListener: noop });
-function fixture({ fetchRef, onState = noop, autoRetry = false, concurrent = false, count = 1, saveDelay = 0, saveMedia,
+function imageBridge(upstream) {
+    const chunks = new Map();
+    return async (_url, init) => {
+        const { action, data } = JSON.parse(init.body);
+        if (action !== 'open') {
+            const chunk = chunks.get(data.attemptId);
+            chunks.delete(data.attemptId);
+            return Response.json({ result: chunk ? { chunk } : { done: true } });
+        }
+        const request = data.body;
+        const body = request.multipart
+            ? await new Response(Buffer.from(request.multipart, 'base64'), { headers: { 'content-type': request.contentType } }).formData()
+            : JSON.stringify(request.json);
+        const response = upstream ? await upstream('/local-image', { body, signal: init.signal })
+            : Response.json({ data: [{ b64_json: png }] });
+        chunks.set(data.attemptId, Buffer.from(await response.arrayBuffer()).toString('base64'));
+        return Response.json({ result: { status: response.status, headers: Object.fromEntries(response.headers) } });
+    };
+}
+
+function fixture({ fetchRef, gateway, onState = noop, confirmRef = () => true, autoRetry = false, concurrent = false, count = 1, saveDelay = 0, saveMedia, executeNode,
     saveHistoryEntry = async () => true } = {}) {
     registerProtocol(OpenaiProtocol);
     const node = { id: 'target', type: 'ImageGenerate', enabled: true, apiConfigId: 'image', providerId: 'provider',
@@ -47,13 +69,18 @@ function fixture({ fetchRef, onState = noop, autoRetry = false, concurrent = fal
         canvas: { zoom: 1, x: 0, y: 0 }, autoRetry, maxRetries: 1, concurrentRequestMode: concurrent, requestTimeoutEnabled: false,
         models: [{ id: 'image', modelId: 'controlled-image', name: 'controlled image', protocol: 'openai', providerIds: ['provider'], taskType: 'image' }],
         providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'fixture' }] };
+    Object.assign(state.models[0], { providerId: 'provider', providerModelId: 'pm', protocolId: 'openai' });
+    Object.assign(state.providers[0], { connectionVersion: 3, modelAccess: { targets: ['generations', 'edits'].map(endpointId => ({
+        url: 'https://controlled.test/v1/images/' + endpointId, version: 1, operation: 'create',
+        deploymentId: 'd', endpointId, protocolId: 'openai', authMethod: 'bearer'
+    })) } });
     const documentRef = { getElementById: id => id === 'target-apiconfig' ? { value: 'image' } : id === 'target-provider' ? { value: node.providerId } : null,
         querySelectorAll: () => [], addEventListener: noop, createElement: element, defaultView: { requestAnimationFrame: callback => callback(), addEventListener: noop } };
     let serial = 0;
     const saveAsset = async () => { if (saveDelay) await new Promise(resolve => setTimeout(resolve, saveDelay)); return saveMedia ? saveMedia(++serial) : { asset_key: `media:output-${++serial}` }; };
     let revision;
     const core = createExecutionCoreApi({ state, nodeConfigs: {}, documentRef, windowRef: { requestAnimationFrame: callback => callback() },
-        fetchRef: fetchRef || (async () => new Response(JSON.stringify({ data: [{ b64_json: png }] }), { headers: { 'Content-Type': 'application/json' } })),
+        fetchRef: gateway || imageBridge(fetchRef),
         dataURLtoBlob: value => new Blob([Buffer.from(value.split(',')[1], 'base64')], { type: 'image/png' }),
         getActiveWorkflowId: () => state.activeWorkflowId, saveWorkflowNodeMediaAsset: saveAsset,
         saveWorkflowNodeMediaAssets: images => Promise.all(images.map(saveAsset)),
@@ -65,8 +92,8 @@ function fixture({ fetchRef, onState = noop, autoRetry = false, concurrent = fal
     revision = createImageGenerationRevisionApi({ state, documentRef, getActiveWorkflowId: () => state.activeWorkflowId, getCachedOutputValue: core.getCachedOutputValue });
     revision.initializeNode(node.id);
     const runner = createWorkflowRunnerApi({ state, nodeConfigs: { ImageGenerate: { title: 'image', outputs: [{ name: 'image', type: 'image' }] } }, documentRef,
-        confirmRef: () => true, normalizeRunOptions: core.normalizeRunOptions, resolveExecutionPlan: core.resolveExecutionPlan,
-        getCachedOutputValue: core.getCachedOutputValue, executeNode: core.executeNode, generationRevisionApi: revision,
+        confirmRef, normalizeRunOptions: core.normalizeRunOptions, resolveExecutionPlan: core.resolveExecutionPlan,
+        getCachedOutputValue: core.getCachedOutputValue, executeNode: executeNode || core.executeNode, generationRevisionApi: revision,
         waitForPendingImageAssetSaves: core.waitForPendingImageAssetSaves,
         getActiveWorkflowId: () => state.activeWorkflowId, saveWorkflowNodeMediaAssets: images => Promise.all(images.map(saveAsset)),
         getImageAsset: async () => `data:image/png;base64,${png}`,
@@ -84,34 +111,28 @@ test('public generation completes the captured recipe, and records a minimal tru
     assert.equal(f.node.data.mediaAssetKeys.length, 1);
 });
 
-function asyncImageBatches(options) {
+function promptBatches(options) {
     const f = fixture(options);
-    f.state.models[0].protocol = 'newapi-image-async';
     f.state.nodes.set('prompts', { id: 'prompts', type: 'Text', enabled: true, data: { texts: ['first', 'second'] }, el: element() });
     f.state.connections.push({ id: 'batch-input', from: { nodeId: 'prompts', port: 'text' }, to: { nodeId: f.node.id, port: 'prompt' }, type: 'text' });
     return f;
 }
 
-for (const concurrent of [true, false]) test(`async image batches archive each member once and publish in input order (concurrent=${concurrent})`, async () => {
+for (const concurrent of [true, false]) test(`published image batches archive each member once and publish in input order (concurrent=${concurrent})`, async () => {
     const history = [], sent = [], gate = Promise.withResolvers();
-    const f = asyncImageBatches({ concurrent, count: 2,
+    const f = promptBatches({ concurrent, count: 2,
         saveHistoryEntry: async ({ image }) => {
             const id = Buffer.from(image.split(',')[1], 'base64').toString();
             history.push(id);
             if (id === 'second-1') gate.resolve();
             return true;
         },
-        fetchRef: async (url, { body, headers }) => {
-            if (url !== '/proxy') return new Response(url.split('/').at(-1), { headers: { 'content-type': 'image/png' } });
-            if (body) {
-                const prompt = JSON.parse(body).prompt;
-                const id = prompt + '-' + (sent.filter(value => value.startsWith(prompt)).length + 1);
-                sent.push(id);
-                return Response.json({ id, status: 'queued' });
-            }
-            const id = headers.url.split('/').at(-1);
+        fetchRef: async (_url, { body }) => {
+            const { prompt } = JSON.parse(body);
+            const id = prompt + '-' + (sent.filter(item => item.startsWith(prompt)).length + 1);
+            sent.push(id);
             if (concurrent && id === 'first-1') await gate.promise;
-            return Response.json({ id, status: 'completed', image_url: 'https://files.invalid/' + id });
+            return Response.json({ data: [{ b64_json: btoa(id) }] });
         }
     });
     await f.run();
@@ -120,74 +141,54 @@ for (const concurrent of [true, false]) test(`async image batches archive each m
     assert.deepEqual(sent.sort(), ids);
     assert.deepEqual(history.sort(), ids);
     assert.deepEqual(f.node.imageGenerationRequestImages.map(image => Buffer.from(image.split(',')[1], 'base64').toString()), ids);
-    const { mediaTaskBinding: task, mediaAssetKeys, mediaResult } = f.node.data;
-    const members = [...task.earlier, task].sort((a, b) => a.index - b.index);
-    assert.deepEqual(members.map(m => m.remoteTaskId), ids);
-    assert.deepEqual(members.map(m => m.index), [0, 1, 2, 3]);
-    assert.deepEqual(members.map(m => m.assetId), mediaAssetKeys);
-    assert.deepEqual(mediaResult.items.map(m => m.assetId), mediaAssetKeys);
-    for (const item of members) {
-        assert.equal(item.publication, 'completed');
-        assert.deepEqual(item.counts, { generation: 1, poll: 1, download: 1 });
-    }
+    const { mediaAssetKeys, mediaResult } = f.node.data;
+    assert.deepEqual(mediaResult.items.map(item => item.index), [0, 1, 2, 3]);
+    assert.deepEqual(mediaResult.items.map(item => item.assetId), mediaAssetKeys);
+    assert.deepEqual(mediaResult.items.map(item => item.status), ids.map(() => 'success'));
 });
 
-test('a failed async image member keeps its original slot when the user retries only that member', async () => {
+test('a failed image member keeps its original slot when the user retries only that member', async () => {
     const sent = [], published = [];
-    const f = asyncImageBatches({ concurrent: true, saveHistoryEntry: async entry => { published.push(entry.prompt); return true; },
-        fetchRef: async (url, { body, headers }) => {
-            if (url !== '/proxy') return new Response('image', { headers: { 'content-type': 'image/png' } });
-            if (body) {
-                const { prompt } = JSON.parse(body);
-                sent.push(prompt);
-                if (prompt === 'second' && sent.length === 2) throw Error('creation rejected');
-                return Response.json({ id: prompt, status: 'queued' });
-            }
-            const id = headers.url.split('/').at(-1);
-            return Response.json({ id, status: 'completed', image_url: 'https://files.invalid/' + id });
+    const f = promptBatches({ concurrent: true, saveHistoryEntry: async entry => { published.push(entry.prompt); return true; },
+        fetchRef: async (_url, { body }) => {
+            const { prompt } = JSON.parse(body);
+            sent.push(prompt);
+            if (prompt === 'second' && sent.length === 2) return Response.json({}, { status: 400 });
+            return Response.json({ data: [{ b64_json: png }] });
         }
     });
     await f.run();
     const { batchId } = f.node.data.concurrentRequestStatus;
-    const first = structuredClone(f.node.data.mediaTaskBinding);
-    assert.equal(first.publication, 'completed');
-    assert.equal(first.assetId, f.node.data.mediaAssetKeys[0]);
+    const original = structuredClone(f.node.data.mediaResult.items);
+    assert.equal(original[0].assetId, f.node.data.mediaAssetKeys[0]);
     await f.runner.runWorkflow({ mode: 'selected-only', selectedNodeIds: [f.node.id],
         imageRetryNodeId: f.node.id, imageRetryIndex: 1, imageRetryBatchId: batchId });
-    const task = f.node.data.mediaTaskBinding;
+    const members = f.node.data.mediaResult.items;
     assert.deepEqual(sent, ['first', 'second', 'second']);
     assert.deepEqual(published, ['first', 'second']);
-    assert.equal(task.index, 1);
-    assert.equal(task.assetId, f.node.data.mediaAssetKeys[1]);
-    assert.deepEqual(task.earlier, [first]);
+    assert.equal(members[1].index, 1);
+    assert.equal(members[1].assetId, f.node.data.mediaAssetKeys[1]);
+    assert.equal(members[0].id, original[0].id);
 });
 
-test('a failed async image replacement cannot send the previous task to the newly selected site', async () => {
+// An imported task for the retired async image protocol is not a new creation grant.
+test('a stale async image binding cannot send the previous task to a newly selected site', async () => {
     const calls = [];
-    const f = fixture({ fetchRef: async (url, { body, headers }) => {
-        if (url !== '/proxy') return new Response('image', { headers: { 'content-type': 'image/png' } });
-        calls.push(headers.url);
-        if (body && calls.length === 1) return Response.json({ id: 'original', status: 'queued' });
-        if (body) throw Error('new site rejected creation');
-        if (calls.length === 2) throw Error('lost poll');
-        return Response.json({ id: 'original', status: 'completed', image_url: 'https://files.invalid/original' });
-    } });
-    Object.assign(f.state.models[0], { protocol: 'newapi-image-async', providerIds: ['provider', 'other'] });
-    f.state.providers.push({ id: 'other', endpoint: 'https://other.invalid/v1', apikey: 'fictional' });
-    await f.run();
-    const original = structuredClone(f.node.data.mediaTaskBinding);
-    assert.equal(original.remoteTaskId, 'original');
+    const f = fixture({ gateway: async (url, options) => { calls.push({ url, options }); throw Error('unexpected model request'); } });
+    const original = { remoteTaskId: 'original', taskId: 'original', localTaskId: 'local',
+        providerId: 'provider', modelId: 'image', protocol: 'newapi-image-async' };
+    f.node.data.mediaTaskBinding = structuredClone(original);
+    f.node.data.imageTaskId = original.remoteTaskId;
+    Object.assign(f.state.models[0], { protocol: original.protocol, protocolId: original.protocol });
+    f.state.providers.push({ id: 'other', endpoint: 'https://other.invalid/v1' });
     f.node.providerId = 'other';
-    await f.run();
-    assert.match(f.node.executionFailure.message, /new site rejected creation/);
+    const outcome = await f.run();
+    assert.equal(outcome.executed, false);
     f.node.data = JSON.parse(JSON.stringify(f.node.data));
-    f.node.data.imageTaskId = 'original';
-    await f.core.resumeAsyncImageGeneration(f.node.id, new AbortController().signal);
-    assert.equal(calls.length, 4);
-    assert.match(calls[2], /^https:\/\/other\.invalid\//);
-    assert.equal(calls[3], calls[1]);
-    assert.equal(f.node.data.mediaTaskBinding.localTaskId, original.localTaskId);
-    assert.equal(f.node.data.mediaTaskBinding.providerId, 'provider');
+    await assert.rejects(f.core.resumeAsyncImageGeneration(f.node.id, new AbortController().signal), /协议|供应商|模型|任务/);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(f.node.data.mediaTaskBinding, original);
+    assert.equal(f.node.data.imageTaskId, 'original');
 });
 
 test('a delegated image batch bounds concurrency and finishes independent branches after a provider rejects one', async () => {
@@ -242,9 +243,16 @@ for (const concurrent of [false, true]) {
     }
 }
 
-test('automatic retry clears a settled media failure before a new generation attempt', async () => {
-    const f = fixture({ autoRetry: true, saveMedia: serial => serial === 1 ? null : { asset_key: 'media:retried' } });
+test('retry clears a settled local asset failure without paying for another generation', async () => {
+    const f = providerBatch({ count: 1, autoRetry: true, saveMedia: serial => serial === 1 ? null : { asset_key: 'media:retried' } });
     await f.run();
+    assert.equal(f.node.isSucceeded, false);
+    assert.match(f.node.executionFailure.message, /保存/);
+    const batch = f.node.data.concurrentRequestStatus;
+    assert.equal(batch.requests[0].deliveryStage, 'save');
+    await f.runner.runWorkflow({ mode: 'selected-only', selectedNodeIds: [f.node.id],
+        imageRetryNodeId: f.node.id, imageRetryIndex: 0, imageRetryBatchId: batch.batchId });
+    assert.equal(f.attempts.length, 1);
     assert.equal(f.node.isSucceeded, true);
     assert.equal(f.node.executionFailure, undefined);
     assert.deepEqual(f.node.data.mediaAssetKeys, ['media:retried']);
@@ -294,7 +302,7 @@ for (const concurrent of [false, true]) {
     });
 }
 
-test('automatic retry enters a new waiting attempt with the old partial outputs, failure and progress cleared', async () => {
+test('a user-approved attempt enters waiting with old partial outputs, failure and progress cleared', async () => {
     let requests = 0;
     const waiting = [];
     const f = fixture({ autoRetry: true, count: 2,
@@ -307,9 +315,12 @@ test('automatic retry enters a new waiting attempt with the old partial outputs,
     const disabled = { id: 'disabled', type: 'ImageGenerate', data: {}, enabled: false, el: element() };
     for (const node of [f.node, outside, disabled]) { showNodeExecutionFailure(node, new Error(`old ${node.id}`)); f.state.nodes.set(node.id, node); }
     f.node.data.prompt = 'retry recipe'; f.revision.onSettingsChanged(f.node.id);
+    await f.run();
+    assert.equal(requests, 2, 'the HTTP rejection must not replay either request');
+    assert.equal(waiting.length, 1);
     const result = await f.run();
     assert.equal(result.reason, 'finished', f.node.executionFailure?.message);
-    assert.equal(waiting.length, 2, 'both the initial attempt and automatic retry must enter waiting');
+    assert.equal(waiting.length, 2, 'both the initial attempt and explicit new run must enter waiting');
     for (const snapshot of waiting) {
         assert.equal(snapshot.failure, undefined); assert.ok(!snapshot.image); assert.ok(!snapshot.list?.length); assert.ok(!snapshot.keys?.length); assert.equal(snapshot.progress, undefined);
     }
@@ -317,28 +328,266 @@ test('automatic retry enters a new waiting attempt with the old partial outputs,
     assert.equal(f.node.generationDirty, false);
 });
 
-function providerBatch({ timeout, rejected, ...options }) {
+function providerBatch({ timeout, rejected, faults = [], remoteImage, reply, grouped = false, ...options }) {
     const attempts = [], chunks = new Map();
-    const f = fixture({ count: 2, ...options, fetchRef: async (_url, init) => {
+    const setup = grouped ? promptBatches : fixture;
+    const f = setup({ count: 2, ...options, gateway: async (_url, init) => {
         const { action, data } = JSON.parse(init.body);
         if (action === 'open') {
             attempts.push(data);
+            if (data.body.operation === 'download') {
+                if (attempts.length === 2) return Response.json({ error: { code: 'connection', delivery: 'not_sent' } });
+                chunks.set(data.attemptId, png);
+                return Response.json({ result: { status: 200, headers: { 'content-type': 'image/png' } } });
+            }
+            const fault = faults.shift();
+            if (fault) return Response.json({ error: fault });
             if (attempts.length === timeout) return Response.json({ error: { code: 'first_byte_timeout', delivery: 'possibly_sent' } });
             const failed = attempts.length === rejected;
-            chunks.set(data.attemptId, btoa(JSON.stringify(failed ? { error: { message: 'member rejected' } } : { data: [{ b64_json: png }] })));
+            const success = reply === undefined ? { data: [remoteImage ? { url: remoteImage } : { b64_json: png }] } : reply;
+            chunks.set(data.attemptId, btoa(JSON.stringify(failed ? { error: { message: 'member rejected' } } : success)));
             return Response.json({ result: { status: failed ? 400 : 200, headers: { 'content-type': 'application/json' } } });
         }
         const chunk = chunks.get(data.attemptId);
         chunks.delete(data.attemptId);
         return Response.json({ result: chunk ? { chunk } : { done: true } });
     } });
-    Object.assign(f.state.models[0], { providerId: 'provider', providerModelId: 'pm', protocolId: 'openai' });
-    Object.assign(f.state.providers[0], { connectionVersion: 3, modelAccess: { targets: ['generations', 'edits'].map(endpointId => ({
-        url: 'https://controlled.test/v1/images/' + endpointId, version: 1, operation: 'create',
-        deploymentId: 'd', endpointId, protocolId: 'openai', authMethod: 'bearer'
-    })) } });
     return { ...f, attempts };
 }
+
+test('an uncertain image submission names the original site, survives serialization and blocks unconfirmed replay', async () => {
+    const f = providerBatch({ count: 1, timeout: 1, autoRetry: true });
+    f.state.providers[0].name = '旧站';
+    await f.run();
+    assert.equal(f.attempts.length, 1);
+    const { message } = f.node.executionFailure;
+    for (const detail of ['旧站', 'controlled-image', '提交', '送达未知', '可能计费', '核对']) assert.ok(message.includes(detail), message);
+    const batch = JSON.parse(JSON.stringify(f.node.data.concurrentRequestStatus));
+    assert.equal(batch.requests[0].error, message);
+    assert.equal(batch.requests[0].uncertain, true);
+    await f.runner.runWorkflow({ mode: 'selected-only', selectedNodeIds: [f.node.id],
+        imageRetryNodeId: f.node.id, imageRetryIndex: 0, imageRetryBatchId: batch.batchId });
+    assert.equal(f.attempts.length, 1);
+    assert.deepEqual(f.node.data.concurrentRequestStatus, batch);
+});
+
+const emptyImageReply = { data: [], error: { message: 'https://example.invalid/img?sig=fixture' } };
+const resultlessReplies = [['provider details', emptyImageReply], ['null', null], ['false', false]];
+for (const [label, reply] of resultlessReplies) test(`a result-less HTTP 200 (${label}) cannot be replayed by an agent`, async () => {
+    const f = providerBatch({ count: 1, autoRetry: true, reply });
+    await f.run();
+    assert.equal(f.attempts.length, 1);
+    const { message } = f.node.executionFailure;
+    assert.doesNotMatch(JSON.stringify([message, f.node.data.concurrentRequestStatus]), /example\.invalid|sig=fixture/);
+    assert.match(message, /收到响应.*结果未知/);
+    assert.equal(f.node.data.concurrentRequestStatus.requests[0].recovery, 'response');
+    const blocked = await f.runner.runWorkflow({ mode: 'selected-only', selectedNodeIds: [f.node.id], requestSource: 'agent' });
+    assert.equal(blocked.reason, 'image-recovery-required');
+    assert.equal(f.attempts.length, 1);
+});
+
+for (const reply of [null, false]) test(`direct image execution retains receipt of HTTP 200 carrying ${reply}`, async () => {
+    const f = providerBatch({ count: 1, autoRetry: true, reply });
+    await assert.rejects(f.core.executeNode(f.node, {}), { delivery: 'response_received' });
+    assert.equal(f.attempts.length, 1);
+});
+
+test('a disconnected multi-result submission keeps its receipt for agents and the saved canvas', async () => {
+    let requests = 0;
+    const f = fixture({
+        count: 1, autoRetry: true,
+        // The legacy group protocol is not published by the fixture gateway.
+        // Simulate the executor boundary after resolving the offline binding.
+        onState: ({ status }, node, state) => {
+            if (status === 'running') state.models[0].protocol = 'seedream';
+        },
+        executeNode: async (node, _inputs, _signal, context) => {
+            requests++;
+            assert.ok(context.seedreamRun);
+            node.seedreamRequestSubmitted = true;
+            throw Object.assign(new Error('connection'), { delivery: 'possibly_sent' });
+        }
+    });
+    f.node.data.protocolParams = { sequential_image_generation: 'auto' };
+    const first = await f.run();
+    assert.equal(requests, 1, JSON.stringify(first));
+    assert.match(f.node.executionFailure.message, /送达未知/);
+    const receipt = structuredClone(f.node.data.concurrentRequestStatus);
+    f.state.models[0].protocol = 'openai';
+    const followup = await f.runner.runWorkflow({ mode: 'selected-only', selectedNodeIds: [f.node.id], requestSource: 'agent' });
+    assert.equal(followup.reason, 'image-recovery-required');
+    assert.deepEqual(f.node.data.concurrentRequestStatus, receipt);
+    assert.equal(requests, 1);
+    const saved = savedImageCase();
+    const replay = await saved.execute({ workflowId: 'worker', nodes: [
+        { id: f.node.id, type: f.node.type, apiConfigId: f.node.apiConfigId, providerId: f.node.providerId, ...structuredClone(f.node.data) }
+    ], connections: [] });
+    assert.equal(replay.nodeResults[0].failureCategory, 'image_recovery_required');
+    assert.equal(saved.posts.length, 0);
+});
+
+function savedImageCase({ response, saveMedia, commitGeneration } = {}) {
+    const { state, node } = fixture();
+    const posts = [];
+    const bridge = imageBridge(async (_url, init) => {
+        posts.push(init.body);
+        return response ? response() : Response.json({ data: [{ b64_json: png }] });
+    });
+    const source = { workflowId: 'saved', nodes: [{ id: 'target', type: 'ImageGenerate', prompt: 'boat',
+        apiConfigId: node.apiConfigId, providerId: node.providerId, mediaAssetKeys: ['media:prior'] }], connections: [] };
+    const execute = (document = source) => executeSavedWorkflow({ document, models: state.models,
+        providers: state.providers, nodeIds: ['target'], transport: createModelTransport(createHttpBridge(bridge)),
+        saveMedia: saveMedia ?? (async () => 'media:fixture'), commitGeneration });
+    return { posts, execute };
+}
+
+const savedReplies = [['504', emptyImageReply, 504], ...resultlessReplies];
+for (const [label, reply, status = 200] of savedReplies) test(`a saved canvas reopens after ${label} without sending the image request again`, async () => {
+    const f = savedImageCase({ response: () => Response.json(reply, { status }) });
+    const first = await f.execute();
+    assert.equal(f.posts.length, 1, JSON.stringify(first.nodeResults));
+    if (status === 504) assert.equal(first.nodeResults[0].failureCategory, 'timeout');
+    const node = first.document.nodes[0];
+    assert.deepEqual(node.mediaAssetKeys, ['media:prior']);
+    assert.equal(node.concurrentRequestStatus?.requests[0].recovery, 'response');
+    assert.doesNotMatch(JSON.stringify(first), /example\.invalid|sig=fixture/);
+    const replay = await f.execute(structuredClone(first.document));
+    assert.equal(replay.nodeResults[0].failureCategory, 'image_recovery_required');
+    assert.equal(f.posts.length, 1);
+});
+
+test('confirmation accounts for every connected prompt before a fresh image request', async () => {
+    const confirmations = [];
+    const f = providerBatch({ count: 1, grouped: true, timeout: 1,
+        confirmRef: text => (confirmations.push(text), false) });
+    await f.run();
+    const sites = f.attempts.length;
+    await f.run();
+    assert.match(confirmations[0], /当前配置生成 2 张/);
+    assert.equal(f.attempts.length, sites);
+});
+
+test('saved canvas download recovery records the failed stage and keeps a signed task URL private', async () => {
+    const f = savedImageCase({ response: () => Response.json({ data: [{ url: 'https://example.invalid/result?sig=fixture' }] }) });
+    const first = await f.execute();
+    assert.equal(f.posts.length, 1);
+    assert.equal(first.document.nodes[0].concurrentRequestStatus?.requests[0].recovery, 'acquire');
+    assert.doesNotMatch(JSON.stringify(first), /example\.invalid|sig=fixture/);
+    assert.equal((await f.execute(first.document)).nodeResults[0].failureCategory, 'image_recovery_required');
+    assert.equal(f.posts.length, 1);
+});
+
+for (const [step, recovery] of [['media', 'save'], ['history', 'publish']]) {
+    test(`saved canvas ${step} failure after image delivery cannot restart generation`, async () => {
+        let saves = 0, publications = 0;
+        const f = savedImageCase({
+            saveMedia: async () => {
+                saves++;
+                if (step === 'media') throw new Error('https://private.invalid/archive?token=fixture');
+                return 'media:fixture';
+            },
+            commitGeneration: async () => {
+                publications++;
+                throw Object.assign(new Error('https://private.invalid/log?token=fixture'), { code: 'history_save_failed' });
+            }
+        });
+        const first = await f.execute();
+        assert.equal(saves, 1, JSON.stringify(first.nodeResults));
+        assert.equal(publications, step === 'media' ? 0 : 1);
+        assert.equal(first.outcome, 'failed');
+        const node = first.document.nodes[0];
+        assert.deepEqual(node.mediaAssetKeys, ['media:prior']);
+        assert.equal(node.concurrentRequestStatus?.requests[0].recovery, recovery);
+        assert.doesNotMatch(JSON.stringify(first), /private\.invalid|token=fixture/);
+        const replay = await f.execute(structuredClone(first.document));
+        assert.equal(replay.nodeResults[0].failureCategory, 'image_recovery_required');
+        assert.equal(f.posts.length, 1);
+    });
+}
+
+test('image create retries only a proven pre-send failure, in the original logical request and budget', async () => {
+    const beforeSend = { code: 'connection', delivery: 'not_sent' };
+    for (const [autoRetry, expected] of [[false, 1], [true, 2]]) {
+        const f = providerBatch({ count: 1, autoRetry, faults: [beforeSend, beforeSend] });
+        await f.run();
+        assert.equal(f.attempts.length, expected, f.node.executionFailure?.message);
+        assert.equal(new Set(f.attempts.map(item => item.requestId)).size, 1);
+        assert.equal(new Set(f.attempts.map(item => item.attemptId)).size, expected);
+        assert.match(f.node.executionFailure.message, new RegExp(`第 ${expected} 次尝试.*确定未发送`, 's'));
+    }
+    const failed = providerBatch({ count: 1, autoRetry: true, rejected: 1 });
+    await failed.run();
+    assert.equal(failed.attempts.length, 1);
+    assert.match(failed.node.executionFailure.message, /HTTP 400.*拒绝响应/s);
+    assert.equal(failed.node.data.concurrentRequestStatus.requests[0].uncertain, undefined);
+});
+
+test('a signed result URL stays private and a failed download resumes with no new creation', async () => {
+    const remoteImage = 'https://controlled.test/result?signature=private';
+    const f = providerBatch({ count: 1, autoRetry: true, remoteImage });
+    const targets = f.state.providers[0].modelAccess.targets;
+    targets.push({ ...targets[0], operation: 'download', endpointId: 'result', url: remoteImage });
+    await f.run();
+    const batch = f.node.data.concurrentRequestStatus;
+    assert.equal(batch.requests[0].deliveryStage, 'acquire', f.node.executionFailure?.message);
+    assert.match(batch.requests[0].error, /下载.*仅恢复下载/);
+    assert.doesNotMatch(JSON.stringify([batch, f.node.executionFailure]), /private|signature|https:/);
+    await f.runner.runWorkflow({ mode: 'selected-only', selectedNodeIds: [f.node.id],
+        imageRetryNodeId: f.node.id, imageRetryIndex: 0, imageRetryBatchId: batch.batchId });
+    assert.deepEqual(f.attempts.map(item => item.body.operation), ['create', 'download', 'download']);
+    assert.equal(f.node.isSucceeded, true, f.node.executionFailure?.message);
+});
+
+test('failed local image delivery resumes the same output without a second generation or secret-bearing detail', async () => {
+    let writes = 0;
+    const f = providerBatch({ count: 1, autoRetry: true, saveHistoryEntry: async () => {
+        if (++writes === 1) throw Error('Authorization: Bearer private https://signed.invalid/file?sig=private data:image/png;base64,abcdef');
+        return true;
+    } });
+    await f.run();
+    assert.equal(f.attempts.length, 1);
+    const batch = f.node.data.concurrentRequestStatus;
+    assert.match(batch.requests[0].error, /保存失败.*恢复保存/);
+    assert.doesNotMatch(JSON.stringify([batch, f.node.executionFailure]), /private|signed\.invalid|Bearer|data:image/);
+    await f.runner.runWorkflow({ mode: 'selected-only', selectedNodeIds: [f.node.id],
+        imageRetryNodeId: f.node.id, imageRetryIndex: 0, imageRetryBatchId: batch.batchId });
+    assert.equal(f.attempts.length, 1);
+    assert.equal(writes, 2);
+    assert.equal(f.node.data.concurrentRequestStatus.requests[0].status, 'success', f.node.executionFailure?.message);
+});
+
+test('an agent, cancellation and a stale retry cannot replace the old image or create another submission', async () => {
+    const warnings = [];
+    const f = providerBatch({ count: 1, faults: [{ code: 'connection' }], confirmRef: text => {
+        warnings.push(text);
+        return false;
+    } });
+    await f.run();
+    const batch = f.node.data.concurrentRequestStatus;
+    const input = { mode: 'selected-only', selectedNodeIds: [f.node.id] };
+    const blocked = await f.runner.runWorkflow({ ...input, requestSource: 'agent' });
+    assert.equal(blocked.reason, 'image-recovery-required');
+    assert.equal(warnings.length, 0);
+    batch.requests[0].error += '\nhttps://archived.invalid/result?sig=fixture';
+    await f.run();
+    assert.doesNotMatch(warnings[0], /archived\.invalid|sig=fixture/);
+    assert.match(warnings[0], /当前配置.*1 张.*重复计费/s);
+    assert.equal(f.attempts.length, 1);
+    assert.equal(f.node.data.concurrentRequestStatus.batchId, batch.batchId);
+    const other = providerBatch({ count: 1, rejected: 1 });
+    await other.run();
+    const retry = () => other.runner.runWorkflow({ ...input,
+        imageRetryNodeId: other.node.id, imageRetryIndex: 0, imageRetryBatchId: other.node.data.concurrentRequestStatus.batchId });
+    await retry();
+    assert.equal(other.attempts.length, 2);
+    assert.equal(other.node.isSucceeded, true);
+    const recovered = structuredClone(other.node.data.concurrentRequestStatus);
+    assert.match(recovered.requests[0].priorFailure, /HTTP 400/);
+    await retry();
+    assert.equal(other.attempts.length, 2);
+    assert.equal(other.node.isSucceeded, true);
+    assert.deepEqual(other.node.data.concurrentRequestStatus, recovered);
+});
 
 test('a provider image batch records one success only after all output assets are saved', async () => {
     const deliveries = [];

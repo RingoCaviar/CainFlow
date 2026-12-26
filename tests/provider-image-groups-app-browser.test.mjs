@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { protocolCatalog } from '../js/features/model-api/index.js';
@@ -13,7 +15,7 @@ const png = await readFile(new URL('./fixtures/reference-red.png', import.meta.u
 const blue = await readFile(new URL('./fixtures/reference-blue.png', import.meta.url));
 const saved = "fetch('/api/storage/documents/session').then(r => r.json()).then(doc => doc.value)";
 
-async function site(t, id, calls, { rejectAt, interruptAt } = {}) {
+async function site(t, id, calls, { rejectAt, interruptAt, emptyAt, captureEdits = false } = {}) {
     const server = createServer(async (req, res) => {
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
@@ -23,13 +25,16 @@ async function site(t, id, calls, { rejectAt, interruptAt } = {}) {
             headers: { 'content-type': req.headers['content-type'] }
         }).formData();
         const body = form ? { model: form.get('model'), quality: form.get('quality'),
-            references: await Promise.all(form.getAll('image[]').map(async file => Buffer.from(await file.arrayBuffer()))) }
+            ...(captureEdits ? { prompt: form.get('prompt'), size: form.get('size') } : {}),
+            references: await Promise.all([...form.getAll('image[]'), ...form.getAll('image')].map(async file => Buffer.from(await file.arrayBuffer()))) }
             : JSON.parse(payload);
         calls.push({ id, path: req.url, authorized, body });
         const count = calls.filter(call => call.id === id).length;
         if (count === interruptAt) return req.socket.destroy();
         const rejected = count === rejectAt;
         res.writeHead(!authorized ? 401 : rejected ? 400 : 200, { 'content-type': 'application/json' });
+        if (count === emptyAt) return res.end(JSON.stringify({ data: [],
+            error: { message: 'https://example.invalid/file?sig=fixture' } }));
         res.end(JSON.stringify(rejected ? { error: { message: 'member rejected' } } :
             { data: [{ b64_json: (count > 2 ? blue : png).toString('base64') }] }));
     });
@@ -38,6 +43,205 @@ async function site(t, id, calls, { rejectAt, interruptAt } = {}) {
     return { id, type: 'openai', name: 'Site ' + id, endpoint: 'http://127.0.0.1:' + server.address().port,
         apikey: 'fixture-' + id };
 }
+
+test('the five generated nodes preview both reference branches immediately and after reopening without another submission', {
+    skip: process.platform !== 'win32', timeout: 90000
+}, async t => {
+    const calls = [];
+    const providers = [await site(t, 'offline', calls, { captureEdits: true })];
+    const models = [{ id: 'photo', taskType: 'image', protocol: 'openai', name: 'Editor', modelId: 'Editor', providerIds: ['offline'] }];
+    const branches = { hero: '', tea: 'hero', dance: 'hero', road: 'tea', room: 'dance' };
+    const nodes = Object.keys(branches).map((id, index) => ({
+        id, type: 'ImageGenerate', x: 60 + Math.ceil(index / 2) * 350, y: index % 2 ? 40 : 300,
+        apiConfigId: 'photo', providerId: 'offline', prompt: id, quality: 'high', resolution: '1K', aspect: '1:1', generationCount: 1
+    }));
+    const connections = nodes.filter(n => branches[n.id]).map(({ id }) => ({ id: 'ref-' + id, type: 'image',
+        from: { nodeId: branches[id], port: 'image' }, to: { nodeId: id, port: 'referenceImages' } }));
+    await withAppBrowser({ providers, models, nodes, connections, autoCheckUpdatesOnLoad: false, autoRetry: false }, async app => {
+        await app.evaluate(runWorkflowShortcut);
+        await app.waitFor(saved + '.then(s => s.nodes.every(n => n.mediaAssetKeys?.length) && s.models.some(m => m.lastSuccess))', 20000);
+        assert.equal(calls.length, 5);
+        const preview = async id => {
+            await app.evaluate(`document.getElementById('${id}').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:300,clientY:140}))`);
+            await app.evaluate("document.getElementById('context-menu-preview-request-body').click()");
+            const code = "document.querySelector('.node-request-body-preview-code code')";
+            await app.waitFor(code + '?.checkVisibility()');
+            const dialog = "document.getElementById('node-request-body-preview-dialog')";
+            assert.match(await app.evaluate(dialog + '.innerText'), /当前草稿.*脱敏/);
+            assert.match(await app.evaluate(dialog + '.innerText'), /按当前参数与连线解析.*\d{2}:\d{2}/);
+            if (branches[id]) assert.match(await app.evaluate(dialog + ".querySelector('[data-preview-sources]')?.textContent"), /1 张/);
+            const payload = await app.evaluate(code + '.textContent');
+            assert.doesNotMatch(payload, /fixture-offline|data:image|base64|iVBOR/);
+            await app.evaluate("document.getElementById('btn-toggle-full-request-body').click()");
+            assert.doesNotMatch(await app.evaluate(dialog + '.innerText'), /fixture-offline|data:image|base64|iVBOR/);
+            await app.evaluate("document.querySelector('[data-copy-request-preview]').click()");
+            await app.waitFor('window.copiedPreview !== undefined');
+            assert.equal(await app.evaluate('window.copiedPreview'), await app.evaluate(code + '.textContent'));
+            await app.evaluate("delete window.copiedPreview");
+            await app.evaluate("document.querySelector('button[data-close-request-body-preview]').click()");
+            return JSON.parse(payload);
+        };
+        const plans = {};
+        for (const { id } of nodes) {
+            const plan = plans[id] = await preview(id);
+            const actual = calls.find(call => call.body.prompt.startsWith(id));
+            assert.ok(actual?.authorized);
+            assert.equal(actual.path, new URL(plan.url).pathname);
+            assert.equal(plan.contentType, branches[id] ? 'multipart/form-data' : 'application/json');
+            for (const key of ['model', 'quality', 'size']) assert.equal(plan.requestBody[key], actual.body[key]);
+            assert.equal(plan.generationCount, 1);
+            assert.equal(plan.referenceCount, branches[id] ? 1 : 0);
+            assert.equal(actual.body.references?.length || 0, plan.referenceCount);
+        }
+        const generators = nodes.filter(n => Object.values(branches).includes(n.id));
+        for (const { id } of generators) {
+            await app.evaluate(`document.querySelector('#${id} .node-mode-freeze-btn').click()`);
+            await app.waitFor(`document.getElementById('${id}').dataset.executionMode === 'freeze'`);
+        }
+        await app.waitFor(saved + ".then(s => s.nodes.filter(n => n.executionMode === 'freeze').length === 3)");
+        for (const { id } of nodes) {
+            const locked = await preview(id);
+            assert.deepEqual(locked.requestBody, plans[id].requestBody);
+            assert.equal(locked.referenceCount, plans[id].referenceCount);
+        }
+        await reloadAppBrowser(app);
+        for (const { id } of nodes) {
+            const again = await preview(id);
+            assert.deepEqual(again.requestBody, plans[id].requestBody);
+            assert.equal(again.contentType, plans[id].contentType);
+            assert.equal(again.referenceCount, plans[id].referenceCount);
+        }
+        assert.equal(calls.length, 5);
+        const persisted = await app.evaluate(saved);
+        assert.equal(persisted.nodes.filter(n => n.executionMode === 'freeze').length, 3);
+        assert.equal(persisted.connections.length, 4);
+        assert.ok(persisted.nodes.every(n => n.mediaAssetKeys?.length === 1));
+        await app.evaluate(`document.getElementById('room').click()`);
+        await app.waitFor("document.querySelector('#image-parameter-panel textarea')?.checkVisibility()");
+        await app.evaluate(`(() => {
+            const field = document.querySelector('#image-parameter-panel textarea');
+            field.value = 'new room draft';
+            field.dispatchEvent(new Event('input', { bubbles:true }));
+            field.dispatchEvent(new Event('change', { bubbles:true }));
+        })()`);
+        const edited = await preview('room');
+        assert.match(edited.requestBody.prompt, /^new room draft/);
+        assert.equal(edited.retainedResult.position, 1);
+        assert.equal(edited.retainedResult.draftChanged, true);
+        assert.doesNotMatch(edited.retainedResult.prompt || '', /new room draft/);
+        assert.equal(edited.referenceCount, 1);
+        assert.equal(calls.length, 5);
+    }, { initScript: `Object.defineProperty(navigator,'clipboard',{ value:{ writeText:async value=>{window.copiedPreview=value;} } })` });
+});
+
+test('numbered and ordered references keep every original position when a batch member disappears and returns', {
+    skip: process.platform !== 'win32', timeout: 60000
+}, async t => {
+    const calls = [], providers = [await site(t, 'batch', calls, { captureEdits: true })];
+    const models = [{ id: 'photo', taskType: 'image', protocol: 'openai', name: 'Editor', modelId: 'Editor', providerIds: ['batch'] }];
+    const photo = { type: 'ImageGenerate', apiConfigId: 'photo', providerId: 'batch', prompt: 'batch' };
+    const nodes = [
+        { ...photo, id: 'source', x: 40, y: 70, generationCount: 3 },
+        { id: 'batch', type: 'ImagePreview', customTitle: '图组', x: 390, y: 100 },
+        { ...photo, id: 'sink', x: 730, y: 140, generationCount: 1, prompt: 'mixed' }
+    ];
+    const connections = [
+        { id: 'display', from: { nodeId: 'source', port: 'image' }, to: { nodeId: 'batch', port: 'image' }, type: 'image' },
+        { id: 'legacy', from: { nodeId: 'batch', port: 'image' }, to: { nodeId: 'sink', port: 'image_1' }, type: 'image' },
+        { id: 'shared', from: { nodeId: 'source', port: 'image' }, to: { nodeId: 'sink', port: 'referenceImages' }, type: 'image', order: 1 }
+    ];
+    await withAppBrowser({ providers, models, nodes, connections, autoCheckUpdatesOnLoad: false, autoRetry: false }, async app => {
+        await app.evaluate(runWorkflowShortcut);
+        await app.waitFor(saved + ".then(s => s.nodes.find(n => n.id==='sink').mediaAssetKeys?.length && s.nodes.find(n => n.id==='batch').mediaAssetKeys?.length===3)", 20000);
+        assert.equal(calls.length, 4);
+        const actual = calls.find(call => call.body.prompt.startsWith('mixed'));
+        const batch = actual.body.references.slice(0, 3);
+        assert.deepEqual(actual.body.references, [...batch, ...batch]);
+        const position = batch.findIndex(image => image.equals(blue));
+        assert.ok(position >= 0);
+        const keys = await app.evaluate(saved + ".then(s => s.nodes.find(n => n.id === 'batch').mediaAssetKeys)");
+        const digest = createHash('sha256').update(blue).digest('hex');
+        const file = join(app.server.dataDir, 'assets', digest.slice(0, 2), digest + '.png');
+        await unlink(file);
+        await reloadAppBrowser(app);
+        await app.evaluate("document.getElementById('sink').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:300,clientY:140}))");
+        await app.evaluate("document.getElementById('context-menu-preview-request-body').click()");
+        await app.waitFor("document.querySelector('[data-retry-request-preview]')?.checkVisibility()");
+        assert.match(await app.evaluate("document.getElementById('node-request-body-preview-dialog').innerText"),
+            new RegExp('第 ' + (position + 1) + ' 张.*恢复原图'));
+        assert.equal(await app.evaluate("document.querySelector('.node-request-body-preview-code code')"), null);
+        await writeFile(file, blue);
+        await app.evaluate("document.querySelector('[data-retry-request-preview]').click()");
+        const code = "document.querySelector('.node-request-body-preview-code code')";
+        await app.waitFor(code + '?.checkVisibility()');
+        const plan = JSON.parse(await app.evaluate(code + '.textContent'));
+        assert.equal(plan.referenceCount, 6);
+        assert.deepEqual(plan.referenceSources.map(slot => slot.count), [3, 3]);
+        assert.equal(plan.requestBody.reference_images.length, 6);
+        assert.equal(calls.length, 4);
+        assert.deepEqual(await app.evaluate(saved + ".then(s => s.nodes.find(n => n.id === 'batch').mediaAssetKeys)"), keys);
+    });
+});
+
+test('a denied reference stays an edit and an original restored during preview needs no model call', {
+    skip: process.platform !== 'win32', timeout: 45000
+}, async t => {
+    const calls = [], providers = [await site(t, 'preview', calls)];
+    const models = [{ id: 'image', taskType: 'image', protocol: 'openai', name: 'Draft', modelId: 'Draft', providerIds: ['preview'] }];
+    const nodes = [{ id: 'local', type: 'ImageImport', x: 40, y: 100, customTitle: '角色原图',
+        fileImport: { id: 'a'.repeat(32), kind: 'image', name: 'sketch.png' } },
+        ...['edit', 'create'].map((id, i) => ({ id, type: 'ImageGenerate', apiConfigId: 'image', providerId: 'preview',
+            prompt: id + ' C:/private/scene.png https://controlled.test/ref.png?signature=private-marker', x: 400, y: i * 270 }))];
+    const connections = [{ id: 'wire', type: 'image', from: { nodeId: 'local', port: 'image' },
+        to: { nodeId: 'edit', port: 'referenceImages' } }];
+    await withAppBrowser({ providers, models, nodes, connections, autoCheckUpdatesOnLoad: false }, async app => {
+        const open = id => app.evaluate(`(()=>{
+            document.getElementById('${id}').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:300,clientY:140}));
+            document.getElementById('context-menu-preview-request-body').click();
+        })()`);
+        const code = "document.querySelector('.node-request-body-preview-code code')";
+        const text = "document.getElementById('node-request-body-preview-dialog').innerText";
+        const close = () => app.evaluate("document.querySelector('button[data-close-request-body-preview]').click()");
+        await open('edit');
+        await app.waitFor("document.querySelector('[data-retry-request-preview]')?.checkVisibility()");
+        assert.match(await app.evaluate(text), /角色原图.*权限.*重新读取/);
+        assert.doesNotMatch(await app.evaluate(text), /private|base64|secret/);
+        assert.equal(await app.evaluate(code), null);
+        await app.evaluate("window.originalMode='hold';document.querySelector('[data-retry-request-preview]').click()");
+        await app.waitFor("window.releaseOriginal && document.querySelector('#node-request-body-preview-dialog [role=status]')?.innerText.includes('角色原图')");
+        await close();
+        await open('create');
+        await app.evaluate("window.releaseOriginal()");
+        await app.waitFor(code + '?.checkVisibility()');
+        assert.equal(await app.evaluate("JSON.parse(" + code + ".textContent).referenceCount"), 0);
+        await close();
+        await app.evaluate("window.originalMode='allow'");
+        await open('edit');
+        await app.waitFor(code + '?.checkVisibility()');
+        const json = await app.evaluate(code + '.textContent');
+        assert.doesNotMatch(json, /private|fixture-preview|secret|iVBOR|file-imports|data:image/);
+        assert.equal(JSON.parse(json).referenceCount, 1);
+        assert.equal(JSON.parse(json).contentType, 'multipart/form-data');
+        assert.equal(calls.length, 0);
+        assert.equal(await app.evaluate('window.modelAttempts'), 0);
+    }, { initScript: `(() => {
+        const nativeFetch = window.fetch.bind(window);
+        window.modelAttempts = 0;
+        window.fetch = async (url, options) => {
+            if (String(url).startsWith('/api/storage/file-imports/info?')) {
+                if (!window.originalMode) return Response.json({ code:'forbidden', error:'C:/private/secret.png' },{ status:403 });
+                if (window.originalMode === 'hold') await new Promise(resolve=>{window.releaseOriginal=resolve;});
+                return Response.json({kind:'image', mime:'image/png', version:'v1'});
+            }
+            if (String(url).startsWith('/api/storage/file-imports/content?')) {
+                const bytes = Uint8Array.from(atob('${png.toString('base64')}'), c => c.charCodeAt(0));
+                return new Response(bytes,{headers:{'Content-Type':'image/png'}});
+            }
+            if (String(url) === '/api/model/bridge' && JSON.parse(options.body).action === 'open') window.modelAttempts++;
+            return nativeFetch(url, options);
+        };
+    })()` });
+});
 
 test('image choices follow the protocol and a partial provider batch keeps its original members on reload', {
     skip: process.platform !== 'win32', timeout: 90000
@@ -112,6 +316,46 @@ test('image choices follow the protocol and a partial provider batch keeps its o
         assert.deepEqual(after.nodes.find(n => n.id === 'photoa').mediaResult, partial.mediaResult);
         assert.equal(calls.length, 4);
     });
+});
+
+for (const [cause, stage] of [['disconnected', '送达未知'], ['empty', '结果未知']])
+test(`a lost generation receipt (${cause}) requires explicit approval of the current site and never replays the old batch`, {
+    skip: process.platform !== 'win32', timeout: 60000
+}, async t => {
+    const calls = [];
+    const providers = [await site(t, 'a', calls, cause === 'empty' ? { emptyAt: 1 } : { interruptAt: 1 }), await site(t, 'b', calls)];
+    const models = providers.map(({ id }) => ({ id: id + 'image', taskType: 'image',
+        protocol: 'openai', name: 'Editor', modelId: 'Editor', providerIds: [id] }));
+    const nodes = [{ id: 'target', type: 'ImageGenerate', x: 200, y: 100, apiConfigId: 'aimage',
+        providerId: 'a', prompt, generationCount: 1 }];
+    await withAppBrowser({ providers, models, nodes, connections: [], autoCheckUpdatesOnLoad: false,
+        autoRetry: true, maxRetries: 2 }, async app => {
+        const panel = '#image-parameter-panel';
+        const row = panel + ' [data-image-batch-slot="0"]';
+        const generate = `document.querySelector('${panel} [data-parameter-action=generate]')`;
+        await app.evaluate("document.getElementById('target').click()");
+        await app.waitFor(`${generate}?.checkVisibility()`);
+        await app.evaluate(generate + '.click()');
+        await app.waitFor(saved + '.then(s => s.nodes[0].mediaResult?.terminal === "interrupted")', 15000);
+        await app.evaluate("document.querySelector('#modal-error.active [data-close]')?.click()");
+        const detail = await app.evaluate(`document.querySelector('${row}').textContent`);
+        for (const fact of ['Site a', 'Editor', stage, '可能计费']) assert.ok(detail.includes(fact), detail);
+        assert.equal(await app.evaluate(`document.querySelector('${row} [data-image-batch-retry]').hidden`), true);
+        assert.deepEqual(calls.map(item => item.id), ['a']);
+        await app.evaluate("document.querySelector('#target-model-picker [data-site=b]').click()");
+        await app.evaluate("document.querySelector('#target-model-picker [data-choice=bimage]').click()");
+        await app.evaluate(generate + '.click()');
+        await app.waitFor('recoveryPrompts.length === 1');
+        assert.deepEqual(calls.map(item => item.id), ['a']);
+        const question = await app.evaluate('recoveryPrompts[0]');
+        assert.match(question, /Site a.*当前配置.*1 张.*Site b.*重复计费/s);
+        const persisted = await app.evaluate(saved + '.then(s => JSON.stringify(s.nodes[0]))');
+        assert.doesNotMatch(question + detail + persisted, /fixture-|127\.0\.0\.1|Bearer|data:image|example\.invalid|sig=fixture/i);
+        await app.evaluate(`allowGeneration=true;${generate}.click();${generate}.click()`);
+        await app.waitFor(saved + '.then(s => s.nodes[0].mediaResult?.origin.providerId === "b" && s.nodes[0].mediaAssetKeys?.length === 1)');
+        assert.deepEqual(calls.map(item => item.id), ['a', 'b']);
+        assert.deepEqual(calls.map(item => item.body.prompt), [prompt, prompt]);
+    }, { initScript: 'window.recoveryPrompts=[]; window.allowGeneration=false; window.confirm=message=>{recoveryPrompts.push(message);return allowGeneration;}' });
 });
 
 test('a disconnected replacement retains distinct delivered and interrupted receipts through a restart', {

@@ -1,19 +1,11 @@
 import { mountProviderPicker } from '../../nodes/provider-picker.js';
 import { requestAccess } from '../execution/provider-access.js';
-import { imageVariantId } from '../execution/seedream.js';
-import { imageSizeControlsForVariant } from '../../nodes/image-generation-settings.js';
 import {
-    getImageDraftProtocol,
-    getImageResolutionOptionsForModel,
     getModelProviderIds,
     getModelsForTask,
     normalizeAutoCompleteBase,
-    normalizeProviderEndpointUrl,
-    validateModelImageSize
+    normalizeProviderEndpointUrl
 } from '../execution/provider-request-utils.js';
-import { getImageAspectSelectState, normalizeImageSizeControls, resolveImageRequestSize } from '../execution/image-generation-size.js';
-import { getOpenAiImageCapabilities } from '../execution/openai-image-capabilities.js';
-import { supportsImageWebSearch, syncImageParameterControls } from '../../nodes/image-parameter-controls.js';
 import { getModelProtocolConfig } from '../execution/model-protocol-registry.js';
 import { getArkCatalogProtocol } from '../execution/model-compatibility-format.js';
 import { isArkProviderEndpoint, resolveArkProviderUrl } from '../execution/ark-provider-url.js';
@@ -26,7 +18,6 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings }) {
         documentRef,
         windowRef,
         showToast,
-        connectionProjection,
         fitNodeToContent,
         fetchImpl
     } = ctx;
@@ -342,78 +333,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings }) {
 
     function syncImageGenerateResolutionOptions(id) {
         const modelSelect = documentRef.getElementById(`${id}-apiconfig`);
-        const providerSelect = documentRef.getElementById(`${id}-provider`);
-        const resolutionSelect = documentRef.getElementById(`${id}-resolution`);
-        const aspectSelect = documentRef.getElementById(`${id}-aspect`);
-        if (!modelSelect || !resolutionSelect || !aspectSelect) return;
-
-        const model = state.models.find((candidate) => candidate.id === modelSelect.value);
-        const selectedProviderId = providerSelect?.value || '';
-        const provider = providerSettings.getResolvedModelProvider(model, selectedProviderId);
-        const normalizedProviderId = providerSettings.getResolvedModelProviderId(model, selectedProviderId);
-        if (providerSelect && normalizedProviderId && providerSelect.value !== normalizedProviderId) {
-            providerSelect.value = normalizedProviderId;
-        }
-        const protocol = getImageDraftProtocol(model, provider);
-        const variantId = imageVariantId(model, protocol);
-        const sizeDraft = imageSizeControlsForVariant(state.nodes.get(id), resolutionSelect, protocol, variantId, {
-            resolution: resolutionSelect.value,
-            aspect: aspectSelect.value,
-            customWidth: documentRef.getElementById(`${id}-custom-resolution-width`)?.value,
-            customHeight: documentRef.getElementById(`${id}-custom-resolution-height`)?.value
-        });
-        const controls = normalizeImageSizeControls(sizeDraft, protocol, variantId);
-        resolutionSelect.innerHTML = getImageResolutionOptionsForModel(model, state.providers, normalizedProviderId)
-            .map((option) => `<option value="${option.value}">${option.label}</option>`)
-            .join('');
-        resolutionSelect.value = controls.resolution;
-        const aspectControl = getImageAspectSelectState(protocol, controls.resolution, controls.aspect, variantId);
-        aspectSelect.innerHTML = aspectControl.options
-            .map((option) => `<option value="${option.value}" ${option.disabled ? 'disabled' : ''}>${option.label}</option>`)
-            .join('');
-        aspectSelect.value = aspectControl.value;
-        aspectSelect.disabled = aspectControl.disabled;
-        aspectSelect.title = aspectControl.title;
-        const isOpenAiModel = protocol === 'openai';
-        const isTtapiOpenAiModel = protocol === 'ttapi-openai';
-        const usesOpenAiImageControls = isOpenAiModel || isTtapiOpenAiModel;
-        syncImageParameterControls(documentRef, id, protocol, variantId, model, state.nodes.get(id)?.data, provider);
-        const searchField = documentRef.getElementById(`${id}-search-field`);
-        searchField?.classList.toggle('hidden', !supportsImageWebSearch(protocol, variantId));
-        const maskPort = documentRef.querySelector(`.node-port[data-node-id="${id}"][data-port="mask"][data-direction="input"]`);
-        if (maskPort) {
-            const wasHidden = maskPort.classList.contains('hidden');
-            const supportsMask = usesOpenAiImageControls && (!isOpenAiModel || getOpenAiImageCapabilities(variantId)?.maxReferences !== 0);
-            maskPort.classList.toggle('hidden', !supportsMask);
-            maskPort.setAttribute('aria-hidden', String(!supportsMask));
-            if (wasHidden !== maskPort.classList.contains('hidden')) connectionProjection?.nodeGeometryChanged(id);
-        }
-        const customField = documentRef.getElementById(`${id}-custom-resolution-field`);
-        if (customField) customField.classList.toggle('hidden', resolutionSelect.value !== 'custom');
-        documentRef.getElementById(`${id}-requested-resolution`)?.classList.toggle('hidden', resolutionSelect.value === 'custom');
-        const widthInput = documentRef.getElementById(`${id}-custom-resolution-width`);
-        const heightInput = documentRef.getElementById(`${id}-custom-resolution-height`);
-        if (controls.customWidth && widthInput) widthInput.value = controls.customWidth;
-        if (controls.customHeight && heightInput) heightInput.value = controls.customHeight;
-        const requestedResolution = documentRef.getElementById(`${id}-requested-resolution`);
-        if (requestedResolution) {
-            try {
-                requestedResolution.textContent = resolveImageRequestSize({ protocol, modelId: variantId, ...controls }).display;
-            } catch {
-                requestedResolution.textContent = '请输入有效的宽度和高度';
-            }
-        }
-        const hint = documentRef.getElementById(`${id}-custom-resolution-hint`);
-        if (widthInput && heightInput && hint) {
-            const validation = resolutionSelect.value === 'custom'
-                ? validateModelImageSize(model, widthInput.value, heightInput.value, protocol)
-                : { valid: true, errors: [] };
-            hint.textContent = validation.valid ? '' : validation.errors.join(' ');
-            hint.style.display = validation.valid ? 'none' : 'block';
-            widthInput.classList.toggle('invalid', !validation.valid);
-            heightInput.classList.toggle('invalid', !validation.valid);
-        }
-        modelSelect.dispatchEvent(new windowRef.Event('cainflow:image-model-configuration-changed'));
+        modelSelect?.dispatchEvent(new windowRef.Event('cainflow:image-model-configuration-changed'));
     }
 
     function updateAllNodeModelDropdowns() {

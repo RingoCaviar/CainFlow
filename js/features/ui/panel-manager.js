@@ -18,13 +18,14 @@ export function createPanelManager(documentRef = document, canvasContainer = nul
     };
     const auxiliaryPanels = new Map();
     let canvasBlankCloseBound = false;
-    documentRef.addEventListener?.('keydown', event => {
-        if (event.key !== 'Escape' || event.defaultPrevented) return;
-        if (documentRef.getElementById('toolbar-workflow-more')?.open) return;
-        const active = Object.keys(panels).find(key => documentRef.getElementById(panels[key].id)?.classList.contains('active'));
-        if (!active) return;
-        event.preventDefault(); event.stopImmediatePropagation(); close(active);
-    }, true);
+    for (const [key, panel] of Object.entries(panels)) {
+        const element = documentRef.getElementById(panel.id);
+        if (element) surfaces?.registerModeless(element, {
+            isOpen: () => element.classList.contains('active'),
+            close: () => close(key),
+            opener: () => documentRef.getElementById(panel.btn)
+        });
+    }
 
     function close(panelKey) {
         const target = panels[panelKey] || auxiliaryPanels.get(panelKey);

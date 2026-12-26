@@ -2280,6 +2280,7 @@ function getExecutionCoreApi() {
             renderHistoryList: (...args) => historyFeature.renderHistoryList(...args),
             showResolutionBadge,
             getImageAsset,
+            getImageAssetList,
             saveWorkflowNodeMediaAsset,
             saveWorkflowNodeMediaAssets,
             cancelWorkflowNodeMediaOperation,

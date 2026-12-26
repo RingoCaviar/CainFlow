@@ -97,28 +97,36 @@ export function renderImageParameterOptions(name, values, selected = '') {
     ).join('');
 }
 
+// A retired value stays selected for inspection and persistence. It must not
+// appear in the choices offered by the select menu or the Agent schema.
+export function showRetiredImageValue(control, value, label = value) {
+    const retired = new Option(`${label} 已不可用`, value, true, true);
+    retired.disabled = true;
+    control.add(retired);
+}
+
 export function syncImageParameterControls(documentRef, id, protocol, modelId, model, data, provider) {
     const fields = getImageParameterValues(protocol, modelId, model);
     for (const name of Object.keys(DEFAULT_VALUES)) {
         const values = fields[name] || [];
         const field = documentRef.getElementById(`${id}-${name}-field`);
         const control = documentRef.getElementById(`${id}-${name}`);
-        if (model?.providerModelId && control) {
-            const saved = control.value || data?.[name] || '';
+        if ((!provider || model?.providerModelId) && control) {
+            const saved = data?.[name] ?? '';
             const invalid = saved && saved !== 'auto' && !values.includes(saved);
             field?.classList.toggle('hidden', !invalid && values.length === 0);
             control.innerHTML = values.length ? renderImageParameterOptions(name, values, saved) : '<option value="">取消原值</option>';
             if (invalid) {
                 const label = { quality: '质量', background: '背景', moderation: '审核' }[name];
-                control.add(new Option(`${provider?.name || model.providerId} · ${model.name} · ${label} ${LABELS[saved] || saved} 已不可用`, saved, true, true));
+                const owner = provider ? `${provider.name || model.providerId} · ${model.name} · ` : '';
+                showRetiredImageValue(control, saved, `${owner}${label} ${LABELS[saved] || saved}`);
             }
             control.onchange = () => {
-                if (data) data[name] = control.value;
                 if (!values.length && !control.value) field?.classList.add('hidden');
             };
             continue;
         }
         field?.classList.toggle('hidden', values.length === 0);
-        if (control && values.length) control.innerHTML = renderImageParameterOptions(name, values, control.value);
+        if (control) control.innerHTML = renderImageParameterOptions(name, values, data?.[name]);
     }
 }

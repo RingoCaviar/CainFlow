@@ -293,16 +293,18 @@ export function createImageReferenceOverview({ state, documentRef, getCachedOutp
                                 sameList(group.assets, assetsOf(group.source)) &&
                                 (group.assets.length > 0 || sameList(group.images, normalizeImageList(getPreviewOutput(group.source, group.connection.from.port))))
                         } : undefined;
-                        await openPreview(complete ? images : [images[index]], complete ? index : 0, () => {
+                        const focusThumbnail = () => {
                             if (getWorkflowId() !== workflowId || state.nodes.get(nodeId) !== target) return;
-                            documentRef.defaultView.requestAnimationFrame(() => {
-                                if (getWorkflowId() !== workflowId || state.nodes.get(nodeId) !== target) return;
-                                const focused = documentRef.activeElement;
-                                if (focused && focused !== documentRef.body && !container.contains(focused)) return;
-                                const row = [...container.querySelectorAll('.image-reference-group')].find(item => item.dataset.referenceConnection === group.connection.id);
-                                const current = [...(row?.querySelectorAll('[data-source-image-index]') || [])].find(item => Number(item.dataset.sourceImageIndex) === index);
-                                if (current?.checkVisibility() && !current.disabled && !current.closest('[inert]')) current.focus({ preventScroll: true });
-                            });
+                            const focused = documentRef.activeElement;
+                            if (focused && focused !== documentRef.body && !container.contains(focused)) return;
+                            const row = [...container.querySelectorAll('.image-reference-group')].find(item => item.dataset.referenceConnection === group.connection.id);
+                            const current = [...(row?.querySelectorAll('[data-source-image-index]') || [])].find(item => Number(item.dataset.sourceImageIndex) === index);
+                            if (current?.checkVisibility() && !current.disabled && !current.closest('[inert]')) current.focus({ preventScroll: true });
+                        };
+                        // Reading originals can rebuild the row before the preview captures its opener.
+                        if (!control.isConnected) focusThumbnail();
+                        await openPreview(complete ? images : [images[index]], complete ? index : 0, () => {
+                            documentRef.defaultView.requestAnimationFrame(focusThumbnail);
                         }, reference);
                     } catch (error) {
                         if (getWorkflowId() === workflowId && state.nodes.get(nodeId) === target) showToast(error.message || '原图不可用', 'warning');

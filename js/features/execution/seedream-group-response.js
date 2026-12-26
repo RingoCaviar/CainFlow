@@ -1,6 +1,7 @@
 import { aggregateMediaResult, measureModelStage, readModelJson, recordModelStage } from '../model-api/index.js';
 import { seedreamResultMetadata } from './seedream.js';
 import { orderedSeedreamLayers, seedreamLayerMetadata } from './seedream-layers.js';
+import { publicImageText } from './image-recovery.js';
 
 async function* streamEvents(response, signal) {
     const reader = response.body?.getReader();
@@ -66,7 +67,10 @@ export function createSeedreamRunResults(store, publish) {
                 const next = [];
                 for (const member of members) {
                     const index = member.metadata.image_index;
-                    if (!saved.has(index)) saved.set(index, await store(member.image, requestIndex));
+                    if (!saved.has(index)) {
+                        try { saved.set(index, await store(member.image, requestIndex)); }
+                        catch (error) { throw Object.assign(error, { deliveryStage: 'save' }); }
+                    }
                     next.push({ ...member, asset: saved.get(index) });
                 }
                 const result = next[0]?.metadata.group.result;
@@ -79,7 +83,8 @@ export function createSeedreamRunResults(store, publish) {
                     next[0].metadata.group.result = { ...result, items };
                 }
                 groups[requestIndex] = next;
-                await publish(groups.flat());
+                try { await publish(groups.flat()); }
+                catch (error) { throw Object.assign(error, { deliveryStage: 'publish' }); }
             } };
         }
     };
@@ -115,7 +120,8 @@ export async function consumeSeedreamResults(response, body, { signal, delivery 
         if (!Number.isSafeInteger(index) || index < 0 || index >= limit) throw new Error('方舟返回的图片序号超出本次请求范围。');
         if (members.has(index) || errors.has(index)) return;
         if (item?.error) {
-            errors.set(index, { image_index: index, code: item.error.code || '', message: item.error.message || '图片生成失败' });
+            errors.set(index, { image_index: index, code: publicImageText(item.error.code, ''),
+                message: publicImageText(item.error.message, '图片生成失败') });
             return;
         }
         if (!body.layer_decomposition && members.size + refs >= 15) throw new Error('方舟返回的图片与参考图合计超过 15 张。');
@@ -125,7 +131,7 @@ export async function consumeSeedreamResults(response, body, { signal, delivery 
             if (!image) throw new Error('方舟返回的图片缺少 URL 或 Base64 数据。');
         } catch (error) {
             if (signal?.aborted || body.layer_decomposition) throw error;
-            errors.set(index, { image_index: index, code: 'image_unavailable', message: error.message });
+            errors.set(index, { image_index: index, code: 'image_unavailable', message: publicImageText(error.message, '图片读取失败') });
             return;
         }
         const metadata = seedreamResultMetadata({ ...responseData, data: [item] }, response.headers);
@@ -150,7 +156,7 @@ export async function consumeSeedreamResults(response, body, { signal, delivery 
                     if (count !== members.size + errors.size && members.size) {
                         const next = snapshot();
                         try { await save(next); }
-                        catch (error) { throw Object.assign(error, { deliveryStage: 'save' }); }
+                        catch (error) { throw Object.assign(error, { deliveryStage: error.deliveryStage || 'save' }); }
                         published = next.map(member => member.metadata.image_index);
                     }
                 }
@@ -178,7 +184,7 @@ export async function consumeSeedreamResults(response, body, { signal, delivery 
         signal?.throwIfAborted();
         if (!aggregate('completed').publish) throw Error('组图未达到交付要求，已保留成功成员。');
     } catch (error) {
-        failure = error.message || String(error);
+        failure = publicImageText(error.message, '组图交付未完成', 240);
         const report = { ...summary, requestIndex, completed, failure,
             status: signal?.aborted ? 'cancelled' : providerError || completed || !body.stream ? 'failed' : 'interrupted',
             errors: [...errors.values()].sort((a, b) => a.image_index - b.image_index) };

@@ -34,6 +34,18 @@ function createHarness() {
     return { desk, committedViews };
 }
 
+test('cancelling model confirmation leaves the committed workflow visible', async () => {
+    const desk = createWorkflowDesk({
+        resolveSelection: async selection => selection.resolve(),
+        prepareEditorView: async target => target.editorView
+    });
+    await desk.show({ resolve: () => ({ workflowId: 'B', label: 'B', editorView: { commit: () => true } }) });
+    const before = desk.snapshot();
+    const result = await desk.show({ resolve: () => null });
+    assert.equal(result.status, 'superseded');
+    assert.equal(result.snapshot, before);
+});
+
 test('show publishes one immutable committed Workflow activation snapshot', async () => {
     const { desk, committedViews } = createHarness();
 

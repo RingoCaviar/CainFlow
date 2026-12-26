@@ -1,19 +1,33 @@
 import { createHttpBridge, createModelTransport, linkModelDiagnostics, measureModelStage,
-    mediaRejection, protocolCatalog } from '../model-api/index.js';
+    createModelExecution, mediaRejection, protocolCatalog } from '../model-api/index.js';
 
 // The media seam owns the link between a gateway response and its local delivery.
 export { linkModelDiagnostics };
 
 export async function parseMediaResponse(response, parse, model) {
-    const text = await response.text();
-    return measureModelStage(response, 'parse', async () => {
-        const result = await parse(text);
-        return model?.providerModelId ? protocolCatalog.decodeMedia(model, result) : result;
+    try {
+        const text = await response.text();
+        return await measureModelStage(response, 'parse', async () => {
+            const result = await parse(text);
+            return model?.providerModelId ? protocolCatalog.decodeMedia(model, result) : result;
+        });
+    } catch (error) {
+        if (model?.providerModelId && error instanceof Error) error.delivery = 'response_received';
+        throw error;
+    }
+}
+
+export function mediaResponseFailure(error, status) {
+    return Object.assign(error, {
+        delivery: 'response_received', status,
+        rejected: status >= 400 && status < 500 && status !== 408
     });
 }
 
 export function checkMediaRejection(model, response, text) {
-    if (model?.providerModelId && !response.ok) throw mediaRejection(text, response.status);
+    if (model?.providerModelId && !response.ok) {
+        throw mediaResponseFailure(mediaRejection(text, response.status), response.status);
+    }
 }
 
 export function saveMediaResponse(source, save) {
@@ -23,7 +37,7 @@ export function saveMediaResponse(source, save) {
 const methods = { models: 'GET', create: 'POST', upload: 'POST', poll: 'GET', download: 'GET' };
 
 export function isUncertainDelivery(error) {
-    return error?.delivery === 'possibly_sent' || error?.delivery === 'response_received';
+    return error?.delivery === 'possibly_sent' || (error?.delivery === 'response_received' && !error.rejected);
 }
 
 export function providerConnection(provider) {
@@ -82,7 +96,7 @@ async function encodeBody(operation, url, body) {
 }
 
 // No caller headers, URL or credentials cross this bridge. Only the backend grant selects the target.
-export async function requestAccess(provider, url, operation, { body, signal, attempt, executionId, firstByteTimeoutMs, selectedProtocol } = {}, fetchRef, transport) {
+export async function requestAccess(provider, url, operation, { body, signal, attempt, executionId, firstByteTimeoutMs, selectedProtocol, retries } = {}, fetchRef, transport) {
     signal?.throwIfAborted();
     if (!Object.hasOwn(methods, operation)) throw new Error('不支持的供应商操作。');
     const encoded = await encodeBody(operation, url, body);
@@ -90,10 +104,24 @@ export async function requestAccess(provider, url, operation, { body, signal, at
     if (taskId) encoded.args.taskId = taskId;
     const { deploymentId, endpointId, protocolId, version } = target;
     const client = transport ?? createModelTransport(createHttpBridge(fetchRef));
-    const response = await client.open({ deploymentId, providerId: provider.id, endpointId, protocolId,
+    const plan = { deploymentId, providerId: provider.id, endpointId, protocolId,
         generation: 1, authorizationVersion: version, method: methods[operation], responseMode: 'bytes',
-        body: encoded.args, firstByteTimeoutMs, timeoutMs: operation === 'models' ? 30000 : attempt?.remainingMs ?? 1800000 },
-    attempt ?? { executionId: executionId ?? crypto.randomUUID(), requestId: crypto.randomUUID(), attemptId: crypto.randomUUID(), signal });
+        body: encoded.args, firstByteTimeoutMs, timeoutMs: operation === 'models' ? 30000 : attempt?.remainingMs ?? 1800000 };
+    let response;
+    if (operation === 'create' && !attempt && retries > 0) {
+        const policy = createModelExecution({ executionId: executionId ?? crypto.randomUUID(),
+            timeoutMs: plan.timeoutMs, signal, retries: Math.min(5, retries) });
+        try {
+            response = await policy.run(plan, (snapshot, context) => client.open(snapshot, context));
+        } catch (error) {
+            error.attempts = policy.report().attempts.length;
+            throw error;
+        }
+    } else {
+        response = await client.open(plan, attempt ?? {
+            executionId: executionId ?? crypto.randomUUID(), requestId: crypto.randomUUID(), attemptId: crypto.randomUUID(), signal
+        });
+    }
     const { status, headers } = response;
     const iterator = response.bytes();
     if (status === 204 || status === 205) {
@@ -115,15 +143,15 @@ export async function requestAccess(provider, url, operation, { body, signal, at
 }
 
 export function requestMedia(fetchRef, provider, url, operation, options) {
-    if (options?.selectedProtocol && !provider?.modelAccess) throw new Error('请在设置中检查供应商连接和密钥。');
-    return provider?.modelAccess === undefined ? fetchRef('/proxy', options)
-        : requestAccess(provider, url, operation, options, fetchRef);
+    if (!provider?.modelAccess) throw new Error('请在设置中检查供应商连接和协议。');
+    return requestAccess(provider, url, operation, options, fetchRef);
 }
 
 export function savedMediaRequester(provider, requestProvider, transport, model, executionId = crypto.randomUUID()) {
-    const selectedProtocol = model?.providerModelId ? model.protocolId : undefined;
-    if (selectedProtocol && !provider.modelAccess) throw new Error('请在设置中检查供应商连接和密钥。');
-    if (provider.modelAccess === undefined) return requestProvider;
+    const selectedProtocol = model?.protocolId;
+    if (!model?.providerModelId || provider?.id !== model.providerId || !selectedProtocol || !provider.modelAccess) {
+        throw new Error('请在设置中检查供应商连接和协议。');
+    }
     if (!transport) throw new Error('缺少模型网关。');
     return request => requestAccess(provider, request.url,
         request.method === 'POST' ? 'create' : request.operation === 'poll' ? 'poll' : 'download',

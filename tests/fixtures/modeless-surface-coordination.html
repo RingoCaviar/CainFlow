@@ -30,10 +30,28 @@ try {
     const toast=document.createElement('div');toast.id='toast-container';toast.style.cssText='position:fixed;left:200px;top:160px;width:180px;height:120px;z-index:7800;background:red';document.body.append(toast);
     check(menu.contains(document.elementFromPoint(210,180)),'ordinary menus remain above transient notifications');
     toast.remove();
+    const liveBar=document.createElement('div'), pick=document.createElement('button');
+    liveBar.id='impeccable-live-global-bar';
+    liveBar.style.cssText='position:fixed;bottom:8px;left:8px;z-index:2147483647';
+    liveBar.append(pick);document.body.append(liveBar);
+    window.__IMPECCABLE_LIVE_UI_SURFACES__=[{ids:[liveBar.id]}];
+    const clickPick=()=>{
+        const rect=pick.getBoundingClientRect();
+        check(document.elementFromPoint(rect.left+10,rect.top+10)===pick,'Live picker receives pointer hits');
+        check(pick.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true})),'Live pointer is allowed');
+        check(pick.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1})),'Live click is allowed');
+    };
+    clickPick();
+    check(menu.isConnected,'using Live preserves the open menu');
     const modal=document.createElement('div');modal.className='modal-overlay';modal.innerHTML='<button>模态控件</button>';document.body.append(modal);
     surfaces.registerEscape(modal,()=>{modal.remove();surfaces.refresh()});surfaces.refresh();
     check(!menu.isConnected,'opening a true modal closes background modeless menus');
     check(parameters.inert&&agent.inert,'only a true modal masks both modeless surfaces');
+    clickPick();
+    pick.focus();
+    pick.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    check(modal.isConnected&&parameters.inert,'Live Escape leaves the modal and its mask intact');
+    liveBar.remove();delete window.__IMPECCABLE_LIVE_UI_SURFACES__;
     surfaces.bringToFront(agent);
     check(Number(modal.style.zIndex)>Number(agent.style.zIndex),'raising a modeless cannot cross a modal');
     const escape=()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));

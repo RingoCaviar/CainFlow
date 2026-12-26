@@ -1,4 +1,4 @@
-import { createOrdinaryPanelPlacement } from './ordinary-panel-placement.js';
+import { createOrdinaryPanelPlacement, solvePlacement } from './ordinary-panel-placement.js';
 
 const dockWidthKeys = new Map([
     ['VideoGenerate', 'cainflow_video_dock_width'],
@@ -32,6 +32,10 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         void editor.current?.sampleWhiteBalanceFromPreview?.(colorPreview, event);
     });
     const targetContext = panel.querySelector('.image-parameter-context');
+    const targetPreview = documentRef.createElement('img');
+    targetPreview.alt = '当前节点预览';
+    const targetLabel = documentRef.createElement('span');
+    targetContext.append(targetLabel);
     const footer = panel.querySelector('.image-parameter-footer');
     const generate = panel.querySelector('[data-parameter-action="generate"]');
     const closeButton = panel.querySelector('[data-parameter-action="close"]');
@@ -109,7 +113,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         widthHandle.setAttribute('aria-disabled', String(min === max));
     }
     const toastContainer = documentRef.getElementById('toast-container');
-    const available = () => {
+    const available = ({ reserveAlerts = true } = {}) => {
         const toolbar = documentRef.getElementById('toolbar');
         // Reserve the toolbar only while it is exposed; a collapsed, wrapping
         // toolbar must not consume the editor's usable height in small windows.
@@ -145,16 +149,20 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             right = windowRef.innerWidth - 12;
         }
         right = Math.max(left + 1, right);
-        if (toastContainer?.childElementCount
-            && windowRef.getComputedStyle(toastContainer).getPropertyValue('--reserve-parameter-toast-space').trim() === '1') {
+        let bottom = windowRef.innerHeight - 12;
+        if (toastContainer?.childElementCount) {
+            const reserveTop = windowRef.getComputedStyle(toastContainer).getPropertyValue('--reserve-parameter-toast-space').trim() === '1';
             const feedback = toastContainer.getBoundingClientRect();
             if (feedback.width && feedback.height && feedback.right > left && feedback.left < right) {
-                top = Math.max(top, feedback.bottom + 4);
+                if (reserveTop) top = Math.max(top, feedback.bottom + 4);
+                else if (reserveAlerts && toastContainer.querySelector('[role="alert"]')) {
+                    if (feedback.top < windowRef.innerHeight - feedback.bottom) top = Math.max(top, feedback.bottom + 4);
+                    else bottom = Math.min(bottom, feedback.top - 8);
+                }
             }
         }
         // Canvas navigation must not cover the
         // parameter footer, especially in short/narrow viewports.
-        let bottom = windowRef.innerHeight - 12;
         for (const control of [documentRef.getElementById('canvas-navigation')]) {
             if (!control?.getClientRects().length) continue;
             const area = control.getBoundingClientRect();
@@ -176,6 +184,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         if (!canExpand) { expanded = false; expandedRect = null; }
         expandButton.hidden = expandButton.disabled = !canExpand;
         panel.classList.toggle('is-expanded', expanded);
+        panel.classList.toggle('is-detached', expanded);
         panel.classList.toggle('is-docked', docked);
         panel.dataset.mode = docked ? 'docked' : expanded ? 'expanded' : 'normal';
         const parent = docked ? dock : documentRef.body;
@@ -272,12 +281,23 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
                 aboveEdge = footer.getBoundingClientRect().top - 6;
                 above = Math.max(0, aboveEdge - bounds.top);
             }
-            const placeBelow = below >= popup.scrollHeight || below >= above;
+            // The model disclosure opens a second, scrollable column. A short
+            // summary alone must not choose a side the menu cannot occupy.
+            const providerMenu = view.group === 'model' && popup.querySelector('.provider-picker');
+            let placeBelow = below >= above || (!providerMenu && below >= popup.scrollHeight);
+            // A transient alert can shorten the scrollable list without moving
+            // its rows across the editor. Switch sides if controls no longer fit.
+            if (providerMenu && toastContainer?.childElementCount && Math.min(above, below) >= 96) {
+                const steady = available({ reserveAlerts: false });
+                placeBelow = steady.bottom - panelRect.bottom - 6 >= aboveEdge - steady.top;
+            }
             const space = placeBelow ? below : above;
             popup.style.maxHeight = `${space}px`;
             popup.style.left = `${clamp(image ? panelRect.left : trigger.left, bounds.left, bounds.right - width)}px`;
-            popup.style.top = `${clamp(placeBelow ? panelRect.bottom + 6 : aboveEdge - popup.offsetHeight,
-                bounds.top, Math.max(bounds.top, bounds.bottom - popup.offsetHeight))}px`;
+            // offsetHeight rounds fractional pixels at the scroll limit.
+            const height = Math.min(space, popup.offsetHeight);
+            popup.style.top = `${clamp(placeBelow ? panelRect.bottom + 6 : aboveEdge - height,
+                bounds.top, Math.max(bounds.top, bounds.bottom - height))}px`;
             return placeBelow ? 'below' : 'above';
         }
         const rect = footer.getBoundingClientRect();
@@ -304,9 +324,15 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         }
         return footprint;
     }
-    function readNeighborPortRects() {
+    function readNeighborObstacles() {
         const rectangles = [];
         if (!canvasContainer) return rectangles;
+        // Frozen sources can hide their ports. Keep the upstream preview available for comparison.
+        for (const edge of state.connections) {
+            if (edge.to.nodeId !== editor.current.id || edge.type !== 'image') continue;
+            const source = state.nodes.get(edge.from.nodeId)?.el;
+            if (source) rectangles.push(source.getBoundingClientRect());
+        }
         for (const dot of canvasContainer.querySelectorAll('.node-port .port-dot')) {
             if (editor.current.el.contains(dot)) continue;
             const rect = dot.getBoundingClientRect();
@@ -314,7 +340,8 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         }
         return rectangles;
     }
-    function applyOrdinaryPlacement({ width, maxHeight, left, top }) {
+    function applyOrdinaryPlacement({ width, maxHeight, left, top, detached }) {
+        panel.classList.toggle('is-detached', detached);
         if (panel.style.width !== `${width}px`) panel.style.width = `${width}px`;
         if (panel.style.maxHeight !== `${maxHeight}px`) panel.style.maxHeight = `${maxHeight}px`;
         if (panel.style.left !== `${left}px`) panel.style.left = `${left}px`;
@@ -332,7 +359,15 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             positionDock();
             return;
         }
-        setText(targetContext, `当前编辑：${name}`);
+        const url = editor.current.el.querySelector('.image-node-result-preview img')?.getAttribute('src');
+        if (url) {
+            if (targetPreview.getAttribute('src') !== url) targetPreview.src = url;
+            if (!targetPreview.isConnected) targetContext.prepend(targetPreview);
+        } else if (targetPreview.isConnected) {
+            targetPreview.remove();
+            targetPreview.removeAttribute('src');
+        }
+        setText(targetLabel, `当前编辑：${name}`);
         const scrollTop = scroll.scrollTop;
         const rect = editor.current.el.getBoundingClientRect();
         const bounds = available();
@@ -349,15 +384,19 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         panel.style.minWidth = `${Math.min(280, bounds.width)}px`;
         if (expanded) {
             ordinary.editorChanged();
-            if (!expandedRect) {
+            if (!expandedRect?.manual) {
                 const width = Math.min(860, bounds.width);
                 const height = Math.min(680, bounds.height, Math.max(160, windowRef.innerHeight - bounds.top * 2));
-                expandedRect = { left: bounds.left + (bounds.width - width) / 2, top: (windowRef.innerHeight - height) / 2, width, height };
+                const { left, top } = solvePlacement({
+                    rect, footprint: readCardFootprint(editor.current.el, rect), bounds, preferredWidth: width,
+                    height, minHeight: height, fallbackHeight: height, fixedSize: true, ports: readNeighborObstacles()
+                });
+                expandedRect = { left, top, width, height };
             }
             const width = Math.min(expandedRect.width, bounds.width), height = Math.min(expandedRect.height, bounds.height);
             panel.style.setProperty('--image-parameter-available-height', `${bounds.height}px`);
             panel.style.width = `${width}px`; panel.style.height = `${height}px`;
-            panel.style.left = `${clamp(expandedRect.left, bounds.left, Math.max(bounds.left, bounds.right - width))}px`;
+            panel.style.left = `${clamp(expandedRect.left, bounds.left, Math.min(bounds.maxPanelLeft, bounds.right - width))}px`;
             panel.style.top = `${clamp(expandedRect.top, bounds.top, Math.max(bounds.top, bounds.bottom - height))}px`;
             heightHandle.setAttribute('aria-valuenow', String(Math.round(height)));
             widthHandle.setAttribute('aria-valuenow', String(Math.round(width)));
@@ -384,7 +423,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             // Keep a field and footer usable. URL replacement needs its apply action inside the scroll area.
             const minHeight = Math.min(height, fixedHeight + 64);
             const fallbackHeight = panel.dataset.importMode === 'url' ? height : Math.min(height, fixedHeight + 140);
-            return { height, minHeight, fallbackHeight, ports: readNeighborPortRects() };
+            return { height, minHeight, fallbackHeight, ports: readNeighborObstacles() };
         }, canvas);
         applyOrdinaryPlacement(placement);
         sizePrompt();
@@ -398,7 +437,11 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         positionFrame = windowRef.requestAnimationFrame(() => { positionFrame = null; position(); });
     }
     function positionDuringCanvasPan() {
-        if (expanded || panel.hidden || isDocked() || !editor.current?.el?.isConnected) return;
+        if (panel.hidden || isDocked() || !editor.current?.el?.isConnected) return;
+        if (expanded) {
+            if (!expandedRect?.manual) schedulePosition();
+            return;
+        }
         const canReuseLayout = editor.current.type !== 'ColorReset' && !workflowSidebarMoving && !views.get(editor.current)?.settingsPopup?.matches(':popover-open');
         const placement = canReuseLayout && ordinary.panTo(editor.current, state.canvas);
         if (!placement) {
@@ -488,6 +531,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
                 group: widthGroup(), preferredWidth: currentWidthPreference(), dockType, dockPreferredWidth: dockWidthPreferences.get(dockType),
                 dockBounds: dockType ? dockWidthBounds() : null,
                 expandedRect: expandedRect ? { ...expandedRect } : null, changed: false };
+            if (expandedRect) expandedRect.manual = true;
             panel.classList.add(kind === 'drag' ? 'is-dragging' : 'is-resizing'); handle.setPointerCapture?.(event.pointerId);
         });
         handle.addEventListener('lostpointercapture', event => { if (gesture?.id === event.pointerId) finishGesture(true); });
@@ -511,6 +555,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             }
             const rect = panel.getBoundingClientRect(), bounds = available();
             const dx = event.key === 'ArrowRight' ? 10 : event.key === 'ArrowLeft' ? -10 : 0;
+            if (expandedRect) expandedRect.manual = true;
             const dy = event.key === 'ArrowDown' ? 10 : event.key === 'ArrowUp' ? -10 : 0;
             if (!expanded) {
                 widths[widthGroup()] = clamp(event.key === 'Home' ? 280 : event.key === 'End' ? 960 : rect.width + dx, 280, 960);

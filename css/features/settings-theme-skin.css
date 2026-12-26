@@ -233,9 +233,6 @@ html:root #settings-modal.modal-overlay select:not(.ui-select) option {
     color: CanvasText;
 }
 
-html:root #settings-modal.modal-overlay .model-config-card {
-    border-radius: 12px;
-}
 
 html:root #settings-modal.modal-overlay :is(.btn-secondary, .btn-ghost, .card-btn-collapse, .eye-toggle-btn) {
     background: var(--settings-action-secondary-bg);
@@ -304,7 +301,7 @@ html:root #settings-modal.modal-overlay .toggle-slider {
     box-shadow: none;
 }
 
-html:root #settings-modal.modal-overlay .toggle-slider::before {
+html:root #settings-modal.modal-overlay .toggle-switch:not(.toggle-switch-compact) .toggle-slider::before {
     width: 18px;
     height: 18px;
     left: 3px;
@@ -314,7 +311,7 @@ html:root #settings-modal.modal-overlay .toggle-slider::before {
     box-shadow: none;
 }
 
-html:root #settings-modal.modal-overlay .toggle-switch {
+html:root #settings-modal.modal-overlay .toggle-switch:not(.toggle-switch-compact) {
     width: 42px;
     height: 24px;
 }
@@ -325,7 +322,7 @@ html:root #settings-modal.modal-overlay .toggle-switch input:checked + .toggle-s
     box-shadow: none;
 }
 
-html:root #settings-modal.modal-overlay .toggle-switch input:checked + .toggle-slider::before {
+html:root #settings-modal.modal-overlay .toggle-switch:not(.toggle-switch-compact) input:checked + .toggle-slider::before {
     transform: translate(18px, -50%);
     background: var(--settings-toggle-thumb);
 }

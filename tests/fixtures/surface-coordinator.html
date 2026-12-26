@@ -53,6 +53,19 @@ try {
         check(keys.filter(key=>document.getElementById(manager.panels[key].id).classList.contains('active')).join()===second,`${first} -> ${second}`);
         result.panelPairs++;
     }
+    manager.closeAll();open('workflow');
+    const workflowSidebar = document.getElementById('workflow-sidebar');
+    const themeTrigger = document.getElementById('btn-theme-toggle');
+    themeUi.openThemeMenu();await tick();
+    themeTrigger.hidden = true;
+    escape();
+    check(document.getElementById('theme-menu').classList.contains('hidden') && workflowSidebar.classList.contains('active'),
+        'closing a menu with a missing opener preserves the drawer');
+    check(workflowSidebar.contains(document.activeElement) && document.activeElement.checkVisibility(),
+        'a hidden menu opener falls back to a visible control in the drawer');
+    themeTrigger.hidden = false;
+    escape();
+    check(document.activeElement.id === 'btn-toggle-workflow', 'drawer Escape returns to the toolbar');
     manager.closeAll();controller.open();const input=document.getElementById('prompt-agent-input');input.value='保留草稿';
     manager.toggle('history');controller.open();check(input.value==='保留草稿','draft survives panel switch');
     const pending = controller.submit();
@@ -103,6 +116,7 @@ try {
     const searchCard=()=>document.querySelector('[data-model-id="search"]');
     const protocol=searchCard().querySelector('select[data-task="chat"]');
     check(protocol.value==='openai-chat' && !protocol.closest('[inert]'),'target protocol is available inside settings');
+    check(document.activeElement===protocol,'protocol repair puts keyboard focus on the current protocol');
     const providerSearch=document.getElementById('provider-search');
     providerSearch.focus();providerSearch.value='search';providerSearch.dispatchEvent(new Event('input'));
     const providerMenu=document.getElementById('provider-matches');

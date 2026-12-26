@@ -1,5 +1,6 @@
 import { interruptTask, publishTask, submittedTasks } from './media-task-runtime.js';
 import { isUncertainDelivery } from './provider-access.js';
+import { describeImageFailure, generationRisk, imageFailureReceipt, imageRecoveryMessage, imageTarget, needsNewGeneration } from './image-recovery.js';
 import { aggregateMediaResult, protocolCatalog } from '../model-api/index.js';
 import { recordModelDelivery } from './model-runtime.js';
 import { resetImageDeliveries, retainImageSave, resumeImageDelivery } from './image-delivery.js';
@@ -265,7 +266,7 @@ export function createWorkflowRunnerApi({
     const recipeSourcesByInputs = new WeakMap();
     function isAbortLikeError(err) {
         if (!err) return false;
-        if (err.name === 'AbortError') return true;
+        if (err.name === 'AbortError' || (err.name === 'TransportError' && err.code === 'cancelled')) return true;
         if (typeof err.message === 'string' && err.message.toLowerCase().includes('aborted')) return true;
         return false;
     }
@@ -319,7 +320,8 @@ export function createWorkflowRunnerApi({
         }
         return {
             message: error?.message || String(error || '未知错误'),
-            details: error?.serverResponse || { nodeId: node.id, error: error?.stack || error },
+            details: error?.recovery ? { nodeId: node.id, error: error.message }
+                : error?.serverResponse || { nodeId: node.id, error: error?.stack || error },
             userFacing: error?.userFacing || null
         };
     }
@@ -1812,6 +1814,10 @@ export function createWorkflowRunnerApi({
         const safeTotal = Math.max(1, parseInt(total, 10) || 1);
         removeConcurrentRequestStatusPanel(node);
         const isImage = node.type === 'ImageGenerate';
+        const settings = origin && readImageGenerationSettings(node, documentRef);
+        const target = origin && imageTarget(state.models.find(model => model.id === origin.modelId),
+            state.providers.find(provider => provider.id === origin.providerId),
+            [settings.aspect, settings.resolution, settings.quality]);
         const status = previous || {
             total: safeTotal,
             requests: Array.from({ length: safeTotal }, (_, index) => ({ index, status: isImage ? 'queued' : 'running', error: '' })),
@@ -1873,14 +1879,28 @@ export function createWorkflowRunnerApi({
                 dot.removeAttribute('tabindex');
             }
         };
-        const publish = () => emitConcurrentRequestStatus(node, status, images);
+        const operationId = node.activeMediaOperationId;
+        const current = () => !isImage || (state.nodes.get(node.id) === node && node.activeMediaOperationId === operationId);
+        const publish = () => {
+            if (current()) emitConcurrentRequestStatus(node, status, images);
+        };
         const setStatus = (index, value, error, image, imageMetadata) => {
             const request = status.requests[index];
-            if (!request) return;
+            if (!request || !current()) return;
+            if (isImage && (value === 'failed' || value === 'canceled')) {
+                if (value === 'canceled' && request.status === 'running' && !request.deliveryStage) {
+                    error = Object.assign(new Error('cancelled'), { delivery: error?.delivery || 'possibly_sent' });
+                }
+                const task = submittedTasks(node).find(item => item.executionId === node.activeMediaOperationId &&
+                    item.index === index && item.remoteTaskId);
+                describeImageFailure(error, target, task);
+                if (error?.recovery) request.recovery = error.recovery;
+            }
+            if (value === 'success') delete request.recovery;
             request.status = value;
             if (isUncertainDelivery(error)) request.uncertain = true;
             else delete request.uncertain;
-            request.error = value === 'failed' ? formatErrorMessage(error) : '';
+            request.error = error?.recovery ? error.message : value === 'failed' ? formatErrorMessage(error) : '';
             if (error?.deliveryStage) request.deliveryStage = error.deliveryStage;
             if (value === 'success') delete request.deliveryStage;
             if (value !== 'success') delete request.resultIndex;
@@ -1911,6 +1931,7 @@ export function createWorkflowRunnerApi({
                 publish();
             },
             finish({ mapResults = true, interruptedKeys } = {}) {
+                if (!current()) return;
                 let resultIndex = 0;
                 for (const request of status.requests) {
                     if (request.status === 'queued' || request.status === 'running') {
@@ -2069,7 +2090,8 @@ export function createWorkflowRunnerApi({
             throw new Error('这张图片已不属于当前批次，请刷新结果后重试。');
         }
         const original = node.data.mediaResult?.origin;
-        if (!recipe?.ready || status.recipeFingerprint !== recipe.fingerprint ||
+        if (needsNewGeneration(request)) throw new Error(request.error);
+        if (!recipe?.ready || status.recipeFingerprint !== recipe.fingerprint || (origin && !original) ||
             (original && Object.keys(original).some(key => original[key] !== origin?.[key]))) {
             throw new Error('生图参数或输入已变更，请重新生成当前批次。');
         }
@@ -2077,13 +2099,15 @@ export function createWorkflowRunnerApi({
         const successful = status.requests.filter(item => item.status === 'success');
         const current = getCanonicalImageList(node, { includeResizePreview: false });
         const savedKeys = node.data.mediaAssetKeys || [];
-        const retained = savedKeys.length > 0 ? await Promise.all(savedKeys.map(key => getImageAsset(key))) : current;
+        const retained = savedKeys.length > 0 ? await Promise.all(savedKeys.map(key => getImageAsset(key)))
+            : request.deliveryStage && !successful.length ? [] : current;
         if (retained.length !== successful.length || retained.some(image => !image)
             || successful.some((item, resultIndex) => item.resultIndex !== resultIndex)) {
             throw new Error('这批图片的已有结果无法读取，请恢复原图后重试。');
         }
         signal?.throwIfAborted();
         const { status: priorStatus, error: priorError } = request;
+        if (request.recovery && priorError) request.priorFailure ??= priorError;
         node.apiGenerationProgress = { completed: successful.length, total: status.total };
         const tracker = createConcurrentRequestStatusTracker(node, status.total, { previous: status, retained, origin });
         tracker.mark(index, 'running');
@@ -2093,6 +2117,10 @@ export function createWorkflowRunnerApi({
                 : await executeNode(node, batches[Math.floor(index / requestsPerBatch)], signal, {
                     imageRetry: true, retrySlot: index, concurrentRequestStatus: { requestOffset: index }
                 });
+            signal?.throwIfAborted();
+            if (state.nodes.get(node.id) !== node || node.data.concurrentRequestStatus?.batchId !== status.batchId) {
+                throw new DOMException('原批次已结束', 'AbortError');
+            }
             const image = normalizeImageList(result?.images || result?.image)[0];
             if (!image) throw new Error('供应商未返回图片，请重试。');
             const resultIndex = successful.filter(item => item.index < index).length;
@@ -2117,9 +2145,9 @@ export function createWorkflowRunnerApi({
             await refreshDependentImageResizePreviews(node.id);
             connectionProjection?.nodeGeometryChanged(node.id);
         } catch (error) {
-            if (status.requests[index].status !== 'success') {
-                if (isAbortLikeError(error)) tracker.mark(index, priorStatus, priorError);
-                else tracker.mark(index, 'failed', error);
+            if (node.data.concurrentRequestStatus?.batchId === status.batchId && status.requests[index].status !== 'success') {
+                if (isAbortLikeError(error) && request.deliveryStage) tracker.mark(index, priorStatus, priorError);
+                else tracker.mark(index, isAbortLikeError(error) ? 'canceled' : 'failed', error);
             }
             throw error;
         } finally {
@@ -2183,6 +2211,29 @@ export function createWorkflowRunnerApi({
         }
     }
 
+    async function executeSeedreamGroups(node, batches, signal, target) {
+        prepareApiNodeGenerationProgress(node, batches.length);
+        const seedreamRun = {};
+        const operation = node.activeMediaOperationId;
+        const isCurrent = () => state.nodes.get(node.id) === node && node.activeMediaOperationId === operation;
+        try {
+            for (const batch of batches) await executeNode(node, batch, signal, { seedreamRun });
+            if (isCurrent()) delete node.data.concurrentRequestStatus;
+            return batches.at(-1);
+        } catch (error) {
+            if (node.seedreamRequestSubmitted && !error.delivery) {
+                error.delivery = error.seedreamReport ? 'response_received' : 'possibly_sent';
+            }
+            describeImageFailure(error, target);
+            const receipt = imageFailureReceipt(error);
+            if (receipt && isCurrent()) {
+                emitConcurrentRequestStatus(node, receipt);
+                scheduleSave();
+            }
+            throw error;
+        }
+    }
+
     async function executeNodeWithInputBatches(node, inputs, signal, connections = [], plan, recipe) {
         if (node?.type === 'TextChat') delete node.modelUsage;
         if (node?.type === 'VisualStyle') {
@@ -2217,11 +2268,8 @@ export function createWorkflowRunnerApi({
             const model = state.models?.find(candidate => candidate.id === settings.apiConfigId);
             const provider = getResolvedProviderForModel(model, state.providers, settings.providerId);
             if (getGenerationInputProtocolId(model, provider) === 'seedream' && isSeedreamMultiResult(settings.protocolParams)) {
-                delete node.data.concurrentRequestStatus;
-                prepareApiNodeGenerationProgress(node, batches.length);
-                const seedreamRun = {};
-                for (const batch of batches) await executeNode(node, batch, signal, { seedreamRun });
-                return batches.at(-1);
+                const target = imageTarget(model, provider, [settings.aspect, settings.resolution]);
+                return executeSeedreamGroups(node, batches, signal, target);
             }
             // Freeze only public identities so a later settings change cannot reassign this batch.
             const origin = model?.providerModelId && provider ? {
@@ -2385,6 +2433,23 @@ export function createWorkflowRunnerApi({
             } catch (error) {
                 const receipt = currentImageReceipt();
                 if (receipt?.origin) node.data.mediaResult = { ...receipt, publish: false, terminal: 'failed' };
+                const batch = node.data.concurrentRequestStatus;
+                if (receipt?.origin && batch?.batchId === batchId && !signal?.aborted) {
+                    const { modelId, providerId } = receipt.origin;
+                    const target = imageTarget(state.models.find(model => model.id === modelId),
+                        state.providers.find(provider => provider.id === providerId));
+                    describeImageFailure(Object.assign(error, { deliveryStage: 'save' }), target);
+                    node.deliveryBatchId = batchId;
+                    for (const member of batch.requests) {
+                        if (member.status !== 'success') continue;
+                        const image = node.imageGenerationRequestImages?.[member.index];
+                        if (!image) continue;
+                        retainImageSave(node, member.index, { image, prompt: node.data.imagePromptList?.[member.resultIndex] });
+                        Object.assign(member, { status: 'failed', deliveryStage: 'save', recovery: 'save', error: error.message });
+                        delete member.resultIndex;
+                    }
+                    emitConcurrentRequestStatus(node, batch, node.imageGenerationRequestImages);
+                }
                 throw error;
             }
             if (signal?.aborted && !node.productRetouchResultCommitted) {
@@ -2858,7 +2923,7 @@ export function createWorkflowRunnerApi({
                 if (nodeId !== plan.forceRunNodeId && isFixedTextChatWithCachedResult(node)) continue;
                 const issue = getNodeModelConfigurationIssue({ state, node, documentRef });
                 if (issue) {
-                    showToast(`「${node.title || node.type}」：${issue.message}，请在设置中完成配置后重试`, 'warning', 8000);
+                    showToast(`「${node.title || node.type}」：${issue.message}`, 'warning', 8000);
                     return { started: false, executed: false, reason: 'incomplete-model-configuration', nodeId };
                 }
             }
@@ -2869,6 +2934,40 @@ export function createWorkflowRunnerApi({
             if (alreadyRunningNodeIds.length > 0) {
                 showToast(`当前运行范围内有 ${alreadyRunningNodeIds.length} 个节点仍在运行，请等待这些节点完成后再运行`, 'warning');
                 return { started: false, executed: false, reason: 'already-running' };
+            }
+
+            for (const id of runnableNodeIds) {
+                const node = state.nodes.get(id);
+                if (node?.type !== 'ImageGenerate' || isNodeFrozen(node) || isNodeBypassed(node)) continue;
+                const batch = node.data?.concurrentRequestStatus;
+                const retry = plan.imageRetryNodeId === id;
+                const request = retry ? batch?.requests?.[plan.imageRetryIndex] : generationRisk(batch);
+                if (retry && (batch?.batchId !== plan.imageRetryBatchId ||
+                    !['failed', 'canceled'].includes(request?.status))) {
+                    return { started: false, executed: false, reason: 'stale-image-slot',
+                        error: '这张图片已不属于当前批次，请刷新结果。' };
+                }
+                if (retry && (needsNewGeneration(request) || (request.recovery && !batch?.batchId))) {
+                    showToast(imageRecoveryMessage(request), 'warning');
+                    return { started: false, executed: false, reason: 'check-original-request' };
+                }
+                if (!request || (retry && request.deliveryStage)) continue;
+                if (runOptions.requestSource === 'agent' || runOptions.agentSequential || runOptions.imageBatch) {
+                    return { started: false, executed: false, reason: 'image-recovery-required',
+                        error: '请在画布核对原任务，确认是否需要新生成。' };
+                }
+                const settings = readImageGenerationSettings(node, documentRef);
+                const model = state.models.find(item => item.id === settings.apiConfigId);
+                if (!model) return stoppedBeforeStart;
+                const provider = getResolvedProviderForModel(model, state.providers, settings.providerId);
+                const batchCount = retry ? 1 : buildInputBatches(node, await collectInputsForNode(plan, id)).length;
+                const count = getApiNodeRunCount(node, batchCount);
+                const grouped = getGenerationInputProtocolId(model, provider) === 'seedream' && isSeedreamMultiResult(settings.protocolParams);
+                const action = retry ? '重试原配置 1 张' : `按当前配置生成 ${count} ${grouped ? '组' : '张'}`;
+                const options = [settings.aspect, settings.resolution, settings.quality].filter(Boolean);
+                const configuration = imageTarget(model, provider, options);
+                const warning = `${imageRecoveryMessage(request)}\n\n${action}\n${configuration}\n新提交可能重复计费。确定继续吗？`;
+                if (!confirmRef(warning)) return stoppedBeforeStart;
             }
 
             const missingKeysProviders = new Set();

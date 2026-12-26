@@ -86,9 +86,22 @@ test('parameter popup supports keyboard entry, named controls and visible batch 
         await key('Escape', 'Escape', 27);
         await app.evaluate("document.querySelector('.image-parameter-model-entry').focus()");
         await key('Enter', 'Enter', 13);
-        assert.ok(await app.evaluate("document.activeElement.matches('.node-select-trigger') && document.activeElement.getBoundingClientRect().width > 0 && getComputedStyle(document.activeElement).outlineStyle !== 'none'"), 'model menu enters its visible trigger with a focus indicator');
+        const selected = selector => app.evaluate(`(() => {
+            const control = document.activeElement;
+            return control.matches(${JSON.stringify(selector)}) && control.getBoundingClientRect().width > 0
+                && getComputedStyle(control).outlineStyle !== 'none';
+        })()`);
+        const details = '#image-0-model-picker';
+        assert.ok(await selected(details + ' summary'), 'the keyboard menu focuses its visible model summary');
+        await key('Enter', 'Enter', 13);
         await key('Tab', 'Tab', 9);
-        assert.ok(await app.evaluate("document.activeElement.matches('.node-select-trigger')"), 'model menu Tab reaches the next visible selector');
+        assert.ok(await selected(details + ' [data-site=p]'), 'Tab reaches the active provider');
+        await key('ArrowRight', 'ArrowRight', 39);
+        assert.ok(await selected(details + ' [data-choice=image]'), 'Right reaches its selected model');
+        await key('Escape', 'Escape', 27);
+        assert.ok(await selected(details + ' summary'));
+        await key('Escape', 'Escape', 27);
+        assert.ok(await selected('.image-parameter-model-entry'));
     });
 });
 

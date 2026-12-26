@@ -1,3 +1,4 @@
+import { createMockTransport, protocolCatalog } from '../js/features/model-api/index.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -18,6 +19,18 @@ import { buildGoogleImageRequest, buildNewApiAsyncImageRequest, buildTtapiImageR
 import '../js/features/execution/protocols/google.js';
 import '../js/features/execution/protocols/openai.js';
 import '../js/features/execution/protocols/newapi-image-async.js';
+
+function imageProvider(endpoint, modelId, protocol = 'openai') {
+    const site = { id: 'provider', endpoint, type: protocol, modelAccess: { targets: [] } };
+    const model = { modelId, providerId: site.id, protocolId: protocol, providerModelId: 'local', taskType: 'image', protocol };
+    for (const action of ['create', 'edit']) {
+        const url = protocolCatalog.mediaUrl(model, site, 'image', action);
+        if (site.modelAccess.targets.some(t => t.url === url)) continue;
+        site.modelAccess.targets.push({ operation: 'create', deploymentId: 'local', endpointId: action, url,
+            version: 1, protocolId: protocol, authMethod: protocolCatalog.get(protocol).auth });
+    }
+    return site;
+}
 
 test('OpenAI resolution tiers and ratios produce valid exact request sizes', () => {
     assert.equal(validateOpenAiImageResolutionOptions(), true);
@@ -71,32 +84,30 @@ test('OpenAI migrates an empty saved ratio to an explicit square ratio', () => {
     });
 });
 
-test('fixed-size models offer only their documented dimensions and reject incompatible sizes', () => {
+test('OpenAI aliases share protocol-driven size controls and exact request dimensions', () => {
     const protocol = 'openai';
-    const mini = 'gpt-image-1-mini';
-    assert.deepEqual(getImageResolutionOptionsForProtocol(protocol, mini).map(({ value }) => value), ['', '1K']);
-    assert.deepEqual(getImageAspectOptionsForProtocol(protocol, mini).map(({ value }) => value), ['1:1', '2:3', '3:2']);
-    assert.equal(resolveImageRequestSize({ protocol, modelId: mini, resolution: '1K', aspect: '2:3' }).resolution, '1024x1536');
-    assert.throws(() => resolveImageRequestSize({ protocol, modelId: mini, resolution: '2K', aspect: '16:9' }), /不支持/);
-    assert.throws(() => resolveImageRequestSize({ protocol, modelId: mini, resolution: '1K', aspect: '16:9' }), /不支持/);
-    assert.equal(resolveImageRequestSize({ protocol, modelId: 'dall-e-2', resolution: '512x512' }).resolution, '512x512');
-    assert.equal(resolveImageRequestSize({ protocol, modelId: 'dall-e-3', resolution: '1K', aspect: '7:4' }).resolution, '1792x1024');
-    assert.equal(resolveImageRequestSize({ protocol, modelId: 'gpt-image-2.5-sunburst-2026-09-08', resolution: '2K', aspect: '16:9' }).resolution, '2048x1152');
+    for (const modelId of ['gpt-image-1-mini', 'dall-e-3', 'private-alias']) {
+        assert.deepEqual(getImageResolutionOptionsForProtocol(protocol, modelId), getImageResolutionOptionsForProtocol(protocol));
+        assert.deepEqual(getImageAspectOptionsForProtocol(protocol, modelId), getImageAspectOptionsForProtocol(protocol));
+        assert.equal(resolveImageRequestSize({ protocol, modelId, resolution: '2K', aspect: '16:9' }).resolution, '2048x1152');
+        assert.throws(() => resolveImageRequestSize({ protocol, modelId, resolution: '512x512' }), /分辨率/);
+    }
 });
 
-test('image node offers model-specific quality values and hides unsupported controls', () => {
+test('image node shows the same quality and size controls for each alias', () => {
     function render(modelId, quality) {
         return createNodeMarkup({
             type: 'ImageGenerate', id: 'image', config: imageGenerateNode,
-            restoreData: { apiConfigId: 'model', quality },
-            state: { models: [{ id: 'model', modelId, protocol: 'openai', taskType: 'image' }], providers: [] }
+            restoreData: { apiConfigId: 'model', providerId: 'provider', quality },
+            state: { models: [{ id: 'model', modelId, protocol: 'openai', taskType: 'image',
+                providerId: 'provider', providerIds: ['provider'], providerModelId: 'local', protocolId: 'openai' }],
+                providers: [imageProvider('https://controlled.test/v1', modelId)] }
         });
     }
     const legacy = render('dall-e-3', 'hd');
     assert.match(legacy, /id="image-quality">[^<]*<option[^]*?<option value="hd" selected>/);
-    assert.match(legacy, /class="[^\"]*\bhidden" id="image-moderation-field"/);
-    assert.match(legacy, /class="[^\"]*\bhidden" id="image-background-field"/);
-    assert.doesNotMatch(legacy, /<option value="2K"/);
+    assert.match(legacy, /<option value="2K"/);
+    assert.match(legacy, /<option value="xhigh"/);
     const modern = render('gpt-image-2.5-flare', 'xhigh');
     assert.match(modern, /<option value="xhigh" selected>/);
     assert.match(modern, /<option value="max">/);
@@ -163,7 +174,8 @@ test('Gemini size choices and request values depend on the selected image model'
 
 test('image node renders separate controls and a read-only request resolution', () => {
     const state = {
-        models: [{ id: 'model', modelId: 'gpt-image-2', taskType: 'image', protocol: 'openai', providerIds: ['provider'] }],
+        models: [{ id: 'model', modelId: 'gpt-image-2', taskType: 'image', protocol: 'openai', taskType: 'image', protocolId: 'openai', providerModelId: 'local',
+                providerId: 'provider', providerIds: ['provider'] }],
         providers: [{ id: 'provider', type: 'openai', endpoint: 'https://api.openai.com/v1' }]
     };
     const markup = createNodeMarkup({
@@ -204,27 +216,29 @@ test('OpenAI request preview and execution use the same combined resolution and 
     const api = createExecutionCoreApi({
         state: {
             nodes: new Map([[node.id, node]]), connections: [],
-            models: [{ id: 'model', name: 'GPT Image 2', modelId: 'gpt-image-2', protocol: 'openai', providerIds: ['provider'] }],
-            providers: [{ id: 'provider', name: 'OpenAI', endpoint: 'https://api.openai.com/v1', apikey: '<REDACTED>', type: 'openai' }]
+            models: [{ id: 'model', name: 'GPT Image 2', modelId: 'gpt-image-2', protocol: 'openai', taskType: 'image', protocolId: 'openai', providerModelId: 'local',
+                providerId: 'provider', providerIds: ['provider'] }],
+            providers: [imageProvider('https://api.openai.com/v1', 'gpt-image-2')]
         },
         nodeConfigs: {},
         documentRef: { getElementById: (id) => elements.get(id) || null, querySelectorAll: () => [] },
         windowRef: { requestAnimationFrame: (callback) => callback() },
-        fetchRef: async (_url, options) => { sentBody = JSON.parse(options.body); throw new Error('request captured'); },
+        fetchRef: async (_url, options) => { sentBody = JSON.parse(options.body).data.body.json;
+            return Response.json({ error: { code: 'request_captured' } }); },
         showToast: () => {}, addLog: () => {}, getProxyHeaders: () => ({}),
         classifyProviderError: () => ({ message: 'request captured' }), logRequestToPanel: () => {},
         fitNodeToContent: () => {}, refreshDependentImageResizePreviews: async () => {}, getAbortMessage: () => ''
     });
 
     const preview = api.buildNodeRequestPreview(node.id);
-    await assert.rejects(api.nodeHandlers.ImageGenerate(node, {}, new AbortController().signal), /request captured/);
+    await assert.rejects(api.nodeHandlers.ImageGenerate(node, {}, new AbortController().signal), /request_captured/);
     assert.equal(preview.requestBody.size, '2048x1152');
     assert.deepEqual(sentBody, preview.requestBody);
     assert.equal('aspect_ratio' in sentBody, false);
 
     elements.get('image-aspect').value = '';
     const legacyEmptyAspectPreview = api.buildNodeRequestPreview(node.id);
-    await assert.rejects(api.nodeHandlers.ImageGenerate(node, {}, new AbortController().signal), /request captured/);
+    await assert.rejects(api.nodeHandlers.ImageGenerate(node, {}, new AbortController().signal), /request_captured/);
     assert.equal(legacyEmptyAspectPreview.requestBody.size, '2048x2048');
     assert.deepEqual(sentBody, legacyEmptyAspectPreview.requestBody);
 });
@@ -236,18 +250,20 @@ test('unmounted generation controls use the same saved request for preview and e
             moderation: 'low', background: 'transparent', search: true, generationCount: 2 } };
     let sentBody;
     const api = createExecutionCoreApi({ state: { nodes: new Map([[node.id,node]]), connections: [],
-        models: [{ id: 'model', modelId: 'gpt-image-2', protocol: 'openai', providerIds: ['provider'] }],
-        providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test', type: 'openai' }] }, nodeConfigs: {},
+        models: [{ id: 'model', modelId: 'gpt-image-2', protocol: 'openai', taskType: 'image', protocolId: 'openai', providerModelId: 'local',
+                providerId: 'provider', providerIds: ['provider'] }],
+        providers: [imageProvider('https://controlled.test/v1', 'gpt-image-2')] }, nodeConfigs: {},
         documentRef: { getElementById: () => null, querySelectorAll: () => [] },
         windowRef: { requestAnimationFrame: callback => callback() },
-        fetchRef: async (_url,options) => { sentBody=JSON.parse(options.body); throw new Error('captured saved request'); },
+        fetchRef: async (_url,options) => { sentBody=JSON.parse(options.body).data.body.json;
+            return Response.json({ error: { code: 'request_captured' } }); },
         showToast() {}, addLog() {}, getProxyHeaders: () => ({}), classifyProviderError: () => ({ message: 'captured saved request' }),
         logRequestToPanel() {}, fitNodeToContent() {}, refreshDependentImageResizePreviews: async () => {}, getAbortMessage: () => '' });
     const preview=api.buildNodeRequestPreview(node.id);
     assert.deepEqual({prompt:preview.requestBody.prompt,size:preview.requestBody.size,quality:preview.requestBody.quality,
         moderation:preview.requestBody.moderation,background:preview.requestBody.background},
         {prompt:'winter station',size:'1536x1024',quality:'high',moderation:'low',background:'transparent'});
-    await assert.rejects(api.nodeHandlers.ImageGenerate(node,{},new AbortController().signal),/captured saved request/);
+    await assert.rejects(api.nodeHandlers.ImageGenerate(node,{},new AbortController().signal),/request_captured/);
     assert.deepEqual(sentBody,preview.requestBody);
 });
 
@@ -262,8 +278,8 @@ test('the async image protocol rejects an incompatible retained thinking draft b
         windowRef: { requestAnimationFrame: callback => callback() },
         fetchRef: async () => { sends++; throw new Error('unexpected request'); },
         showToast() {}, addLog() {}, fitNodeToContent() {}, getAbortMessage: () => '' });
-    assert.throws(() => api.buildNodeRequestPreview(node.id), /思考设置不可用/);
-    await assert.rejects(api.nodeHandlers.ImageGenerate(node, {}, new AbortController().signal), /思考设置不可用/);
+    assert.throws(() => api.buildNodeRequestPreview(node.id), /提供商|供应商|协议/);
+    await assert.rejects(api.nodeHandlers.ImageGenerate(node, {}, new AbortController().signal), /提供商|供应商|协议/);
     assert.equal(sends, 0);
 });
 
@@ -273,8 +289,9 @@ test('image request preview and both runs agree on Gemini defaults and only exec
     } };
     const node = { id: 'image', type: 'ImageGenerate', apiConfigId: 'model', providerId: 'provider',
         data: { prompt: '冬日车站', aspect: '16:9', resolution: '2K' } };
-    const model = { id: 'model', modelId: 'gemini-3.1-flash-image', protocol: 'google', taskType: 'image', providerIds: ['provider'] };
-    const provider = { id: 'provider', endpoint: 'https://generativelanguage.googleapis.com', type: 'google', apikey: 'private-provider-key' };
+    const model = { id: 'model', modelId: 'gemini-3.1-flash-image', protocol: 'google', taskType: 'image', providerId: 'provider', providerModelId: 'local', protocolId: 'google',
+        providerIds: ['provider'] };
+    const provider = imageProvider('https://generativelanguage.googleapis.com', model.modelId, 'google');
     const state = { models: [model], providers: [provider], nodes: new Map([[file.id, file], [node.id, node]]),
         connections: [{ id: 'wire', from: { nodeId: file.id, port: 'file' }, to: { nodeId: node.id, port: 'fileAttachments' }, type: 'file' }] };
     let liveBody, savedBody, localReads = 0;
@@ -287,12 +304,13 @@ test('image request preview and both runs agree on Gemini defaults and only exec
     const api = createExecutionCoreApi({ state, nodeConfigs: {},
         documentRef: { getElementById: () => null, querySelectorAll: () => [] },
         windowRef: { requestAnimationFrame: callback => callback() },
-        fetchRef: async (_url, options) => { liveBody = JSON.parse(options.body); throw new Error('request captured'); },
+        fetchRef: async (_url, options) => { liveBody = JSON.parse(options.body).data.body.json;
+            return Response.json({ error: { code: 'request_captured' } }); },
         showToast() {}, addLog() {}, getProxyHeaders: () => ({}), classifyProviderError: () => ({ message: 'request captured' }),
         logRequestToPanel() {}, fitNodeToContent() {}, getAbortMessage: () => ''
     });
     const preview = await api.buildNodeRequestPreview(node.id);
-    assert.match(preview.url, /key=\[REDACTED\]/);
+    assert.equal(preview.url, provider.modelAccess.targets[0].url);
     assert.equal(preview.requestBody.contents[0].parts[0].text, '冬日车站');
     assert.deepEqual(preview.requestBody.generationConfig.imageConfig, { aspectRatio: '16:9', imageSize: '2K' });
     assert.deepEqual(preview.requestBody.attachments, [{ name: 'brief.txt', mimeType: 'text/plain', size: 6 }]);
@@ -302,7 +320,7 @@ test('image request preview and both runs agree on Gemini defaults and only exec
 
     await assert.rejects(api.nodeHandlers.ImageGenerate(node, { fileAttachments: [{
         name: 'brief.txt', mime: 'text/plain', size: 6, version: 'v1', url: originalUrl, fileImport: { id: 'private-reference' }
-    }] }, new AbortController().signal), /request captured/);
+    }] }, new AbortController().signal), /request_captured/);
     assert.equal(localReads, 1);
     assert.deepEqual(liveBody.generationConfig, preview.requestBody.generationConfig);
     assert.deepEqual(liveBody.contents[0].parts, [
@@ -316,10 +334,11 @@ test('image request preview and both runs agree on Gemini defaults and only exec
             return 'b3JpZ2lu';
         },
         async saveMedia() { return 'media:generated'; },
-        async requestProvider({ body }) {
-            savedBody = JSON.parse(body);
-            return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'YQ==' } }] } }] });
-        }
+        transport: createMockTransport(data => {
+            savedBody = data.body.json;
+            const result = { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'YQ==' } }] } }] };
+            return { chunks: [new TextEncoder().encode(JSON.stringify(result))] };
+        })
     });
     assert.equal(result.outcome, 'completed', JSON.stringify(result.nodeResults));
     assert.deepEqual(savedBody, liveBody);
@@ -342,12 +361,11 @@ test('image request preview and both runs agree on Gemini defaults and only exec
 
     provider.autoComplete = false;
     provider.endpoint = 'https://example:test-secret@controlled.test/v1/image?access_token=secret-placeholder';
-    const customEndpoint = await api.buildNodeRequestPreview(node.id);
-    assert.doesNotMatch(customEndpoint.url, /test-secret|secret-placeholder/);
-    assert.match(customEndpoint.url, /access_token=\[REDACTED\]/);
+    await assert.rejects(async () => api.buildNodeRequestPreview(node.id), error =>
+        error.code === 'invalid_request' && !/test-secret|secret-placeholder/.test(error.message));
     provider.autoComplete = true;
     model.modelId = 'gpt-image-2';
-    model.protocol = provider.type = 'openai';
+    model.protocol = model.protocolId = provider.type = 'openai';
     provider.endpoint = 'https://api.openai.com/v1';
     const incompatible = await api.buildNodeRequestPreview(node.id);
     assert.match(incompatible.note, /不支持原件附件「brief.txt」/);

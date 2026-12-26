@@ -1,4 +1,5 @@
 import { submittedTasks, interruptTask, publishTask } from '../execution/media-task-runtime.js';
+import { describeImageFailure, generationRisk, imageFailureReceipt, imageTarget, isImageRecoveryStage } from '../execution/image-recovery.js';
 import { aggregateMediaResult, linkModelDiagnostics, measureModelStage } from '../model-api/index.js';
 import { createSeedreamRunResults } from '../execution/seedream-group-response.js';
 import { runReadyWorkflowNodes } from '../execution/workflow-node-scheduler.js';
@@ -375,6 +376,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 return { text, image: normalizeImageList(inputs.image).slice(0, 1) };
             }
             case 'ImageGenerate': {
+                if (generationRisk(node.data.concurrentRequestStatus)) throw savedExecutionError('image_recovery_required');
                 const recipe = generationRevision.beginAttempt(node, inputs);
                 const batches = shouldRunNodeForEachInput(node, inputs) ? buildInputBatches(node, inputs) : [inputs];
                 const images = [], metadata = [], staged = [];
@@ -470,7 +472,16 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
         const prior = generates && (commitGeneration || node.type === 'VideoGenerate') ? structuredClone(node.saved) : null;
         const videos = [];
         const imageTraces = [];
-        let result, output, failureReport;
+        const model = node.type === 'ImageGenerate' && state.models.find(item => item.id === node.data.apiConfigId);
+        const provider = model && getResolvedProviderForModel(model, state.providers, node.data.providerId);
+        const target = provider && imageTarget(model, provider);
+        const failureReceipt = (error, stage) => {
+            if (!target) return;
+            if (stage) error.deliveryStage = stage;
+            describeImageFailure(error, target, node.remoteTaskSubmitted);
+            return imageFailureReceipt(error);
+        };
+        let result, output, failureReport, imageFailure;
         try {
             nodeSignal?.throwIfAborted();
             if (isNodeStopped(id) || plan.incomingConnectionsByNode[id].some(edge => outcomes.get(edge.from.nodeId)?.failureCategory === 'cancelled')) {
@@ -495,6 +506,8 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 ...(partialGroups.has(id) ? { generatedHistory: partialGroups.get(id).generatedHistory } : {}) };
         } catch (error) {
             failureReport = error?.seedreamReport;
+            imageFailure = failureReceipt(error);
+            if (!imageFailure && imageTraces.length) imageFailure = failureReceipt(error, 'save');
             if (videos.length) {
                 const old = { ...prior.data, ...prior };
                 const existing = old.videos?.length ? old.videos : old.video?.assetKey ? [old.video]
@@ -526,6 +539,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 await measureModelStage(imageTraces, 'save', () => commitGeneration(node.saved, result));
             } catch (error) {
                 if (error.code !== 'history_save_failed') throw error;
+                imageFailure = failureReceipt(error, 'publish');
                 result = { nodeId: id, succeeded: false, failureCategory: 'history_save_failed' };
                 if (node.remoteTaskSubmitted) {
                     for (const task of submittedTasks(node)) {
@@ -553,6 +567,11 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
         if (result.succeeded) {
             outputs.set(id, output);
             if (node.delivered) result.modelDelivery = node.delivered();
+        }
+        if (imageFailure) writeNode(nodes.get(id), { concurrentRequestStatus: imageFailure });
+        if (node.type === 'ImageGenerate' && !result.succeeded) {
+            const receipt = generationRisk(nodes.get(id).data.concurrentRequestStatus);
+            if (receipt) result.imageRecoveryStage = isImageRecoveryStage(receipt.recovery) ? receipt.recovery : 'unknown';
         }
         outcomes.set(id, result);
     }

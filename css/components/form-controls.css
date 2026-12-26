@@ -136,11 +136,16 @@ section.node-model-settings { display: grid; gap: 8px; flex: none; }
 .node-model-settings-fields > * { min-inline-size: 0; }
 .node-model-settings-fields:has(> details.provider-picker) > :is(.node-field, label) { display: none; }
 .provider-picker { grid-column: 1 / -1; }
-.provider-picker summary { cursor: pointer; padding: 8px; border: 1px solid var(--border-color); border-radius: var(--parameter-field-radius); overflow-wrap: anywhere; }
+.provider-picker summary { cursor: pointer; padding: 8px; border: 1px solid var(--border-color); border-radius: var(--parameter-field-radius); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .provider-picker > div { display: grid; grid-template-columns: 40% minmax(0, 1fr); gap: 6px; margin-top: 6px; }
-.provider-picker > div > div { max-height: 180px; overflow: auto; }
+.provider-picker > div > div { height: 160px; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.provider-picker .picker-status { min-height: 1.5em; margin: 6px 0 0; color: var(--text-secondary); line-height: 1.5; font-size: 13px; }
 .provider-picker button { width: 100%; text-align: left; justify-content: flex-start; white-space: normal; overflow-wrap: anywhere; height: auto; padding: 8px; }
 .provider-picker button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
+.provider-picker button[aria-pressed] { position: relative; padding-inline-end: 24px; }
+.provider-picker button[aria-pressed=true]::after { content: "✓"; position: absolute; inset-inline-end: 6px; font-weight: 700; }
+.provider-picker .picker-status button { width: auto; padding: 0 4px; min-height: 0; color: var(--text-link); text-decoration: underline; }
+.provider-picker :is(button, summary):focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
 
 .node-model-settings--leading, .node-model-settings--popover {
     border-block-start: 0;

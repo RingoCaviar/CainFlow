@@ -54,7 +54,9 @@ test('import resumes deferred sites without reauthorizing completed sites or dup
     const storage = { getItem: () => disk, setItem: (_, next) => { disk = next; }, waitForKey: async () => {} };
     await importProviderSession(storage, 'session', list, bridge);
     const saved = JSON.parse(disk);
-    assert.equal(saved.models[1].providerModelId, undefined);
+    assert.ok(saved.models[1].providerModelId);
+    assert.deepEqual(saved.nodes, data.nodes);
+    assert.ok(saved.modelMigration.repairs.some(r => r.providerId === 'busy' && r.code === 'pending_authorization'));
     saved.nodes[0].mediaTaskBinding.publication = 'completed';
     disk = JSON.stringify(saved);
     await importProviderSession(storage, 'session', list, bridge);
@@ -62,7 +64,7 @@ test('import resumes deferred sites without reauthorizing completed sites or dup
     assert.ok(next.models[1].providerModelId);
     assert.deepEqual(next.providers[0], saved.providers[0]);
     assert.equal(next.modelMigration.providerImport.mapping.length, 3);
-    assert.ok(!next.modelMigration.repairs.some(r => r.code === 'retained_legacy'));
+    assert.ok(!next.modelMigration.repairs.some(r => r.code === 'pending_authorization'));
     await importProviderSession({ getItem: () => disk, setItem: assert.fail }, 'session', list, assert.fail);
 });
 
@@ -184,6 +186,11 @@ test('cutover isolates repairs, keeps a keyless backup and survives interrupted 
     assert.equal(JSON.stringify(state), before);
     const request = () => createChatRequestPlan({ model: state.models[0], provider: state.providers[0],
         messages: [{ role: 'user', content: 'hello' }] });
+    assert.throws(request, /供应商模型选择/);
+    let raw = JSON.stringify(state);
+    await importProviderSession({ getItem: () => raw, setItem: (_, value) => { raw = value; }, waitForKey() {} },
+        'session', list, bridge);
+    Object.assign(state, JSON.parse(raw));
     assert.equal(request().requestBody.model, 'Alias');
     state.providers[0].endpoint = 'https://changed.invalid';
     assert.throws(request, /连接目标已变化.*重新填写密钥/);
@@ -224,15 +231,21 @@ test('lazy workflow read keeps stale provider and unchanged source, converts zer
     assert.equal(restoreTextDraft(restored, state.models), restored);
     assert.equal(node.modelDrafts, undefined);
 });
-test('startup leaves variant-specific media and unfinished work on their original execution path', async () => {
-    for (const properties of [{ modelId: 'gpt-image-2' }, { protocolVariant: 'custom' }]) {
+test('startup binds supported image formats and marks unknown variants for explicit protocol selection', async () => {
+    for (const [properties, expected] of [[{ modelId: 'gpt-image-2' }, 'openai'], [{ protocolVariant: 'custom' }, '']]) {
         const data = fixture();
         Object.assign(data.models[1], properties);
-        const disk = JSON.stringify(data);
+        let disk = JSON.stringify(data);
+        const storage = { getItem: () => disk, setItem: (_, next) => { disk = next; }, waitForKey: async () => {} };
+        await importProviderSession(storage, 'session', list, bridge);
+        const saved = JSON.parse(disk);
+        assert.ok(saved.models.every(row => row.providerModelId && row.providerId === 'p'));
+        assert.equal(saved.models[1].protocolId, expected);
+        assert.deepEqual(saved.models[1].protocolVariant, properties.protocolVariant);
         await importProviderSession({ getItem: () => disk, setItem: assert.fail }, 'session', list, assert.fail);
     }
 });
-test('one protected media site does not prevent an independent chat import or expose a missing site', async () => {
+test('an unbound model is discarded while both connected sites import', async () => {
     const data = fixture();
     data.providers.push({ ...data.providers[0], id: 'media' });
     data.models[1] = { ...data.models[1], modelId: 'gpt-image-2', providerIds: ['media'] };
@@ -242,9 +255,11 @@ test('one protected media site does not prevent an independent chat import or ex
     await importProviderSession(storage, 'session', list, bridge);
     const result = JSON.parse(disk);
     assert.ok(result.models[0].providerModelId);
-    assert.deepEqual(result.models[1], data.models[1]);
-    assert.ok(result.modelMigration.repairs.some(i => i.code === 'missing_provider' && i.modelId === 'bad'));
-    assert.equal(result.providers[1].modelAccess, undefined);
+    assert.equal(result.models.length, 2);
+    assert.equal(result.models[1].protocolId, 'openai');
+    assert.equal(result.models[1].providerId, 'media');
+    assert.ok(!result.modelMigration.repairs.some(i => i.code === 'missing_provider'));
+    assert.ok(result.providers[1].modelAccess.targets.some(t => t.operation === 'create'));
 });
 test('a changed published definition refreshes only its own grants without changing selection', async () => {
     let disk = JSON.stringify(fixture());

@@ -1,5 +1,6 @@
 import { mountProviderPicker } from './provider-picker.js';
-import { imageSizeControlsForVariant } from './image-generation-settings.js';
+import { readImageGenerationSettings, switchImageGenerationDraft } from './image-generation-settings.js';
+import { imageParameterConflicts } from '../features/execution/media-input-plan.js';
 import { protocolCatalog } from '../features/model-api/index.js';
 import { imageVariantId } from '../features/execution/seedream.js';
 import { bindVisualStyleNode } from './visual-style-view.js';
@@ -34,9 +35,9 @@ import {
     getVideoProtocolOptionMeta,
     validateModelImageSize
 } from '../features/execution/provider-request-utils.js';
-import { getImageAspectSelectState, normalizeImageSizeControls, resolveImageRequestSize, usesOpenAiImageSize } from '../features/execution/image-generation-size.js';
+import { getImageAspectSelectState, imageSizeConflicts, normalizeImageSizeControls, resolveImageRequestSize, usesOpenAiImageSize } from '../features/execution/image-generation-size.js';
 import { getOpenAiImageCapabilities } from '../features/execution/openai-image-capabilities.js';
-import { getImageGenerateExtraProtocol, isOpenAiImageOutputFieldActive, OPENAI_GIF_FRAME_FIELDS, supportsImageWebSearch, syncImageParameterControls } from './image-parameter-controls.js';
+import { getImageGenerateExtraProtocol, getImageParameterValues, isOpenAiImageOutputFieldActive, OPENAI_GIF_FRAME_FIELDS, showRetiredImageValue, supportsImageWebSearch, syncImageParameterControls } from './image-parameter-controls.js';
 import { collectConnectionSnapshotsForNodes } from '../canvas/connection-copy-utils.js';
 import { normalizeTextSplitDelimiter, splitTextForTextSplitNode } from '../core/common-utils.js';
 import { getProtocol } from '../features/execution/protocols/index.js';
@@ -1739,22 +1740,6 @@ ${escapeHtml(part)}</pre>
         const container = documentRef.getElementById(`${id}-protocol-params`);
         const node = state.nodes.get(id);
         if (!container || !node) return;
-        const selected = state.models.find(model => model.id === documentRef.getElementById(`${id}-apiconfig`)?.value);
-        const providerId = documentRef.getElementById(`${id}-provider`)?.value || node.providerId;
-        const provider = getResolvedProviderForModel(selected, state.providers, providerId);
-        const protocol = getImageDraftProtocol(selected, provider);
-        const key = getProtocolVariantDraftKey(protocol, imageVariantId(selected, protocol));
-        const oldKey = container.dataset.imageDraftKey || node.data.protocolVariantKey;
-        if (key && oldKey !== key && (protocol === 'seedream' || node.data.protocolVariantKey)) {
-            const drafts = { ...node.data.protocolVariantDrafts };
-            if (oldKey) drafts[oldKey] = { ...node.data.protocolParams };
-            node.data.protocolParams = { ...(drafts[key] || (!oldKey ? node.data.protocolParams : {})) };
-            node.data.protocolVariantDrafts = drafts;
-            node.data.protocolVariantKey = key;
-        } else {
-            syncImageGenerateProtocolParams(id);
-        }
-        container.dataset.imageDraftKey = key || '';
         const extraProtocol = getImageGenerateSelectedProtocol(id);
         const parametersBySection = { output: Object.create(null), rules: Object.create(null) };
         for (const [key, parameter] of Object.entries(extraProtocol?.parameters || {})) {
@@ -2070,28 +2055,36 @@ ${escapeHtml(part)}</pre>
 
         const { model, providerId: selectedProviderId } = syncNodeProviderOptions(id, 'ImageGenerate');
         const provider = getResolvedProviderForModel(model, state.providers, selectedProviderId);
+        if ((!model || !provider) && resolutionSelect.dataset.boundDraft) return;
         const protocol = getImageDraftProtocol(model, provider);
         const variantId = imageVariantId(model, protocol);
-        const sizeDraft = imageSizeControlsForVariant(state.nodes.get(id), resolutionSelect, protocol, variantId, {
-            resolution: resolutionSelect.value,
-            aspect: aspectSelect.value,
-            customWidth: documentRef.getElementById(`${id}-custom-resolution-width`)?.value,
-            customHeight: documentRef.getElementById(`${id}-custom-resolution-height`)?.value
+        const draft = switchImageGenerationDraft(state.nodes.get(id), documentRef, {
+            model, providerId: provider?.id, protocol
         });
-        const controls = normalizeImageSizeControls(sizeDraft, protocol, variantId);
+        const controls = normalizeImageSizeControls(draft, protocol, variantId);
+        const conflicts = model?.providerModelId || !provider ? imageSizeConflicts(draft, protocol, variantId) : {};
         const options = getImageResolutionOptionsForModel(model, state.providers, selectedProviderId);
         resolutionSelect.innerHTML = options
             .map((option) => `<option value="${option.value}">${option.label}</option>`)
             .join('');
         resolutionSelect.value = controls.resolution;
-        if (controls.customWidth) documentRef.getElementById(`${id}-custom-resolution-width`).value = controls.customWidth;
-        if (controls.customHeight) documentRef.getElementById(`${id}-custom-resolution-height`).value = controls.customHeight;
+        if (conflicts.resolution) showRetiredImageValue(resolutionSelect, draft.resolution);
+        for (const [suffix, value] of [['width', controls.customWidth], ['height', controls.customHeight]]) {
+            const input = documentRef.getElementById(`${id}-custom-resolution-${suffix}`);
+            if (input) input.value = value;
+        }
+        const search = documentRef.getElementById(`${id}-search`);
+        if (search) search.checked = draft.search === true;
         const isOpenAiModel = protocol === 'openai';
         const isTtapiOpenAiModel = protocol === 'ttapi-openai';
         const usesOpenAiImageControls = isOpenAiModel || isTtapiOpenAiModel;
         const isNewApiAsyncImage = protocol === 'newapi-image-async';
         updateImageGenerateAspectAvailability(id, protocol, controls.aspect, variantId);
-        syncImageParameterControls(documentRef, id, protocol, variantId, model, state.nodes.get(id)?.data, provider);
+        if (conflicts.aspect) {
+            showRetiredImageValue(aspectSelect, draft.aspect);
+            aspectSelect.disabled = false;
+        }
+        syncImageParameterControls(documentRef, id, protocol, variantId, model, draft, provider);
         updateImageGenerateMaskPortVisibility(id, usesOpenAiImageControls && (protocol !== 'openai' || getOpenAiImageCapabilities(imageVariantId(model))?.maxReferences !== 0));
         updateImageGenerateAsyncFieldsVisibility(id, isNewApiAsyncImage);
         documentRef.getElementById(`${id}-search-field`)?.classList.toggle('hidden', !supportsImageWebSearch(protocol, variantId));
@@ -2207,9 +2200,22 @@ ${escapeHtml(part)}</pre>
         const protocol = getImageDraftProtocol(model, provider);
         const resolution = documentRef.getElementById(`${id}-resolution`)?.value || '';
         const output = documentRef.getElementById(`${id}-requested-resolution`);
-        updateImageGenerateAspectAvailability(id, protocol, null, model?.modelId);
         const aspect = documentRef.getElementById(`${id}-aspect`)?.value || '';
         if (!output) return;
+        if (!model || !provider) {
+            output.textContent = '请确认模型和供应商';
+            return;
+        }
+        if (model?.providerModelId) {
+            const draft = readImageGenerationSettings(state.nodes.get(id), documentRef);
+            const conflicts = imageParameterConflicts(draft, protocol, getImageParameterValues(protocol, '', model));
+            if (conflicts.length) {
+                output.classList.remove('hidden');
+                output.textContent = `${conflicts.join('、')} 已不可用，请重新选择。`;
+                return;
+            }
+            output.classList.toggle('hidden', resolution === 'custom');
+        }
         try {
             output.textContent = resolveImageRequestSize({
                 protocol, modelId: imageVariantId(model, protocol), resolution, aspect,
@@ -3064,7 +3070,11 @@ ${escapeHtml(part)}</pre>
             });
             syncImageGenerateResolutionOptions(id);
             const advanced = queryNodeControl(el, `#${id}-advanced-parameters`);
-            advanced?.addEventListener('change', () => syncImageAdvancedSummary(id));
+            advanced?.addEventListener('change', () => {
+                syncImageAdvancedSummary(id);
+                syncImageGenerateRequestResolution(id);
+            });
+            queryNodeControl(el, `#${id}-quality`)?.addEventListener('change', () => syncImageGenerateRequestResolution(id));
             advanced?.querySelector(':scope > summary')?.addEventListener('click', event => {
                 blockRunningNodeMutation(id, event, '节点正在运行，暂不能展开高级设置');
             });
@@ -3080,8 +3090,8 @@ ${escapeHtml(part)}</pre>
             });
             const modelSelect = queryNodeControl(el, `#${id}-apiconfig`);
             modelSelect?.addEventListener('cainflow:image-model-configuration-changed', () => {
-                refreshImageGenerateProtocolParams(id);
-                syncImageAdvancedSummary(id);
+                syncImageGenerateResolutionOptions(id);
+                syncNodeFormData(id, type);
                 referenceOverview.render(id);
             });
             modelSelect?.addEventListener('change', () => {
@@ -3111,7 +3121,7 @@ ${escapeHtml(part)}</pre>
                     if (widthInput && !widthInput.value) widthInput.value = previousSize?.[1] || '1024';
                     if (heightInput && !heightInput.value) heightInput.value = previousSize?.[2] || '1024';
                 }
-                updateImageGenerateAspectAvailability(id, protocol, null, model?.modelId);
+                updateImageGenerateAspectAvailability(id, protocol, null, imageVariantId(model, protocol));
                 updateImageGenerateCustomResolutionVisibility(id);
                 fitNodeToContent(id);
             });
@@ -3674,16 +3684,18 @@ ${escapeHtml(part)}</pre>
         }
         queryNodeControls(el, 'input, select, textarea').forEach((input) => {
             if (type === 'ImageGenerate' || type === 'ImageSave') input.addEventListener('input', () => syncNodeFormData(id, type));
+            const commitEdit = () => {
+                syncNodeFormData(id, type);
+                if (!state.nodes.get(id)?.isClone) syncClonesFromSource(id);
+                scheduleSave();
+            };
+            const saveAfterInput = debounce(commitEdit, 500);
+            input.addEventListener('input', saveAfterInput);
             input.addEventListener('change', () => {
-                syncNodeFormData(id, type);
-                if (!state.nodes.get(id)?.isClone) syncClonesFromSource(id);
-                scheduleSave();
+                saveAfterInput.cancel?.();
+                commitEdit();
             });
-            input.addEventListener('input', debounce(() => {
-                syncNodeFormData(id, type);
-                if (!state.nodes.get(id)?.isClone) syncClonesFromSource(id);
-                scheduleSave();
-            }, 500));
+            if (saveAfterInput.cancel) (el._cleanupFns ||= []).push(saveAfterInput.cancel);
 
             if (type === 'Text' && input.id === `${id}-text`) {
                 input.addEventListener('input', () => syncTextNodeData(id));

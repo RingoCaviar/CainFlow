@@ -7,7 +7,7 @@
   "path": "/v1/images/generations",
   "edit": "/v1/images/edits",
   "parameters": {
-    "quality": ["auto", "low", "medium", "high"],
+    "quality": ["auto", "low", "medium", "high", "xhigh", "max", "standard", "hd"],
     "moderation": ["auto", "low"],
     "background": ["auto", "transparent", "opaque"]
   },

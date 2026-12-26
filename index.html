@@ -185,6 +185,11 @@
             <circle cx="11" cy="7" r=".5" />
             <circle cx="15.5" cy="8" r=".5" />
         </symbol>
+        <symbol id="icon-provider" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+            <rect x="3" y="4" width="18" height="7" rx="2"/>
+            <rect x="3" y="13" width="18" height="7" rx="2"/>
+            <path d="M7 7.5h1M7 16.5h1"/>
+        </symbol>
         <symbol id="icon-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
             <circle cx="12" cy="12" r="3" />
@@ -1550,57 +1555,24 @@
                 <div id="settings-tab-api" class="settings-tab-pane active" role="tabpanel" aria-labelledby="settings-tab-button-api">
                     <div class="settings-toolbar provider-tools">
                         <div class="provider-search">
+                            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
                             <input type="search" id="provider-search" placeholder="搜索供应商、模型名称或 ID" aria-label="搜索供应商、模型名称或 ID" autocomplete="off">
                             <div id="provider-matches" hidden></div>
                         </div>
                         <button id="btn-add-provider" class="btn btn-accent btn-sm">+ 添加供应商</button>
                         <select id="provider-manage" aria-label="批量管理"><option value="">批量管理</option><option value="provider">管理供应商</option><option value="model">管理当前供应商的模型</option></select>
-                        <button type="button" id="btn-api-settings-help" class="btn btn-ghost btn-sm">帮助</button>
+                        <button type="button" id="btn-api-settings-help" class="btn btn-ghost btn-sm"><svg class="icon-sm" aria-hidden="true"><use href="#icon-help"/></svg>帮助</button>
                     </div>
+                    <div id="provider-batch" class="bulk-actions" hidden></div>
                     <div class="provider-workspace">
-                        <aside id="providers-list" aria-label="供应商"></aside>
+                        <div class="provider-navigation">
+                            <h3>供应商</h3>
+                            <aside id="providers-list" aria-label="供应商"></aside>
+                        </div>
                         <div class="provider-detail">
                             <div id="provider-connection"></div>
                             <div id="models-list" class="api-configs-list"></div>
                         </div>
-                    </div>
-                    <div id="provider-batch" class="bulk-actions" hidden></div>
-                    <div class="settings-section">
-                        <details id="model-library" class="settings-section model-api-settings">
-                            <summary>旧版独立部署与配置包</summary>
-                            <div class="card-field"><label for="library-item">编辑范围</label><select id="library-item"></select></div>
-                            <div class="card-row">
-                                <button type="button" class="btn btn-ghost btn-sm" id="library-new">新建配置</button>
-                                <button type="button" class="btn btn-ghost btn-sm" id="library-copy">展平副本</button>
-                                <button type="button" class="btn btn-ghost btn-sm" id="library-export">导出配置包</button>
-                                <button type="button" class="btn btn-ghost btn-sm" id="library-import">导入 JSON</button>
-                                <button type="button" class="btn btn-ghost btn-sm" id="library-undo">撤销上次变更</button>
-                            </div>
-                            <input hidden type="file" id="library-file" accept=".json,application/json">
-                            <div class="card-row" id="library-fields">
-                                <div class="card-field"><label for="library-profile">能力配置 ID</label><input type="text" list="library-ids" id="library-profile"><datalist id="library-ids"></datalist></div>
-                                <div class="card-field"><label for="library-stream">流式响应</label>
-                                    <select id="library-stream"><option value="">继承</option><option value="supported">支持</option><option value="unknown">未知</option><option value="unsupported">不支持</option></select>
-                                </div>
-                            </div>
-                            <div class="card-row" id="library-params">
-                                <div class="card-field"><label for="library-temperature">默认温度</label><input type="number" id="library-temperature" step="any" placeholder="继承"></div>
-                                <div class="card-field"><label for="library-maxOutputTokens">默认输出 Token 上限</label><input type="number" id="library-maxOutputTokens" min="1" step="1" placeholder="继承"></div>
-                            </div>
-                            <details><summary>高级 JSON 与导入草稿</summary>
-                                <div class="card-field"><textarea id="library-json" rows="12" aria-label="能力配置 JSON" spellcheck="false"></textarea></div>
-                            </details>
-                            <label><input id="library-overrides" type="checkbox"> 包含模板部署差异</label>
-                            <div id="library-conflicts" class="card-field"></div>
-                            <button type="button" class="btn btn-ghost btn-sm" id="library-subset" hidden>仅保留有效项并重新预检</button>
-                            <button type="button" class="btn btn-ghost btn-sm" id="library-restore" hidden>恢复完整导入草稿</button>
-                            <div class="card-row">
-                                <button type="button" class="btn btn-ghost btn-sm" id="library-preview">离线预检</button>
-                                <button type="button" class="btn btn-accent btn-sm" id="library-apply" disabled>确认应用</button>
-                            </div>
-                            <output id="library-report" role="status"></output>
-                            <details><summary>有效能力与字段来源</summary><pre id="library-sources"></pre></details>
-                        </details>
                     </div>
                 </div>
                 <div id="settings-tab-general" class="settings-tab-pane" role="tabpanel" aria-labelledby="settings-tab-button-general" hidden>
@@ -1896,6 +1868,9 @@
         </dialog>
     </section>
     <script type="module" src="index.js" onerror="document.getElementById('startup-recovery').hidden=false"></script>
+<!-- impeccable-live-start -->
+<script src="http://localhost:8400/live.js?token=bf14f604-8178-4cfa-8557-bf09f0f46877"></script>
+<!-- impeccable-live-end -->
 </body>
 
 </html>

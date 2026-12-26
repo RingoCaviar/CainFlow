@@ -48,7 +48,8 @@ test('old snapshot restores exact sites and keeps bad selections local through r
         assert.equal(await value('chat-provider'), 'prior');
         assert.equal(await value('unknown-apiconfig'), 'text');
         assert.match(await summary('unknown'), /失效/);
-        assert.match(await summary('lost'), /失效/);
+        assert.match(await summary('lost'), /失效.*重新选择/);
+        assert.equal(await app.evaluate("document.querySelector('#unknown-model-picker [data-choice][aria-pressed=true]')"), null);
         assert.equal(await value('lost-provider'), 'removed');
         assert.equal(await value('explicit-quality'), 'hd');
         assert.match(await app.evaluate("document.getElementById('explicit-quality').selectedOptions[0].textContent"), /高清.*不可用/);

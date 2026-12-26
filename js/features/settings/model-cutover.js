@@ -65,7 +65,15 @@ function targetsFor(provider, models, listUrl, repairs) {
         try {
             const protocol = getEffectiveProtocol(model, safe);
             const media = (operation, url) => add(operation, url, definition?.id || protocol, undefined, undefined, definition);
-            const resolve = options => resolveProviderUrl(safe, model, model.taskType, options);
+            const resolve = options => {
+                if (model.providerModelId) return resolveProviderUrl(safe, model, model.taskType, options);
+                // Preflight may examine an unconverted row. Only a catalog protocol can supply a target.
+                const published = protocolCatalog.get(protocol);
+                if (!published || published.task !== model.taskType) throw Error('unsupported_media');
+                return protocolCatalog.mediaUrl({ ...model, providerId: provider.id, providerModelId: model.id,
+                    protocolId: published.id, protocol: published.adapter }, safe, model.taskType,
+                    options.inputs ? 'edit' : options.action || 'create', options.taskId);
+            };
             const create = resolve({ action: 'create' });
             media('create', create);
             const upload = mediaProfile(model, provider)?.upload;

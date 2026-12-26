@@ -343,7 +343,7 @@ async function assertSaveConflictPreservesDraft(persisted, message) {
         assert.equal(saves.length, 1);
         assert.equal(toasts.length, 1, 'silent autosave reports one actionable failure');
         assert.deepEqual(toasts.at(-1), {
-            message: `工作流「Unsaved」自动保存失败，修改已保留：${message}`,
+            message: `工作流「Unsaved」自动保存失败，版本冲突，修改已保留：${message}`,
             type: 'error'
         });
         assert.equal(manager.getActiveWorkflowSnapshot().mediaOwnershipRevision, 0);

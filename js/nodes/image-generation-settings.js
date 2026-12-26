@@ -1,16 +1,60 @@
 import { getProtocolVariantDraftKey } from './protocol-variant-drafts.js';
+import { imageVariantId } from '../features/execution/seedream.js';
 
-// Both node bindings and the global model settings refresh these controls.
-export function imageSizeControlsForVariant(node, select, protocol, modelId, controls) {
-    if (!node?.data || !select.dataset) return controls;
-    const key = getProtocolVariantDraftKey(protocol, modelId);
-    const previous = select.dataset.sizeVariant || node.data.protocolVariantKey;
-    select.dataset.sizeVariant = key || '';
-    if (!key || !previous || previous === key ||
-        (protocol !== 'seedream' && !previous.startsWith('seedream:'))) return controls;
-    const drafts = node.data.imageSizeDrafts ||= {};
-    drafts[previous] = { ...controls };
-    return drafts[key] || controls;
+function imageBinding(model, providerId, protocol = model.protocol) {
+    const binding = [providerId, model.providerModelId || model.id, 'image'];
+    return { binding: JSON.stringify(binding), key: JSON.stringify([...binding, model.protocolId || protocol]) };
+}
+
+function draftValues({ resolution = '', aspect = '', customWidth = '', customHeight = '', quality = '',
+    moderation = '', background = '', search = false, protocolParams } = {}) {
+    return { resolution, aspect, customWidth, customHeight, quality, moderation, background, search,
+        protocolParams: { ...protocolParams } };
+}
+
+// Saved canvas edits and the live editor both keep active values in the ordinary
+// node fields. Only inactive drafts need a second copy in the workflow.
+export function activateImageGenerationDraft(data, settings, { model, providerId, protocol, previousModel }) {
+    if (!model || !providerId) return settings;
+    const active = imageBinding(model, providerId, protocol);
+    const drafts = data.imageSizeDrafts ||= {};
+    const previous = drafts.active || (previousModel && imageBinding(previousModel, settings.providerId));
+    drafts.active = active;
+    if (model.providerModelId && model.providerId === providerId) {
+        drafts.lastModelByProvider = { ...drafts.lastModelByProvider, [providerId]: model.id };
+    }
+    if (!previous || previous.key === active.key) return settings;
+
+    const previousValues = draftValues(settings);
+    drafts[previous.key] = previousValues;
+    const legacy = getProtocolVariantDraftKey(protocol, imageVariantId(model, protocol));
+    let restored = drafts[active.key];
+    if (!restored && previous.binding === active.binding) {
+        // A protocol revision may preserve common choices. Keep explicit
+        // conflicts for validation, leave adapter-only fields on the old draft.
+        restored = { ...previousValues, protocolParams: {}, search: false };
+    }
+    if (!restored) {
+        restored = { ...drafts[legacy], protocolParams: data.protocolVariantDrafts?.[legacy] };
+    }
+    delete drafts[active.key];
+    data.protocolVariantKey = '';
+    return draftValues(restored);
+}
+
+// A provider-only selection is intermediate. It cannot commit a model switch.
+export function switchImageGenerationDraft(node, documentRef, binding) {
+    const current = readImageGenerationSettings(node, documentRef);
+    const select = documentRef?.getElementById?.(`${node.id}-resolution`);
+    if (select?.dataset && !select.dataset.boundDraft) {
+        for (const field of ['resolution', 'aspect', 'quality', 'moderation', 'background']) {
+            current[field] = node.data?.[field] ?? current[field];
+        }
+        select.dataset.boundDraft = '1';
+    }
+    const draft = activateImageGenerationDraft(node.data, current, binding);
+    node.data.protocolParams = draft.protocolParams;
+    return draft;
 }
 
 /**

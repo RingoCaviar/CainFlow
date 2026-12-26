@@ -1,4 +1,5 @@
 import { initCanvasNavigation } from './canvas-navigation.js';
+import { getSurfaceCoordinator } from './surface-coordinator.js';
 import { createSelectionApi } from '../../canvas/selection.js';
 
 /**
@@ -101,6 +102,7 @@ export function createToolbarControllerApi({
 
     function initToolbarControls() {
         const workflowMore = documentRef.getElementById('toolbar-workflow-more');
+        getSurfaceCoordinator(documentRef)?.registerDisclosure(workflowMore);
         workflowMore?.addEventListener('click', (event) => {
             if (!event.target.closest?.('button')) return;
             workflowMore.open = false;
@@ -132,12 +134,6 @@ export function createToolbarControllerApi({
         });
         documentRef.addEventListener('click', (event) => {
             if (workflowMore?.open && !workflowMore.contains(event.target)) workflowMore.open = false;
-        });
-        documentRef.addEventListener('keydown', (event) => {
-            if (event.key === 'Escape' && workflowMore?.open) {
-                workflowMore.open = false;
-                workflowMore.querySelector('summary')?.focus();
-            }
         });
         initCanvasNavigation({ state, canvasContainer, viewportApi, zoomToFit, focusNode,
             scheduleSave: () => saveViewportState ? saveViewportState() : scheduleSave({ dirty: false }), documentRef });

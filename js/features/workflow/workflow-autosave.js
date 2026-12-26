@@ -40,7 +40,7 @@ export function createWorkflowAutosave({ save, onFailure = () => {}, onSaved = (
                 onSaved(id, pending.has(id));
                 return true;
             } catch (error) {
-                onFailure(id, error);
+                onFailure(id, error, version);
                 return false;
             }
         })();
@@ -61,5 +61,6 @@ export function createWorkflowAutosave({ save, onFailure = () => {}, onSaved = (
 
     return { change, flush: drain, hasPending: () => pending.size > 0,
         isPending: id => pending.has(id),
+        pendingVersion: id => pending.get(id),
         forget(id) { cancelTimer(id); pending.delete(id); } };
 }

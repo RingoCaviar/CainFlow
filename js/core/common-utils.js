@@ -13,10 +13,19 @@ export function generateId() {
 
 export function debounce(fn, ms, setTimeoutRef = setTimeout, clearTimeoutRef = clearTimeout) {
     let timer;
-    return (...args) => {
+    const cancel = () => {
         clearTimeoutRef(timer);
-        timer = setTimeoutRef(() => fn(...args), ms);
+        timer = undefined;
     };
+    const delayed = (...args) => {
+        cancel();
+        timer = setTimeoutRef(() => {
+            timer = undefined;
+            fn(...args);
+        }, ms);
+    };
+    delayed.cancel = cancel;
+    return delayed;
 }
 
 export function escapeHtml(value) {

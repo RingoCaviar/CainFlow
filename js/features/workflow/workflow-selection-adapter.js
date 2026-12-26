@@ -165,11 +165,11 @@ export function createWorkflowSelectionAdapter({
                 }
                 const targetData = reloadedData || tab.data;
                 const targetRevision = captureWorkflowTabRevision(tab, {
-                    resolveTab: (workflowId) => (state.workflowTabs || [])
+                    resolveTab: (workflowId) => createdTab ? getWorkflowTab(name) : (state.workflowTabs || [])
                         .find((candidate) => candidate.workflowId === workflowId) || null,
                     allowDetached: createdTab
                 });
-                const preparedView = await prepareWorkflowView(targetData, { isCurrent });
+                const preparedView = await prepareWorkflowView(targetData, { isCurrent, workflowName: name });
                 if (!preparedView) return null;
                 if (typeof prepareEditorView !== 'function') {
                     throw new Error('Detached workflow editor preparation is unavailable');

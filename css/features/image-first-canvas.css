@@ -45,6 +45,11 @@
 .image-parameter-context { display: none; }
 .image-parameter-configuration { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px; margin: 8px 0; border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-secondary); font-size: 13px; line-height: 1.5; }
 .image-parameter-configuration[hidden] { display: none; }
+/* The open picker presents the same status. Avoid resizing the prompt and
+   displacing the generation controls while the pointer is over the menu. */
+.image-parameter-panel:has(.image-parameter-settings-popup:popover-open [data-parameter-group=model]:not([hidden]) .provider-picker[open]) .image-parameter-configuration {
+    display: none;
+}
 .image-parameter-configuration span { flex: 1 1 160px; }
 .image-parameter-configuration button { min-height: 32px; padding: 4px 10px; border: 1px solid var(--node-control-border); border-radius: 6px; background: var(--node-control-surface); color: var(--text-link); font: inherit; cursor: pointer; }
 @media (max-width: 1200px) {
@@ -2601,6 +2606,30 @@ html:root #image-parameter-panel :is(.node-chat-question-source, .node-chat-opti
 @media (max-height: 540px) {
     /* Give references and the prompt the available height in short windows. */
     body .image-parameter-panel[data-node-type="ImageGenerate"] .image-parameter-context { display: none; }
+}
+
+body .image-parameter-panel.is-detached .image-parameter-context:has(img),
+body .image-parameter-panel.has-image-peers .image-parameter-context {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 5px 12px;
+    font-weight: 600;
+    color: var(--text-primary);
+    border-bottom: 1px solid var(--border-color);
+}
+.image-parameter-context img { width: 28px; height: 28px; object-fit: contain; border-radius: 4px; }
+.image-parameter-context span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@media (max-height: 480px) {
+    /* Leave the compact editor room for the prompt. The active card still carries its editing label. */
+    body .image-parameter-panel.has-image-peers .image-parameter-context:not(:has(img)) { display: none; }
+}
+.node.is-editing-image > .node-header .node-title::before {
+    content: "编辑中 · ";
+    color: var(--text-link);
+    font-weight: 600;
 }
 
 /* Candidate browsing keeps the adopted image and comparison visible above a scrollable gallery. */

@@ -23,12 +23,15 @@ function extractBraceBlock(source, marker) {
 test('phase-one status and remaining node geometry callers use projection intents', async () => {
     const runtime = await read('../js/features/workflow/workflow-runtime-manager.js');
     const modelSettings = await read('../js/features/settings/model-settings.js');
+    const bindings = await read('../js/nodes/node-dom-bindings.js');
     const bootstrap = await read('../js/app/bootstrap-impl.js');
 
     const runState = extractBraceBlock(runtime, 'function applyVisibleNodeRunState(workflow, payload = {})');
     assert.match(runState, /nodeAppearanceChanged\(nodeId\)/);
     assert.doesNotMatch(runState, /updateAllConnections\(\)/);
-    assert.match(modelSettings, /maskPort\.setAttribute[\s\S]{0,300}nodeGeometryChanged\(id\)/);
+    assert.match(modelSettings, /cainflow:image-model-configuration-changed/);
+    assert.match(bindings, /cainflow:image-model-configuration-changed[\s\S]{0,120}syncImageGenerateResolutionOptions\(id\)/);
+    assert.match(bindings, /maskPort\.setAttribute[\s\S]{0,300}nodeGeometryChanged\(id\)/);
     assert.match(bootstrap, /function refreshImageGenerateNodes[\s\S]{0,800}nodeGeometryChanged\(nodeIds\)/);
 });
 

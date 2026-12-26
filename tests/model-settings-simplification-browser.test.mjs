@@ -106,6 +106,8 @@ test('keyboard disclosure and editing provider and model names preserve identity
         for (const type of ['keyDown','keyUp']) await app.send('Input.dispatchKeyEvent', {
             type, key:'Enter', code:'Enter', text:'\r', windowsVirtualKeyCode:13, nativeVirtualKeyCode:13 });
         await app.waitFor("document.querySelector('.model-config-card [aria-expanded=true]')");
+        assert.ok(await app.evaluate("document.activeElement.matches('.model-config-card [aria-expanded=true]')"),
+            'keyboard focus stays on the model disclosure after expanding');
         await app.evaluate(`(() => {
             const input = document.querySelector('[aria-label=模型显示名]');
             input.value = ${JSON.stringify(modelName)};

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { reloadAppBrowser, waitForAutosave, withAppBrowser } from './helpers/app-browser.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
+import { key, nativeClick } from './helpers/image-first-integrated-fixture.mjs';
 import { startRelay, alias, prompt, answer, route } from './fixtures/model-api/relay.mjs';
 
 test('empty settings to node and Agent delivery uses the chosen connection once per entry', {
@@ -19,10 +20,12 @@ test('empty settings to node and Agent delivery uses the chosen connection once 
         await app.waitFor("document.querySelector('#manual-model-id')");
         await app.evaluate("const input=document.querySelector('#manual-model-id');input.value='Cedar.Spring-07';input.dispatchEvent(new FocusEvent('blur'))");
         await app.waitFor("document.querySelector('input[data-task=chat]')");
-        await click('input[data-task=chat]');
+        await click('.provider-tasks label:has(input[data-task=chat])');
         await app.evaluate("const s=document.querySelector('select[data-task=chat]');s.value='openai-chat';s.dispatchEvent(new Event('change'))");
         await app.waitFor("document.querySelector('#models-list').getAttribute('aria-busy')==='false'");
-        await click('input[data-task=image]');
+        await click('.provider-tasks label:has(input[data-task=image])');
+        assert.deepEqual(await app.evaluate("[...document.querySelectorAll('.provider-tasks input:checked')].map(box=>box.dataset.task)"),
+            ['chat', 'image']);
         await app.waitFor("document.querySelector('#models-list').getAttribute('aria-busy')==='false'");
         await app.evaluate("const query=document.querySelector('#provider-search');query.value='cedar.spring-07';query.dispatchEvent(new Event('input'))");
         await click('#provider-matches button');
@@ -100,7 +103,7 @@ test('startup shows a local repair for a stale grant, keeps other keys masked an
         const saved = () => app.evaluate("fetch('/api/storage/documents/session').then(r=>r.json()).then(r=>r.value)");
         await click('#btn-settings');
         assert.equal(await app.evaluate(field + '.value'), '••••••••');
-        assert.match(await app.evaluate(notice), /供应商缺失/);
+        assert.doesNotMatch(await app.evaluate(notice), /供应商缺失/);
         assert.match(await app.evaluate(notice), /协议/);
         assert.match(await app.evaluate("document.querySelector('#models-list').innerText"), /待补充协议/);
         await click('#providers-list [data-provider-id=stale]');
@@ -108,6 +111,8 @@ test('startup shows a local repair for a stale grant, keeps other keys masked an
         assert.equal(await app.evaluate(field + '.readOnly'), false);
         assert.equal(await app.evaluate(field + '.value'), '');
         const first = await saved();
+        assert.ok(first.models.every(model => model.providerId && ['prior', 'stale'].includes(model.providerId)));
+        assert.ok(first.modelMigration.providerImport.mapping.every(entry => entry.providerId !== 'gone'));
         await fillConnection(app, { apikey: 'fixture-repaired' });
         await app.waitFor("document.querySelector('.key-reveal')?.checkVisibility()");
         await reloadAppBrowser(app);
@@ -227,6 +232,184 @@ test('manual model keeps independent capabilities and exact identity across relo
     });
 });
 
+test('provider protocol stays visible above the settings footer at the end of the list', {
+    skip: process.platform !== 'win32', timeout: 60000
+}, async t => {
+    const { calls, origin, session } = await startRelay(t);
+    session.providers.push({ ...session.providers[0], id: 'relay', name: 'Second', endpoint: origin, apikey: 'fixture-relay' });
+    session.models = Array.from({ length: 12 }, (_, index) => ({
+        ...session.models[0], id: 'existing-' + index, name: 'Existing ' + index,
+        modelId: 'Existing-' + index, providerIds: ['prior', 'relay']
+    }));
+    session.nodes = [{ id: 'sample', type: 'ImageGenerate', x: 180, y: 120, prompt }];
+    await withAppBrowser({ ...session, autoCheckUpdatesOnLoad: false }, async app => {
+        const { send, evaluate, waitFor } = app;
+        const { click } = controls(app);
+        const idle = "document.querySelector('#models-list').getAttribute('aria-busy')==='false'";
+        const image = 'select[data-task=image]';
+        const focused = `document.activeElement.matches('${image}')`;
+        const open = `document.querySelector('${image}').matches(':open')`;
+        const last = '.provider-model:last-child';
+        const query = selector => `document.querySelector('${selector}')`;
+        await send('Network.setBlockedURLs', { urls: ['*://localhost:*/live.js*'] });
+        // Serve the catalog from memory so even listing models makes zero requests to the relay.
+        await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+            const fetch = window.fetch;
+            let catalogAttempt, chunk;
+            window.fetch = (url, init) => {
+                if (url !== '/api/model/bridge') return fetch(url, init);
+                const { action, data } = JSON.parse(init.body);
+                if (action === 'open' && data.body?.operation === 'models') {
+                    catalogAttempt = data.attemptId;
+                    chunk = btoa(JSON.stringify({ data: [{ id: ${JSON.stringify(alias)} }] }));
+                    return Response.json({ result: { status: 200, headers: {} } });
+                }
+                if (action !== 'read' || data.attemptId !== catalogAttempt) return fetch(url, init);
+                const result = chunk ? { chunk } : { done: true };
+                chunk = undefined;
+                return Response.json({ result });
+            };
+        })()` });
+        await reloadAppBrowser(app);
+        await viewport(1366, 720, 'dark');
+        await click('#btn-settings');
+        await click('#btn-add-model');
+        await waitFor("document.activeElement.id === 'manual-model-id'");
+        await send('Input.insertText', { text: alias });
+        await press('Enter', 13);
+        await waitFor(query(last + ' .provider-tasks'));
+        await enable('image');
+        assert.match(await evaluate(query(last + ' small') + '.innerText'), /待补充协议/);
+        await openImage();
+        await press('Escape', 27);
+        assert.ok(await evaluate(`!${open} && ${focused} && document.querySelector('#settings-modal').checkVisibility()`));
+        await click('#settings-close');
+        await click('#sample-model-picker summary');
+        await click('#sample-model-picker [data-site=prior]');
+        assert.ok(!await evaluate("document.querySelector('#sample-model-picker [data-choice]')"));
+        await click('#btn-settings');
+        await click(last + ' .card-header');
+        await evaluate(`${query('input[data-task=video]')}.focus()`);
+        await press('Tab', 9);
+        await visible('image');
+        await press('Enter', 13);
+        await waitFor(open);
+        await press('ArrowDown', 40);
+        await press('Enter', 13);
+        await waitFor(idle);
+        assert.equal(await evaluate(query(image) + '.value'), 'openai');
+        assert.ok(await evaluate(focused));
+
+        await viewport(1920, 855, 'light');
+        await click('[data-provider-id=relay]');
+        await click('.card-btn-fetch-models');
+        await waitFor(query('.catalog-check'));
+        await click('.catalog-check');
+        await click('#catalog-add');
+        await waitFor(query(last + ' .card-header') + ".textContent.includes('" + alias + "')");
+        await click(last + ' .card-header');
+        await enable('image');
+        await openImage();
+        await point(image + ' option[value=google]');
+        await waitFor(idle);
+        assert.equal(await evaluate(query(image) + '.value'), 'google');
+        assert.ok(await evaluate(focused));
+
+        await viewport(420, 625, 'dark');
+        await click('[data-provider-id=prior]');
+        const header = last + ' .card-header';
+        await evaluate(query(header) + ".scrollIntoView({ block: 'end' })");
+        await point(header);
+        await visible('image', false);
+        assert.equal(await evaluate(query(image) + '.value'), 'openai');
+        await enable('chat');
+        await enable('video');
+        await point('select[data-task=video]');
+        await waitFor("document.querySelector('select[data-task=video]').matches(':open')");
+        await press('Escape', 27);
+        await visible('video');
+        await reloadAppBrowser(app);
+        await click('#btn-settings');
+        for (const [provider, protocol] of [['relay', 'google'], ['prior', 'openai']]) {
+            await click(`[data-provider-id=${provider}]`);
+            await click(last + ' .card-header');
+            assert.equal(await evaluate(query(image) + '.value'), protocol);
+        }
+        await viewport(1920, 855, 'light');
+        await evaluate(query('#provider-search') + '.focus()');
+        await send('Input.insertText', { text: 'Existing-0' });
+        await click('#provider-matches button');
+        await evaluate(query('.provider-model-editor') + ".scrollIntoView({ block: 'center' })");
+        const position = await evaluate(query('#settings-body') + '.scrollTop');
+        await point('.provider-tasks label:has(input[data-task=image])');
+        await waitFor(idle);
+        await visible('image');
+        assert.equal(await evaluate(query('#settings-body') + '.scrollTop'), position);
+        assert.equal(await evaluate(query('#provider-search') + '.value'), 'Existing-0');
+        assert.equal(await evaluate(query('.provider-model-editor input') + '.value'), 'Existing 0');
+        assert.deepEqual(calls, []);
+
+        async function openImage() {
+            await point(image);
+            await waitFor(open);
+            const menu = await evaluate(`(() => {
+                const field = document.querySelector('select[data-task=image]');
+                const rect = field.getBoundingClientRect();
+                const first = field.options[0].getBoundingClientRect();
+                const last = field.options[field.options.length - 1].getBoundingClientRect();
+                return first.height > 0 && first.top >= 0 && last.bottom <= innerHeight &&
+                    (last.bottom <= rect.top || first.top >= rect.bottom);
+            })()`);
+            assert.ok(menu, 'the whole option list fits above or below the field');
+        }
+
+        async function viewport(width, height, theme) {
+            await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+            await click(`.theme-menu-item[data-theme-id=${theme}]`);
+            assert.equal(await evaluate("document.documentElement.getAttribute('data-app-theme')"), theme);
+        }
+
+        async function enable(task) {
+            const toggle = `.provider-tasks label:has(input[data-task=${task}])`;
+            await evaluate(query(toggle) + ".scrollIntoView({ block: 'end' })");
+            await point(toggle);
+            await waitFor(idle + ' && ' + query(`select[data-task=${task}]`));
+            await visible(task);
+        }
+
+        async function visible(task, expectFocus = true) {
+            const bounds = await evaluate(`(() => {
+                const field = document.querySelector('select[data-task=${task}]');
+                const row = field.closest('label').getBoundingClientRect();
+                const body = document.querySelector('#settings-body').getBoundingClientRect();
+                const footer = document.querySelector('#settings-modal .modal-footer').getBoundingClientRect();
+                return { top: row.top, bottom: row.bottom, start: body.top, end: Math.min(body.bottom, footer.top),
+                    left: row.left, right: row.right, min: Math.max(0, body.left), max: Math.min(body.right, innerWidth) };
+            })()`);
+            assert.ok(bounds.top >= bounds.start && bounds.bottom <= bounds.end &&
+                bounds.left >= bounds.min && bounds.right <= bounds.max, JSON.stringify(bounds));
+            if (expectFocus) assert.ok(await evaluate(`document.activeElement.matches('select[data-task=${task}]')`));
+        }
+
+        async function point(selector) {
+            const { x, y } = await evaluate(`(() => {
+                const rect = document.querySelector('${selector}').getBoundingClientRect();
+                return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+            })()`);
+            for (const type of ['mousePressed', 'mouseReleased']) {
+                await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+            }
+        }
+
+        async function press(key, windowsVirtualKeyCode) {
+            for (const type of ['keyDown', 'keyUp']) {
+                const text = type === 'keyDown' && key === 'Enter' ? '\r' : '';
+                await send('Input.dispatchKeyEvent', { key, type, text, windowsVirtualKeyCode });
+            }
+        }
+    });
+});
+
 function controls(app) {
     const click = selector => app.evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
     const accept = () => click('#app-action-dialog [data-dialog-style-1-action=confirm]');
@@ -268,12 +451,37 @@ test('a failed batch deletion can be retried without moving a node to the same I
             menu.value='provider';
             menu.dispatchEvent(new Event('change'));
         })()`);
-        await click('#providers-list .bulk-pick');
+        const all = '#provider-batch input';
+        const first = '#providers-list .provider-bulk-row';
+        await click(first);
+        assert.equal(await app.evaluate("document.querySelector('#provider-batch input').indeterminate"), true);
+        assert.equal(await app.evaluate("document.querySelector('#provider-batch span').textContent"), '已选 1 / 2');
+        await click(all);
+        assert.equal(await app.evaluate("document.querySelectorAll('#providers-list .bulk-pick:checked').length"), 2);
+        await click(all);
+        assert.equal(await app.evaluate("document.querySelector('#provider-batch .btn-danger').disabled"), true);
+        await app.evaluate("document.querySelector('#providers-list .bulk-pick').focus()");
+        for (const type of ['keyDown', 'keyUp']) await app.send('Input.dispatchKeyEvent', {
+            type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 });
+        assert.equal(await app.evaluate("document.querySelector('#providers-list .bulk-pick').checked"), true);
         const remove = () => click('#provider-batch .btn-danger');
         await remove();
-        assert.match(await preview(), /当前画布受影响节点 4 个/);
+        const single = await preview();
+        assert.match(single, /当前画布受影响节点 4 个/);
+        assert.match(single, /1 家供应商、1 个密钥和 1 个模型/);
+        assert.match(single, /Original.*\nCedar.*对话/);
+        assert.ok(single.includes(alias));
+        assert.doesNotMatch(single, /Other|fixture-|127\.0\.0\.1|\\n/);
         await cancel();
         assert.equal(await app.evaluate('window.removals'), 0);
+        await click(all);
+        await remove();
+        const batch = await preview();
+        assert.match(batch, /2 家供应商、2 个密钥和 2 个模型/);
+        assert.match(batch, /Original.*\nCedar.*对话\s+供应商 Other.*\nCedar.*对话/);
+        assert.equal(batch.split(alias).length - 1, 2);
+        await cancel();
+        await click('#providers-list .provider-bulk-row:last-child');
         await remove();
         await accept();
         await app.waitFor("window.removals === 1 && !document.querySelector('#provider-manage').disabled");
@@ -332,6 +540,112 @@ test('a failed batch deletion can be retried without moving a node to the same I
     });
 });
 
+test('model deletion identifies the selected provider and preserves other bindings across reload', {
+    skip: process.platform !== 'win32', timeout: 60000
+}, async t => {
+    const { session, calls, origin } = await startRelay(t);
+    session.providers[0].autoComplete = true;
+    session.providers.push({ ...session.providers[0], id: 'relay', name: 'Other', endpoint: origin, apikey: 'fixture-relay' });
+    session.models[0].name = '雪松 <em>春</em> & 松' + 'A'.repeat(180);
+    session.models[0].providerIds.push('relay');
+    session.models.push(
+        { ...session.models[0], id: 'photo', taskType: 'image', protocol: 'google', providerIds: ['prior'] },
+        { ...session.models[0], id: 'keep', name: '保留', modelId: 'Keep-08', providerIds: ['prior'] },
+        { ...session.models[0], id: 'illustration', name: '保留', modelId: 'Keep-08', providerIds: ['prior'],
+            taskType: 'image', protocol: 'google' }
+    );
+    session.nodes = [
+        { id: 'chat', type: 'TextChat', apiConfigId: 'text', providerId: 'prior', prompt, lastText: '既有成果',
+            customTitle: '片头文案', x: 200, y: 150 },
+        { id: 'other', type: 'TextChat', apiConfigId: 'keep', providerId: 'prior', prompt, x: 600, y: 150 },
+        { id: 'still', type: 'ImageGenerate', apiConfigId: 'illustration', providerId: 'prior', prompt, x: 900, y: 150 }
+    ];
+    await withAppBrowser(session, async app => {
+        const { click, accept, cancel, preview } = controls(app);
+        // The development overlay captures focus when the same dialog reopens.
+        if (await app.evaluate(`!!document.querySelector('script[src*="/live.js?"]')`)) {
+            await app.send('Network.setBlockedURLs', { urls: ['http://localhost:*/live.js*'] });
+            await reloadAppBrowser(app);
+        }
+        const saved = () => app.evaluate("fetch('/api/storage/documents/session').then(r=>r.json()).then(r=>r.value)");
+        // Capture the persisted model list after startup has normalized the imported session.
+        await waitForAutosave(app);
+        const initial = await saved();
+        const target = initial.models.find(m => m.providerId === 'prior' && m.modelId === alias && m.taskType === 'chat');
+        const other = initial.models.find(m => m.modelId === 'Keep-08' && m.taskType === 'chat');
+        const illustration = initial.models.find(m => m.modelId === 'Keep-08' && m.taskType === 'image');
+        await click('#btn-settings');
+        await app.evaluate("const menu=document.querySelector('#provider-manage');menu.value='model';menu.dispatchEvent(new Event('change'))");
+        const remove = '#provider-batch .btn-danger';
+        assert.ok(await app.evaluate("document.querySelector('#provider-batch .btn-danger').disabled"));
+        const pick = model => click('#models-list .provider-bulk-row:has([data-model-id="' + model.providerModelId + '"])');
+        await pick(target);
+        await nativeClick(app, remove);
+        const text = await preview();
+        assert.match(text, /Original/);
+        assert.ok(text.includes(session.models[0].name) && text.includes(alias));
+        assert.match(text, /对话.*生图/);
+        assert.match(text, /1 个模型/);
+        assert.match(text, /当前画布受影响节点 1 个.*片头文案/);
+        assert.match(text, /保留.*连接/);
+        assert.match(text, /保留节点、连线与历史成果.*重新选择/);
+        assert.match(text, /无法撤销/);
+        assert.doesNotMatch(text, /\\n|Other|Keep-08|fixture-|127\.0\.0\.1/);
+        assert.equal(await app.evaluate("document.querySelector('#app-action-dialog em')"), null);
+        assert.equal(await app.evaluate("document.activeElement.textContent"), '取消');
+        await key(app, 'Escape');
+        assert.ok(await app.evaluate("document.querySelector('#app-action-dialog').classList.contains('hidden')"));
+        assert.ok(await app.evaluate("document.activeElement.matches('#provider-batch .btn-danger')"));
+        assert.equal(await app.evaluate("document.querySelectorAll('#models-list .bulk-pick:checked').length"), 1);
+        await click(remove);
+        assert.equal(await preview(), text);
+        // Simulate a concurrent selection update after the user has read the first list.
+        await pick(other);
+        await accept();
+        assert.match(await preview(), /2 个模型/);
+        assert.match(await preview(), /Keep-08/);
+        assert.match(await preview(), /当前画布受影响节点 3 个/);
+        await app.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 300, deviceScaleFactor: 1, mobile: false });
+        assert.ok(await app.evaluate(`(() => {
+            const body = document.querySelector('#app-action-dialog .dialog-style-1-body');
+            body.scrollTop = body.scrollHeight;
+            return body.scrollTop > 0 && body.scrollWidth <= body.clientWidth &&
+                [...document.querySelectorAll('#app-action-dialog .dialog-style-1-footer button')].every(button => {
+                    const rect = button.getBoundingClientRect();
+                    return rect.top >= 0 && rect.bottom <= innerHeight &&
+                        document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2) === button;
+                });
+        })()`));
+        await nativeClick(app, '#app-action-dialog .dialog-style-1-footer [data-dialog-style-1-action=cancel]');
+        await pick(other);
+        await click(remove);
+        assert.equal(await preview(), text);
+        // A live binding can change the impact even when the batch itself stays the same.
+        await app.evaluate(`document.getElementById('other-apiconfig').value=${JSON.stringify(target.id)}`);
+        await accept();
+        assert.match(await preview(), /当前画布受影响节点 2 个/);
+        assert.equal(await app.evaluate("document.activeElement.textContent"), '取消');
+        await cancel();
+        await app.evaluate(`document.getElementById('other-apiconfig').value=${JSON.stringify(other.id)}`);
+        assert.deepEqual((await saved()).models, initial.models);
+        await click(remove);
+        assert.equal(await preview(), text);
+        await nativeClick(app, '#app-action-dialog [data-dialog-style-1-action=confirm]');
+        await app.waitFor("document.querySelectorAll('#models-list .model-config-card').length === 1");
+        await reloadAppBrowser(app);
+        const after = await saved();
+        assert.deepEqual(after.providers, initial.providers);
+        assert.deepEqual(after.models, initial.models.filter(m => m.providerModelId !== target.providerModelId || m.providerId !== 'prior'));
+        assert.equal(await app.evaluate("document.getElementById('chat-provider').value"), 'prior');
+        assert.equal(await app.evaluate("document.getElementById('chat-apiconfig').value"), target.id);
+        assert.match(await app.evaluate("document.querySelector('#chat-model-picker summary').textContent"), /失效/);
+        assert.match(await app.evaluate("document.getElementById('chat-response').textContent"), /既有成果/);
+        assert.equal(await app.evaluate("document.getElementById('other-apiconfig').value"), other.id);
+        assert.equal(await app.evaluate("document.getElementById('still-apiconfig').value"), illustration.id);
+        assert.deepEqual(calls, []);
+    });
+});
+
 test('catalog keeps cross-filter selection and persists 18 ready and 2 pending models', {
     skip: process.platform !== 'win32', timeout: 60000
 }, async t => {
@@ -362,8 +676,13 @@ test('catalog keeps cross-filter selection and persists 18 ready and 2 pending m
         await click('.card-btn-fetch-models');
         await app.waitFor("document.querySelectorAll('.catalog-check').length === 20");
         assert.equal(await app.evaluate("document.querySelector('.provider-models-panel').scrollWidth <= document.querySelector('.provider-models-panel').clientWidth"), true);
-        await click('.catalog-check[data-model-id="gpt-4o"]');
+        await click('.provider-models-row:has([data-model-id="gpt-4o"]) .provider-models-row-id');
+        assert.equal(await app.evaluate("document.querySelector('#catalog-all').indeterminate"), true);
         await app.evaluate("const search=document.querySelector('#provider-models-search');search.value='mini';search.dispatchEvent(new Event('input'))");
+        await click('#catalog-all');
+        assert.equal(await app.evaluate("document.querySelector('.catalog-check[data-model-id=\"gpt-4o-mini\"]').checked"), true);
+        await click('#catalog-all');
+        assert.match(await app.evaluate("document.querySelector('.catalog-actions').innerText"), /已选择 1/);
         await click('.catalog-check[data-model-id="gpt-4o-mini"]');
         assert.match(await app.evaluate("document.querySelector('.catalog-actions').innerText"), /已选择 2/);
         await click('.provider-models-close');
@@ -395,12 +714,23 @@ test('catalog keeps cross-filter selection and persists 18 ready and 2 pending m
         await fillConnection(app, { apikey: 'fixture-updated' });
         await click('.card-btn-fetch-models');
         await app.waitFor("document.querySelectorAll('.catalog-check:disabled').length === 20");
+        assert.equal(await app.evaluate("document.querySelector('#catalog-all').disabled"), true);
         assert.deepEqual(calls[2], ['GET', '/v1/models', 'Bearer fixture-updated']);
         await click('.provider-models-close');
         await app.evaluate("const manage=document.querySelector('#provider-manage');manage.value='model';manage.dispatchEvent(new Event('change'))");
+        await click('#models-list .provider-bulk-row');
+        assert.equal(await app.evaluate("document.querySelector('#provider-batch input').indeterminate"), true);
+        await click('#provider-batch .btn-secondary');
+        assert.equal(await app.evaluate("document.querySelector('.provider-bulk-row')"), null);
+        assert.ok(await app.evaluate("document.querySelector('.model-config-card .card-header:enabled:not([inert])') !== null"));
+        await app.evaluate("manage.value='model';manage.dispatchEvent(new Event('change'))");
         await click('#provider-batch input');
         await click('#provider-batch .btn-danger');
-        assert.match(await preview(), /gpt-4o-mini/);
+        const selection = await preview();
+        assert.match(selection, /20 个模型/);
+        assert.match(selection, /gpt-4o-mini.*对话/);
+        assert.match(selection, /Unknown.*待补充用途/);
+        assert.doesNotMatch(selection, /fixture-updated|\\n/);
         await cancel();
         assert.equal(await app.evaluate("document.querySelectorAll('.model-config-card').length"), 20);
         await click('#provider-batch .btn-danger');

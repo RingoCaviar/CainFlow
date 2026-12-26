@@ -1,5 +1,6 @@
 import os
 import hashlib
+import base64
 import json
 import sqlite3
 import subprocess
@@ -1258,6 +1259,47 @@ else:
                     b'late', 'image/png', 'workflow-operation', '["workflow-a","node","operation-b"]')
             self.assertIsNone(service.get_asset_info(asset['asset_key']))
 
+    def test_guarded_release_only_transfers_the_published_consumer_and_asset(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = self.make_service(root)
+            epoch = service.get_storage_safety_status()['storageEpoch']
+            guard = {'workflowId': 'A', 'documentRevision': 1, 'storageEpoch': epoch}
+            own = '["A","photo","batch"]'
+            foreign = '["B","photo","batch"]'
+            sibling = '["A","other","batch"]'
+            shared = 'data:image/png;base64,aGVsbG8='
+            for owner in (foreign, sibling):
+                key = service.put_media_asset_list([shared], 'workflow-operation', owner)[0]['asset_key']
+            items = service.put_media_asset_list([shared, 'data:image/png;base64,d29ybGQ='], 'workflow-operation', own)
+            extra = items[1]['asset_key']
+            self.record_manifest(service, 'A', 1, epoch, 'photo', [key])
+            service.replace_media_owner_references(workflow_id='A', owner_type='workflow-node',
+                owner_id='photo', operation_id='workflow-save:1', idempotency_key='A:save',
+                expected_generation=0, document_revision=1, storage_epoch=epoch, asset_keys=[key])
+            for owner, asset in [(foreign, key), (sibling, key), (own, extra)]:
+                with self.subTest(owner=owner, asset=asset), self.assertRaises(StorageError):
+                    service.remove_media_reference('workflow-operation', owner, asset, workflow_guard=guard)
+            service.remove_media_reference('workflow-operation', own, key, workflow_guard=guard)
+            with service._connect() as db:
+                remaining = set(map(tuple, db.execute("SELECT owner_id, asset_key FROM media_asset_refs "
+                                                     "WHERE owner_type='workflow-operation'")))
+            self.assertEqual({(foreign, key), (sibling, key), (own, extra)}, remaining)
+
+    def test_delayed_operation_release_is_fenced_by_document_revision_and_storage_epoch(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = self.make_service(root)
+            epoch = service.get_storage_safety_status()['storageEpoch']
+            owner = '["workflow","node","batch"]'
+            image = service.put_media_asset_list(
+                ['data:image/png;base64,aGVsbG8='], 'workflow-operation', owner)[0]['asset_key']
+            self.record_manifest(service, 'workflow', 3, epoch, 'node', [image])
+            for revision, storage_epoch in [(2, epoch), (3, 'old-epoch')]:
+                with self.assertRaises(StorageError):
+                    service.remove_media_reference('workflow-operation', owner, image, workflow_guard={
+                        'workflowId': 'workflow', 'documentRevision': revision, 'storageEpoch': storage_epoch})
+                self.assertFalse(service.delete_asset(image))
+                self.assertIsNotNone(service.get_asset_info(image))
+
     def test_operation_media_list_materializes_all_assets_and_references_atomically(self):
         with tempfile.TemporaryDirectory() as root:
             service = self.make_service(root)
@@ -1286,6 +1328,29 @@ else:
             with service._connect() as database:
                 self.assertEqual(0, database.execute('''SELECT COUNT(*) FROM media_asset_refs
                     WHERE owner_type='workflow-operation' AND owner_id='workflow:node:failed' ''').fetchone()[0])
+
+    def test_startup_keeps_batch_operation_protection_when_an_earlier_epoch_published_the_document(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = self.make_service(root)
+            owner = '["workflow","batch","operation"]'
+            keys = [item['asset_key'] for item in service.put_media_asset_list([
+                'data:image/png;base64,aGVsbG8=', 'data:image/png;base64,d29ybGQ='
+            ], 'workflow-operation', owner)]
+            document = {'workflowId': 'workflow', 'mediaOwnershipRevision': 3, 'mediaOwnershipStorageEpoch': 'expired',
+                        'nodes': [{'id': 'batch', 'type': 'ImageGenerate', 'data': {
+                            'mediaAssetKeys': keys,
+                            'mediaOwnershipTemporaryOwners': [{'ownerId': owner, 'assetKeys': keys}]
+                        }}]}
+            self.assertEqual(1, service.recover_workflow_operation_owners([document])['unresolved'])
+            self.assertIsNone(service.get_media_owner_reference_list('workflow', 'workflow-node', 'batch'))
+            for key in keys:
+                self.assertFalse(service.delete_asset(key))
+            document['mediaOwnershipStorageEpoch'] = service.get_storage_safety_status()['storageEpoch']
+            for _ in range(2):
+                service.recover_workflow_operation_owners([document])
+            saved = service.get_media_owner_reference_list('workflow', 'workflow-node', 'batch')
+            self.assertEqual(1, saved['generation'])
+            self.assertEqual(keys, saved['assetKeys'])
 
     def test_startup_promotes_operation_owner_proven_by_the_durable_workflow(self):
         with tempfile.TemporaryDirectory() as root:
@@ -1474,6 +1539,67 @@ else:
                 self.assertEqual(1, database.execute('''SELECT COUNT(*) FROM media_asset_refs
                     WHERE owner_type='workflow-operation' AND owner_id=? AND asset_key=?''',
                     (owner_id, key)).fetchone()[0])
+
+    def test_switching_proves_mixed_video_manifests_and_rejects_missing_legacy_originals(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = self.make_service(root)
+            epoch = service.get_storage_safety_status()['storageEpoch']
+            image, first, second = [service.put_media_asset(body, 'image/png', 'test', 'source')['asset_key']
+                                    for body in (b'image', b'first', b'second')]
+            videos = [{'assetKey': key} for key in (first, second, second)]
+            for node, keys in [
+                ({'type': 'ImageSave', 'mediaAssetKeys': [image], 'videos': videos, 'video': videos[-1]},
+                 [image, first, second, second]),
+                ({'type': 'VideoGenerate', 'data': {'videos': videos, 'mediaAssetKeys': [first, second]}},
+                 [first, second, second]),
+                ({'type': 'ImageSave', 'video': videos[0]}, [first]),
+                ({'type': 'ImageSave', 'data': {'videoAssetKey': first}}, [first]),
+            ]:
+                with self.subTest(node=node):
+                    workflow_id = node['type'] + str(len(keys)) + str('data' in node)
+                    workflow = {'workflowId': workflow_id, 'mediaOwnershipRevision': 1,
+                                'mediaOwnershipStorageEpoch': epoch, 'nodes': [{**node, 'id': 'saved'}]}
+                    service.record_media_workflow_revision(workflow_id, 1, epoch, [
+                        {'ownerType': 'workflow-node', 'ownerId': 'saved', 'assetKeys': keys}])
+                    self.assertFalse(service.workflow_media_protected(workflow))
+                    service.replace_media_owner_references(workflow_id=workflow_id, owner_type='workflow-node',
+                        owner_id='saved', operation_id='workflow-save:1', idempotency_key=workflow_id + ':save',
+                        expected_generation=0, document_revision=1, storage_epoch=epoch, asset_keys=keys)
+                    self.assertTrue(service.workflow_media_protected(workflow))
+
+    def test_switching_requires_current_durable_media_protection_for_every_saved_input(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = self.make_service(root)
+            epoch = service.get_storage_safety_status()['storageEpoch']
+            workflow = {'workflowId': 'A', 'mediaOwnershipRevision': 1,
+                        'mediaOwnershipStorageEpoch': epoch, 'nodes': []}
+            owners = []
+            for index in range(4):
+                node_id = f'image-{index}'
+                operation_id = json.dumps(['A', node_id, 'import'])
+                images = ['data:image/png;base64,' + base64.b64encode(bytes([index])).decode()]
+                key = service.put_media_asset_list(images, 'workflow-operation', operation_id)[0]['asset_key']
+                workflow['nodes'].append({'id': node_id, 'type': 'ImageImport', 'mediaAssetKeys': [key],
+                    'data': {'mediaOwnershipTemporaryOwners': [{'ownerId': operation_id, 'assetKeys': [key]}]}})
+                owners.append({'ownerId': node_id, 'ownerType': 'workflow-import', 'assetKeys': [key]})
+            service.record_media_workflow_revision('A', 1, epoch, owners)
+            self.assertTrue(service.workflow_media_protected(workflow))
+            self.assertFalse(service.workflow_media_protected({**workflow, 'mediaOwnershipStorageEpoch': 'old'}))
+            self.assertFalse(service.workflow_media_protected({**workflow, 'mediaOwnershipRevision': 2}))
+            self.assertFalse(service.workflow_media_protected({**workflow, 'workflowId': 'B'}))
+            last = workflow['nodes'][-1]['data']['mediaOwnershipTemporaryOwners'][0]
+            last['ownerId'] = json.dumps(['A', 'image-0', 'import'])
+            self.assertFalse(service.workflow_media_protected(workflow))
+            last['ownerId'] = operation_id
+            service.cancel_media_operation_owner(operation_id)
+            self.assertFalse(service.workflow_media_protected(workflow))
+            # Completing exactly that owner also protects the mixed batch without a temporary reference.
+            committed = service.replace_media_owner_references(
+                workflow_id='A', owner_type='workflow-import', owner_id=node_id,
+                operation_id='workflow-save:1', idempotency_key='A:workflow-save:1:workflow-import:' + node_id,
+                expected_generation=0, document_revision=1, storage_epoch=epoch, asset_keys=[key])
+            self.assertEqual(committed['status'], 'committed')
+            self.assertTrue(service.workflow_media_protected(workflow))
 
     def test_startup_recovery_tombstones_an_owner_deleted_by_the_same_document_revision(self):
         with tempfile.TemporaryDirectory() as root:

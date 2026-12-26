@@ -113,7 +113,8 @@ test('Agent archived and current results retain ordered independent owners after
         removeMediaReference: async (...args) => (calls.push(['release', ...args]), true)
     });
     assert.equal(await committer.commitPersistedWorkflow(workflow), true);
-    assert.deepEqual(calls, [['commit', 'old'], ['commit', 'new'], ['release', 'workflow-operation', 'temp', 'media:b']]);
+    assert.deepEqual(calls, [['commit', 'old'], ['commit', 'new'], ['release', 'workflow-operation', 'temp', 'media:b',
+        { workflowId: 'wf', documentRevision: 1, storageEpoch: 'epoch' }]]);
     assert.equal(latest.mediaOwnershipTemporaryOwners, undefined);
 });
 import {
@@ -278,6 +279,51 @@ test('a changed storage epoch is rejected before a confirmed document save', asy
         generation: 1, documentRevision: 4, storageEpoch: 'epoch-old'
     });
     assert.equal(await committer.validateExpectedStorageEpoch('workflow-a'), false);
+});
+
+test('an interrupted batch keeps all temporary owners until every formal list is confirmed and reports the recovery phase', async () => {
+    const saved = {
+        workflowId: 'batch', mediaOwnershipRevision: 7,
+        nodes: ['first', 'second'].map(id => ({
+            id, type: 'ImageGenerate', data: {
+                mediaAssetKeys: ['media:' + id],
+                mediaOwnershipTemporaryOwners: [{ ownerId: id, assetKeys: ['media:' + id] }]
+            }
+        }))
+    };
+    let interrupt = 'promotion', epoch = 'initial';
+    const protectedKeys = new Set(['media:first', 'media:second']);
+    const formal = new Map();
+    const storage = createMediaOwnershipCoordinator({
+        getStorageSafetyStatus: async () => ({ storageEpoch: epoch }),
+        recordMediaWorkflowRevision: async () => true,
+        getMediaOwnerReferenceList: async (_workflow, _type, id) => formal.get(id),
+        replaceMediaOwnerReferenceList: async request => {
+            if (request.ownerId === 'second' && interrupt === 'promotion') return { status: 'retryable' };
+            if (formal.has(request.ownerId)) return { status: 'already-committed' };
+            formal.set(request.ownerId, { documentRevision: request.documentRevision, generation: 1 });
+            return { status: 'committed' };
+        },
+        removeMediaReference: async (_type, _id, key) => {
+            if (interrupt === 'release') return false;
+            protectedKeys.delete(key);
+            return true;
+        }
+    });
+    const attempt = () => storage.reconcilePersistentWorkflow(saved, { expectedStorageEpoch: 'initial' });
+    const pending = await attempt();
+    assert.deepEqual([...protectedKeys], ['media:first', 'media:second']);
+    assert.equal(pending.mediaStatus, 'pending-references');
+    interrupt = 'release';
+    assert.equal((await attempt()).mediaStatus, 'pending-release');
+    assert.equal(formal.size, 2);
+    interrupt = '';
+    epoch = 'other';
+    assert.equal((await attempt()).mediaStatus, 'unverified');
+    assert.equal(protectedKeys.size, 2);
+    epoch = 'initial';
+    assert.equal((await attempt()).mediaStatus, 'committed');
+    assert.equal(protectedKeys.size, 0);
 });
 
 test('a workflow operation temporary owner is released only after formal promotion', async () => {

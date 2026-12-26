@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/app-browser.mjs';
+import { withAppBrowser as withModelBrowser } from './helpers/model-browser.mjs';
+import { key, nativeClick as hitControl } from './helpers/image-first-integrated-fixture.mjs';
 import { composite, contrastRatio } from './helpers/browser-theme-fixture.mjs';
 
 const session = {
@@ -95,6 +97,174 @@ test('the ordinary parameter popover keeps the adjacent preview input available 
 const cachedReferenceImages = await Promise.all(['red', 'blue'].map(async color =>
     (await readFile(new URL(`./fixtures/reference-${color}.png`, import.meta.url))).toString('base64')));
 const cachedReferenceConnection = { id: 'cached-reference', from: { nodeId: 'editor-first', port: 'image' }, to: { nodeId: 'editor-second', port: 'referenceImages' }, type: 'image', order: 0 };
+
+async function threeColumnSession(baseUrl, bound) {
+    const cards = [
+        ['source', 'red', 80, 350], ['tea', 'blue', 640, 100], ['dance', 'orange', 640, 600],
+        ['school', 'green', 1200, 100], ['dorm', 'yellow', 1200, 600]
+    ];
+    const nodes = await Promise.all(cards.map(async ([id, color, x, y], index) => {
+        const response = await fetch(baseUrl + '/api/storage/media-assets', {
+            method: 'PUT', body: await readFile(new URL(`./fixtures/reference-${color}.png`, import.meta.url)),
+            headers: { 'Content-Type': 'image/png', 'X-CainFlow-Media-Owner-Type': 'test-fixture',
+                'X-CainFlow-Media-Owner-Id': id }
+        });
+        assert.ok(response.ok);
+        return { ...session.nodes[0], id, x, y, width: 400, height: 340, userResized: true, prompt: color,
+            executionMode: index < 3 ? 'freeze' : 'normal', mediaAssetKeys: [(await response.json()).asset.asset_key], imageCount: 1 };
+    }));
+    const connections = [['source', 'tea'], ['source', 'dance'], ['tea', 'school'], ['dance', 'dorm']]
+        .map(([from, to]) => ({ id: from + '-' + to, from: { nodeId: from, port: 'image' },
+            to: { nodeId: to, port: 'referenceImages' }, type: 'image', order: 0 }));
+    return { ...bound, nodes, connections, canvas: { x: 120, y: 45, zoom: 0.75 } };
+}
+
+async function prepareCardClicks(app, width, height) {
+    await app.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    // Isolate native pointer input from a development overlay injected into local builds.
+    await app.send('Network.setBlockedURLs', { urls: ['http://localhost:*/live.js*'] });
+    await controlCurrentNodeRequests(app);
+    await app.evaluate("document.querySelectorAll('.notice-close').forEach(button => button.click())");
+    await app.waitFor("Array.from(document.querySelectorAll('.image-node-result-preview img')).filter(img => img.naturalWidth).length === 5");
+}
+
+test('the selected lower-right editor stays beside its card without obscuring the locked source', { timeout: 30000 }, async () => {
+    await withModelBrowser(session, async app => {
+        await prepareCardClicks(app, 1920, 855);
+        const savedNodes = "fetch('/api/storage/documents/session').then(response => response.json()).then(record => record.value.nodes)";
+        const before = await app.evaluate(savedNodes);
+        await nativeClick(app, '#dorm');
+        await app.waitFor("document.getElementById('image-parameter-panel').dataset.nodeId === 'dorm'");
+        assert.ok(await app.evaluate(`['#dorm-prompt', '.image-parameter-settings-entry', '[data-parameter-action=generate]']
+            .every(selector => {
+                const control = document.getElementById('image-parameter-panel').querySelector(selector);
+                const rect = control.getBoundingClientRect();
+                return control.contains(document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2));
+            })`), 'the prompt, size picker and generation action accept the first pointer press');
+        const boxes = await app.evaluate("['dance', 'dorm', 'image-parameter-panel'].map(id => document.getElementById(id).getBoundingClientRect().toJSON())");
+        const [source, target, editor] = boxes;
+        assert.ok(editor.left >= target.right && editor.left <= target.right + 42,
+            'the right side has enough room for a full editor beside the selected result: ' + JSON.stringify(boxes));
+        assert.ok(editor.top < target.bottom && editor.bottom > target.top && source.right < editor.left);
+        await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=expand]').click()");
+        const large = await app.evaluate("document.getElementById('image-parameter-panel').getBoundingClientRect().toJSON()");
+        assert.ok(large.right <= target.left || large.left >= target.right, 'the enlarged editor fits alongside the same result');
+        await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=expand]').click()");
+        await nativeClick(app, '#school');
+        await app.waitFor("document.getElementById('image-parameter-panel').dataset.nodeId === 'school'");
+        await nativeClick(app, '#dorm');
+        await app.waitFor("document.getElementById('image-parameter-panel').dataset.nodeId === 'dorm'");
+        await nativeClick(app, '#dorm-prompt');
+        assert.equal(await app.evaluate("document.activeElement.id"), 'dorm-prompt');
+        await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'End', code: 'End', windowsVirtualKeyCode: 35 });
+        await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'End', code: 'End', windowsVirtualKeyCode: 35 });
+        await app.send('Input.insertText', { text: ' studio' });
+        await hitControl(app, '#image-parameter-panel .image-parameter-settings-entry');
+        const size = '#dorm-resolution + .node-select .image-size-choices button:nth-child(2)';
+        await hitControl(app, size);
+        assert.equal(await app.evaluate(`document.querySelector('${size}').getAttribute('aria-pressed')`), 'true');
+        const aspect = '#dorm-aspect + .node-select .image-size-choices button:nth-child(2)';
+        await hitControl(app, aspect);
+        assert.equal(await app.evaluate(`document.querySelector('${aspect}').getAttribute('aria-pressed')`), 'true');
+        await hitControl(app, '#image-parameter-panel .image-parameter-settings-entry');
+        await clickParameterRun(app);
+        await app.waitFor("document.getElementById('dorm-run-status').textContent === '完成' && document.getElementById('btn-stop').disabled");
+        const orange = await readFile(new URL('./fixtures/reference-orange.png', import.meta.url));
+        assert.deepEqual(await app.evaluate('currentNodeRequests'), [
+            { prompt: 'yellow studio', references: [orange.toString('base64')] }
+        ]);
+        await waitForAutosave(app);
+        const nodes = await app.evaluate(savedNodes);
+        assert.deepEqual(nodes.map(n => n.prompt), ['red', 'blue', 'orange', 'green', 'yellow studio']);
+        assert.equal(nodes[2].executionMode, 'freeze');
+        assert.deepEqual(nodes.slice(0, 4).map(n => n.mediaAssetKeys), before.slice(0, 4).map(n => n.mediaAssetKeys));
+        await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 40, y: 450, button: 'left', clickCount: 1 });
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 40, y: 450, button: 'left', clickCount: 1 });
+        await app.waitFor('document.getElementById("image-parameter-panel").hidden');
+    }, { prepare: threeColumnSession });
+});
+
+test('a floating image draft identifies its card before generation, even beside a same-name neighbor', { timeout: 30000 }, async () => {
+    const cards = session.nodes.map((node, index) => ({
+        ...node, x: 340 + 490 * index, y: 300 + 280 * index, customTitle: '角色草稿'
+    }));
+    const canvas = { x: 120, y: 54, zoom: 0.75 };
+    await withAppBrowser({ ...session, nodes: cards, canvas }, async app => {
+        await app.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 911, deviceScaleFactor: 1, mobile: false });
+        const checkOwner = async (id, prompt) => {
+            await openNode(app, id);
+            const view = await app.evaluate(`(() => {
+                const panel = document.getElementById('image-parameter-panel');
+                const context = panel.querySelector('.image-parameter-context');
+                const marked = [...document.querySelectorAll('.node.is-editing-image .node-title')];
+                return {
+                    name: context.checkVisibility() ? context.innerText : '',
+                    owners: marked.filter(el => el.checkVisibility() &&
+                        getComputedStyle(el, '::before').content.includes('编辑中')).map(el => el.closest('.node').id),
+                    draft: panel.querySelector('textarea').value
+                };
+            })()`);
+            assert.deepEqual(view, { name: '当前编辑：角色草稿', owners: [id], draft: prompt });
+            assert.ok(await app.evaluate(`(() => {
+                const button = document.querySelector('#image-parameter-panel [data-parameter-action=generate]');
+                const rect = button.getBoundingClientRect();
+                return button.contains(document.elementFromPoint(rect.left + rect.width/2, rect.top + rect.height/2));
+            })()`), 'the footer remains available without running anything');
+            await hitControl(app, '#' + id + '-prompt');
+            assert.equal(await app.evaluate('document.activeElement.id'), id + '-prompt');
+        };
+        await checkOwner('editor-first', 'first local draft');
+        await app.send('Input.insertText', { text: ' X' });
+        const edited = await app.evaluate("document.getElementById('editor-first-prompt').value");
+        assert.match(edited, /X/);
+        await checkOwner('editor-second', 'second local draft');
+        await app.send('Emulation.setDeviceMetricsOverride', { width: 970, height: 523, deviceScaleFactor: 1, mobile: false });
+        await checkOwner('editor-first', edited);
+        for (const type of ['mousePressed', 'mouseReleased']) {
+            await app.send('Input.dispatchMouseEvent', { type, x: 48, y: 384, button: 'left', clickCount: 1 });
+        }
+        await app.waitFor("document.getElementById('image-parameter-panel').hidden");
+        assert.equal(await app.evaluate("document.querySelectorAll('.node.is-editing-image').length"), 0);
+    });
+});
+
+test('an editor that cannot fit beside the result keeps the matching preview visible through expansion', { timeout: 30000 }, async () => {
+    await withModelBrowser(session, async app => {
+        await prepareCardClicks(app, 540, 440);
+        await nativeClick(app, '#dorm');
+        const panel = "document.getElementById('image-parameter-panel')";
+        await app.waitFor(`${panel}.dataset.nodeId === 'dorm'`);
+        for (const mode of ['normal', 'expanded']) {
+            assert.equal(await app.evaluate(`${panel}.dataset.mode`), mode);
+            assert.equal(await app.evaluate(`(() => {
+                const current = ${panel}.querySelector('.image-parameter-context');
+                const target = document.querySelector('#dorm .image-node-result-preview img');
+                return current.checkVisibility() && current.textContent.includes('图片生成')
+                    && current.querySelector('img')?.src === target.src;
+            })()`), true, 'the visible image distinguishes targets with identical titles');
+            await nativeClick(app, '#dorm-prompt');
+            assert.equal(await app.evaluate('document.activeElement.id'), 'dorm-prompt');
+            if (mode === 'normal') await app.evaluate(`${panel}.querySelector('[data-parameter-action=expand]').click()`);
+        }
+        await app.evaluate(`(async () => {
+            const { registry } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
+            const warning = registry.toastControllerApi.showToast('自动保存失败，修改已保留', 'error', 0);
+            const retry = document.createElement('button');
+            retry.textContent = '重试';
+            warning.element.append(retry);
+            await Promise.all(warning.element.getAnimations().map(animation => animation.finished));
+        })()`);
+        await app.waitFor(`${panel}.getBoundingClientRect().bottom < document.querySelector('#toast-container .error').getBoundingClientRect().top`);
+        await hitControl(app, '#image-parameter-panel .image-parameter-settings-entry');
+        assert.ok(await app.evaluate("document.querySelector('#dorm-parameter-settings').matches(':popover-open')"));
+        await hitControl(app, '#image-parameter-panel .image-parameter-settings-entry');
+        await nativeClick(app, '.canvas-run-scope-trigger');
+        assert.ok(await app.evaluate("document.querySelector('#canvas-run-scope').matches(':popover-open')"));
+        assert.deepEqual(await app.evaluate('currentNodeRequests'), []);
+    }, {
+        prepare: async (url, bound) => ({ ...await threeColumnSession(url, bound), canvas: { x: -780, y: -333, zoom: 0.75 } })
+    });
+});
 
 async function readPaintContrast(app, selectors, property = 'color') {
     const entries = await app.evaluate(`(() => {
@@ -248,7 +418,7 @@ async function controlCurrentNodeRequests(app) {
 
 test('canvas run scope previews live paths without requests and only confirms the chosen scope', { timeout: 45000 }, async () => {
     const unrelated = { ...session.nodes[0], id: 'editor-unrelated', x: 80, y: 420, prompt: 'unrelated draft' };
-    await withAppBrowser({ ...session, nodes: [...session.nodes, unrelated], connections: [cachedReferenceConnection] }, async app => {
+    await withModelBrowser({ ...session, nodes: [...session.nodes, unrelated], connections: [cachedReferenceConnection] }, async app => {
         await controlCurrentNodeRequests(app);
         await openNode(app, 'editor-second');
         await app.evaluate("document.getElementById('editor-second-prompt').focus()");
@@ -294,7 +464,7 @@ test('canvas run scope previews live paths without requests and only confirms th
 });
 
 test('parameter run executes only its current node and reuses cached upstream images', { timeout: 45000 }, async () => {
-    await withAppBrowser({ ...session, nodes: session.nodes.map((node,index)=>index===0?{...node,generationCount:2}:node), connections: [cachedReferenceConnection] }, async app => {
+    await withModelBrowser({ ...session, nodes: session.nodes.map((node,index)=>index===0?{...node,generationCount:2}:node), connections: [cachedReferenceConnection] }, async app => {
         await controlCurrentNodeRequests(app);
         await app.evaluate("document.getElementById('editor-first').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:300,clientY:200}));document.getElementById('context-menu-run-to-here').click()");
         await app.waitFor("document.getElementById('editor-first-run-status').textContent==='完成'&&document.getElementById('btn-stop').disabled");
@@ -330,7 +500,7 @@ test('parameter run executes only its current node and reuses cached upstream im
 });
 
 test('parameter run with missing upstream cache fails without generation while explicit run-to-here still includes upstream', { timeout: 45000 }, async () => {
-    await withAppBrowser({ ...session, connections: [cachedReferenceConnection] }, async app => {
+    await withModelBrowser({ ...session, connections: [cachedReferenceConnection] }, async app => {
         await controlCurrentNodeRequests(app);
         await openNode(app, 'editor-second');
         await clickParameterRun(app);
@@ -349,7 +519,7 @@ test('parameter run with missing upstream cache fails without generation while e
 test('parameter run rejects a missing source alongside a cached source on the shared reference input', { timeout: 45000 }, async () => {
     const missingSource = { ...session.nodes[0], id: 'uncached-source', x: 80, y: 500, prompt: 'must not run' };
     const missingConnection = { ...cachedReferenceConnection, id: 'uncached-reference', from: { nodeId: missingSource.id, port: 'image' }, order: 1 };
-    await withAppBrowser({ ...session, nodes: [...session.nodes,missingSource], connections: [cachedReferenceConnection,missingConnection] }, async app => {
+    await withModelBrowser({ ...session, nodes: [...session.nodes,missingSource], connections: [cachedReferenceConnection,missingConnection] }, async app => {
         await controlCurrentNodeRequests(app);
         await app.evaluate("document.getElementById('editor-first').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:300,clientY:200}));document.getElementById('context-menu-run-to-here').click()");
         await app.waitFor("document.getElementById('editor-first-run-status').textContent==='完成'&&document.getElementById('btn-stop').disabled");
@@ -368,7 +538,7 @@ test('parameter run reuses an unfixed upstream text reply as its effective promp
     const textSource = { ...session.nodes[0], type: 'TextChat', apiConfigId: 'chat', fixed: false,
         isSucceeded: true, lastText: cachedPrompt, lastResponse: cachedPrompt };
     const connection = { id: 'cached-prompt', from: { nodeId: 'editor-first', port: 'text' }, to: { nodeId: 'editor-second', port: 'prompt' }, type: 'text' };
-    await withAppBrowser({ ...session, nodes: [textSource,session.nodes[1]], connections: [connection] }, async app => {
+    await withModelBrowser({ ...session, nodes: [textSource,session.nodes[1]], connections: [connection] }, async app => {
         await controlCurrentNodeRequests(app);
         await openNode(app, 'editor-second');
         await clickParameterRun(app);
@@ -445,44 +615,63 @@ test('parameter dropdowns escape scrolling containers and keep every option reac
     });
 });
 
-test('native model and provider selectors remain inside the open settings submenu', { timeout: 30000 }, async () => {
-    await withAppBrowser(session, async app => {
+const modelEntry = '#image-parameter-panel .image-parameter-model-entry';
+const modelFields = '#editor-first-parameter-settings [data-parameter-group=model]';
+const modelPicker = modelFields + ' #editor-first-model-picker';
+const pickerSummary = modelPicker + ' summary';
+const element = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
+const modelFieldsVisible = element(modelFields) + '.checkVisibility()';
+
+async function dismissChoices(app) {
+    await key(app, 'Escape');
+    assert.equal(await app.evaluate(element(modelPicker) + '.open'), false, 'Escape collapses the provider list');
+    assert.equal(await app.evaluate(modelFieldsVisible), true, 'the model entry stays open');
+    assert.ok(await app.evaluate('document.activeElement === ' + element(pickerSummary)), 'focus returns to the current summary');
+}
+
+test('native provider and model choices stay inside the open settings submenu', { timeout: 30000 }, async () => {
+    const site = { ...session.providers[0], id: 'studio', name: '另一个供应商' };
+    const second = { ...session.models[1], id: 'alternate', providerIds: [site.id] };
+    const draft = { ...session, providers: [...session.providers, site], models: [...session.models, second] };
+    await withAppBrowser(draft, async app => {
         await openNode(app, 'editor-first');
-        await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-        await nativeClick(app, '#image-parameter-panel .image-parameter-model-entry');
-        await nativeClick(app, '#editor-first-parameter-settings [data-parameter-group=model] .node-select-trigger');
-        assert.ok(await app.evaluate("document.getElementById('editor-first-parameter-settings').matches(':popover-open')"), 'opening model options must not close their parent');
-        assert.ok(await app.evaluate("document.querySelector('#editor-first-parameter-settings .node-select-option').checkVisibility()"));
-        await nativeClick(app, '#editor-first-parameter-settings .node-select-option');
-        await nativeClick(app, '#editor-first-provider-field .node-select-trigger');
-        assert.ok(await app.evaluate("document.querySelector('#editor-first-provider-field .node-select-option').checkVisibility()"));
-        await nativeClick(app, '#editor-first-provider-field .node-select-option');
-        assert.equal(await app.evaluate("document.getElementById('editor-first-provider').value"), 'provider');
+        await hitControl(app, modelEntry);
+        await hitControl(app, pickerSummary);
+        assert.ok(await app.evaluate(modelFieldsVisible), 'opening provider options keeps the parent open');
+        await hitControl(app, modelPicker + ' [data-site=studio]');
+        const selected = element(modelPicker + ' [data-site=studio][aria-pressed=true]');
+        assert.ok(await app.evaluate(selected + '.checkVisibility()'));
+        await dismissChoices(app);
+        await hitControl(app, pickerSummary);
+        await hitControl(app, modelPicker + ' [data-choice=alternate]');
+        const binding = await app.evaluate("['apiconfig', 'provider'].map(key => document.getElementById('editor-first-' + key).value)");
+        assert.deepEqual(binding, ['alternate', 'studio']);
+        assert.ok(await app.evaluate('document.activeElement === ' + element(pickerSummary)));
+        assert.ok(await app.evaluate(modelFieldsVisible), 'choosing a model leaves the parameter menu accessible');
     });
 });
 
 test('model entry restores its fields after Escape and reopening', { timeout: 30000 }, async () => {
     await withAppBrowser(session, async app => {
         await openNode(app, 'editor-first');
-        await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-        const modelGroup = '#editor-first-parameter-settings [data-parameter-group=model]';
-        const heading = `document.querySelector('${modelGroup} .node-model-settings-heading')`;
-        const groupVisible = `document.querySelector('${modelGroup}').checkVisibility()`;
+        const heading = element(modelFields + ' .node-model-settings-heading');
         for (let i = 0; i < 3; i++) {
-            await nativeClick(app, '#image-parameter-panel .image-parameter-model-entry');
-            assert.equal(await app.evaluate(`document.getElementById('editor-first-parameter-settings').getAttribute('aria-label')`), '模型与供应商');
-            assert.equal(await app.evaluate(`${heading}.checkVisibility()`), false, 'the entry name replaces the repeated visible heading');
-            assert.ok(await app.evaluate(`['apiconfig', 'provider'].every(suffix => {
-                const field = document.getElementById('editor-first-' + suffix);
-                return field?.closest('${modelGroup}') && field.nextElementSibling?.querySelector('.node-select-trigger')?.checkVisibility();
-            })`), `both original selectors are visible in the model group on open ${i+1}`);
-            await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
-            await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
-            assert.equal(await app.evaluate(groupVisible), false);
+            await hitControl(app, modelEntry);
+            assert.equal(await app.evaluate("document.getElementById('editor-first-parameter-settings').getAttribute('aria-label')"), '模型与供应商');
+            assert.equal(await app.evaluate(heading + '.checkVisibility()'), false, 'the entry name replaces the repeated visible heading');
+            await hitControl(app, pickerSummary);
+            for (const selector of ['[data-site=provider]', '[data-choice=image]']) {
+                const selected = element(modelPicker + ' ' + selector + '[aria-pressed=true]');
+                assert.ok(await app.evaluate(selected + '?.checkVisibility()'), selector + ' is visible and selected on open ' + (i + 1));
+            }
+            await dismissChoices(app);
+            await key(app, 'Escape');
+            assert.equal(await app.evaluate(modelFieldsVisible), false);
+            assert.ok(await app.evaluate('document.activeElement === ' + element(modelEntry)), 'Escape returns from the menu to its button');
         }
         for (const entry of ['settings', 'more']) {
-            await nativeClick(app, `#image-parameter-panel .image-parameter-${entry}-entry`);
-            assert.equal(await app.evaluate(groupVisible), false, `the model fields stay out of ${entry}`);
+            await hitControl(app, '#image-parameter-panel .image-parameter-' + entry + '-entry');
+            assert.equal(await app.evaluate(modelFieldsVisible), false, 'the model fields stay out of ' + entry);
         }
     });
 });

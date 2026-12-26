@@ -13,6 +13,7 @@ import {
 import { getSurfaceCoordinator } from './surface-coordinator.js';
 import { canUseCanvasShortcuts } from './shortcut-guard.js';
 import { createSelectionApi } from '../../canvas/selection.js';
+import { sanitizeDetails, sanitizeLogText } from '../../services/api-client.js';
 
 const IMAGE_CONTEXT_TARGET_SELECTOR = '.preview-container, .save-preview-container, .file-drop-zone, .image-compare-container, .color-reset-preview, .image-resize-preview, .camera-control-node-preview';
 
@@ -383,37 +384,29 @@ export function createContextMenuControllerApi({
         return dialog;
     }
 
+    let previewAttempt = 0;
     function closeRequestBodyPreviewDialog() {
-        getRequestBodyPreviewDialog().classList.add('hidden');
+        previewAttempt++;
+        const dialog = getRequestBodyPreviewDialog();
+        dialog.classList.add('hidden');
+        dialog.replaceChildren();
     }
 
-    function redactLongRequestValue(value, path = '') {
+    function redactRequestValue(value, path = '') {
         if (typeof value === 'string') {
-            const isDataUrl = /^data:[^,]+;base64,/i.test(value);
-            const looksLikeBase64 = value.length > 600 && /^[A-Za-z0-9+/=\r\n]+$/.test(value.slice(0, 600));
-            const isImagePath = /image|images|content\.\d+\.image_url\.url|reference/i.test(path);
-            if (isDataUrl || looksLikeBase64 || (isImagePath && value.length > 240) || value.length > 1200) {
-                return `[已省略 ${value.length} 字符，点击“显示完整请求体”查看]`;
-            }
-            return value;
+            if (/^data:[^,]+,/i.test(value) || /(?:^|\.)(?:b64_json|base64|inline_?data\.data|image_bytes|(?:reference_images|images?)(?:\.\d+)?)$/i.test(path)) return '[已省略媒体数据]';
+            if (/^(?:https?:|blob:|\/api\/storage)/i.test(value) && path !== 'url') return '[已省略资源地址]';
+            return value.replace(/https?:\/\/[^\s<>"']+\?[^\s<>"']*/gi, '[已省略带参数的地址]')
+                .replace(/(?:file:\/{2,}|\b[A-Za-z]:[\\/]|\\\\|\/(?:Users|home|private|mnt|Volumes)\/)[^\r\n"<>]+/gi, '[已省略本地路径]');
         }
-        if (Array.isArray(value)) return value.map((item, index) => redactLongRequestValue(item, `${path}.${index}`));
+        if (Array.isArray(value)) return value.map((item, index) => redactRequestValue(item, `${path}.${index}`));
         if (value && typeof value === 'object') {
             return Object.fromEntries(Object.entries(value).map(([key, item]) => [
                 key,
-                redactLongRequestValue(item, path ? `${path}.${key}` : key)
+                redactRequestValue(item, path ? `${path}.${key}` : key)
             ]));
         }
         return value;
-    }
-
-    function stringifyRequestBodyPreview(preview, showFull = false) {
-        const payload = showFull ? preview : {
-            ...preview,
-            requestBody: redactLongRequestValue(preview.requestBody, 'requestBody'),
-            multipartFields: redactLongRequestValue(preview.multipartFields, 'multipartFields')
-        };
-        return JSON.stringify(payload, null, 2);
     }
 
     async function openRequestBodyPreviewDialog(nodeId) {
@@ -421,22 +414,55 @@ export function createContextMenuControllerApi({
             showToast?.('当前版本未接入请求体预览能力', 'warning');
             return;
         }
-        let preview = null;
         const node = state.nodes.get(nodeId);
+        const attempt = ++previewAttempt;
+        const dialog = getRequestBodyPreviewDialog();
+        const selection = [...state.selectedNodes];
+        const current = () => attempt === previewAttempt && state.nodes.get(nodeId) === node
+            && selection.length === state.selectedNodes.size && selection.every(id => state.selectedNodes.has(id));
+        const bindClose = () => dialog.querySelectorAll('[data-close-request-body-preview="true"]').forEach(element => {
+            element.addEventListener('click', closeRequestBodyPreviewDialog);
+        });
+        const status = (message, retry = false) => {
+            const labels = state.connections.filter(edge => edge.to.nodeId === nodeId && edge.type === 'image')
+                .map(edge => state.nodes.get(edge.from.nodeId)).filter(source => source && source.enabled !== false)
+                .map(source => source.customTitle || source.el?.querySelector?.('.node-title')?.textContent || source.type);
+            dialog.innerHTML = `
+                <div class="reference-image-count-backdrop" data-close-request-body-preview="true"></div>
+                <div class="reference-image-count-panel node-request-body-preview-panel" role="dialog" aria-modal="true" aria-label="查看请求体">
+                    <div class="reference-image-count-body" role="status">${escapeHtml(redactRequestValue(message))}
+                        ${!retry && labels.length ? escapeHtml(sanitizeLogText(redactRequestValue(' · ' + labels.join('、')))) : ''}
+                    </div>
+                    <div class="reference-image-count-footer">
+                        <button type="button" class="btn btn-secondary" data-close-request-body-preview="true">关闭</button>
+                        ${retry ? '<button type="button" class="btn btn-primary" data-retry-request-preview>重新读取</button>' : ''}
+                    </div>
+                </div>`;
+            bindClose();
+            dialog.querySelector('[data-retry-request-preview]')?.addEventListener('click', () => openRequestBodyPreviewDialog(nodeId));
+            dialog.classList.remove('hidden');
+        };
+        let preview;
         try {
-            preview = await buildNodeRequestPreview(nodeId);
+            const plan = buildNodeRequestPreview(nodeId);
+            if (plan instanceof Promise) status(node.type === 'ImageGenerate' ? '正在读取参考原图…' : '正在读取请求参数…');
+            const raw = await plan;
+            if (!current()) {
+                if (attempt === previewAttempt) closeRequestBodyPreviewDialog();
+                return;
+            }
+            // Expand, select and copy the same sanitized object. Never put original bytes in the dialog.
+            preview = JSON.parse(sanitizeDetails(redactRequestValue({ ...raw, url: raw.url?.split(/[?#]/)[0] }), { truncate: false }));
         } catch (error) {
-            if (state.nodes.get(nodeId) === node) showToast?.(`请求体预览失败：${error.message || error}`, 'error', 5000);
+            if (current()) status(sanitizeLogText(error.message || '请求参数读取失败。'), true);
+            else if (attempt === previewAttempt) closeRequestBodyPreviewDialog();
             return;
         }
-        if (state.nodes.get(nodeId) !== node) return;
-
-        const dialog = getRequestBodyPreviewDialog();
         dialog.innerHTML = `
             <div class="reference-image-count-backdrop" data-close-request-body-preview="true"></div>
             <div class="reference-image-count-panel node-request-body-preview-panel" role="dialog" aria-modal="true" aria-labelledby="node-request-body-preview-title">
                 <div class="reference-image-count-header">
-                    <h3 id="node-request-body-preview-title">查看请求体</h3>
+                    <h3 id="node-request-body-preview-title">当前草稿 · 脱敏请求体</h3>
                     <button type="button" class="reference-image-count-close" data-close-request-body-preview="true" title="关闭">×</button>
                 </div>
                 <div class="reference-image-count-body node-request-body-preview-body">
@@ -446,12 +472,22 @@ export function createContextMenuControllerApi({
                         <span>${escapeHtml(preview.contentType || 'application/json')}</span>
                     </div>
                     <div class="node-request-body-preview-url">${escapeHtml(preview.url || '')}</div>
+                    <p>按当前参数与连线解析 · ${new Date().toLocaleTimeString('zh-CN')}</p>
+                    ${preview.nodeType === 'ImageGenerate' ? `<p>${escapeHtml(preview.model)} · ${preview.referenceCount} 张参考图 · 生成 ${preview.generationCount} 张</p>` : ''}
+                    ${preview.referenceSources?.length ? `<ol data-preview-sources>
+                        ${preview.referenceSources.map(item => `<li>${escapeHtml(item.source)} · ${item.count} 张</li>`).join('')}
+                    </ol>` : ''}
+                    ${preview.retainedResult ? `<details>
+                        <summary>已保留的结果 · 第 ${preview.retainedResult.position} 张${preview.retainedResult.draftChanged ? ' · 生成后草稿有修改' : ''}</summary>
+                        <p>${preview.retainedResult.prompt ? '生成时的提示词 · ' + escapeHtml(preview.retainedResult.prompt) : '这张结果只保留了生成记录和图片。'}</p>
+                    </details>` : ''}
                     ${preview.note ? `<p>${escapeHtml(preview.note)}</p>` : ''}
                     <pre class="node-request-body-preview-code"><code></code></pre>
                 </div>
                 <div class="reference-image-count-footer">
                     <button type="button" class="btn btn-secondary" data-close-request-body-preview="true">关闭</button>
-                    <button type="button" class="btn btn-primary" id="btn-toggle-full-request-body">显示完整请求体</button>
+                    <button type="button" class="btn btn-secondary" id="btn-toggle-full-request-body">展开长文本</button>
+                    <button type="button" class="btn btn-primary" data-copy-request-preview>复制脱敏预览</button>
                 </div>
             </div>
         `;
@@ -459,13 +495,21 @@ export function createContextMenuControllerApi({
         const toggle = dialog.querySelector('#btn-toggle-full-request-body');
         let showFull = false;
         const render = () => {
-            if (code) code.textContent = stringifyRequestBodyPreview(preview, showFull);
-            if (toggle) toggle.textContent = showFull ? '隐藏过长数据' : '显示完整请求体';
+            code.textContent = JSON.stringify(preview, (_key, value) =>
+                !showFull && typeof value === 'string' && value.length > 1200 ? value.slice(0, 1200) + '…' : value, 2);
+            toggle.textContent = showFull ? '收起长文本' : '展开长文本';
         };
         render();
         dialog.classList.remove('hidden');
-        dialog.querySelectorAll('[data-close-request-body-preview="true"]').forEach((element) => {
-            element.addEventListener('click', closeRequestBodyPreviewDialog);
+        bindClose();
+        dialog.querySelector('[data-copy-request-preview]').addEventListener('click', async event => {
+            const button = event.currentTarget;
+            try {
+                await documentRef.defaultView.navigator.clipboard.writeText(JSON.stringify(preview, null, 2));
+                button.textContent = '已复制';
+            } catch {
+                showToast?.('无法访问剪贴板，请选中预览文本手动复制。', 'warning');
+            }
         });
         toggle?.addEventListener('click', () => {
             showFull = !showFull;
@@ -637,8 +681,8 @@ export function createContextMenuControllerApi({
         contextMenu?.classList.add('hidden');
         closeContextSubmenus();
         if (restoreFocus) {
-            const invoker = contextMenuInvoker?.isConnected ? contextMenuInvoker : canvasContainer;
-            invoker?.focus({ preventScroll: true });
+            contextMenuInvoker?.focus({ preventScroll: true });
+            if (documentRef.activeElement !== contextMenuInvoker) canvasContainer?.focus({ preventScroll: true });
         }
         contextMenuInvoker = null;
     }
@@ -1291,7 +1335,8 @@ export function createContextMenuControllerApi({
         const nodeEl = target?.closest?.('.node');
         const noteEl = !nodeEl ? target?.closest?.('.canvas-note') : null;
         const groupEl = !nodeEl && !noteEl ? target?.closest?.('.canvas-group') : null;
-        contextMenuInvoker = target?.closest?.('button, [tabindex]') || canvasContainer;
+        contextMenuInvoker = target?.closest?.('button, [tabindex], .node') || canvasContainer;
+        if (contextMenuInvoker === nodeEl && !nodeEl.hasAttribute('tabindex')) nodeEl.tabIndex = -1;
         const orgApi = getCanvasOrgApi?.();
 
         state.contextMenuGroupId = null;

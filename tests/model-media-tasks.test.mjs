@@ -4,8 +4,9 @@ import { createMediaPoller, cancelMediaTask, getTask, stopMediaTask } from '../j
 import { rememberMediaTask, resolveMediaTask, createAsyncMediaExecutionApi } from '../js/features/execution/async-media-execution.js';
 import { onModelDelivery } from '../js/features/execution/model-runtime.js';
 
-function setup(protocol = 'newapi-image-async') {
-    const model = { id: 'model', name: 'Model', modelId: 'alias', providerIds: ['a', 'b'], protocol,
+function setup(protocol = 'veo-openai') {
+    const model = { id: 'model', name: 'Model', modelId: 'alias', providerId: 'a', providerIds: ['a'],
+        providerModelId: 'provider-model', protocolId: protocol, protocol,
         taskType: protocol === 'newapi-image-async' ? 'image' : 'video' };
     const a = { id: 'a', endpoint: 'https://a.invalid/v1', apikey: 'never-copy-this' };
     const b = { ...a, id: 'b', endpoint: 'https://b.invalid/v1' };
@@ -79,43 +80,16 @@ test('polling obeys Retry-After, first delay, separate budgets and confirmed can
     assert.equal(task.remoteStatus, 'cancelled');
 });
 
-test('image recovery refreshes expired links and retries a failed archive without another generation', async () => {
-    const { node, model, state, a } = setup();
-    rememberMediaTask(node, 'job', model, a);
-    node.data = JSON.parse(JSON.stringify(node.data));
-    let polls = 0, downloads = 0, saves = 0, commits = 0;
-    const noop = () => {};
-    const api = createAsyncMediaExecutionApi({
-        state, documentRef: { getElementById: () => null }, windowRef: {},
-        addLog: noop, logRequestToPanel: noop, getProxyHeaders: url => ({ url }),
-        parseJsonResponseOrThrow: response => response.json(),
-        fetchRef: async (path, options) => {
-            assert.equal(path, '/proxy');
-            assert.equal(options.headers.url, a.endpoint + '/videos/job');
-            assert.equal(options.body, undefined);
-            return Response.json({ id: 'job', status: 'completed', image_url: 'https://files.invalid/' + ++polls });
-        },
-        downloadGeneratedImage: async url => {
-            assert.equal(url, 'https://files.invalid/' + ++downloads);
-            if (downloads === 1) throw Error('403 expired');
-            return new Blob(['image']);
-        },
-        blobToDataUrl: async () => 'data:image/png;base64,AA==',
-        saveImageGenerationHistoryEntry: async () => { if (++saves === 1) throw Error('disk full'); },
-        commitImageGenerateOutputs: () => { if (++commits === 1) throw Error('publish interrupted'); },
-        getNodeGenerationDurationSeconds: () => 1, renderNodeApiGenerationProgress: noop,
-        completeNodeApiGenerationProgress: noop, refreshDependentImageResizePreviews: noop
-    });
-    const resume = () => api.resumeAsyncImageGeneration(node.id, new AbortController().signal);
-    await assert.rejects(resume(), { deliveryStage: 'acquire' });
-    await assert.rejects(resume(), { deliveryStage: 'save' });
-    assert.match(node.data.imageTaskStatusText, /远程生成已完成/);
-    await assert.rejects(resume(), /publish interrupted/);
-    assert.equal(node.data.mediaTaskBinding.persistence, 'completed');
-    await resume();
-    assert.deepEqual({ downloads, saves, commits }, { downloads: 2, saves: 2, commits: 2 });
-    assert.deepEqual(node.data.mediaTaskBinding.counts, { generation: 1, poll: 2, download: 2 });
-    assert.equal(node.data.mediaTaskBinding.publication, 'completed');
+test('unpublished async image protocol preserves the original task ID and blocks a new request', async () => {
+    const { node, model, state, a } = setup('newapi-image-async');
+    model.taskType = 'image';
+    model.protocolId = '';
+    const api = createAsyncMediaExecutionApi({ state, documentRef: { getElementById: () => null }, windowRef: {},
+        fetchRef: assert.fail, addLog: () => {}, logRequestToPanel: () => {} });
+    assert.throws(() => rememberMediaTask(node, 'job', model, a), /供应商|协议/);
+    await assert.rejects(api.resumeAsyncImageGeneration(node.id, new AbortController().signal), /原任务|协议|模型|供应商/);
+    assert.equal(node.data.mediaTaskBinding, undefined);
+    assert.equal(node.data.imageTaskId, 'job');
 });
 
 test('waiting for a shared poll slot respects cancellation and does not spend a query', async () => {

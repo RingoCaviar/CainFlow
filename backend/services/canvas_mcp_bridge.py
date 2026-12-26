@@ -58,6 +58,16 @@ SCOPED = REQUIRE_REVISION | {'read_canvas', 'list_snapshots', 'get_workflow_run'
 OFFSET_KEYS = {'offset', 'textOffset', 'connectionOffset', 'assetOffset', 'index'}
 IMAGE_PREFIX = re.compile(r'^data:(image/(?:png|jpeg|webp|gif|svg\+xml));base64,', re.IGNORECASE)
 SAFE_CODE = re.compile(r'^[a-z][a-z0-9_]{0,63}$')
+IMAGE_RECOVERY_ERRORS = {
+    'unknown': '生图请求送达未知，可能计费。请先核对原供应商的任务和账单。',
+    'response': '已收到生图响应，结果未知，可能计费。请先核对原供应商记录。',
+    'rejected': '生图请求被拒绝，请在画布核对原模型配置。',
+    'notSent': '生图请求确定未发送，请检查连接后在画布重试。',
+    'task': '供应商已接单，请在画布恢复原任务。',
+    'acquire': '图片已生成，请核对原结果，仅恢复下载。',
+    'save': '图片已生成，本地保存失败。请检查磁盘，仅恢复保存。',
+    'publish': '图片已保存，发布失败。请检查历史记录和保存目录，避免重复生图。'
+}
 
 
 class CanvasMcpError(Exception):
@@ -610,7 +620,14 @@ class CanvasMcpService:
                 row['errorCode'] = 'node_' + category if category and SAFE_CODE.fullmatch(category) else 'node_execution_failed'
                 row['error'] = ('此节点类型尚不能在后台执行。' if category == 'unsupported_node'
                                 else '节点执行失败，请检查输入和模型设置。')
-                if category == 'history_save_failed':
+                # Only the bounded receipt stage crosses this boundary. Earlier
+                # failures in a saved document may contain arbitrary text.
+                stage = result.get('imageRecoveryStage')
+                guidance = IMAGE_RECOVERY_ERRORS.get(stage) if isinstance(stage, str) else None
+                if guidance:
+                    prefix = '已阻止重复提交。' if category == 'image_recovery_required' else ''
+                    row['error'] = prefix + guidance
+                elif category == 'history_save_failed':
                     row['error'] = '生成结果无法写入保存目录，请检查目录权限和剩余空间。'
                 elif category == 'submission_unknown':
                     row['error'] = '任务提交结果未知，远程可能已开始计费。请先在原供应商处核实，避免重复提交。'

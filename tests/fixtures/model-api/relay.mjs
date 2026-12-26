@@ -19,9 +19,19 @@ async function listen(t, calls, expected, path) {
             return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ id: alias }] }));
         }
         if (request.url.startsWith('/v1/videos') || request.url.startsWith('/v1/images/')) {
-            const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
+            const contentType = request.headers['content-type'] || '';
+            let body;
+            if (contentType.startsWith('multipart/form-data;')) {
+                const form = await new Response(Buffer.concat(chunks), { headers: { 'content-type': contentType } }).formData();
+                body = {};
+                for (const [key, value] of form) {
+                    const field = typeof value === 'string' ? value :
+                        { type: value.type, bytes: Buffer.from(await value.arrayBuffer()).toString('base64') };
+                    (body[key] ??= []).push(field);
+                }
+            } else body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
             const authorized = request.headers.authorization === 'Bearer fixture-' + expected;
-            calls.push({ site: expected, path: request.url, method: request.method, body, authorized });
+            calls.push({ site: expected, path: request.url, method: request.method, contentType, body, authorized });
             if (!authorized) return response.writeHead(401).end();
             if (request.url === '/v1/videos/' + expected + '-task/content' && request.method === 'GET') {
                 return response.writeHead(200, { 'content-type': 'video/mp4' }).end('fixture-video');

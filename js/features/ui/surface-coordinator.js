@@ -6,6 +6,9 @@ export function getSurfaceCoordinator(documentRef) {
     if (!documentRef?.defaultView?.MutationObserver || !documentRef.body) return null;
     if (coordinators.has(documentRef)) return coordinators.get(documentRef);
     const view = documentRef.defaultView;
+    // Impeccable Live mounts its editor on the page, outside the app's modal stack.
+    const isLiveOverlay = element => view.__IMPECCABLE_LIVE_UI_SURFACES__
+        && element?.closest?.('[id^="impeccable-live-"]');
     const windows = new Map(), modeless = new Map(), popovers = new Map(), escapeHandlers = new WeakMap(), masked = new Map();
     let serial = 0, top = null, previousFocus = null, updating = false, suppressClick = false;
     const visible = element => element.isConnected && !element.hidden && !element.classList.contains('hidden') && element.getClientRects().length > 0
@@ -13,6 +16,18 @@ export function getSurfaceCoordinator(documentRef) {
     const modelessOpen = (element, entry) => visible(element) && (!entry.isOpen || entry.isOpen());
     const modelessStack = () => [...modeless].filter(([element, entry]) => modelessOpen(element, entry))
         .sort((a, b) => a[1].order - b[1].order);
+    const restoreFocus = (trigger, parent = null) => {
+        if (trigger && visible(trigger) && !trigger.closest('[inert], :disabled')) {
+            trigger.focus({ preventScroll: true });
+            if (documentRef.activeElement === trigger) return;
+        }
+        const owner = parent || top || modelessStack().at(-1)?.[0];
+        const fallback = owner
+            ? [...owner.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
+                .find(control => !control.disabled && visible(control) && !control.closest('[inert]'))
+            : documentRef.getElementById('canvas-container');
+        fallback?.focus({ preventScroll: true });
+    };
     const restoreMasks = () => { for (const [element, wasInert] of masked) element.inert = wasInert; masked.clear(); };
     const closePopover = id => {
         const entry = popovers.get(id);
@@ -90,6 +105,7 @@ export function getSurfaceCoordinator(documentRef) {
                 const visit = parent => {
                     for (const child of parent.children) {
                         if (['SCRIPT', 'STYLE', 'LINK'].includes(child.tagName) || child.id === 'toast-container') continue;
+                        if (isLiveOverlay(child)) continue;
                         if (allowed.some(element => element === child || element.contains(child))) continue;
                         if (allowed.some(element => child.contains(element))) { visit(child); continue; }
                         masked.set(child, child.inert); child.inert = true;
@@ -106,8 +122,7 @@ export function getSurfaceCoordinator(documentRef) {
                 }
             }
             if (oldTop && oldTop !== top && !windows.has(oldTop)) {
-                const focus = oldTop.__surfaceReturnFocus;
-                if (focus?.isConnected && !focus.closest('[inert]')) focus.focus({ preventScroll: true });
+                restoreFocus(oldTop.__surfaceReturnFocus);
             }
             for (const [element, entry] of windows) element.__surfaceReturnFocus = entry.focus;
         } finally { updating = false; }
@@ -124,9 +139,18 @@ export function getSurfaceCoordinator(documentRef) {
     observer.observe(documentRef.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'open', 'class', 'style'] });
     documentRef.addEventListener('focusin', event => { previousFocus = event.relatedTarget || previousFocus; });
     documentRef.addEventListener('keydown', event => {
+        if (isLiveOverlay(event.target)) return;
         refresh();
-        if (event.isComposing) return;
         if (event.key !== 'Tab' && event.key !== 'Escape') return;
+        if (event.isComposing || event.keyCode === 229) {
+            // Preserve native cancellation without delivering Escape to app shortcuts.
+            if (event.key === 'Escape') {
+                // Chromium also clears a search field on Escape by default.
+                if (event.target.matches?.('input[type=search]')) event.preventDefault();
+                event.stopImmediatePropagation();
+            }
+            return;
+        }
         const focused = documentRef.activeElement;
         const select = focused?.closest('select');
         const openSelect = select && view.CSS?.supports('selector(select:open)') && select.matches(':open') ? select : null;
@@ -149,12 +173,17 @@ export function getSurfaceCoordinator(documentRef) {
             event.stopImmediatePropagation();
             return;
         }
+        if (event.repeat) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            return;
+        }
         const popover = [...popovers].at(-1);
         if (popover) {
             event.preventDefault(); event.stopImmediatePropagation();
-            const trigger = popover[1].trigger;
+            const { trigger, parent } = popover[1];
             closePopover(popover[0]);
-            trigger?.isConnected && trigger.focus({ preventScroll: true });
+            restoreFocus(trigger, popovers.get(parent)?.element);
         } else if (top) {
             event.preventDefault(); event.stopImmediatePropagation();
             (escapeHandlers.get(top) || (() => fallbackEscape(top)))(event);
@@ -168,6 +197,7 @@ export function getSurfaceCoordinator(documentRef) {
     // Close menus before a background click reaches a canvas or a different window.
     documentRef.addEventListener('pointerdown', event => {
         suppressClick = false;
+        if (isLiveOverlay(event.target)) return;
         refresh();
         if (top && !top.contains(event.target) && ![...popovers.values()].some(entry => entry.owner === top && entry.element.contains(event.target))) {
             event.preventDefault(); event.stopImmediatePropagation();
@@ -225,9 +255,25 @@ export function getSurfaceCoordinator(documentRef) {
             refresh();
             if (modelessOpen(element, entry)) return;
             const opener = typeof entry.opener === 'function' ? entry.opener() : entry.opener || entry.focus;
-            if (opener && visible(opener) && !opener.closest('[inert]')) opener.focus({ preventScroll: true });
+            restoreFocus(opener);
         },
         registerEscape(element, handler) { escapeHandlers.set(element, handler); return () => escapeHandlers.delete(element); },
+        registerDisclosure(details) {
+            const trigger = details?.querySelector('summary');
+            if (!trigger) return;
+            // The native toggle event is deferred, so Escape can arrive before it fires.
+            const sync = () => {
+                if (details.open && visible(details)) {
+                    const parent = trigger.closest('[popover]')?.id;
+                    api.openPopover(details.id, { element: details, trigger, parent, close: () => { details.open = false; } });
+                } else if (popovers.get(details.id)?.element === details) {
+                    api.forgetPopover(details.id);
+                }
+            };
+            new view.MutationObserver(sync).observe(details, { attributes: true, attributeFilter: ['open'] });
+            // Changing providers can replace an expanded list with a new element of the same ID.
+            if (details.open) sync();
+        },
         openPopover(id, { element, trigger, relatedTriggers = [], owner = null, parent = null, close }) {
             refresh();
             owner ||= popovers.get(parent)?.owner || trigger?.closest(MODALS)

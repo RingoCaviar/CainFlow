@@ -7,7 +7,7 @@ import { findAssetKitConnection } from '../workflow/asset-kit-actions.js';
 import { findNearbyNodePosition, nodeBounds } from '../execution/node-placement.js';
 import { expandSubflowBlueprintGraph, extractSubflowBlueprintGraph } from '../subflow-blueprints/subflow-blueprint-model.js';
 import { applyNodeExecutionModeToObject, NODE_EXECUTION_MODES, normalizeNodeExecutionMode } from '../../nodes/execution-mode.js';
-import { readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
+import { activateImageGenerationDraft, readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
 import { createCanvasContext, projectArkVideoCanvasParameters } from '../prompt-agent/prompt-agent-canvas-context.js';
 import { createPrepareApplyPrompt, isPromptLibraryWrite, validatePromptLibraryWrite } from '../prompt-agent/prompt-agent-apply-library-prompt.js';
 import { getAvailablePromptAgentImageModels } from '../prompt-agent/prompt-agent-node-adapter.js';
@@ -70,7 +70,13 @@ function applyImageParameters(node, parameters, plan, step, models, providers) {
     const fields = { ...other, ...(generationCount === undefined ? {} : { count: generationCount }) };
     const sources = Object.fromEntries([...Object.keys(fields), ...Object.keys(fields.protocolParams || {}).map(key => `protocolParams.${key}`)]
         .map(key => [key, '本轮设置']));
-    const current = readImageGenerationSettings({ ...node, data: { ...node.data, ...node } });
+    const previous = { ...node.data, ...node };
+    const protocol = getEffectiveProtocol(model, provider);
+    const snapshot = readImageGenerationSettings({ ...node, data: previous });
+    const current = activateImageGenerationDraft(node, snapshot, {
+        model, providerId, protocol, previousModel: models.find(item => item.id === previous.apiConfigId)
+    });
+    if (current !== snapshot) Object.assign(node, current);
     const validated = resolveAgentParameterPatch(fields, sources, capabilities.parameters, {}, current);
     const { count, protocolParams, ...settings } = validated;
     Object.assign(node, settings, { apiConfigId: modelId, providerId });
@@ -79,7 +85,6 @@ function applyImageParameters(node, parameters, plan, step, models, providers) {
     const size = Object.fromEntries(Object.entries({ aspectRatio: aspect, resolution, customWidth, customHeight })
         .filter(([, value]) => value !== undefined));
     if (Object.keys(size).length) {
-        const protocol = getEffectiveProtocol(model, provider);
         const { patch } = resolveDraftImageSize({
             protocol, modelId: imageVariantId(model, protocol),
             current: { ...current, aspectRatio: current.aspect }, parameters: size,

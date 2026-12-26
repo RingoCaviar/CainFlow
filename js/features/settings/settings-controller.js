@@ -2,9 +2,9 @@
  * Thin facade that assembles settings submodules while preserving the public API.
  */
 import { createSettingsContext } from './settings-context.js';
-import { mountModelLibrary } from './model-library.js';
 import { createSettingsRemoval } from './settings-removal.js';
 import { createProviderWorkspace } from './provider-workspace.js';
+import { protocolControl } from './provider-models.js';
 import { importProviderSession } from './provider-import.js';
 import { createSettingsDialogs } from './settings-dialogs.js';
 import { createProviderSettings } from './provider-settings.js';
@@ -18,7 +18,7 @@ export function createSettingsControllerApi(options) {
     const { ctx, store } = createSettingsContext(options);
 
     let navigateToModelSettings = () => {};
-    let setup, refreshLibrary;
+    let setup;
 
     const getDeps = () => ({
         setup,
@@ -42,7 +42,6 @@ export function createSettingsControllerApi(options) {
         };
         setup = createProviderWorkspace(ctx, store, dialogs, modelSettingsApi);
         const removal = createSettingsRemoval(ctx, store, refreshModels);
-        refreshLibrary = mountModelLibrary(ctx, refreshModels);
         const backdropDismissal = createBackdropDismissalGuard({
             overlay: settingsModal,
             panel: settingsModal.querySelector('.modal-panel')
@@ -95,9 +94,11 @@ export function createSettingsControllerApi(options) {
                 const card = target.providerId ? documentRef.getElementById('provider-connection') :
                     model && [...modelsList.querySelectorAll('[data-model-id]')].find(item =>
                         item.dataset.modelId === (model.providerModelId || model.id));
-                const field = card && [...card.querySelectorAll('[data-field]')].find(item => item.dataset.field === target.field && item.type !== 'checkbox');
+                const capability = target.field === 'protocol' && card && protocolControl(card, target.taskType || model?.taskType);
+                const field = target.field === 'addModel' ? card?.querySelector('#btn-add-model') : capability ||
+                    (card && [...card.querySelectorAll('[data-field]')].find(item => item.dataset.field === target.field && item.type !== 'checkbox'));
                 const focus = field || card?.querySelector('select, input, button') || documentRef.getElementById(state.providers.length ? 'btn-add-model' : 'btn-add-provider');
-                (card || focus)?.scrollIntoView?.({ block: 'center' });
+                if (!capability) (card || focus)?.scrollIntoView?.({ block: 'center' });
                 focus?.focus?.();
             });
         }
@@ -155,7 +156,7 @@ export function createSettingsControllerApi(options) {
         checkNetworkConnectivity: proxyNetworkSettingsApi.checkNetworkConnectivity,
         checkNetworkProxyMismatch: proxyNetworkSettingsApi.checkNetworkProxyMismatch,
         syncProxyToServer: proxyNetworkSettingsApi.syncProxyToServer,
-        renderProviders: () => { refreshLibrary?.(); setup?.render(); },
+        renderProviders: () => setup?.render(),
         renderModels: () => setup?.render(),
         playNotificationSound: generalSettingsApi.playNotificationSound,
         renderGeneralSettings: generalSettingsApi.renderGeneralSettings,

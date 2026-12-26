@@ -4404,7 +4404,10 @@ export function createMediaControllerApi({
             }
         };
         documentRef.addEventListener('keydown', onEsc);
-        getSurfaceCoordinator(documentRef)?.registerEscape(overlay, onEsc);
+        const surfaces = getSurfaceCoordinator(documentRef);
+        surfaces?.registerEscape(overlay, onEsc);
+        // Capture the opener before moving focus into the preview.
+        surfaces?.refresh();
         requestAnimationFrame(() => overlay.classList.add('active'));
         overlay.focus({ preventScroll: true });
     }
@@ -4449,9 +4452,9 @@ export function createMediaControllerApi({
         rememberResultThumbnail: (nodeId, source, thumbnail) => {
             const node = getNodeById(nodeId);
             if (!node) return;
-            const previous = node.data?.imagePreviewThumbnail;
+            // Preview cache entries are omitted from both workflow and session
+            // documents. Hydrating a saved batch must not enqueue a new revision.
             setNodePreviewThumbnailValue(node, source, thumbnail);
-            if (node.data?.imagePreviewThumbnail !== previous) scheduleSave();
         },
         releaseNodeImageData,
         clearPreviewThumbnailCache: () => previewCache.clearPreviewThumbnailCache(),

@@ -44,13 +44,13 @@
 
 离线一次列出可确认冲突，包含 code、severity、parameter、source、conflictWith、reason、suggestions。error 阻止，warning 提示，info 解释。修复须用户选择。预览默认展示脱敏实际请求，可展开业务意图和参数来源、转换、省略、推导过程。失败时前两层仍可用。
 
-## 能力库与导入
+## 旧版能力库与配置包
 
-「设置 → 供应商与模型 → 高级管理 · 模型能力库与配置包」提供[编辑器](../../../js/features/settings/model-library.js)。先选择部署或共享配置，修改思考等高级字段时展开 JSON。表单支持配置 ID、流式响应、温度和输出上限。单部署草稿只改 profileId 和 overrides。可展开查看当前各端点的能力、来源和限制。
+「设置 → 供应商与模型」只编辑当前供应商和模型。已有独立部署继续使用保存的能力配置和参数覆盖。以下说明用于读取旧数据和验证配置包格式。
 
-[配置包](../../../js/features/model-api/profiles/library.js)使用 `format = cainflow.model-library`、`schemaVersion = 1`、metadata、dependencies 和 resources。resources 下的 profiles、protocols、templates 分别存放共享配置、使用已注册适配器的协议声明和公开供应商模板。仅存在独立部署或旧库时显示该面板。旧模板可查看和导出，不能据此创建新供应商或部署。
+[配置包](../../../js/features/model-api/profiles/library.js)使用 `format = cainflow.model-library`、`schemaVersion = 1`、metadata、dependencies 和 resources。resources 下的 profiles、protocols、templates 分别存放共享配置、使用已注册适配器的协议声明和公开供应商模板。
 
-导入后先离线预检。冲突默认保留本地，选择合并、替换或另存后重新预检。缺依赖时可修正 JSON，或保留有效项，再从完整草稿继续修复。过新格式可导出原始数据。确认前检查影响范围。应用和撤销只修改旧库与独立部署，不改变供应商下新增模型的协议选择。
+[能力库测试](../../../tests/model-library.test.mjs)覆盖依赖检查、冲突合并和只读格式。[配置应用测试](../../../tests/model-library-integration.test.mjs)验证已有部署的参数覆盖、保存失败回滚和撤销。
 
 JSON 包含格式、schemaVersion、元数据、资源和依赖。可组合能力配置、声明式协议、供应商模板。默认携完整依赖，也可独立展平。模板可带公开地址、认证方式、端点及部署，部署差异须主动选入，只作用于对应新部署。排除凭据、Cookie、私有路径、请求历史及可执行代码。导入离线展示全部外发目标，不自动绑定密钥。地址变更重新确认授权。首版本地导入和独立发布，不自动下载。
 

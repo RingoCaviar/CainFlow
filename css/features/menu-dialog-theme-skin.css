@@ -241,11 +241,8 @@ html:root :is(.provider-models-row, .api-settings-help-close):is(:hover, .is-hov
     background: var(--menu-hover-bg);
 }
 
-html:root .provider-models-badge {
-    background: var(--panel-accent-bg);
-    border-color: var(--panel-accent-border);
-    color: var(--panel-accent-text);
-}
+html:root .provider-models-badge { color: var(--dialog-muted-text); }
+html:root .provider-models-row-id:only-child { color: var(--dialog-text); }
 
 html:root .provider-models-add {
     background: var(--panel-control-bg);

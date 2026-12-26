@@ -1630,6 +1630,10 @@ export function createNodeLifecycleApi({
             if (comparison) nodeData.data.productRetouchComparison = comparison;
         }
         if (normalizedType === 'ImageGenerate') {
+            // The initial <select> cannot represent a choice retired by a protocol upgrade.
+            for (const key of ['resolution', 'aspect', 'quality', 'moderation', 'background']) {
+                if (effectiveRestoreData?.[key] !== undefined) nodeData.data[key] = effectiveRestoreData[key];
+            }
             if (effectiveRestoreData?.seedreamLastFailure) nodeData.data.seedreamLastFailure = clonePlainValue(effectiveRestoreData.seedreamLastFailure);
             if (Array.isArray(effectiveRestoreData?.seedreamResults)) nodeData.data.seedreamResults = clonePlainValue(effectiveRestoreData.seedreamResults);
             const revision = readGenerationRevision(effectiveRestoreData?.generationRevision);

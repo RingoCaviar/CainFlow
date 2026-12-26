@@ -7,6 +7,7 @@ test('chat cards keep optional instructions and empty results compact without lo
     assert.equal(result.error, undefined, JSON.stringify(result));
     assert.equal(result.themes.length, 7);
     for (const item of result.themes) {
+        assert.equal(item.savesPerEdit, 1, 'committing an input cancels its deferred save');
         assert.ok(item.systemCollapsed && item.systemSummary, item.theme);
         assert.ok(item.emptyHeight <= 44, JSON.stringify(item));
         assert.ok(item.systemExpandedHeight > item.closedHeight + 70, JSON.stringify(item));

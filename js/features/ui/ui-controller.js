@@ -2,7 +2,8 @@ import { deleteHistoryWithProgress, historyDeleteConfirmation } from '../history
 /**
  * 负责主界面各类面板与按钮的事件装配，是通用 UI 行为的集中控制器。
  */
-import { getModelProviderIds, normalizeModelConfig, normalizeProviderType } from '../execution/provider-request-utils.js';
+import { normalizeModelConfig, normalizeProviderType } from '../execution/provider-request-utils.js';
+import { boundProviderModels, splitProviderModels } from '../settings/provider-import.js';
 import {
     createConfigArchiveBlob,
     jsonEntry,
@@ -486,7 +487,7 @@ export function createUiControllerApi({
         };
 
         if (selection.providers) payload.providers = state.providers.map((provider) => ({ ...provider }));
-        if (selection.models) payload.models = state.models.map((model) => ({ ...model }));
+        if (selection.models) payload.models = boundProviderModels(state.models, state.providers).map((model) => ({ ...model }));
         if (selection.settings) {
             payload.settings = {
                 themeId: state.themeId,
@@ -585,7 +586,7 @@ export function createUiControllerApi({
         }
         if (selection.models) {
             includedSections.push('models');
-            entries.push(jsonEntry('models/models.json', state.models.map((model) => ({ ...model }))));
+            entries.push(jsonEntry('models/models.json', boundProviderModels(state.models, state.providers).map((model) => ({ ...model }))));
         }
         if (selection.settings) {
             includedSections.push('settings');
@@ -647,7 +648,7 @@ export function createUiControllerApi({
         if (!Array.isArray(models)) throw new Error('配置文件缺少 models 数组');
 
         const providersById = new Map((providers || []).map((provider) => [provider.id, provider]));
-        return models.map((model, index) => {
+        return boundProviderModels(models, providers).map((model, index) => {
             const normalized = normalizeModelConfig(structuredClone(model), index, providersById);
             for (const binding of Object.values(normalized.modelApi?.bindings ?? {})) delete binding.authorization;
             return normalized;
@@ -682,7 +683,7 @@ export function createUiControllerApi({
                 : importedProviders)
             : state.providers.map((provider) => ({ ...provider }));
         const importedModels = finalSelection.models
-            ? normalizeModels(configData.models, finalSelection.providers && importMode === CONFIG_IMPORT_MODES.append ? nextProviders : state.providers)
+            ? normalizeModels(configData.models, nextProviders)
             : [];
         const nextModels = finalSelection.models
             ? (importMode === CONFIG_IMPORT_MODES.append
@@ -706,15 +707,6 @@ export function createUiControllerApi({
             ensureUniqueIds(importedPromptLibrary, '提示词预设');
         }
 
-        if (finalSelection.models) {
-            const providerIds = new Set(nextProviders.map((provider) => provider.id));
-            const invalidModel = nextModels.find((model) => getModelProviderIds(model).some((providerId) => !providerIds.has(providerId)));
-            if (invalidModel) {
-                const invalidProviderId = getModelProviderIds(invalidModel).find((providerId) => !providerIds.has(providerId));
-                throw new Error(`模型 ${invalidModel.name} 绑定了不存在的供应商：${invalidProviderId}`);
-            }
-        }
-
         if (finalSelection.prompts) {
             await updatePromptLibrary(localStorageRef, current => importMode === CONFIG_IMPORT_MODES.append
                 ? mergePromptsById(current, importedPromptLibrary)
@@ -723,8 +715,8 @@ export function createUiControllerApi({
         if (finalSelection.providers) {
             state.providers = nextProviders;
         }
-        if (finalSelection.models) {
-            state.models = nextModels;
+        if (finalSelection.providers || finalSelection.models) {
+            state.models = splitProviderModels(nextModels, nextProviders).models;
         }
         applyImportedSettings(settings);
 

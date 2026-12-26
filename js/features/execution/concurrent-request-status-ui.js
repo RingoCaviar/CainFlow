@@ -1,3 +1,5 @@
+import { imageRecoveryMessage, isImageDeliveryStage, isImageRecoveryStage, publicImageText } from './image-recovery.js';
+
 export function normalizeConcurrentRequestStatusPayload(statusPayload = {}) {
     const requests = Array.isArray(statusPayload.requests) ? statusPayload.requests : [];
     const total = Math.max(0, parseInt(statusPayload.total ?? requests.length, 10) || 0);
@@ -8,8 +10,11 @@ export function normalizeConcurrentRequestStatusPayload(statusPayload = {}) {
         return {
             index,
             status,
-            error: typeof source.error === 'string' ? source.error : '',
-            ...(['acquire', 'save', 'publish'].includes(source.deliveryStage) ? { deliveryStage: source.deliveryStage } : {}),
+            error: source.recovery || source.uncertain ? imageRecoveryMessage(source) : (typeof source.error === 'string' ? source.error : ''),
+            ...(source.uncertain === true ? { uncertain: true } : {}),
+            ...(typeof source.priorFailure === 'string' ? { priorFailure: publicImageText(source.priorFailure, '', 560) } : {}),
+            ...(isImageRecoveryStage(source.recovery) ? { recovery: source.recovery } : {}),
+            ...(isImageDeliveryStage(source.deliveryStage) ? { deliveryStage: source.deliveryStage } : {}),
             ...(status === 'success' && Number.isInteger(source.resultIndex) && source.resultIndex >= 0
                 ? { resultIndex: source.resultIndex } : {})
         };

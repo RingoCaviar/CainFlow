@@ -81,6 +81,15 @@ export async function loadWorkflowFromFile(name, { fresh = false } = {}) {
     return result?.ok === false ? result : result.json();
 }
 
+export async function readWorkflowProtection(name) {
+    const result = await requestWorkflow(
+        `/api/workflows/${encodeURIComponent(name)}?protection=1`,
+        { cache: 'no-store' },
+        '无法核实原工作流的媒体保护'
+    );
+    return result?.ok === false ? null : result.json();
+}
+
 export async function deleteWorkflowFile(name) {
     const result = await requestWorkflow(
         `/api/workflows/${encodeURIComponent(name)}`,

@@ -1,3 +1,4 @@
+import json
 from urllib.parse import parse_qs, unquote, urlparse
 
 from backend import config
@@ -22,7 +23,19 @@ def handle_get(handler):
         if content is None:
             write_error(handler, 404, 'Workflow not found')
         else:
-            write_bytes(handler, content, content_type='application/json; charset=utf-8')
+            if parse_qs(urlparse(handler.path).query).get('protection') == ['1']:
+                try:
+                    workflow = json.loads(content)
+                    write_json(handler, {
+                        'workflowId': workflow.get('workflowId'),
+                        'documentRevision': workflow.get('mediaOwnershipRevision'),
+                        'storageEpoch': storage_service.get_storage_safety_status()['storageEpoch'],
+                        'protected': storage_service.workflow_media_protected(workflow)
+                    })
+                except (ValueError, AttributeError, TypeError, StorageError, OSError) as exc:
+                    write_error(handler, 500, 'Failed to verify workflow media references', exc)
+            else:
+                write_bytes(handler, content, content_type='application/json; charset=utf-8')
         return True
 
     return False

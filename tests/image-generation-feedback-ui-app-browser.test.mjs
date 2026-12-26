@@ -9,17 +9,46 @@ const configuration = {
     autoCheckUpdatesOnLoad: false, autoRetry: false,
     models: [{ id: 'chat', modelId: 'chat', name: '受控对话', protocol: 'openai', taskType: 'chat', providerIds: ['p'] },
         { id: 'image', modelId: 'gpt-image-1', name: '当前图片模型', protocol: 'openai', taskType: 'image', providerIds: ['p'] }],
-    providers: [{ id: 'p', endpoint: 'https://controlled.test/v1', apikey: 'test' }]
+    providers: [{ id: 'p', type: 'openai', name: '受控站', endpoint: 'http://127.0.0.1:1', apikey: 'test' }]
 };
 const generate = (id, x, y, width = 300) => ({ id, type: 'ImageGenerate', x, y, width, height: 220, userResized: true, apiConfigId: 'image', providerId: 'p', prompt: id });
-const failure = '测试失败：' + 'unbroken-error-token'.repeat(160) + '\n完整错误尾标：保留所有排查细节';
+const failure = '测试失败：' + 'unbroken-error-id'.repeat(8) + '\n完整错误尾标：保留所有排查细节';
 const panel = '#image-parameter-panel';
 const section = `${panel} .image-generation-batch`;
 const toggle = `${section} [data-image-batch-toggle]`;
 const submit = `${panel} [data-parameter-action=generate]`;
 
+// Keep these upstream fixtures on the same public bridge as the application.
+const imageBridge = `
+    window.confirm = () => true;
+    const upstream = window.fetch.bind(window);
+    const chunks = new Map();
+    const pending = new Map();
+    window.fetch = async (url, init = {}) => {
+        if (url !== '/api/model/bridge') return upstream(url, init);
+        const { action, data } = JSON.parse(init.body);
+        if (action === 'cancel') {
+            pending.get(data.attemptId)?.abort();
+            return Response.json({ result: {} });
+        }
+        if (action === 'open' && data.body?.operation === 'create') {
+            const control = new AbortController();
+            pending.set(data.attemptId, control);
+            const response = await upstream('/fixture-image', { body: JSON.stringify(data.body.json),
+                signal: AbortSignal.any([control.signal, init.signal].filter(Boolean)) });
+            chunks.set(data.attemptId, btoa(String.fromCharCode(...new Uint8Array(await response.arrayBuffer()))));
+            return Response.json({ result: { status: response.status, headers: Object.fromEntries(response.headers) } });
+        }
+        const chunk = chunks.get(data.attemptId);
+        if (!chunks.has(data.attemptId)) return upstream(url, init);
+        pending.delete(data.attemptId);
+        if (chunk) chunks.set(data.attemptId, null);
+        else chunks.delete(data.attemptId);
+        return Response.json({ result: chunk ? { chunk } : { done: true } });
+    };`;
+
 async function controlled(app, held = false) {
-    await app.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.feedbackRequests=[];window.feedbackAborted=false;window.feedbackSuccess=false;const feedbackFetch=window.fetch;window.fetch=async(url,options={})=>{if(String(url)==='/proxy'&&options.body){const body=JSON.parse(options.body);if(typeof body.prompt==='string'){feedbackRequests.push(body);const success=()=>new Response(JSON.stringify({data:[{b64_json:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII='}]}),{headers:{'Content-Type':'application/json'}});if(feedbackSuccess)return success();if(${held})return await new Promise((resolve,reject)=>{window.releaseFeedback=()=>resolve(success());options.signal.addEventListener('abort',()=>{feedbackAborted=true;reject(new DOMException('The operation was aborted','AbortError'))},{once:true})});return new Response(JSON.stringify({error:{message:${JSON.stringify(failure)}}}),{status:400,headers:{'Content-Type':'application/json'}});}}return feedbackFetch(url,options)};` });
+    await app.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.feedbackRequests=[];window.feedbackAborted=false;window.feedbackSuccess=false;const feedbackFetch=window.fetch;window.fetch=async(url,options={})=>{if(String(url)==='/fixture-image'&&options.body){const body=JSON.parse(options.body);if(typeof body.prompt==='string'){feedbackRequests.push(body);const success=()=>new Response(JSON.stringify({data:[{b64_json:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII='}]}),{headers:{'Content-Type':'application/json'}});if(feedbackSuccess)return success();if(${held})return await new Promise((resolve,reject)=>{window.releaseFeedback=()=>resolve(success());options.signal.addEventListener('abort',()=>{feedbackAborted=true;reject(new DOMException('The operation was aborted','AbortError'))},{once:true})});return new Response(JSON.stringify({error:{message:${JSON.stringify(failure)}}}),{status:400,headers:{'Content-Type':'application/json'}});}}return feedbackFetch(url,options)};${imageBridge}` });
     await reloadAppBrowser(app);
 }
 
@@ -57,7 +86,7 @@ test('failure feedback appears once in parameters and preserves complete modal d
         assert.equal(await app.evaluate(`document.querySelector('${retry}')?.innerText.trim()`), '重试');
         assert.equal(await app.evaluate(`document.querySelector('${panel} .node-failure-summary')?.checkVisibility() ?? false`), false);
         assert.equal(await app.evaluate("document.getElementById('failed-error').checkVisibility()"), false, 'only the concise failure and detail entry are shown');
-        assert.doesNotMatch(await app.evaluate(`document.querySelector('${section}').innerText`), /unbroken-error-token/);
+        assert.doesNotMatch(await app.evaluate(`document.querySelector('${section}').innerText`), /unbroken-error-id/);
         if (await app.evaluate("document.getElementById('modal-error').classList.contains('active')")) {
             await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
             await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
@@ -141,9 +170,9 @@ test('successful status never covers the original result operations or the param
 
 test('a genuinely incomplete batch says partially completed with its real progress and original failure details, then a complete attempt clears that presentation', { timeout: 45000 }, async () => {
     await withAppBrowser({ ...configuration, nodes: [{ ...generate('partial', 40, 180, 420), generationCount: 2 }], connections: [] }, async app => {
-        await app.send('Page.addScriptToEvaluateOnNewDocument', { source: "window.partialRequests=0;window.partialFail=true;const partialFetch=window.fetch;window.fetch=async(url,options={})=>{if(String(url)==='/proxy'&&options.body){const body=JSON.parse(options.body);if(typeof body.prompt==='string'){partialRequests++;if(partialFail&&partialRequests===1)return new Response(JSON.stringify({error:{message:'partial-provider-failure-detail'}}),{status:400,headers:{'Content-Type':'application/json'}});return new Response(JSON.stringify({data:[{b64_json:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII='}]}),{headers:{'Content-Type':'application/json'}});}}return partialFetch(url,options)};" });
+        await app.send('Page.addScriptToEvaluateOnNewDocument', { source: "window.partialRequests=0;window.partialFail=true;const partialFetch=window.fetch;window.fetch=async(url,options={})=>{if(String(url)==='/fixture-image'&&options.body){const body=JSON.parse(options.body);if(typeof body.prompt==='string'){partialRequests++;if(partialFail&&partialRequests===1)return new Response(JSON.stringify({error:{message:'partial-provider-failure-detail'}}),{status:400,headers:{'Content-Type':'application/json'}});return new Response(JSON.stringify({data:[{b64_json:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII='}]}),{headers:{'Content-Type':'application/json'}});}}return partialFetch(url,options)};" + imageBridge });
         await reloadAppBrowser(app); await open(app, 'partial');
-        await app.evaluate("const prompt=document.getElementById('partial-prompt');prompt.value='partial edited pending prompt';prompt.dispatchEvent(new Event('input',{bubbles:true}));prompt.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('[data-parameter-action=generate]').click()");
+        await app.evaluate("const prompt=document.querySelector('#partial textarea, #image-parameter-panel textarea, #partial-prompt'); if(!prompt) throw Error(document.querySelector('#image-parameter-panel').innerText); prompt.value='partial edited pending prompt';prompt.dispatchEvent(new Event('input',{bubbles:true}));prompt.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('[data-parameter-action=generate]').click()");
         await app.waitFor("partialRequests===2&&document.getElementById('partial-run-status').dataset.status==='completed'&&document.getElementById('btn-stop').disabled");
         assert.equal(await app.evaluate("document.getElementById('partial-run-status').textContent"), '部分完成');
         assert.equal(await app.evaluate("document.querySelector('#partial > .node-card-run-status:not([hidden])').textContent"), '部分完成 · 1/2');
@@ -154,6 +183,7 @@ test('a genuinely incomplete batch says partially completed with its real progre
         await app.waitFor("fetch('/api/storage/documents/session').then(r=>r.json()).then(r=>r.value.nodes.find(n=>n.id==='partial')?.generationRevision?.dirty===true)");
         await app.evaluate("document.querySelector('[data-parameter-action=close]').click()");
         await press(app, '#partial .node-concurrent-status-dot[data-status=failed]');
+        await app.evaluate("document.querySelector('#partial .node-concurrent-status-dot[data-status=failed]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))");
         assert.match(await app.evaluate("document.querySelector('.node-concurrent-status-error-popover:not(.hidden)').textContent"), /partial-provider-failure-detail/);
         await app.evaluate("document.querySelector('#partial > .node-card-run-status').click()");
         await app.waitFor(`document.querySelector('${toggle}')?.getAttribute('aria-expanded')==='true'`);
@@ -181,7 +211,7 @@ test('the parameter panel tracks individual images and retries just the failed s
         window.imageBatchRequests = [];
         window.releaseImageBatchRequest = [];
         window.fetch = async (url, options = {}) => {
-            if (String(url) !== '/proxy' || typeof options.body !== 'string') return originalFetch(url, options);
+            if (String(url) !== '/fixture-image' || typeof options.body !== 'string') return originalFetch(url, options);
             const request = JSON.parse(options.body);
             if (request.prompt !== ${JSON.stringify(id)}) return originalFetch(url, options);
             const index = imageBatchRequests.push(request) - 1;
@@ -195,7 +225,7 @@ test('the parameter panel tracks individual images and retries just the failed s
                         : Response.json({ data: [{ b64_json: images[imageIndex] }] }));
                 };
             });
-        };`;
+        };` + imageBridge;
     const failedSlot = `${section} [data-image-batch-slot="1"]`;
     const retry = `${failedSlot} [data-image-batch-retry]`;
     const errorDetails = `${failedSlot} button[data-image-batch-error]`;
@@ -207,6 +237,8 @@ test('the parameter panel tracks individual images and retries just the failed s
     const waitForStates = (app, expected) => app.waitFor(`JSON.stringify(${statuses})===${JSON.stringify(JSON.stringify(expected))}`);
 
     await withAppBrowser({ ...configuration, concurrentRequestMode: true, nodes: [{ ...generate(id, 40, 80, 320), generationCount: 3 }], connections: [] }, async app => {
+        await app.send('Page.addScriptToEvaluateOnNewDocument', { source: initScript });
+        await reloadAppBrowser(app);
         await open(app, id);
         await app.evaluate(`document.querySelector('${panel} [data-parameter-action=generate]').click()`);
         await app.waitFor('releaseImageBatchRequest.length===3');
@@ -240,7 +272,9 @@ test('the parameter panel tracks individual images and retries just the failed s
         assert.equal(await app.evaluate(`document.querySelector('${failedSlot}').innerText.includes('fixture failure for image 2')`), false);
         assert.equal(await app.evaluate(`document.querySelector('${errorDetails}')?.textContent`), '查看原因');
         await app.evaluate(`document.querySelector('${errorDetails}').scrollIntoView({block:'nearest'})`);
-        await press(app, errorDetails);
+        await app.evaluate(`document.querySelector('${errorDetails}').focus()`);
+        await app.send('Input.dispatchKeyEvent', { type: 'keyDown', ...enter, text: '\r' });
+        await app.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
         await app.waitFor("document.getElementById('modal-error').classList.contains('active')");
         assert.match(await app.evaluate("document.getElementById('error-modal-title').textContent"), /第 2 张/);
         const errorText = await app.evaluate("document.getElementById('error-modal-msg').innerText");
@@ -285,7 +319,7 @@ test('the parameter panel tracks individual images and retries just the failed s
         await press(app, preview);
         await app.waitFor("document.querySelector('.fullscreen-img-wrapper > img')?.naturalWidth>0");
         assert.equal(await app.evaluate(`document.querySelector('.fullscreen-img-wrapper > img').src===document.querySelector('${preview} img').src`), true);
-    }, { initScript });
+    });
 });
 
 for (const startOpen of [true, false]) {
@@ -387,6 +421,7 @@ test('waiting has no fabricated progress and the original reachable two-second c
         await delay(2150);
         await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...cancelPoint, button: 'left', clickCount: 1 });
         await app.waitFor("feedbackAborted&&document.getElementById('upstream-run-status')?.dataset.status==='aborted'&&document.getElementById('btn-stop').disabled");
+        assert.equal(await app.evaluate('feedbackRequests.length'), 1, 'cancellation never sends a replacement generation');
         await app.waitFor("document.querySelector('#image-parameter-panel .image-generation-batch [data-image-batch-slot=\"0\"][data-status=cancelled]')?.checkVisibility()");
         assert.match(await app.evaluate(`document.querySelector('${section}').innerText`), /已取消/);
         assert.equal(await app.evaluate("document.querySelector('#upstream .node-run-cancel-btn').checkVisibility()"), false);

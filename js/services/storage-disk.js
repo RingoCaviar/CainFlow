@@ -86,10 +86,10 @@ async function referenceMediaAsset(ownerType, ownerId, assetKey) {
     return response.ok;
 }
 
-async function removeMediaReference(ownerType, ownerId, assetKey) {
+async function removeMediaReference(ownerType, ownerId, assetKey, workflowGuard) {
     const response = await fetch('/api/storage/media-assets', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'unreference', ownerType, ownerId, assetKey })
+        body: JSON.stringify({ action: 'unreference', ownerType, ownerId, assetKey, workflowGuard })
     });
     return response.ok;
 }

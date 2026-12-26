@@ -561,6 +561,29 @@ class CanvasMcpServiceTests(unittest.TestCase):
                 self.assertEqual(canvas['revision'], created['revision'])
 
 
+    def test_run_saved_image_with_a_receipt_returns_safe_step_instead_of_resubmitting(self):
+        from backend.services import canvas_mcp_storage as storage
+        with running_server() as port:
+            initial = storage.create_saved_workflow()
+            identity = initial['workflowId']
+            rows = [{'id': step, 'type': 'ImageGenerate', 'prompt': 'offline', 'apiConfigId': 'm',
+                     'concurrentRequestStatus': {'total': 1, 'requests': [
+                         {'index': 0, 'status': 'failed', 'recovery': step,
+                          'error': 'https://private.invalid/failure?sig=fixture'}]}}
+                    for step in ('response', 'save', 'publish')]
+            saved = storage.save_saved_workflow(identity, initial['revision'], {**initial['document'], 'nodes': rows})
+            for stage, hint in [('response', '计费'), ('save', '本地保存'), ('publish', '发布')]:
+                with self.subTest(stage=stage):
+                    launched = self.call(port, 'run_workflow', {
+                        'workflowId': identity, 'revision': saved['revision'], 'nodeIds': [stage]})
+                    run = self.wait_for_run(port, identity, launched['runId'])
+                    self.assertEqual(run['status'], 'failed', run)
+                    self.assertNotIn('private.invalid', json.dumps(run))
+                    row, = run['nodeResults']
+                    self.assertEqual(row['nodeId'], stage)
+                    self.assertEqual(row['errorCode'], 'node_image_recovery_required')
+                    self.assertIn(hint, row['error'])
+
     def test_run_uses_saved_model_and_persists_generated_image_without_any_window(self):
         self._check_saved_image('openai')
 

@@ -86,9 +86,21 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
     const configurationMessage = configuration.querySelector('span');
     const configureModel = configuration.querySelector('button');
     scroll.append(configuration);
+    documentRef.addEventListener('cainflow:configure-provider-model', event => {
+        openModelSettings({ ...event.detail, onClose: () => { if (current) refreshNode(current.id); } });
+    });
     configureModel.addEventListener('click', () => {
         if (!current) return;
         const issue = getNodeModelConfigurationIssue({ state, node: current, documentRef });
+        if (issue?.selectModel) {
+            setGroup(current, 'model', { focus: true });
+            const picker = views.get(current).settingsPopup?.querySelector('.provider-picker');
+            if (picker) {
+                picker.open = true;
+                picker.querySelector('[data-choice]:not(:disabled)')?.focus();
+            }
+            return;
+        }
         openModelSettings({ ...issue?.target, onClose: () => { if (current) refreshNode(current.id); } });
     });
     const emptyPreviewContents = new WeakMap();
@@ -124,6 +136,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                 delete current.parameterRoot;
             } else store.append(current.parameterRoot);
         }
+        current?.el?.classList.remove('is-editing-image');
         current = null;
     }
     function close({ remember = true } = {}) {
@@ -340,7 +353,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         }
         const issue = getNodeModelConfigurationIssue({ state, node, documentRef });
         if (issue) {
-            updateEmptyContent(view.placeholder, node, view, name, issue.message, 'model', '配置生图模型');
+            updateEmptyContent(view.placeholder, node, view, name, issue.message, 'model', issue.selectModel ? '选择模型' : '配置生图模型');
         } else if (readImagePromptSource(state, node.id, getCachedOutputValue).active) {
             updateEmptyContent(view.placeholder, node, view, name, '使用上游已有提示词');
         } else if (!String(settings.prompt || '').trim()) {
@@ -380,7 +393,8 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             const settings = readImageGenerationSettings(node, documentRef);
             refreshGenerationEmptyContent(node, view, name, settings);
             const model = state.models.find(item => item.id === settings.apiConfigId);
-            const provider = getResolvedProviderForModel(model, state.providers, settings.providerId);
+            const provider = model ? getResolvedProviderForModel(model, state.providers, settings.providerId)
+                : state.providers.find(site => site.id === settings.providerId);
             const automaticLabel = value => !value || value === 'auto' ? '自动' : value;
             const resolutionLabel = settings.resolution === 'custom'
                 ? `${settings.customWidth || '自动'} × ${settings.customHeight || '自动'}`
@@ -526,9 +540,11 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                 const { question, questionSource, answerState, search, reuse, systemPrompt } = view.chat;
                 const modelButton = view.groupButtons.get('model');
                 const model = state.models.find(item => item.id === documentRef.getElementById(`${node.id}-apiconfig`)?.value);
-                const provider = getResolvedProviderForModel(model, state.providers, documentRef.getElementById(`${node.id}-provider`)?.value);
+                const providerId = documentRef.getElementById(`${node.id}-provider`)?.value;
+                const provider = model ? getResolvedProviderForModel(model, state.providers, providerId)
+                    : state.providers.find(site => site.id === providerId);
                 const modelName = model?.name || model?.modelId;
-                setText(modelButton, modelName || '模型与供应商');
+                setText(modelButton, [modelName || '模型与供应商', provider?.name].filter(Boolean).join(' · '));
                 const modelTitle = ['模型与供应商', modelName, provider?.name].filter(Boolean).join(' · ');
                 if (modelButton.title !== modelTitle) {
                     modelButton.title = modelTitle;
@@ -564,7 +580,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             }
             configuration.hidden = !issue;
             setText(configurationMessage, issue?.message || '');
-            setText(configureModel, isChat ? '配置对话模型' : '配置生图模型');
+            setText(configureModel, issue?.selectModel ? '选择模型' : isChat ? '配置对话模型' : '配置生图模型');
             generate.disabled = missingInput || disabledSource || !!issue || running || node.enabled === false
                 || (isChat && (node.isClone === true || needsQuestion))
                 || (node.type === 'VisualStyle' && (state.isRunning || state.runningNodeIds?.size > 0 || node.isClone))
@@ -623,6 +639,10 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         }
         footer.insertBefore(countSlot, generate);
         panel.dataset.nodeType = node.type;
+        const hasImagePeers = node.type === 'ImageGenerate' && [...state.nodes.values()]
+            .some(other => other !== node && other.type === node.type);
+        node.el.classList.toggle('is-editing-image', hasImagePeers);
+        panel.classList.toggle('has-image-peers', hasImagePeers);
         if (node.type === 'ImageMerge' || node.type === 'TextChat') feedback.setAttribute('role', 'status');
         else feedback.removeAttribute('role');
         panel.hidden = false;

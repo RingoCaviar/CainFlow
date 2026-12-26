@@ -191,6 +191,44 @@ test('saved MCP and Agent share protocol choices and never replace missing or de
     assert.equal(document.nodes[0].apiConfigId, 'old');
 });
 
+test('saved canvas edits restore the target binding and expose only its active parameters to Agent and MCP', async () => {
+    const providers = ['p', 'q'].map(id => ({ id, endpoint: 'https://' + id + '.invalid', apikey: 'fake-' + id,
+        modelAccess: { targets: ['generations', 'edits'].map(route => ({
+            operation: 'create', version: 1, protocolId: 'openai', authMethod: 'bearer',
+            url: 'https://' + id + '.invalid/v1/images/' + route
+        })) } }));
+    const models = providers.map(({ id }) => ({
+        id: id + '-model', modelId: 'same', name: 'same', taskType: 'image', providerIds: [id], providerId: id,
+        providerModelId: id, protocol: 'openai', protocolId: 'openai'
+    }));
+    const scope = { workflowId: 'image-drafts', revision: 'r1' };
+    const initial = { id: 'photo', type: 'ImageGenerate', prompt: '原提示词', apiConfigId: 'p-model', providerId: 'p',
+        quality: 'medium', resolution: '1K', aspect: '16:9' };
+    const document = { workflowId: scope.workflowId, nodes: [initial], connections: [] };
+    const { dispatch } = createSavedCanvasDocument({ document, revision: scope.revision, models, providers });
+    const change = (id, parameters = {}) => dispatch('edit_canvas', { ...scope, plan: { version: 1, steps: [
+        { id: 's', nodeId: 'photo', type: 'ImageGenerate', modelId: id + '-model', providerId: id, execute: false, parameters }
+    ] } });
+    await change('q', { resolution: '1K', aspect: '2:3', quality: 'high' });
+    const read = async () => (await dispatch('read_canvas', scope)).result.nodes[0];
+    assert.equal((await read()).parameters.quality, 'high');
+    await assert.rejects(change('p', { quality: 'retired' }), { code: 'edit_failed' });
+    assert.equal((await read()).providerId, 'q');
+    const { document: edited } = await change('p');
+    const agent = createPromptAgentCanvasAdapter({
+        state: { nodes: new Map([['photo', edited.nodes[0]]]), connections: [], selectedNodes: new Set(), models, providers },
+        serializeNodes: () => edited.nodes, getWorkflowId: () => scope.workflowId
+    });
+    for (const view of [await read(), agent.context(['photo']).nodes[0]]) {
+        assert.equal(view.parameters.aspect, '16:9');
+        assert.equal(view.parameters.resolution, '1K');
+        assert.equal(view.parameters.quality, 'medium');
+        assert.equal(view.parameters.prompt, '原提示词');
+        assert.doesNotMatch(JSON.stringify(view), /fake-|imageSizeDrafts/);
+    }
+    assert.deepEqual(document.nodes[0], initial);
+});
+
 test('saved Canvas MCP projects and validates OpenAI GIF frame and edit guide settings', async () => {
     const document = { workflowId: 'gif-workflow', connections: [], nodes: [
         { id: 'generate', type: 'ImageGenerate', apiConfigId: 'image', providerId: 'provider', prompt: '摇摆的树' }

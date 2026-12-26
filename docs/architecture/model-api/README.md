@@ -1,6 +1,6 @@
 # CainFlow 模型 API 架构规范
 
-**状态**　2026-12-24 新配置在供应商下添加模型，分别为对话、生图和视频选择[内置协议](../../../js/features/model-api/protocols/README.md)。启动时尝试导入旧配置。部分专用媒体、独立部署及未完成任务保留原执行路径。参见[迁移范围](migration.md)、[媒体任务](media-tasks.md)、[离线验收](testing.md)和 [ADR 0039](../../adr/0039-provider-first-api.md)。
+**状态**　2026-12-24 新配置在供应商下添加模型，分别为对话、生图和视频选择[内置协议](../../../js/features/model-api/protocols/README.md)。启动时按原供应商导入配置并清理无有效供应商的模型。对话、生图、视频仅运行已发布且已授权的用途协议。参见[迁移范围](migration.md)、[媒体任务](media-tasks.md)、[离线验收](testing.md)和 [ADR 0039](../../adr/0039-provider-first-api.md)。
 
 **接入目标**　在供应商下添加原始模型 ID，为各用途选择协议。复用已有编码、认证和交付方式的站点差异只需[协议文件和离线样本](../../../js/features/model-api/protocols/README.md)。无需维护逐模型规格表。只有现有适配器无法表示的交互才扩展适配器，新增业务语义或传输方式须先说明现有契约的限制。
 
@@ -63,7 +63,7 @@ Resolver、执行策略、聚合器、媒体准备、轮询与诊断是内部协
 
 | 身份 | 作用域 |
 |---|---|
-| `providerModelId`、用途 → `deploymentId` | 供应商内模型及用途确定唯一部署。同名模型不合并。旧独立部署仍可读取 `logicalModelId` 绑定 |
+| `providerModelId`、用途 → `deploymentId` | 供应商内模型及用途确定唯一部署。同名模型不合并。历史部署绑定仅用于导入及核对 |
 | `providerId`、`upstreamModelId` | 服务方及该部署发送给上游的模型名或接入点，别名保持原样 |
 | `endpointId`、`protocolId`、`profileId` | 已授权入口、编解码协议族、绑定的能力配置 |
 | `executionId` → `requestId` → `attemptId` | 业务执行、逻辑请求、单次网络尝试。重试只换尝试身份 |

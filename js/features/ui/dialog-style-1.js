@@ -118,6 +118,7 @@ export function openDialogStyle1({
     actions,
     cancelActionId = 'cancel',
     submitActionId = 'confirm',
+    submitInput = null,
     labelledBy = `${id}-title`,
     documentRef = document,
     signal = null
@@ -162,7 +163,7 @@ export function openDialogStyle1({
                         ${normalizedInput.autofocus ? 'data-dialog-style-1-input-autofocus="true"' : ''}
                     />
                 </label>` : ''}
-                ${note ? `<p class="dialog-style-1-note" data-dialog-style-1-note="true">${escapeHtml(note)}</p>` : ''}
+                ${note || submitInput ? `<p class="dialog-style-1-note" data-dialog-style-1-note="true" aria-live="polite">${escapeHtml(note)}</p>` : ''}
             </div>
             <div class="dialog-style-1-footer">
                 ${actionButtons}
@@ -237,6 +238,34 @@ export function openDialogStyle1({
                 showRejectFeedback();
             });
         }
+        if (inputTarget && submitInput) {
+            const feedback = dialog.querySelector('[data-dialog-style-1-note]');
+            inputTarget.addEventListener('input', () => {
+                if (feedback.textContent !== note) feedback.textContent = note;
+            });
+        }
+        const act = async actionId => {
+            if (actionId === submitActionId && submitInput && inputTarget) {
+                if (inputTarget.readOnly) return;
+                const isCurrent = () => dialogState.get(id)?.resolve === resolve;
+                const submit = dialog.querySelector(`[data-dialog-style-1-action="${submitActionId}"]`);
+                inputTarget.readOnly = true;
+                if (submit) submit.disabled = true;
+                try {
+                    await submitInput(inputTarget.value, isCurrent);
+                } catch (error) {
+                    if (!isCurrent()) return;
+                    dialog.querySelector('[data-dialog-style-1-note]').textContent = error.message;
+                    inputTarget.readOnly = false;
+                    if (submit) submit.disabled = false;
+                    inputTarget.focus();
+                    inputTarget.select();
+                    return;
+                }
+                if (!isCurrent()) return;
+            }
+            resolveDialog({ id, documentRef, actionId });
+        };
         dialog.onkeydown = (event) => {
             if (event.key === 'Escape') {
                 event.preventDefault();
@@ -248,21 +277,20 @@ export function openDialogStyle1({
                 && !event.isComposing
             ) {
                 event.preventDefault();
-                resolveDialog({ id, documentRef, actionId: submitActionId });
+                void act(submitActionId);
             }
         };
-        getSurfaceCoordinator(documentRef)?.registerEscape(dialog, dialog.onkeydown);
+        const surfaces = getSurfaceCoordinator(documentRef);
+        surfaces?.registerEscape(dialog, dialog.onkeydown);
         dialog.onclick = (event) => {
             const button = event.target.closest('[data-dialog-style-1-action]');
             if (!button) return;
             event.preventDefault();
-            resolveDialog({
-                id,
-                documentRef,
-                actionId: button.getAttribute('data-dialog-style-1-action') || cancelActionId
-            });
+            void act(button.getAttribute('data-dialog-style-1-action') || cancelActionId);
         };
 
+        // Restore a reused dialog's interactivity before focusing its safe action.
+        if (dialog.inert) surfaces?.refresh();
         const autofocusInput = dialog.querySelector('[data-dialog-style-1-input-autofocus="true"]');
         const focusTarget = autofocusInput
             || dialog.querySelector('[data-dialog-style-1-autofocus="true"]')

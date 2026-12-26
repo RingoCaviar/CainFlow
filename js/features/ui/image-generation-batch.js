@@ -1,3 +1,4 @@
+import { needsNewGeneration } from '../execution/image-recovery.js';
 import { getCanonicalImageList } from '../execution/execution-data-utils.js';
 
 const statusLabels = {
@@ -66,17 +67,19 @@ export function createImageGenerationBatchView({ node, documentRef, retryImage, 
                     aria-haspopup="dialog" hidden>查看原因</button>
                 <button type="button" class="image-generation-batch-retry" data-image-batch-retry hidden>重试</button>
             </div>
-        </div>`;
+        </div>
+        <div class="image-generation-batch-note" data-image-recovery hidden></div>`;
         const name = `第 ${index + 1} 张`;
         const nameLabel = row.querySelector('.image-generation-batch-name');
         setText(nameLabel, name);
         const preview = row.querySelector('[data-image-batch-preview]');
         preview.setAttribute('aria-label', `预览${name}图片`);
         const retry = row.querySelector('[data-image-batch-retry]');
+        const recovery = row.querySelector('[data-image-recovery]');
         retry.setAttribute('aria-label', `重试${name}图片`);
         const error = row.querySelector('[data-image-batch-error]');
         error.setAttribute('aria-label', `查看原因（${name}）`);
-        const slot = { row, nameLabel, preview, retry, error, image: preview.querySelector('img'), status: row.querySelector('.image-generation-batch-status'), source: '' };
+        const slot = { row, nameLabel, preview, retry, error, recovery, image: preview.querySelector('img'), status: row.querySelector('.image-generation-batch-status'), source: '' };
         preview.addEventListener('click', () => {
             const available = rows.filter(item => item.source);
             const activeIndex = available.indexOf(slot);
@@ -88,6 +91,11 @@ export function createImageGenerationBatchView({ node, documentRef, retryImage, 
         error.addEventListener('click', () => {
             if (error.hidden) return;
             const requests = node.data?.concurrentRequestStatus?.requests;
+            const request = requests?.[index];
+            if (request?.priorFailure) {
+                openError(name, `首次失败\n${request.priorFailure}\n\n本次结果\n${request.error || '已恢复'}`);
+                return;
+            }
             if (requests?.length === 1 && node.executionFailure && openRunError()) return;
             openError(name, requests?.[index]?.error || node.executionFailure?.message || '本次请求没有返回图片。');
         });
@@ -149,6 +157,8 @@ export function createImageGenerationBatchView({ node, documentRef, retryImage, 
             const label = single && status === 'running' ? '正在生成 1 张图片'
                 : single && status === 'completed' ? '已生成 1 张图片' : statusLabels[status];
             setText(slot.status, label);
+            if (request.priorFailure && status === 'completed') slot.status.title = request.priorFailure;
+            else slot.status.removeAttribute('title');
             setHidden(slot.nameLabel, single);
             setHidden(slot.error, status !== 'failed');
             if (single && !slot.status.hasAttribute('aria-live')) slot.status.setAttribute('aria-live', 'polite');
@@ -168,7 +178,13 @@ export function createImageGenerationBatchView({ node, documentRef, retryImage, 
                 else slot.image.removeAttribute('src');
             }
             setHidden(slot.preview, !source);
-            const retryable = retryableStatuses.has(status);
+            const summary = request.recovery && retryableStatuses.has(status) ? request.error?.split('\n', 2).join(' ') : '';
+            setText(slot.recovery, summary);
+            setHidden(slot.recovery, !summary);
+            const retryable = retryableStatuses.has(status) && !needsNewGeneration(request);
+            const action = request.deliveryStage ? '恢复交付' : '重试';
+            setText(slot.retry, action);
+            slot.retry.setAttribute('aria-label', action + `第 ${index + 1} 张图片`);
             hasRetryableSlot ||= retryable;
             setHidden(slot.retry, !retryable);
             const disabled = blocked || retrying || !hasRetryRecord;

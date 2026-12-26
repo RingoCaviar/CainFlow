@@ -201,24 +201,22 @@
     max-width: 100vw;
     max-height: none;
     left: 0;
+    /* Keep the close target over the canvas from the first frame of entry. */
     translate: calc(-100% - 24px) 0;
-    transition: translate var(--surface-panel-duration, 160ms) var(--surface-entry-easing, ease-out);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--surface-panel-duration, 160ms) var(--surface-entry-easing, ease-out);
 }
 
 .help-panel {
     border-left: 0;
     font-family: var(--font);
-    opacity: 0;
-    pointer-events: none;
 }
 
 .help-panel.active,
 .drawer-left.active,
 #workflow-sidebar.active {
     translate: none;
-}
-
-.help-panel.active {
     opacity: 1;
     pointer-events: auto;
 }
@@ -814,6 +812,28 @@ body.workflow-sidebar-resizing * {
     font-size: 11px;
     line-height: 1;
     white-space: nowrap;
+}
+
+.workflow-save-retry {
+    flex: 0 0 auto;
+    border: 1px solid currentColor;
+    border-radius: 5px;
+    padding: 5px 6px;
+    font: inherit;
+    font-size: 11px;
+    color: var(--text-main);
+    background: var(--workflow-card-bg);
+    cursor: pointer;
+}
+
+.workflow-save-retry:hover,
+.workflow-save-retry:focus-visible {
+    background: var(--workflow-card-hover-bg);
+}
+
+.workflow-save-retry:disabled {
+    opacity: 0.6;
+    cursor: progress;
 }
 
 .workflow-dirty-dot {

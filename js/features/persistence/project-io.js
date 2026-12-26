@@ -3,6 +3,7 @@ import { confirmAction } from '../ui/app-dialogs.js';
  * 负责工作流项目的导入导出与恢复加载，是前端项目 IO 的统一入口。
  */
 import { normalizeModelConfig, normalizeProviderType } from '../execution/provider-request-utils.js';
+import { boundProviderModels, splitProviderModels } from '../settings/provider-import.js';
 import { normalizeNodeDefaults } from '../../core/state.js';
 import { cleanupElementResources } from '../../core/common-utils.js';
 import {
@@ -140,7 +141,9 @@ export function createProjectIoApi({
 
     function normalizeStoredModels(models = [], providers = []) {
         const providersById = new Map(providers.map((provider) => [provider.id, provider]));
-        return models.map((model, index) => normalizeModelConfig(model, index, providersById));
+        const rows = boundProviderModels(models, providers)
+            .map((model, index) => normalizeModelConfig(model, index, providersById));
+        return splitProviderModels(rows, providers).models;
     }
 
     function exportWorkflow() {
@@ -190,7 +193,7 @@ export function createProjectIoApi({
                     groups: Array.isArray(importedData.groups) ? importedData.groups : [],
                     notes: Array.isArray(importedData.notes) ? importedData.notes : [],
                     providers: state.providers,
-                    models: state.models,
+                    models: boundProviderModels(state.models, state.providers),
                     modelLibrary: state.modelLibrary,
                     modelMigration: state.modelMigration,
                     nodeDefaults: normalizeNodeDefaults(currentState.nodeDefaults || state.nodeDefaults),
@@ -276,38 +279,10 @@ export function createProjectIoApi({
                 return false;
             }
             const data = migrateLegacyWorkflowData(JSON.parse(raw));
-                if (data.apiConfigs && Array.isArray(data.apiConfigs)) {
-                    const newProviders = [];
-                    const newModels = [];
-                    data.apiConfigs.forEach((cfg) => {
-                        const provId = 'prov_' + Math.random().toString(36).substr(2, 9);
-                        newProviders.push({
-                            id: provId,
-                            name: cfg.name + ' (授权配置)',
-                            type: normalizeProviderType(cfg.type, { endpoint: cfg.endpoint }),
-                            apikey: cfg.apikey || '',
-                            endpoint: cfg.endpoint || ''
-                        });
-                        newModels.push(normalizeModelConfig({
-                            id: cfg.id,
-                            name: cfg.name,
-                            modelId: cfg.model || '',
-                            providerIds: [provId],
-                            providerId: provId,
-                            protocol: cfg.protocol || cfg.type
-                        }, newModels.length, newProviders));
-                    });
-                    state.providers = newProviders;
-                    state.models = newModels;
-                } else {
-                    if (data.providers) {
-                        const normalizedProviders = data.providers.map((provider, index) => normalizeStoredProvider(provider, index));
-                        state.providers = normalizedProviders;
-                    }
-                    if (data.models) {
-                        state.models = normalizeStoredModels(data.models, state.providers);
-                    }
-                }
+            if (data.providers) {
+                state.providers = data.providers.map(normalizeStoredProvider);
+            }
+            state.models = normalizeStoredModels(data.models, state.providers);
             state.modelLibrary = data.modelLibrary;
             state.modelMigration = data.modelMigration;
             state.nodeDefaults = normalizeNodeDefaults(data.nodeDefaults);

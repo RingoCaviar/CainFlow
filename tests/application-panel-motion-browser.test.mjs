@@ -60,11 +60,11 @@ test('application drawers, dialogs and menus respect the live system and both us
         const surfaces = [
             ['#btn-history', '#history-sidebar', '#btn-close-history', 'translate', 160],
             ['#btn-asset-kit', '#asset-kit-drawer', '#asset-kit-close', 'translate', 160],
-            ['#btn-toggle-workflow', '#workflow-sidebar', '#btn-close-workflow', 'translate', 160],
-            ['#btn-toggle-statistics', '#statistics-sidebar', '#btn-close-statistics', 'translate', 160],
-            ['#btn-toggle-cache', '#cache-sidebar', '#btn-close-cache', 'translate', 160],
+            ['#btn-toggle-workflow', '#workflow-sidebar', '#btn-close-workflow', 'opacity', 160],
+            ['#btn-toggle-statistics', '#statistics-sidebar', '#btn-close-statistics', 'opacity', 160],
+            ['#btn-toggle-cache', '#cache-sidebar', '#btn-close-cache', 'opacity', 160],
             ['#btn-logs', '#log-drawer', '#btn-close-logs', 'translate', 160],
-            ['#btn-help', '#help-panel', '#btn-close-help', 'translate', 160],
+            ['#btn-help', '#help-panel', '#btn-close-help', 'opacity', 160],
             ['#btn-prompt-library', '.prompt-library-panel', '#btn-close-prompt-library', 'surface-appear', 160],
             ['#btn-settings', '#settings-modal .modal-panel', '#settings-close', 'surface-appear', 160],
             ['#btn-prompt-agent', '#prompt-agent-panel', '#btn-close-prompt-agent', 'surface-appear', 160],
@@ -120,7 +120,7 @@ test('application drawers, dialogs and menus respect the live system and both us
                     assert.ok(await app.evaluate("!document.querySelector('#prompt-agent-references').checkVisibility()"));
                 }
                 await click(app, close);
-                if (name === 'translate') {
+                if (name === 'translate' || name === 'opacity') {
                     await app.waitFor('document.querySelector(' + JSON.stringify(selector) + ').getAnimations().length === 0');
                 }
             }

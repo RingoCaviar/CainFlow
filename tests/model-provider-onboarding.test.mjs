@@ -6,6 +6,7 @@ import { buildOpenAiVideoRequest, resolveProviderUrl } from '../js/features/exec
 import { requestMedia } from '../js/features/execution/provider-access.js';
 import { videoParameters } from '../js/features/execution/media-input-plan.js';
 import { createImageRequestPlan } from '../js/features/execution/image-request-plan.js';
+import { buildOpenAiImageEditFormData } from '../js/features/execution/openai-image-edit-form.js';
 import { readImageGenerationSettings } from '../js/nodes/image-generation-settings.js';
 import { previewCutover, commitCutover } from '../js/features/settings/model-cutover.js';
 import { createChatRequestPlan, requestChatCompletion } from '../js/features/execution/chat-request-plan.js';
@@ -13,7 +14,7 @@ import { createPromptAgentModelReply } from '../js/features/prompt-agent/prompt-
 import { startCainflowServer } from './helpers/browser-theme-fixture.mjs';
 import { startRelay, alias, prompt, answer, route } from './fixtures/model-api/relay.mjs';
 
-async function runSaved(base, token, node = { id: 'chat', type: 'TextChat', apiConfigId: 'text', providerId: 'relay', prompt }) {
+async function runSaved(base, token, node = { id: 'chat', type: 'TextChat', apiConfigId: 'text-relay', providerId: 'relay', prompt }) {
     async function call(method, args) {
         const response = await fetch(base + '/api/canvas-mcp/call', {
             method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
@@ -67,6 +68,7 @@ test('adding a compatible relay through settings routes desktop, Agent and saved
     const bridge = createHttpBridge(fetchRef);
     const sessionUrl = app.baseUrl + '/api/storage/documents/session';
     let state = session;
+    Object.assign(state.models[0], { providerId: 'prior', providerModelId: 'local-prior', protocolId: 'openai-chat' });
     async function save() {
         const response = await fetch(sessionUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ value: state }) });
@@ -76,19 +78,21 @@ test('adding a compatible relay through settings routes desktop, Agent and saved
     assert.deepEqual(await commitCutover(state, previewCutover(state, listUrl), bridge, save), []);
     const original = structuredClone(state.models[0].modelApi.bindings.prior);
 
-    // Add only provider data and a binding to the existing logical model.
     state.providers.push({ id: 'relay', name: 'Blue', type: 'openai', endpoint: origin + route, autoComplete: false });
-    state.models[0].providerIds.push('relay');
+    state.models.push({ ...state.models[0], id: 'text-relay', providerId: 'relay', providerIds: ['relay'],
+        providerModelId: 'local-relay' });
     const preview = previewCutover(state, listUrl, 'relay');
     assert.deepEqual(preview.batches.map(b => b.providerId), ['relay']);
     assert.deepEqual(await commitCutover(state, preview, bridge, save, 'fixture-relay'), []);
     await app.restart();
     state = (await (await fetch(sessionUrl)).json()).value;
     assert.doesNotMatch(JSON.stringify(state), /fixture-prior|fixture-relay/);
-    const model = state.models[0], provider = state.providers[1];
-    assert.deepEqual(model.modelApi.bindings.prior, original);
+    const [prior, model] = state.models, provider = state.providers[1];
+    assert.deepEqual(prior.modelApi.bindings.prior, original);
+    assert.equal(model.modelApi.bindings.prior, undefined);
     const binding = model.modelApi.bindings.relay;
-    const planFor = selected => createChatRequestPlan({ model, provider: selected, messages: [{ role: 'user', content: prompt }] });
+    const planFor = selected => createChatRequestPlan({ model: selected === provider ? model : prior,
+        provider: selected, messages: [{ role: 'user', content: prompt }] });
     const agent = () => createPromptAgentModelReply({ model, providers: state.providers, providerId: provider.id,
         message: prompt, searchSettings: { mode: 'off' }, fetchRef });
     for (const delivery of ['complete', 'stream']) {
@@ -122,10 +126,7 @@ test('adding a compatible relay through settings routes desktop, Agent and saved
     assert.ok(calls.every(call => call.path === route && call.authorized));
 
     // Both sites expose the exact same upstream alias. Only the stable selection decides the destination.
-    const models = state.providers.map(({ id }) => ({
-        ...model, providerModelId: 'local-' + id, providerId: id, providerIds: [id],
-        name: 'Displayed alias', protocolId: 'openai-chat'
-    }));
+    const models = state.models.map(row => ({ ...row, name: 'Displayed alias' }));
     const selection = { providerId: 'relay', providerModelId: 'local-relay', taskType: 'chat' };
     const options = { selection, models, providers: state.providers, messages: [{ role: 'user', content: prompt }] };
     const scoped = createChatRequestPlan(options);
@@ -163,6 +164,68 @@ test('adding a compatible relay through settings routes desktop, Agent and saved
     assert.equal(calls.at(-1).path, '/v1/chat/completions');
     assert.ok(calls.at(-1).authorized);
 });
+test('the provider gateway delivers the image JSON and edit form exactly as configured', {
+    skip: process.platform !== 'win32', timeout: 45000
+}, async t => {
+    const { calls, origin } = await startRelay(t);
+    const app = await startCainflowServer();
+    t.after(() => app.stop());
+    const fetchRef = (path, init) => {
+        assert.equal(path, '/api/model/bridge');
+        return fetch(app.baseUrl + path, { ...init, headers: { ...init.headers, Origin: app.baseUrl } });
+    };
+    const model = { id: 'row', name: '测试生图', modelId: alias, taskType: 'image', providerId: 'relay',
+        providerIds: ['relay'], providerModelId: 'local', protocol: 'openai', protocolId: 'openai' };
+    const session = { providers: [{ id: 'relay', type: 'openai', endpoint: origin, name: 'Fixture' }], models: [model] };
+    const save = async () => (await fetch(app.baseUrl + '/api/storage/documents/session', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: session })
+    })).ok;
+    const plan = previewCutover(session, site => site.endpoint + '/v1/models', 'relay');
+    await commitCutover(session, plan, createHttpBridge(fetchRef), save, 'fixture-relay', { guided: true, atomic: true });
+    const [provider] = session.providers;
+    const settings = { resolution: '2K', aspect: '16:9', quality: 'xhigh', moderation: 'low', background: 'opaque',
+        protocolParams: { output_format: 'webp', output_compression: 80 } };
+    const send = async inputs => {
+        const options = { model: session.models[0], provider, prompt, inputs, settings: structuredClone(settings) };
+        const request = createImageRequestPlan(options);
+        const body = request.edit ? await buildOpenAiImageEditFormData(request.buildBody(), inputs, alias,
+            async () => new Blob([png], { type: 'image/png' })) : JSON.stringify(request.buildBody());
+        const response = await requestMedia(fetchRef, provider, request.url, 'create', {
+            selectedProtocol: options.model.protocolId, method: 'POST', body });
+        assert.equal(response.status, 200);
+        await response.json();
+        return request.preview();
+    };
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+    const expected = { model: alias, prompt, n: 1, size: '2048x1152', quality: 'xhigh', moderation: 'low',
+        background: 'opaque', output_format: 'webp', output_compression: 80 };
+    const preview = await send({});
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].method, 'POST');
+    assert.equal(calls[0].path, '/v1/images/generations');
+    assert.match(calls[0].contentType, /^application\/json\b/i);
+    assert.deepEqual(calls[0].body, preview.requestBody);
+    assert.deepEqual(calls[0].body, expected);
+    await send({ image: ['data:image/png;base64,' + png.toString('base64')] });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].method, 'POST');
+    assert.equal(calls[1].path, '/v1/images/edits');
+    assert.match(calls[1].contentType, /^multipart\/form-data;\s*boundary=/i);
+    const form = Object.fromEntries(Object.entries(expected).map(([name, value]) => [name, [String(value)]]));
+    assert.deepEqual(calls[1].body, { ...form, image: [{ type: 'image/png', bytes: png.toString('base64') }] });
+    const ref = 'data:image/png;base64,' + png.toString('base64');
+    await send({ image: [ref, ref], mask: ref });
+    const file = { type: 'image/png', bytes: png.toString('base64') };
+    assert.equal(calls[2].path, '/v1/images/edits');
+    assert.deepEqual(calls[2].body, { ...form, 'image[]': [file, file], mask: [file] });
+    assert.ok(calls.every(c => c.authorized && c.site === 'relay'));
+    assert.equal(calls.length, 3);
+    await assert.rejects(send({ params: { output_compression: 110 } }), /output_compression/);
+    await assert.rejects(send({ image: Array(17).fill(ref) }), /16/);
+    await assert.rejects(send({ params: { output_format: 'jpeg', background: 'transparent' } }), /透明背景/);
+    assert.equal(calls.length, 3);
+});
+
 test('same model on two origins keeps video refusals, polls and image submissions separate across restart', {
     skip: process.platform !== 'win32', timeout: 60000
 }, async t => {
@@ -240,7 +303,7 @@ test('same model on two origins keeps video refusals, polls and image submission
         const prior = site === 'prior';
         const start = calls.length;
         for (const invalid of [{ ...image, providerId: '' }, { ...video, providerId: 'deleted' },
-            { ...image, providerId: prior ? 'relay' : 'prior' }, { ...image, quality: 'hd' },
+            { ...image, providerId: prior ? 'relay' : 'prior' }, { ...image, quality: 'invalid-quality' },
             { ...video, protocolParams: { duration: '15s' } }]) {
             assert.equal((await run(invalid)).status, 'failed');
             assert.equal(calls.length, start);

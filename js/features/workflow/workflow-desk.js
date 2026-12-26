@@ -875,6 +875,7 @@ export function createWorkflowDesk({
     async function show(selection) {
         const generation = ++activationGeneration;
         let target = await resolveSelection(selection);
+        if (!target) return Object.freeze({ status: 'superseded', snapshot: currentSnapshot });
         if (target?.identityOwnership === 'ambiguous') {
             throw new WorkflowIdentityOwnershipError(undefined, { workflowId: target.workflowId });
         }

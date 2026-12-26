@@ -7,11 +7,9 @@ import { requestMedia, checkMediaRejection, isUncertainDelivery } from './provid
  * 这里集中处理“创建任务 -> 轮询任务 -> 恢复任务 -> 写回节点状态”的链路，
  * 避免把各供应商的异步细节继续堆在 execution-core.js 里。
  */
-import { hasOriginalFileInput, originalFileRequestHeaders } from '../workflow/file-import.js';
+import { hasOriginalFileInput } from '../workflow/file-import.js';
 import {
-    buildDoubaoVideoRequest,
     buildOpenAiVideoRequest,
-    buildUnifiedVideoRequest,
     extractAsyncImageResult,
     extractAsyncImageStatus,
     extractAsyncImageTaskId,
@@ -23,9 +21,6 @@ import {
     getResolvedProviderIdForModel,
     resolveProviderUrl
 } from './provider-request-utils.js';
-import { getProtocolSnapshot } from './protocols/index.js';
-import { ARK_VIDEO_PROTOCOL_ID, compileVideoProtocol, isDeclaredVideoProtocol } from './protocols/video-protocol-compiler.js';
-import { buildMultipartFormData } from './protocols/multipart-transport-adapter.js';
 import { getPrimaryTextInput } from './execution-data-utils.js';
 import { escapeHtml } from '../../core/common-utils.js';
 import { getVideoResultSource, hasDeliveredVideo } from '../media/video/video-result-persistence.js';
@@ -99,7 +94,6 @@ export function createAsyncMediaExecutionApi({
     fetchRef = fetch,
     addLog,
     recordNodeRequest = () => {},
-    getProxyHeaders,
     classifyProviderError,
     logRequestToPanel,
     formatProxyErrorMessage,
@@ -256,7 +250,7 @@ export function createAsyncMediaExecutionApi({
     function downloadTaskVideo(node, url, apiCfg, modelCfg, signal) {
         return downloadGeneratedVideo(url, {
             signal, provider: apiCfg, executionId: node.data?.mediaTaskBinding?.executionId,
-            selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined
+            selectedProtocol: modelCfg.protocolId
         });
     }
 
@@ -350,36 +344,6 @@ export function createAsyncMediaExecutionApi({
         return `<div><strong>视频创建响应</strong></div>${lines.join('')}<div style="margin-top:6px;color:var(--text-dim);">创建完成后将继续自动轮询视频状态。</div>`;
     }
 
-    function getVideoProxyHeaders(url, method, extraHeaders = {}) {
-        return getProxyHeaders(url, method, {
-            ...extraHeaders,
-            'x-proxy-timeout': String(getVideoRequestTimeoutSeconds(state))
-        });
-    }
-
-    async function buildVideoRequestPayload(protocolPlan, requestBody) {
-        if (!protocolPlan || protocolPlan.create.encoding !== 'multipart') {
-            return JSON.stringify(requestBody);
-        }
-        return buildMultipartFormData(protocolPlan.create.fields);
-    }
-
-    function compileDeclaredVideoPlan(apiCfg, modelCfg, protocol, parameters = {}, inputs = {}, queryOnly = false) {
-        if (modelCfg?.providerModelId) return null;
-        const declarativeProtocol = getProtocolSnapshot(protocol);
-        if (!isDeclaredVideoProtocol(declarativeProtocol)) return null;
-        return compileVideoProtocol({
-            protocol: declarativeProtocol,
-            endpoint: apiCfg.endpoint,
-            autoComplete: apiCfg.autoComplete,
-            modelId: modelCfg.modelId,
-            parameters,
-            inputs,
-            apiKey: apiCfg.modelAccess === undefined ? apiCfg.apikey : '',
-            queryOnly
-        });
-    }
-
     async function pollVideoGeneration({
         node,
         apiCfg,
@@ -388,7 +352,6 @@ export function createAsyncMediaExecutionApi({
         videoId,
         signal,
         prompt,
-        protocolPlan = null,
         projectUpdates = true
     }) {
         const intervalMs = 10000;
@@ -412,17 +375,11 @@ export function createAsyncMediaExecutionApi({
                 throw abortError;
             }
 
-            const url = protocolPlan ? protocolPlan.queryUrl(videoId) : resolveProviderUrl(apiCfg, modelCfg, 'video', {
+            const url = resolveProviderUrl(apiCfg, modelCfg, 'video', {
                 action: 'query',
                 videoId
             });
             const requestBody = null;
-            const headers = apiCfg.modelAccess !== undefined ? {} : getVideoProxyHeaders(url, 'GET', {
-                ...originalFileRequestHeaders(node, state),
-                ...(protocolPlan?.create.headers || { Authorization: `Bearer ${apiCfg.apikey}` }),
-                Accept: 'application/json',
-                ...(protocolPlan ? {} : { 'Content-Type': 'application/json' })
-            });
 
             logRequestToPanel(
                 `视频轮询请求: ${modelCfg.name} (${attempt}/${maxAttempts})`,
@@ -444,7 +401,7 @@ export function createAsyncMediaExecutionApi({
             const pollResult = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                 const response = await polling.query(({ signal }) => requestMedia(fetchRef, apiCfg, url, 'poll', {
                     executionId: node.data?.mediaTaskBinding?.executionId,
-                    selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined, method: 'POST', headers, signal
+                    selectedProtocol: modelCfg.protocolId, method: 'GET', signal
                 }));
 
                 if (!response.ok) {
@@ -493,13 +450,11 @@ export function createAsyncMediaExecutionApi({
             });
             if (!pollResult) continue;
             const { result } = pollResult;
-            const returnedId = modelCfg.providerModelId && extractVideoTaskId(result, protocol);
+            const returnedId = extractVideoTaskId(result, protocol);
             if (returnedId && returnedId !== videoId) throw new Error('视频查询返回的任务 ID 与原任务不匹配。');
-            const status = protocolPlan ? protocolPlan.parseStatus(result) : extractVideoStatus(result, protocol);
+            const status = extractVideoStatus(result, protocol);
             taskStatus(node, status);
-            const extracted = protocolPlan
-                ? { url: protocolPlan.parseResultUrl(result), revisedPrompt: '' }
-                : extractVideoResult(result, protocol);
+            const extracted = extractVideoResult(result, protocol);
             const videoUrlMeta = classifyVideoUrlForLog(extracted.url);
 
             const pollingStatus = formatVideoPollingStatus({
@@ -516,15 +471,13 @@ export function createAsyncMediaExecutionApi({
                 onNodeResultUpdated(node.id);
             }
 
-            const completedStatuses = protocolPlan?.asyncTask?.completedStatuses || ['completed', 'succeeded', 'success'];
-            const failedStatuses = protocolPlan?.asyncTask?.failedStatuses || ['failed', 'error', 'cancelled', 'canceled'];
+            const completedStatuses = ['completed', 'succeeded', 'success'];
+            const failedStatuses = ['failed', 'error', 'cancelled', 'canceled'];
             if (failedStatuses.includes(status)) {
-                const detail = protocol === ARK_VIDEO_PROTOCOL_ID ? String(result?.error?.message || '').trim() : '';
-                throw new Error(`视频生成失败，当前状态：${status}${detail ? `。${detail}` : ''}`);
+                throw new Error(`视频生成失败，当前状态为 ${status}`);
             }
-            if (completedStatuses.includes(status) || (!modelCfg.providerModelId && extracted.url)) {
+            if (completedStatuses.includes(status)) {
                 let finalUrl = extracted.url;
-                if (protocol === ARK_VIDEO_PROTOCOL_ID && !finalUrl) throw new Error('方舟视频任务已完成，但未返回视频下载链接。');
                 if (finalUrl) {
                     addLog('info', `视频结果链接: ${modelCfg.name} (${attempt}/${maxAttempts})`, `已识别为${videoUrlMeta.label}`, {
                         videoId,
@@ -594,12 +547,6 @@ export function createAsyncMediaExecutionApi({
                 action: 'query',
                 imageTaskId
             });
-            const headers = apiCfg.modelAccess !== undefined ? {} : getProxyHeaders(url, 'GET', {
-                ...originalFileRequestHeaders(node, state),
-                Authorization: `Bearer ${apiCfg.apikey}`,
-                Accept: 'application/json',
-                'Content-Type': 'application/json'
-            });
 
             logRequestToPanel(
                 `图片异步轮询请求: ${modelCfg.name} (${attempt}/${maxAttempts})`,
@@ -621,7 +568,7 @@ export function createAsyncMediaExecutionApi({
             const result = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                 const response = await polling.query(({ signal }) => requestMedia(fetchRef, apiCfg, url, 'poll', {
                     executionId: node.data?.mediaTaskBinding?.executionId,
-                    selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined, method: 'POST', headers, signal
+                    selectedProtocol: modelCfg.protocolId, method: 'GET', signal
                 }));
 
                 if (!response.ok) {
@@ -778,12 +725,6 @@ export function createAsyncMediaExecutionApi({
             try {
                 concurrentRequestStatus?.markRequestStatus?.(index, 'running');
                 const requestBody = requestPlan.buildBody();
-                const headers = apiCfg.modelAccess !== undefined ? {} : getProxyHeaders(url, 'POST', {
-                    ...originalFileRequestHeaders(node, state),
-                    Authorization: `Bearer ${apiCfg.apikey}`,
-                    'Content-Type': 'application/json',
-                    Accept: 'application/json'
-                });
 
                 logRequestToPanel(
                     generationCount > 1 ? `图片异步请求发送: ${modelCfg.name} (${index + 1}/${generationCount})` : `图片异步请求发送: ${modelCfg.name}`,
@@ -804,9 +745,9 @@ export function createAsyncMediaExecutionApi({
                 };
                 const createResultPayload = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                     const response = await requestMedia(fetchRef, apiCfg, url, 'create', {
+                        retries: state.autoRetry ? parseInt(state.maxRetries, 10) : 0,
                         executionId,
-                        selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined, method: 'POST',
-                        headers,
+                        selectedProtocol: modelCfg.protocolId, method: 'POST',
                         body: JSON.stringify(requestBody),
                         signal
                     });
@@ -1072,7 +1013,7 @@ export function createAsyncMediaExecutionApi({
         signal?.throwIfAborted();
         // A transient URL can still be displayed by older workflows. Provider tasks
         // must have a durable result before publishing or advancing the success time.
-        if (model.providerModelId && (keys.length !== blobs.length || keys.some(key => !key))) {
+        if (keys.length !== blobs.length || keys.some(key => !key)) {
             throw Object.assign(new Error('视频已写入保存目录，节点资产保存失败。请使用原任务恢复。'), { deliveryStage: 'save' });
         }
         return keys;
@@ -1099,10 +1040,6 @@ export function createAsyncMediaExecutionApi({
             || documentRef.getElementById(`${nodeId}-param-prompt`)?.value
             || documentRef.getElementById(`${nodeId}-prompt`)?.value
             || '').trim();
-        const protocolPlan = compileDeclaredVideoPlan(apiCfg, modelCfg, protocol, {
-            ...(node.data?.protocolParams || {}),
-            ...(prompt ? { prompt } : {})
-        }, {}, true);
         const responseArea = documentRef.getElementById(`${nodeId}-response`);
         const downloadBtn = documentRef.getElementById(`${nodeId}-download-video`);
         const resumeBtn = documentRef.getElementById(`${nodeId}-resume-video`);
@@ -1126,7 +1063,6 @@ export function createAsyncMediaExecutionApi({
                 videoId,
                 signal,
                 prompt,
-                protocolPlan
             });
             if (finalResult.videoUrl) {
                 updateVideoGenerationStatus(nodeId, `下载中：任务 ${videoId} 已完成，正在缓存视频...`, 'progress');
@@ -1213,12 +1149,9 @@ export function createAsyncMediaExecutionApi({
         if (!modelCfg || !apiCfg || !videoId) throw new Error('持久任务 identity 无法由当前模型配置恢复');
         const protocol = getEffectiveProtocol(modelCfg, apiCfg);
         const prompt = String(sourceNode.data?.prompt || sourceNode.data?.protocolParams?.prompt || '').trim();
-        const protocolPlan = compileDeclaredVideoPlan(apiCfg, modelCfg, protocol, {
-            ...(sourceNode.data?.protocolParams || {}), ...(prompt ? { prompt } : {})
-        }, {}, true);
         const node = { ...sourceNode, data: { ...sourceNode.data } };
         const result = await pollVideoGeneration({
-            node, apiCfg, modelCfg, protocol, videoId, signal, prompt, protocolPlan, projectUpdates: false
+            node, apiCfg, modelCfg, protocol, videoId, signal, prompt, projectUpdates: false
         });
         return result.videoBlob || taskDownload(node, (downloadSignal = signal) =>
             downloadTaskVideo(node, result.videoUrl, apiCfg, modelCfg, downloadSignal));
@@ -1271,37 +1204,15 @@ export function createAsyncMediaExecutionApi({
         const useVideoSizeParam = protocolParams.size !== undefined;
         const videoDuration = protocolParams.duration ?? '';
         const videoLoop = protocolParams.loop === true;
-        const enhancePrompt = protocolParams.enhance_prompt;
-        const enableUpsample = protocolParams.enable_upsample;
-        const doubaoResolution = protocolParams.resolution;
-        const doubaoDuration = protocolParams.duration;
-        const doubaoCameraFixed = protocolParams.camera_fixed;
-        const doubaoGenerateAudio = protocolParams.generate_audio;
-        const doubaoWatermark = protocolParams.watermark;
-        const doubaoSeed = protocolParams.seed;
         const generationCountValue = controls.generationCount ?? 1;
         const generationCount = Math.max(1, parseInt(generationCountValue, 10) || 1);
         const offset = batchIndex == null
             ? submittedTasks(node).filter(task => task.executionId === executionId).length
             : batchIndex * generationCount;
         const protocol = getEffectiveProtocol(modelCfg, apiCfg);
-        const normalizedModelId = String(modelCfg.modelId || '').toLowerCase();
 
-        if (apiCfg.modelAccess === undefined && !apiCfg.apikey) throw new Error('API 提供商密钥未配置');
-        if (!prompt.trim() && protocol !== ARK_VIDEO_PROTOCOL_ID) throw new Error('请输入提示词');
-        if (protocol === 'doubao-video') {
-            const durationValue = parseInt(doubaoDuration, 10);
-            const minDuration = normalizedModelId.includes('seedance-1-5-pro') ? 4 : 2;
-            if (!Number.isFinite(durationValue) || durationValue < minDuration || durationValue > 12) {
-                throw new Error(`豆包视频时长不符合要求：当前模型只支持 ${minDuration}-12 秒`);
-            }
-            if (doubaoSeed !== '') {
-                const seedValue = parseInt(doubaoSeed, 10);
-                if (!Number.isFinite(seedValue) || seedValue < 0) {
-                    throw new Error('豆包视频种子必须为空或大于等于 0，不能传 -1');
-                }
-            }
-        }
+        if (!apiCfg.modelAccess) throw new Error('请在设置中检查供应商连接和密钥。');
+        if (!prompt.trim()) throw new Error('请输入提示词');
 
         const results = [];
         const cachedVideoBlobs = [];
@@ -1313,35 +1224,9 @@ export function createAsyncMediaExecutionApi({
         if (downloadBtn) downloadBtn.disabled = true;
 
         for (let index = 0; index < generationCount; index += 1) {
-            const protocolPlan = compileDeclaredVideoPlan(apiCfg, modelCfg, protocol, { ...protocolParams, prompt }, executionInputs);
-            const url = protocolPlan?.create.url || resolveProviderUrl(apiCfg, modelCfg, 'video', { action: 'create' });
-            const useSizeParam = (protocol === 'veo-unified' || protocol === 'veo-openai') && useVideoSizeParam;
-            const requestBody = protocolPlan?.create.body || (protocol === 'veo-openai'
-                ? buildOpenAiVideoRequest({ modelCfg, prompt, aspectRatio: aspect, useSizeParam, duration: videoDuration, loop: videoLoop, inputs: executionInputs })
-                : (protocol === 'doubao-video'
-                    ? buildDoubaoVideoRequest({
-                        modelCfg,
-                        prompt,
-                        aspectRatio: aspect,
-                        resolution: doubaoResolution,
-                        duration: doubaoDuration,
-                        cameraFixed: doubaoCameraFixed,
-                        generateAudio: doubaoGenerateAudio,
-                        watermark: doubaoWatermark,
-                        seed: doubaoSeed,
-                        inputs: executionInputs
-                    })
-                    : buildUnifiedVideoRequest({ modelCfg, prompt, aspectRatio: aspect, useSizeParam, duration: videoDuration, loop: videoLoop, enhancePrompt, enableUpsample, inputs: executionInputs })));
-            const headers = apiCfg.modelAccess !== undefined ? {} : getVideoProxyHeaders(url, 'POST', {
-                ...originalFileRequestHeaders(node, state),
-                ...(protocolPlan ? {
-                    ...protocolPlan.create.headers,
-                    ...(protocolPlan.create.encoding === 'multipart' ? { 'Content-Type': null } : {})
-                }
-                : {
-                    Authorization: `Bearer ${apiCfg.apikey}`
-                })
-            });
+            const url = resolveProviderUrl(apiCfg, modelCfg, 'video', { action: 'create' });
+            const requestBody = buildOpenAiVideoRequest({ modelCfg, prompt, aspectRatio: aspect,
+                useSizeParam: useVideoSizeParam, duration: videoDuration, loop: videoLoop, inputs: executionInputs });
 
             logRequestToPanel(
                 generationCount > 1 ? `视频请求发送: ${modelCfg.name} (${index + 1}/${generationCount})` : `视频请求发送: ${modelCfg.name}`,
@@ -1364,9 +1249,8 @@ export function createAsyncMediaExecutionApi({
             const createResultPayload = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                 const response = await requestMedia(fetchRef, apiCfg, url, 'create', {
                     executionId,
-                    selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined, method: 'POST',
-                    headers,
-                    body: await buildVideoRequestPayload(protocolPlan, requestBody),
+                    selectedProtocol: modelCfg.protocolId, method: 'POST',
+                    body: JSON.stringify(requestBody),
                     signal
                 });
 
@@ -1387,7 +1271,7 @@ export function createAsyncMediaExecutionApi({
 
                 receivedSuccess = true;
                 const createResult = await parseJsonResponseOrThrow(response, createResponseContext);
-                const videoId = protocolPlan ? protocolPlan.parseTaskId(createResult) : extractVideoTaskId(createResult, protocol);
+                const videoId = extractVideoTaskId(createResult, protocol);
                 if (!videoId) throw new Error('视频创建成功，但接口没有返回任务 ID');
                 return {
                     createResult,
@@ -1395,7 +1279,7 @@ export function createAsyncMediaExecutionApi({
                     responseStatus: response.status
                 };
             }, { nodeType: 'VideoGenerate' }).catch(error => {
-                if (!modelCfg.providerModelId || (!receivedSuccess && !isUncertainDelivery(error))) throw error;
+                if (!receivedSuccess && !isUncertainDelivery(error)) throw error;
                 // A broken bridge or unreadable acknowledgement may hide a billable job.
                 const delivery = receivedSuccess ? 'response_received' : error.delivery;
                 tasks.push(rememberMediaTask(node, undefined, modelCfg, apiCfg, offset + index, executionId, delivery));
@@ -1454,7 +1338,6 @@ export function createAsyncMediaExecutionApi({
                 videoId: createSummary.videoId || videoId,
                 signal,
                 prompt,
-                protocolPlan
             });
             const cachedVideoBlob = await saveVideoGenerationToHistory(taskNode, finalResult, modelCfg, signal, apiCfg);
             cachedVideoBlobs.push(cachedVideoBlob);

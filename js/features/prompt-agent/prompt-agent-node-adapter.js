@@ -270,8 +270,18 @@ export function createPromptAgentNodeAdapter({
         const dataChanged = node.apiConfigId !== model.id || node.providerId !== provider.id;
         // The normal node change handlers rebuild protocol controls before the
         // plan is validated against the selected model's actual parameters.
-        if (modelChanged) writeValue(node, 'apiconfig', model.id);
-        if (modelChanged || providerChanged) writeValue(node, 'provider', provider.id);
+        const modelSelect = getPromptAgentControl(documentRef, node, `${node.id}-apiconfig`);
+        const siteSelect = getPromptAgentControl(documentRef, node, `${node.id}-provider`);
+        if ((modelChanged || providerChanged) && model?.providerModelId && modelSelect?.options && siteSelect?.options) {
+            // The picker mounts only one site's options. Commit the validated
+            // pair together so no intermediate selection can activate a draft.
+            modelSelect.replaceChildren(new Option(model.name || model.modelId, model.id, true, true));
+            siteSelect.replaceChildren(new Option(provider.name || provider.id, provider.id, true, true));
+            modelSelect.dispatchEvent(createEvent('change'));
+        } else {
+            if (modelChanged) writeValue(node, 'apiconfig', model.id);
+            if (modelChanged || providerChanged) writeValue(node, 'provider', provider.id);
+        }
         node.apiConfigId = model.id;
         node.providerId = provider.id;
         node.data ||= {};

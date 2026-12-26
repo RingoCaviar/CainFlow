@@ -5,13 +5,14 @@ import { createExecutionCoreApi } from '../js/features/execution/execution-core.
 import { createPromptAgentNodeAdapter } from '../js/features/prompt-agent/prompt-agent-node-adapter.js';
 import { createPromptAgentExecutionAdapter } from '../js/features/prompt-agent/prompt-agent-execution-adapter.js';
 import { orderInputConnections } from '../js/nodes/reference-image-ports.js';
-import { createProxyHeadersGetter } from '../js/services/api-client.js';
+import { protocolCatalog } from '../js/features/model-api/index.js';
 import '../js/features/execution/protocols/openai.js';
+import '../js/features/execution/protocols/google.js';
 import '../js/features/execution/protocols/agnesimage.js';
 
 function createImageRequestHarness({
     captureOnly = false, generationCount = 1, concurrent = false, modelId = 'image-model', protocolParams = {},
-    protocol = 'openai', provider = {}
+    protocol = 'openai', provider = {}, getImageAsset
 } = {}) {
     const node = { id: 'image-generate', type: 'ImageGenerate', apiConfigId: 'model', data: { protocolParams }, enabled: true };
     const elements = new Map(Object.entries({
@@ -29,15 +30,27 @@ function createImageRequestHarness({
     let capturedBody;
     const requests = [];
     const remoteImages = new Map();
+    const binding = { providerId: 'provider', providerIds: ['provider'], providerModelId: 'image-slot',
+        taskType: 'image', protocolId: protocol, protocol };
     const state = {
             concurrentRequestMode: concurrent,
             nodes: new Map([[node.id, node]]),
             connections: [],
-            models: [{ id: 'model', name: 'Image model', modelId, taskType: 'image', protocol, providerIds: ['provider'] }],
-            providers: [{ id: 'provider', name: 'OpenAI', endpoint: 'https://api.openai.com/v1', apikey: '<REDACTED>', type: 'openai', ...provider }],
+            models: [{ id: 'model', name: 'Image model', modelId, ...binding }],
+            providers: [{ id: 'provider', name: 'OpenAI', endpoint: 'https://api.openai.com/v1', modelAccess: { targets: [] }, type: 'openai', ...provider }],
         };
+    const site = state.providers[0];
+    for (const operation of protocol === 'google' ? ['create'] : ['create', 'edit']) {
+        if (!protocolCatalog.get(protocol) || !URL.canParse(site.endpoint)) break;
+        site.modelAccess.targets.push({ operation: 'create', deploymentId: 'd', endpointId: operation,
+            protocolId: protocol, version: 1, authMethod: protocolCatalog.get(protocol).auth,
+            url: protocolCatalog.mediaUrl(state.models[0], site, 'image', operation) });
+    }
+    const pending = new Set();
     const api = createExecutionCoreApi({
         state,
+        getImageAsset,
+        getActiveWorkflowId: () => 'offline-workflow',
         nodeConfigs: {},
         documentRef: {
             getElementById: (id) => elements.get(id) || null,
@@ -46,14 +59,30 @@ function createImageRequestHarness({
         windowRef: { requestAnimationFrame: (callback) => callback() },
         fetchRef: async (_url, options) => {
             if (remoteImages.has(_url)) return new Response(remoteImages.get(_url));
-            capturedBody = options.body;
-            requests.push(new Request('http://localhost/proxy', options));
-            if (captureOnly) throw new Error('stop after request capture');
-            return Response.json({ data: [{ b64_json: 'cmVzdWx0' }] });
+            assert.equal(_url, '/api/model/bridge');
+            const { action, data } = JSON.parse(options.body);
+            if (action !== 'open') {
+                if (action === 'read' && pending.delete(data.attemptId)) {
+                    const result = protocol === 'google'
+                        ? { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'cmVzdWx0' } }] } }] }
+                        : { data: [{ b64_json: 'cmVzdWx0' }] };
+                    return Response.json({ result: { chunk: btoa(JSON.stringify(result)) } });
+                }
+                return Response.json({ result: { done: true } });
+            }
+            const target = site.modelAccess.targets.find(t => t.endpointId === data.endpointId);
+            const form = data.body.multipart;
+            const body = form ? Buffer.from(form, 'base64') : JSON.stringify(data.body.json);
+            const request = new Request(target.url, { method: data.method, body,
+                headers: { 'content-type': data.body.contentType || 'application/json' } });
+            if (captureOnly) capturedBody = form ? await request.clone().formData() : body;
+            requests.push(request);
+            if (captureOnly) return Response.json({ error: { code: 'request_captured' } });
+            pending.add(data.attemptId);
+            return Response.json({ result: { status: 200, headers: { 'content-type': 'application/json' } } });
         },
         showToast: () => {},
         addLog: () => {},
-        getProxyHeaders: createProxyHeadersGetter(() => state),
         classifyProviderError: () => ({ message: 'stop after request capture' }),
         logRequestToPanel: () => {},
         fitNodeToContent: () => {},
@@ -67,48 +96,36 @@ function createImageRequestHarness({
     return { api, node, state, elements, requests, remoteImages, get capturedBody() { return capturedBody; } };
 }
 
-test('Seedream sends ordered references and explicit false on the same Ark JSON endpoint', async () => {
-    const { loadBuiltInProtocols } = await import('../js/features/execution/protocols/index.js');
+// Check the offline encoder separately from the set of protocols available to send.
+async function seedreamBody(modelId, images, resolution, values) {
+    const { buildSeedreamRequest } = await import('../js/features/execution/seedream.js');
+    const { getProtocolSnapshot, loadBuiltInProtocols } = await import('../js/features/execution/protocols/index.js');
+    const { resolveDeclarativeProtocolVariant } = await import('../js/features/execution/protocols/declarative-protocol-schema.js');
     await loadBuiltInProtocols();
-    const { api, node, requests, elements } = createImageRequestHarness({
-        protocol: 'seedream', modelId: 'doubao-seedream-5-5-261028',
-        provider: { endpoint: 'https://ark.example.test/api/v3' },
-        protocolParams: { watermark: 'false', output_format: 'png' }
-    });
-    elements.get('image-generate-resolution').value = '1.5K';
+    const { configuration } = resolveDeclarativeProtocolVariant(getProtocolSnapshot('seedream'), modelId);
+    return buildSeedreamRequest({ model: { modelId }, variantId: modelId, prompt: '保留主体并改变背景',
+        resolution, images, parameters: configuration.parameters, values });
+}
+
+test('Seedream adapter preserves ordered references and explicit false', async () => {
     const images = ['https://img.example.test/a.png', 'https://img.example.test/b.png'];
-    await api.nodeHandlers.ImageGenerate(node, { referenceImages: images }, new AbortController().signal);
-    assert.equal(requests.length, 1);
-    assert.equal(Buffer.from(requests[0].headers.get('x-target-url-b64'), 'base64url').toString(), 'https://ark.example.test/api/v3/images/generations');
-    assert.deepEqual(await requests[0].json(), {
+    const body = await seedreamBody('doubao-seedream-5-5-261028', images, '1.5K', { watermark: 'false', output_format: 'png' });
+    assert.deepEqual(body, {
         model: 'doubao-seedream-5-5-261028', prompt: '保留主体并改变背景', size: '1.5K',
         image: images, output_format: 'png', watermark: false
     });
 });
 
-test('a legacy OpenAI model on official Ark exposes its selected Seedream profile and sends the endpoint ID', async () => {
-    const { imageParameterCapabilities } = await import('../js/features/prompt-agent/prompt-agent-model.js');
-    const { api, node, requests, state, elements } = createImageRequestHarness({
-        protocol: 'openai', modelId: 'ep-test', provider: {
-            endpoint: 'ark.cn-beijing.volces.com/api/v3/images/edits', autoComplete: false
-        }
-    });
-    await (await import('../js/features/execution/protocols/index.js')).loadBuiltInProtocols();
-    state.models[0].seedreamModelId = 'doubao-seedream-4-0-260415';
-    const projection = imageParameterCapabilities(state.models[0], state.providers[0]);
-    assert.equal(projection.maxReferences, 14);
-    assert.deepEqual(projection.parameters.protocolParams.properties.optimize_prompt_mode.enum, ['', 'standard', 'fast']);
-    elements.get('image-generate-resolution').value = '4K';
+test('an endpoint hostname cannot supersede an explicitly selected protocol', async () => {
+    const { api, node, requests, state } = createImageRequestHarness({ protocol: 'openai', modelId: 'ep-test',
+        provider: { endpoint: 'https://ark.example.test/api/v3' } });
+    state.models[0].seedreamModelId = 'doubao-seedream-5-0-flash-260915';
     await api.nodeHandlers.ImageGenerate(node, {}, new AbortController().signal);
-    const body = await requests[0].json();
-    assert.equal(Buffer.from(requests[0].headers.get('x-target-url-b64'), 'base64url').toString(),
-        'https://ark.cn-beijing.volces.com/api/v3/images/generations');
-    assert.equal(body.model, 'ep-test');
-    assert.equal(body.size, '4K');
-    assert.ok(!Object.hasOwn(body, 'image'));
+    assert.equal(requests[0].url, 'https://ark.example.test/api/v1/images/generations');
+    assert.equal((await requests[0].json()).model, 'ep-test');
 });
 
-test('restoring an OpenAI image config preserves its Seedream profile and routes each bound provider independently', async () => {
+test('restoring an OpenAI image config preserves its Seedream profile and requires a single provider before execution', async () => {
     const { normalizeModelConfig, resolveProviderUrl } = await import('../js/features/execution/provider-request-utils.js');
     const ark = { id: 'ark', endpoint: 'ark.cn-beijing.volces.com' };
     const relay = { id: 'relay', endpoint: 'https://my.example.test/v1' };
@@ -118,26 +135,22 @@ test('restoring an OpenAI image config preserves its Seedream profile and routes
             providerIds, seedreamModelId: 'doubao-seedream-5-0-pro-260628' }, 0, [ark, relay]);
         assert.equal(model.protocol, 'openai');
         assert.equal(model.seedreamModelId, 'doubao-seedream-5-0-pro-260628');
-        assert.equal(resolveProviderUrl(ark, model, 'image', options), 'https://ark.cn-beijing.volces.com/api/v3/images/generations');
-        assert.equal(resolveProviderUrl(relay, model, 'image', options), 'https://my.example.test/v1/images/edits');
+        assert.throws(() => resolveProviderUrl(ark, model, 'image', options), /供应商/);
+        assert.throws(() => resolveProviderUrl(relay, model, 'image', options), /供应商/);
     }
 });
 
 test('Seedream enforces both generations of reference limits and rejects malformed image data before sending', async () => {
     for (const [modelId, limit] of [['doubao-seedream-4-0-260415', 14], ['doubao-seedream-5-0-flash-260915', 10]]) {
-        const { api, node, elements, requests } = createImageRequestHarness({ protocol: 'seedream', modelId });
-        elements.get('image-generate-resolution').value = '';
         const references = Array.from({ length: limit }, (_, i) => 'https://images.example.test/' + i);
-        const run = referenceImages => api.nodeHandlers.ImageGenerate(node, { referenceImages }, new AbortController().signal);
-        await run(references);
-        assert.deepEqual((await requests[0].json()).image, references);
+        const run = images => seedreamBody(modelId, images, '', {});
+        assert.deepEqual((await run(references)).image, references);
         await assert.rejects(run([...references, references[0]]), /参考图/);
         await assert.rejects(run(['data:image/png;base64,!!!!']), /参考图/);
         await assert.rejects(run(['https://']), /参考图/);
         const bmp = Buffer.alloc(58);
         bmp.write('BM'); bmp.writeUInt32LE(40, 14); bmp.writeUInt32LE(1, 18); bmp.writeUInt32LE(1, 22);
         await assert.rejects(run(['data:image/bmp;base64,' + bmp.toString('base64')]), /尺寸/);
-        assert.equal(requests.length, 1);
     }
 });
 
@@ -155,9 +168,8 @@ test('Seedream model IDs, file formats, safety identifier, optimization and size
     const png = await readFile(new URL('./fixtures/reference-red.png', import.meta.url));
     const image = 'data:image/png;base64,' + png.toString('base64');
     for (const [modelId, fast, output, preset] of variants) {
-        const { api, node, elements, requests } = createImageRequestHarness({ protocol: 'seedream', modelId,
-            protocolParams: { optimize_prompt_mode: fast ? 'fast' : 'standard', response_format: 'url',
-                ...(output ? { output_format: 'jpeg', safety_identifier: 'session-01' } : {}) } });
+        const values = { optimize_prompt_mode: fast ? 'fast' : 'standard', response_format: 'url',
+            ...(output ? { output_format: 'jpeg', safety_identifier: 'session-01' } : {}) };
         const size = resolution => resolveImageRequestSize({ protocol: 'seedream', modelId, resolution });
         for (const value of seedreamModels[modelId].sizes) assert.equal(size(value).resolution, value);
         assert.throws(() => size(output ? '4K' : '1.5K'));
@@ -169,10 +181,8 @@ test('Seedream model IDs, file formats, safety identifier, optimization and size
         else assert.throws(() => custom(3840, 2160));
         const aspect = resolveDesiredAgentAspect({ protocol: 'seedream', modelId, aspectRatio: '8:1' });
         assert.equal(aspect.customWidth, 8 * aspect.customHeight);
-        elements.get('image-generate-resolution').value = preset;
-        const run = referenceImages => api.nodeHandlers.ImageGenerate(node, { referenceImages }, new AbortController().signal);
-        await run([image]);
-        const body = await requests[0].json();
+        const run = images => seedreamBody(modelId, images, preset, values);
+        const body = await run([image]);
         assert.equal(body.image, image);
         assert.equal(body.model, modelId);
         assert.equal(body.optimize_prompt_options.mode, fast ? 'fast' : 'standard');
@@ -182,55 +192,22 @@ test('Seedream model IDs, file formats, safety identifier, optimization and size
         assert.equal(body.safety_identifier, output ? 'session-01' : undefined);
         await assert.rejects(run(['data:image/png;base64,AAAA']), /参考图/);
         if (!fast) {
-            node.data.protocolParams.optimize_prompt_mode = 'fast';
+            values.optimize_prompt_mode = 'fast';
             await assert.rejects(run([]), /优化/);
         }
-        assert.equal(requests.length, 1);
     }
 });
 
-test('Seedream preview uses the same ordered body as execution and excludes credentials', async () => {
-    const { createImageRequestPlan } = await import('../js/features/execution/image-request-plan.js');
-    const plan = createImageRequestPlan({
-        model: { modelId: 'doubao-seedream-5-5-261028', protocol: 'seedream' },
-        provider: { endpoint: 'https://ark.example.test/api/v3', apikey: 'local-preview-secret' },
-        prompt: '改变背景', inputs: { referenceImages: ['https://img.example.test/first', 'https://img.example.test/second'] },
-        settings: { resolution: 'custom', customWidth: '3840', customHeight: '2160', protocolParams: { watermark: false } }
-    });
-    const preview = plan.preview();
-    assert.deepEqual(preview.requestBody, plan.buildBody());
-    assert.equal(preview.requestBody.size, '3840x2160');
-    assert.equal(preview.requestBody.watermark, false);
-    assert.equal(preview.url, 'https://ark.example.test/api/v3/images/generations');
-    assert.ok(!JSON.stringify(preview).includes('local-preview-secret'));
-});
-
-test('Seedream sends model and endpoint IDs without a matching capability profile', async () => {
-    const { imageParameterCapabilities } = await import('../js/features/prompt-agent/prompt-agent-model.js');
-    const { getModelConfigurationIssue } = await import('../js/features/execution/model-configuration-readiness.js');
-    const { loadBuiltInProtocols } = await import('../js/features/execution/protocols/index.js');
-    await loadBuiltInProtocols();
-
+test('unpublished image protocols are rejected in preview and execution before any network activity', async () => {
     for (const modelId of ['doubao-seedream-5-0-260128', 'ep-no-version', 'custom-image-alias', 'constructor', 'ep-legacy-openai']) {
-        const { node, api, requests, elements, state } = createImageRequestHarness({ modelId,
-            protocol: modelId === 'ep-legacy-openai' ? 'openai' : modelId === 'constructor' ? '' : 'seedream',
-            provider: { endpoint: 'ark.cn-beijing.volces.com/api/v3' },
-            protocolParams: { response_format: 'b64_json', watermark: 'false' } });
-        const [model] = state.models;
-        const [provider] = state.providers;
-        const configurationIssue = getModelConfigurationIssue({ model, providers: [provider], taskType: 'image' });
-        const projection = imageParameterCapabilities(model, provider);
-        elements.get('image-generate-resolution').value = '3K';
+        const { node, api, requests } = createImageRequestHarness({ modelId, protocol: 'seedream' });
+        assert.throws(() => api.buildNodeRequestPreview(node.id), /供应商.*协议/);
+        await assert.rejects(api.nodeHandlers.ImageGenerate(node, {}, new AbortController().signal), /供应商.*协议/);
+        assert.equal(requests.length, 0);
         const references = Array.from({ length: 15 }, (_, index) => `https://img.example.test/reference-${index}.png`);
-
-        await api.nodeHandlers.ImageGenerate(node, { referenceImages: references }, new AbortController().signal);
-
-        assert.equal(configurationIssue, null);
-        assert.equal(projection.maxReferences, undefined);
-        assert.deepEqual(projection.parameters.protocolParams.properties.response_format.enum, ['', 'url', 'b64_json']);
-        assert.equal(requests.length, 1);
-        assert.deepEqual(await requests[0].json(), { model: modelId, size: '3K', image: references,
-            prompt: '保留主体并改变背景', response_format: 'b64_json', watermark: false });
+        const fields = { response_format: 'b64_json', watermark: 'false' };
+        assert.deepEqual(await seedreamBody(modelId, references, '3K', fields), { model: modelId, size: '3K',
+            image: references, prompt: '保留主体并改变背景', response_format: 'b64_json', watermark: false });
     }
 });
 
@@ -250,7 +227,7 @@ test('Seedream blocks incompatible protocol overrides before sending', async t =
     t.after(() => clearProtocolOverride('seedream'));
     setProtocolOverride('seedream', { protocolId: 'seedream', baseSchemaVersion: 99, revision: 1,
         config: { id: 'seedream', label: '未来配置' } });
-    await assert.rejects(run(), /更新版本/);
+    await assert.rejects(run(), /供应商.*协议/);
     assert.equal(requests.length, 0);
 });
 
@@ -265,7 +242,7 @@ test('OpenAI image edit uploads multiple references using the official image[] m
                 'data:image/png;base64,c2Vjb25k',
             ],
         }, new AbortController().signal),
-        /stop after request capture/,
+        /request_captured/,
     );
 
     assert.ok(harness.capturedBody instanceof FormData);
@@ -294,7 +271,7 @@ test('OpenAI image edit uploads multiple references using the official image[] m
     });
     await assert.rejects(agent.applyAndGenerate({ targetNodeId: node.id, prompt: '按两张参考图生成',
         referenceImages: [{ sourceNodeId: 'source-1' }, { sourceNodeId: 'source-0' }]
-    }), /stop after request capture/);
+    }), /request_captured/);
     const wireBody = await harness.requests.at(-1).formData();
     assert.deepEqual(await Promise.all(wireBody.getAll('image[]').map((image) => image.text())), ['second', 'first']);
 });
@@ -316,7 +293,7 @@ for (const concurrent of [false, true]) {
         assert.equal(node.generationCompletedCount, 2);
         assert.equal(requests.length, 2);
         for (const request of requests) {
-            assert.equal(Buffer.from(request.headers.get('x-target-url-b64'), 'base64url').toString(),
+            assert.equal(request.url,
                 'https://api.openai.com/v1/images/edits');
             assert.match(request.headers.get('content-type'), /^multipart\/form-data; boundary=/);
             const form = await request.formData();
@@ -368,6 +345,170 @@ test('OpenAI edits upload all previewed images from an old numbered input', asyn
     assert.deepEqual(await Promise.all(form.getAll('image[]').map(image => image.text())), ['first', 'second']);
 });
 
+test('preview reads a released image batch in connection and original order without executing a node', async () => {
+    const images = ['first', 'second', 'third'].map(value => `data:image/png;base64,${Buffer.from(value).toString('base64')}`);
+    const assets = new Map([['media:b', images[0]], ['media:a', images[1]], ['media:c', images[2]]]);
+    const { api, node, requests, state } = createImageRequestHarness({
+        modelId: 'gpt-image-2.5-sunburst', getImageAsset: async key => assets.get(key)
+    });
+    const source = { id: 'source', type: 'ImageGenerate', enabled: true, executionMode: 'freeze',
+        data: { imageMemoryReleased: true, imageCount: 2, mediaAssetKeys: ['media:b', 'media:a'] } };
+    const second = { id: 'second', type: 'ImageGenerate', enabled: true,
+        data: { imageMemoryReleased: true, imageCount: 1, mediaAssetKeys: ['media:c'] } };
+    for (const [index, upstream] of [second, source].entries()) {
+        state.nodes.set(upstream.id, upstream);
+        state.connections.push({ type: 'image', order: 1 - index,
+            from: { nodeId: upstream.id, port: 'image' }, to: { nodeId: node.id, port: 'referenceImages' } });
+    }
+    const before = structuredClone([source, second, state.connections]);
+    const preview = await api.buildNodeRequestPreview(node.id);
+    assert.match(preview.url, /images\/edits$/);
+    assert.equal(preview.contentType, 'multipart/form-data');
+    assert.deepEqual(preview.requestBody.reference_images, images);
+    assert.deepEqual([source, second, state.connections], before);
+    assert.equal(requests.length, 0);
+    await api.nodeHandlers.ImageGenerate(node, { referenceImages: images }, new AbortController().signal);
+    const form = await requests[0].formData();
+    assert.equal(form.get('model'), preview.requestBody.model);
+    assert.equal(form.get('size'), preview.requestBody.size);
+    assert.equal(form.get('quality'), preview.requestBody.quality);
+    assert.deepEqual(await Promise.all(form.getAll('image[]').map(image => image.text())), ['first', 'second', 'third']);
+});
+
+test('preview names the missing original in a compacted batch and retries it without falling back to thumbnails', async () => {
+    const originals = ['one', 'two', 'three'].map(item => `data:image/png;base64,${btoa(item)}`);
+    const assets = new Map([['media:1', originals[0]], ['media:3', originals[2]]]);
+    const { api, node, requests, state } = createImageRequestHarness({
+        getImageAsset: async key => {
+            if (!assets.has(key)) throw Error('C:/private/missing.png?token=private-key');
+            return assets.get(key);
+        }
+    });
+    const source = { id: 'batch', customTitle: '角色', type: 'ImageGenerate',
+        data: { imageCount: 3, mediaAssetKeys: ['media:1', 'media:2', 'media:3'],
+            mediaIntegrity: { state: 'missing', missingItems: [{ position: 1 }] },
+            imageList: [originals[0], originals[2]], imagePreviewThumbnail: 'data:image/png;base64,VEhVTUI=' } };
+    state.nodes.set(source.id, source);
+    state.connections.push({ type: 'image', from: { nodeId: source.id, port: 'image' }, to: { nodeId: node.id, port: 'image_2' } });
+    await assert.rejects(async () => api.buildNodeRequestPreview(node.id), error => {
+        assert.match(error.message, /角色.*第 2 张.*重新读取/);
+        assert.doesNotMatch(error.message, /private|VEhVTUI/);
+        return true;
+    });
+    assets.set('media:2', originals[1]);
+    const plan = await api.buildNodeRequestPreview(node.id);
+    assert.deepEqual(plan.requestBody.reference_images, originals);
+    assert.equal(requests.length, 0);
+});
+
+test('late original reads cannot publish a preview after disconnect, result selection, or workflow activation', async () => {
+    for (const change of ['disconnect', 'choose', 'workflow', 'selection']) {
+        const pending = Promise.withResolvers();
+        const { api, state, node, requests } = createImageRequestHarness({ getImageAsset: () => pending.promise });
+        const source = { id: 'linked', type: 'ImageGenerate', imagePreviewIndex: 0,
+            data: { imageCount: 1, mediaAssetKeys: ['media:before'] } };
+        state.nodes.set(source.id, source);
+        state.connections.push({ type: 'image', from: { nodeId: source.id, port: 'image' }, to: { nodeId: node.id, port: 'image_1' } });
+        const preview = api.buildNodeRequestPreview(node.id);
+        if (change === 'selection') source.imagePreviewIndex = 1;
+        if (change === 'disconnect') state.connections.length = 0;
+        if (change === 'choose') source.data.mediaAssetKeys[0] = 'media:after';
+        if (change === 'workflow') state.nodes.set(node.id, { ...node });
+        pending.resolve('data:image/png;base64,b2xk');
+        await assert.rejects(preview, /已变化.*重新读取/);
+        assert.equal(requests.length, 0);
+    }
+});
+
+test('a resize thumbnail alone cannot stand in for an upstream original', () => {
+    const { api, state, node, requests } = createImageRequestHarness();
+    state.nodes.set('resize', { id: 'resize', type: 'ImageResize', customTitle: '缩放',
+        resizePreviewData: 'data:image/png;base64,VEhVTUI=' });
+    state.connections.push({ type: 'image', from: { nodeId: 'resize', port: 'image' },
+        to: { nodeId: node.id, port: 'referenceImages' } });
+    assert.throws(() => api.buildNodeRequestPreview(node.id), /缩放.*第 1 张.*重新读取/);
+    assert.equal(requests.length, 0);
+});
+
+test('a missing linked source cannot become a text-only draft while a disabled source is excluded', () => {
+    const { api, state, node, requests } = createImageRequestHarness();
+    const wire = { type: 'image', from: { nodeId: 'source', port: 'image' }, to: { nodeId: node.id, port: 'image_2' } };
+    state.connections = [wire];
+    assert.throws(() => api.buildNodeRequestPreview(node.id), /来源.*不存在/);
+    state.nodes.set('source', { id: 'source', type: 'ImagePreview', enabled: false });
+    const draft = api.buildNodeRequestPreview(node.id);
+    assert.match(draft.url, /images\/generations$/);
+    assert.equal(draft.contentType, 'application/json');
+    assert.equal(draft.referenceCount, 0);
+    assert.equal(requests.length, 0);
+});
+
+test('a Google preview keeps references inline and separates the changed draft from the prompt of the retained result', async () => {
+    const { api, node, requests, state, elements } = createImageRequestHarness({
+        modelId: 'gemini-2.5-flash-image', protocol: 'google', provider: { endpoint: 'https://local.invalid' }
+    });
+    const originals = ['one', 'two'].map(item => `data:image/png;base64,${btoa(item)}`);
+    elements.get('image-generate-resolution').value = '1K';
+    elements.get('image-generate-prompt').value = 'new draft';
+    node.imagePromptList = ['first prompt', 'old draft'];
+    node.imagePreviewIndex = 1;
+    state.nodes.set('source', { id: 'source', type: 'ImagePreview', customTitle: 'Layout',
+        data: { imageList: originals } });
+    state.connections.push({ type: 'image', from: { nodeId: 'source', port: 'image' }, to: { nodeId: node.id, port: 'image_2' } });
+    const draft = await api.buildNodeRequestPreview(node.id);
+    assert.match(draft.url, /:generateContent$/);
+    assert.equal(draft.contentType, 'application/json');
+    assert.equal(draft.referenceCount, 2);
+    assert.deepEqual(draft.referenceSources, [{ source: 'Layout', port: 'image_2', count: 2 }]);
+    assert.deepEqual(draft.retainedResult, { position: 2, prompt: 'old draft' });
+    const parts = draft.requestBody.contents[0].parts;
+    assert.ok(parts.some(part => part.text?.includes('new draft')));
+    assert.deepEqual(parts.filter(part => part.inlineData).map(part => atob(part.inlineData.data)), ['one', 'two']);
+    assert.equal(requests.length, 0);
+    await api.nodeHandlers.ImageGenerate(node, { referenceImages: originals }, new AbortController().signal);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, draft.url);
+    assert.deepEqual(await requests[0].json(), draft.requestBody);
+});
+
+test('a connected unauthorized original names the import without exposing a path or using the thumbnail', async t => {
+    const { api, state, node, requests } = createImageRequestHarness();
+    const source = { id: 'import', type: 'ImageImport', importMode: 'original', customTitle: '草图',
+        fileImport: { id: 'fake-id', kind: 'image' }, data: { imagePreviewThumbnail: 'data:image/png;base64,VEhVTUI=' } };
+    state.nodes.set(source.id, source);
+    state.connections.push({ type: 'image', from: { nodeId: source.id, port: 'image' }, to: { nodeId: node.id, port: 'referenceImages' } });
+    const read = t.mock.method(globalThis, 'fetch', async url => {
+        assert.match(String(url), /^\/api\/storage\/file-imports\/info/);
+        return Response.json({ code: 'forbidden', error: 'C:/private/original.png' }, { status: 403 });
+    });
+    await assert.rejects(async () => api.buildNodeRequestPreview(node.id), error => {
+        assert.match(error.message, /草图.*原文件.*权限.*重新读取/);
+        assert.doesNotMatch(error.message, /private|fake-id|VEhVTUI/);
+        return true;
+    });
+    assert.equal(read.mock.callCount(), 1);
+    assert.equal(requests.length, 0);
+});
+
+test('a preview validates a restored batch against the active image protocol limit before submitting', async () => {
+    const images = Array.from({ length: 17 }, (_, i) => 'data:image/png;base64,' + btoa('original ' + i));
+    const keys = images.map((_, index) => 'media:' + index);
+    const { api, state, node, requests } = createImageRequestHarness({
+        modelId: 'gpt-image-2.6-sunburst',
+        getImageAsset: async key => images[keys.indexOf(key)]
+    });
+    const source = { id: 'batch', type: 'ImageGenerate', data: { imageMemoryReleased: true, mediaAssetKeys: keys.slice(0, 16) } };
+    state.nodes.set(source.id, source);
+    state.connections.push({ type: 'image', from: { nodeId: source.id, port: 'image' },
+        to: { nodeId: node.id, port: 'referenceImages' } });
+    assert.deepEqual((await api.buildNodeRequestPreview(node.id)).requestBody.reference_images, images.slice(0, 16));
+    source.data.mediaAssetKeys.push(keys[16]);
+    const before = structuredClone([source, state.connections]);
+    await assert.rejects(async () => api.buildNodeRequestPreview(node.id), /16/);
+    assert.deepEqual([source, state.connections], before);
+    assert.equal(requests.length, 0);
+});
+
 test('OpenAI GPT Image sends all 16 references in order and rejects a seventeenth before fetching', async () => {
     const { api, node, requests, elements } = createImageRequestHarness({ modelId: 'gpt-image-2.6-sunburst' });
     elements.get('image-generate-resolution').value = '1536x864';
@@ -391,7 +532,7 @@ test('OpenAI generation without references keeps the JSON generations request', 
     await api.nodeHandlers.ImageGenerate(node, {}, new AbortController().signal);
 
     assert.equal(node.generationCompletedCount, 1);
-    assert.equal(Buffer.from(requests[0].headers.get('x-target-url-b64'), 'base64url').toString(),
+    assert.equal(requests[0].url,
         'https://api.openai.com/v1/images/generations');
     assert.equal(requests[0].headers.get('content-type'), 'application/json');
     const body = await requests[0].json();
@@ -406,24 +547,25 @@ test('GPT Image generation forwards raster output options and omits edit and DAL
         protocolParams: { output_format: 'jpeg', output_compression: '75', input_fidelity: 'high' }
     });
     await api.nodeHandlers.ImageGenerate(node, {
-        params: { quality: 'max', response_format: 'url', style: 'natural', stream: true, seed: 42 }
+        params: { quality: 'max', stream: true, seed: 42 }
     }, new AbortController().signal);
 
     const body = await requests[0].json();
     assert.equal(body.output_format, 'jpeg');
     assert.equal(body.output_compression, 75);
-    for (const field of ['input_fidelity', 'response_format', 'style', 'stream', 'quality', 'seed']) {
+    assert.equal(body.quality, 'max');
+    for (const field of ['input_fidelity', 'response_format', 'style', 'stream', 'seed']) {
         assert.equal(Object.hasOwn(body, field), false, field);
     }
     assert.deepEqual(node.data.imageList, ['data:image/jpeg;base64,cmVzdWx0']);
 });
 
-test('GPT Image edit fields reflect model support in sequential and concurrent requests', async () => {
+test('GPT Image edit parameters survive aliases in sequential and concurrent requests', async () => {
     const referenceImages = ['data:image/png;base64,Zmlyc3Q='];
     for (const [modelId, concurrent, expectedFidelity] of [
         ['gpt-image-1.5', false, 'high'],
-        ['gpt-image-1-mini', true, null],
-        ['gpt-image-2-2026-04-21', true, null]
+        ['gpt-image-1-mini', true, 'high'],
+        ['gpt-image-2-2026-04-21', true, 'high']
     ]) {
         const { api, node, requests } = createImageRequestHarness({
             modelId, concurrent, generationCount: 2,
@@ -514,15 +656,17 @@ test('GPT Image 2.6 emits SVG as vector MIME and rejects SVG edits', async () =>
 });
 
 for (const modelId of ['gpt-image-2.5-flare', 'custom-relay-model']) {
-    test(`${modelId} rejects a retained GIF or SVG selection before sending a request`, async () => {
+    test(`${modelId} uses the protocol options for retained GIF and SVG selections`, async () => {
         const { api, node, requests } = createImageRequestHarness({
             modelId, protocolParams: { output_format: 'gif' }
         });
         const signal = new AbortController().signal;
-        await assert.rejects(api.nodeHandlers.ImageGenerate(node, {}, signal), /不支持 GIF/);
+        await api.nodeHandlers.ImageGenerate(node, {}, signal);
+        assert.equal((await requests[0].json()).output_format, 'gif');
         node.data.protocolParams.output_format = 'svg';
-        await assert.rejects(api.nodeHandlers.ImageGenerate(node, {}, signal), /不支持 SVG/);
-        assert.equal(requests.length, 0);
+        await api.nodeHandlers.ImageGenerate(node, {}, signal);
+        assert.equal((await requests[1].json()).output_format, 'svg');
+        assert.equal(requests.length, 2);
     });
 }
 
@@ -602,7 +746,7 @@ test('GIF settings use API defaults when empty and reject invalid frames before 
     assert.equal(requests.length, 1);
 });
 
-test('DALL-E 3 compatibility keeps style and URL/base64 choice but omits GPT Image fields', async () => {
+test('a model name never changes the published protocol or drops selected output fields', async () => {
     const { api, node, requests, elements } = createImageRequestHarness({
         modelId: 'dall-e-3',
         protocolParams: { style: 'vivid', response_format: 'b64_json', output_format: 'jpeg' }
@@ -613,14 +757,10 @@ test('DALL-E 3 compatibility keeps style and URL/base64 choice but omits GPT Ima
     assert.equal(body.style, 'vivid');
     assert.equal(body.response_format, 'b64_json');
     assert.equal(body.quality, 'hd');
-    for (const field of ['background', 'moderation', 'output_format']) {
-        assert.equal(Object.hasOwn(body, field), false, field);
-    }
-    await assert.rejects(
-        api.nodeHandlers.ImageGenerate(node, { referenceImages: ['data:image/png;base64,Zmlyc3Q='] }, new AbortController().signal),
-        /不支持参考图/
-    );
-    assert.equal(requests.length, 1);
+    assert.equal(body.output_format, 'jpeg');
+    await api.nodeHandlers.ImageGenerate(node, { referenceImages: ['data:image/png;base64,Zmlyc3Q='] }, new AbortController().signal);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].url, 'https://api.openai.com/v1/images/edits');
 });
 
 test('known OpenAI model IDs preserve relay-only custom extensions on JSON requests', async () => {
@@ -645,28 +785,26 @@ test('known OpenAI model IDs preserve relay-only custom extensions on JSON reque
     assert.equal(form.get('model'), 'gpt-image-1.5');
 });
 
-test('other image compatibility formats keep their JSON references and custom parameters', async () => {
+test('an unsupported adapter cannot send image references via the gateway', async () => {
     const { api, node, requests } = createImageRequestHarness({
         modelId: 'gpt-image-1.5', protocol: 'agnesimage',
         provider: { endpoint: 'https://relay.example.test/v1/images/generations', autoComplete: false }
     });
     const referenceImages = ['data:image/png;base64,Zmlyc3Q='];
-    await api.nodeHandlers.ImageGenerate(node, { referenceImages, params: { seed: 42 } }, new AbortController().signal);
-    const body = await requests[0].json();
-    assert.deepEqual(body.reference_images, referenceImages);
-    assert.equal(body.seed, 42);
+    await assert.rejects(api.nodeHandlers.ImageGenerate(node, { referenceImages, params: { seed: 42 } },
+        new AbortController().signal), /供应商.*协议/);
+    assert.equal(requests.length, 0);
 });
 
-test('manual relay endpoints can still accept reference images in JSON', async () => {
+test('reference images always select the published edit route and multipart encoding', async () => {
     const { api, node, requests } = createImageRequestHarness({
         modelId: 'gpt-image-1.5', provider: { endpoint: 'https://relay.example.test/render', autoComplete: false }
     });
     const referenceImages = ['data:image/png;base64,Zmlyc3Q='];
     const inputs = { referenceImages, params: { seed: 42 } };
     await api.nodeHandlers.ImageGenerate(node, inputs, new AbortController().signal);
-    const body = await requests[0].json();
-    assert.deepEqual(body.reference_images, referenceImages);
-    assert.equal(body.seed, 42);
+    assert.equal(requests[0].url, 'https://relay.example.test/render/v1/images/edits');
+    assert.equal(await (await requests[0].formData()).get('image').text(), 'first');
 });
 
 test('manual OpenAI edits endpoint with a trailing slash still uploads multipart', async () => {
@@ -685,10 +823,18 @@ test('startup keeps legacy Seedream IDs, original size and mask connections with
     const { importProviderSession } = await import('../js/features/settings/provider-import.js');
     const { resolveImageRequestSize } = await import('../js/features/execution/image-generation-size.js');
     const { state, node } = createImageRequestHarness({ modelId: 'doubao-seedream-4-5-251128', protocol: 'seedream' });
+    delete state.models[0].providerModelId;
+    delete state.models[0].protocolId;
     const mask = { from: { nodeId: 'source', port: 'image' }, to: { nodeId: node.id, port: 'mask' } };
     for (const resolution of ['1024x1024', '4K']) {
         const original = JSON.stringify({ ...state, nodes: [{ ...node, resolution }], connections: [mask] });
-        await importProviderSession({ getItem: () => original, setItem: assert.fail }, 'session', assert.fail, assert.fail);
+        let saved;
+        await importProviderSession({ getItem: () => original, setItem: (_, raw) => { saved = JSON.parse(raw); },
+            waitForKey() {} }, 'session', assert.fail, assert.fail);
+        assert.equal(saved.models[0].modelId, state.models[0].modelId);
+        assert.equal(saved.models[0].protocolId, '');
+        assert.deepEqual(saved.connections, [mask]);
+        assert.equal(saved.nodes[0].resolution, resolution);
     }
     assert.throws(() => resolveImageRequestSize({
         protocol: 'seedream', modelId: 'doubao-seedream-5-0-pro-260628', resolution: '4K'

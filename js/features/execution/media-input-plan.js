@@ -1,4 +1,5 @@
 import { createMediaPlan, createMediaPreparation, mediaProfile, protocolCatalog, resolveSizeIntent } from '../model-api/index.js';
+import { imageSizeConflicts } from './image-generation-size.js';
 import { getImageInputKeys } from './provider-request-utils.js';
 import { normalizeImageList } from './execution-data-utils.js';
 import { requestAccess } from './provider-access.js';
@@ -11,17 +12,24 @@ function uploadGrant(provider, profile) {
     return grants?.length === 1 ? { ...grants[0], providerId: provider.id } : undefined;
 }
 
+export function imageParameterConflicts(settings, protocol, fields) {
+    const conflicts = imageSizeConflicts(settings, protocol);
+    for (const [key, label] of Object.entries({ quality: '质量', moderation: '审核', background: '背景' })) {
+        const value = settings[key];
+        if (value && value !== 'auto' && !fields?.[key]?.includes(value)) conflicts[key] = label;
+    }
+    return Object.entries(conflicts).map(([key, label]) => `${label}原值 ${settings[key]}`);
+}
+
 export function planGenerationInputs({ kind, model, provider, prompt, inputs = {}, settings, files = [] }) {
     const profile = mediaProfile(model, provider);
     const parameters = settings.protocolParams || {};
     if (model?.providerModelId) {
         const definition = protocolCatalog.media(model, provider, kind);
         if (kind === 'image') {
-            for (const [key, label] of Object.entries({ quality: '质量', moderation: '审核', background: '背景' })) {
-                const value = settings[key];
-                if (value && value !== 'auto' && !definition.parameters?.[key]?.includes(value)) {
-                    throw Error(`${provider.name || provider.id} · ${model.name || model.modelId} 的${label}原值 ${value} 已不可用，请取消或重选。`);
-                }
+            const conflicts = imageParameterConflicts(settings, model.protocol, definition.parameters);
+            if (conflicts.length) {
+                throw Error(`${provider.name || provider.id} · ${model.name || model.modelId} 的${conflicts.join('、')} 已不可用，请取消或重选。`);
             }
         }
         if (kind === 'video' && parameters.duration != null && parameters.duration !== '' &&

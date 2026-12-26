@@ -6,6 +6,7 @@ import { projectFileImportForShare } from './file-import.js';
  * 负责工作流文件管理，包括列表渲染、保存、加载、删除与校验提示。
  */
 import { renderWorkflowToolbarStatus } from '../ui/workflow-toolbar-status.js';
+import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 import { createSelectionApi } from '../../canvas/selection.js';
 import {
     createWorkflowFolder as createWorkflowFolderService,
@@ -14,6 +15,7 @@ import {
     fetchWorkflows as fetchWorkflowsService,
     fetchWorkflowEntries as fetchWorkflowEntriesService,
     loadWorkflowFromFile as loadWorkflowFromFileService,
+    readWorkflowProtection,
     renameWorkflowFolder as renameWorkflowFolderService,
     renameWorkflowFile as renameWorkflowFileService,
     saveWorkflowToFile as saveWorkflowToFileService
@@ -200,7 +202,8 @@ export function createWorkflowManagerApi({
         finalizeWorkflowMutation: (operation) => finalizeWorkflowMutationProjection(operation)
     });
 
-    const autosaveFailures = new Map();
+    const saveOutcomes = new Map();
+    let visibleSaveWarning;
     const relocatingWorkflows = new Set();
     const autosave = createWorkflowAutosave({
         isBlocked: id => relocatingWorkflows.has(id),
@@ -214,29 +217,104 @@ export function createWorkflowManagerApi({
         onSaved: (workflowId, pending) => {
             const tab = (state.workflowTabs || []).find(tab => tab.workflowId === workflowId);
             if (tab) tab.dirty = pending;
-            autosaveFailures.get(workflowId)?.dismiss?.();
-            autosaveFailures.delete(workflowId);
+            if (!pending && tab) refreshWorkflowCardState(tab.name);
             void Promise.resolve(saveSession()).catch(error => console.warn('Session save failed:', error));
         },
-        onFailure: (workflowId, error) => {
-            if (autosaveFailures.has(workflowId)) return;
-            const tab = (state.workflowTabs || []).find(tab => tab.workflowId === workflowId);
-            const reason = error?.message && error.message !== '工作流保存失败' ? `：${error.message}` : '';
-            const toast = showToast(`工作流「${tab?.name || workflowId}」自动保存失败，修改已保留${reason}`, 'error', 0);
-            autosaveFailures.set(workflowId, toast);
-            if (toast?.element && documentRef.createElement) {
-                const retry = documentRef.createElement('button');
-                retry.type = 'button';
-                retry.className = 'btn btn-secondary';
-                retry.textContent = '重试';
-                retry.addEventListener('click', async () => {
-                    retry.disabled = true;
-                    try { await flushAutosave([workflowId]); } finally { retry.disabled = false; }
-                });
-                toast.element.appendChild(retry);
-            }
+        onFailure: (workflowId, error, version) => {
+            if (!autosave.isPending(workflowId)) return;
+            const outcome = error?.outcome || { documentPersisted: false };
+            recordSaveFailure(workflowId, { ...outcome, error, version: outcome.version ?? version });
+            void Promise.resolve(saveSession()).catch(error => console.warn('Session save failed:', error));
         }
     });
+
+    function recordSaveFailure(workflowId, outcome) {
+        saveOutcomes.set(workflowId, outcome);
+        const tab = (state.workflowTabs || []).find(tab => tab.workflowId === workflowId);
+        if (!tab) return;
+        if (outcome.documentPersisted && outcome.storageEpoch && tab.data.mediaOwnershipRevision === outcome.documentRevision) {
+            tab.data.mediaOwnershipStorageEpoch = outcome.storageEpoch;
+        }
+        tab.dirty = getWorkflowSaveState(workflowId).pendingEdits;
+        refreshWorkflowCardState(tab.name);
+    }
+
+    async function restoreHandoff(tab) {
+        const id = tab?.workflowId;
+        const revision = tab?.data?.mediaOwnershipRevision;
+        const epoch = tab?.data?.mediaOwnershipStorageEpoch;
+        if (!id || !revision || !epoch || tab.identityPendingSave || pendingLegacyMediaMigrations.has(id)) return;
+        // File reads are also used for export. Only the committed tab identity
+        // can finish a publication, including after a duplicate ID was repaired.
+        const current = () => getWorkflowTab(tab.name) === tab && tab.workflowId === id && tab.data?.workflowId === id
+            && tab.data.mediaOwnershipRevision === revision && tab.data.mediaOwnershipStorageEpoch === epoch;
+        const saved = await loadWorkflowFromFileService(tab.name, { fresh: true }).catch(() => null);
+        if (!current() || saved?.workflowId !== id || saved.mediaOwnershipRevision !== revision
+                || saved.mediaOwnershipStorageEpoch !== epoch) return;
+        const outcome = await finishPublishedWorkflow({ name: tab.name, document: saved, storageEpoch: epoch });
+        if (!current()) return;
+        if (outcome.ok) {
+            if (saveOutcomes.get(id)?.resume && !tab.dirty) autosave.forget(id);
+            saveOutcomes.set(id, outcome);
+        } else {
+            if (!autosave.isPending(id)) autosave.change(id);
+            recordSaveFailure(id, { ...outcome, version: tab.dirty ? -1 : autosave.pendingVersion(id) });
+        }
+        refreshWorkflowCardState(tab.name);
+    }
+
+    function saveWarningFor(tab) {
+        const id = tab?.workflowId;
+        const outcome = saveOutcomes.get(id);
+        if (!outcome || outcome.ok || !autosave.isPending(id)) return null;
+        const detail = outcome.error?.message;
+        const reason = detail && detail !== '工作流保存失败' ? `：${detail}` : '';
+        const label = outcome.publicationUnknown ? '写入待确认' : outcome.status === 409 ? '版本冲突'
+            : !outcome.documentPersisted ? '保存失败' : outcome.mediaStatus === 'pending-release' ? '待释放保护' : '引用待确认';
+        let message = outcome.documentPersisted ? detail : `自动保存失败，修改已保留${reason}`;
+        if (outcome.status === 409) message = `自动保存失败，版本冲突，修改已保留${reason}`;
+        if (outcome.publicationUnknown) message = `写入结果待确认，修改已保留，请核对已保存的版本或另存为`;
+        if (outcome.documentPersisted && getWorkflowSaveState(id).pendingEdits) message += '。另有新修改待写入';
+        return { id, label, message: `工作流「${tab.name}」${message}` };
+    }
+
+    function createSaveRetry(warning, inList) {
+        const retry = documentRef.createElement('button');
+        retry.type = 'button';
+        retry.className = inList ? 'workflow-save-retry' : 'btn btn-secondary';
+        retry.textContent = inList ? warning.label + ' · 重试' : '重试';
+        retry.title = warning.message;
+        retry.setAttribute('aria-label', warning.message + '，重试');
+        retry.addEventListener('click', async event => {
+            event.stopPropagation();
+            retry.disabled = true;
+            try { await flushAutosave([warning.id]); } finally { retry.disabled = false; }
+        });
+        return retry;
+    }
+
+    function syncSaveWarning() {
+        const warning = saveWarningFor(getActiveWorkflowTab());
+        if (visibleSaveWarning?.id === warning?.id && visibleSaveWarning?.message === warning?.message) return;
+        visibleSaveWarning?.toast?.dismiss?.();
+        visibleSaveWarning?.toast?.element?.remove?.();
+        visibleSaveWarning = null;
+        if (!warning) return;
+        const toast = showToast(warning.message, 'error', 0);
+        visibleSaveWarning = { ...warning, toast };
+        if (toast?.element && documentRef.createElement) toast.element.appendChild(createSaveRetry(warning, false));
+    }
+
+    function syncSaveRetry(item, tab) {
+        const warning = saveWarningFor(tab);
+        const label = item.querySelector('.workflow-item-state');
+        if (!label) return;
+        label.hidden = Boolean(warning);
+        const current = item.querySelector('.workflow-save-retry');
+        if (current && current.title === warning?.message) return;
+        current?.remove();
+        if (warning) label.after(createSaveRetry(warning, true));
+    }
 
     function queueAutosave(tab) {
         if (!tab) return;
@@ -253,7 +331,23 @@ export function createWorkflowManagerApi({
                 autosave.change(id);
             }
         }
-        return autosave.flush(ids, options);
+        const flushed = await autosave.flush(ids, options);
+        return { ...flushed, results: flushed.results.map(result => ({
+            ...result, ...getWorkflowSaveState(result.workflowId)
+        })) };
+    }
+
+    function getWorkflowSaveState(workflowId) {
+        const outcome = saveOutcomes.get(workflowId);
+        if (!outcome) return { pendingEdits: autosave.isPending(workflowId) };
+        const { documentPersisted, documentRevision, publicationUnknown = false, storageEpoch, mediaStatus } = outcome;
+        return {
+            documentPersisted, documentRevision, publicationUnknown, storageEpoch, mediaStatus,
+            documentStatus: documentPersisted ? 'committed' : publicationUnknown ? 'unknown'
+                : outcome.status === 409 ? 'conflict' : 'failed',
+            pendingEdits: autosave.isPending(workflowId)
+                && (!documentPersisted || autosave.pendingVersion(workflowId) !== outcome.version)
+        };
     }
 
     function hasPendingAutosave() {
@@ -357,10 +451,12 @@ export function createWorkflowManagerApi({
         enterSafeEmpty: applySafeEmptyWorkflow,
         tabColorCount: TAB_COLORS
     });
-    const workflowTargetActivator = { async activate(...args) {
+    const workflowTargetActivator = { async activate(name, options) {
         const finish = beginCanvasLoad(documentRef);
         try {
-            const result = await workflowTargetSelection.activate(...args);
+            const loading = options?.reloadFromFile || !getWorkflowTab(name);
+            const result = await workflowTargetSelection.activate(name, options);
+            if (result && loading && getActiveWorkflowName() === name) await restoreHandoff(getActiveWorkflowTab());
             finish(result === false && state.nodes.size === 0);
             return result;
         } catch (error) { finish(true); throw error; }
@@ -417,10 +513,20 @@ export function createWorkflowManagerApi({
         if (!tab) return { ok: false, kind: 'closed-workflow-handle' };
         if (operation.kind === 'save') {
             const data = tab.data;
-            const outcome = await saveWorkflowToFile(tab.name, data, { returnOutcome: true });
-            // Session snapshots may replace the document while I/O is pending.
-            if (data.mediaOwnershipRevision !== undefined) tab.data.mediaOwnershipRevision = data.mediaOwnershipRevision;
-            if (!outcome.ok && outcome.error) throw outcome.error;
+            const version = autosave.pendingVersion(operation.workflowId);
+            const recovery = saveOutcomes.get(operation.workflowId);
+            let outcome;
+            if (recovery?.resume) {
+                outcome = await saveWorkflowToFile(tab.name, data, { recovery });
+                if (outcome.ok && recovery.version !== version) outcome = null;
+                else outcome.version = recovery.version;
+            }
+            outcome ||= await saveWorkflowToFile(tab.name, data, {
+                returnOutcome: true, strictRevision: creatingEmptyWorkflow?.sourceId === operation.workflowId
+            });
+            outcome.version ??= version;
+            if (!outcome.ok) throw Object.assign(new Error(outcome.error?.message || '工作流保存失败'), { outcome });
+            saveOutcomes.set(operation.workflowId, outcome);
             return { ok: outcome.ok };
         }
         if (operation.kind !== 'save' && operation.kind !== 'close') {
@@ -708,7 +814,9 @@ export function createWorkflowManagerApi({
     function saveWorkflowToFile(name, data, options = {}) {
         const id = data?.workflowId || name;
         const previous = workflowWriteQueues.get(id) || Promise.resolve();
-        const next = previous.catch(() => {}).then(() => persistWorkflowFile(name, data, options));
+        const next = previous.catch(() => {}).then(() => options.recovery
+            ? options.recovery.resume()
+            : persistWorkflowFile(name, data, options));
         workflowWriteQueues.set(id, next);
         void next.finally(() => {
             if (workflowWriteQueues.get(id) === next) workflowWriteQueues.delete(id);
@@ -749,6 +857,86 @@ export function createWorkflowManagerApi({
         });
     }
 
+    // The published workflow is also the recovery record. A retry may confirm
+    // that revision and resume its handoff, but must never publish it again.
+    async function finishPublishedWorkflow({ name, document, storageEpoch, migration, verify = false, publicationUnknown = false }) {
+        const { workflowId, mediaOwnershipRevision: documentRevision } = document;
+        const recovery = {
+            ok: false, documentPersisted: !publicationUnknown, documentRevision, storageEpoch, publicationUnknown,
+            mediaStatus: 'unverified',
+            resume: () => finishPublishedWorkflow({ name, document, storageEpoch, migration, verify: true, publicationUnknown: recovery.publicationUnknown })
+        };
+        try {
+            if (verify) {
+                const saved = await loadWorkflowFromFileService(name, { fresh: true });
+                if (publicationUnknown && storageEpoch && saved?.workflowId === workflowId
+                    && Number(saved.mediaOwnershipRevision || 0) === documentRevision - 1
+                    && (await getStorageSafetyStatus())?.storageEpoch === storageEpoch) {
+                    // Readback confirms the original revision is still authoritative.
+                    // Fence this attempt to that revision, without a conflict rebase.
+                    return persistWorkflowFile(name, { ...document, mediaOwnershipRevision: documentRevision - 1 },
+                        { returnOutcome: true, strictRevision: true });
+                }
+                if (!storageEpoch || saved?.workflowId !== workflowId || saved.mediaOwnershipRevision !== documentRevision
+                    || (saved.mediaOwnershipStorageEpoch && saved.mediaOwnershipStorageEpoch !== storageEpoch)) {
+                    throw new Error('无法核实原工作流和版本，请检查存储后重试');
+                }
+                if (publicationUnknown && !matchesPublishedDocument(saved, document)) {
+                    throw new Error('写入结果待确认，修改已保留，请核对磁盘版本或另存为');
+                }
+                recovery.publicationUnknown = false;
+                recovery.documentPersisted = true;
+                const tab = getWorkflowTab(name);
+                if (tab?.workflowId === workflowId) {
+                    if (Number(tab.data.mediaOwnershipRevision || 0) > documentRevision) throw new Error('工作流已更新，请重新载入');
+                    tab.data.mediaOwnershipRevision = documentRevision;
+                    tab.data.mediaOwnershipStorageEpoch = storageEpoch;
+                }
+            }
+            const progress = await mediaOwnership.reconcilePersistentWorkflow(cloneWorkflowData(document), {
+                expectedStorageEpoch: storageEpoch
+            });
+            recovery.mediaStatus = progress.mediaStatus;
+            recovery.storageEpoch ||= progress.storageEpoch;
+            if (progress.mediaStatus !== 'committed') throw progress.error || new Error('媒体交接中断');
+            recovery.mediaStatus = 'pending-release';
+            await migration?.commit();
+            pendingLegacyMediaMigrations.delete(workflowId);
+            const currentTab = getWorkflowTab(name);
+            if (currentTab?.workflowId === workflowId && currentTab.data.mediaOwnershipRevision === documentRevision) {
+                const savedNodes = new Map((currentTab.data.nodes || []).map(node => [node.id, node]));
+                for (const node of document.nodes || []) {
+                    if (!node.data?.mediaOwnershipTemporaryOwners?.length) continue;
+                    const committed = new Set(node.data.mediaOwnershipTemporaryOwners.map(owner => owner.ownerId));
+                    const holders = [savedNodes.get(node.id)?.data];
+                    if (workflowId === getActiveWorkflowId()) holders.push(state.nodes.get(node.id)?.data);
+                    for (const holder of holders) {
+                        if (!holder?.mediaOwnershipTemporaryOwners) continue;
+                        const remaining = holder.mediaOwnershipTemporaryOwners.filter(owner => !committed.has(owner.ownerId));
+                        if (remaining.length) holder.mediaOwnershipTemporaryOwners = remaining;
+                        else delete holder.mediaOwnershipTemporaryOwners;
+                    }
+                }
+                delete currentTab.data.mediaOwnershipRestoreOwnerIds;
+            }
+            updateCacheUsage();
+            return { ok: true, documentPersisted: true, mediaStatus: 'committed', documentRevision, storageEpoch: recovery.storageEpoch };
+        } catch (error) {
+            if (migration) pendingLegacyMediaMigrations.set(workflowId, migration);
+            const reason = recovery.mediaStatus === 'pending-release' ? '媒体引用已确认，临时保护尚待释放'
+                : recovery.mediaStatus === 'unverified' ? '媒体存储版本待确认' : '持久媒体引用尚待确认';
+            return { ...recovery, error: recovery.documentPersisted
+                ? new Error(`文档已保存，${reason}，请重试`, { cause: error }) : error };
+        }
+    }
+
+    function matchesPublishedDocument(persisted, intended) {
+        const marker = persisted?.canvasMcpWriteRevision;
+        const expected = Number.isSafeInteger(marker) && marker > 0 && marker < intended.mediaOwnershipRevision
+            ? { ...intended, canvasMcpWriteRevision: marker } : intended;
+        return JSON.stringify(persisted) === JSON.stringify(expected);
+    }
+
     async function persistWorkflowFile(name, data, {
         returnOutcome = false, createOnly = false, strictRevision = false, isCurrent = () => true
     } = {}) {
@@ -761,32 +949,22 @@ export function createWorkflowManagerApi({
             if (!await mediaOwnership.validateStorageEpoch(data?.workflowId || '')) {
                 throw new Error('媒体存储版本已变化，请重新确认操作');
             }
+            const storageEpoch = mediaOwnership.getExpectedStorageEpoch(migrationKey)
+                || (await getStorageSafetyStatus())?.storageEpoch;
             migration ||= await legacyMediaMigration.stageWorkflow(data);
             const savedNodes = data.nodes;
             const missingComparisons = await checkRetouchComparisonOriginals(data);
             const documentData = missingComparisons.size ? { ...data, nodes: omitMissingRetouchComparisons(savedNodes, missingComparisons) } : data;
             let preparedWorkflow = prepareWorkflowMediaOwnershipCommit(documentData);
+            if (storageEpoch) preparedWorkflow.mediaOwnershipStorageEpoch = storageEpoch;
             if (!isCurrent()) throw new Error('画布状态已变化，请重新发起操作。');
-            data.mediaOwnershipRevision = preparedWorkflow.mediaOwnershipRevision;
-            const writeDocument = stripInlineImagesFromWorkflowData(preparedWorkflow);
+            let writeDocument = stripInlineImagesFromWorkflowData(preparedWorkflow);
             let result = await saveWorkflowToFileService(name, writeDocument, {
                 createOnly,
                 strictRevision,
                 expectedMediaOwnershipRevision: expectedRevision,
-                expectedStorageEpoch: mediaOwnership.getExpectedStorageEpoch(data?.workflowId || '')
+                expectedStorageEpoch: storageEpoch
             });
-            let publicationUnknown = false;
-            if (strictRevision && result?.ok === false && result.status === undefined) {
-                // A lost response can follow an atomic file replacement. Confirm only the exact document.
-                const persisted = await loadWorkflowFromFileService(name, { fresh: true }).catch(() => null);
-                const mcpRevision = persisted?.canvasMcpWriteRevision;
-                // The server retains its existing marker even when the editor omits it.
-                const expectedDocument = Number.isSafeInteger(mcpRevision) && mcpRevision > 0 && mcpRevision <= expectedRevision
-                    ? { ...writeDocument, canvasMcpWriteRevision: mcpRevision }
-                    : writeDocument;
-                if (JSON.stringify(persisted) === JSON.stringify(expectedDocument)) result = true;
-                else publicationUnknown = true;
-            }
             const isMediaOwnershipRevisionConflict = !createOnly && !strictRevision && result?.status === 409
                 && result?.detail === 'Workflow media ownership revision conflict';
             if (isMediaOwnershipRevisionConflict) {
@@ -802,6 +980,7 @@ export function createWorkflowManagerApi({
                     preparedWorkflow = prepareWorkflowMediaOwnershipCommit({
                         ...documentData, mediaOwnershipRevision: persistedRevision
                     });
+                    if (storageEpoch) preparedWorkflow.mediaOwnershipStorageEpoch = storageEpoch;
                     // Carry only restore intents that belonged to this write onto its retried revision.
                     if (Array.isArray(preparedWorkflow.mediaOwnershipRestoreOwnerIds)) {
                         preparedWorkflow.mediaOwnershipRestoreOwnerIds = preparedWorkflow.mediaOwnershipRestoreOwnerIds.map(marker => (
@@ -810,10 +989,10 @@ export function createWorkflowManagerApi({
                                 : marker
                         ));
                     }
-                    data.mediaOwnershipRevision = preparedWorkflow.mediaOwnershipRevision;
-                    result = await saveWorkflowToFileService(name, stripInlineImagesFromWorkflowData(preparedWorkflow), {
+                    writeDocument = stripInlineImagesFromWorkflowData(preparedWorkflow);
+                    result = await saveWorkflowToFileService(name, writeDocument, {
                         expectedMediaOwnershipRevision: persistedRevision,
-                        expectedStorageEpoch: mediaOwnership.getExpectedStorageEpoch(data?.workflowId || '')
+                        expectedStorageEpoch: storageEpoch
                     });
                 } else if (persistedWorkflow?.workflowId
                     && persistedWorkflow.workflowId !== data?.workflowId) {
@@ -822,6 +1001,12 @@ export function createWorkflowManagerApi({
                         message: '同名工作流已属于另一工作流，请使用“另存为”保存当前工作流'
                     };
                 }
+            }
+            let publicationUnknown = false;
+            if (result?.ok === false && result.status === undefined) {
+                const persisted = await loadWorkflowFromFileService(name, { fresh: true }).catch(() => null);
+                if (matchesPublishedDocument(persisted, writeDocument)) result = true;
+                else publicationUnknown = true;
             }
             if (result !== true) {
                 if (previousMediaOwnershipRevision === undefined) delete data.mediaOwnershipRevision;
@@ -832,16 +1017,26 @@ export function createWorkflowManagerApi({
                     await migration?.rollback();
                     pendingLegacyMediaMigrations.delete(migrationKey);
                 }
-                const error = new Error(result?.message || result?.detail || '工作流文件写入失败');
+                const error = new Error(publicationUnknown ? '写入结果待确认，请核对已保存的版本，或另存为保留修改'
+                    : result?.message || result?.detail || '工作流文件写入失败');
                 if (!returnOutcome) showToast(error.message, 'error');
-                return returnOutcome ? { ok: false, documentPersisted: false, publicationUnknown, error, status: result?.status } : false;
+                if (!returnOutcome) return false;
+                const outcome = { ok: false, documentPersisted: false, publicationUnknown, error, status: result?.status,
+                    documentRevision: preparedWorkflow.mediaOwnershipRevision, storageEpoch };
+                if (publicationUnknown) outcome.resume = () => finishPublishedWorkflow({
+                    name, document: writeDocument, storageEpoch, migration, verify: true, publicationUnknown: true
+                });
+                return outcome;
             }
             documentPersisted = true;
+            data.mediaOwnershipRevision = preparedWorkflow.mediaOwnershipRevision;
+            if (storageEpoch) data.mediaOwnershipStorageEpoch = storageEpoch;
             // The active session can replace the tab's snapshot while the file write is pending.
             const currentTab = getWorkflowTab(name);
             if (currentTab?.data && currentTab.workflowId === data.workflowId
                 && Number(currentTab.data.mediaOwnershipRevision || 0) < data.mediaOwnershipRevision) {
                 currentTab.data.mediaOwnershipRevision = data.mediaOwnershipRevision;
+                if (storageEpoch) currentTab.data.mediaOwnershipStorageEpoch = storageEpoch;
             }
             if (missingComparisons.size && data.nodes === savedNodes) data.nodes = documentData.nodes;
             if (data.workflowId === getActiveWorkflowId()) {
@@ -857,27 +1052,9 @@ export function createWorkflowManagerApi({
             if (preparedWorkflow.mediaOwnershipRestoreOwnerIds) {
                 data.mediaOwnershipRestoreOwnerIds = preparedWorkflow.mediaOwnershipRestoreOwnerIds;
             }
-            const committedTemporaryOwners = (data.workflowId === getActiveWorkflowId() ? preparedWorkflow.nodes || [] : [])
-                .filter(node => node.data?.mediaOwnershipTemporaryOwners?.length)
-                .map(node => [node.id, new Set(node.data.mediaOwnershipTemporaryOwners.map(owner => owner.ownerId))]);
-            if (!await mediaOwnership.commitPersistentWorkflow(preparedWorkflow)) {
-                throw new Error('工作流已保存，但媒体引用交接尚未完成；将于下次保存或重新打开时重试');
-            }
-            if (data.workflowId === getActiveWorkflowId()) {
-                for (const [nodeId, committed] of committedTemporaryOwners) {
-                    const liveData = state.nodes.get(nodeId)?.data;
-                    if (!liveData?.mediaOwnershipTemporaryOwners) continue;
-                    const remaining = liveData.mediaOwnershipTemporaryOwners.filter(owner => !committed.has(owner.ownerId));
-                    if (remaining.length) liveData.mediaOwnershipTemporaryOwners = remaining;
-                    else delete liveData.mediaOwnershipTemporaryOwners;
-                }
-            }
-            await migration?.commit();
-            migration = null;
-            delete data.mediaOwnershipRestoreOwnerIds;
-            pendingLegacyMediaMigrations.delete(migrationKey);
-            updateCacheUsage();
-            return returnOutcome ? { ok: true, documentPersisted: true } : true;
+            const outcome = await finishPublishedWorkflow({ name, document: writeDocument, storageEpoch, migration });
+            if (!outcome.ok && !returnOutcome) showToast(outcome.error.message, 'warning');
+            return returnOutcome ? outcome : outcome.ok;
         } catch (error) {
             if (documentPersisted) {
                 // The canonical keys are now durable. Keep their stable temporary
@@ -900,13 +1077,14 @@ export function createWorkflowManagerApi({
         }
         // A legacy document may not yet have an identity. Assign it before staging
         // the temporary owner so the owner survives tab activation and later save.
-        ensureWorkflowDocumentIdentity({ data: result }, createWorkflowId, result);
+        const existingId = getWorkflowTab(name)?.workflowId;
+        if (existingId && result.workflowId && result.workflowId !== existingId) {
+            throw new Error('磁盘上的工作流身份已变化，请核对文件后再打开');
+        }
+        ensureWorkflowDocumentIdentity({ data: result, workflowId: existingId }, createWorkflowId, result);
         try {
             const migration = await legacyMediaMigration.stageWorkflow(result);
             if (migration) pendingLegacyMediaMigrations.set(result.workflowId, migration);
-            else if (result.mediaOwnershipRevision) {
-                await mediaOwnership.commitPersistentWorkflow(result);
-            }
         } catch (error) {
             // Reading a legacy workflow must stay non-destructive when its new
             // Media asset cannot be staged; a later read/save can retry.
@@ -931,8 +1109,8 @@ export function createWorkflowManagerApi({
         }
         if (workflowId) {
             autosave.forget(workflowId);
-            autosaveFailures.get(workflowId)?.dismiss?.();
-            autosaveFailures.delete(workflowId);
+            saveOutcomes.delete(workflowId);
+            syncSaveWarning();
             await releaseOrQueueWorkflowMedia([workflowId]);
         }
         return true;
@@ -1286,6 +1464,7 @@ export function createWorkflowManagerApi({
         if (previousData.mediaOwnershipRevision !== undefined) {
             snapshot.mediaOwnershipRevision = previousData.mediaOwnershipRevision;
         }
+        if (previousData.mediaOwnershipStorageEpoch) snapshot.mediaOwnershipStorageEpoch = previousData.mediaOwnershipStorageEpoch;
         if (Array.isArray(previousData.mediaOwnershipRestoreOwnerIds)) {
             snapshot.mediaOwnershipRestoreOwnerIds = previousData.mediaOwnershipRestoreOwnerIds;
         }
@@ -1302,6 +1481,7 @@ export function createWorkflowManagerApi({
     }
 
     function syncToolbarWorkflowStatus() {
+        syncSaveWarning();
         renderWorkflowToolbarStatus({
             snapshot: workflowDesk.snapshot(),
             dirty: getActiveWorkflowTab()?.dirty === true,
@@ -1332,6 +1512,7 @@ export function createWorkflowManagerApi({
         item.classList.toggle('is-run-error', runResult === RUN_RESULT_ERROR);
         item.classList.toggle('is-selected', selectedWorkflowNames.has(name));
         const stateLabel = item.querySelector('.workflow-item-state');
+        syncSaveRetry(item, tab);
         if (stateLabel) stateLabel.textContent = getWorkflowCardStateLabel({
             isActive,
             isOpen,
@@ -1982,6 +2163,9 @@ export function createWorkflowManagerApi({
     function releaseWorkflowTabMemory(tab) {
         inactiveFileImportBatches.delete(tab?.workflowId || tab?.data?.workflowId);
         if (!tab || typeof tab !== 'object') return;
+        if (!autosave.isPending(tab.workflowId)) {
+            saveOutcomes.delete(tab.workflowId);
+        }
         onWorkflowReleased(tab.workflowId || tab.data?.workflowId || '');
         releaseDetachedEditorView({
             workflowName: tab.name || '',
@@ -2324,6 +2508,12 @@ export function createWorkflowManagerApi({
         if (!list || list.dataset.workflowEventsBound === '1') return;
         list.dataset.workflowEventsBound = '1';
 
+        const surfaces = getSurfaceCoordinator(documentRef);
+        const openWorkflowMenu = (menu, trigger) => {
+            menu.classList.remove('hidden');
+            surfaces?.openPopover(menu.id, { element: menu, trigger, close: () => menu.classList.add('hidden') });
+        };
+
         const getEventWorkflowItem = (event) => {
             const item = event.target?.closest?.('.workflow-item');
             return item && list.contains(item) ? item : null;
@@ -2359,7 +2549,7 @@ export function createWorkflowManagerApi({
                     if (!menu) return;
                     documentRef.getElementById('workflow-folder-context-menu')?.classList.add('hidden');
                     menu.dataset.targetName = name;
-                    menu.classList.remove('hidden');
+                    openWorkflowMenu(menu, moreButton);
                     const rect = moreButton.getBoundingClientRect();
                     menu.style.left = `${Math.max(8, Math.min(rect.left, windowRef.innerWidth - menu.offsetWidth - 8))}px`;
                     menu.style.top = `${Math.max(8, Math.min(rect.bottom + 4, windowRef.innerHeight - menu.offsetHeight - 8))}px`;
@@ -2393,7 +2583,7 @@ export function createWorkflowManagerApi({
                 menu.dataset.targetName = name;
                 menu.style.left = `${event.clientX}px`;
                 menu.style.top = `${event.clientY}px`;
-                menu.classList.remove('hidden');
+                openWorkflowMenu(menu, item.querySelector('.workflow-item-more'));
                 refreshWorkflowSelectionUi();
                 return;
             }
@@ -2408,7 +2598,7 @@ export function createWorkflowManagerApi({
             menu.dataset.folderId = folderEl.dataset.folderId || '';
             menu.style.left = `${event.clientX}px`;
             menu.style.top = `${event.clientY}px`;
-            menu.classList.remove('hidden');
+            openWorkflowMenu(menu, folderEl.querySelector('.workflow-folder-toggle'));
         });
 
         list.addEventListener('dragstart', (event) => {
@@ -2714,6 +2904,7 @@ export function createWorkflowManagerApi({
         }
         if (renderSequence !== workflowListRenderSequence) return;
         list.innerHTML = htmlParts.join('');
+        list.querySelectorAll('.workflow-item').forEach(item => syncSaveRetry(item, getWorkflowTab(item.dataset.name)));
 
         refreshWorkflowSelectionUi();
     }
@@ -2808,19 +2999,27 @@ export function createWorkflowManagerApi({
         return false;
     }
 
-    async function prepareWorkflowView(data, { signal = null, isCurrent = () => true } = {}) {
+    async function prepareWorkflowView(data, { signal = null, isCurrent = () => true, workflowName = '' } = {}) {
         data = migrateLegacyWorkflowData(data);
         if (signal?.aborted || !isCurrent()) return false;
         const modelResolution = resolveWorkflowModelReferences(data, state);
-        const warningMessage = buildWorkflowModelWarningMessage(modelResolution);
-        if (warningMessage && !(await confirmWorkflowAction({
-            title: '加载工作流',
-            message: `${warningMessage}\n\n是否继续加载工作流？`,
-            note: '选择“是”会继续加载并使用自动匹配结果；选择“否”或“取消”会停止加载。',
-            noText: '否',
-            signal
-        }))) {
-            return false;
+        const target = workflowName || data.name || data.workflowId || '导入的工作流';
+        const remapped = modelResolution.remappedModels.map(item => `${item.from} → ${item.to}`);
+        const warnings = [buildWorkflowModelWarningMessage(modelResolution)];
+        if (remapped.length) warnings.push(`建议匹配以下模型引用：\n${remapped.join('\n')}`);
+        if (warnings.some(Boolean)) {
+            const decision = await openDialogStyle1({
+                id: 'workflow-confirm-dialog', documentRef, signal,
+                title: `加载工作流「${target}」`,
+                message: warnings.filter(Boolean).join('\n\n'),
+                note: '继续加载会切换画布并使用匹配结果。取消会保留当前画布和目标工作流的原模型设置。',
+                actions: [{ id: 'cancel', label: '取消', variant: 'secondary', autofocus: true },
+                    { id: 'save', label: remapped.length ? '确认匹配并加载' : '继续加载', variant: 'primary' }]
+            });
+            if (decision !== 'save') {
+                if (!signal?.aborted && isCurrent()) showToast(`已取消加载工作流「${target}」`, 'info');
+                return false;
+            }
         }
         if (signal?.aborted || !isCurrent()) return false;
         return { data, modelResolution };
@@ -2905,7 +3104,7 @@ export function createWorkflowManagerApi({
     async function saveActiveWorkflow() {
         const tab = snapshotActiveWorkflow();
         if (!tab) return false;
-        queueAutosave(tab);
+        if (!autosave.isPending(tab.workflowId)) queueAutosave(tab);
         const result = await flushAutosave([tab.workflowId], { force: true });
         return result.results.every(item => item.status === 'committed');
     }
@@ -2913,9 +3112,19 @@ export function createWorkflowManagerApi({
     async function persistActiveHistoryTransition({ strictRevision = false } = {}) {
         const tab = snapshotActiveWorkflow();
         if (!tab) return { committed: false };
+        const version = autosave.pendingVersion(tab.workflowId);
         const outcome = await saveWorkflowToFile(tab.name, tab.data, { returnOutcome: true, strictRevision });
         if (outcome.ok || outcome.documentPersisted) {
-            tab.dirty = !outcome.ok;
+            const id = tab.workflowId;
+            if (outcome.ok) {
+                if (autosave.pendingVersion(id) === version) autosave.forget(id);
+                tab.dirty = autosave.isPending(id);
+                saveOutcomes.set(id, outcome);
+                refreshWorkflowCardState(tab.name);
+            } else {
+                if (!autosave.isPending(id)) autosave.change(id);
+                recordSaveFailure(id, { ...outcome, version: version ?? autosave.pendingVersion(id) });
+            }
             return { committed: true, ownershipPending: !outcome.ok };
         }
         return { committed: false, ...(outcome.publicationUnknown ? { publicationUnknown: true } : {}) };
@@ -2927,7 +3136,9 @@ export function createWorkflowManagerApi({
                 && (!dirtyOnly || getWorkflowTab(record.label)?.dirty || record.pendingExplicitSave || autosave.isPending(record.workflowId)))
             .map(record => record.workflowId);
         if (!dirtyOnly) {
-            for (const id of workflowIds) queueAutosave(getWorkflowTab(getOpenWorkflowRecord(id)?.label));
+            for (const id of workflowIds) {
+                if (!autosave.isPending(id)) queueAutosave(getWorkflowTab(getOpenWorkflowRecord(id)?.label));
+            }
         }
         return flushAutosave(workflowIds);
     }
@@ -3094,26 +3305,7 @@ export function createWorkflowManagerApi({
             : (names.includes(getActiveWorkflowName()) ? getActiveWorkflowName() : names[0]);
 
         if (nextName) {
-            let tab = getWorkflowTab(nextName);
-            let addedTab = false;
-            if (!tab) {
-                const data = await loadWorkflowFromFile(nextName);
-                if (!data) return false;
-                const tab = {
-                    name: nextName,
-                    data,
-                    dirty: false,
-                    colorIndex: 0
-                };
-                ensureWorkflowDocumentIdentity(tab, createWorkflowId);
-                state.workflowTabs.push(tab);
-                addedTab = true;
-            }
-            const activated = await openWorkflow(nextName, { reloadFromFile: !addedTab });
-            if (!activated) {
-                if (addedTab) state.workflowTabs = state.workflowTabs.filter((item) => item.name !== nextName);
-                return false;
-            }
+            if (!await openWorkflow(nextName, { reloadFromFile: true })) return false;
             const activeTab = getWorkflowTab(nextName);
             state.workflowTabs.forEach((item) => {
                 if (item !== activeTab) releaseWorkflowTabMemory(item);
@@ -3127,9 +3319,10 @@ export function createWorkflowManagerApi({
         return true;
     }
 
-    async function requestWorkflowName(title, suggested = '') {
+    async function requestWorkflowName(title, suggested = '', submitInput = null) {
         const result = await openDialogStyle1({
             id: 'workflow-name-dialog', title, message: '请输入工作流名称。',
+            submitInput,
             cancelActionId: 'cancel', submitActionId: 'confirm', documentRef,
             input: { id: 'workflow-name-input', label: '工作流名称', value: suggested,
                 maxLength: 120, rejectPattern: /[\\/:*?"<>|]/ },
@@ -3153,7 +3346,53 @@ export function createWorkflowManagerApi({
         return copied ? openWorkflow(label) : false;
     }
 
-    let creatingEmptyWorkflow = false;
+    let creatingEmptyWorkflow = null;
+
+    async function protectSourceBeforeCreation(source, persisted, attempt) {
+        if (!source) return null;
+        const { workflowId, name } = source;
+        const legacy = !source.data.mediaOwnershipRevision || !source.data.mediaOwnershipStorageEpoch;
+        if (!autosave.isPending(workflowId) && (!persisted.includes(name) || legacy)) {
+            queueAutosave(source);
+        }
+        if (source.dirty || getWorkflowSaveState(workflowId).pendingEdits || getOpenWorkflowRecord(workflowId)?.pendingExplicitSave) {
+            attempt.saving = true;
+            await flushAutosave([workflowId], { force: true });
+            attempt.saving = false;
+        }
+        const saved = getWorkflowSaveState(workflowId);
+        const blocked = reason => new Error(`工作流「${name}」${reason}，请处理后重试。`);
+        if (saved.publicationUnknown) throw blocked('写入结果待确认');
+        if (saved.documentStatus === 'conflict') throw blocked('版本冲突');
+        if (saved.documentStatus === 'failed') throw blocked('保存失败，修改已保留');
+        if (saved.pendingEdits || source.dirty) throw blocked('仍有新修改待写入');
+        if (saved.documentStatus && (!saved.documentPersisted || saved.documentStatus !== 'committed')) {
+            throw blocked('文档尚未确认写入');
+        }
+        const revision = source.data.mediaOwnershipRevision;
+        const epoch = source.data.mediaOwnershipStorageEpoch;
+        if (saved.documentStatus && !['committed', 'pending-references', 'pending-release'].includes(saved.mediaStatus)) {
+            throw blocked('媒体存储版本待确认');
+        }
+        if (!revision || !epoch || (saved.documentStatus && (saved.documentRevision !== revision || saved.storageEpoch !== epoch))) {
+            throw blocked('文档版本或存储版本不一致');
+        }
+        async function verify() {
+            const proof = await readWorkflowProtection(name).catch(() => null);
+            if (!proof) throw blocked('无法核实文档版本和媒体保护');
+            if (proof.workflowId !== workflowId || proof.documentRevision !== revision) throw blocked('磁盘文档版本冲突');
+            if (proof.storageEpoch !== epoch) throw blocked('媒体存储版本已变化');
+            if (proof.protected !== true) throw blocked('媒体保护或恢复记录不完整');
+        }
+        function unchanged() {
+            const active = getActiveWorkflowTab();
+            return active?.workflowId === workflowId && active.name === name
+                && active.data.mediaOwnershipRevision === revision && active.data.mediaOwnershipStorageEpoch === epoch
+                && !active.dirty && !getWorkflowSaveState(workflowId).pendingEdits;
+        }
+        await verify();
+        return { unchanged, verify };
+    }
 
     function isWorkflowCreationBusy() {
         return state.canvasPlanApplying || state.historyTransitionInProgress || closingWorkflows
@@ -3167,54 +3406,73 @@ export function createWorkflowManagerApi({
             || /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i.test(requestedName))) {
             throw new Error('请输入有效的工作流名称，最多 120 个字符。');
         }
-        if (creatingEmptyWorkflow || isWorkflowCreationBusy()) throw new Error('画布正在处理其他操作，请稍后新建。');
+        const previous = creatingEmptyWorkflow;
+        // A cancelled name or media lookup is read-only. Keep source and destination writes exclusive.
+        if (isWorkflowCreationBusy() || (previous && (previous.saving || previous.isCurrent()))) {
+            throw new Error('画布正在处理其他操作，请稍后新建。');
+        }
         const sourceWorkflowId = getActiveWorkflowId();
-        const canContinue = () => isCurrent() && getActiveWorkflowId() === sourceWorkflowId && !isWorkflowCreationBusy();
+        let source;
+        const canContinue = () => isCurrent() && getActiveWorkflowId() === sourceWorkflowId
+            && !isWorkflowCreationBusy() && (!source || source.unchanged());
         if (!canContinue()) throw new Error('画布状态已变化，请重新发起操作。');
 
-        creatingEmptyWorkflow = true;
+        const attempt = { sourceId: sourceWorkflowId, isCurrent, saving: false };
+        creatingEmptyWorkflow = attempt;
         try {
             const persisted = await fetchWorkflows({ fallback: null }).catch(() => null);
+            if (creatingEmptyWorkflow !== attempt || !canContinue()) throw new Error('画布状态已变化，请重新发起操作。');
             if (!persisted) throw new Error('读取工作流列表失败，请稍后重试。');
-            if (!canContinue()) throw new Error('画布状态已变化，请重新发起操作。');
             const names = [...persisted, ...(state.workflowTabs || []).map(tab => tab.name)];
             const label = requestedName || findNextUntitledName(names);
             if (hasWorkflowBaseName(names.map(value => value.toLowerCase()), label.toLowerCase())) {
                 throw new Error(`已存在名为「${label}」的工作流。`);
             }
-            const source = getActiveWorkflowTab();
-            if (source && (source.dirty || !persisted.includes(source.name)) && !await saveActiveWorkflow()) {
-                throw new Error('当前工作流的修改尚未保存，请保存后再新建。');
-            }
-            if (!canContinue()) throw new Error('画布状态已变化，请重新发起操作。');
+            source = await protectSourceBeforeCreation(getActiveWorkflowTab(), persisted, attempt);
+            if (creatingEmptyWorkflow !== attempt || !canContinue()) throw new Error('画布状态已变化，请重新发起操作。');
+            attempt.saving = true;
             const data = getNewWorkflowData({ inheritCurrentCanvas: false });
             const workflowId = ensureWorkflowDocumentIdentity({ data }, createWorkflowId);
             const saved = await saveWorkflowToFile(label, data, {
                 returnOutcome: true, createOnly: true, isCurrent: canContinue
             });
             if (!saved.documentPersisted) {
+                if (saved.publicationUnknown) {
+                    void renderWorkflowList();
+                    throw new Error(`空白工作流「${label}」写入结果待确认，请先核对工作流列表。`);
+                }
                 if (saved.status === 409) throw new Error('工作流名称或存储状态已变化，请重新发起操作。');
                 if (!canContinue()) throw new Error('画布状态已变化，请重新发起操作。');
                 throw new Error('保存空白工作流失败，请稍后重试。');
             }
-            if (!canContinue() || !await openWorkflow(label, { isCurrent: canContinue, expectedWorkflowId: workflowId })) {
+            // A background edit or a storage change may arrive while publishing the blank file.
+            const protectionFailure = source && canContinue() ? await source.verify().then(() => null, error => error) : null;
+            if (protectionFailure || !canContinue() || !await openWorkflow(label, { isCurrent: canContinue, expectedWorkflowId: workflowId })) {
                 void renderWorkflowList();
-                throw new Error(`空白工作流「${label}」已保存，请从工作流列表打开。`);
+                const detail = protectionFailure?.message || '';
+                throw Object.assign(new Error(`${detail}空白工作流「${label}」已保存，请从工作流列表打开。`), {
+                    createdWorkflow: { name: label, workflowId }
+                });
             }
             return { workflowId, name: label };
-        } finally { creatingEmptyWorkflow = false; }
+        } finally {
+            if (creatingEmptyWorkflow === attempt) creatingEmptyWorkflow = null;
+        }
     }
 
     async function createNewWorkflow() {
-        const name = await requestWorkflowName('新建工作流');
-        if (!name) return false;
-        try {
-            await createEmptyWorkflow({ name });
-            return true;
-        } catch (error) {
-            showToast(error.message, 'warning');
-            return false;
-        }
+        const sourceId = getActiveWorkflowId();
+        let activated = false;
+        await requestWorkflowName('新建工作流', '', async (name, isCurrent) => {
+            try {
+                await createEmptyWorkflow({ name, isCurrent: () => isCurrent() && sourceId === getActiveWorkflowId() });
+                activated = true;
+            } catch (error) {
+                if (!error.createdWorkflow) throw error;
+                showToast(error.message, 'warning');
+            }
+        });
+        return activated;
     }
 
     async function ensureOpenWorkflow({ useCurrentCanvas = true, expectedWorkflowId } = {}) {
@@ -3254,12 +3512,7 @@ export function createWorkflowManagerApi({
         documentRef.addEventListener('click', (event) => {
             if (!headerMore?.contains(event.target)) closeHeaderMore();
         });
-        headerMore?.addEventListener('keydown', (event) => {
-            if (event.key === 'Escape') {
-                closeHeaderMore();
-                headerMore.querySelector('summary')?.focus();
-            }
-        });
+        getSurfaceCoordinator(documentRef)?.registerDisclosure(headerMore);
         documentRef.getElementById('btn-workflow-batch')?.addEventListener('click', () => {
             setWorkflowSelectionMode(!workflowSelectionMode);
         });
@@ -3454,6 +3707,9 @@ export function createWorkflowManagerApi({
         applyWorkflowSidebarWidth,
         activateRestoredWorkflowState: async (...args) => {
             const result = await workflowSessionActivator.activate(...args);
+            if (result) {
+                for (const tab of state.workflowTabs || []) await restoreHandoff(tab);
+            }
             queuePendingWorkflowSaves();
             return result;
         },
@@ -3470,6 +3726,7 @@ export function createWorkflowManagerApi({
         clearExpectedMediaOwnerGeneration: (expectation) => mediaOwnership.clearTemporaryOwnerGeneration(expectation),
         saveAllOpenWorkflows,
         flushAutosave,
+        getWorkflowSaveState,
         hasPendingAutosave,
         markActiveWorkflowDirty,
         appendInactiveFileImports,

@@ -25,9 +25,12 @@ export function resolveSizeIntent({ resolution, aspect, customWidth, customHeigh
 }
 
 export function mediaProfile(model, provider) {
-    if (model?.providerModelId) return {};
     const profiles = model?.mediaProfiles;
-    return profiles && Object.hasOwn(profiles, provider?.id) ? profiles[provider.id] : {};
+    const profile = profiles && Object.hasOwn(profiles, provider?.id) ? profiles[provider.id] : {};
+    if (!model?.providerModelId) return profile;
+    // A Google file upload requires its own grant. Output sizes come from the selected protocol.
+    return model.providerId === provider?.id && model.protocol === 'google' && profile.upload
+        ? { upload: profile.upload } : {};
 }
 
 export function createMediaPlan(request, profile = {}, authorization) {

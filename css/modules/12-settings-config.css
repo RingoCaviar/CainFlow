@@ -193,12 +193,12 @@
     font-weight: 500;
 }
 
-:is(.api-config-card, .model-api-settings) .card-row {
+.api-config-card .card-row {
     display: flex;
     gap: 8px;
 }
 
-:is(.api-config-card, .model-api-settings) .card-field {
+.api-config-card .card-field {
     flex: 1;
     display: flex;
     flex-direction: column;
@@ -394,39 +394,6 @@ input[type=number] {
 /* Settings Layout Enhancements */
 .settings-section {
     margin-bottom: 24px;
-}
-
-.model-api-settings {
-    min-width: 0;
-    padding-block: 12px;
-    border-top: 1px solid var(--border-color);
-    font-size: 13px;
-    color: var(--text-secondary);
-}
-.model-api-settings > summary {
-    font-size: 15px;
-    font-weight: 500;
-    color: var(--accent-cyan);
-}
-.model-api-settings summary { cursor: pointer; }
-.model-api-settings > :not(summary) { margin-top: 10px; }
-.model-api-settings .card-row { flex-wrap: wrap; align-items: flex-end; }
-.model-api-settings .card-field { min-width: 0; flex-basis: 180px; }
-.model-api-settings [hidden] { display: none !important; }
-.model-api-settings :is(select, textarea, input:not([type="checkbox"])) {
-    box-sizing: border-box;
-    min-width: 0;
-    width: 100%;
-    min-height: 36px;
-}
-.model-api-settings textarea { resize: vertical; font-family: monospace; }
-.model-api-settings :is(output, pre) {
-    display: block;
-    max-height: 16rem;
-    overflow: auto;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    line-height: 1.6;
 }
 
 .settings-toolbar {

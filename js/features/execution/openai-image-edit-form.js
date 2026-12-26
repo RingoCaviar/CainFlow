@@ -1,4 +1,4 @@
-import { getOpenAiImageCapabilities, OPENAI_GIF_FRAME_PARAMETERS } from './openai-image-capabilities.js';
+import { OPENAI_GIF_FRAME_PARAMETERS } from './openai-image-capabilities.js';
 import { getOpenAiReferenceImages } from './provider-request-utils.js';
 
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -31,9 +31,9 @@ function imageFileExtension(mimeType) {
 
 export function getOpenAiImageEditFields(requestBody, modelId) {
     const fields = ['model', 'prompt', 'n', 'size', 'quality', 'moderation', 'background'];
-    if (getOpenAiImageCapabilities(modelId)) {
-        fields.push('output_format', 'output_compression', 'input_fidelity', 'response_format', 'complexity', 'safety_identifier', 'user', ...Object.keys(OPENAI_GIF_FRAME_PARAMETERS));
-    }
+    // The request adapter already validated these fields. Aliases use the same edit form.
+    fields.push('output_format', 'output_compression', 'input_fidelity', 'response_format', 'complexity',
+        'safety_identifier', 'user', ...Object.keys(OPENAI_GIF_FRAME_PARAMETERS));
     return Object.fromEntries(fields.filter(key => requestBody[key] !== undefined && requestBody[key] !== null && requestBody[key] !== '')
         .map(key => [key, requestBody[key]]));
 }
@@ -46,7 +46,7 @@ export async function buildOpenAiImageEditFormData(requestBody, inputs, modelId,
 
     for (const [index, value] of referenceImages.entries()) {
         const blob = await readImage(value);
-        if (blob.type === 'image/svg+xml' || (blob.type === 'image/gif' && getOpenAiImageCapabilities(modelId)?.outputFormats.includes('gif'))) {
+        if (blob.type === 'image/svg+xml' || blob.type === 'image/gif') {
             throw new Error('OpenAI 图片编辑的参考图须为静态 PNG、JPEG 或 WebP。');
         }
         formData.append(imageField, blob, `reference_${index + 1}.${imageFileExtension(blob.type)}`);

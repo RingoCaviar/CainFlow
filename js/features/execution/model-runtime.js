@@ -52,11 +52,11 @@ function binding(model, provider) {
         throw new Error('模型已变更，请更新部署。');
     }
     if (!deployment || deployment.providerId !== provider.id) throw new Error('模型部署与供应商不匹配。');
-    if (model.providerModelId && (model.providerId !== provider.id || model.taskType !== 'chat' ||
+    if (!model.providerModelId || model.providerId !== provider.id || model.taskType !== 'chat' ||
         protocolCatalog.get(model.protocolId)?.task !== 'chat' ||
         (model.protocolVersion !== undefined && model.protocolVersion !== protocolCatalog.get(model.protocolId).version) ||
         deployment.upstreamModelId !== model.modelId || deployment.endpointIds.length !== 1 ||
-        !config.catalog.endpoints.some(e => e.id === deployment.endpointIds[0] && e.protocolId === model.protocolId))) {
+        !config.catalog.endpoints.some(e => e.id === deployment.endpointIds[0] && e.protocolId === model.protocolId)) {
         throw new Error('供应商模型选择已变化，请在设置中检查对话协议。');
     }
     return { registry, selected, deployment };
@@ -77,7 +77,7 @@ export function canUseBoundModel(model, provider, feature = 'chat') {
 
 export function canUseProviderModel(model, provider) {
     if (model.taskType === 'chat') return canUseBoundModel(model, provider);
-    if (!model.providerModelId) return true;
+    if (!model.providerModelId) return false;
     try {
         checkProviderConnection(provider);
         const def = protocolCatalog.media(model, provider, model.taskType);
@@ -185,7 +185,7 @@ export async function runBoundChat(plan, { fetchRef, transport, signal, onText, 
     }
     const client = createModelClient({ registry, transport: transport ?? createModelTransport(createHttpBridge(fetchRef)) });
     const policy = execution ?? createModelExecution({ executionId: crypto.randomUUID(), signal,
-        retries: model.providerModelId ? 0 : retries });
+        retries: 0 });
     let result, text = '', published = 0, lastUpdate = -Infinity;
     function publish() {
         if (published === text.length) return;

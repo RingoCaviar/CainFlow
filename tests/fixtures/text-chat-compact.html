@@ -16,6 +16,7 @@ import { NODE_CONFIGS } from '../../js/nodes/registry.js';
 import { createNodeDomBindingsApi } from '../../js/nodes/node-dom-bindings.js';
 import { createNodeLifecycleApi } from '../../js/nodes/node-lifecycle.js';
 import { createNodeSerializer } from '../../js/nodes/node-serializer.js';
+import { debounce } from '../../js/core/common-utils.js';
 const result = { themes: [] }, copies=[];
 const tick = () => new Promise(resolve => setTimeout(resolve, 30));
 try {
@@ -26,8 +27,12 @@ try {
     const noop = () => {};
     const lifecycle = createNodeLifecycleApi({ state, nodeConfigs: NODE_CONFIGS, nodesLayer: node.parentElement,
         scheduleSave: noop, updateAllConnections: noop, updatePortStyles: noop });
+    let saves = 0;
+    const timers = new Set();
     const bindings = createNodeDomBindingsApi({ state, canvasContainer: document.getElementById('canvas-container'), connectionsGroup: document.createElement('div'),
-        viewportApi: {}, pushHistory: noop, scheduleSave: noop, showToast: noop, copyToClipboard: text => copies.push(text), debounce: fn => fn, fitNodeToContent: lifecycle.fitNodeToContent });
+        viewportApi: {}, pushHistory: noop, scheduleSave: () => saves++, showToast: noop, copyToClipboard: text => copies.push(text),
+        debounce: (fn, ms) => debounce(fn, ms, callback => { timers.add(callback); return callback; }, timer => timers.delete(timer)),
+        fitNodeToContent: lifecycle.fitNodeToContent });
     const serializer = createNodeSerializer({ state, documentRef: document });
     const saved = { apiConfigId: 'google', providerId: 'provider', sysprompt: '你是创作助手，回答时请保持简洁。', prompt: '为我整理创作灵感', search: true, userResized: true,
         textareaHeights: { manual: true, sysprompt: 104, prompt: 90, response: 220 } };
@@ -57,7 +62,12 @@ try {
         system.querySelector('summary').click();await tick();
         const systemExpandedHeight=node.getBoundingClientRect().height;
         byId('sysprompt').value='新的系统提示语，请先分析再回答。';
+        const beforeEdit = saves;
+        byId('sysprompt').dispatchEvent(new Event('input',{bubbles:true}));
         byId('sysprompt').dispatchEvent(new Event('change',{bubbles:true}));
+        for (const callback of timers) callback();
+        timers.clear();
+        const savesPerEdit = saves - beforeEdit;
         system.querySelector('summary').click();await tick();
         const markup='<p>第一条回复</p><p><strong>第二段详细说明</strong></p>';
         byId('response').innerHTML=markup;item.data.text='第一条回复\n第二段详细说明';item.lastResponse=markup;
@@ -77,7 +87,7 @@ try {
         instructions.querySelector('summary').click();await tick();
         const longInstructionsAvailable=instructions.innerText.includes('单独运行此节点可更新')&&instructions.innerText.includes('首次仍会生成');
         render(savedReply);await tick();
-        result.themes.push({theme,systemCollapsed,systemSummary,closedHeight,emptyHeight,systemExpandedHeight,savedSystemHeight:savedEmpty.textareaHeights.sysprompt,
+        result.themes.push({theme,savesPerEdit,systemCollapsed,systemSummary,closedHeight,emptyHeight,systemExpandedHeight,savedSystemHeight:savedEmpty.textareaHeights.sysprompt,
             savedResponseHeight:savedEmpty.textareaHeights.response,savedSystem:savedReply.sysprompt,responseHeight,copyWorks,previewWorks,previewEscape,previewReturnsFocus,fontSize,helpSize,instructionsHidden,longInstructionsAvailable,
             restoredText:byId('response').innerText.includes('第二段详细说明'),restoredSystemHeight:byId('sysprompt').style.height==='104px',restoredResponseHeight:byId('response').style.height==='220px'});
     }

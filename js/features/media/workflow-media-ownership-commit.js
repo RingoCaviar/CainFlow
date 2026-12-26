@@ -103,9 +103,9 @@ export function createWorkflowMediaOwnershipCommitter({
 }) {
     const transition = createMediaOwnershipTransition({
         replaceOwnerReferenceList: replaceMediaOwnerReferenceList,
-        releaseTemporaryOwner: async ({ owner, nextAssetKeys }) => {
+        releaseTemporaryOwner: async ({ owner, nextAssetKeys, workflowId, documentRevision, storageEpoch }) => {
             const results = await Promise.all([...new Set(nextAssetKeys || [])].map((assetKey) => (
-                removeMediaReference(owner.ownerType, owner.ownerId, assetKey)
+                removeMediaReference(owner.ownerType, owner.ownerId, assetKey, { workflowId, documentRevision, storageEpoch })
             )));
             return { status: results.every(Boolean) ? 'committed' : 'needs-reconciliation' };
         }
@@ -140,14 +140,15 @@ export function createWorkflowMediaOwnershipCommitter({
         return expectation?.[1]?.storageEpoch || '';
     }
 
-    async function commitPersistedWorkflow(workflow) {
+    async function commitPersistedWorkflow(workflow, progress = {}) {
         const workflowId = String(workflow?.workflowId || '').trim();
         const documentRevision = Number(workflow?.mediaOwnershipRevision || 0);
         if (!workflowId || !Number.isInteger(documentRevision) || documentRevision < 1) return false;
 
         const safety = await getStorageSafetyStatus();
         const storageEpoch = String(safety?.storageEpoch || '');
-        if (!storageEpoch) return false;
+        if (!storageEpoch || (progress.expectedStorageEpoch && storageEpoch !== progress.expectedStorageEpoch)) return false;
+        progress.storageEpoch = storageEpoch;
         const staleExpectationKeys = Array.from(expectedOwnerGenerations.entries())
             .filter(([key, value]) => key.startsWith(`${workflowId}\0`) && value.storageEpoch && value.storageEpoch !== storageEpoch)
             .map(([key]) => key);
@@ -155,6 +156,7 @@ export function createWorkflowMediaOwnershipCommitter({
             staleExpectationKeys.forEach((key) => expectedOwnerGenerations.delete(key));
             return false;
         }
+        progress.mediaStatus = 'pending-references';
         const ownerReferenceLists = collectWorkflowMediaOwnerLists(workflow);
         const temporaryOwners = new Map((workflow.nodes || []).map((node) => [
             `${getWorkflowMediaOwnerType(node)}\0${node.id}`,
@@ -174,7 +176,7 @@ export function createWorkflowMediaOwnershipCommitter({
         if (!Array.isArray(previousOwners)) return false;
         for (const previous of previousOwners) {
             if (!identities.has(`${previous.ownerType}\0${previous.ownerId}`)) {
-                if (previous.tombstoned) continue;
+                if (previous.tombstoned && Number(previous.documentRevision) !== documentRevision) continue;
                 ownerReferenceLists.push({ ownerType: previous.ownerType, ownerId: previous.ownerId, assetKeys: [], deleted: true });
             } else if (previous.tombstoned && restoredOwnerIntents.has(`${previous.ownerType}:${previous.ownerId}`)) {
                 const current = ownerReferenceLists.find((owner) => (
@@ -183,6 +185,7 @@ export function createWorkflowMediaOwnershipCommitter({
                 if (current) current.restored = restoredOwnerIntents.get(`${previous.ownerType}:${previous.ownerId}`);
             }
         }
+        if (previousOwners.some(owner => Number(owner.documentRevision) > documentRevision)) return false;
         if (!await recordMediaWorkflowRevision(
             workflowId, documentRevision, storageEpoch, ownerReferenceLists
         )) return false;
@@ -218,6 +221,12 @@ export function createWorkflowMediaOwnershipCommitter({
             });
             expectedOwnerGenerations.delete(expectationKey);
             if (!['committed', 'already-committed'].includes(result?.status)) return false;
+        }
+
+        // Recovery of an interrupted batch must never discard protection for
+        // any member until every persistent owner in this revision is durable.
+        progress.mediaStatus = 'pending-release';
+        for (const owner of ownerReferenceLists) {
             const temporaryOwner = temporaryOwners.get(`${owner.ownerType}\0${owner.ownerId}`);
             if (temporaryOwner) {
                 const released = await Promise.all(temporaryOwner.owners.map(async (candidate) => {
@@ -225,6 +234,7 @@ export function createWorkflowMediaOwnershipCommitter({
                     return transition.releaseTemporaryOwner({
                         operationId: candidate.ownerId,
                         workflowId,
+                        documentRevision,
                         owner: { ownerType: 'workflow-operation', ownerId: candidate.ownerId },
                         storageEpoch,
                         nextAssetKeys: candidate.assetKeys,
@@ -247,11 +257,23 @@ export function createWorkflowMediaOwnershipCommitter({
                 }
             }
         }
+        progress.mediaStatus = 'committed';
         return true;
+    }
+
+    async function reconcilePersistedWorkflow(workflow, { expectedStorageEpoch } = {}) {
+        const progress = { expectedStorageEpoch, mediaStatus: 'unverified' };
+        try {
+            await commitPersistedWorkflow(workflow, progress);
+        } catch (error) {
+            progress.error = error;
+        }
+        return progress;
     }
 
     return {
         commitPersistedWorkflow,
+        reconcilePersistedWorkflow,
         expectNextOwnerGeneration,
         clearExpectedOwnerGeneration,
         validateExpectedStorageEpoch,
@@ -263,6 +285,7 @@ export function createMediaOwnershipCoordinator(options) {
     const committer = createWorkflowMediaOwnershipCommitter(options);
     return Object.freeze({
         commitPersistentWorkflow: (workflow) => committer.commitPersistedWorkflow(workflow),
+        reconcilePersistentWorkflow: committer.reconcilePersistedWorkflow,
         expectTemporaryOwnerGeneration: (request) => committer.expectNextOwnerGeneration(request),
         clearTemporaryOwnerGeneration: (request) => committer.clearExpectedOwnerGeneration(request),
         validateStorageEpoch: (workflowId) => committer.validateExpectedStorageEpoch(workflowId),

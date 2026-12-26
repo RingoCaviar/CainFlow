@@ -40,10 +40,27 @@ test('startup imports only explicit, equivalent bindings and keeps repairs witho
     assert.equal(pending.nodes[1].apiConfigId, 'other');
     assert.deepEqual(modelMigration.providerImport.mapping.filter(item => ['other', 'another'].includes(item.from))
         .map(item => item.protocol), ['openai', 'responses']);
-    assert.ok(modelMigration.repairs.some(r => r.code === 'missing_provider' && r.providerId === 'gone' && r.modelId === 'old'));
+    assert.ok(models.every(row => row.providerId === 'p' && row.providerIds.length === 1));
+    assert.ok(!modelMigration.repairs.some(r => r.code === 'missing_provider'));
     assert.ok(modelMigration.repairs.some(r => r.code === 'credential_required' && r.providerId === 'p'));
     assert.ok(modelMigration.repairs.some(r => r.code === 'conflicting_protocol'));
     await importProviderSession({ getItem: () => raw, setItem: assert.fail }, 'session', list, assert.fail);
+});
+
+test('startup discards unowned models before authorization and never guesses a supplier', async () => {
+    const owned = { ...model('kept', 'p'), providerId: 'p', providerModelId: 'local', protocolId: 'openai-chat',
+        protocolVersion: 1 };
+    for (const providers of [[], [provider('p', 'https://example.invalid')]]) {
+        const models = [model('empty'), model('lost', 'deleted'), { ...owned, id: 'missing', providerId: '' },
+            { ...owned, id: 'wrong', providerId: 'deleted' }, owned];
+        let raw = JSON.stringify({ models, providers, nodes: [{ id: 'n', apiConfigId: 'lost' }] });
+        const storage = { getItem: () => raw, setItem: (_, next) => { raw = next; }, waitForKey() {} };
+        await importProviderSession(storage, 'session', list, assert.fail);
+        assert.deepEqual(JSON.parse(raw).models, providers.length ? [owned] : []);
+        assert.equal(JSON.parse(raw).nodes[0].apiConfigId, 'lost');
+        storage.setItem = assert.fail;
+        await importProviderSession(storage, 'session', list, assert.fail);
+    }
 });
 
 test('a storage failure or damaged backup aborts the whole import before writing any new selection', async () => {
@@ -99,7 +116,8 @@ test('resuming another site neither restores deleted targets nor overwrites newe
     assert.deepEqual(saved.models[0], state.models[0]);
     assert.ok(!saved.models.some(m => m.id === deleted.id));
     assert.deepEqual(saved.modelMigration.removed, state.modelMigration.removed);
-    assert.equal(saved.modelMigration.providerImport.mapping.length, 3);
+    assert.equal(saved.modelMigration.providerImport.mapping.length, 2);
+    assert.ok(!saved.modelMigration.providerImport.mapping.some(entry => entry.to === deleted.id));
     await importProviderSession({ getItem: () => raw, setItem: assert.fail }, 'session', list, assert.fail);
 });
 
@@ -201,9 +219,16 @@ test('mixed upgraded database survives interruption, isolated credential damage 
         assert.deepEqual(data.workflowTabs[0].data, graph);
     };
     assertRestored(first);
-    assert.deepEqual(first.models.slice(-2), [video, independent]);
+    for (const source of [video, independent]) {
+        const row = first.models.find(m => m.id === source.id);
+        assert.ok(row.providerModelId);
+        assert.equal(row.providerId, source.providerIds[0]);
+        assert.equal(row.modelId, source.modelId);
+        assert.equal(row.protocolId, '');
+        assert.equal(row.modelApi, undefined);
+    }
     assert.deepEqual(first.modelMigration.backup, state.modelMigration.backup);
-    assert.equal(first.modelMigration.providerImport.mapping.length, 5);
+    assert.equal(first.modelMigration.providerImport.mapping.length, 7);
     for (const id of ['prior', 'relay']) {
         const row = first.models.find(m => m.providerId === id);
         assert.ok(row.modelApi.bindings[id].authorization.targets.length);

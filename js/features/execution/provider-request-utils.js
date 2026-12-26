@@ -1,5 +1,5 @@
 import { getSeedreamProfile, imageVariantId } from './seedream.js';
-import { normalizeProviderEndpointUrl, resolveArkProviderUrl } from './ark-provider-url.js';
+import { normalizeProviderEndpointUrl } from './ark-provider-url.js';
 import { normalizeThinkingConfig } from './thinking-config.js';
 /**
  * 统一封装供应商请求协议、模型能力与图片响应解析逻辑。
@@ -16,8 +16,7 @@ import { fileAttachmentError, googleFileAttachmentParts } from './model-file-att
 import { getOpenAiImageCapabilities, OPENAI_GIF_FRAME_PARAMETERS } from './openai-image-capabilities.js';
 import { getGoogleImageCapabilities } from './google-image-capabilities.js';
 import { protocolCatalog } from '../model-api/index.js';
-import { getArkModelProtocol, requireModelCompatibilityFormat } from './model-compatibility-format.js';
-import { getArkInferenceOperation } from './ark-inference.js';
+import { getArkModelProtocol } from './model-compatibility-format.js';
 import {
     OPENAI_IMAGE_RESOLUTION_OPTIONS,
     getImageAspectOptionsForProtocol,
@@ -135,9 +134,9 @@ export function getResolvedProviderIdForModel(model = {}, providers = null, pref
         ? getModelProviders(model, providers).map((provider) => provider.id)
         : configuredProviderIds;
 
-    if (model?.providerModelId && (configuredProviderIds.length !== 1 || model.providerId !== configuredProviderIds[0])) return '';
-    if (preferredId) return availableProviderIds.includes(preferredId) ? preferredId : '';
-    return configuredProviderIds.length === 1 ? availableProviderIds[0] || '' : '';
+    if (!model?.providerModelId || !model.providerId || configuredProviderIds.length !== 1 ||
+        model.providerId !== configuredProviderIds[0] || (preferredId && preferredId !== model.providerId)) return '';
+    return availableProviderIds.includes(model.providerId) ? model.providerId : '';
 }
 
 export function getResolvedProviderForModel(model = {}, providers = null, preferredProviderId = '') {
@@ -312,7 +311,8 @@ export function normalizeModelConfig(model = {}, index = 0, providers = null) {
 }
 
 export function getModelsForTask(models = [], taskType) {
-    return models.filter((model) => normalizeModelTaskType(model?.taskType, model) === taskType);
+    return models.filter(model => model?.providerModelId && model.providerId &&
+        normalizeModelTaskType(model.taskType, model) === taskType);
 }
 
 function getBaseEndpoint(endpoint) {
@@ -360,132 +360,16 @@ export function normalizeAutoCompleteBase(endpoint, protocol = '') {
     return base;
 }
 
-function appendOpenAiPath(base, path) {
-    if (!base) return path;
-    if (base.toLowerCase().endsWith(path)) return base;
-    return `${base}${path}`;
-}
-
-function replaceOpenAiImageGenerationPath(endpoint) {
-    const normalizedEndpoint = normalizeProviderEndpointUrl(endpoint);
-    return normalizedEndpoint.replace(/\/images\/generations\/?(?=$|[?#])/i, '/images/edits');
-}
-
-function appendUnifiedVideoPath(base, path) {
-    const normalizedBase = normalizeUnifiedVideoBase(base);
-    if (!normalizedBase) return `/v1${path}`;
-    if (normalizedBase.toLowerCase().endsWith(`/v1${path}`)) return normalizedBase;
-    if (/\/v1$/i.test(normalizedBase)) return `${normalizedBase}${path}`;
-    return `${normalizedBase}/v1${path}`;
-}
-
-function replaceVideoEndpointPath(endpoint, nextPath) {
-    const base = String(endpoint || '').replace(/\/+$/, '');
-    if (!base) return nextPath;
-    return base.replace(/\/video\/(?:create|query)$/i, nextPath);
-}
-
-function appendQueryParam(url, key, value) {
-    if (!url || value === undefined || value === null || value === '') return url;
-    const separator = url.includes('?') ? '&' : '?';
-    return `${url}${separator}${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`;
-}
-
 function hasOpenAiReferenceImages(inputs = {}) {
     return getImageInputKeys(inputs).some((key) => normalizeImageList(inputs[key]).length > 0);
 }
 
 export function resolveProviderUrl(apiCfg, modelCfg, taskType, options = {}) {
     if (taskType === 'chat') throw new Error('文本请求必须使用已绑定的模型部署。');
-    if (modelCfg?.providerModelId) {
-        const edit = taskType === 'image' && hasOpenAiReferenceImages(options.inputs);
-        return protocolCatalog.mediaUrl(modelCfg, apiCfg, taskType, edit ? 'edit' : options.action || 'create',
-            options.videoId || options.taskId);
-    }
-    const protocol = requireModelCompatibilityFormat({ ...modelCfg, taskType }, apiCfg);
-    const arkOperation = getArkInferenceOperation(protocol);
-    if (arkOperation) return resolveArkProviderUrl(apiCfg, arkOperation.path, { taskId: options.taskId });
-    if (protocol === 'ark-video') {
-        return resolveArkProviderUrl(apiCfg, '/contents/generations/tasks', {
-            taskId: options.action === 'query' ? options.videoId || options.taskId : undefined
-        });
-    }
-    if (taskType === 'image' && protocol === 'seedream' && modelCfg.protocol === 'openai') {
-        return resolveArkProviderUrl({ ...apiCfg, autoComplete: true }, '/images/generations');
-    }
-    if (apiCfg?.autoComplete === false) {
-        const endpoint = normalizeProviderEndpointUrl(apiCfg?.endpoint);
-        const protocol = getEffectiveProtocol(modelCfg, apiCfg);
-        if (taskType === 'image' && protocol === 'newapi-image-async') {
-            const action = options.action || 'create';
-            if (action === 'query') return appendOpenAiPath(normalizeOpenAiAutoCompleteBase(endpoint), `/videos/${encodeURIComponent(options.imageTaskId || options.taskId || '')}`);
-            return endpoint;
-        }
-        if (taskType === 'image' && (protocol === 'openai' || protocol === 'ttapi-openai') && hasOpenAiReferenceImages(options.inputs)) {
-            return replaceOpenAiImageGenerationPath(endpoint);
-        }
-        if (taskType === 'video') {
-            const action = options.action || 'create';
-            if (protocol === 'doubao-video') {
-                const doubaoBase = normalizeDoubaoVideoBase(endpoint);
-                if (action === 'query') return `${doubaoBase}/volc/v1/contents/generations/tasks/${encodeURIComponent(options.videoId || '')}`;
-                return `${doubaoBase}/volc/v1/contents/generations/tasks`;
-            }
-            if (protocol === 'veo-openai') {
-                if (action === 'create') return endpoint;
-                if (action === 'query') return appendOpenAiPath(normalizeOpenAiAutoCompleteBase(endpoint), `/videos/${encodeURIComponent(options.videoId || '')}`);
-                if (action === 'download') return appendOpenAiPath(normalizeOpenAiAutoCompleteBase(endpoint), `/videos/${encodeURIComponent(options.videoId || '')}/content`);
-            }
-            if (action === 'query') {
-                return appendQueryParam(replaceVideoEndpointPath(endpoint, '/video/query'), 'id', options.videoId || '');
-            }
-            return replaceVideoEndpointPath(endpoint, '/video/create');
-        }
-        return endpoint;
-    }
-
-    const base = normalizeAutoCompleteBase(apiCfg?.endpoint, protocol);
-    if (protocol === 'google') {
-        return `${base}/v1beta/models/${encodeURIComponent(modelCfg.modelId)}:generateContent${apiCfg.modelAccess === undefined ? '?key=' + apiCfg.apikey : ''}`;
-    }
-
-    if (taskType === 'image') {
-        if (protocol === 'seedream') {
-            return resolveArkProviderUrl(apiCfg, '/images/generations');
-        }
-        if (protocol === 'ttapi') {
-            return `${normalizeTtapiBase(base)}/gemini/image/generate`;
-        }
-        if (protocol === 'ttapi-openai') {
-            const imagePath = hasOpenAiReferenceImages(options.inputs) ? '/images/edits' : '/images/generations';
-            return appendOpenAiPath(base, imagePath);
-        }
-        if (protocol === 'newapi-image-async') {
-            const action = options.action || 'create';
-            if (action === 'query') return appendOpenAiPath(base, `/videos/${encodeURIComponent(options.imageTaskId || options.taskId || '')}`);
-            return appendOpenAiPath(base, '/videos');
-        }
-        const imagePath = hasOpenAiReferenceImages(options.inputs) ? '/images/edits' : '/images/generations';
-        return appendOpenAiPath(base, imagePath);
-    }
-
-    if (taskType === 'video') {
-        const action = options.action || 'create';
-        if (protocol === 'doubao-video') {
-            const doubaoBase = normalizeDoubaoVideoBase(apiCfg?.endpoint || base);
-            if (action === 'query') return `${doubaoBase}/volc/v1/contents/generations/tasks/${encodeURIComponent(options.videoId || '')}`;
-            return `${doubaoBase}/volc/v1/contents/generations/tasks`;
-        }
-        if (protocol === 'veo-openai') {
-            if (action === 'create') return appendOpenAiPath(base, '/videos');
-            if (action === 'query') return appendOpenAiPath(base, `/videos/${encodeURIComponent(options.videoId || '')}`);
-            if (action === 'download') return appendOpenAiPath(base, `/videos/${encodeURIComponent(options.videoId || '')}/content`);
-        }
-        if (action === 'query') return appendQueryParam(appendUnifiedVideoPath(base, '/video/query'), 'id', options.videoId || '');
-        return appendUnifiedVideoPath(base, '/video/create');
-    }
-
-    throw new Error('该模型用途没有可用的媒体端点。');
+    if (!modelCfg?.providerModelId) throw new Error('请在设置中选择供应商及用途协议。');
+    const edit = taskType === 'image' && hasOpenAiReferenceImages(options.inputs);
+    return protocolCatalog.mediaUrl(modelCfg, apiCfg, taskType, edit ? 'edit' : options.action || 'create',
+        options.videoId || options.taskId);
 }
 
 export function getInputInlineParts(inputs = {}) {
@@ -612,7 +496,7 @@ function normalizeOpenAiImageSize(resolution) {
 
 function normalizeOpenAiImageQuality(quality) {
     const value = String(quality || '').trim().toLowerCase();
-    return value === 'auto' || value === 'low' || value === 'medium' || value === 'high' ? value : '';
+    return protocolCatalog.get('openai').parameters.quality.includes(value) ? value : '';
 }
 
 function normalizeOpenAiImageModeration(moderation) {
@@ -804,18 +688,20 @@ function isRelayImageEndpoint(url) {
 function buildKnownOpenAiImageParams(capability, options, edit) {
     const params = {};
     const size = normalizeOpenAiImageSize(options.size);
-    if (capability.sizeProfile === 'flexible') {
-        if (size === 'auto' || (size && validateOpenAiImageSize(...size.split('x')).valid)) params.size = size;
-    } else if (capability.sizes.includes(size) || (size === 'auto' && capability.sizeProfile === 'gpt-image-1')) {
-        params.size = size;
+    if (options.size && size !== 'auto' && (!size || !validateOpenAiImageSize(...size.split('x')).valid)) {
+        throw new Error('图片尺寸无效，请在节点中重新选择分辨率。');
     }
+    if (size) params.size = size;
 
     for (const [field, group] of Object.entries(OPENAI_IMAGE_OPTION_GROUPS)) {
         const value = String(options[field] ?? '').trim().toLowerCase();
         if (capability[group].includes(value)) params[field] = value;
     }
     if (!edit) delete params.input_fidelity;
-    if (edit && capability.sizeProfile === 'dall-e-2') delete params.quality;
+    if (!['standard', 'hd'].includes(params.quality)) {
+        delete params.response_format;
+        delete params.style;
+    }
     if (['jpeg', 'gif', 'svg'].includes(params.output_format) && params.background === 'transparent') {
         throw new Error('透明背景需要 PNG 或 WebP 输出格式。');
     }
@@ -840,7 +726,10 @@ function buildKnownOpenAiImageParams(capability, options, edit) {
         params.svg = effort != null ? { model, reasoning: { effort } } : { model };
     }
     const rawCompression = String(options.output_compression ?? '').trim();
-    if (['jpeg', 'webp'].includes(params.output_format) && /^\d+$/.test(rawCompression) && Number(rawCompression) <= 100) {
+    if (['jpeg', 'webp'].includes(params.output_format) && rawCompression) {
+        if (!/^\d+$/.test(rawCompression) || Number(rawCompression) > 100) {
+            throw new Error('output_compression 必须是 0 至 100 的整数。');
+        }
         params.output_compression = Number(rawCompression);
     }
     if (capability.outputFormats.length && typeof options.safety_identifier === 'string' && options.safety_identifier.trim()) {
@@ -854,7 +743,7 @@ export function buildOpenAiImageRequest({
     modelCfg, prompt, resolution, quality, moderation, background, mask = null, inputs = {},
     protocolParams = {}, protocol = 'openai', url = '', edit = hasOpenAiReferenceImages(inputs)
 }) {
-    const capability = protocol === 'openai' && !modelCfg.providerModelId ? getOpenAiImageCapabilities(modelCfg.modelId) : null;
+    const capability = protocol === 'openai' ? getOpenAiImageCapabilities() : null;
     const referenceImages = getOpenAiReferenceImages(inputs);
     const customParams = getCustomRequestParams(inputs);
     const outputFormat = String(customParams.output_format ?? protocolParams.output_format ?? '').trim().toLowerCase();
@@ -862,7 +751,7 @@ export function buildOpenAiImageRequest({
         && ['gif', 'svg'].includes(outputFormat) && !capability?.outputFormats.includes(outputFormat)) {
         throw new Error(`${modelCfg.modelId} 不支持 ${outputFormat.toUpperCase()} 输出，请选择兼容的输出格式或模型。`);
     }
-    const relayJson = !modelCfg.providerModelId && !edit && isRelayImageEndpoint(url);
+    const relayJson = !edit && isRelayImageEndpoint(url);
     const requestBody = {
         model: modelCfg.modelId,
         prompt,

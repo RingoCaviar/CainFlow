@@ -312,7 +312,9 @@ def handle_post(handler):
                 asset = storage_service.add_media_reference(data.get('ownerType'), data.get('ownerId'), data.get('assetKey'))
                 result = {'asset': asset}
             elif action == 'unreference':
-                result = storage_service.remove_media_reference(data.get('ownerType'), data.get('ownerId'), data.get('assetKey'))
+                result = storage_service.remove_media_reference(
+                    data.get('ownerType'), data.get('ownerId'), data.get('assetKey'),
+                    workflow_guard=data.get('workflowGuard'))
             elif action == 'cache-limit':
                 result = {'mediaCacheLimitBytes': storage_service.set_media_cache_limit(data.get('limitBytes'))}
             elif action == 'replace-owner-reference-list':

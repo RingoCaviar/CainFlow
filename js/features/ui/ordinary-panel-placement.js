@@ -53,7 +53,7 @@ function chooseFallbackPosition(columns, rows, width, height, ports, dx, dy) {
     }
     return best;
 }
-function solvePlacement({ rect, footprint, bounds, preferredWidth, height, minHeight, fallbackHeight, ports }, dx = 0, dy = 0) {
+export function solvePlacement({ rect, footprint, bounds, preferredWidth, height, minHeight, fallbackHeight, ports, fixedSize }, dx = 0, dy = 0) {
     const gap = 12;
     const below = Math.max(bounds.top, footprint.bottom + dy + gap);
     const above = Math.min(bounds.bottom, footprint.top + dy - gap);
@@ -65,22 +65,36 @@ function solvePlacement({ rect, footprint, bounds, preferredWidth, height, minHe
     const sideRoom = Math.max(rightRoom, leftRoom);
     const verticalRoom = Math.max(aboveRoom, belowRoom);
     // If neither orientation fits in full, keep the larger proportion of the editor.
-    const compactSideFitsBetter = sideRoom >= Math.min(280, bounds.width)
+    const compactSideFitsBetter = !fixedSize && sideRoom >= Math.min(280, bounds.width)
         && (verticalRoom < minHeight || sideRoom / preferredWidth > verticalRoom / height);
     let width = preferredWidth, top, maxHeight;
-    let horizontalBounds = bounds;
-    let left = clamp(rect.left + dx + rect.width / 2 - width / 2, bounds.left, bounds.right - width);
+    let detached = false, vertical = true;
+    const centered = clamp(rect.left + dx + rect.width / 2 - width / 2, bounds.left, bounds.right - width);
+    let left = centered;
     if (belowRoom >= height) {
         top = below;
         maxHeight = belowRoom;
     } else if (sideRoom >= width || compactSideFitsBetter) {
+        vertical = false;
         width = Math.min(width, sideRoom);
+        // Check both adjacent edges before shifting past a column of neighboring cards.
         const onRight = rightRoom >= leftRoom;
         left = onRight ? rightEdge : leftEdge - width;
-        horizontalBounds = onRight ? { left, right: bounds.right } : { left: bounds.left, right: leftEdge };
         // A narrower editor may wrap to more lines. Give it the full vertical space.
         top = width < preferredWidth ? bounds.top : clamp(rect.top + dy, bounds.top, bounds.bottom - height);
         maxHeight = bounds.bottom - top;
+        const blocked = blockedLeftRanges(top, width, Math.min(height, maxHeight), ports, dx, dy);
+        const clear = x => !blocked.some(([start, end]) => x > start && x < end);
+        if (!clear(left)) {
+            const opposite = onRight ? leftEdge - width : rightEdge;
+            if (Math.min(rightRoom, leftRoom) >= width && clear(opposite)) left = opposite;
+            else if (aboveRoom >= height) {
+                vertical = true;
+                top = above - height;
+                maxHeight = height;
+                left = centered;
+            }
+        }
     } else if (verticalRoom >= minHeight) {
         if (aboveRoom > belowRoom) {
             top = above - Math.min(height, aboveRoom);
@@ -98,16 +112,18 @@ function solvePlacement({ rect, footprint, bounds, preferredWidth, height, minHe
         const columns = rightRoom >= leftRoom ? [right, bounds.left] : [bounds.left, right];
         const rows = belowRoom >= aboveRoom ? [bottom, bounds.top] : [bounds.top, bottom];
         ({ left, top } = chooseFallbackPosition(columns, rows, width, maxHeight, ports, dx, dy));
-        horizontalBounds = null;
+        detached = true;
     }
     left = Math.min(left, bounds.maxPanelLeft);
-    if (horizontalBounds) {
-        const portCheckHeight = width < preferredWidth ? maxHeight : Math.min(height, maxHeight);
-        const right = Math.min(horizontalBounds.right, bounds.maxPanelLeft + width);
-        const blocked = blockedLeftRanges(top, width, portCheckHeight, ports, dx, dy);
-        left = avoidNeighborPorts(left, width, { left: horizontalBounds.left, right }, blocked);
+    if (vertical && !detached) {
+        const right = Math.min(bounds.right, bounds.maxPanelLeft + width);
+        const blocked = blockedLeftRanges(top, width, Math.min(height, maxHeight), ports, dx, dy);
+        left = avoidNeighborPorts(left, width, { left: bounds.left, right }, blocked);
     }
-    return { width, maxHeight, left, top };
+    detached ||= rect.right + dx < bounds.left || rect.left + dx > bounds.right
+        || rect.bottom + dy < bounds.top || rect.top + dy > bounds.bottom
+        || left > rightEdge + gap || left + width < leftEdge - gap;
+    return { width, maxHeight, left, top, detached };
 }
 
 export function createOrdinaryPanelPlacement() {

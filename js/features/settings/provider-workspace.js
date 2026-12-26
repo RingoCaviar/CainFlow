@@ -1,6 +1,6 @@
 import { createHttpBridge } from '../model-api/index.js';
 import { onModelDelivery } from '../execution/model-runtime.js';
-import { addProviderModels, providerModels, renderProviderModels, updateProviderStatus } from './provider-models.js';
+import { addProviderModels, protocolControl, providerModels, renderProviderModels, updateProviderStatus } from './provider-models.js';
 import { commitCutover, previewCutover, saveAuthorizedSettings } from './model-cutover.js';
 
 const catalogOf = provider => provider?.modelAccess?.targets?.find(t => t.operation === 'models');
@@ -16,19 +16,10 @@ function importNotice(state, provider) {
     } else if (local.some(r => r.code === 'invalid_target')) {
         messages.push('无法确认服务地址，请核对地址并重新填写密钥。');
     }
-    if (rows.some(row => !row.providerModelId)) {
-        messages.push('已保留旧配置和原任务。任务结束后重启会重试导入，专用格式仍使用原配置。');
-    }
     for (const row of rows) {
         if (row.protocolId || !row.imports?.length) continue;
         const conflict = local.some(r => r.code === 'conflicting_protocol' && r.modelId === row.id);
         messages.push(row.modelId + (conflict ? ' 的旧协议冲突' : ' 的旧协议无法匹配') + '，请展开模型选择协议。');
-    }
-    for (const issue of repairs.filter(r => r.code === 'missing_provider')) {
-        const row = state.models.find(m => m.id === issue.modelId);
-        if (row || rows.some(m => m.imports?.some(item => item.id === issue.modelId))) {
-            messages.push((issue.upstreamModelId || row?.modelId || issue.modelId) + ' 的旧供应商缺失，请添加供应商后手动绑定。');
-        }
     }
     return messages.join('');
 }
@@ -62,10 +53,11 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
             button.textContent = label;
             button.onclick = () => {
                 if (writing) return;
+                const filter = search.value;
                 select(providerId, modelId);
-                const target = modelId ? modelsList.querySelector('[aria-expanded=true]') : panel.querySelector('input');
-                target?.focus();
-                target?.scrollIntoView({ block: 'nearest' });
+                search.value = filter;
+                if (modelId) focusModel(modelId);
+                else panel.querySelector('input')?.focus();
             };
             matches.append(button);
         }
@@ -79,6 +71,7 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         }
         if (!matches.childElementCount) matches.textContent = '无匹配结果';
     };
+    search.onclick = () => { if (search.value && matches.hidden) search.oninput(); };
     search.onkeydown = event => {
         const items = matches.children;
         if (event.key === 'Escape' && !matches.hidden) {
@@ -176,7 +169,8 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         const input = panel.querySelector('[data-field=apikey]');
         input.type = 'text';
         input.value = result;
-        panel.querySelector('.key-reveal').textContent = '隐藏';
+        panel.querySelector('.key-reveal use').setAttribute('href', '#icon-eye-off');
+        panel.querySelector('.key-reveal span').textContent = '隐藏';
     }
 
     function renderConnection(provider) {
@@ -184,18 +178,32 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         editing = editing || !ready;
         if (editing && !draft) draft = { endpoint: provider?.endpoint || '', name: provider?.name || '', apikey: '' };
         panel.innerHTML = `
-            <label>供应商名称<input data-field="name" autocomplete="off" placeholder="默认使用站点名称"></label>
-            <label>服务地址<input data-field="endpoint" type="url" placeholder="https://example.com" autocomplete="off"></label>
-            <label>API 密钥<input data-field="apikey" type="password" autocomplete="new-password"></label>
-            <div class="provider-controls" ${editing ? 'hidden' : ''}>
-                <button class="btn btn-secondary btn-sm key-reveal">查看</button>
-                <button class="btn btn-secondary btn-sm key-copy">复制</button>
-                <button class="btn btn-ghost btn-sm key-replace">编辑连接</button>
+            <section class="provider-connection-card">
+            <div class="provider-section-header">
+                <h3>${provider ? '连接设置' : '添加供应商'}</h3>
+                <button class="btn btn-ghost btn-sm key-replace" ${editing ? 'hidden' : ''}>
+                    <svg class="icon-sm" aria-hidden="true"><use href="#icon-pencil"/></svg>编辑连接
+                </button>
+            </div>
+            <div class="provider-fields">
+                <label>供应商名称<input data-field="name" autocomplete="off" placeholder="默认使用站点名称"></label>
+                <label>服务地址<input data-field="endpoint" type="url" placeholder="https://example.com" autocomplete="off"></label>
+                <div class="provider-key">
+                    <label>API 密钥<input data-field="apikey" type="password" autocomplete="new-password"></label>
+                    <div class="provider-controls" ${editing ? 'hidden' : ''}>
+                        <button class="btn btn-secondary btn-sm key-reveal"><svg class="icon-sm" aria-hidden="true"><use href="#icon-eye"/></svg><span>查看</span></button>
+                        <button class="btn btn-secondary btn-sm key-copy">复制</button>
+                    </div>
+                </div>
             </div>
             <output role="alert"></output>
-            <div class="provider-controls">
-                <button class="btn btn-accent btn-sm card-btn-fetch-models">获取模型列表</button>
-                <button class="btn btn-secondary btn-sm" id="btn-add-model">手动添加</button>
+            </section>
+            <div class="provider-section-header provider-model-tools">
+                <h3>模型</h3>
+                <div class="provider-controls">
+                    <button class="btn btn-accent btn-sm card-btn-fetch-models">获取模型列表</button>
+                    <button class="btn btn-secondary btn-sm" id="btn-add-model">手动添加</button>
+                </div>
             </div>`;
         for (const input of panel.querySelectorAll('input')) {
             const field = input.dataset.field;
@@ -231,6 +239,12 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         if (await saveConnection() && id === current()?.id && !editing) await models.fetchProviderModels(id);
     }
 
+    function focusModel(id) {
+        const card = modelsList.querySelector(`[data-model-id="${CSS.escape(id)}"]`);
+        card?.querySelector('.card-header')?.focus({ preventScroll: true });
+        card?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+
     function renderModels() {
         const providerId = store.activeProviderId;
         renderProviderModels({ doc, list: modelsList, rows: proposedRows || state.models, providerId, expanded,
@@ -238,13 +252,17 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
             toggle(id) {
                 expanded = expanded === id ? null : id;
                 renderModels();
+                focusModel(id);
             },
             change(group, replacement, task) {
                 const ids = new Set(group.rows.map(row => row.id));
-                const rows = (proposedRows || state.models).filter(row => !ids.has(row.id));
-                writeModels(providerId, [...rows, ...replacement]);
+                // Keep the edited card in place even when its capabilities were interleaved on import.
+                const rows = proposedRows || state.models;
+                const next = rows.filter(row => !ids.has(row.id));
+                next.splice(rows.indexOf(group.rows[0]), 0, ...replacement);
+                writeModels(providerId, next);
                 renderModels();
-                if (task) modelsList.querySelector('select[data-task="' + task + '"], input[data-task="' + task + '"]')?.focus();
+                if (task) protocolControl(modelsList, task)?.focus({ preventScroll: true });
             }
         });
     }
@@ -277,7 +295,7 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         dialogs.closeProviderModelsDialog();
         if (expand) expanded = providerModels(next, id).find(group => group.modelId === selected[0].id)?.id;
         renderModels();
-        if (expand) modelsList.querySelector('[aria-expanded=true]')?.focus();
+        if (expand && expanded) focusModel(expanded);
     }
 
     async function manual(id) {
@@ -333,9 +351,10 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         providersList.replaceChildren();
         for (const provider of state.providers) {
             const button = doc.createElement('button');
-            button.className = 'btn btn-ghost provider-config-card';
+            button.className = 'provider-config-card';
             button.dataset.providerId = provider.id;
-            button.textContent = provider.name || provider.endpoint;
+            button.innerHTML = '<svg aria-hidden="true"><use href="#icon-provider"/></svg>';
+            button.append(provider.name || provider.endpoint);
             button.setAttribute('aria-current', String(provider === current()));
             button.onclick = () => select(provider.id);
             providersList.append(button);

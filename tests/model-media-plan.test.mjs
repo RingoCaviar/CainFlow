@@ -35,7 +35,8 @@ test('video and image ports keep order and source drafts when a deployment refus
 
 test('preview never reads the original, changed content invalidates both binding and preview', async () => {
     const file = { fileImport: { id: 'f' }, name: 'a.pdf', version: '1', size: 3, mimeType: 'application/pdf' };
-    const model = { id: 'm', protocol: 'google', modelId: 'alias', taskType: 'image', mediaProfiles: { p: profile } };
+    const model = { id: 'm', providerModelId: 'pm', providerId: 'p', protocol: 'google', protocolId: 'google',
+        modelId: 'alias', taskType: 'image', mediaProfiles: { p: profile } };
     const provider = { id: 'p', endpoint: 'https://relay.invalid', modelAccess: { targets: [grant] } };
     const plan = createImageRequestPlan({ model, provider, prompt: 'hello', inputs: { fileAttachments: [file] }, settings: {} });
     assert.match(JSON.stringify(plan.preview()), /file:attachment-0/);
@@ -93,4 +94,23 @@ test('published image protocols preserve invalid explicit quality, ignoring prev
     Object.assign(model, { protocol: 'openai', protocolId: 'openai' });
     args.settings.quality = 'high';
     assert.equal(createImageRequestPlan(args).buildBody().quality, 'high');
+});
+
+test('the effective image protocol rejects retired dimensions before planning and keeps the explicit values', () => {
+    const model = { id: 'm', name: '同名模型', providerId: 'p', providerModelId: 'pm', modelId: 'same',
+        taskType: 'image', protocol: 'openai', protocolId: 'openai' };
+    const provider = { id: 'p', endpoint: 'https://fixture.invalid', name: '甲站' };
+    const args = { model, provider, settings: { resolution: '1K', aspect: '1:8' }, inputs: {}, prompt: 'a' };
+    assert.throws(() => createImageRequestPlan(args), /画幅比例.*1:8/);
+    assert.equal(args.settings.aspect, '1:8');
+    args.settings.aspect = '2:3';
+    assert.equal(createImageRequestPlan(args).buildBody().size, '1024x1536');
+    args.settings = {};
+    assert.equal(createImageRequestPlan(args).buildBody().size, undefined);
+    Object.assign(model, { protocol: 'google', protocolId: 'google' });
+    args.settings = { resolution: 'custom', customWidth: '1536', customHeight: '864', quality: 'high' };
+    assert.throws(() => createImageRequestPlan(args), /分辨率.*质量/);
+    args.settings = { resolution: '2K', aspect: '16:9' };
+    const body = createImageRequestPlan(args).buildBody();
+    assert.deepEqual(body.generationConfig.imageConfig, { imageSize: '2K', aspectRatio: '16:9' });
 });

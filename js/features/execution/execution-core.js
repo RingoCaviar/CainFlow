@@ -1,5 +1,5 @@
 import { isUncertainDelivery, linkModelDiagnostics, parseMediaResponse, requestAccess, requestMedia, saveMediaResponse, checkMediaRejection } from './provider-access.js';
-import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl, originalFileRequestHeaders } from '../workflow/file-import.js';
+import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl } from '../workflow/file-import.js';
 import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileMime, modelFileRejection, prepareModelFileAttachments, previewFileAttachments } from './model-file-attachments.js';
 import { normalizeVisualStyle, resolveVisualStyle, visualStyleKey, VISUAL_STYLE_FIELDS } from '../visual-style/visual-style.js';
 import { resolveCommerceImageSetStyle } from '../ecommerce-image-set/commerce-art-direction.js';
@@ -33,6 +33,7 @@ import { submittedTasks } from './media-task-runtime.js';
 import { isSeedreamMultiResult } from './seedream-groups.js';
 import { imageVariantId, seedreamResultMetadata } from './seedream.js';
 import { buildImageRequestPrompt, createImageRequestPlan } from './image-request-plan.js';
+import { capturePreviewVersion, readImagePreviewReferences } from './image-preview-references.js';
 import { videoParameters } from './media-input-plan.js';
 import { resolveCommerceImageGenerationSettings } from './commerce-run-preflight.js';
 import { getOpenAiImageCapabilities } from './openai-image-capabilities.js';
@@ -57,7 +58,6 @@ import { escapeHtml, splitTextForTextSplitNode } from '../../core/common-utils.j
 import { generateCameraPrompt } from '../camera/camera-prompt-utils.js';
 import { createAsyncMediaExecutionApi, getNodeRunTimeoutSeconds } from './async-media-execution.js';
 import { getProtocolSnapshot } from './protocols/index.js';
-import { compileVideoProtocol, isDeclaredVideoProtocol, redactProtocolPreview } from './protocols/video-protocol-compiler.js';
 import { rememberWorkflowMediaOperation } from '../media/workflow-media-operation.js';
 import { getCommerceOutputAssetKey, orderCommerceOutputRows } from '../ecommerce-image-set/commerce-detail-page.js';
 import { buildCommerceShotReferenceInstructions, commerceConnectedStyleRevision, hasCommerceStyleReferenceChange,
@@ -159,10 +159,10 @@ export function createExecutionCoreApi({
     documentRef = document,
     windowRef = window,
     fetchRef = fetch,
+    getProxyHeaders,
     showToast,
     addLog,
     recordNodeRequest = () => {},
-    getProxyHeaders,
     classifyProviderError,
     logRequestToPanel: recordRequestToPanel,
     formatProxyErrorMessage,
@@ -170,6 +170,7 @@ export function createExecutionCoreApi({
     renderHistoryList,
     showResolutionBadge,
     getImageAsset = async () => null,
+    getImageAssetList = async key => [await getImageAsset(key)],
     saveWorkflowNodeMediaAsset = async () => null,
     saveWorkflowNodeMediaAssets = async () => [],
     releaseWorkflowNodeMediaAssets = async () => false,
@@ -638,6 +639,7 @@ export function createExecutionCoreApi({
                 const response = await requestMedia(fetchRef, apiCfg, url, 'create', { method: 'POST', headers, body: JSON.stringify(body), signal, firstByteTimeoutMs, executionId });
                 if (!response.ok) {
                     const text = await response.text();
+                    checkMediaRejection(modelCfg, response, text);
                     const context = buildProviderErrorContext(apiCfg, modelCfg, url);
                     const err = new Error(formatProxyErrorMessage(response.status, text, 'API 错误', context));
                     err.serverResponse = { url, requestBody: body, status: response.status, body: text };
@@ -711,6 +713,9 @@ export function createExecutionCoreApi({
     }
 
     function logRequestToPanel(title, url, body, metadata) {
+        if (state.nodes.get(metadata?.nodeId)?.type === 'ImageGenerate') {
+            return recordRequestToPanel?.('生图请求', '', { operation: 'image' }, metadata);
+        }
         if (!hasOriginalFileInput(state.nodes.get(metadata?.nodeId), state)) {
             return recordRequestToPanel?.(title, url, body, metadata);
         }
@@ -765,7 +770,7 @@ export function createExecutionCoreApi({
             targetPort,
             modelId: modelCfg?.modelId || '',
             providerId: apiCfg?.id || '',
-            apiKeyShape: getApiKeyShape(apiCfg?.modelAccess === undefined ? apiCfg?.apikey : undefined),
+            apiKeyShape: getApiKeyShape(undefined),
             proxyEnabled: proxy?.enabled === true,
             proxyHost: String(proxy?.ip || proxy?.host || '').trim(),
             proxyPort: String(proxy?.port || '').trim()
@@ -1111,11 +1116,6 @@ export function createExecutionCoreApi({
     }
 
     function getImageGenerationError(apiCfg, result, modelCfg) {
-        if (result?.error?.message) return `API 错误: ${result.error.message}`;
-        if (typeof result?.error === 'string' && result.error.trim()) return `API 错误: ${result.error.trim()}`;
-        if (typeof result?.message === 'string' && result.message.trim()) return `API 错误: ${result.message.trim()}`;
-        if (typeof result?.msg === 'string' && result.msg.trim()) return `API 错误: ${result.msg.trim()}`;
-
         if (getEffectiveProtocol(modelCfg, apiCfg) === 'google') {
             const candidate = result?.candidates?.[0];
             const parts = candidate?.content?.parts || [];
@@ -1125,17 +1125,20 @@ export function createExecutionCoreApi({
                 if (finishReason === 'STOP' && hasTextOnlyResponse) return '模型已正常结束，但这次只返回了文本，没有返回图片。通常是当前模型或中转线路不支持图片输出，或本次请求被当成了文本生成。';
                 if (finishReason === 'SAFETY') return '内容被安全过滤器拦截（可能包含违规提示词或敏感动作）';
                 if (finishReason === 'RECITATION') return '生成内容由于版权保护被拦截';
-                return `生成停止原因: ${finishReason}`;
             }
             const blockReason = result?.promptFeedback?.blockReason || result?.promptFeedback?.gemini_block_reason || result?.gemini_block_reason;
             if (blockReason) {
                 return blockReason === 'SAFETY'
                     ? '请求因违反安全策略被系统拦截（SAFETY）'
-                    : `请求被屏蔽：${blockReason}`;
+                    : '请求已被屏蔽';
             }
         }
 
         return 'API 未返回图片数据';
+    }
+
+    function missingImageResponse(apiCfg, result, modelCfg) {
+        return Object.assign(new Error(getImageGenerationError(apiCfg, result, modelCfg)), { delivery: 'response_received' });
     }
 
     function normalizeRunOptions(runInput = null) {
@@ -1452,7 +1455,7 @@ export function createExecutionCoreApi({
         return params;
     }
 
-    function collectCachedInputsForNode(nodeId, { requireCompleteReferences = false, deferredOriginalPorts } = {}) {
+    function collectCachedInputsForNode(nodeId, { deferredOriginalPorts } = {}) {
         const inputs = {};
         const node = state.nodes.get(nodeId);
         const connections = orderInputConnections(
@@ -1464,6 +1467,7 @@ export function createExecutionCoreApi({
         for (const connection of connections) {
             const fromNode = state.nodes.get(connection.from.nodeId);
             const port = connection.to.port;
+            if (deferredOriginalPorts && /^(?:referenceImages|image(?:_\d+)?)$/.test(port)) continue;
             if (port === FILE_ATTACHMENTS_PORT) {
                 const file = fromNode?.fileImport ?? fromNode?.data?.fileImport;
                 if (file && fromNode.enabled !== false) {
@@ -1478,14 +1482,6 @@ export function createExecutionCoreApi({
                 continue;
             }
             const value = getCachedOutputValue(fromNode, connection.from.port);
-            if (requireCompleteReferences && fromNode?.enabled !== false && /^(?:referenceImages|image(?:_\d+)?)$/.test(port)) {
-                const images = normalizeImageList(value);
-                const output = projectImageOutput(fromNode, images);
-                if (!images.length) throw new Error('已连接的参考图输入未读取到图片数据，请先生成或导入原图。');
-                if (output.missingPositions.length || output.count > images.length) {
-                    throw new Error('已连接参考来源的原图存在缺失，读取批次不完整；请恢复原图后重试。');
-                }
-            }
             if (value === undefined) continue;
             if (isMultiConnectionInput(node?.type, port)) {
                 inputs[port] = appendReferenceImages(inputs[port], value,
@@ -1594,14 +1590,14 @@ export function createExecutionCoreApi({
                 const message = String(error?.message || error || '请求失败');
                 finish('failed', {
                     status: getProviderRequestFailureStatus(error),
-                    error: provider.modelAccess === undefined && provider.apikey ? message.replaceAll(provider.apikey, '[REDACTED]') : message
+                    error: message
                 });
             }
         };
     }
 
-    function assertImageInputCompatibility(node, inputs, settings) {
-        const reason = validateUniversalImageInputs({ state, node: { ...node, apiConfigId: settings.apiConfigId, providerId: settings.providerId }, inputs });
+    function assertImageInputCompatibility(node, inputs, settings, inputState = state) {
+        const reason = validateUniversalImageInputs({ state: inputState, node: { ...node, apiConfigId: settings.apiConfigId, providerId: settings.providerId }, inputs });
         if (reason) throw new Error(reason);
     }
 
@@ -1618,15 +1614,27 @@ export function createExecutionCoreApi({
         return resolved instanceof Promise ? resolved.then(build) : build(resolved);
     }
 
-    function buildImageGenerateRequestPreview(node, inputs, deferredOriginalPorts) {
+    function buildImageGenerateRequestPreview(node, inputs, deferredOriginalPorts, { images, sources, inputState }) {
+        if (images.length) inputs.referenceImages = images;
         const settings = readImageGenerationSettings(node, documentRef);
         const { modelCfg, apiCfg } = resolveRequestNodeConfig(node, settings);
         const prompt = buildImageRequestPrompt({ state, nodeId: node.id, settings, inputs });
         return withRequestMentions(node, inputs, [prompt], ({ inputs, prompts }) => {
-            assertImageInputCompatibility(node, inputs, settings);
+            assertImageInputCompatibility(node, inputs, settings, inputState);
             const plan = createImageRequestPlan({ model: modelCfg, provider: apiCfg, settings, prompt: prompts[0],
                 inputs, thinking: node.data?.thinking });
             const preview = plan.preview();
+            const index = node.imagePreviewIndex ?? node.data?.imageIndex ?? 0;
+            const previousPrompt = node.imagePromptList?.[index] || node.data?.imagePromptList?.[index];
+            const revision = node.data?.generationRevision;
+            preview.generationCount = settings.generationCount;
+            preview.referenceCount = normalizeImageList(inputs.referenceImages).length;
+            preview.referenceSources = sources;
+            if (previousPrompt || revision?.successFingerprint && node.data?.mediaAssetKeys?.[index]) {
+                preview.retainedResult = { position: index + 1 };
+                if (previousPrompt) preview.retainedResult.prompt = previousPrompt;
+                if (typeof revision?.dirty === 'boolean') preview.retainedResult.draftChanged = revision.dirty;
+            }
             if (deferredOriginalPorts.size) {
                 preview.note = [preview.note, '来自原文件的输入仅在运行时读取。'].filter(Boolean).join(' ');
             }
@@ -1658,38 +1666,6 @@ export function createExecutionCoreApi({
     function renderVideoGenerateRequestPreview(node, inputs, prompt, { modelCfg, apiCfg, protocol, declaredProtocol }) {
         const { id } = node;
         const protocolParams = videoParameters({ model: modelCfg, provider: apiCfg, prompt, inputs, settings: node.data || {} });
-        const declaredPlan = !modelCfg?.providerModelId && isDeclaredVideoProtocol(declaredProtocol)
-            ? compileVideoProtocol({
-                protocol: declaredProtocol,
-                endpoint: apiCfg.endpoint,
-                autoComplete: apiCfg.autoComplete,
-                modelId: modelCfg.modelId,
-                parameters: { ...protocolParams, prompt },
-                inputs,
-                apiKey: apiCfg.modelAccess === undefined ? apiCfg.apikey : ''
-            })
-            : null;
-        if (declaredPlan) {
-            const safePlan = redactProtocolPreview({
-                url: declaredPlan.create.url,
-                headers: declaredPlan.create.headers,
-                body: declaredPlan.create.body,
-                multipartFields: declaredPlan.create.encoding === 'multipart' ? declaredPlan.create.fields : undefined
-            }, declaredPlan.authentication);
-            return {
-                nodeId: id,
-                nodeType: node.type,
-                model: modelCfg.name || modelCfg.modelId,
-                provider: apiCfg.name || apiCfg.id || '',
-                protocol,
-                method: declaredPlan.create.method,
-                url: safePlan.url,
-                headers: safePlan.headers,
-                contentType: declaredPlan.create.encoding === 'multipart' ? 'multipart/form-data' : 'application/json',
-                requestBody: safePlan.body,
-                multipartFields: declaredPlan.create.encoding === 'multipart' ? safePlan.multipartFields : undefined
-            };
-        }
         const aspect = protocolParams.size || protocolParams.aspect_ratio || protocolParams.aspect
             || documentRef.getElementById(`${id}-aspect`)?.value || '16:9';
         const useVideoSizeParam = protocolParams.size !== undefined || documentRef.getElementById(`${id}-use-size-param`)?.checked === true;
@@ -1773,10 +1749,19 @@ export function createExecutionCoreApi({
         const node = state.nodes.get(nodeId);
         if (!node) throw new Error('节点不存在');
         const deferredOriginalPorts = node.type === 'ImageGenerate' ? new Set() : undefined;
-        const inputs = collectCachedInputsForNode(nodeId, {
-            requireCompleteReferences: node.type === 'ImageGenerate', deferredOriginalPorts
-        });
-        if (node.type === 'ImageGenerate') return buildImageGenerateRequestPreview(node, inputs, deferredOriginalPorts);
+        const inputs = collectCachedInputsForNode(nodeId, { deferredOriginalPorts });
+        if (node.type === 'ImageGenerate') {
+            const current = capturePreviewVersion(state, node, getActiveWorkflowId);
+            const references = readImagePreviewReferences({ state, targetId: nodeId, workflowId: getActiveWorkflowId(),
+                getCachedOutputValue, getImageAsset, getImageAssetList });
+            const build = values => buildImageGenerateRequestPreview(node, inputs, deferredOriginalPorts, values);
+            const result = references instanceof Promise ? references.then(build) : build(references);
+            const verify = preview => {
+                if (!current()) throw new Error('参考来源或工作流已变化，请重新读取。');
+                return preview;
+            };
+            return result instanceof Promise ? result.then(verify) : verify(result);
+        }
         if (node.type === 'VideoGenerate') return buildVideoGenerateRequestPreview(node, inputs);
         if (node.type === 'TextChat') return buildTextChatRequestPreview(node, inputs);
         if (node.type === 'ArkInference') {
@@ -2688,15 +2673,12 @@ export function createExecutionCoreApi({
 
                 const [prompt] = resolved.prompts;
 
-                if (apiCfg.modelAccess === undefined && !apiCfg.apikey) throw new Error('API 提供商密钥未配置');
+                if (!apiCfg.modelAccess) throw new Error('请在设置中检查供应商连接和密钥。');
                 if (!prompt && !isSeedreamLayerMode(getEffectiveProtocol(modelCfg, apiCfg), settings.protocolParams)) throw new Error('请输入提示词');
 
                 const requestPlan = createImageRequestPlan({ model: modelCfg, provider: apiCfg, settings, prompt, inputs,
                     thinking: node.data?.thinking, referenceFirst: prepared?.referenceFirst });
                 const { protocol, asyncImage, edit: isOpenAiImageEdit, url, firstByteTimeoutMs } = requestPlan;
-                const isGoogle = protocol === 'google';
-                const isTtapi = protocol === 'ttapi';
-                const isTtapiOpenAi = protocol === 'ttapi-openai';
                 const generationCount = singleRetry ? 1 : settings.generationCount;
                 targetGenerationCount = generationCount;
                 const attachments = await requestPlan.readAttachments({ signal, fetchRef, readImage: getReferenceImageBlob });
@@ -2716,22 +2698,9 @@ export function createExecutionCoreApi({
                     });
                 }
 
-                const diagnosticHeaders = originalFileRequestHeaders(node, state);
-                const headers = apiCfg.modelAccess !== undefined ? {} : isGoogle
-                    ? getProxyHeaders(url, 'POST', diagnosticHeaders)
-                    : ((isTtapi || isTtapiOpenAi)
-                        ? getProxyHeaders(url, 'POST', {
-                            ...diagnosticHeaders,
-                            'TT-API-KEY': apiCfg.apikey,
-                            'Content-Type': 'application/json'
-                        })
-                        : getProxyHeaders(url, 'POST', {
-                            ...diagnosticHeaders,
-                            Authorization: `Bearer ${apiCfg.apikey}`,
-                            'Content-Type': isOpenAiImageEdit ? null : 'application/json'
-                        }));
+                const headers = {};
                 const seedreamBody = protocol === 'seedream' && requestPlan.buildBody(attachments);
-                const executionId = apiCfg.modelAccess !== undefined ? crypto.randomUUID() : undefined;
+                const executionId = crypto.randomUUID();
                 if (seedreamBody && isSeedreamMultiResult(seedreamBody)) {
                     return await runSeedreamGroup(node, seedreamBody, { executionContext, delivery: requestPlan.mediaPlan.profile.delivery, prepared, singleRetry,
                         prompt, modelCfg, apiCfg, protocol, generationCount, headers, url, signal, firstByteTimeoutMs, executionId });
@@ -2808,7 +2777,8 @@ export function createExecutionCoreApi({
                             }
 
                             const response = await requestMedia(fetchRef, apiCfg, url, 'create', {
-                                selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined,
+                                retries: getConcurrentRequestRetryLimit(),
+                                selectedProtocol: modelCfg.protocolId,
                                 firstByteTimeoutMs, executionId,
                                 method: 'POST',
                                 headers,
@@ -2839,7 +2809,7 @@ export function createExecutionCoreApi({
                             } else {
                                 result = await parseJsonResponseOrThrow(response, { apiCfg, modelCfg, url, requestBody: loggedRequestBody });
                             }
-                            if (!result) throw new Error('API 返回了空的 JSON 响应');
+                            if (!result) throw missingImageResponse(apiCfg, result, modelCfg);
 
                                 const imageResult = extractImageResult(apiCfg, result, modelCfg, requestBody.output_format);
                                 if (imageResult?.recovered) {
@@ -2851,10 +2821,8 @@ export function createExecutionCoreApi({
                                     });
                                 }
                                 if (!imageResult?.dataUrl && !imageResult?.url) {
-                                const err = new Error(getImageGenerationError(apiCfg, result, modelCfg));
-                                err.serverResponse = JSON.stringify(result, null, 2);
-                                throw err;
-                            }
+                                    throw missingImageResponse(apiCfg, result, modelCfg);
+                                }
 
                             if (protocol === 'seedream') seedreamMetadata[nextGenerationIndex - 1] = seedreamResultMetadata(result, response.headers);
                                 return (await finishImage(imageResult, nextGenerationIndex - 1, seedreamMetadata[nextGenerationIndex - 1], response)).image;
@@ -2875,7 +2843,7 @@ export function createExecutionCoreApi({
                         const nextGenerationIndex = index + 1;
                         markConcurrentRequestStatus(index, 'running');
                         return runRequestWithRetries(() => runSingleGeneration(nextGenerationIndex), {
-                            retry: !modelCfg.providerModelId,
+                            retry: false,
                             label: generationCount > 1
                                 ? `图片生成 ${modelCfg.name} (${nextGenerationIndex}/${generationCount})`
                                 : `图片生成 ${modelCfg.name}`,
@@ -2981,7 +2949,8 @@ export function createExecutionCoreApi({
 
                     const requestResult = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                         const response = await requestMedia(fetchRef, apiCfg, url, 'create', {
-                            selectedProtocol: modelCfg?.providerModelId ? modelCfg.protocolId : undefined,
+                            retries: getConcurrentRequestRetryLimit(),
+                            selectedProtocol: modelCfg.protocolId,
                             firstByteTimeoutMs, executionId,
                             method: 'POST',
                             headers,
@@ -3028,7 +2997,7 @@ export function createExecutionCoreApi({
                             url,
                             requestBody: loggedRequestBody
                         });
-                        if (!result) throw new Error('API 返回了空的 JSON 响应');
+                        if (!result) throw missingImageResponse(apiCfg, result, modelCfg);
 
                         const imageResult = extractImageResult(apiCfg, result, modelCfg, requestBody.output_format);
                         if (imageResult?.recovered) {
@@ -3040,9 +3009,7 @@ export function createExecutionCoreApi({
                                 });
                         }
                         if (!imageResult?.dataUrl && !imageResult?.url) {
-                            const err = new Error(getImageGenerationError(apiCfg, result, modelCfg));
-                            err.serverResponse = JSON.stringify(result, null, 2);
-                            throw err;
+                            throw missingImageResponse(apiCfg, result, modelCfg);
                         }
 
                         return linkModelDiagnostics({ imageResult,
@@ -3204,11 +3171,10 @@ export function createExecutionCoreApi({
         ArkInference: async (node, inputs, signal) => {
             const options = getArkInferenceOptions(node, inputs);
             const { url } = createArkInferenceRequestPlan(options);
-            const proxyTimeout = String(getNodeRunTimeoutSeconds(node, state));
             const payload = await runTrackedProviderRequest(node, options.provider, options.model, sanitizeRequestUrl(url),
                 () => executeArkInference({ ...options, signal, requestProvider: request => requestMedia(fetchRef, options.provider, request.url, request.method === 'POST' ? 'create' : 'poll', {
                     method: request.method,
-                    headers: getProxyHeaders(request.url, request.method, { ...request.headers, 'x-proxy-timeout': proxyTimeout }),
+                    selectedProtocol: options.model.protocolId,
                     body: request.body,
                     signal: request.signal
                 }) }));
