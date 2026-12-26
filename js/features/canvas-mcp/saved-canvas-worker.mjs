@@ -122,6 +122,17 @@ async function requestProvider({ url, method, headers, body, signal, timeoutSeco
 async function main() {
     const command = JSON.parse((await lines.next()).value);
     void readReplies().catch(() => abort.abort());
+    if (command.method === 'get_canvas_capabilities') {
+        const { describeCanvasNodes } = await import('../prompt-agent/prompt-agent-canvas-context.js');
+        const { SAVED_EXECUTABLE_TYPES } = await import('./saved-canvas-run-plan.js');
+        send({ response: { result: { ...describeCanvasNodes(command.args.nodeTypes), runnableTypes: SAVED_EXECUTABLE_TYPES } } });
+        return;
+    }
+    if (command.method === 'validate_run') {
+        const { previewSavedWorkflowRun } = await import('./saved-canvas-run-plan.js');
+        send({ response: { result: previewSavedWorkflowRun({ document: command.document, ...command.args }) } });
+        return;
+    }
     const [{ loadBuiltInProtocols }, { collectWorkflowMediaOwnerLists }] = await Promise.all([
         import('../execution/protocols/index.js'), import('../media/workflow-media-ownership-commit.js')
     ]);
@@ -133,6 +144,7 @@ async function main() {
             ...command, ...command.args, signal: abort.signal, getNodeSignal: id => nodeAbortController(id).signal,
             isNodeStopped: id => nodeAbortController(id).signal.aborted,
             loadMedia: assetKey => rpc('loadMedia', { assetKey }),
+            hasMedia: assetKey => rpc('hasMedia', { assetKey }),
             loadNodeMedia: (nodeId, kind) => rpc('loadNodeMedia', { nodeId, kind }),
             loadFileValue: (nodeId, referenceId, kind, version) => rpc('loadFileText', { nodeId, referenceId, kind, version }),
             getHistoryEntry: async (id, { fileVersion }) => {
@@ -161,16 +173,8 @@ async function main() {
         const { createSavedCanvasDocument } = await import('./saved-canvas-document.js');
         response = await createSavedCanvasDocument({ ...command, rpc }).dispatch(command.method, command.args);
         if (command.method === 'read_canvas') {
-            const { SAVED_EXECUTABLE_TYPES } = await import('./saved-canvas-execution.js');
+            const { SAVED_EXECUTABLE_TYPES } = await import('./saved-canvas-run-plan.js');
             response.result.runnableTypes = SAVED_EXECUTABLE_TYPES;
-        }
-        if (command.method === 'validate_run') {
-            const { planSavedWorkflowExecution } = await import('./saved-canvas-execution.js');
-            const { enabledNodeIds } = planSavedWorkflowExecution({ document: command.document, ...command.args });
-            if (command.args?.groupId && !enabledNodeIds.length) {
-                throw Object.assign(new Error('该节点分组内没有可执行的节点。'), { code: 'no_enabled_nodes' });
-            }
-            response.result.nodeIds = enabledNodeIds;
         }
     }
     if (response.document) {

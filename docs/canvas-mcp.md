@@ -58,8 +58,9 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 | 工具 | 用途 |
 | --- | --- |
 | `list_workflows` | 分页列出已保存的工作流名称和 `workflowId`。用返回的 `nextOffset` 继续读取。 |
+| `get_canvas_capabilities` | 查询节点注册表，支持按 `nodeTypes` 筛选。返回默认端口、可编辑字段、执行模式，以及后台执行器支持的类型。空画布也可查询。 |
 | `read_canvas` | 按 `workflowId` 分页读取已保存的节点、参数、连线和端口。返回 `workflowId`、`revision`。 |
-| `list_models` | 列出已配置的生图模型、可用供应商 ID 及参数选项。 |
+| `list_models` | 默认列出已授权的生图模型、供应商 ID 及参数选项。用 `taskType: "video"` 或 `"chat"` 查询视频或对话模型，对照已有节点的绑定。 |
 | `create_workflow` | 保存一个空白工作流并返回名称和 ID。可传 `name`，省略时自动命名。 |
 | `list_history` | 分页读取当前保存目录的历史图片信息，包括 `id`、`fileVersion` 和备注。 |
 | `annotate_history` | 使用历史图片的 `id` 和 `fileVersion` 保存备注。空备注清除现有备注。 |
@@ -78,17 +79,26 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 | `derive_snapshot` | 从快照创建独立工作流，保留结果及冻结状态。 |
 | `edit_canvas` | 用 `workflowId`、`revision` 应用 v1 方案。支持新增、就地编辑、删除和连线。返回新的画布版本和步骤对应的实际节点 ID。 |
 | `generate_image_batch` | 使用同一条提示词逐张处理 `sourceNodeIds` 指定的来源。一次建图，可同时启动新批次。 |
-| `run_workflow` | 启动指定工作流，或指定 `nodeIds` 只运行这些节点，或指定 `targetNodeId` 运行到该节点。返回 `runId`。 |
+| `preview_workflow_run` | 按已保存版本预览运行范围，返回依赖顺序、锁定和跳过的节点，以及需要在编辑器里执行的节点。 |
+| `run_workflow` | 默认运行整个工作流。`nodeIds` 只运行指定节点，`groupId` 只运行分组成员。`targetNodeId` 或 `targetNodeIds` 运行到一个或多个终点，共享上游只执行一次。每次可指定一种范围，返回 `runId`。 |
 | `stop_workflow` | 停止指定工作流的 MCP 运行。也可传 `nodeIds`，停止这些节点的运行分支。 |
 | `undo_canvas` / `redo_canvas` | 撤销或重做指定工作流的一步 MCP 画布操作。 |
 | `get_workflow_run` | 使用 `workflowId`、`runId` 分页获取运行状态、节点结果、可用文本和图片信息。 |
 | `get_run_image` | 读取指定运行节点的一张图片，`index` 从零开始。 |
+| `read_visual_review` / `get_visual_review_image` | 读取画布或历史图片的评审摘要和对应原图。 |
+| `preview_visual_refinement` / `apply_visual_refinement` | 预览或应用指定图片的调整方案，使用同一组目标与版本。 |
+
+例如，选中了两个终点时，把同一组 `workflowId`、`revision` 和 `targetNodeIds` 传给 `preview_workflow_run` 和 `run_workflow`。预览的 `nodeIds` 按依赖顺序排列，包含两个终点共同需要的上游。若只希望运行选中的节点，改传 `nodeIds`。预览只读取已保存的图，供应商请求、资源读取及结果归档发生在实际运行时。
+
+`frozenNodeIds` 列出会复用锁定结果的节点，`bypassedNodeIds` 列出会沿主输入传递上游输出的节点。`prunedNodeIds` 列出规划器从候选范围中剪去的上游。`unsupportedNodeIds` 列出后台执行器无法运行的活动节点。有这类节点时，启动请求会在执行前返回 `unsupported_node`。版本过期时重新读取画布并预览。
+
+当前的模型目录发布了对话、生图和视频协议。旧工作流中的方舟推理节点仍可读取、编辑参数和复用已锁定的文本结果。主动执行这类节点时，预览会标出它的节点 ID。
 
 ## 编辑节点与连线
 
 `read_canvas` 的 `creatableTypes` 是可创建的节点类型，`editableFields` 是可写参数，`nodePatchFields` 是通用节点属性。没有可写参数清单的类型可按默认设置创建，步骤需填 `execute: false`。新建空节点时也使用 `execute: false`。
 
-- 传 `nodeId` 编辑现有节点。使用 `patch` 的 `title`、`x`、`y`、`enabled` 来改名、移动或设置启用状态。其余受支持设置通过 `parameters` 修改。
+- 传 `nodeId` 编辑现有节点。使用 `patch` 的 `title`、`x`、`y` 改名、移动，使用 `executionMode` 设置启用、停用、跳过或锁定。各类型的可选值见 `get_canvas_capabilities`，锁定还要求该节点已有可复用的结果。`enabled` 继续支持启用与停用。其余受支持设置通过 `parameters` 修改。
 - 连线目标用方案内的步骤 ID，来源可用步骤 ID 或现有节点 ID。断开某条线时，在 `disconnects` 项填写 `ref`、`port` 和读取到的 `connectionId`。省略 `connectionId` 表示清空这个输入。文本合并、文本拆分和图片合并按节点当前配置返回端口。缩减图片合并输入前，需明确断开会受影响的现有连线。
 - 对话节点可编辑普通提示词、系统提示词及固定设置。视频生成可编辑提示词、比例和生成次数。调色节点可编辑白平衡、色温、色调、自然饱和度和饱和度。使用 `parameterOptions` 核对当前节点的枚举值或取值范围。
 - 电商套图节点的 `parameters.productInfo` 支持按字段更新 `name`（商品名称）、`sellingPoints`（核心卖点，字符串数组）、`audience`（目标人群）、`useCases`（使用场景）和 `details`（商品资料）。`parameters.copyLanguage` 设置图中文字的语言，从 `parameterOptions.copyLanguage` 选择语言代码，例如 `auto`、`en` 或 `ja`。修改语言后在节点参数列重新生成方案。步骤使用 `execute: false`。

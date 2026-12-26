@@ -169,7 +169,7 @@ function hasNonEmptyVideoResult(node) {
 function hasNonEmptyTextResult(node) {
     const data = node.data || {};
     if (hasNonEmptyString(data.text) || hasNonEmptyString(data.cameraPrompt)) return true;
-    if (hasNonEmptyString(node.lastResponse)) return true;
+    if (hasNonEmptyString(data.lastText) || hasNonEmptyString(node.lastResponse)) return true;
     if (Array.isArray(data.texts) && data.texts.some(hasNonEmptyString)) return true;
     if (Array.isArray(data.parts) && data.parts.some(hasNonEmptyString)) return true;
     return false;

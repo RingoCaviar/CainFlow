@@ -1,38 +1,113 @@
 import assert from 'node:assert/strict';
+import { previewCutover } from '../js/features/settings/model-cutover.js';
 import { bindChat, fixtureGateway } from './fixtures/model-api/consumer.mjs';
 import { createModelTransport, createHttpBridge } from '../js/features/model-api/index.js';
 
-function runChat(options) {
-    const models = (options.models ?? []).map(m => bindChat(m, options.providers));
-    const bridge = fixtureGateway(models, (_, init) => options.requestProvider({
-        ...init, url: atob(init.headers['X-Target-URL-B64'])
-    }));
-    return executeSavedWorkflow({ ...options, models, transport: createModelTransport(createHttpBridge(bridge)) });
+async function runConfigured(options) {
+    const providers = (options.providers || []).map(({ apikey, ...provider }) => ({ ...provider, modelAccess: { targets: [...(provider.modelAccess?.targets || [])] } }));
+    const models = (options.models || []).map(model => {
+        const taskType = model.taskType || 'chat';
+        const protocolId = taskType === 'chat' ? { openai: 'openai-chat', responses: 'openai-responses', google: 'google-generate-content' }[model.protocol] : model.protocol;
+        const configured = { ...model, taskType, providerId: model.providerIds[0], providerModelId: 'local-' + model.id, protocolId };
+        return taskType === 'chat' && protocolId ? bindChat(configured, providers) : configured;
+    });
+    const { batches } = previewCutover({ models, providers }, () => '');
+    for (const provider of providers) {
+        provider.modelAccess.targets.push(...batches.find(b => b.providerId === provider.id).targets.map(t => ({ ...t, version: 1 })));
+    }
+    let upstreamAssertion;
+    const bridge = fixtureGateway(models, async (_, init) => {
+        try {
+            return await options.requestProvider({ ...init, url: atob(init.headers['X-Target-URL-B64']) });
+        } catch (error) {
+            if (error.code === 'ERR_ASSERTION') upstreamAssertion = error;
+            throw error;
+        }
+    }, providers);
+    const result = await executeSavedWorkflow({ ...options, models, providers, transport: createModelTransport(createHttpBridge(bridge)) });
+    if (upstreamAssertion) throw upstreamAssertion;
+    return result;
 }
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { executeSavedWorkflow, planSavedWorkflowExecution } from '../js/features/canvas-mcp/saved-canvas-execution.js';
+import { executeSavedWorkflow, planSavedWorkflowExecution, previewSavedWorkflowRun } from '../js/features/canvas-mcp/saved-canvas-execution.js';
 import { commerceImageSetReferenceContentKey } from '../js/features/ecommerce-image-set/commerce-image-set-plan.js';
 import { createCanvasImageSourceId } from '../js/features/media/reference-image-identity.js';
+import { listNodeDefinitions } from '../js/nodes/registry.js';
 import '../js/features/execution/protocols/openai.js';
 import '../js/features/execution/protocols/google.js';
 import '../js/features/execution/protocols/newapi-image-async.js';
 import '../js/features/execution/protocols/api6789-seedance.js';
 import '../js/features/execution/protocols/ark-video.js';
+import '../js/features/execution/protocols/veo-openai.js';
 
 const document = (nodes, connections = []) => ({ workflowId: 'saved-workflow', nodes, connections });
 const wire = (source, from, target, to, type = 'text', order = 0) => ({
     id: `${source}:${from}:${target}:${to}`, from: { nodeId: source, port: from }, to: { nodeId: target, port: to }, type, order
 });
 
+test('saved execution shares the preview scope and forwards frozen results across a bypass chain', async () => {
+    const saved = document([
+        { id: 'up', type: 'TextChat' },
+        { id: 'frozen', type: 'TextChat', fixed: true, isSucceeded: true, lastText: '锁定的文本' },
+        { id: 'pass', type: 'TextChat', executionMode: 'bypass', lastText: '陈旧的结果' },
+        { id: 'pass2', type: 'Text', executionMode: 'bypass', text: '另一旧值' },
+        { id: 'end', type: 'TextMerge' },
+        { id: 'disabled', type: 'Text', enabled: true, executionMode: 'disabled' }
+    ], [wire('up', 'text', 'frozen', 'prompt'), wire('frozen', 'text', 'pass', 'prompt'),
+        wire('pass', 'text', 'pass2', 'text'), wire('pass2', 'text', 'end', 'text_1')]);
+    const preview = previewSavedWorkflowRun({ document: saved });
+    assert.deepEqual(preview.nodeIds, ['frozen', 'pass', 'pass2', 'end']);
+    assert.deepEqual(preview.prunedNodeIds, ['up']);
+    assert.deepEqual(preview.frozenNodeIds, ['frozen']);
+    assert.deepEqual(preview.bypassedNodeIds, ['pass', 'pass2']);
+    const result = await executeSavedWorkflow({ document: saved, requestProvider: assert.fail, commitGeneration: assert.fail });
+    assert.equal(result.outcome, 'completed');
+    assert.deepEqual(result.nodeResults.map(r => r.nodeId), preview.nodeIds);
+    assert.equal(result.document.nodes.find(n => n.id === 'end').text, '锁定的文本');
+    assert.equal(result.document.nodes.find(n => n.id === 'pass').lastText, '陈旧的结果');
+    const selected = await executeSavedWorkflow({ document: saved, nodeIds: ['end'] });
+    assert.deepEqual(selected.nodeResults[0].texts, ['锁定的文本']);
+    for (const scope of [{ targetNodeId: 'frozen' }, { targetNodeIds: ['end', 'frozen'] }, { nodeIds: ['frozen'] }]) {
+        assert.throws(() => previewSavedWorkflowRun({ document: saved, ...scope }), { code: 'no_enabled_nodes' });
+    }
+});
+
+test('every creatable node agrees with the saved executor capability reported in run preview', async () => {
+    for (const { type } of listNodeDefinitions()) {
+        const saved = document([{ id: 'node', type }]);
+        const preview = previewSavedWorkflowRun({ document: saved });
+        const run = await executeSavedWorkflow({ document: saved, requestProvider: assert.fail });
+        const [result] = run.nodeResults;
+        assert.equal(preview.unsupportedNodeIds.includes('node'), result.failureCategory === 'unsupported_node', type);
+    }
+});
+
+test('a locked image reuses its stored asset without a generation commit and reports a missing output', async () => {
+    const image = 'data:image/png;base64,YQ==';
+    const saved = document([{ id: 'draw', type: 'ImageGenerate', executionMode: 'freeze', mediaAssetKeys: ['media:one'] }]);
+    let requests = 0, writes = 0;
+    const run = loadMedia => executeSavedWorkflow({ document: saved, loadMedia,
+        requestProvider() { requests++; }, saveMedia() { writes++; }, commitGeneration() { writes++; } });
+    const success = await run(key => key === 'media:one' && image);
+    assert.equal(success.outcome, 'completed');
+    assert.deepEqual(success.nodeResults[0].images, [image]);
+    assert.deepEqual(success.nodeResults[0].mediaAssetKeys, ['media:one']);
+    const missing = await run(() => null);
+    assert.equal(missing.outcome, 'failed');
+    assert.equal(missing.nodeResults[0].failureCategory, 'frozen_output_missing');
+    assert.deepEqual(missing.document.nodes, saved.nodes);
+    assert.deepEqual([requests, writes], [0, 0]);
+});
+
 test('a stopped or disconnected synchronous batch keeps staged images without running downstream', async () => {
     for (const mode of ['cancel', 'disconnect', 'reject', 'first-failed', 'archive-failed']) {
         const controller = new AbortController();
         const prior = { mediaAssetKeys: ['media:old'], mediaResult: { publish: true, requestId: 'old' } };
-        const saved = document([{ id: 'g', type: 'ImageGenerate', apiConfigId: 'm', prompt: 'boat', generationCount: 2, ...prior },
-            { id: 'next', type: 'ImageGenerate', apiConfigId: 'm', prompt: 'next' }], [wire('g', 'image', 'next', 'referenceImages', 'image')]);
+        const saved = document([{ id: 'g', type: 'ImageGenerate', apiConfigId: 'm', providerId: 'p', prompt: 'boat', generationCount: 2, ...prior },
+            { id: 'next', type: 'ImageGenerate', apiConfigId: 'm', providerId: 'p', prompt: 'next' }], [wire('g', 'image', 'next', 'referenceImages', 'image')]);
         let requests = 0, commits = 0, saves = 0;
-        const result = await executeSavedWorkflow({ document: saved, nodeIds: ['g', 'next'], signal: controller.signal,
+        const result = await runConfigured({ document: saved, nodeIds: ['g', 'next'], signal: controller.signal,
             models: [{ id: 'm', modelId: 'gpt-image-1', taskType: 'image', protocol: 'openai', providerIds: ['p'] }],
             providers: [{ id: 'p', endpoint: 'https://example.invalid', apikey: 'test' }],
             async requestProvider() {
@@ -69,47 +144,36 @@ test('a stopped or disconnected synchronous batch keeps staged images without ru
     }
 });
 
-test('saved Ark inference sends the selected endpoint and passes the JSON result to a downstream text node', async () => {
-    const saved = document([
-        { id: 'embed', type: 'ArkInference', apiConfigId: 'm', prompt: '风景', arkParams: '{"dimensions":2}' },
-        { id: 'output', type: 'Text' }
-    ], [wire('embed', 'text', 'output', 'text')]);
-    const payload = { data: [{ embedding: [0.25, -0.5] }] };
-    const requests = [];
-    const result = await executeSavedWorkflow({ document: saved, targetNodeId: 'output',
-        models: [{ id: 'm', modelId: 'ep-opaque-embedding', taskType: 'inference', protocol: 'ark-text-embedding', providerIds: ['p'] }],
-        providers: [{ id: 'p', endpoint: 'https://ark.cn-beijing.volces.com/api/v3', apikey: 'test' }],
-        requestProvider: async ({ url, body }) => {
-            requests.push({ url, body: JSON.parse(body) });
-            return Response.json(payload);
-        }
-    });
-    assert.equal(result.outcome, 'completed', JSON.stringify(result.nodeResults));
-    assert.deepEqual(requests, [{ url: 'https://ark.cn-beijing.volces.com/api/v3/embeddings',
-        body: { model: 'ep-opaque-embedding', input: ['风景'], dimensions: 2 } }]);
-    assert.deepEqual(JSON.parse(result.document.nodes[0].lastText), payload);
-    assert.deepEqual(JSON.parse(result.document.nodes[1].text), payload);
+test('unavailable legacy protocols preserve existing results without submitting a replacement', async () => {
+    for (const [type, taskType, protocol] of [
+        ['ArkInference', 'inference', 'ark-text-embedding'], ['ImageGenerate', 'image', 'seedream'],
+        ['ImageGenerate', 'image', 'newapi-image-async'], ['VideoGenerate', 'video', 'ark-video']
+    ]) {
+        const node = { id: 'old', type, apiConfigId: 'm', providerId: 'p', prompt: 'old draft',
+            lastText: 'saved original', mediaAssetKeys: ['media:prior'], protocolParams: { prompt: 'saved settings' } };
+        let requests = 0, writes = 0;
+        const result = await executeSavedWorkflow({ document: document([node]),
+            models: [{ id: 'm', modelId: 'original', taskType, protocol, providerIds: ['p'] }],
+            providers: [{ id: 'p', endpoint: 'https://local.invalid', apikey: 'fixture' }],
+            requestProvider() { requests++; }, commitGeneration() { writes++; } });
+        assert.equal(result.outcome, 'failed', protocol);
+        assert.equal(result.nodeResults[0].failureCategory, type === 'ArkInference' ? 'unsupported_node' : 'provider_model_mismatch');
+        assert.deepEqual(result.document.nodes, [node]);
+        assert.deepEqual([requests, writes], [0, 0]);
+    }
 });
 
-test('saved Seedream workflow downloads a URL result and preserves provider metadata for downstream preview', async () => {
-    const png = await readFile(new URL('./fixtures/reference-red.png', import.meta.url));
-    const saved = document([{ id: 'generate', type: 'ImageGenerate', apiConfigId: 'm', prompt: '画花' },
-        { id: 'preview', type: 'ImagePreview' }], [wire('generate', 'image', 'preview', 'image', 'image')]);
-    const result = await executeSavedWorkflow({ document: saved, nodeIds: ['generate', 'preview'],
-        models: [{ id: 'm', modelId: 'ep-user-image', taskType: 'image', protocol: 'openai', providerIds: ['p'] }],
-        providers: [{ id: 'p', endpoint: 'https://ark.cn-beijing.volces.com', apikey: 'test' }],
-        saveMedia: async data => { assert.equal(data, 'data:image/png;base64,' + png.toString('base64')); return 'media:red'; },
-        async requestProvider({ url, method, body }) {
-            if (method === 'GET') return new Response(png, { headers: { 'Content-Type': 'image/png' } });
-            assert.equal(url, 'https://ark.cn-beijing.volces.com/api/v3/images/generations');
-            assert.equal(JSON.parse(body).model, 'ep-user-image');
-            return Response.json({ model: 'model-result', usage: { generated_images: 1 }, data: [{ url: 'https://images.example.test/temp.png' }] },
-                { headers: { 'x-request-id': 'saved-test' } });
-        }
-    });
-    assert.equal(result.outcome, 'completed', JSON.stringify(result.nodeResults));
-    assert.equal(result.document.nodes[0].seedreamResults[0].requestId, 'saved-test');
-    assert.deepEqual(result.document.nodes[1].mediaAssetKeys, ['media:red']);
+test('a frozen legacy image supplies an active preview through its saved asset', async () => {
+    const image = 'data:image/png;base64,YQ==';
+    const saved = document([{ id: 'generate', type: 'ImageGenerate', apiConfigId: 'retired', executionMode: 'freeze',
+        mediaAssetKeys: ['media:original'], seedreamResults: [{ requestId: 'saved-test' }] }, { id: 'preview', type: 'ImagePreview' }],
+        [wire('generate', 'image', 'preview', 'image', 'image')]);
+    const run = await executeSavedWorkflow({ document: saved, targetNodeId: 'preview',
+        loadMedia: async key => key === 'media:original' && image, requestProvider: assert.fail, commitGeneration: assert.fail,
+        saveMedia: async (data, id) => { assert.deepEqual([id, data], ['preview', image]); return 'media:preview'; } });
+    assert.equal(run.outcome, 'completed');
+    assert.deepEqual(run.document.nodes[0], saved.nodes[0]);
+    assert.deepEqual(run.nodeResults[1].images, [image]);
 });
 
 test('saved workflow runs the target dependency graph and projects selected-only text inputs from storage', async () => {
@@ -154,7 +218,7 @@ test('saved image generation uses every cached reference in order and publishes 
     ], [wire('red', 'image', 'generate', 'referenceImages', 'image', 1),
         firstReference, wire('generate', 'image', 'preview', 'image', 'image')]);
     const stored = [];
-    const run = await executeSavedWorkflow({ document: saved, nodeIds: ['generate', 'preview'],
+    const run = await runConfigured({ document: saved, nodeIds: ['generate', 'preview'],
         models: [{ id: 'model', modelId: 'gpt-image-1', taskType: 'image', protocol: 'openai', providerIds: ['provider'] }],
         providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
         loadMedia: async assetKey => ({ 'media:red': red, 'media:blue': blue })[assetKey],
@@ -162,7 +226,7 @@ test('saved image generation uses every cached reference in order and publishes 
         async requestProvider({ url, method, headers, body }) {
             assert.equal(url, 'https://controlled.test/v1/images/edits');
             assert.equal(method, 'POST');
-            assert.equal(headers.Authorization, 'Bearer test');
+            assert.equal(headers.Authorization, undefined);
             assert.equal(body.get('prompt'), 'adjust 参考图 1');
             const bytes = await Promise.all(body.getAll('image[]').map(async file => Buffer.from(await file.arrayBuffer()).toString('base64')));
             assert.deepEqual(bytes, [blue.split(',')[1], red.split(',')[1]]);
@@ -190,7 +254,7 @@ test('saved GPT Image 2.6 workflows publish GIF and SVG using the shared request
         const dataUrl = `data:${mime};base64,${value}`;
         const saved = document([{ id: 'image', type: 'ImageGenerate', apiConfigId: model.id,
             providerId: 'provider', prompt: 'A circle', protocolParams: { output_format: format, ...fields } }]);
-        const run = await executeSavedWorkflow({ document: saved, models: [model],
+        const run = await runConfigured({ document: saved, models: [model],
             providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
             async requestProvider({ url, body }) {
                 assert.equal(url, 'https://controlled.test/v1/images/generations');
@@ -222,7 +286,7 @@ test('saved GPT Image edits upload the connected markup separately from the firs
             prompt: 'Apply the annotated change', protocolParams: { edit_guide: 'markup' } }
     ], [wire('photo', 'image', 'edit', 'referenceImages', 'image'),
         wire('annotation', 'image', 'edit', 'mask', 'image')]);
-    const run = await executeSavedWorkflow({
+    const run = await runConfigured({
         document: saved, nodeIds: ['edit'],
         models: [{ id: 'model', modelId: 'gpt-image-2.6-sunburst', taskType: 'image', protocol: 'openai', providerIds: ['provider'] }],
         providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
@@ -271,36 +335,10 @@ test('saved image comparison keeps its B output asset and reads A through its so
     assert.equal(JSON.stringify(run.document).includes(a), false);
 });
 
-test('saved NewAPI image generation submits, polls, and stores the returned original', async () => {
-    const original = await readFile(new URL('./fixtures/reference-blue.png', import.meta.url));
-    const dataUrl = `data:image/png;base64,${original.toString('base64')}`;
-    const model = { id: 'newapi', modelId: 'async-image', taskType: 'image', protocol: 'newapi-image-async', providerIds: ['provider'] };
-    const saved = document([{ id: 'image', type: 'ImageGenerate', apiConfigId: model.id, providerId: 'provider', prompt: 'A blue image' }]);
-    const calls = [];
-    const run = await executeSavedWorkflow({ document: saved, models: [model],
-        providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
-        async requestProvider({ method, url }) {
-            calls.push([method, url]);
-            if (method === 'POST') return Response.json({ id: 'task-id' });
-            if (url.endsWith('/task-id')) return Response.json({ status: 'succeeded', image_url: 'https://controlled.test/result.png' });
-            return new Response(original, { headers: { 'Content-Type': 'image/png' } });
-        },
-        async saveMedia(value, nodeId) {
-            assert.equal(nodeId, 'image');
-            assert.equal(value, dataUrl);
-            return 'media:newapi';
-        }
-    });
-    assert.equal(run.outcome, 'completed', JSON.stringify(run.nodeResults.map(result => result.failureCategory)));
-    assert.deepEqual(calls, [
-        ['POST', 'https://controlled.test/v1/videos'], ['GET', 'https://controlled.test/v1/videos/task-id'], ['GET', 'https://controlled.test/result.png']
-    ]);
-    assert.deepEqual(run.nodeResults[0].images, [dataUrl]);
-});
 
 test('saved conversation exposes plain reply text and encodes the restored editor representation', async () => {
     const node = { id: 'chat', type: 'TextChat', apiConfigId: 'chat-model', providerId: 'provider', prompt: 'Reply in plain text', search: true };
-    const run = await runChat({ document: document([node]),
+    const run = await runConfigured({ document: document([node]),
         models: [{ id: 'chat-model', modelId: 'gpt-4o', taskType: 'chat', protocol: 'responses', providerIds: ['provider'] }],
         providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
         async requestProvider({ url, body }) {
@@ -321,7 +359,7 @@ test('saved Ark Responses rejects raw upstream input before dispatch', async () 
         { id: 'params', type: 'CustomParams', params: [{ key: 'input', value: JSON.stringify(input) }] },
         { id: 'chat', type: 'TextChat', apiConfigId: 'chat-model', providerId: 'provider' }
     ], [wire('params', 'params', 'chat', 'params', 'params')]);
-    const run = await runChat({ document: saved, targetNodeId: 'chat',
+    const run = await runConfigured({ document: saved, targetNodeId: 'chat',
         models: [{ id: 'chat-model', modelId: 'ep-opaque-asr', protocol: 'ark-responses', providerIds: ['provider'] }],
         providers: [{ id: 'provider', endpoint: 'https://ark.cn-beijing.volces.com/api/v3', apikey: 'test' }],
         requestProvider: assert.fail
@@ -336,7 +374,7 @@ test('a saved workflow reads an original Markdown file into the conversation pro
         { id: 'chat', type: 'TextChat', apiConfigId: 'chat-model', providerId: 'provider', prompt: 'fallback' }
     ], [wire('file', 'text', 'relay', 'text'), wire('relay', 'text', 'chat', 'prompt')]);
     let calls = 0;
-    const run = await runChat({ document: saved,
+    const run = await runConfigured({ document: saved,
         models: [{ id: 'chat-model', modelId: 'gpt-4o', taskType: 'chat', protocol: 'openai', providerIds: ['provider'] }],
         providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
         async loadFileValue(nodeId, referenceId, kind, version) {
@@ -368,7 +406,7 @@ test('saved canvas uploads the same pinned original directly to chat and Gemini 
     ], [wire('original', 'file', 'chat', 'fileAttachments', 'file'), wire('original', 'file', 'image', 'fileAttachments', 'file')]);
     const reads = [];
     const requests = [];
-    const run = await runChat({ document: saved,
+    const run = await runConfigured({ document: saved,
         models: [
             { id: 'chat-model', modelId: 'gpt-4o', taskType: 'chat', protocol: 'openai', providerIds: ['openai'] },
             { id: 'image-model', modelId: 'gemini-nano-banana-2.1', taskType: 'image', protocol: 'google', providerIds: ['gemini'] }
@@ -410,7 +448,7 @@ test('saved OpenAI conversation uses one TXT version for its prompt and raw Resp
         { id: 'chat', type: 'TextChat', apiConfigId: 'chat-model', providerId: 'p', prompt: 'Read the notes' }
     ], [wire('original', 'text', 'chat', 'prompt'), wire('original', 'file', 'chat', 'fileAttachments', 'file')]);
     const requests = [];
-    const result = await runChat({ document: saved,
+    const result = await runConfigured({ document: saved,
         models: [{ id: 'chat-model', modelId: 'gpt-4.1-mini', taskType: 'chat', protocol: 'responses', providerIds: ['p'] }],
         providers: [{ id: 'p', endpoint: 'https://api.openai.com/v1', apikey: 'test' }],
         async loadFileValue(nodeId, referenceId, mode, version) {
@@ -448,7 +486,7 @@ test('saved conversations use connected custom parameter values when running the
 
     const requests = [];
     for (const nodeIds of [undefined, ['chat']]) {
-        const run = await runChat({ document: saved, nodeIds,
+        const run = await runConfigured({ document: saved, nodeIds,
             models: [{ id: 'chat-model', modelId: 'configured-chat', taskType: 'chat', protocol: 'openai', providerIds: ['provider'] }],
             providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
             async requestProvider({ body }) {
@@ -471,7 +509,7 @@ test('original images pass through a saved preview into the provider without med
     ], [wire('original', 'image', 'preview', 'image', 'image'), wire('preview', 'image', 'chat', 'image_1', 'image')]);
     const data = 'data:image/png;base64,YQ==';
     let reads = 0;
-    const run = await runChat({ document: saved,
+    const run = await runConfigured({ document: saved,
         models: [{ id: 'chat-model', modelId: 'gpt-4o', taskType: 'chat', protocol: 'openai', providerIds: ['provider'] }],
         providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
         async loadFileValue(nodeId, reference, kind, version) {
@@ -497,7 +535,7 @@ test('a text split keeps its output count without saving any original content', 
         { id: 'original', type: 'FileImport', fileImport: { id: 'a'.repeat(32), name: 'notes.md' } },
         { id: 'split', type: 'TextSplit', delimiter: '|' }
     ], [wire('original', 'text', 'split', 'text')]);
-    const run = await runChat({ document: saved, loadFileValue: async (_nodeId, _referenceId, kind) =>
+    const run = await runConfigured({ document: saved, loadFileValue: async (_nodeId, _referenceId, kind) =>
         kind === 'original' ? { kind: 'text', name: 'notes.md', version: 'v1' } : 'secret-one|secret-two' });
     assert.equal(run.outcome, 'completed');
     assert.equal(run.document.nodes.find(node => node.id === 'split').fileTextPartCount, 2);
@@ -531,8 +569,8 @@ test('a changed original is read once per saved run for multiple conversations',
             return Response.json({ choices: [{ message: { content: 'Read the file' } }] });
         }
     };
-    assert.equal((await runChat(options)).outcome, 'completed');
-    assert.equal((await runChat(options)).outcome, 'completed');
+    assert.equal((await runConfigured(options)).outcome, 'completed');
+    assert.equal((await runConfigured(options)).outcome, 'completed');
     assert.equal(readCount, 2);
     assert.deepEqual(requests, ['# First version', '# First version', '# Next version', '# Next version']);
 });
@@ -543,7 +581,7 @@ test('an unavailable original stops its branch while an independent text node co
         { id: 'dependent', type: 'Text' },
         { id: 'independent', type: 'Text', text: 'independent result' }
     ], [wire('original', 'text', 'dependent', 'text')]);
-    const run = await runChat({ document: saved, loadFileValue: async () => { throw new Error('原件已变更，请重跑。'); } });
+    const run = await runConfigured({ document: saved, loadFileValue: async () => { throw new Error('原件已变更，请重跑。'); } });
     assert.equal(run.outcome, 'failed');
     assert.equal(run.nodeResults.find(node => node.nodeId === 'dependent').succeeded, false);
     assert.deepEqual(run.nodeResults.find(node => node.nodeId === 'independent').texts, ['independent result']);
@@ -573,7 +611,7 @@ test('saved conversations attach canvas and pinned history mentions and reject m
             return Response.json({ choices: [{ message: { content: 'ok' } }] });
         }
     };
-    const run = await runChat({ ...runOptions, async getHistoryEntry(id, { fileVersion }) {
+    const run = await runConfigured({ ...runOptions, async getHistoryEntry(id, { fileVersion }) {
         historyReads.push([id, fileVersion]);
         return { fileVersion, image: blue };
     } });
@@ -583,7 +621,7 @@ test('saved conversations attach canvas and pinned history mentions and reject m
         { type: 'text', text: 'Compare 参考图 1 and 参考图 2' },
         { type: 'image_url', image_url: { url: red } }, { type: 'image_url', image_url: { url: blue } }
     ]);
-    const stale = await runChat({ ...runOptions, getHistoryEntry: async () => ({ fileVersion: '100:201', image: blue }) });
+    const stale = await runConfigured({ ...runOptions, getHistoryEntry: async () => ({ fileVersion: '100:201', image: blue }) });
     assert.equal(stale.outcome, 'failed');
     assert.equal(stale.nodeResults[0].failureCategory, 'input');
     assert.equal(requests.length, 1);
@@ -592,7 +630,7 @@ test('saved conversations attach canvas and pinned history mentions and reject m
 test('saved video generation uses the registered declarative protocol and stores video media in both document projections', async () => {
     const controlledBytes = Buffer.from('00000018667479706d703432000000006d70343269736f6d', 'hex');
     const dataUrl = `data:video/mp4;base64,${controlledBytes.toString('base64')}`;
-    const model = { id: 'video-model', modelId: 'seedance2.0', taskType: 'video', protocol: 'api6789-seedance', providerIds: ['provider'] };
+    const model = { id: 'video-model', modelId: 'seedance2.0', taskType: 'video', protocol: 'veo-openai', providerIds: ['provider'] };
     const imageUrl = 'https://controlled.test/reference.png';
     const sourceId = createCanvasImageSourceId('reference', 'image', 0, imageUrl);
     const saved = document([
@@ -602,18 +640,18 @@ test('saved video generation uses the registered declarative protocol and stores
         { id: 'reference', type: 'ImageImport', importMode: 'url', imageUrl }
     ]);
     const calls = [];
-    const execute = commitGeneration => executeSavedWorkflow({ document: saved, nodeIds: ['video'], models: [model], commitGeneration,
+    const execute = commitGeneration => runConfigured({ document: saved, nodeIds: ['video'], models: [model], commitGeneration,
         providers: [{ id: 'provider', endpoint: 'https://controlled.test', apikey: 'test' }],
         async requestProvider({ method, url, headers, body }) {
             calls.push([method, url]);
             if (method === 'POST') {
                 const payload = JSON.parse(body);
                 assert.equal(payload.prompt, 'Camera pans 参考图 1');
-                assert.deepEqual(payload.image_urls, [imageUrl]);
-                assert.equal(headers.Authorization, 'Bearer test');
+                assert.deepEqual(payload.Ingredients_images, [imageUrl]);
+                assert.equal(headers.Authorization, undefined);
                 return Response.json({ id: 'video-id' });
             }
-            if (url.endsWith('/video-id')) return Response.json({ status: 'succeeded', file: 'https://controlled.test/result.mp4' });
+            if (url.endsWith('/video-id')) return Response.json({ status: 'completed' });
             assert.equal(headers.Authorization, undefined);
             return new Response(controlledBytes, { headers: { 'Content-Type': 'video/mp4' } });
         },
@@ -626,7 +664,7 @@ test('saved video generation uses the registered declarative protocol and stores
     const run = await execute();
     assert.equal(run.outcome, 'completed', JSON.stringify(run.nodeResults.map(result => result.failureCategory)));
     assert.deepEqual(calls, [
-        ['POST', 'https://controlled.test/v1/videos'], ['GET', 'https://controlled.test/v1/videos/video-id'], ['GET', 'https://controlled.test/result.mp4']
+        ['POST', 'https://controlled.test/v1/videos'], ['GET', 'https://controlled.test/v1/videos/video-id'], ['GET', 'https://controlled.test/v1/videos/video-id/content']
     ]);
     assert.deepEqual(run.nodeResults[0].mediaAssetKeys, ['media:video']);
     assert.deepEqual(run.document.nodes[0].mediaAssetKeys, ['media:video']);
@@ -659,37 +697,15 @@ test('saved video generation uses the registered declarative protocol and stores
     assert.deepEqual(restored.mediaTaskBinding.counts, { generation: 1, poll: 1, download: 1 });
 });
 
-test('saved Ark video accepts reference media without prompt and downloads the task content video URL', async () => {
-    const model = { id: 'video-model', modelId: 'ep-private-video', taskType: 'video', protocol: 'ark-video', providerIds: ['provider'] };
-    const referenceUrl = 'https://controlled.test/reference.mp4';
-    const outputUrl = 'https://controlled.test/output.mp4';
-    const createUrl = 'https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks';
-    const saved = document([{ id: 'video', type: 'VideoGenerate', apiConfigId: model.id, providerId: 'provider',
-        data: { protocolParams: { referenceVideoUrls: referenceUrl } } }]);
-    const calls = [];
-    const run = await executeSavedWorkflow({ document: saved, nodeIds: ['video'], models: [model],
-        providers: [{ id: 'provider', endpoint: 'https://ark.cn-beijing.volces.com/api/v3', apikey: 'test' }],
-        async requestProvider({ method, url, headers, body }) {
-            calls.push([method, url]);
-            if (method === 'POST') {
-                assert.equal(headers.Authorization, 'Bearer test');
-                assert.deepEqual(JSON.parse(body), { model: model.modelId, content: [
-                    { type: 'video_url', video_url: { url: referenceUrl }, role: 'reference_video' }
-                ] });
-                return Response.json({ id: 'task-example' });
-            }
-            if (url.endsWith('/task-example')) {
-                assert.equal(headers.Authorization, 'Bearer test');
-                return Response.json({ status: 'succeeded', content: { video_url: outputUrl } });
-            }
-            assert.equal(headers.Authorization, undefined);
-            return new Response('video payload', { headers: { 'Content-Type': 'video/mp4' } });
-        },
-        async saveMedia() { return 'media:ark-video'; }
-    });
-    assert.equal(run.outcome, 'completed', JSON.stringify(run.nodeResults));
-    assert.deepEqual(calls, [['POST', createUrl], ['GET', `${createUrl}/task-example`], ['GET', outputUrl]]);
-    assert.equal(run.document.nodes[0].data.videoAssetKey, 'media:ark-video');
+test('preview flags unavailable active executors and permits a frozen saved result', async () => {
+    const saved = document([{ id: 'embed', type: 'ArkInference', lastText: 'saved vector' }, { id: 'next', type: 'Text' }],
+        [wire('embed', 'text', 'next', 'text')]);
+    assert.deepEqual(previewSavedWorkflowRun({ document: saved }).unsupportedNodeIds, ['embed']);
+    saved.nodes[0].executionMode = 'freeze';
+    assert.deepEqual(previewSavedWorkflowRun({ document: saved }).unsupportedNodeIds, []);
+    const run = await executeSavedWorkflow({ document: saved, requestProvider: assert.fail });
+    assert.equal(run.outcome, 'completed');
+    assert.deepEqual(run.nodeResults[1].texts, ['saved vector']);
 });
 
 test('saved downstream preview checks commerce reference identity before reading the adopted result', async () => {
@@ -729,7 +745,7 @@ test('saved batch starts the fifth ready node while the first request is still p
     let releaseSlow;
     const slow = new Promise(resolve => { releaseSlow = resolve; });
     const started = [];
-    const run = executeSavedWorkflow({
+    const run = runConfigured({
         document: document(ids.map(id => ({ id, type: 'ImageGenerate', apiConfigId: 'model', providerId: 'provider', prompt: id }))),
         nodeIds: ids, imageBatch: true,
         models: [{ id: 'model', modelId: 'gpt-image-1', taskType: 'image', protocol: 'openai', providerIds: ['provider'] }],

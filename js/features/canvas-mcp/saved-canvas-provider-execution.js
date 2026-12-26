@@ -51,7 +51,9 @@ function modelConfiguration(state, node, taskType) {
         } catch { throw savedExecutionError('provider_model_mismatch'); }
         node.delivered = () => modelDelivery(model, provider);
     }
-    if (!model?.providerModelId || !provider?.endpoint || !provider.modelAccess) throw savedExecutionError('provider_model_mismatch');
+    if (!model?.providerModelId || !provider?.endpoint || (taskType !== 'chat' && !provider.modelAccess)) {
+        throw savedExecutionError('provider_model_mismatch');
+    }
     if (taskType === 'chat') return { model, provider };
     const protocol = getEffectiveProtocol(model, provider);
     return { model, provider, protocol };

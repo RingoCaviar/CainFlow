@@ -19,10 +19,12 @@ MAX_UNDO = 20
 
 REVISION_SCOPE = {'workflowId', 'revision'}
 RUN_SCOPE = {'workflowId', 'runId'}
+RUN_TARGETS = {'nodeIds', 'targetNodeId', 'targetNodeIds', 'groupId'}
 METHOD_ARGUMENTS = {
     'list_workflows': {'offset', 'limit'},
     'read_canvas': REVISION_SCOPE | {'nodeIds', 'offset', 'connectionOffset', 'textOffset', 'assetOffset'},
-    'list_models': set(),
+    'list_models': {'taskType'},
+    'get_canvas_capabilities': {'nodeTypes'},
     'create_workflow': {'name'},
     'list_history': {'id', 'offset', 'limit'},
     'annotate_history': {'id', 'fileVersion', 'note'},
@@ -41,7 +43,8 @@ METHOD_ARGUMENTS = {
     'apply_prompt': REVISION_SCOPE | {'nodeId', 'promptId', 'name', 'target'},
     'edit_canvas': REVISION_SCOPE | {'plan'},
     'generate_image_batch': REVISION_SCOPE | {'prompt', 'sourceNodeIds', 'parameters', 'modelId', 'providerId', 'run'},
-    'run_workflow': REVISION_SCOPE | {'nodeIds', 'targetNodeId', 'groupId'},
+    'preview_workflow_run': REVISION_SCOPE | RUN_TARGETS,
+    'run_workflow': REVISION_SCOPE | RUN_TARGETS,
     'stop_workflow': REVISION_SCOPE | {'nodeIds'},
     'undo_canvas': REVISION_SCOPE,
     'redo_canvas': REVISION_SCOPE,
@@ -53,7 +56,7 @@ METHOD_ARGUMENTS = {
     'apply_visual_refinement': REVISION_SCOPE | {'targets', 'targetIndex', 'strategy', 'refinement', 'modelId', 'providerId'},
 }
 EDITS = {'edit_canvas', 'generate_image_batch', 'import_history', 'apply_prompt', 'insert_blueprint', 'insert_asset_kit', 'apply_visual_refinement'}
-REQUIRE_REVISION = EDITS | {'save_blueprint', 'create_snapshot', 'derive_snapshot', 'run_workflow', 'stop_workflow', 'undo_canvas', 'redo_canvas', 'read_visual_review', 'get_visual_review_image', 'preview_visual_refinement'}
+REQUIRE_REVISION = EDITS | {'save_blueprint', 'create_snapshot', 'derive_snapshot', 'preview_workflow_run', 'run_workflow', 'stop_workflow', 'undo_canvas', 'redo_canvas', 'read_visual_review', 'get_visual_review_image', 'preview_visual_refinement'}
 SCOPED = REQUIRE_REVISION | {'read_canvas', 'list_snapshots', 'get_workflow_run', 'get_run_image'}
 OFFSET_KEYS = {'offset', 'textOffset', 'connectionOffset', 'assetOffset', 'index'}
 IMAGE_PREFIX = re.compile(r'^data:(image/(?:png|jpeg|webp|gif|svg\+xml));base64,', re.IGNORECASE)
@@ -99,13 +102,26 @@ def _validate(method, args):
         raise CanvasMcpError(400, '请提供运行 ID。', 'invalid_arguments')
     if any(type(args[key]) is not int or not 0 <= args[key] <= 2**53 - 1 for key in OFFSET_KEYS & args.keys()):
         raise CanvasMcpError(400, '分页偏移量和图片序号必须是非负整数。', 'invalid_arguments')
-    for key in ('nodeIds', 'sourceNodeIds'):
+    for key in ('nodeIds', 'sourceNodeIds', 'targetNodeIds'):
         if key in args and (not isinstance(args[key], list) or len(args[key]) > 100 or not all(_short_id(item) for item in args[key])):
             raise CanvasMcpError(400, '节点列表格式无效。', 'invalid_arguments')
     if 'groupId' in args and not _short_id(args.get('groupId')):
         raise CanvasMcpError(400, '请提供有效的节点分组 ID。', 'invalid_arguments')
-    if method == 'run_workflow' and sum(key in args for key in ('nodeIds', 'targetNodeId', 'groupId')) > 1:
-        raise CanvasMcpError(400, 'nodeIds、targetNodeId 与 groupId 只能三选一。', 'invalid_arguments')
+    if 'targetNodeIds' in args and (not args['targetNodeIds'] or len(set(args['targetNodeIds'])) != len(args['targetNodeIds'])):
+        raise CanvasMcpError(400, '请指定不同的运行终点。', 'invalid_arguments')
+    if method in ('run_workflow', 'preview_workflow_run'):
+        if len(RUN_TARGETS & args.keys()) > 1:
+            raise CanvasMcpError(400, '只能指定一种运行范围。', 'invalid_arguments')
+        if 'targetNodeId' in args and not _short_id(args['targetNodeId']):
+            raise CanvasMcpError(400, '请提供有效的运行终点。', 'invalid_arguments')
+        if 'nodeIds' in args and (not args['nodeIds'] or len(set(args['nodeIds'])) != len(args['nodeIds'])):
+            raise CanvasMcpError(400, '请指定不同的选中节点。', 'invalid_arguments')
+    if method == 'get_canvas_capabilities' and 'nodeTypes' in args:
+        types = args['nodeTypes']
+        if not isinstance(types, list) or not 1 <= len(types) <= 100 or not all(_short_id(t) for t in types) or len(set(types)) != len(types):
+            raise CanvasMcpError(400, '节点类型列表无效。', 'invalid_arguments')
+    if method == 'list_models' and args.get('taskType', 'image') not in ('image', 'video', 'chat'):
+        raise CanvasMcpError(400, '模型用途无效。', 'invalid_arguments')
     if method == 'generate_image_batch':
         if not args.get('sourceNodeIds') or type(args.get('run', False)) is not bool:
             raise CanvasMcpError(400, '请明确指定批处理原图节点和是否运行。', 'invalid_arguments')
@@ -192,6 +208,8 @@ class CanvasMcpService:
 
         if method == 'list_workflows':
             return storage.list_saved_workflows(args.get('offset', 0), args.get('limit', 20))
+        if method == 'get_canvas_capabilities':
+            return self._worker(method, args, configuration={})['result']
         if method == 'create_workflow':
             return _scope(storage.create_saved_workflow(args.get('name')))
         if method == 'list_history':
@@ -216,6 +234,10 @@ class CanvasMcpService:
                 if method != 'derive_snapshot':
                     result.update(workflowId=saved['workflowId'], revision=saved['revision'])
                 return result
+        if method == 'preview_workflow_run':
+            saved = self._read(workflow_id, args['revision'])
+            result = self._worker('validate_run', args, saved, configuration={})['result']
+            return {**_scope(saved), **result}
         if method in ('read_canvas', 'read_visual_review', 'get_visual_review_image', 'preview_visual_refinement'):
             saved = self._read(workflow_id, args.get('revision'))
             return self._worker(method, args, saved)['result']
@@ -467,10 +489,13 @@ class CanvasMcpService:
         from backend.services.canvas_mcp_app_data import get_runtime_configuration
 
         workflow_id = saved['document']['workflowId']
-        input_args = {key: args[key] for key in ('nodeIds', 'targetNodeId', 'groupId') if key in args}
-        configuration = get_runtime_configuration()
+        input_args = {key: args[key] for key in ('nodeIds', 'targetNodeId', 'targetNodeIds', 'groupId') if key in args}
         validation = self._worker('validate_run', {**input_args, 'imageBatch': args.get('imageBatch', False)},
-                                  saved, configuration=configuration)
+                                  saved, configuration={})
+        unsupported = validation['result']['unsupportedNodeIds']
+        if unsupported:
+            raise CanvasMcpError(400, f'当前运行范围含不支持后台执行的节点：{"、".join(unsupported[:10])}。', 'unsupported_node')
+        configuration = get_runtime_configuration()
         worker = CanvasWorker()
         run_id = uuid.uuid4().hex
         node_ids = validation['result']['nodeIds']
@@ -607,6 +632,8 @@ class CanvasMcpService:
             node_images = result.get('images') or []
             row = {'nodeId': node_id, 'succeeded': result['succeeded'] is True, 'imageCount': len(node_images),
                    'mediaAssetKeys': [key for key in result.get('mediaAssetKeys', []) if key.startswith('media:')]}
+            if result.get('executionMode') in ('freeze', 'bypass'):
+                row['executionMode'] = result['executionMode']
             if isinstance(result.get('modelUsage'), list) and result['modelUsage']:
                 keys = ('inputTokens', 'outputTokens', 'totalTokens', 'reasoningTokens', 'cacheReadTokens', 'cacheWriteTokens')
                 row['modelUsage'] = [{k: item[k] for k in keys if type(item.get(k)) is int and 0 <= item[k] < 2**53}
@@ -629,6 +656,8 @@ class CanvasMcpService:
                     row['error'] = prefix + guidance
                 elif category == 'history_save_failed':
                     row['error'] = '生成结果无法写入保存目录，请检查目录权限和剩余空间。'
+                elif category == 'frozen_output_missing':
+                    row['error'] = '已锁定的结果缺失，请检查本地文件或解除锁定后重新运行。'
                 elif category == 'submission_unknown':
                     row['error'] = '任务提交结果未知，远程可能已开始计费。请先在原供应商处核实，避免重复提交。'
                 elif result.get('archiveDependency'):

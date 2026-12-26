@@ -114,7 +114,7 @@ function retainRunNodes(record, nodes) {
     if (retained.length < nodes.length) record.nodeResultsOmitted = nodes.length - retained.length;
 }
 
-export function createCanvasMcpActions({ canvasAdapter, getImageDefaults = () => ({}), getImageModels = () => [], runWorkflow,
+export function createCanvasMcpActions({ canvasAdapter, getImageDefaults = () => ({}), getImageModels = () => [], getTaskModels = () => [], runWorkflow,
     appActions = null, getSavedRevision = null }) {
     let revisionState;
     const runs = new Map();
@@ -147,8 +147,10 @@ export function createCanvasMcpActions({ canvasAdapter, getImageDefaults = () =>
         return current.context;
     }
 
-    function listModels() {
-        return getImageModels().map(({ id, modelId, name, providers }) => ({
+    function listModels(taskType = 'image') {
+        if (!['image', 'video', 'chat'].includes(taskType)) throw actionError('invalid_arguments', '请选择生图、视频或对话用途。');
+        const rows = taskType === 'image' ? getImageModels() : getTaskModels(taskType);
+        return rows.map(({ id, modelId, name, providers }) => ({
             id, modelId, name, providers: providers.map(({ id, name, maxReferences, parameters }) => ({
                 id, name, ...(Number.isInteger(maxReferences) ? { maxReferences } : {}), ...(parameters ? { parameters } : {})
             }))
@@ -413,7 +415,7 @@ export function createCanvasMcpActions({ canvasAdapter, getImageDefaults = () =>
                 ...context.read(args)
             };
         }
-        if (method === 'list_models') return { models: listModels() };
+        if (method === 'list_models') return { models: listModels(args.taskType) };
         if (method === 'edit_canvas') {
             const applied = await applyEdit(args.plan, requireRevision(args, scope?.isCurrent), args, scope);
             return editResult(args.workflowId, applied);

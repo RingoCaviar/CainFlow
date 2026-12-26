@@ -337,4 +337,9 @@ test('run_canvas and run_workflow accept mutually exclusive node, target and gro
     assert.deepEqual(planned.enabledNodeIds, ['n1']);
     assert.throws(() => planSavedWorkflowExecution({ document: doc, groupId: 'grp_1', nodeIds: ['n1'] }));
     assert.throws(() => planSavedWorkflowExecution({ document: doc, groupId: 'grp_1', targetNodeId: 'n1' }));
+    assert.deepEqual(planSavedWorkflowExecution({ document: doc, targetNodeIds: ['n1', 'n2'] }).enabledNodeIds, ['n1', 'n2']);
+    for (const targetNodeIds of [[], ['n1', 'n1'], ['n1', 'missing']]) {
+        assert.throws(() => resolveCanvasRunInput(ctx, { targetNodeIds }));
+        assert.throws(() => planSavedWorkflowExecution({ document: doc, targetNodeIds }));
+    }
 });

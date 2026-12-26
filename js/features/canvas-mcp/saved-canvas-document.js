@@ -1,6 +1,6 @@
 import { imageVariantId } from '../execution/seedream.js';
 import { restoreProviderSelection } from '../model-api/index.js';
-import { canUseProviderModel } from '../execution/model-runtime.js';
+import { canUseProviderModel, resolveProviderSelection } from '../execution/model-runtime.js';
 import { getNodeDefinition } from '../../nodes/registry.js';
 import { prepareAssetKitNode } from '../workflow/asset-kit-controller.js';
 import { findAssetKitConnection } from '../workflow/asset-kit-actions.js';
@@ -23,7 +23,7 @@ import { ARK_VIDEO_PROTOCOL_ID } from '../execution/protocols/video-protocol-com
 import { normalizeVisualStyle } from '../visual-style/visual-style.js';
 import { normalizeCommerceImageSetState, updateCommerceImageSetCopyLanguage, updateCommerceProductInfoField } from '../ecommerce-image-set/commerce-image-set-plan.js';
 import { createCanvasMcpActions } from './canvas-mcp-actions.js';
-import { createCainflowAppActions, resolveCanvasRunInput } from './cainflow-app-actions.js';
+import { createCainflowAppActions } from './cainflow-app-actions.js';
 import { createHistoryCanvasImporter } from './canvas-history-import.js';
 import { dispatchSavedVisualReview } from './saved-canvas-visual-review.js';
 
@@ -31,7 +31,7 @@ function configuredImages(models, providers) {
     return getAvailablePromptAgentImageModels(models, providers).map(model => ({
         id: model.id, name: model.name, modelId: model.modelId,
         providers: getModelProviders(model, providers)
-            .filter(provider => String(provider.endpoint || '').trim() && (provider.modelAccess?.targets?.some(t => t.operation === 'create') || String(provider.apikey || '').trim()))
+            .filter(provider => canUseProviderModel(model, provider))
             .map(provider => {
                 const protocol = getEffectiveProtocol(model, provider);
                 const { parameters: { count, ...parameters }, maxReferences } = imageParameterCapabilities(model, provider);
@@ -105,7 +105,9 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
         if (node?.type !== 'VideoGenerate') return false;
         const { apiConfigId, providerId } = selectedNode(node);
         const model = models.find(item => item.id === apiConfigId);
-        const provider = model && getResolvedProviderForModel(model, providers, providerId);
+        // The read/edit projection also serves pre-migration drafts with an explicit saved provider.
+        const provider = model?.providerModelId ? getResolvedProviderForModel(model, providers, providerId)
+            : model && providerId && model.providerIds?.includes(providerId) && providers.find(item => item.id === providerId);
         return Boolean(model && getEffectiveProtocol(model, provider) === ARK_VIDEO_PROTOCOL_ID);
     }
     const context = () => createCanvasContext({
@@ -309,7 +311,17 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
     });
 
     const actions = createCanvasMcpActions({
-        canvasAdapter, getSavedRevision: () => revision, getImageModels, appActions
+        canvasAdapter, getSavedRevision: () => revision, getImageModels, appActions,
+        getTaskModels(taskType) {
+            return models.filter(model => model.taskType === taskType).flatMap(model => {
+                try {
+                    const { provider } = resolveProviderSelection({ models, providers, selection: model }, taskType);
+                    if (canUseProviderModel(model, provider)) return [{ id: model.id, name: model.name, modelId: model.modelId,
+                        providers: [{ id: provider.id, name: provider.name }] }];
+                } catch { /* An ambiguous or retired binding is unavailable to the saved runner. */ }
+                return [];
+            });
+        }
     });
     return {
         async dispatch(method, args) {
@@ -319,7 +331,6 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
                 });
                 return { result, ...(updatedDocument ? { document: updatedDocument } : {}) };
             }
-            if (method === 'validate_run') return { result: { input: resolveCanvasRunInput(context(), args) } };
             const result = await actions.dispatch(method, args);
             return { result, ...(updatedDocument ? { document: updatedDocument } : {}) };
         }

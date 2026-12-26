@@ -1,12 +1,15 @@
 import { submittedTasks, interruptTask, publishTask } from '../execution/media-task-runtime.js';
 import { describeImageFailure, generationRisk, imageFailureReceipt, imageTarget, isImageRecoveryStage } from '../execution/image-recovery.js';
-import { aggregateMediaResult, linkModelDiagnostics, measureModelStage } from '../model-api/index.js';
+import { aggregateMediaResult, linkModelDiagnostics, measureModelStage, restoreTextDraft } from '../model-api/index.js';
 import { createSeedreamRunResults } from '../execution/seedream-group-response.js';
 import { runReadyWorkflowNodes } from '../execution/workflow-node-scheduler.js';
 import { canReuseCommerceOutput } from '../ecommerce-image-set/commerce-reference-revision.js';
 import { escapeHtml, splitTextForTextSplitNode } from '../../core/common-utils.js';
 import { isMultiConnectionInput, orderInputConnections, MAX_REFERENCE_IMAGE_COUNT } from '../../nodes/reference-image-ports.js';
 import { projectImageOutput } from '../../nodes/image-output-projection.js';
+import { hasNodeMissingFrozenAsset, isNodeBypassed, isNodeDisabled, isNodeFrozen, resolveBypassUpstreamEdge } from '../../nodes/execution-mode.js';
+import { getNodeDefinitionPorts } from '../../nodes/registry.js';
+import { getDynamicNodePorts } from '../../nodes/node-view-factory.js';
 import { createImageGenerationRevisionApi } from '../../nodes/image-generation-revision.js';
 import { resolvePromptImageMentions } from '../../nodes/prompt-image-mentions.js';
 import { validateUniversalImageInputs } from '../../nodes/universal-input-policy.js';
@@ -15,26 +18,24 @@ import {
     appendReferenceImages, coerceCustomParamValue, getImageImportMediaAssetReferences, getPrimaryTextInput,
     getTextInputList, normalizeImageList
 } from '../execution/execution-data-utils.js';
-import { resolveWorkflowExecutionPlan } from '../execution/workflow-execution-plan.js';
 import { buildInputBatches, shouldRunNodeForEachInput } from '../execution/workflow-runner.js';
 import { createReferenceImageCatalog } from '../media/reference-image-catalog.js';
 import { createFileImportRunReader, fileImportOutput, findImageFileSource, getFileDerivedInputConnection, hasOriginalFileInput, isOriginalFileImport, originalFileValue } from '../workflow/file-import.js';
-import { isUncertainDelivery, savedMediaRequester } from '../execution/provider-access.js';
+import { isUncertainDelivery } from '../execution/provider-access.js';
 import { FILE_ATTACHMENTS_PORT } from '../execution/model-file-attachments.js';
-import { migrateLegacyWorkflowData } from '../persistence/legacy-node-migration.js';
-import { restoreTextDraft } from '../model-api/index.js';
 import { normalizeVisualStyle } from '../visual-style/visual-style.js';
-import { executeArkInference } from '../execution/ark-inference.js';
-import { getResolvedProviderForModel, normalizeModelTaskType } from '../execution/provider-request-utils.js';
+import { getResolvedProviderForModel } from '../execution/provider-request-utils.js';
 import { generateSavedImages, generateSavedVideos, runSavedConversation, savedExecutionError } from './saved-canvas-provider-execution.js';
+import { planSavedWorkflowExecution } from './saved-canvas-run-plan.js';
 
-export const SAVED_EXECUTABLE_TYPES = Object.freeze([
-    'Text', 'TextMerge', 'TextSplit', 'CustomParams', 'TextChat', 'ImageImport', 'ImagePreview', 'ImageMerge',
-    'ImageCompare', 'VisualStyle', 'CameraControl', 'ImageGenerate', 'VideoGenerate', 'ArkInference'
-]);
+export { planSavedWorkflowExecution, previewSavedWorkflowRun, SAVED_EXECUTABLE_TYPES } from './saved-canvas-run-plan.js';
 
 const imageData = /^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/i;
 const svgDataPrefix = /^data:image\/svg\+xml;/i;
+
+function emptyOutput(value) {
+    return value == null || (typeof value === 'string' && !value.trim()) || (Array.isArray(value) && !value.length);
+}
 
 function entriesForNumberedPorts(inputs, prefix) {
     return Object.entries(inputs).filter(([port]) => port.startsWith(prefix) && /^\d+$/.test(port.slice(prefix.length)))
@@ -65,11 +66,6 @@ function writeNode(node, fields) {
     if (node.saved.data && typeof node.saved.data === 'object') Object.assign(node.saved.data, fields);
 }
 
-function fixedChat(node) {
-    return node?.type === 'TextChat' && node.data.fixed === true && node.data.isSucceeded === true
-        && typeof node.data.lastText === 'string' && node.data.lastText.trim().length > 0;
-}
-
 function textSplit(node, text) {
     const { delimiter = '', removeEmptyLines, mergeOutputEnabled, outputCount } = node.data;
     const count = mergeOutputEnabled ? 0 : Math.max(0, parseInt(outputCount, 10) || 0);
@@ -77,44 +73,9 @@ function textSplit(node, text) {
     return count ? parts.slice(0, count) : parts;
 }
 
-function collectRunOptions(nodes, groups, nodeIds, targetNodeId, groupId, imageBatch) {
-    const provided = [nodeIds !== undefined, targetNodeId !== undefined, groupId !== undefined].filter(Boolean).length;
-    if (provided > 1) throw savedExecutionError('input');
-    if (groupId !== undefined) {
-        if (typeof groupId !== 'string' || !groupId.trim() || !groups.some(group => group?.id === groupId)) {
-            throw savedExecutionError('input');
-        }
-        return { mode: 'selected-only', groupId, imageBatch };
-    }
-    if (nodeIds !== undefined) {
-        if (!Array.isArray(nodeIds) || !nodeIds.length || nodeIds.some(id => !nodes.has(id))) throw savedExecutionError('input');
-        return { mode: 'selected-only', selectedNodeIds: [...new Set(nodeIds)], imageBatch };
-    }
-    if (targetNodeId !== undefined) {
-        if (!nodes.has(targetNodeId)) throw savedExecutionError('input');
-        return { mode: 'target-node', targetNodeId, imageBatch };
-    }
-    return { mode: 'all', imageBatch };
-}
-
-export function planSavedWorkflowExecution({ document, nodeIds, targetNodeId, groupId, imageBatch = false }) {
-    const saved = migrateLegacyWorkflowData(structuredClone(document));
-    if (!Array.isArray(saved?.nodes) || !Array.isArray(saved.connections)) throw savedExecutionError('input');
-    const nodes = new Map(saved.nodes.map(node => {
-        const fields = { ...node.data, ...node };
-        return [node.id, { ...fields, data: fields, saved: node }];
-    }));
-    const groups = Array.isArray(saved.groups) ? saved.groups : [];
-    const options = collectRunOptions(nodes, groups, nodeIds, targetNodeId, groupId, imageBatch);
-    const plan = resolveWorkflowExecutionPlan({ nodes, connections: saved.connections, groups }, options,
-        { isFixedTextChatWithCachedResult: fixedChat });
-    const enabledNodeIds = plan?.executionOrder.filter(id => nodes.get(id).enabled !== false) ?? [];
-    return { document: saved, nodes, plan, enabledNodeIds };
-}
-
-export async function executeSavedWorkflow({ document, models = [], providers = [], nodeIds, targetNodeId, groupId,
-    signal, getNodeSignal, isNodeStopped = () => false, imageBatch = false, loadMedia, loadNodeMedia, loadFileValue, getHistoryEntry, saveMedia, commitGeneration, requestProvider, transport }) {
-    const { document: saved, nodes, plan, enabledNodeIds } = planSavedWorkflowExecution({ document, nodeIds, targetNodeId, groupId, imageBatch });
+export async function executeSavedWorkflow({ document, models = [], providers = [], nodeIds, targetNodeId, targetNodeIds, groupId,
+    signal, getNodeSignal, isNodeStopped = () => false, imageBatch = false, loadMedia, hasMedia, loadNodeMedia, loadFileValue, getHistoryEntry, saveMedia, commitGeneration, requestProvider, transport }) {
+    const { document: saved, nodes, plan, enabledNodeIds } = planSavedWorkflowExecution({ document, nodeIds, targetNodeId, targetNodeIds, groupId, imageBatch });
     if (!plan) return { outcome: 'no-execution', nodeResults: [], document: saved };
     const state = { nodes, connections: saved.connections, models, providers, activeWorkflowId: saved.workflowId };
     for (const node of nodes.values()) node.data = restoreTextDraft(node.data, models);
@@ -186,22 +147,44 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
     }
 
     async function outputFor(node, port, resolvingParams) {
+        if (isNodeBypassed(node)) {
+            const source = resolveBypassUpstreamEdge(state, node, port);
+            return source.status === 'resolved' ? outputFor(source.node, source.port, resolvingParams) : undefined;
+        }
+        const frozen = isNodeFrozen(node);
+        if (frozen && hasNodeMissingFrozenAsset(node)) throw savedExecutionError('frozen_output_missing');
         if (isOriginalFileImport(node)) return readOriginal(node, port);
         const output = outputs.get(node.id);
         if (output) return output[port];
-        const original = port === 'image' ? findImageFileSource(node, state) : null;
+        const original = !frozen && port === 'image' ? findImageFileSource(node, state) : null;
         if (original) return readOriginal(original, port);
-        if (node.type === 'Text' && port === 'text') {
+        if (!frozen && node.type === 'Text' && port === 'text') {
             const edge = getFileDerivedInputConnection(node, state, 'text');
             if (edge) return outputFor(nodes.get(edge.from.nodeId), edge.from.port, resolvingParams);
         }
-        if ((node.type === 'ImageMerge' && port === 'image' || node.type === 'TextMerge' && port === 'text')
+        if (!frozen && (node.type === 'ImageMerge' && port === 'image' || node.type === 'TextMerge' && port === 'text')
             && hasOriginalFileInput(node, state)) {
             const inputs = await collectInputs(node, state.connections.filter(edge => edge.to.nodeId === node.id), resolvingParams);
             return entriesForNumberedPorts(inputs, port + '_').flatMap(([, value]) => port === 'image' ? normalizeImageList(value) : getTextInputList(value));
         }
-        if (port === 'image') return savedImages(node);
-        if (port === 'video' && node.type === 'VideoGenerate') return node.data.videos || node.data.video;
+        if (port === 'image') {
+            if (!frozen) return savedImages(node);
+            try {
+                return await savedImages(node);
+            } catch (error) {
+                if (error.failureCategory === 'commerce_reference') throw error;
+                throw savedExecutionError('frozen_output_missing');
+            }
+        }
+        if (port === 'video') {
+            const savedKeys = node.data.mediaAssetKeys?.length ? node.data.mediaAssetKeys : [node.data.videoAssetKey].filter(Boolean);
+            const value = node.data.videos?.length ? node.data.videos : node.data.video || savedKeys.map(assetKey => ({ assetKey }));
+            if (frozen && hasMedia) {
+                const keys = [...new Set([value].flat().map(video => video?.assetKey).filter(Boolean))];
+                if ((await Promise.all(keys.map(hasMedia))).includes(false)) throw savedExecutionError('frozen_output_missing');
+            }
+            return value;
+        }
         if (port === 'style' && node.type === 'VisualStyle') return normalizeVisualStyle(node.data.visualStyle);
         if (port === 'params' && node.type === 'CustomParams') {
             if (resolvingParams.has(node.id)) throw savedExecutionError('input');
@@ -210,9 +193,9 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             return customParams(node, inputs);
         }
         if (node.type === 'TextSplit') {
-            const edge = getFileDerivedInputConnection(node, state, 'text');
+            const edge = !frozen && getFileDerivedInputConnection(node, state, 'text');
             const text = edge ? getPrimaryTextInput(await outputFor(nodes.get(edge.from.nodeId), edge.from.port, resolvingParams)) : node.data.text || '';
-            const parts = textSplit(node, text);
+            const parts = frozen && node.data.parts?.length ? node.data.parts : textSplit(node, text);
             if (port === 'text' && node.data.mergeOutputEnabled) return parts;
             if (/^part_\d+$/.test(port)) return parts[Number(port.slice(5)) - 1];
         }
@@ -225,12 +208,10 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
         const inputs = Object.create(null);
         for (const edge of orderInputConnections(node.type, connections)) {
             const source = nodes.get(edge.from.nodeId);
-            if (!source || source.enabled === false) continue;
+            if (!source || isNodeDisabled(source)) continue;
             const value = await outputFor(source, edge.from.port, resolvingParams);
             const missingExternalOutput = plan?.groupId && plan.mode === 'selected-only' && !plan.scopeNodeSet.has(source.id)
-                && (value === undefined || value === null
-                    || (Array.isArray(value) && value.length === 0)
-                    || (typeof value === 'string' && value.trim() === ''));
+                && emptyOutput(value);
             if (missingExternalOutput) throw savedExecutionError('input');
             if (!cachedOutputs.has(source.id)) cachedOutputs.set(source.id, Object.create(null));
             cachedOutputs.get(source.id)[edge.from.port] = value;
@@ -317,7 +298,6 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             case 'CustomParams':
                 return { params: customParams(node, inputs) };
             case 'TextChat': {
-                if (fixedChat(node) && plan.targetNodeId !== node.id) return { text: node.data.lastText };
                 const batches = shouldRunNodeForEachInput(node, inputs) ? buildInputBatches(node, inputs) : [inputs];
                 const texts = [];
                 for (const batch of batches) texts.push(await runSavedConversation(node, batch, providerContext));
@@ -325,23 +305,6 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
                 const lastText = texts.at(-1);
                 writeNode(node, { lastText, lastResponse: escapeHtml(lastText).replace(/\n/g, '<br>'), isSucceeded: true });
                 return { text: texts };
-            }
-            case 'ArkInference': {
-                const model = state.models.find(item => item.id === node.data.apiConfigId && normalizeModelTaskType(item.taskType, item) === 'inference');
-                const provider = model && getResolvedProviderForModel(model, state.providers, node.data.providerId);
-                const payload = await executeArkInference({
-                    model, provider, signal: nodeSignal,
-                    requestProvider: provider?.modelAccess !== undefined ? savedMediaRequester(provider, requestProvider, transport)
-                        : model?.protocol === 'ark-audio'
-                        ? request => requestProvider({ ...request, timeoutSeconds: 1800 })
-                        : requestProvider,
-                    input: getPrimaryTextInput(inputs.prompt) || node.data.prompt,
-                    params: inputs.params ?? node.data.arkParams
-                });
-                nodeSignal?.throwIfAborted();
-                const text = JSON.stringify(payload, null, 2);
-                writeNode(node, { lastText: text, isSucceeded: true });
-                return { text };
             }
             case 'ImageImport': {
                 const images = await savedImages(node);
@@ -468,11 +431,13 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
         node.delivered = null;
         const branchSignal = getNodeSignal?.(id);
         const nodeSignal = signal && branchSignal ? AbortSignal.any([signal, branchSignal]) : branchSignal || signal;
-        const generates = node.type === 'ImageGenerate' || node.type === 'VideoGenerate';
+        const frozen = isNodeFrozen(node);
+        const bypass = isNodeBypassed(node);
+        const generates = !frozen && !bypass && (node.type === 'ImageGenerate' || node.type === 'VideoGenerate');
         const prior = generates && (commitGeneration || node.type === 'VideoGenerate') ? structuredClone(node.saved) : null;
         const videos = [];
         const imageTraces = [];
-        const model = node.type === 'ImageGenerate' && state.models.find(item => item.id === node.data.apiConfigId);
+        const model = generates && node.type === 'ImageGenerate' && state.models.find(item => item.id === node.data.apiConfigId);
         const provider = model && getResolvedProviderForModel(model, state.providers, node.data.providerId);
         const target = provider && imageTarget(model, provider);
         const failureReceipt = (error, stage) => {
@@ -490,6 +455,24 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             const failedInput = plan.incomingConnectionsByNode[id].map(edge => outcomes.get(edge.from.nodeId)).find(result => result?.succeeded === false);
             if (failedInput) throw Object.assign(savedExecutionError('input'), { fileImportFailure: failedInput.fileImportFailure,
                 archiveDependency: failedInput.failureCategory === 'history_save_failed' || failedInput.archiveDependency });
+            if (bypass) {
+                outcomes.set(id, { nodeId: id, succeeded: true, executionMode: 'bypass' });
+                return;
+            }
+            if (frozen) {
+                const ports = getDynamicNodePorts(node.type, 'outputs', node.data) ?? getNodeDefinitionPorts(node.type, 'output');
+                const primary = ports[0];
+                const value = primary && await outputFor(node, primary.name, new Set());
+                nodeSignal?.throwIfAborted();
+                if (hasNodeMissingFrozenAsset(node) || primary && emptyOutput(value)) {
+                    throw savedExecutionError('frozen_output_missing');
+                }
+                outcomes.set(id, { nodeId: id, succeeded: true, executionMode: 'freeze',
+                    texts: primary?.type === 'text' ? getTextInputList(value) : [],
+                    images: primary?.type === 'image' ? normalizeImageList(value) : [], mediaAssetKeys: node.data.mediaAssetKeys?.length
+                        ? node.data.mediaAssetKeys : [node.data.imageAssetKey || node.data.videoAssetKey].filter(Boolean) });
+                return;
+            }
             output = await executeNode(node, await collectInputs(node), nodeSignal, imageTraces, videos);
             nodeSignal?.throwIfAborted();
             if (node.remoteTaskSubmitted) {
@@ -569,7 +552,7 @@ export async function executeSavedWorkflow({ document, models = [], providers = 
             if (node.delivered) result.modelDelivery = node.delivered();
         }
         if (imageFailure) writeNode(nodes.get(id), { concurrentRequestStatus: imageFailure });
-        if (node.type === 'ImageGenerate' && !result.succeeded) {
+        if (generates && node.type === 'ImageGenerate' && !result.succeeded) {
             const receipt = generationRisk(nodes.get(id).data.concurrentRequestStatus);
             if (receipt) result.imageRecoveryStage = isImageRecoveryStage(receipt.recovery) ? receipt.recovery : 'unknown';
         }

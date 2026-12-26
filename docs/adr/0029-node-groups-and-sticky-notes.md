@@ -32,4 +32,4 @@
 
 - **公共画布投影**：`read_canvas` 与内置 Agent 画布快照新增顶层 `groups` 与 `notes` 投影，节点投影附带只读 `groupId`。
 - **公共写操作**：不新增碎片化独立工具，直接扩展共享 `CanvasPlan`（`edit_canvas`）支持分组与便签的创建、更新、成员调整及解散/删除，共用受控枚举校验、自动保存与单次原子撤销。内置 Agent 侧沿用 `ADR-0025`（明确指令下纯新增可直接保存，改写/解散/删除走方案预览确认）；Canvas MCP 侧沿用 `workflowId + revision` 校验。
-- **按分组运行**：`run_workflow`（MCP）与内置 Agent `run_canvas` 支持 `groupId` 参数（与 `nodeIds`、`targetNodeId` 三选一互斥），由共享调度层解析为该分组当前成员节点的局部执行计划。
+- **按分组运行**时，`run_workflow`（MCP）与内置 Agent `run_canvas` 使用 `groupId`，由共享调度层解析为该分组当前成员节点的局部执行计划。`groupId`、`nodeIds`、`targetNodeId` 和 `targetNodeIds` 互斥。

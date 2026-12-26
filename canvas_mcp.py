@@ -209,7 +209,7 @@ def call_canvas(port: int, token: str, method: str, args: dict[str, Any]) -> dic
 def create_mcp_server(port: int, token: str) -> MCPServer:
     mcp = MCPServer('CainFlow Canvas', instructions=(
         'Control saved workflows while the local CainFlow service is running. Editor windows can be closed. '
-        'Use list_workflows to find the target workflowId, then read_canvas for that ID. '
+        'Use get_canvas_capabilities for registered node types and default ports, then list_workflows and read_canvas for saved nodes and their actual ports. '
         'Use list_snapshots for checkpoint summaries and differences, create_snapshot to make a checkpoint, '
         'and derive_snapshot to create an independent workflow. Restoring and deleting snapshots require the editor. '
         'Use list_blueprints and get_blueprint to inspect reusable subflows. Insert independent copies with '
@@ -217,6 +217,7 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
         'Use list_asset_kit to find shared local assets by name, tag or group; use insert_asset_kit with the returned ID. '
         'Asset kit metadata and source-file changes are editor-only. '
         'Pass workflowId and revision for edits, execution and read_canvas pagination. Read again after a stale revision. '
+        'Use preview_workflow_run to inspect the planned scope, reused results and unsupported nodes before running. '
         'Each successful edit saves a single undoable transaction. '
         'Use generate_image_batch with explicit sourceNodeIds when one prompt should apply independently to multiple canvas images. '
         'Set run=True when the user asks to execute the batch. Runs use configured providers and return a run ID for polling. '
@@ -330,9 +331,19 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
                           **({'revision': revision} if revision is not None else {}))
 
     @mcp.tool(annotations=READ_ONLY)
-    async def list_models() -> dict[str, Any]:
-        """List configured image model IDs, available provider IDs, and each provider's supported generation parameters."""
-        return await call('list_models')
+    async def get_canvas_capabilities(nodeTypes: Annotated[list[CanvasNodeType], Field(min_length=1, max_length=100)] | None = None) -> dict[str, Any]:
+        """Describe registered node types, default input/output ports, editable fields and execution modes without opening a workflow.
+        Filter by nodeTypes or omit it for the catalog. runnableTypes lists native saved-worker executors.
+        Dynamic ports and model-specific choices for existing nodes are returned by read_canvas and list_models.
+        """
+        return await call('get_canvas_capabilities', **({'nodeTypes': nodeTypes} if nodeTypes is not None else {}))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def list_models(taskType: Literal['image', 'video', 'chat'] = 'image') -> dict[str, Any]:
+        """List authorized models and provider IDs for a task. Defaults to image models with their supported generation parameters.
+        Use video or chat to inspect saved VideoGenerate or TextChat model bindings.
+        """
+        return await call('list_models', **({'taskType': taskType} if taskType != 'image' else {}))
 
     @mcp.tool(annotations=CREATE)
     async def create_workflow(
@@ -424,14 +435,27 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
                               'parameters': parameters, 'modelId': modelId, 'providerId': providerId,
                           }.items() if value is not None})
 
+    def run_scope(nodeIds, targetNodeId, groupId, targetNodeIds):
+        scopes = {'nodeIds': nodeIds, 'targetNodeId': targetNodeId, 'targetNodeIds': targetNodeIds, 'groupId': groupId}
+        if sum(value is not None for value in scopes.values()) > 1:
+            raise ToolError('Provide at most one run scope, or omit all to run the workflow.')
+        return {key: value for key, value in scopes.items() if value is not None}
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def preview_workflow_run(workflowId: str, revision: str, nodeIds: NodeIds | None = None,
+                                   targetNodeId: str | None = None, groupId: str | None = None,
+                                   targetNodeIds: NodeIds | None = None) -> dict[str, Any]:
+        """Read the planned node order for the same scope as run_workflow, including frozen and bypassed nodes. No run is started."""
+        return await call('preview_workflow_run', workflowId=workflowId, revision=revision,
+                          **run_scope(nodeIds, targetNodeId, groupId, targetNodeIds))
+
     @mcp.tool(annotations=RUN)
     async def run_workflow(workflowId: str, revision: str, nodeIds: NodeIds | None = None,
-                           targetNodeId: str | None = None, groupId: str | None = None) -> dict[str, Any]:
-        """Run the specified saved workflow, only nodeIds, up to targetNodeId, or only the members of groupId. Poll get_workflow_run for the result."""
-        if sum(value is not None for value in (nodeIds, targetNodeId, groupId)) > 1:
-            raise ToolError('Provide at most one of nodeIds, targetNodeId, or groupId, or omit all to run the workflow.')
+                           targetNodeId: str | None = None, groupId: str | None = None,
+                           targetNodeIds: NodeIds | None = None) -> dict[str, Any]:
+        """Run a saved workflow, only nodeIds or groupId, or up to targetNodeId or targetNodeIds including their upstream nodes. Poll get_workflow_run for the result."""
         return await call('run_workflow', workflowId=workflowId, revision=revision,
-                          **{key: value for key, value in {'nodeIds': nodeIds, 'targetNodeId': targetNodeId, 'groupId': groupId}.items() if value is not None})
+                          **run_scope(nodeIds, targetNodeId, groupId, targetNodeIds))
 
     @mcp.tool(annotations=EDIT)
     async def stop_workflow(workflowId: str, revision: str, nodeIds: NodeIds | None = None) -> dict[str, Any]:

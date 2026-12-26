@@ -1,4 +1,5 @@
 import http.client
+import asyncio
 import base64
 import hashlib
 import json
@@ -19,6 +20,7 @@ from backend import desktop_security
 from backend.main import create_server
 from backend.services.storage_service import StorageService
 from backend.services.workflow_snapshot_service import WorkflowSnapshots
+from tests.helpers.canvas_mcp_models import isolated_model_grants, media_configuration
 
 TOKEN = 'canvas-mcp-test-token-0123456789abcdef'
 CALL = '/api/canvas-mcp/call'
@@ -33,7 +35,7 @@ def running_server(token=TOKEN, data_dir=None):
             database_path=str(root / 'cainflow.db'), assets_dir=str(root / 'assets'),
             temp_dir=str(root / 'temp'), exports_dir=str(root / 'exports'),
         )
-        with patch.dict(os.environ), patch('backend.config.DATA_DIR', str(root)), \
+        with isolated_model_grants(), patch.dict(os.environ), patch('backend.config.DATA_DIR', str(root)), \
                 patch('backend.config.WORKFLOWS_DIR', str(root / 'workflows')), \
                 patch('backend.services.canvas_mcp_storage.storage_service', storage), \
                 patch('backend.services.subflow_blueprint_service.storage_service', storage), \
@@ -93,11 +95,10 @@ def image_provider(holds=None, formats=None, on_poll=None):
             requests.append((self.path, None))
             if self.path == '/v1/videos/job-1':
                 on_poll()
-                body = json.dumps({'status': 'completed', 'image_url':
-                    f'http://127.0.0.1:{self.server.server_port}/result.png'}).encode()
+                body = json.dumps({'id': 'job-1', 'status': 'completed'}).encode()
                 kind = 'application/json'
-            elif self.path == '/result.png':
-                body, kind = base64.b64decode(PNG), 'image/png'
+            elif self.path == '/v1/videos/job-1/content':
+                body, kind = b'local video', 'video/mp4'
             else:
                 return self.send_error(404)
             self.send_response(200)
@@ -129,7 +130,7 @@ def image_provider(holds=None, formats=None, on_poll=None):
                 self.send_header('Content-Length', str(len(response)))
                 self.end_headers()
                 self.wfile.write(response)
-            except (BrokenPipeError, ConnectionResetError):
+            except ConnectionError:
                 if not hold:
                     raise
 
@@ -152,6 +153,7 @@ class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
     @unittest.skipUnless(find_spec('mcp'), 'Install requirements-mcp.txt to test stdio tool metadata.')
     async def test_saved_workflow_contract_is_visible_over_stdio(self):
         from mcp import Client, StdioServerParameters
+        from backend.services.canvas_mcp_bridge import METHOD_ARGUMENTS, REQUIRE_REVISION
 
         with running_server() as port:
             server = StdioServerParameters(
@@ -162,6 +164,26 @@ class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
             async with Client(server, mode='legacy', read_timeout_seconds=10) as client:
                 instructions = client.instructions
                 tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+                self.assertEqual(set(tools), set(METHOD_ARGUMENTS))
+                docs = (Path(__file__).resolve().parents[1] / 'docs/canvas-mcp.md').read_text(encoding='utf-8')
+                section = docs.split('## 工具\n', 1)[1].split('\n## ', 1)[0]
+                table = '\n'.join(line for line in section.splitlines() if line.startswith('|'))
+                for name, fields in METHOD_ARGUMENTS.items():
+                    with self.subTest(tool=name):
+                        self.assertEqual(set(tools[name].input_schema.get('properties', {})), fields)
+                        self.assertIn(f'`{name}`', table)
+                        if name in REQUIRE_REVISION:
+                            self.assertTrue({'workflowId', 'revision'} <= set(tools[name].input_schema['required']))
+                for name in ('get_canvas_capabilities', 'preview_workflow_run'):
+                    self.assertTrue(tools[name].annotations.read_only_hint)
+                catalog = await client.call_tool('get_canvas_capabilities', {'nodeTypes': ['TextMerge', 'ImageGenerate', 'ImageSave']})
+                self.assertFalse(catalog.is_error, catalog.content)
+                merge, generator, retired = catalog.structured_content['nodeTypes']
+                self.assertEqual(merge['inputs'][0]['name'], 'text_1')
+                self.assertIn('referenceImages', [p['name'] for p in generator['inputs']])
+                self.assertIn('freeze', generator['executionModes'])
+                self.assertFalse(retired['creatable'])
+                self.assertTrue((await client.call_tool('get_canvas_capabilities', {'nodeTypes': ['unknown']})).is_error)
                 created = await client.call_tool('create_workflow', {'name': '从 stdio 创建'})
                 self.assertFalse(created.is_error)
                 self.assertIn('workflowId', created.structured_content)
@@ -188,6 +210,36 @@ class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
                 inserted = await client.call_tool('insert_asset_kit', {**source, 'assetId': asset['id']})
                 self.assertFalse(inserted.is_error)
                 self.assertEqual(len(inserted.structured_content['nodeIds']), 1)
+                scope = {**source, 'revision': inserted.structured_content['revision']}
+                edit = await client.call_tool('edit_canvas', {**scope, 'plan': {'version': 1, 'steps': [
+                    {'id': 'a', 'type': 'Text', 'parameters': {'text': '原文'}},
+                    {'id': 'b', 'type': 'Text'}, {'id': 'c', 'type': 'Text'}
+                ], 'connections': [{'from': {'ref': 'a', 'port': 'text'}, 'to': {'ref': ref, 'port': 'text'}}
+                                   for ref in ('b', 'c')]}})
+                self.assertFalse(edit.is_error, edit.content)
+                bindings = edit.structured_content['bindings']
+                args = {**scope, 'revision': edit.structured_content['revision'], 'targetNodeIds': [bindings['b'], bindings['c']]}
+                stale = await client.call_tool('preview_workflow_run', {**args, 'revision': scope['revision']})
+                self.assertTrue(stale.is_error)
+                preview = await client.call_tool('preview_workflow_run', args)
+                self.assertFalse(preview.is_error, preview.content)
+                plan = preview.structured_content
+                self.assertEqual(plan['revision'], args['revision'])
+                self.assertEqual(plan['nodeIds'], [bindings[ref] for ref in ('a', 'b', 'c')])
+                self.assertEqual(plan['unsupportedNodeIds'], [])
+                self.assertNotIn('runId', plan)
+                self.assertTrue((await client.call_tool('preview_workflow_run', {**args, 'nodeIds': [bindings['a']]})).is_error)
+                run = await client.call_tool('run_workflow', args)
+                self.assertFalse(run.is_error, run.content)
+                for _ in range(100):
+                    result = await client.call_tool('get_workflow_run', {'workflowId': scope['workflowId'], 'runId': run.structured_content['runId']})
+                    self.assertFalse(result.is_error, result.content)
+                    if result.structured_content['status'] != 'running':
+                        break
+                    await asyncio.sleep(0.03)
+                self.assertEqual(result.structured_content['status'], 'completed')
+                self.assertEqual([row['nodeId'] for row in result.structured_content['nodeResults']], plan['nodeIds'])
+                self.assertTrue(all(row['texts'] == ['原文'] for row in result.structured_content['nodeResults']))
 
         for description in (instructions, tools['edit_canvas'].description):
             self.assertIn('import_history', description)
@@ -215,6 +267,24 @@ class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CanvasMcpServiceTests(unittest.TestCase):
+    def test_unsupported_active_node_is_reported_before_launch_without_touching_earlier_nodes(self):
+        from backend.services import canvas_mcp_storage as storage
+        with running_server() as port:
+            initial = storage.create_saved_workflow()
+            nodes = [{'id': 'text', 'type': 'Text', 'text': '保留'},
+                     {'id': 'resize', 'type': 'ImageResize'}]
+            saved = storage.save_saved_workflow(initial['workflowId'], initial['revision'], {**initial['document'], 'nodes': nodes})
+            scope = {'workflowId': initial['workflowId'], 'revision': saved['revision']}
+            preview = self.call(port, 'preview_workflow_run', scope)
+            self.assertEqual(preview['unsupportedNodeIds'], ['resize'])
+            for method in ('run_workflow', 'preview_workflow_run'):
+                self.assertEqual(external(port, method, {**scope, 'nodeIds': ['absent']})[1]['errorCode'], 'invalid_arguments')
+            self.assertEqual(external(port, 'run_workflow', scope)[1]['errorCode'], 'unsupported_node')
+            self.assertEqual(storage.read_saved_workflow(initial['workflowId'])['revision'], saved['revision'])
+            selected = self.call(port, 'preview_workflow_run', {**scope, 'nodeIds': ['text']})
+            self.assertEqual(selected['nodeIds'], ['text'])
+            self.assertEqual(selected['unsupportedNodeIds'], [])
+
     def test_asset_kit_queries_and_inserts_independent_file_with_revision_and_undo(self):
         from backend.services.asset_kit_service import asset_kit
         from backend import config
@@ -457,11 +527,7 @@ class CanvasMcpServiceTests(unittest.TestCase):
         import base64
         from backend.services import canvas_mcp_app_data as app
         with running_server() as port:
-            app.storage_service.put_document('session', {
-                'models': [{'id': 'model', 'name': 'Image', 'modelId': 'gpt-image-1', 'protocol': 'openai',
-                            'taskType': 'image', 'providerIds': ['provider']}],
-                'providers': [{'id': 'provider', 'name': 'Image Provider', 'endpoint': 'https://fixture.test/v1', 'apikey': 'fixture'}],
-            })
+            app.storage_service.put_document('session', media_configuration('https://fixture.test/v1'))
             created = self.call(port, 'create_workflow')
             scope = {key: created[key] for key in ('workflowId', 'revision')}
             paths, originals, items, keys = self.prepare_history_pair(port)
@@ -584,27 +650,39 @@ class CanvasMcpServiceTests(unittest.TestCase):
                     self.assertEqual(row['errorCode'], 'node_image_recovery_required')
                     self.assertIn(hint, row['error'])
 
-    def test_run_uses_saved_model_and_persists_generated_image_without_any_window(self):
-        self._check_saved_image('openai')
-
     def test_async_task_checkpoint_and_delivery_in_saved_workflow(self):
-        self._check_saved_image('newapi-image-async')
-
-    def _check_saved_image(self, protocol):
-        from backend.services import canvas_mcp_app_data as app
-        from backend.services.canvas_mcp_storage import read_saved_workflow
+        from backend.services import canvas_mcp_app_data as app, canvas_mcp_storage as storage
         checkpoints = []
+        with running_server() as port, image_provider(on_poll=lambda: checkpoints.append(
+                storage.read_saved_workflow(workflow_id)['document']['nodes'][0])) as (endpoint, requests):
+            app.storage_service.put_document('session', media_configuration(endpoint, video=True, alias='local-video'))
+            self.assertEqual(self.call(port, 'list_models'), {'models': []})
+            available = self.call(port, 'list_models', {'taskType': 'video'})['models']
+            self.assertEqual(available, [{'id': 'model', 'modelId': 'local-video', 'name': 'Video',
+                                          'providers': [{'id': 'provider', 'name': 'Local provider'}]}])
+            workflow = storage.create_saved_workflow()
+            workflow_id = workflow['workflowId']
+            video = {'type': 'VideoGenerate', 'id': 'video', 'apiConfigId': 'model', 'providerId': 'provider', 'prompt': 'pan'}
+            saved = storage.save_saved_workflow(workflow_id, workflow['revision'], {**workflow['document'], 'nodes': [video]})
+            args = {'workflowId': workflow_id, 'revision': saved['revision']}
+            started = self.call(port, 'run_workflow', args)
+            run = self.wait_for_run(port, workflow_id, started['runId'])
+            self.assertEqual(run['status'], 'completed', run)
+            self.assertEqual([p for p, _ in requests], ['/v1/videos', '/v1/videos/job-1', '/v1/videos/job-1/content'])
+            self.assertEqual(checkpoints[0]['videoId'], 'job-1')
+            pending = checkpoints[0]['mediaTaskBinding']
+            self.assertEqual(pending['localStatus'], 'waiting')
+            self.assertNotIn('local-test-key', json.dumps(pending))
+            complete = storage.read_saved_workflow(workflow_id)['document']['nodes'][0]['mediaTaskBinding']
+            self.assertEqual(complete['localTaskId'], pending['localTaskId'])
+            self.assertEqual(complete['assetId'], run['nodeResults'][0]['mediaAssetKeys'][0])
+            self.assertEqual(complete['counts'], {'generation': 1, 'poll': 1, 'download': 1})
+            self.assertEqual(app.storage_service.get_asset(complete['assetId'])[1], b'local video')
 
-        def checkpoint():
-            checkpoints.append(read_saved_workflow(workflow_id)['document']['nodes'][0])
-
-        async_job = protocol == 'newapi-image-async'
-        with running_server() as port, image_provider(on_poll=checkpoint if async_job else None) as (endpoint, requests):
-            app.storage_service.put_document('session', {
-                'models': [{'id': 'model', 'name': 'Image', 'modelId': 'gpt-image-1', 'protocol': protocol,
-                            'taskType': 'image', 'providerIds': ['provider']}],
-                'providers': [{'id': 'provider', 'name': 'Image Provider', 'endpoint': endpoint, 'apikey': 'local-test-key'}],
-            })
+    def test_run_uses_saved_model_and_persists_generated_image_without_any_window(self):
+        from backend.services import canvas_mcp_app_data as app
+        with running_server() as port, image_provider() as (endpoint, requests):
+            app.storage_service.put_document('session', media_configuration(endpoint))
             self.assertEqual(self.call(port, 'list_models')['models'][0]['id'], 'model')
             created = self.call(port, 'create_workflow', {'name': '后台生图'})
             workflow_id = created['workflowId']
@@ -618,18 +696,7 @@ class CanvasMcpServiceTests(unittest.TestCase):
             started = self.call(port, 'run_workflow', {'workflowId': workflow_id, 'revision': edited['revision']})
             run = self.wait_for_run(port, workflow_id, started['runId'])
             self.assertEqual(run['status'], 'completed', run)
-            if async_job:
-                self.assertEqual([path for path, _ in requests], ['/v1/videos', '/v1/videos/job-1', '/result.png'])
-                self.assertEqual(checkpoints[0]['imageTaskId'], 'job-1')
-                pending = checkpoints[0]['mediaTaskBinding']
-                self.assertEqual(pending['localStatus'], 'waiting')
-                self.assertNotIn('local-test-key', json.dumps(pending))
-                complete = read_saved_workflow(workflow_id)['document']['nodes'][0]['mediaTaskBinding']
-                self.assertEqual(complete['localTaskId'], pending['localTaskId'])
-                self.assertEqual(complete['assetId'], run['nodeResults'][0]['mediaAssetKeys'][0])
-                self.assertEqual(complete['counts'], {'generation': 1, 'poll': 1, 'download': 1})
-            else:
-                self.assertEqual(len(requests), 1)
+            self.assertEqual([path for path, _ in requests], ['/v1/images/generations'])
             self.assertEqual(requests[0][1]['prompt'], '生成测试图片')
             image = self.call(port, 'get_run_image', {'workflowId': workflow_id, 'runId': run['runId'], 'nodeId': node_id})
             self.assertEqual(base64.b64decode(image['data']), base64.b64decode(PNG))
@@ -648,11 +715,7 @@ class CanvasMcpServiceTests(unittest.TestCase):
         originals = {'gif': gif, 'svg': svg}
         formats = {name: base64.b64encode(original).decode('ascii') for name, original in originals.items()}
         with running_server() as port, image_provider(formats=formats) as (endpoint, requests):
-            app.storage_service.put_document('session', {
-                'models': [{'id': 'model', 'name': 'Image', 'modelId': 'gpt-image-2.6-flare', 'protocol': 'openai',
-                            'taskType': 'image', 'providerIds': ['provider']}],
-                'providers': [{'id': 'provider', 'name': 'Image Provider', 'endpoint': endpoint, 'apikey': 'local-test-key'}],
-            })
+            app.storage_service.put_document('session', media_configuration(endpoint, alias='gpt-image-2.6-flare'))
             created = self.call(port, 'create_workflow', {'name': '后台动图和矢量图'})
             workflow_id = created['workflowId']
             edited = self.call(port, 'edit_canvas', {
@@ -682,13 +745,10 @@ class CanvasMcpServiceTests(unittest.TestCase):
             with self.subTest(external_edit=external_edit), running_server() as port:
                 requested, release = threading.Event(), threading.Event()
                 with image_provider({'B': (requested, release)}) as (endpoint, _):
-                    app.storage_service.put_document('session', {
-                        'models': [{'id': 'm', 'modelId': 'gpt-image-1', 'taskType': 'image',
-                                    'protocol': 'openai', 'providerIds': ['p']}],
-                        'providers': [{'id': 'p', 'endpoint': endpoint, 'apikey': 'test'}]})
+                    app.storage_service.put_document('session', media_configuration(endpoint, model='m', provider='p'))
                     initial = storage.create_saved_workflow()
                     identity = initial['workflowId']
-                    nodes = [{'id': name, 'type': 'ImageGenerate', 'prompt': name, 'apiConfigId': 'm'} for name in ('A', 'B')]
+                    nodes = [{'id': name, 'type': 'ImageGenerate', 'prompt': name, 'apiConfigId': 'm', 'providerId': 'p'} for name in ('A', 'B')]
                     saved = storage.save_saved_workflow(identity, initial['revision'], {**initial['document'], 'nodes': nodes})
                     scope = {'workflowId': identity, 'revision': saved['revision']}
                     started = self.call(port, 'run_workflow', scope)
@@ -720,11 +780,7 @@ class CanvasMcpServiceTests(unittest.TestCase):
         surviving_request, surviving_release = threading.Event(), threading.Event()
         holds = {'取消分支': (stopped_request, stopped_release), '保留分支': (surviving_request, surviving_release)}
         with running_server() as port, image_provider(holds) as (endpoint, requests):
-            app.storage_service.put_document('session', {
-                'models': [{'id': 'model', 'name': 'Image', 'modelId': 'gpt-image-1', 'protocol': 'openai',
-                            'taskType': 'image', 'providerIds': ['provider']}],
-                'providers': [{'id': 'provider', 'name': 'Image Provider', 'endpoint': endpoint, 'apikey': 'local-test-key'}],
-            })
+            app.storage_service.put_document('session', media_configuration(endpoint))
             created = self.call(port, 'create_workflow', {'name': '后台停止生图'})
             workflow_id = created['workflowId']
             edit = self.call(port, 'edit_canvas', {
@@ -755,6 +811,15 @@ class CanvasMcpServiceTests(unittest.TestCase):
             stopped_request.clear()
             scope['revision'] = run['revision']
             started = self.call(port, 'run_workflow', {**scope, 'targetNodeId': stopped_id})
+            blocked = self.wait_for_run(port, workflow_id, started['runId'])
+            self.assertEqual(blocked['nodeResults'][0]['errorCode'], 'node_image_recovery_required')
+            self.assertFalse(stopped_request.is_set())
+            fresh = self.call(port, 'edit_canvas', {**scope, 'revision': blocked['revision'], 'plan': {
+                'version': 1, 'steps': [{'id': ref, 'type': 'ImageGenerate', 'modelId': 'model', 'providerId': 'provider',
+                                        'parameters': {'prompt': '取消分支'}} for ref in ('whole', 'shutdown')]}})
+            scope['revision'] = fresh['revision']
+            whole_id = fresh['bindings']['whole']
+            started = self.call(port, 'run_workflow', {**scope, 'targetNodeId': whole_id})
             self.assertTrue(stopped_request.wait(5), 'The targeted run did not reach the provider')
             self.assertCountEqual([payload['prompt'] for _, payload in requests], ['取消分支', '保留分支', '取消分支'])
             self.assertEqual(external(port, 'stop_workflow', {**scope, 'nodeIds': [surviving_id]})[0], 400)
@@ -762,9 +827,10 @@ class CanvasMcpServiceTests(unittest.TestCase):
             run = self.wait_for_run(port, workflow_id, started['runId'])
             self.assertEqual(run['status'], 'stopped', run)
             self.assertEqual([(row['nodeId'], row['errorCode']) for row in run['nodeResults']],
-                             [(stopped_id, 'node_cancelled')])
+                             [(whole_id, 'node_cancelled')])
             stopped_request.clear()
-            self.call(port, 'run_workflow', {**scope, 'targetNodeId': stopped_id})
+            scope['revision'] = run['revision']
+            self.call(port, 'run_workflow', {**scope, 'targetNodeId': fresh['bindings']['shutdown']})
             self.assertTrue(stopped_request.wait(5), 'The last run did not reach the provider before shutdown')
             self.assertEqual(settings(port, 'set_enabled', enabled=False)[2]['enabled'], False)
             stopped_release.set()
@@ -986,6 +1052,15 @@ class CanvasMcpServiceTests(unittest.TestCase):
                 result = self.call(port, 'get_workflow_run', {'workflowId': wf, 'runId': started['runId']})
             self.assertEqual(result['status'], 'completed')
             self.assertEqual([row['nodeId'] for row in result['nodeResults']], [t1_id])
+
+            scope = {'workflowId': wf, 'revision': result['revision']}
+            for invalid in ({'targetNodeIds': []}, {'targetNodeIds': [t1_id, t1_id]},
+                            {'targetNodeId': t1_id, 'targetNodeIds': [t2_id]}):
+                self.assertEqual(external(port, 'run_workflow', {**scope, **invalid})[0], 400)
+            both = self.call(port, 'run_workflow', {**scope, 'targetNodeIds': [t1_id, t2_id]})
+            result = self.wait_for_run(port, wf, both['runId'])
+            self.assertEqual(result['status'], 'completed')
+            self.assertCountEqual([row['nodeId'] for row in result['nodeResults']], [t1_id, t2_id])
 
             # Empty (note-only) group is rejected explicitly instead of starting a no-execution run
             empty_added = self.call(port, 'edit_canvas', {

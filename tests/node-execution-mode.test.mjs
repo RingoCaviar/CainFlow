@@ -81,6 +81,7 @@ test('chained bypass resolution traverses multiple bypassed nodes and stops on d
 });
 
 test('freeze eligibility rejects static sources and nodes without succeeded results', () => {
+    assert.equal(canEnableNodeFreeze({ type: 'TextChat', isSucceeded: true, data: { lastText: '已保存的对话' } }).ok, true);
     for (const type of ['VideoGenerate', 'ImageSave']) {
         assert.equal(canEnableNodeFreeze({ type, isSucceeded: true, data: { video: { url: 'https://example.test/example.mp4' } } }).ok, true);
         assert.equal(canEnableNodeFreeze({ type, isSucceeded: true, data: { video: { id: 'pending' } } }).ok, false);

@@ -8,11 +8,11 @@ import { VISUAL_STYLE_FIELDS, VISUAL_STYLE_PRESETS, VISUAL_STYLE_DETAIL_LEVELS, 
 import { agentNodeDefinition as getNodeDefinition } from './prompt-agent-reference-inputs.js';
 import { publicImageProtocolFields } from './prompt-agent-parameters.js';
 import { projectSeedreamResults } from './seedream-result-projection.js';
-import { listNodeDefinitions } from '../../nodes/registry.js';
+import { listNodeDefinitions, NODE_CONFIGS } from '../../nodes/registry.js';
 import {
     hasNodeReusableResult,
     normalizeNodeExecutionMode,
-    NODE_EXECUTION_MODES
+    NODE_EXECUTION_MODES, supportsNodeBypass, supportsNodeFreeze
 } from '../../nodes/execution-mode.js';
 import { fileImportOutput, isOriginalFileImport, normalizeFileImport, normalizeImportNodeType } from '../workflow/file-import.js';
 import { getDynamicNodePorts } from '../../nodes/node-view-factory.js';
@@ -50,6 +50,28 @@ export const CANVAS_CREATABLE_TYPES = listNodeDefinitions().map(node => node.typ
 export const CANVAS_NODE_PATCH_FIELDS = Object.freeze(['title', 'x', 'y', 'enabled', 'executionMode']);
 export const SHARED_AGENT_NOTES_CHAR_BUDGET = 4000;
 export const cloneCanvasValue = value => JSON.parse(JSON.stringify(value));
+
+// Project public canvas conventions, including default dynamic ports, without a workflow or provider configuration.
+export function describeCanvasNodes(nodeTypes = Object.keys(NODE_CONFIGS)) {
+    if (!Array.isArray(nodeTypes) || !nodeTypes.length || nodeTypes.length > 100 ||
+        new Set(nodeTypes).size !== nodeTypes.length || nodeTypes.some(type => typeof type !== 'string' || !Object.hasOwn(NODE_CONFIGS, type))) {
+        throw Object.assign(new Error('请指定 1 至 100 个不同的已注册节点类型。'), { code: 'invalid_arguments' });
+    }
+    return {
+        nodePatchFields: [...CANVAS_NODE_PATCH_FIELDS],
+        nodeTypes: nodeTypes.map(type => {
+            const definition = getNodeDefinition(type);
+            const ports = direction => (getDynamicNodePorts(type, direction, {}) || definition[direction] || [])
+                .map(({ name, type, label, multiple }) => ({ name, type, label, ...(multiple ? { multiple: true } : {}) }));
+            const executionModes = [NODE_EXECUTION_MODES.ACTIVE, NODE_EXECUTION_MODES.DISABLED];
+            if (supportsNodeBypass(type)) executionModes.push(NODE_EXECUTION_MODES.BYPASS);
+            if (supportsNodeFreeze(type)) executionModes.push(NODE_EXECUTION_MODES.FREEZE);
+            return { type, title: definition.title, creatable: CANVAS_CREATABLE_TYPES.includes(type),
+                inputs: ports('inputs'), outputs: ports('outputs'), executionModes,
+                editableFields: [...(CANVAS_FIELDS[type] || [])], parameterRules: cloneCanvasValue(CANVAS_SCALAR_RULES[type] || {}) };
+        })
+    };
+}
 
 function sliceTextWithinBudget(text, maxLength) {
     const value = String(text || '');
@@ -312,7 +334,7 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
             type: source?.type || '', name: source?.name || input.from.nodeId, text, connected: true, active: Boolean(text.trim()),
             editable: source?.type === 'Text' && source.editable && source.enabled && !source.running } : null);
     }
-    const read = ({ offset = 0, nodeIds = [], connectionOffset = 0, textOffset = 0, assetOffset = 0, redactUnsharedNotes = false } = {}) => {
+    const read = ({ offset = 0, nodeIds = [], nodeTypes, connectionOffset = 0, textOffset = 0, assetOffset = 0, redactUnsharedNotes = false } = {}) => {
         if (![offset, connectionOffset, textOffset, assetOffset].every(value => Number.isInteger(value) && value >= 0) || !Array.isArray(nodeIds)) throw new Error('画布读取参数无效');
         const candidates = nodeIds.length ? projected.filter(node => nodeIds.includes(node.id)) : projected;
         const page = []; let size = 0;
@@ -339,7 +361,8 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
         }
         const ids = new Set(page.map(node => node.id));
         const related = links.filter(link => ids.has(link.from.nodeId) || ids.has(link.to.nodeId));
-        return { nodes: page, connections: related.slice(connectionOffset, connectionOffset + 120),
+        return { ...(nodeTypes === undefined ? {} : { capabilities: describeCanvasNodes(nodeTypes) }),
+            nodes: page, connections: related.slice(connectionOffset, connectionOffset + 120),
             groups: cloneCanvasValue(redactUnsharedNotes ? summaryGroups : projectedGroups),
             notes: cloneCanvasValue(redactUnsharedNotes ? summaryNotes : projectedNotes),
             connectionsOmitted: Math.max(0, related.length - connectionOffset - 120),
@@ -355,7 +378,7 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
             notes: cloneCanvasValue(summaryNotes),
             orgColors: [...CANVAS_ORG_COLORS],
             types: projected.reduce((counts, node) => ({ ...counts, [node.type]: (counts[node.type] || 0) + 1 }), {}),
-            selectedIds, mentionedIds, page: summaryPage, readOnlyTool: 'canvasRead: {offset?:number,nodeIds?:string[],connectionOffset?:number,textOffset?:number,assetOffset?:number,images?:{nodeId:string,index:number}[]}',
+            selectedIds, mentionedIds, page: summaryPage, readOnlyTool: 'canvasRead: {offset?:number,nodeIds?:string[],nodeTypes?:string[],connectionOffset?:number,textOffset?:number,assetOffset?:number,images?:{nodeId:string,index:number}[]}',
             editableTypes: CANVAS_TYPES, editableFields: CANVAS_FIELDS, creatableTypes: CANVAS_CREATABLE_TYPES,
             nodePatchFields: CANVAS_NODE_PATCH_FIELDS, unread: summaryPage.nextOffset !== null || summaryPage.connectionsOmitted > 0 } };
 }

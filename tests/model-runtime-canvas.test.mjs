@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fixture } from './fixtures/model-api/runtime.mjs';
 import { executeSavedWorkflow } from '../js/features/canvas-mcp/saved-canvas-execution.js';
 import { createChatRequestPlan, requestChatCompletion } from '../js/features/execution/chat-request-plan.js';
-import { createRpcBridge, createModelTransport } from '../js/features/model-api/index.js';
+import { createRpcBridge, createModelTransport, protocolCatalog } from '../js/features/model-api/index.js';
+
+function fixture() {
+    const provider = { id: 'p', endpoint: 'https://relay.invalid' };
+    const model = { id: 'm', modelId: 'example', providerId: 'p', providerIds: ['p'], providerModelId: 'local-m',
+        taskType: 'chat', protocol: 'openai', protocolId: 'openai-chat' };
+    model.modelApi = protocolCatalog.chatConfig(model, provider);
+    const binding = model.modelApi.bindings.p;
+    binding.authorization = { deploymentId: binding.deploymentId, providerId: 'p',
+        targets: [{ ...model.modelApi.catalog.endpoints[0], version: 1 }] };
+    return { model, provider, messages: [{ role: 'user', content: '说明' }] };
+}
 
 function scene() {
     const { provider, model, messages } = fixture();

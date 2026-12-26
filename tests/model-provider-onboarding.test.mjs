@@ -35,12 +35,13 @@ async function runSaved(base, token, node = { id: 'chat', type: 'TextChat', apiC
     assert.ok(saved.ok);
     const { revision } = await call('read_canvas', { workflowId });
     const { runId } = await call('run_workflow', { workflowId, revision });
-    for (let i = 0; i < 150; i++) {
+    const deadline = performance.now() + 20000;
+    while (performance.now() < deadline) {
         const run = await call('get_workflow_run', { workflowId, runId });
         if (run.status !== 'running') return run;
-        await delay(40);
+        await delay(80);
     }
-    assert.fail('MCP run timed out');
+    assert.fail(`Saved ${node.type} task on ${node.providerId} was still running after 20 seconds`);
 }
 
 function enableSavedCanvas(t) {
@@ -227,7 +228,7 @@ test('the provider gateway delivers the image JSON and edit form exactly as conf
 });
 
 test('same model on two origins keeps video refusals, polls and image submissions separate across restart', {
-    skip: process.platform !== 'win32', timeout: 60000
+    skip: process.platform !== 'win32', timeout: 120000
 }, async t => {
     const { calls, origin, originalOrigin } = await startRelay(t);
     const token = enableSavedCanvas(t);

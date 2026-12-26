@@ -14,6 +14,7 @@ from backend.services.canvas_mcp_bridge import CanvasMcpError, CanvasMcpService
 from backend.services.canvas_mcp_worker import CanvasWorker
 from backend.services.media_library import MediaLibrary
 from backend.services.storage_service import StorageService
+from tests.helpers.canvas_mcp_models import isolated_model_grants, media_configuration
 
 
 class CanvasMcpGeneratedHistoryTests(unittest.TestCase):
@@ -257,98 +258,101 @@ class ProviderHandler(BaseHTTPRequestHandler):
 
 
 class CanvasMcpProviderTests(unittest.TestCase):
-    def test_worker_stages_sse_member_before_provider_finishes_and_retains_request_id(self):
-        self.check_staged_stream('complete')
+    def test_authorized_image_worker_publishes_after_the_complete_response(self):
+        self.check_streamed_image('complete')
 
-    def test_worker_releases_stalled_upstream_and_publishes_received_image_on_node_stop(self):
-        self.check_staged_stream('cancel')
+    def test_worker_closes_stalled_model_response_on_node_stop(self):
+        self.check_streamed_image('cancel')
 
-    def test_worker_publishes_received_image_after_premature_eof(self):
-        self.check_staged_stream('disconnect')
+    def test_worker_keeps_truncated_images_out_of_history(self):
+        self.check_streamed_image('disconnect')
 
-    def check_staged_stream(self, ending):
-        peer_closed = threading.Event()
-        staged = threading.Event()
-        release = threading.Event()
-        requested = []
-        png = (Path(__file__).parent / 'fixtures' / 'seedream-alpha.png').read_bytes()
-        encoded = base64.b64encode(png).decode('ascii')
+    def check_streamed_image(self, ending):
+        from backend.routes.model_routes import ModelChannel
 
-        class Ark(BaseHTTPRequestHandler):
+        peer_closed, receiving, release = threading.Event(), threading.Event(), threading.Event()
+        requests = []
+        encoded = base64.b64encode((Path(__file__).parent / 'fixtures' / 'seedream-alpha.png').read_bytes()).decode()
+        payload = json.dumps({'data': [{'b64_json': encoded}]}).encode()
+
+        class Upstream(BaseHTTPRequestHandler):
             def log_message(self, *_):
                 pass
 
             def do_POST(self):
-                requested.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+                requests.append((self.path, json.loads(self.rfile.read(int(self.headers['Content-Length'])))))
                 self.send_response(200)
-                self.send_header('Content-Type', 'text/event-stream')
-                self.send_header('X-Tt-Logid', 'test-request')
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(payload)))
                 self.end_headers()
-                def event(value):
-                    self.wfile.write(b'data: ' + json.dumps(value).encode('ascii') + b'\n\n')
-                    self.wfile.flush()
-                event({'type': 'image_generation.partial_succeeded', 'image_index': 0, 'b64_json': encoded,
-                       'output_format': 'png'})
+                midpoint = len(payload) // 2
+                self.wfile.write(payload[:midpoint])
+                self.wfile.flush()
                 if ending == 'cancel':
                     self.connection.settimeout(6)
                     try:
                         if not self.connection.recv(1):
                             peer_closed.set()
-                    except ConnectionResetError:
+                    except ConnectionError:
                         peer_closed.set()
                     except TimeoutError:
                         pass
                     return
-                release.wait(10)
-                if ending == 'disconnect':
-                    return
-                try:
-                    event({'type': 'image_generation.completed', 'usage': {'generated_images': 1}})
-                except OSError:
-                    pass
+                release.wait(6)
+                if ending == 'complete':
+                    self.wfile.write(payload[midpoint:])
 
-        server = self.enterContext(ThreadingHTTPServer(('127.0.0.1', 0), Ark))
+        self.enterContext(isolated_model_grants())
+        server = self.enterContext(ThreadingHTTPServer(('127.0.0.1', 0), Upstream))
         thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True)
         thread.start()
         self.addCleanup(thread.join, 2)
         self.addCleanup(server.shutdown)
-        providers = [{'id': 'p', 'endpoint': f'http://127.0.0.1:{server.server_port}', 'apikey': 'local'}]
-        command = {'method': 'execute', 'args': {'nodeIds': ['generate']}, 'models': [{
-            'id': 'm', 'modelId': 'doubao-seedream-4-0-260415', 'protocol': 'seedream',
-            'providerIds': ['p'], 'taskType': 'image'}], 'providers': providers,
-            'document': {'workflowId': 'w', 'nodes': [{'id': 'generate', 'type': 'ImageGenerate',
-                'apiConfigId': 'm', 'providerId': 'p', 'prompt': '海报', 'protocolParams': {'stream': 'true',
-                    'sequential_image_generation': 'auto', 'response_format': 'b64_json'}}], 'connections': []}}
+        config = media_configuration(f'http://127.0.0.1:{server.server_port}', model='m', provider='p')
+        command = {'method': 'execute', 'args': {'nodeIds': ['generate']}, **config,
+                   'document': {'workflowId': 'w', 'nodes': [{'id': 'generate', 'type': 'ImageGenerate',
+                                'apiConfigId': 'm', 'providerId': 'p', 'prompt': '海报'}], 'connections': []}}
+        channel = ModelChannel({'p'})
+        self.addCleanup(channel.close)
 
+        def bridge(frame):
+            reply = channel(frame)
+            if frame['action'] == 'read' and reply.get('result', {}).get('chunk'):
+                receiving.set()
+            return reply
+
+        staged, committed = [], []
         def stage(args):
-            self.assertEqual(encoded, args['dataUrl'].split(',', 1)[1])
-            staged.set()
+            staged.append(args['dataUrl'])
             return {'ownerId': 'staged', 'assetKeys': ['media:alpha']}
 
-        committed = []
-        callbacks = {'commitGeneration': committed.append, 'requestProvider': lambda args: canvas_mcp_app_data.request_provider(args, providers), 'stageMedia': stage}
-        with patch.object(canvas_mcp_app_data, '_session', return_value={}), concurrent.futures.ThreadPoolExecutor() as pool:
+        callbacks = {'commitGeneration': committed.append, 'modelBridge': bridge, 'stageMedia': stage}
+        with concurrent.futures.ThreadPoolExecutor() as pool:
             worker = CanvasWorker()
             future = pool.submit(worker.execute, command, callbacks)
             try:
-                self.assertTrue(staged.wait(5), 'first image must reach the worker before the HTTP terminal event')
+                self.assertTrue(receiving.wait(5), 'worker must receive the first part before the response ends')
+                self.assertEqual((staged, committed), ([], []))
                 if ending == 'cancel':
                     self.assertTrue(worker.stop(['generate']))
-                    self.assertTrue(peer_closed.wait(3), 'stop must close the still-idle HTTP stream')
+                    self.assertTrue(peer_closed.wait(4), 'stop must close the still-idle upstream connection')
             finally:
                 release.set()
-            result = future.result(timeout=5)
-        self.assertTrue(requested[0]['stream'])
-        image = result['document']['nodes'][0]['seedreamResults'][0]
-        self.assertEqual('test-request', image['requestId'])
-        self.assertEqual(ending == 'complete', image['group']['completed'])
-        self.assertEqual([], result['publishedOwnerIds'])
-        self.assertEqual([['staged']], [batch['ownerIds'] for batch in committed])
-        output = result['result']['nodeResults'][0]
-        self.assertEqual(['media:alpha'], output['mediaAssetKeys'])
-        self.assertEqual(output['mediaAssetKeys'], committed[0]['result']['mediaAssetKeys'])
-        self.assertEqual([{'prompt': '海报', 'model': 'doubao-seedream-4-0-260415'}], output['generatedHistory'])
-        self.assertEqual(1, len(requested))
+            result = future.result(timeout=6)
+        self.assertEqual([(path, body['prompt']) for path, body in requests], [('/v1/images/generations', '海报')])
+        output, = result['result']['nodeResults']
+        self.assertEqual(result['publishedOwnerIds'], [])
+        if ending == 'complete':
+            self.assertTrue(output['succeeded'])
+            self.assertEqual(staged, ['data:image/png;base64,' + encoded])
+            self.assertEqual(committed[0]['ownerIds'], ['staged'])
+            self.assertEqual(committed[0]['result']['mediaAssetKeys'], ['media:alpha'])
+            self.assertEqual(output['mediaAssetKeys'], ['media:alpha'])
+        else:
+            self.assertFalse(output['succeeded'])
+            self.assertEqual((staged, committed), ([], []))
+            if ending == 'cancel':
+                self.assertEqual(output['failureCategory'], 'cancelled')
 
     def open_provider(self):
         server = self.enterContext(ThreadingHTTPServer(('127.0.0.1', 0), ProviderHandler))

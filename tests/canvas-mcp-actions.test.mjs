@@ -4,12 +4,30 @@ import { createCanvasMcpActions } from '../js/features/canvas-mcp/canvas-mcp-act
 import { createSavedCanvasDocument } from '../js/features/canvas-mcp/saved-canvas-document.js';
 import { imageParameterCapabilities } from '../js/features/prompt-agent/prompt-agent-model.js';
 import { getImageParameterValues } from '../js/nodes/image-parameter-controls.js';
-import { createCanvasContext } from '../js/features/prompt-agent/prompt-agent-canvas-context.js';
+import { createCanvasContext, describeCanvasNodes } from '../js/features/prompt-agent/prompt-agent-canvas-context.js';
+import { listNodeDefinitions } from '../js/nodes/registry.js';
+import { protocolCatalog } from '../js/features/model-api/index.js';
 import { createPromptAgentCanvasAdapter } from '../js/features/prompt-agent/prompt-agent-canvas-adapter.js';
 import { projectPlanConnections } from '../js/features/prompt-agent/prompt-agent-reference-inputs.js';
 import { normalizeCanvasPlan, describeCanvasPlan } from '../js/features/prompt-agent/prompt-agent-canvas-plan.js';
 import '../js/features/execution/protocols/openai.js';
 import '../js/features/execution/protocols/ark-video.js';
+
+test('Agent and MCP describe registered types and default ports even on an empty canvas', () => {
+    const inventory = describeCanvasNodes();
+    assert.deepEqual(inventory.nodeTypes.filter(t => t.creatable).map(t => t.type), listNodeDefinitions().map(t => t.type));
+    const types = ['ImageGenerate', 'TextSplit', 'ImageImport', 'ImageSave'];
+    const { capabilities } = createCanvasContext({ nodes: [], connections: [] }).read({ nodeTypes: types });
+    assert.deepEqual(capabilities, describeCanvasNodes(types));
+    const [generate, split, source, retired] = capabilities.nodeTypes;
+    assert.ok(generate.inputs.some(input => input.name === 'referenceImages' && input.multiple));
+    assert.equal(split.outputs[0].name, 'part_1');
+    assert.deepEqual(source.executionModes, ['active', 'disabled']);
+    assert.equal(retired.creatable, false);
+    for (const invalid of [[], ['Text', 'Text'], ['unknown']]) {
+        assert.throws(() => describeCanvasNodes(invalid), { code: 'invalid_arguments' });
+    }
+});
 
 test('Agent and saved Canvas MCP expose Ark inference fields and validate the same JSON parameters', async () => {
     const workflowId = 'ark-workflow';
@@ -30,6 +48,24 @@ test('Agent and saved Canvas MCP expose Ark inference fields and validate the sa
     await assert.rejects(dispatch('edit_canvas', { ...scope, plan: plan('[]') }), { code: 'invalid_arguments' });
     const changed = await dispatch('edit_canvas', { ...scope, plan: plan('{"dimensions":2}') });
     assert.equal(changed.document.nodes[0].arkParams, '{"dimensions":2}');
+});
+
+test('saved model discovery exposes only authorized chat bindings and their public identities', async () => {
+    const provider = { id: 'p', name: 'Studio', endpoint: 'https://private.invalid' };
+    const model = { id: 'local', modelId: 'upstream', name: 'Writer', providerId: provider.id, providerIds: [provider.id],
+        providerModelId: 'writer', taskType: 'chat', protocol: 'openai', protocolId: 'openai-chat' };
+    model.modelApi = protocolCatalog.chatConfig(model, provider);
+    const binding = model.modelApi.bindings.p;
+    binding.authorization = { providerId: 'p', deploymentId: binding.deploymentId, targets: [
+        { ...model.modelApi.catalog.endpoints[0], version: 1 }
+    ] };
+    const { dispatch } = createSavedCanvasDocument({ models: [model], providers: [provider] });
+    const list = async () => (await dispatch('list_models', { taskType: 'chat' })).result.models;
+    assert.deepEqual(await list(), [{ id: 'local', modelId: 'upstream', name: 'Writer', providers: [{ id: 'p', name: 'Studio' }] }]);
+    assert.deepEqual((await dispatch('list_models', {})).result.models, []);
+    binding.authorization.targets = [];
+    assert.deepEqual(await list(), []);
+    await assert.rejects(dispatch('list_models', { taskType: 'invalid' }), { code: 'invalid_arguments' });
 });
 
 test('Agent and saved Canvas MCP use the Ark video prompt and ratio instead of stale legacy values', async () => {
@@ -172,7 +208,7 @@ test('saved MCP and Agent share protocol choices and never replace missing or de
     const quality = listed.models[1].providers[0].parameters.quality;
     assert.deepEqual(quality, imageParameterCapabilities(models[1], providers[1]).parameters.quality);
     assert.deepEqual(quality.enum, ['', ...getImageParameterValues('openai', 'dall-e-3', models[1]).quality]);
-    assert.ok(!quality.enum.includes('hd'));
+    assert.ok(quality.enum.includes('hd'));
     const { result: canvas } = await dispatch('read_canvas', scope);
     assert.equal(canvas.nodes[0].modelId, 'img-b');
     assert.equal(canvas.nodes[0].providerId, 'b');
@@ -183,7 +219,7 @@ test('saved MCP and Agent share protocol choices and never replace missing or de
     await assert.rejects(edit({}), { code: 'edit_failed' });
     await assert.rejects(edit({ modelId: 'img-a' }), { code: 'invalid_arguments' });
     await assert.rejects(edit({ modelId: 'img-a', providerId: 'b' }), { code: 'invalid_arguments' });
-    await assert.rejects(edit({ modelId: 'img-b', providerId: 'b', parameters: { prompt: 'test', quality: 'hd' } }), { code: 'edit_failed' });
+    await assert.rejects(edit({ modelId: 'img-b', providerId: 'b', parameters: { prompt: 'test', quality: 'retired' } }), { code: 'edit_failed' });
     providers[1].modelAccess.targets = [];
     await assert.rejects(edit({ modelId: 'img-b', providerId: 'b' }), { code: 'invalid_arguments' });
     assert.deepEqual((await dispatch('list_models', {})).result.models.map(row => row.id), ['img-a']);
@@ -234,8 +270,11 @@ test('saved Canvas MCP projects and validates OpenAI GIF frame and edit guide se
         { id: 'generate', type: 'ImageGenerate', apiConfigId: 'image', providerId: 'provider', prompt: '摇摆的树' }
     ] };
     const { dispatch } = createSavedCanvasDocument({ document, revision: 'saved-1',
-        models: [{ id: 'image', modelId: 'gpt-image-2.6-flare', taskType: 'image', protocol: 'openai', providerIds: ['provider'] }],
-        providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'never-exposed' }]
+        models: [{ id: 'image', modelId: 'gpt-image-2.6-flare', taskType: 'image', protocol: 'openai', protocolId: 'openai',
+            providerId: 'provider', providerModelId: 'local-image', providerIds: ['provider'] }],
+        providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', modelAccess: { targets: ['generations', 'edits'].map(route => ({
+            operation: 'create', version: 1, protocolId: 'openai', authMethod: 'bearer', url: 'https://controlled.test/v1/images/' + route
+        })) } }]
     });
     const listed = await dispatch('list_models', {});
     assert.doesNotMatch(JSON.stringify(listed), /never-exposed|controlled\.test/);
