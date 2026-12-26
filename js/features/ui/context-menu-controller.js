@@ -1448,13 +1448,19 @@ export function createContextMenuControllerApi({
             openCanvasContextMenu(e, canvasContainer);
         });
 
+        let pressedCanvasBackground = false;
+        documentRef.addEventListener('pointerdown', event => {
+            pressedCanvasBackground = event.target === canvasContainer;
+        }, true);
         documentRef.addEventListener('click', (e) => {
             const isInsideSubmenu = getContextSubmenus().some((submenu) => submenu.contains(e.target));
             if (!contextMenu.contains(e.target) && !isInsideSubmenu) closeContextMenu();
 
-            if (e.target.id === 'canvas-container' && !state.justDragged) {
+            // A run control can disappear during a press and send its release click to the canvas.
+            if (e.target === canvasContainer && !state.justDragged && (e.detail === 0 || pressedCanvasBackground)) {
                 clearSelection();
             }
+            pressedCanvasBackground = false;
         });
 
         documentRef.addEventListener('keydown', (e) => {

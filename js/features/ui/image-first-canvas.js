@@ -391,6 +391,8 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         if (node.type !== 'ImagePreview' && node.type !== 'ImageResize') refreshMediaEmptyContent(node, view, name);
         if (node.type === 'ImageGenerate') {
             const settings = readImageGenerationSettings(node, documentRef);
+            const [width, height] = settings.resolution === 'custom' ? [settings.customWidth, settings.customHeight] : (settings.aspect || '').split(':');
+            view.requestedAspect = width > 0 && height > 0 ? width / height : null;
             refreshGenerationEmptyContent(node, view, name, settings);
             const model = state.models.find(item => item.id === settings.apiConfigId);
             const provider = model ? getResolvedProviderForModel(model, state.providers, settings.providerId)

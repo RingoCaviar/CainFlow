@@ -141,6 +141,44 @@ test('a processing card failure reopens its current execution error', { timeout:
     });
 });
 
+test('generating an image keeps the open parameter panel in place from press through completion', { timeout: 30000 }, async () => {
+    const node = generate('stable-panel', 110, 190, 300);
+    await withAppBrowser({ ...configuration, nodes: [node], connections: [], canvas: { x: 0, y: 0, zoom: 1 } }, async app => {
+        await controlled(app, true);
+        await open(app, node.id);
+        const cardHeight = await app.evaluate("document.getElementById('stable-panel').offsetHeight");
+        await app.evaluate(`(async () => {
+            const editor = document.querySelector('${panel}');
+            await Promise.all(editor.getAnimations().map(animation => animation.finished));
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            window.panelPositions = [];
+            const sample = () => {
+                const rect = editor.getBoundingClientRect();
+                const position = [Math.round(rect.left), Math.round(rect.top)];
+                const previous = panelPositions.at(-1);
+                if (!previous || position.some((value, axis) => value !== previous[axis])) panelPositions.push(position);
+                window.panelSampleFrame = requestAnimationFrame(sample);
+            };
+            sample();
+        })()`);
+        for (const requestCount of [1, 2]) {
+            await press(app, submit);
+            await app.waitFor(`feedbackRequests.length === ${requestCount} && typeof window.releaseFeedback === 'function'`);
+            await app.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+            await app.evaluate('releaseFeedback()');
+            await app.waitFor(`document.getElementById('stable-panel-run-status')?.dataset.status === 'completed' &&
+                document.querySelector('#stable-panel .image-node-result-preview img')?.naturalWidth > 0 &&
+                !document.querySelector('${submit}').disabled`);
+        }
+        const positions = await app.evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+            cancelAnimationFrame(window.panelSampleFrame);
+            resolve(panelPositions);
+        })))`);
+        assert.ok(await app.evaluate("document.getElementById('stable-panel').offsetHeight") > cardHeight, 'the result actually resized the card');
+        assert.deepEqual(positions, [positions[0]], 'the floating editor stays at its click-time position');
+    });
+});
+
 test('successful status never covers the original result operations or the parameter editor', { timeout: 45000 }, async () => {
     await withAppBrowser({ ...configuration, nodes: [generate('success', 40, 40, 420)], connections: [] }, async app => {
         await controlled(app); await open(app, 'success');

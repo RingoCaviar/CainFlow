@@ -1768,6 +1768,10 @@ html:root #canvas-container .node.image-first-media > .node-body {
 .image-input-detail :is(button, select):focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 1px; }
 /* Keep generated result actions below the card while its preview is rebuilt. */
 html:root #canvas-container .node.node-generate.image-first-card > .node-body { position: static; }
+.node.image-first-card {
+    --image-result-action-height: 32px;
+    --image-running-actions-bottom: 90px;
+}
 .node.image-first-card .image-result-actions {
     position: absolute;
     top: calc(100% + 8px);
@@ -1780,8 +1784,8 @@ html:root #canvas-container .node.node-generate.image-first-card > .node-body { 
     margin: 0;
     z-index: 3;
 }
-.node.image-first-card .image-result-actions > button { min-height: 32px; }
-.node.image-first-card.running .image-result-actions{top:calc(100% + 58px)}
+.node.image-first-card .image-result-actions > button { min-height: var(--image-result-action-height); }
+.node.image-first-card.running .image-result-actions { top: calc(100% + var(--image-running-actions-bottom) - var(--image-result-action-height)); }
 .node.image-first-card:not(.selected) .image-result-actions{top:12px;right:76px;left:auto;transform:none;max-width:80px}
 .image-parameter-panel .node-advanced-parameters>summary{display:none}
 

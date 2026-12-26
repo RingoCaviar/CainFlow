@@ -422,7 +422,15 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         panel.style.width = `${width}px`;
         panel.style.height = '';
         const footprint = readCardFootprint(editor.current.el, rect);
-        const frame = { rect, footprint, bounds, preferredWidth: width };
+        const zoom = state.canvas?.zoom || 1;
+        const frame = { rect, footprint, bounds, preferredWidth: width, zoom, resizing: state.resizing?.node === editor.current };
+        if (editor.current.type === 'ImageGenerate') {
+            // Leave room for the output and its actions before a below-card editor opens.
+            const aspect = views.get(editor.current).requestedAspect;
+            const resultHeight = aspect ? rect.width / aspect : url ? rect.height : rect.width;
+            const actionsHeight = parseFloat(windowRef.getComputedStyle(editor.current.el).getPropertyValue('--image-running-actions-bottom')) || 0;
+            frame.belowEdge = Math.max(footprint.bottom, rect.top + Math.max(rect.height, resultHeight) + actionsHeight * zoom);
+        }
         const requiredHeight = editor.current.type === 'ImageImport' && panel.dataset.importMode === 'url' ? panel.offsetHeight : 0;
         // Native viewport scrolling can clamp as the canvas transform changes.
         const canvas = rememberPanLayout && !canvasContainer?.scrollLeft && !canvasContainer?.scrollTop ? state.canvas : null;
@@ -444,7 +452,10 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
     function schedulePosition() {
         ordinary.measurementsChanged();
         if (positionFrame !== null || panel.hidden) return;
-        positionFrame = windowRef.requestAnimationFrame(() => { positionFrame = null; position(); });
+        positionFrame = windowRef.requestAnimationFrame(() => {
+            positionFrame = null;
+            position({ rememberPanLayout: state.canvas?.isPanning });
+        });
     }
     function positionDuringCanvasPan() {
         if (panel.hidden || isDocked() || !editor.current?.el?.isConnected) return;
@@ -508,10 +519,15 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
     if (windowRef.ResizeObserver) new windowRef.ResizeObserver(() => {
         if (isDocked()) schedulePosition();
     }).observe(dock);
+    panel.addEventListener('click', event => {
+        if (editor.current?.type === 'ImageGenerate' && !expanded &&
+            event.target.closest('[data-parameter-action="generate"]:enabled, [data-image-batch-retry]:enabled')) {
+            ordinary.holdForRun(editor.current);
+        }
+    }, true);
     for (const type of ['pointerdown', 'click', 'keydown', 'input']) {
         panel.addEventListener(type, event => {
-            // Freeze only while editing. Execution/result layout must finish
-            // settling before it becomes the anchor for the next edit.
+            // A field edit keeps its anchor while the node geometry is unchanged.
             ordinary.interactionChanged(!event.target.closest('[data-parameter-action], [data-parameter-resize], [data-image-batch-retry], [data-image-batch-toggle]'));
         }, true);
     }

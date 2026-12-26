@@ -43,6 +43,27 @@ test('editing retains the placement until disclosure, geometry change or editor 
     assert.deepEqual(layout.position(node, moved, 0, tall), createOrdinaryPanelPlacement().position(node, moved, 0, tall));
 });
 
+test('a run holds through preview resizing and toolbar feedback, then follows deliberate canvas changes', () => {
+    const layout = createOrdinaryPanelPlacement();
+    const node = {};
+    const frame = { ...frameAt(280, 140), zoom: 1 };
+    const opened = layout.position(node, frame, 0, content);
+    const grown = { ...frame, rect: { ...frame.rect, height: 300, bottom: 440 },
+        footprint: { ...frame.footprint, bottom: 490 }, bounds: { ...frame.bounds, top: 60 } };
+    for (const next of [frameAt(270, 145), { ...grown, zoom: 0.7 }, { ...grown, resizing: true }]) {
+        layout.position(node, frame, 0, content);
+        layout.holdForRun(node);
+        assert.deepEqual(layout.position(node, grown, 0, () => assert.fail('result update remeasured placement')), opened);
+        const bounds = { ...grown.bounds, top: opened.top + 2 };
+        const clamped = layout.position(node, { ...grown, bounds }, 0, () => assert.fail('toolbar update switched sides'));
+        assert.equal(clamped.left, opened.left);
+        assert.equal(clamped.top, bounds.top);
+        let measured = false;
+        layout.position(node, next, 0, () => { measured = true; return content(); });
+        assert.equal(measured, true, 'moving, zooming or manually resizing a node releases its run position');
+    }
+});
+
 test('cached pan and a full measurement agree as the node and neighboring ports translate together', () => {
     const layout = createOrdinaryPanelPlacement();
     const node = {};

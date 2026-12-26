@@ -1,8 +1,15 @@
 const clamp = (value, minimum, maximum) => Math.max(minimum, Math.min(maximum, value));
 
-function anchorGeometry(rect, footprint, bounds, width, dx = 0, dy = 0) {
-    return [rect.left + dx, rect.top + dy, rect.width, rect.height, footprint.left + dx, footprint.right + dx,
-        footprint.top + dy, footprint.bottom + dy, bounds.left, bounds.top, bounds.right, bounds.bottom, bounds.maxPanelLeft, width];
+function placementOrigin({ rect, preferredWidth, zoom = 1 }, dx = 0, dy = 0) {
+    return [rect.left + dx, rect.top + dy, preferredWidth, zoom];
+}
+function editGeometry({ rect, footprint, bounds }, dx = 0, dy = 0) {
+    return [rect.width, rect.height, footprint.left + dx, footprint.right + dx, footprint.top + dy, footprint.bottom + dy,
+        bounds.left, bounds.top, bounds.right, bounds.bottom, bounds.maxPanelLeft];
+}
+function sameGeometry(first, second) {
+    // Translated edges can round to different subpixels on successive frames.
+    return first.every((value, index) => Math.abs(value - second[index]) < 0.02);
 }
 function blockedLeftRanges(top, width, height, ports, offsetX, offsetY) {
     const gap = 4;
@@ -53,16 +60,19 @@ function chooseFallbackPosition(columns, rows, width, height, ports, dx, dy) {
     }
     return best;
 }
-export function solvePlacement({ rect, footprint, bounds, preferredWidth, height, minHeight, promptShrink = 0, fallbackHeight, ports, fixedSize }, dx = 0, dy = 0) {
+export function solvePlacement({ rect, footprint, belowEdge = footprint.bottom, bounds, preferredWidth, height, minHeight, promptShrink = 0, fallbackHeight, ports, fixedSize }, dx = 0, dy = 0) {
     const gap = 12;
-    const below = Math.max(bounds.top, footprint.bottom + dy + gap);
     const above = Math.min(bounds.bottom, footprint.top + dy - gap);
     const rightEdge = Math.max(bounds.left, footprint.right + dx + gap);
     const leftEdge = Math.min(bounds.right, footprint.left + dx - gap);
-    const belowRoom = bounds.bottom - below, aboveRoom = above - bounds.top;
     const rightRoom = rightEdge <= bounds.maxPanelLeft ? bounds.right - rightEdge : 0;
     const leftRoom = leftEdge - bounds.left;
     const sideRoom = Math.max(rightRoom, leftRoom);
+    // A projected result can use spare space below. Keep the full editor width when neither side fits it.
+    const projectedBelow = belowEdge + dy + gap;
+    const below = Math.max(bounds.top, footprint.bottom + dy + gap, sideRoom >= preferredWidth ? projectedBelow
+        : Math.min(projectedBelow, bounds.bottom - height + promptShrink));
+    const belowRoom = bounds.bottom - below, aboveRoom = above - bounds.top;
     const verticalRoom = Math.max(aboveRoom, belowRoom);
     // If neither orientation fits in full, keep the larger proportion of the editor.
     const compactSideFitsBetter = !fixedSize && sideRoom >= Math.min(280, bounds.width)
@@ -129,30 +139,38 @@ export function solvePlacement({ rect, footprint, bounds, preferredWidth, height
 export function createOrdinaryPanelPlacement() {
     let anchor = null;
     let editing = false;
+    let holdingRun = false;
     let pan = null;
 
     function place(node, measurement, dx = 0, dy = 0) {
-        const { rect, footprint, bounds, preferredWidth } = measurement;
         const box = solvePlacement(measurement, dx, dy);
-        anchor = { node, geometry: anchorGeometry(rect, footprint, bounds, preferredWidth, dx, dy), box };
+        anchor = { node, origin: placementOrigin(measurement, dx, dy), geometry: editGeometry(measurement, dx, dy), box };
         return box;
     }
 
     return {
-        editorChanged() { anchor = null; pan = null; editing = false; },
+        editorChanged() { anchor = null; pan = null; editing = false; holdingRun = false; },
+        holdForRun(node) { holdingRun = anchor?.node === node; pan = null; },
         interactionChanged(isEditing) { editing = isEditing; },
         disclosureChanged() { editing = false; },
         measurementsChanged() { pan = null; },
 
         position(node, frame, requiredHeight, measureContent, canvas) {
             pan = null;
-            const { rect, footprint, bounds, preferredWidth } = frame;
-            if (editing && anchor?.node === node && requiredHeight <= anchor.box.maxHeight + 1) {
-                const geometry = anchorGeometry(rect, footprint, bounds, preferredWidth);
-                // Browser measurements can round a translated edge to a different subpixel.
-                if (geometry.every((v, i) => Math.abs(v - anchor.geometry[i]) < 0.02)) return anchor.box;
+            if ((editing || holdingRun) && anchor?.node === node && !frame.resizing && requiredHeight <= anchor.box.maxHeight + 1
+                && sameGeometry(placementOrigin(frame), anchor.origin)) {
+                // A new result can resize the card and add actions. Keep the open editor where the run started.
+                const { box } = anchor;
+                const { bounds } = frame;
+                if (holdingRun && box.left >= bounds.left && box.left <= bounds.maxPanelLeft && box.left + box.width <= bounds.right + 0.02) {
+                    const maxHeight = Math.min(box.maxHeight, bounds.bottom - bounds.top);
+                    const top = clamp(box.top, bounds.top, bounds.bottom - maxHeight);
+                    return top === box.top && maxHeight === box.maxHeight ? box : { ...box, top, maxHeight };
+                }
+                if (editing && sameGeometry(editGeometry(frame), anchor.geometry)) return box;
             }
             editing = false;
+            holdingRun = false;
             const measurement = { ...frame, ...measureContent() };
             pan = canvas ? { node, measurement, x: canvas.x, y: canvas.y, zoom: canvas.zoom } : null;
             return place(node, measurement);
