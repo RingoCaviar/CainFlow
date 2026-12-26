@@ -333,6 +333,12 @@ body:has(.painter-overlay.active) #canvas-navigation { visibility: hidden; }
     background: var(--panel-primary-action-bg);
 }
 #canvas-run-scope [data-confirm-run-scope]:disabled { cursor: default; color: var(--text-secondary); }
+body:has(> #canvas-run-scope:popover-open input[value="selected-only"]:checked) #nodes-layer > .node:not(.selected),
+body:has(> #canvas-run-scope:popover-open input[value="target-node"]:checked) #nodes-layer > .node:not(.selected, [data-canvas-run-route]) {
+    opacity: var(--node-batch-dimmed-opacity);
+    /* Keep the scope visible even when dense mode suppresses decorative filters. */
+    filter: var(--node-batch-dimmed-filter) !important;
+}
 #canvas-container .node[data-canvas-run-route]:not(.workflow-running-locked, .batch-connection-source)::after {
     content: '';
     position: absolute;

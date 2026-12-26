@@ -59,6 +59,9 @@ export function parseAgentAppRequest(value) {
     if (blueprint) return blueprint;
     if (/^(?:运行|执行|启动)\s*(?:当前)?工作流$/.test(actionText)) return { method: 'run_canvas', args: {} };
     if (/^(?:运行|执行)\s*(?:我)?选中(?:的)?节点$/.test(actionText)) return { method: 'run_canvas', args: { selected: true } };
+    const selectedTargets = actionText.match(/^(?:运行|执行)到\s*(?:我?选中(?:的)?|这些)\s*(?:(\d+)\s*个)?节点$/);
+    if (selectedTargets) return { method: 'run_canvas', args: { selectedTargets: true,
+        ...(selectedTargets[1] ? { count: Number(selectedTargets[1]) } : {}) } };
     const runGroup = actionText.match(/^(?:仅|只)?(?:运行|执行)\s*(?:节点)?分组\s*(.+)$/);
     if (runGroup && !/[？?]$/.test(runGroup[1])) return { method: 'run_canvas', args: { group: unquote(runGroup[1]) } };
     const runTo = actionText.match(/^运行到\s*(.+)$/);
@@ -122,6 +125,11 @@ function findTargetGroup(context, selector) {
 }
 
 function canvasSource(args, context) {
+    if (args.selectedTargets) {
+        const ids = context?.summary.selectedIds || [];
+        if (args.count !== undefined && args.count !== ids.length) throw new Error('所选节点数量与指定的运行终点数不符。');
+        return { targetNodeIds: ids };
+    }
     if (args.selected) return { nodeIds: context?.summary.selectedIds || [] };
     if (args.group) return { groupId: findTargetGroup(context, args.group) };
     if (args.target) return { targetNodeId: findTargetNode(context, args.target) };

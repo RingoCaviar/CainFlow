@@ -11,6 +11,7 @@ import {
     supportsNodeFreeze
 } from '../../nodes/execution-mode.js';
 import { getSurfaceCoordinator } from './surface-coordinator.js';
+import { runToNodesLabel } from './canvas-run-scope.js';
 import { canUseCanvasShortcuts } from './shortcut-guard.js';
 import { createSelectionApi } from '../../canvas/selection.js';
 import { sanitizeDetails, sanitizeLogText } from '../../services/api-client.js';
@@ -130,6 +131,12 @@ export function createContextMenuControllerApi({
         }
     }
 
+    function contextRunToInput() {
+        if (state.contextMenuGroupId || state.contextMenuNoteId) return null;
+        if (state.selectedNodes.size > 1) return { mode: 'target-node', targetNodeIds: [...state.selectedNodes] };
+        return state.contextMenuNodeId ? { mode: 'target-node', targetNodeId: state.contextMenuNodeId } : null;
+    }
+
     function updateNodeActionVisibility({ hasNodeTarget, hasSelection }) {
         const nodeActions = documentRef.getElementById('context-menu-node-actions');
         const runToHereItem = documentRef.getElementById('context-menu-run-to-here');
@@ -154,10 +161,11 @@ export function createContextMenuControllerApi({
         setElementVisible(documentRef.getElementById('context-menu-add-asset-kit'), Boolean(assetKitSource(targetNode)));
         const isCloneTarget = targetNode?.isClone === true;
         const hasMultiSelection = state.selectedNodes.size > 1;
-        const showRunToHere = hasNodeTarget && !hasMultiSelection;
+        const runToInput = contextRunToInput();
+        const showRunToHere = Boolean(runToInput);
         const showRunSelected = hasMultiSelection;
-        const targetRunConflict = hasNodeTarget
-            ? getRunConflictInfo({ mode: 'target-node', targetNodeId: state.contextMenuNodeId })
+        const targetRunConflict = showRunToHere
+            ? getRunConflictInfo(runToInput)
             : { blocked: false, count: 0 };
         const selectedRunConflict = showRunSelected
             ? getRunConflictInfo({ mode: 'selected-only', selectedNodeIds: Array.from(state.selectedNodes) })
@@ -213,7 +221,10 @@ export function createContextMenuControllerApi({
             && state.connections.some(edge => edge.to.nodeId === traceNodeId));
         setElementVisible(documentRef.getElementById('context-menu-trace-downstream'), !!traceNodeId
             && state.connections.some(edge => edge.from.nodeId === traceNodeId));
-        applyRunActionState(runToHereItem, showRunToHere ? targetRunConflict : null, '运行到此节点');
+        const targetLabel = runToNodesLabel(state.selectedNodes.size);
+        const labelElement = runToHereItem?.querySelector('[data-run-to-label]');
+        if (labelElement) labelElement.textContent = targetLabel;
+        applyRunActionState(runToHereItem, targetRunConflict, targetLabel);
         applyRunActionState(runSelectedItem, showRunSelected ? selectedRunConflict : null, '只运行选中的节点');
         setElementVisible(requestBodyItem, hasNodeTarget && requestPreviewNodeTypes.has(targetNode?.type));
         const canStyleSource = Boolean(
@@ -1012,12 +1023,8 @@ export function createContextMenuControllerApi({
             }
 
             if (item.id === 'context-menu-run-to-here') {
-                if (state.contextMenuNodeId) {
-                    runWorkflow({
-                        mode: 'target-node',
-                        targetNodeId: state.contextMenuNodeId
-                    });
-                }
+                const input = contextRunToInput();
+                if (input) runWorkflow(input);
                 return;
             }
 

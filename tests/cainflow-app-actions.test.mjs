@@ -84,4 +84,8 @@ test('execution and history commands act on the captured workflow and selected n
         ['scene-one', ['a']], ['scene-one', 'undo']
     ]);
     await assert.rejects(actions.dispatch('stop_workflow', { nodeIds: ['elsewhere'] }, options), /当前工作流/);
+    const pair = { context: { ...options.context, summary: { selectedIds: ['a', 'b'] } } };
+    await runAgentAppRequest(parseAgentAppRequest('运行到选中的 2 个节点'), actions, pair);
+    assert.deepEqual(calls.at(-1), ['scene-one', { mode: 'target-node', targetNodeIds: ['a', 'b'] }]);
+    await assert.rejects(runAgentAppRequest(parseAgentAppRequest('运行到选中的 2 个节点'), actions, options), /数量/);
 });

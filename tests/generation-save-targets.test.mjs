@@ -97,6 +97,15 @@ test('run scope preview follows fixed results, disabled inputs, and legacy save 
     assert.deepEqual([...project({ mode: 'target-node', targetNodeId: 'fixed-text' }).runIds], ['fixed-text']);
     state.connections.push({ id: 'chat-reference', from: { nodeId: 'external-image', port: 'image' },
         to: { nodeId: 'fixed-text', port: 'referenceImages' } });
+    for (const targetNodeIds of [['generate', 'fixed-text'], ['fixed-text', 'generate']]) {
+        const input = { mode: 'target-node', targetNodeIds };
+        const plan = core.resolveExecutionPlan(f.prepare(input));
+        assert.deepEqual(plan.executionOrder.filter(id => state.nodes.get(id).enabled !== false),
+            ['external-image', 'fixed-text', 'generate', 'automatic-save']);
+        assert.deepEqual([...project(input).runIds], ['external-image', 'fixed-text', 'generate', 'automatic-save']);
+        assert.equal(project(input).routes.get('chat-reference'), 'run');
+    }
+    assert.equal(core.resolveExecutionPlan({ mode: 'target-node', targetNodeIds: ['generate', 'removed'] }), null);
     const chatOnly = { mode: 'selected-only', selectedNodeIds: ['fixed-text'] };
     assert.deepEqual([...project(chatOnly).reusedIds], ['fixed-text']);
     const refresh = project({ ...chatOnly, refreshTextChatNodeId: 'fixed-text' });

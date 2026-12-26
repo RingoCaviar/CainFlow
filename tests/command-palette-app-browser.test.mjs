@@ -111,6 +111,7 @@ test('command palette supports selection context convergence, mixed search, node
         await app.waitFor("!document.getElementById('command-palette-overlay').classList.contains('hidden')");
         const multiCtx = await app.evaluate("[...document.querySelectorAll('.command-palette-item[data-category=\"context\"]')].map(el => el.dataset.commandId)");
         assert.ok(multiCtx.includes('ctx:bypass-batch'), 'multi selection shows batch bypass');
+        assert.ok(multiCtx.includes('ctx:run-to-selected'), 'multi selection offers running through all selected endpoints');
         assert.ok(!multiCtx.includes('ctx:rename-single'), 'multi selection hides single-only rename');
 
         // 3. Multi-word mixed search finds node by prompt snippet + creates node by Chinese alias

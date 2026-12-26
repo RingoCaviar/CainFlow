@@ -2891,11 +2891,12 @@ export function createWorkflowRunnerApi({
                 return { started: false, executed: false, reason: 'empty-canvas' };
             }
             const runOptions = normalizeRunOptions(runInput);
-            if (runOptions.mode === 'target-node' && runOptions.targetNodeId) {
-                const targetNode = state.nodes.get(runOptions.targetNodeId);
-                if (targetNode && isNodeFrozen(targetNode)) {
-                    showToast(`「${getNodeDisplayTitle(targetNode)}」已锁定结果，请先解除锁定后再单独运行`, 'warning');
-                    return { started: false, executed: false, reason: 'frozen-target-node', nodeId: targetNode.id };
+            if (runOptions.mode === 'target-node') {
+                const targets = runOptions.targetNodeIds ?? [runOptions.targetNodeId];
+                const frozenId = targets.find(id => isNodeFrozen(state.nodes.get(id)));
+                if (frozenId) {
+                    showToast(`「${getNodeDisplayTitle(state.nodes.get(frozenId))}」已锁定结果，请先解除锁定后再运行到该节点`, 'warning');
+                    return { started: false, executed: false, reason: 'frozen-target-node', nodeId: frozenId };
                 }
             }
             const plan = resolveExecutionPlan(runOptions);
@@ -2920,7 +2921,7 @@ export function createWorkflowRunnerApi({
             for (const nodeId of runnableNodeIds) {
                 const node = state.nodes.get(nodeId);
                 if (isNodeBypassed(node) || isNodeFrozen(node)) continue;
-                if (nodeId !== plan.forceRunNodeId && isFixedTextChatWithCachedResult(node)) continue;
+                if (!plan.forceRunNodeIds?.has(nodeId) && isFixedTextChatWithCachedResult(node)) continue;
                 const issue = getNodeModelConfigurationIssue({ state, node, documentRef });
                 if (issue) {
                     showToast(`「${node.title || node.type}」：${issue.message}`, 'warning', 8000);
@@ -3040,8 +3041,7 @@ export function createWorkflowRunnerApi({
                 });
             }
 
-            const forceResetNodeIds = plan.forceRunNodeId ? new Set([plan.forceRunNodeId]) : null;
-            resetNodesForPlan(plan, { forceResetNodeIds });
+            resetNodesForPlan(plan, { forceResetNodeIds: plan.forceRunNodeIds });
 
             const order = plan.executionOrder.slice();
 

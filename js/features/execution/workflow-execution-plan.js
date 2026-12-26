@@ -10,24 +10,33 @@ export function resolveWorkflowExecutionPlan(state, runOptions, {
     const { nodes, connections, groups } = state;
     const { mode, targetNodeId, selectedNodeIds, groupId } = runOptions;
     const forceRunNodeId = mode === 'target-node' ? targetNodeId : runOptions.refreshTextChatNodeId;
+    const forceRunNodeIds = new Set(mode === 'target-node' && Array.isArray(runOptions.targetNodeIds)
+        ? runOptions.targetNodeIds : (forceRunNodeId ? [forceRunNodeId] : []));
     const isNodeSkippedByFreeze = (node) => Boolean(node) && (isFrozenNode(node) || isFixedTextChatWithCachedResult(node));
     const prunedNodeIds = new Set();
     let scopeNodeSet;
     if (mode === 'target-node') {
-        if (!targetNodeId) {
+        if (!forceRunNodeIds.size || [...forceRunNodeIds].some(id => !nodes.has(id))) {
             notify('未找到目标节点', 'error');
             return null;
+        }
+        for (const id of forceRunNodeIds) {
+            const node = nodes.get(id);
+            if (isFrozenNode(node)) {
+                notify(`「${node.customTitle || node.title || id}」已锁定结果，请先解除锁定后再运行到该节点`, 'warning');
+                return null;
+            }
         }
         scopeNodeSet = new Set();
         function visitUpstream(nodeId) {
             if (scopeNodeSet.has(nodeId) || !nodes.has(nodeId)) return;
             scopeNodeSet.add(nodeId);
-            if (nodeId !== targetNodeId && isNodeSkippedByFreeze(nodes.get(nodeId))) return;
+            if (!forceRunNodeIds.has(nodeId) && isNodeSkippedByFreeze(nodes.get(nodeId))) return;
             for (const connection of connections) {
                 if (connection.to.nodeId === nodeId) visitUpstream(connection.from.nodeId);
             }
         }
-        visitUpstream(targetNodeId);
+        for (const id of forceRunNodeIds) visitUpstream(id);
     } else if (mode === 'selected-only') {
         let initialSelectedIds = selectedNodeIds;
         if (groupId) {
@@ -80,7 +89,7 @@ export function resolveWorkflowExecutionPlan(state, runOptions, {
     const inputConnectionsByNode = Object.create(null);
     const fileAttachmentSourceIds = new Set();
     for (const nodeId of scopeNodeSet) {
-        const useFixedCache = nodeId !== forceRunNodeId && isNodeSkippedByFreeze(nodes.get(nodeId));
+        const useFixedCache = !forceRunNodeIds.has(nodeId) && isNodeSkippedByFreeze(nodes.get(nodeId));
         const incoming = useFixedCache ? [] : connections.filter(connection => (
             connection.to.nodeId === nodeId && nodes.has(connection.from.nodeId)
         ));
@@ -114,5 +123,5 @@ export function resolveWorkflowExecutionPlan(state, runOptions, {
         return null;
     }
 
-    return { ...runOptions, forceRunNodeId, nodeIds, scopeNodeSet, prunedNodeIds, incomingConnectionsByNode, inputConnectionsByNode, executionOrder, fileAttachmentSourceIds };
+    return { ...runOptions, forceRunNodeId, forceRunNodeIds, nodeIds, scopeNodeSet, prunedNodeIds, incomingConnectionsByNode, inputConnectionsByNode, executionOrder, fileAttachmentSourceIds };
 }

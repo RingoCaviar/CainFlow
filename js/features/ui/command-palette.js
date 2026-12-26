@@ -11,6 +11,7 @@ import {
     supportsNodeFreeze
 } from '../../nodes/execution-mode.js';
 import { getSurfaceCoordinator } from './surface-coordinator.js';
+import { runToNodesLabel } from './canvas-run-scope.js';
 
 const RECENT_COMMANDS_STORAGE_KEY = 'cainflow.commandPalette.recentIds';
 const MAX_RECENT_COMMANDS = 5;
@@ -302,6 +303,13 @@ export function createCommandPalette({
                 title: `批量运行所选 ${count} 个节点`,
                 aliases: ['批量运行', '运行', 'run'],
                 run: () => runWorkflow?.({ mode: 'selected-only', selectedNodeIds: selectedIds })
+            });
+            commands.push({
+                id: 'ctx:run-to-selected',
+                category: 'context',
+                title: runToNodesLabel(count),
+                aliases: ['运行到', '上游', 'run to'],
+                run: () => runWorkflow?.({ mode: 'target-node', targetNodeIds: selectedIds })
             });
             commands.push({
                 id: 'ctx:copy-batch',

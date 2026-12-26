@@ -1143,11 +1143,7 @@ export function createExecutionCoreApi({
 
     function normalizeRunOptions(runInput = null) {
         if (typeof runInput === 'string') {
-            return {
-                mode: 'target-node',
-                targetNodeId: runInput,
-                selectedNodeIds: []
-            };
+            runInput = { mode: 'target-node', targetNodeId: runInput, selectedNodeIds: [] };
         }
 
         if (!runInput || typeof runInput !== 'object') {
@@ -1164,9 +1160,9 @@ export function createExecutionCoreApi({
         const selectedNodeIds = Array.isArray(runInput.selectedNodeIds)
             ? Array.from(new Set(runInput.selectedNodeIds.filter((id) => typeof id === 'string' && state.nodes.has(id))))
             : (groupId ? [] : Array.from(state.selectedNodes).filter((id) => state.nodes.has(id)));
-        const targetNodeId = typeof runInput.targetNodeId === 'string' && state.nodes.has(runInput.targetNodeId)
-            ? runInput.targetNodeId
-            : null;
+        const requestedTargets = runInput.targetNodeIds ?? (runInput.targetNodeId ? [runInput.targetNodeId] : []);
+        const targetNodeIds = Array.isArray(requestedTargets) ? [...new Set(requestedTargets)] : [];
+        const targetNodeId = targetNodeIds.length === 1 && state.nodes.has(targetNodeIds[0]) ? targetNodeIds[0] : null;
         const mode = groupId
             ? 'selected-only'
             : (runInput.mode === 'target-node' || runInput.mode === 'selected-only'
@@ -1228,6 +1224,7 @@ export function createExecutionCoreApi({
         return {
             mode,
             targetNodeId,
+            ...(mode === 'target-node' ? { targetNodeIds } : {}),
             selectedNodeIds,
             ...(groupId ? { groupId } : {}),
             ...(refreshTextChat ? { refreshTextChatNodeId } : {}),

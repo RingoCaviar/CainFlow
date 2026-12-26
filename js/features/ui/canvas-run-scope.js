@@ -2,9 +2,13 @@ import { getNodeDefinition } from '../../nodes/registry.js';
 import { getCommerceRunPreflight } from '../execution/commerce-run-preflight.js';
 import { getSurfaceCoordinator } from './surface-coordinator.js';
 
+export function runToNodesLabel(count) {
+    return count > 1 ? `运行到选中的 ${count} 个节点` : '运行到此节点';
+}
+
 export function projectCanvasRunScope({ state, plan, isFixedTextChatWithCachedResult }) {
     const candidates = plan.executionOrder.filter(id => state.nodes.get(id)?.enabled !== false);
-    const runIds = new Set(candidates.filter(id => id === plan.forceRunNodeId || !isFixedTextChatWithCachedResult(state.nodes.get(id))));
+    const runIds = new Set(candidates.filter(id => plan.forceRunNodeIds?.has(id) || !isFixedTextChatWithCachedResult(state.nodes.get(id))));
     const reusedIds = new Set(candidates.filter(id => !runIds.has(id)));
     const routes = new Map();
     const routing = [];
@@ -54,7 +58,7 @@ export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, ge
         <div class="canvas-run-scope-scroll">
             <fieldset aria-label="选择运行范围">
                 <label><input type="radio" name="canvas-run-scope" value="selected-only"><span data-selected-label>仅此节点</span></label>
-                <label><input type="radio" name="canvas-run-scope" value="target-node">运行到此节点</label>
+                <label><input type="radio" name="canvas-run-scope" value="target-node"><span data-target-label>运行到此节点</span></label>
                 <label><input type="radio" name="canvas-run-scope" value="all">运行整个工作流</label>
             </fieldset>
             <section class="canvas-run-scope-commerce" aria-labelledby="canvas-run-scope-commerce-title" hidden>
@@ -66,6 +70,7 @@ export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, ge
         <button type="button" data-confirm-run-scope>运行此范围</button>`;
     documentRef.body.append(panel);
     const selectedLabel = panel.querySelector('[data-selected-label]');
+    const targetLabel = panel.querySelector('[data-target-label]');
     const selected = panel.querySelector('[value="selected-only"]');
     const target = panel.querySelector('[value="target-node"]');
     const all = panel.querySelector('[value="all"]');
@@ -136,7 +141,7 @@ export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, ge
     function runInput() {
         const mode = panel.querySelector('input:checked').value;
         if (mode === 'all') return { mode };
-        if (mode === 'target-node') return { mode, targetNodeId: snapshot.ids[0] };
+        if (mode === 'target-node') return { mode, targetNodeIds: snapshot.ids };
         return { mode, selectedNodeIds: snapshot.ids };
     }
 
@@ -265,8 +270,9 @@ export function createCanvasRunScopeMenu({ state, documentRef, getWorkflowId, ge
         opener = from;
         snapshot = { ids, workflowId };
         selectedLabel.textContent = ids.length === 1 ? '仅此节点' : `仅选中的 ${ids.length} 个节点`;
+        targetLabel.textContent = runToNodesLabel(ids.length);
         selected.disabled = selected.closest('label').hidden = ids.length === 0;
-        target.disabled = target.closest('label').hidden = ids.length !== 1;
+        target.disabled = target.closest('label').hidden = ids.length === 0;
         const first = ids.length ? selected : all;
         first.checked = true;
         panel.showPopover();

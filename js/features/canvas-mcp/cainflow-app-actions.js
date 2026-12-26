@@ -11,7 +11,7 @@ const appActionArguments = {
     list_prompts: ['query', 'offset', 'limit'],
     save_prompt: ['name', 'content'],
     apply_prompt: ['nodeId', 'promptId', 'name', 'target'],
-    run_canvas: ['nodeIds', 'targetNodeId', 'groupId'],
+    run_canvas: ['nodeIds', 'targetNodeId', 'targetNodeIds', 'groupId'],
     stop_workflow: ['nodeIds'],
     undo_canvas: [],
     redo_canvas: []
@@ -32,10 +32,10 @@ export function canvasRevisionFingerprint(context) {
     return JSON.stringify([context.workflowId, nodes, context.connections, context.groups || [], context.notes || [], context.summary.selectedIds, context.commerceRunSettings]);
 }
 
-export function resolveCanvasRunInput(context, { nodeIds, targetNodeId, groupId } = {}) {
-    const provided = [nodeIds !== undefined, targetNodeId !== undefined, groupId !== undefined].filter(Boolean).length;
+export function resolveCanvasRunInput(context, { nodeIds, targetNodeId, targetNodeIds, groupId } = {}) {
+    const provided = [nodeIds, targetNodeId, targetNodeIds, groupId].filter(value => value !== undefined).length;
     if (provided > 1) {
-        throw new Error('nodeIds、targetNodeId 与 groupId 只能三选一，不能同时传入。');
+        throw new Error('nodeIds、targetNodeId、targetNodeIds 和 groupId 只能指定一种运行范围，不能同时传入。');
     }
     if (groupId !== undefined) {
         if (typeof groupId !== 'string' || !groupId.trim() || !(context.groups || []).some(group => group.id === groupId)) {
@@ -49,12 +49,14 @@ export function resolveCanvasRunInput(context, { nodeIds, targetNodeId, groupId 
         }
         return { mode: 'target-node', targetNodeId };
     }
-    if (nodeIds === undefined) return null;
+    if (nodeIds === undefined && targetNodeIds === undefined) return null;
+    const requested = targetNodeIds === undefined ? nodeIds : targetNodeIds;
     const ids = new Set(context.nodes.map(node => node.id));
-    if (!Array.isArray(nodeIds) || !nodeIds.length || nodeIds.length > 100
-        || new Set(nodeIds).size !== nodeIds.length || nodeIds.some(id => !ids.has(id))) {
+    if (!Array.isArray(requested) || !requested.length || requested.length > 100
+        || new Set(requested).size !== requested.length || requested.some(id => !ids.has(id))) {
         throw new Error('请选择当前工作流中的 1 至 100 个不同节点。');
     }
+    if (targetNodeIds !== undefined) return { mode: 'target-node', targetNodeIds: requested.slice() };
     return { mode: 'selected-only', selectedNodeIds: nodeIds.slice() };
 }
 

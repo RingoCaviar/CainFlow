@@ -293,7 +293,7 @@ test('built-in Agent confirmation boundary: pure create group/note is additive, 
     assert.equal(canApplyAdditiveCanvasPlan(mutateNote, ctx, '直接改写旧便签', []), false);
 });
 
-test('run_canvas and run_workflow support groupId and enforce 3-way mutual exclusivity with nodeIds and targetNodeId', async () => {
+test('run_canvas and run_workflow accept mutually exclusive node, target and group scopes', async () => {
     const groups = [
         { id: 'grp_1', title: '精修组', color: 'blue', x: 60, y: 60, width: 320, height: 240, collapsed: false, nodeIds: ['n1'], noteIds: ['note_1'] }
     ];
@@ -305,11 +305,11 @@ test('run_canvas and run_workflow support groupId and enforce 3-way mutual exclu
     // resolveCanvasRunInput accepts valid groupId
     assert.deepEqual(resolveCanvasRunInput(ctx, { groupId: 'grp_1' }), { mode: 'selected-only', groupId: 'grp_1' });
 
-    // Rejects unknown groupId and any 2-of-3 / 3-of-3 combination
     assert.throws(() => resolveCanvasRunInput(ctx, { groupId: 'grp_missing' }), /分组/);
-    assert.throws(() => resolveCanvasRunInput(ctx, { groupId: 'grp_1', nodeIds: ['n1'] }), /互斥|三选一/);
-    assert.throws(() => resolveCanvasRunInput(ctx, { groupId: 'grp_1', targetNodeId: 'n1' }), /互斥|三选一/);
-    assert.throws(() => resolveCanvasRunInput(ctx, { nodeIds: ['n1'], targetNodeId: 'n1' }), /互斥|三选一/);
+    const scopes = [{ groupId: 'grp_1' }, { nodeIds: ['n1'] }, { targetNodeId: 'n1' }, { targetNodeIds: ['n1', 'n2'] }];
+    for (const [i, scope] of scopes.entries()) {
+        for (const other of scopes.slice(i + 1)) assert.throws(() => resolveCanvasRunInput(ctx, { ...scope, ...other }), /只能指定一种/);
+    }
 
     // Built-in Agent app action supports run_canvas with groupId and natural language parsing
     const calls = [];

@@ -416,6 +416,79 @@ async function controlCurrentNodeRequests(app) {
     await reloadAppBrowser(app);
 }
 
+function dimmedNodeIds(app) {
+    return app.evaluate(`[...document.querySelectorAll('#nodes-layer > .node')].filter(node => {
+        const style = getComputedStyle(node);
+        return style.filter.includes('grayscale(1)') && Number(style.opacity) > 0 && Number(style.opacity) < 1;
+    }).map(node => node.id).sort()`);
+}
+
+async function marqueeNodes(app, first, last) {
+    const [start, end] = await app.evaluate(`${JSON.stringify([first, last])}.map((id, index) => {
+        const rect = document.getElementById(id).getBoundingClientRect();
+        const offset = index === 0 ? -16 : 16;
+        return { x: rect.left + offset, y: rect.top + offset };
+    })`);
+    await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 });
+    await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...end, buttons: 1 });
+    await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', clickCount: 1 });
+}
+
+test('canvas run scope keeps four selected nodes at full emphasis until the preview closes', async () => {
+    const nodes = Array.from({ length: 5 }, (_, i) => ({
+        id: `text-${i}`, type: 'Text', x: 100 + i % 2 * 290, y: 150 + Math.floor(i / 2) * 220, width: 200
+    }));
+    await withAppBrowser({ ...session, nodes, canvas: { x: 0, y: 0, zoom: 1 } }, async app => {
+        await marqueeNodes(app, 'text-0', 'text-3');
+        const selection = () => app.evaluate("[...document.querySelectorAll('#nodes-layer > .node.selected')].map(node => node.id).sort()");
+        const selectedIds = nodes.slice(0, 4).map(node => node.id);
+        assert.deepEqual(await selection(), selectedIds);
+        await nativeClick(app, '.canvas-run-scope-trigger');
+        assert.equal(await app.evaluate("document.querySelector('#canvas-run-scope [data-selected-label]').textContent"), '仅选中的 4 个节点');
+        assert.deepEqual(await dimmedNodeIds(app), ['text-4']);
+        assert.ok(await app.evaluate("[...document.querySelectorAll('.node.selected')].every(node => getComputedStyle(node).opacity === '1' && getComputedStyle(node).filter === 'none')"));
+        await nativeClick(app, '#canvas-run-scope label:has([value=all])');
+        assert.deepEqual(await dimmedNodeIds(app), []);
+        await nativeClick(app, '#canvas-run-scope label:has([value=selected-only])');
+        assert.deepEqual(await dimmedNodeIds(app), ['text-4']);
+        await nativeClick(app, '.canvas-run-scope-trigger');
+        assert.deepEqual(await dimmedNodeIds(app), []);
+        assert.deepEqual(await selection(), selectedIds);
+    });
+});
+
+test('canvas run scope runs to two selected endpoints and executes their shared input only once', { timeout: 45000 }, async () => {
+    const nodes = [
+        { ...session.nodes[0], x: 100, y: 150, width: 240 },
+        { ...session.nodes[1], x: 480, y: 150, width: 240 },
+        { ...session.nodes[0], id: 'shared', x: 100, y: 480, width: 240, prompt: 'shared input' },
+        { ...session.nodes[0], id: 'outside', x: 760, y: 480, width: 240, prompt: 'outside' }
+    ];
+    const connections = session.nodes.map(({ id }) => ({ ...cachedReferenceConnection, id: 'to-' + id,
+        from: { nodeId: 'shared', port: 'image' }, to: { nodeId: id, port: 'referenceImages' } }));
+    await withModelBrowser({ ...session, nodes, connections, canvas: { x: 0, y: 0, zoom: 1 } }, async app => {
+        await controlCurrentNodeRequests(app);
+        await marqueeNodes(app, 'editor-first', 'editor-second');
+        await nativeClick(app, '.canvas-run-scope-trigger');
+        const option = '#canvas-run-scope label:has([value=target-node])';
+        assert.equal(await app.evaluate(`document.querySelector('${option}').innerText`), '运行到选中的 2 个节点');
+        assert.deepEqual(await dimmedNodeIds(app), ['outside', 'shared']);
+        await nativeClick(app, option);
+        assert.deepEqual(await dimmedNodeIds(app), ['outside']);
+        assert.equal(await app.evaluate('window.currentNodeRequests.length'), 0);
+        await nativeClick(app, '[data-confirm-run-scope]');
+        await app.waitFor("currentNodeRequests.length >= 3 && document.getElementById('btn-stop').disabled", 15000);
+        const prompts = await app.evaluate('currentNodeRequests.map(request => request.prompt)');
+        assert.equal(prompts[0], 'shared input');
+        assert.deepEqual(prompts.slice(1).sort(), ['first local draft', 'second local draft']);
+        await app.evaluate("document.getElementById('editor-first').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 220 }))");
+        assert.equal(await app.evaluate("document.getElementById('context-menu-run-to-here').innerText.trim()"), '运行到选中的 2 个节点');
+        await nativeClick(app, '#context-menu-run-to-here');
+        await app.waitFor("currentNodeRequests.length >= 6 && document.getElementById('btn-stop').disabled", 15000);
+        assert.deepEqual(await app.evaluate('currentNodeRequests.slice(3).map(request => request.prompt).sort()'), [...prompts].sort());
+    });
+});
+
 test('canvas run scope previews live paths without requests and only confirms the chosen scope', { timeout: 45000 }, async () => {
     const unrelated = { ...session.nodes[0], id: 'editor-unrelated', x: 80, y: 420, prompt: 'unrelated draft' };
     await withModelBrowser({ ...session, nodes: [...session.nodes, unrelated], connections: [cachedReferenceConnection] }, async app => {
@@ -436,11 +509,14 @@ test('canvas run scope previews live paths without requests and only confirms th
         const routes = () => app.evaluate(`Object.fromEntries(
             ['editor-first','editor-second','editor-unrelated'].map(id => [id, document.getElementById(id).dataset.canvasRunRoute || '']))`);
         assert.deepEqual(await routes(), { 'editor-first': 'reuse', 'editor-second': 'run', 'editor-unrelated': '' });
+        assert.deepEqual(await dimmedNodeIds(app), ['editor-first', 'editor-unrelated']);
         assert.equal(await app.evaluate("document.querySelector('[data-conn-id=cached-reference]').dataset.canvasRunRoute"), 'reuse');
         await nativeClick(app, '#canvas-run-scope label:has([value=all])');
         assert.deepEqual(await routes(), { 'editor-first': 'run', 'editor-second': 'run', 'editor-unrelated': 'run' });
+        assert.deepEqual(await dimmedNodeIds(app), []);
         await nativeClick(app, '#canvas-run-scope label:has([value=target-node])');
         assert.deepEqual(await routes(), { 'editor-first': 'run', 'editor-second': 'run', 'editor-unrelated': '' });
+        assert.deepEqual(await dimmedNodeIds(app), ['editor-unrelated']);
         assert.equal(await app.evaluate("document.querySelector('[data-conn-id=cached-reference]').dataset.canvasRunRoute"), 'run');
         assert.equal(await app.evaluate('window.currentNodeRequests.length'), 0);
 
@@ -448,6 +524,7 @@ test('canvas run scope previews live paths without requests and only confirms th
         await app.send('Input.dispatchKeyEvent', { key: 'Escape', code: 'Escape', type: 'keyUp' });
         assert.equal(await app.evaluate('document.activeElement.className'), 'canvas-run-scope-trigger');
         assert.deepEqual(await routes(), { 'editor-first': '', 'editor-second': '', 'editor-unrelated': '' });
+        assert.deepEqual(await dimmedNodeIds(app), []);
         await nativeClick(app, '.canvas-run-scope-trigger');
         await nativeClick(app, '#canvas-run-scope label:has([value=target-node])');
         await nativeClick(app, '[data-confirm-run-scope]');
