@@ -297,15 +297,6 @@ html:root #canvas-container .image-first-card:not(.selected):is(:focus-visible, 
 @media (hover: hover) {
     html:root #canvas-container .image-first-card:not(.selected):hover > .image-first-card-name { display: block; }
 }
-
-/* When card controls appear above the result, leave this strip clear.
-   Preserve the accumulated snow so it returns with the idle card. */
-.node:is(.image-first-card, .node-text).selected > .winter-snow-cap,
-.image-first-card:is(:focus-visible, :has(:focus-visible)) > .winter-snow-cap { visibility: hidden; }
-@media (hover: hover) {
-    .image-first-card:hover > .winter-snow-cap { visibility: hidden; }
-}
-
 .node:is(.image-first-card, .node-text) > .node-header .node-header-color { display: none; }
 .node:is(.image-first-card, .node-text) > .node-header .header-right { flex-shrink: 0; }
 .node:is(.image-first-card, .node-text) > .node-header .header-right button { opacity: .8; }

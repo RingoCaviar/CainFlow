@@ -14,14 +14,6 @@ test('shared overlay layer tokens remain defined', () => {
     }
 });
 
-test('the snow cap yields to selected controls and names shown on focus or hover', async () => {
-    const css = await readFile(new URL('../css/features/image-first-canvas.css', import.meta.url), 'utf8');
-    const caps = css.match(/[^{}]*[.]winter-snow-cap[^{}]*[{][^}]*[}]/g) || [];
-    const rules = caps.filter(block => block.includes('visibility: hidden')).join('\n');
-    assert.ok(rules.includes('selected') && rules.includes('hover') && rules.includes('focus-visible'));
-    assert.ok(rules.includes('.image-first-card') && rules.includes('.node-text'));
-});
-
 test('floating notices use the single workbench positioning contract', () => {
     assert.match(notices, /top:\s*var\(--floating-notices-top-offset/);
     assert.match(notices, /z-index:\s*var\(--layer-notice\)/);

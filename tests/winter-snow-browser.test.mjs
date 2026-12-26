@@ -12,10 +12,14 @@ test('winter snow permits node dragging and ignores the retired preference on re
         const start = await rect();
         const x = start.left + 12, y = start.top + 12;
         await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+        await app.waitFor("document.querySelector('#winter-source.image-first-card:hover > .winter-snow-cap')");
+        const snowVisibility = () => app.evaluate("getComputedStyle(document.querySelector('#winter-source > .winter-snow-cap')).visibility");
+        assert.equal(await snowVisibility(), 'visible', 'hovering the card leaves its snow in place');
         await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
         await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 65, y: y + 25, button: 'left', buttons: 1 });
         await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + 65, y: y + 25, button: 'left', clickCount: 1 });
         assert.ok((await rect()).left > start.left + 30);
+        assert.equal(await snowVisibility(), 'visible', 'dragging the selected card keeps its snow visible');
         await openSettings(app);
         assert.equal(await app.evaluate("Boolean(document.querySelector('#setting-winter-snow'))"), false);
         await app.evaluate("document.querySelector('#setting-global-animation-enabled').click()");
