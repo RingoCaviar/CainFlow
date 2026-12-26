@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { bindFixtureModels } from './fixtures/model-api/consumer.mjs';
 import { appendCommerceSceneShot, commerceImageSetSourceKey, confirmCommerceSceneShot } from '../js/features/ecommerce-image-set/commerce-image-set-plan.js';
 import {
     getCommerceReferenceRevision, hasCommerceReferenceChange, projectCommerceReferences, verifyCommerceReferenceContent
@@ -23,6 +24,7 @@ function fixture({ mode = 'target-node', confirmed = true, sourceType = 'ImageGe
     const models = [{ id: 'image', modelId: 'gpt-image-2', protocol: 'openai', taskType: 'image', providerIds: ['provider'] }];
     const providers = [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'fixture' }];
     const state = { nodes: new Map([[source.id, source], [commerce.id, commerce]]), connections: [edge], models, providers };
+    bindFixtureModels(state);
     const executionOrder = mode === 'selected-only' ? [commerce.id] : [source.id, commerce.id];
     const plan = { mode, targetNodeId: commerce.id, executionOrder, nodeIds: executionOrder, scopeNodeSet: new Set(executionOrder),
         inputConnectionsByNode: { [commerce.id]: [edge] } };
@@ -64,18 +66,21 @@ test('canvas and dock share reference support, capacity, and aspect checks for t
     const check = referenceCount => getCommerceImageConfigurationIssue({ state, node, settings, generatedShots, referenceCount });
 
     source.data.mediaAssetKeys = ['media:original'];
-    state.models[0].modelId = 'dall-e-3';
-    assert.match(check(1), /不支持商品参考图/);
+    const authorized = state.providers[0].modelAccess.targets;
+    state.providers[0].modelAccess.targets = authorized.filter(t => !t.url.endsWith('/edits'));
+    assert.match(check(1), /请选择绑定/);
     assert.equal(inspect().issue?.message, check(1));
 
-    state.models[0].modelId = 'dall-e-2';
+    state.providers[0].modelAccess.targets = authorized;
     assert.equal(check(1), '');
-    source.data.mediaAssetKeys.push('media:second');
-    assert.match(check(2), /最多接收 1 张参考图/);
-    assert.equal(inspect().issue?.message, check(2));
+    source.data.mediaAssetKeys.push(...['b', 'c', 'd', 'e'].map(key => 'media:' + key));
+    assert.equal(check(5), '');
+    settings.shotReferences = { angle: ['media:design'] };
+    assert.match(check(5), /合计最多 5 张/);
+    assert.equal(inspect().issue?.message, check(5));
 
-    generatedShots[0].aspect = '9:16';
-    assert.match(check(1), /「多角度图」的 9:16 比例/);
+    generatedShots[0].aspect = '7:1';
+    assert.match(check(1), /「多角度图」的 7:1 比例/);
     assert.equal(getCommerceImageConfigurationIssue({ state, node, settings, generatedShots: [], referenceCount: 2 }), '');
 });
 
@@ -117,7 +122,7 @@ test('commerce preflight respects dedicated phases and fingerprints approved sho
     const completedKey = f.inspect().approvalKey;
     f.settings.plan.shots[1].prompt = '一张新的侧面图';
     assert.notEqual(f.inspect().approvalKey, completedKey);
-    f.state.providers[0].apikey = '';
+    f.state.providers[0].modelAccess.targets = [];
     assert.equal(f.inspect().issue.action, 'configure');
     f.settings.plan.stale = true;
     assert.equal(f.inspect().issue.action, 'plan');
@@ -238,7 +243,7 @@ test('commerce run preview preserves finalized outputs and excludes them from pa
     source.data.mediaAssetKeys = ['media:existing-reference'];
     const baseline = inspect();
     settings.results = [{ shotId: 'angle', status: 'completed', assetKey: 'media:finalized-angle', finalized: true }];
-    state.providers[0].apikey = '';
+    state.providers[0].modelAccess.targets = [];
     const partial = inspect();
     assert.equal(partial.issue, null, 'a finalized model-generated image needs no model credentials');
     assert.deepEqual([partial.shotCount, partial.generateCount, partial.referenceCount, partial.finalizedCount], [2, 0, 1, 1]);

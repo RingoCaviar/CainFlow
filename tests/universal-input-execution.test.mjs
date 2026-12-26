@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createExecutionCoreApi } from '../js/features/execution/execution-core.js';
+import { bindFixtureModels } from './fixtures/model-api/consumer.mjs';
 import '../js/features/execution/protocols/openai.js';
 import { buildInputBatches, shouldRunNodeForEachInput } from '../js/features/execution/workflow-runner.js';
 
@@ -19,8 +20,9 @@ test('real image execution and request preview reject a new mask that now has a 
     const source = { id: 'source', type: 'ImageGenerate', data: { imageList: ['data:image/png;base64,YQ==','data:image/png;base64,Yg=='] } };
     const state = { nodes: new Map([[node.id, node],[source.id, source]]),
         connections: [{ id: 'mask', from: { nodeId: source.id, port: 'image' }, to: { nodeId: node.id, port: 'mask' }, type: 'image', maskConsumption: 'single' }],
-        models: [{ id: 'image', modelId: 'gpt-image-1', protocol: 'openai', providerIds: ['provider'] }],
+        models: [{ id: 'image', modelId: 'gpt-image-1', taskType: 'image', protocol: 'openai', providerIds: ['provider'] }],
         providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'test' }] };
+    bindFixtureModels(state);
     let requestCount = 0;
     const api = createExecutionCoreApi({ state, nodeConfigs: {},
         documentRef: { getElementById: () => null, querySelectorAll: () => [] },

@@ -1,3 +1,4 @@
+import { bindFixtureModels } from './fixtures/model-api/consumer.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createWorkflowRunnerApi, getNodePromptPortIds, getNodePromptValue } from '../js/features/execution/workflow-runner.js';
@@ -85,10 +86,11 @@ test('mentioning the first frame of a multi-image input rejects a different fram
     const state = {
         nodes: new Map([[source.id, source], [node.id, node]]), selectedNodes: new Set([node.id]),
         connections: [{ id: 'frame-edge', type: 'image', from: { nodeId: source.id, port: 'image' }, to: { nodeId: node.id, port: 'image_1' } }],
-        models: [{ id: 'veo', modelId: 'veo-3', taskType: 'video', protocol: 'veo-unified', providerIds: ['provider'] }],
+        models: [{ id: 'veo', modelId: 'veo-3', taskType: 'video', protocol: 'veo-openai', providerIds: ['provider'] }],
         providers: [{ id: 'provider', endpoint: 'https://fixture.example', apikey: 'fixture-key' }],
         canvas: { x: 0, y: 0, zoom: 1 }, requestTimeoutEnabled: false
     };
+    bindFixtureModels(state);
     const catalog = createReferenceImageCatalog({ state });
     const token = registerPromptImageMention(node, catalog.getUpstream(node.id)[0], '@', { start: 0, end: 1 });
     const fields = { 'video-apiconfig': 'veo', 'video-provider': 'provider', 'video-param-prompt': `沿用 ${token}` };

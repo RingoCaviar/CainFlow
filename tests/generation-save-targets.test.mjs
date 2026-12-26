@@ -1,3 +1,4 @@
+import { bindFixtureModels } from './fixtures/model-api/consumer.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -23,9 +24,10 @@ function fixture(type = 'ImageGenerate') {
     const state = {
         nodes: new Map([[source.id, source]]), connections: [],
         providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'fixture' }],
-        models: [{ id: 'model', modelId: 'controlled', protocol: type === 'VideoGenerate' ? 'async-video-api' : 'openai', taskType: type === 'VideoGenerate' ? 'video' : 'image', providerIds: ['provider'] }],
+        models: [{ id: 'model', modelId: 'controlled', protocol: type === 'VideoGenerate' ? 'veo-openai' : 'openai', taskType: type === 'VideoGenerate' ? 'video' : 'image', providerIds: ['provider'] }],
         selectedNodes: new Set(), canvas: { zoom: 1, x: 0, y: 0 }, requestTimeoutEnabled: false
     };
+    bindFixtureModels(state);
     const documentRef = {
         defaultView: { requestAnimationFrame: (callback) => callback() },
         getElementById: (id) => id === 'generate-prompt' ? { value: '受控生成' } : null,

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/model-browser.mjs';
 
 const originalFile = fileURLToPath(new URL('./fixtures/reference-red.png', import.meta.url));
 const originalBase64 = (await readFile(originalFile)).toString('base64');

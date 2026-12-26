@@ -1,7 +1,7 @@
 {
   "id": "openai-responses",
   "name": "OpenAI Responses",
-  "version": 1,
+  "version": 2,
   "task": "chat",
   "adapter": "openai-responses",
   "path": "/v1/responses",
@@ -9,6 +9,9 @@
   "auth": "bearer",
   "request": {},
   "output": {},
+  "parameters": {
+    "reasoning.effort": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+  },
   "encodes": [
     "chat",
     "instructions",
@@ -20,6 +23,8 @@
     "temperature",
     "topP",
     "maxOutputTokens",
+    "reasoning.effort",
+    "reasoning.enabled",
     "json",
     "json_schema"
   ],

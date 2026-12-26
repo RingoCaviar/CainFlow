@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { bindFixtureModels } from './fixtures/model-api/consumer.mjs';
 import { getSnapshotMediaKeys } from '../js/features/persistence/snapshot-media-keys.js';
 import { collectWorkflowMediaOwnerLists } from '../js/features/media/workflow-media-ownership-commit.js';
 import { getCommerceImageConfigurationIssue } from '../js/features/execution/commerce-run-preflight.js';
@@ -178,6 +179,7 @@ test('运行前按最重图位合计商品与设计参考，避免超出供应�
     const state = { nodes: new Map([[node.id, node]]), connections: [],
         models: [{ id: 'image', modelId: 'gpt-image-2', protocol: 'openai', taskType: 'image', providerIds: ['provider'] }],
         providers: [{ id: 'provider', endpoint: 'https://fixture.test/v1', apikey: 'test' }] };
+    bindFixtureModels(state);
     const generatedShots = [{ id: 'main', source: 'generate', aspect: '1:1' }, { id: 'detail-overview', source: 'generate', aspect: '9:16' }];
     assert.equal(getCommerceImageConfigurationIssue({ state, node, settings, generatedShots, referenceCount: 3 }), '');
     assert.match(getCommerceImageConfigurationIssue({ state, node, settings, generatedShots, referenceCount: 4 }), /合计最多 5 张/);

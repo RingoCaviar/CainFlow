@@ -3,7 +3,7 @@ import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser } from './helpers/model-browser.mjs';
 import { configuration, imageTypes, originals, graphEdge, integratedWorkflow, saved, recordPlayableVideo,
     controlProviders, upload, openParameters as openBaseParameters, runNode, nativeClick, key, persist } from './helpers/image-first-integrated-fixture.mjs';
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { bindChat, fixtureGateway } from './fixtures/model-api/consumer.mjs';
+import { bindFixtureModels, fixtureGateway } from './fixtures/model-api/consumer.mjs';
 import { readFile } from 'node:fs/promises';
 import {
     appendCommerceSceneShot, confirmCommerceSceneShot, getCommerceShotCandidates, isCommerceShotImageStale,
@@ -62,8 +62,8 @@ function createCommerceExecutionFixture({ failedRole, selectedShotIds = ['main',
             ],
             providers: [{ id: 'provider', endpoint: 'https://fixture.test', apikey: 'fixture-key' }]
     };
-    state.models = state.models.map(m => bindChat(m, state.providers));
-    const gateway = fixtureGateway(state.models, upstream);
+    bindFixtureModels(state);
+    const gateway = fixtureGateway(state.models, upstream, state.providers);
     const core = createExecutionCoreApi({
         state,
         referenceImageCatalog, syncImagePreviewNode,
@@ -114,7 +114,8 @@ function createCommerceExecutionFixture({ failedRole, selectedShotIds = ['main',
             const role = prompt.match(/^画面设计：(\S+)$/m)?.[1];
             imagePrompts.set(role, prompt);
             apiCalls.push({ type: 'image', role, images, ...(multipart ? { size: body.get('size') } : {}) });
-            await beforeImageRequest?.(role, signal);
+            const rejection = await beforeImageRequest?.(role, signal);
+            if (rejection instanceof Response) return rejection;
             if (role === failedRole) return Response.json({ candidates: [{ content: { parts: [{ text: 'No image' }] } }] });
             const data = responseImageData?.(role) || Buffer.from([roles.indexOf(role) + 1]).toString('base64');
             if (multipart) return Response.json({ data: [{ b64_json: data }] });
@@ -123,7 +124,7 @@ function createCommerceExecutionFixture({ failedRole, selectedShotIds = ['main',
     const execute = (action, image = reference, commerceShotId, signal = new AbortController().signal, options = {}) => core.executeNode(
         node, { referenceImages: image ? [image] : [], ...(typedStyleReference ? { styleReferenceImages: [typedStyleReference.url] } : {}) },
         signal, { commerceAction: action, commerceShotId, ...options });
-    return { node, execute, normalizeRunOptions: core.normalizeRunOptions, removeCommerceScene: core.removeCommerceScene,
+    return { node, state, execute, normalizeRunOptions: core.normalizeRunOptions, removeCommerceScene: core.removeCommerceScene,
         getCachedOutputValue: core.getCachedOutputValue, apiCalls, requestLogs, requestStatistics, imagePrompts, history, mediaWrites, assets, warnings,
         setConnectedReference, setFailure: role => { failedRole = role; }, clearFailure: () => { failedRole = undefined; } };
 }
@@ -620,7 +621,9 @@ test('bulk redo retains an earlier image when replacement fails and still publis
     let variant = 1;
     const { node, execute } = createCommerceExecutionFixture({
         selectedShotIds: ['detail', 'feature'],
-        beforeImageRequest(role) { if (failing.has(role)) throw new Error(`无法生成 ${role}`); },
+        beforeImageRequest(role) {
+            if (failing.has(role)) return Response.json({ error: { message: `无法生成 ${role}` } }, { status: 400 });
+        },
         responseImageData: () => Buffer.from([variant++]).toString('base64')
     });
     await execute('plan');
@@ -715,7 +718,9 @@ test('confirming a commerce batch in the panel only records confirmation after a
     const panel = { commerceConfirmOnExecution: true };
     const invalid = createCommerceExecutionFixture({ selectedShotIds: ['main', 'angle'], imageModel: 'dall-e-3', imageProtocol: 'openai' });
     await invalid.execute('plan');
-    await assert.rejects(invalid.execute('generate', reference, undefined, undefined, panel), /不支持参考图输入/);
+    const access = invalid.state.providers[0].modelAccess;
+    access.targets = access.targets.filter(t => !t.url.endsWith('/edits'));
+    await assert.rejects(invalid.execute('generate', reference, undefined, undefined, panel), /请选择绑定/);
     assert.deepEqual(invalid.apiCalls, [{ type: 'plan', images: ['AAAA'] }]);
     assert.equal(invalid.node.data.commerceImageSet.plan.confirmed, false);
 
@@ -1249,16 +1254,15 @@ test('commerce sends approved copy and layout to the image model and saves the r
     assert.deepEqual(history.map(entry => entry.image), output.images);
 });
 
-test('commerce rejects a model that cannot produce the selected ratio before requesting images', async () => {
-    for (const imageProtocol of ['openai', 'ttapi-openai']) {
-        const { node, execute, apiCalls } = createCommerceExecutionFixture({
-            selectedShotIds: ['main', 'detail-overview'], imageModel: 'gpt-image-1', imageProtocol
-        });
-        await execute('plan');
-        node.data.commerceImageSet.plan.confirmed = true;
-        await assert.rejects(execute('generate'), /不支持直接生成.*9:16/, imageProtocol);
-        assert.deepEqual(apiCalls, [{ type: 'plan', images: ['AAAA'] }], imageProtocol);
-    }
+test('commerce reports the provider rejection when a model refuses a protocol-supported ratio', async () => {
+    const { node, execute, apiCalls } = createCommerceExecutionFixture({
+        selectedShotIds: ['detail-overview'], imageModel: 'gpt-image-1', imageProtocol: 'openai',
+        beforeImageRequest: () => Response.json({ error: { message: '不支持 9:16 比例' } }, { status: 400 })
+    });
+    await execute('plan');
+    node.data.commerceImageSet.plan.confirmed = true;
+    await assert.rejects(execute('generate'), /不支持 9:16 比例/);
+    assert.deepEqual(apiCalls.map(call => call.type), ['plan', 'image']);
 });
 
 test('commerce requests exact 4:5 dimensions from a flexible image model', async () => {

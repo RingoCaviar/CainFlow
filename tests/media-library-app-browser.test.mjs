@@ -3,7 +3,7 @@ import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 import assert from 'node:assert/strict';
 import { readFile, readdir, mkdir, writeFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser } from './helpers/model-browser.mjs';
 
 const image = await readFile(new URL('./fixtures/reference-red.png', import.meta.url));
 const session = { autoCheckUpdatesOnLoad:false,
@@ -150,7 +150,7 @@ for(const accept of [false,true])test(`legacy save cleanup ${accept?'reconnects 
     },{preserveRetiredSaveNodes:false,initScript:`window.cleanupToasts=[];document.addEventListener('DOMContentLoaded',()=>new MutationObserver(rs=>rs.forEach(r=>r.addedNodes.forEach(n=>{if(n.nodeType===1&&n.closest?.('#toast-container'))cleanupToasts.push(n.textContent)}))).observe(document.body,{childList:true,subtree:true}));window.confirm=()=>{throw new Error('Native confirmation is forbidden')}`});
 });
 test('video generation archives every result without a save node and history reads the local original', {timeout:45000}, async()=>{
-    const videoSession={...session,models:[...session.models,{id:'video',name:'受控视频',modelId:'veo-3',protocol:'veo-unified',taskType:'video',providerIds:['p']}],nodes:[{id:'video',type:'VideoGenerate',x:60,y:80,apiConfigId:'video',providerId:'p',prompt:'movie',generationCount:2}],connections:[]};
+    const videoSession={...session,models:[...session.models,{id:'video',name:'受控视频',modelId:'veo-3',protocol:'veo-openai',taskType:'video',providerIds:['p']}],nodes:[{id:'video',type:'VideoGenerate',x:60,y:80,apiConfigId:'video',providerId:'p',prompt:'movie',generationCount:2}],connections:[]};
     await withAppBrowser(videoSession,async app=>{
         const bytes=await app.evaluate(`(async()=>{const canvas=document.createElement('canvas');canvas.width=64;canvas.height=64;const ctx=canvas.getContext('2d'),stream=canvas.captureStream(10),chunks=[],recorder=new MediaRecorder(stream,{mimeType:'video/webm'}),done=new Promise(resolve=>recorder.onstop=resolve);recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};recorder.start();for(let i=0;i<5;i++){ctx.fillStyle=i%2?'red':'blue';ctx.fillRect(0,0,64,64);await new Promise(resolve=>setTimeout(resolve,100))}recorder.stop();await done;stream.getTracks().forEach(t=>t.stop());return Array.from(new Uint8Array(await new Blob(chunks,{type:'video/webm'}).arrayBuffer()))})()`);
         await app.send('Page.addScriptToEvaluateOnNewDocument',{source:`window.videoCreates=0;const realFetch=fetch;window.fetch=async(url,options={})=>{

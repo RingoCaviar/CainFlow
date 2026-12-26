@@ -17,15 +17,24 @@ for (const [profile, protocol, task, setting, patch] of [
 ]) test(`${profile} ${protocol} maps only supported thinking fields`, () => {
     assert.deepEqual(resolveThinking(options(profile, task, protocol), setting).patch, patch);
 });
-test('thinking is available only on a bound deployment and honors provider overrides', () => {
+test('thinking is available only on a bound deployment and uses the protocol’s published levels', () => {
     const config = options('openai-basic');
     assert.equal(getThinkingCapability(config).supported, false);
     config.model.thinking.default = level('high');
     config.model = bindChat(config.model, [provider]);
+    assert.deepEqual(getThinkingCapability(config).levels, ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
     assert.equal(resolveThinking(config).setting.value, 'high');
     assert.equal(resolveThinking(config, { mode: 'default' }).setting.mode, 'default');
     assert.throws(() => resolveThinking(config, level('invalid')), /失效/);
     assert.equal(getThinkingCapability({ ...config, provider: { id: 'removed' } }).supported, false);
+});
+test('the Google chat protocol honors a saved thinking level and leaves the default unset', () => {
+    const chat = bindChat(model('google-level', 'chat', 'google'), [provider]);
+    const args = { model: chat, provider, messages: [{ role: 'user', content: 'test' }] };
+    assert.deepEqual(getThinkingCapability({ ...args, task: 'chat' }).levels, ['minimal', 'low', 'medium', 'high']);
+    assert.equal(createChatRequestPlan(args).requestBody.generationConfig?.thinkingConfig, undefined);
+    assert.equal(createChatRequestPlan({ ...args, thinking: level('medium') }).requestBody.generationConfig.thinkingConfig.thinkingLevel, 'medium');
+    assert.throws(() => createChatRequestPlan({ ...args, thinking: level('xhigh') }), /reasoning.effort/);
 });
 test('official Gemini image models constrain thinking levels while relay profiles remain explicit', () => {
     const config = options('auto', 'image', 'google');

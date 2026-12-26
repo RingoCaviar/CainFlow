@@ -569,8 +569,9 @@ test('the commerce node generates selected shots, accepts a retry during generat
         workflowTabs: [{ workflowId, name: '商品套图', data: { workflowId, nodes, connections } }],
         models: [{ id: 'vision', modelId: 'gpt-4o', taskType: 'chat', protocol: 'openai', providerIds: ['p'] },
             { id: 'image', modelId: 'gpt-image-2', taskType: 'image', protocol: 'openai', providerIds: ['p'] },
-            { id: 'no-reference', modelId: 'dall-e-3', taskType: 'image', protocol: 'openai', providerIds: ['p'] }],
-        providers: [{ id: 'p', endpoint: 'https://fixture.test/v1', apikey: 'test' }]
+            { id: 'pending', modelId: 'legacy-image', taskType: 'image', protocol: 'newapi-image-async', providerIds: ['other'] }],
+        providers: [{ id: 'p', endpoint: 'https://fixture.test/v1', apikey: 'test' },
+            { id: 'other', endpoint: 'https://pending.test/v1', apikey: 'test' }]
     }, async app => {
         await uploadImageOriginal(app, 'product', `data:image/png;base64,${reference}`);
         await openParameters(app, 'commerce');
@@ -688,19 +689,22 @@ test('the commerce node generates selected shots, accepts a retry during generat
         assert.equal(await app.evaluate(`${modelHeading}?.checkVisibility() && ${modelHeading}.textContent.trim()`), '模型与供应商');
         await app.evaluate(`${modelHeading}.scrollIntoView({block:'nearest'})`);
         await nativeClick(app, `${modelSettings} > summary`);
-        assert.deepEqual(await app.evaluate(`Array.from(document.querySelectorAll('${modelSettings} select'),
-            select => [select.dataset.commerceField, select.checkVisibility()])`), [
-            ['plannerModelId', true], ['plannerProviderId', true], ['imageModelId', true], ['imageProviderId', true]
-        ], 'both model and provider pairs remain directly available after planning');
-        const imageModel = "document.querySelector('[data-commerce-field=imageModelId]')";
-        await app.evaluate(`${imageModel}.value='no-reference'; ${imageModel}.dispatchEvent(new Event('change',{bubbles:true}));`);
+        assert.deepEqual(await app.evaluate(`Array.from(document.querySelectorAll('${modelSettings} .provider-picker'),
+            picker => [picker.id, picker.querySelector('summary').checkVisibility()])`), [
+            ['commerce-planner-picker', true], ['commerce-image-picker', true]
+        ], 'both stages expose their provider and model choices after planning');
+        const picker = '#commerce-image-picker';
+        await nativeClick(app, picker + ' > summary');
+        await nativeClick(app, picker + ' [data-site=other]');
+        assert.equal(await app.evaluate(`document.querySelector('${picker} [data-choice]')`), null);
         assert.equal(await app.evaluate(`${generateButton}.disabled`), true);
-        assert.match(await app.evaluate("document.querySelector('.commerce-image-set-status').textContent"), /不支持.*参考图/);
+        assert.match(await app.evaluate("document.querySelector('.commerce-image-set-status').textContent"), /请选择.*生图模型与供应商/);
         await app.evaluate(`${generateButton}.click()`);
         assert.deepEqual(await app.evaluate('commerceCalls.map(call=>call.kind)'), ['plan']);
-        await app.waitFor(`${saved}.then(node=>node.commerceImageSet.imageModelId==='no-reference')`);
+        await app.waitFor(`${saved}.then(node=>node.commerceImageSet.imageProviderId==='other' && !node.commerceImageSet.imageModelId)`);
         assert.equal((await app.evaluate(saved)).commerceImageSet.plan.confirmed, false);
-        await app.evaluate(`${imageModel}.value='image'; ${imageModel}.dispatchEvent(new Event('change',{bubbles:true}));`);
+        await nativeClick(app, picker + ' [data-site=p]');
+        await nativeClick(app, picker + ' [data-choice=image]');
         await app.waitFor(generationAvailable);
         assert.equal(await app.evaluate(`document.querySelector('${setup}').open`), false);
         await nativeClick(app, `${modelSettings} > summary`);

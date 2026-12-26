@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser } from './helpers/model-browser.mjs';
 import { uploadImageOriginal } from './helpers/image-upload.mjs';
 import { configuration, key, nativeClick, openParameters, originals, saved } from './helpers/image-first-integrated-fixture.mjs';
 

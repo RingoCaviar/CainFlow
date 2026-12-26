@@ -169,18 +169,19 @@ test('new mask connections require one original and persist their consumption ru
     assert.equal(edge.maskConsumption, undefined, 'saving does not mutate the loaded legacy graph');
 });
 
-test('OpenAI legacy image models enforce their reference and mask limits before generation', () => {
+test('OpenAI aliases share the selected protocol’s reference and mask capabilities', () => {
     const context = setup();
     const { state, targetNode } = context;
-    const sourceNode = { id: 'source', type: 'ImageGenerate', data: { imageList: ['first', 'second'] } };
+    const references = Array.from({ length: 17 }, (_, i) => 'image-' + i);
+    const sourceNode = { id: 'source', type: 'ImageGenerate', data: { imageList: references.slice(0, 16) } };
     state.nodes.set(sourceNode.id, sourceNode);
     const args = { ...context, sourceNode, sourcePort: 'image' };
-    state.models[0].modelId = 'dall-e-2';
-    assert.match(resolveUniversalInput(args).error, /最多接收 1 张参考图/);
-    assert.match(validateUniversalImageInputs({ state, node: targetNode, inputs: { referenceImages: ['first', 'second'] } }), /最多接收 1 张参考图/);
-    state.models[0].modelId = 'dall-e-3';
-    assert.match(resolveUniversalInput(args).error, /不支持参考图/);
-    assert.match(resolveUniversalInput({ ...args, role: 'mask' }).error, /不支持遮罩/);
+    for (const modelId of ['dall-e-2', 'dall-e-3']) {
+        state.models[0].modelId = modelId;
+        assert.equal(resolveUniversalInput(args).error, '');
+        assert.match(validateUniversalImageInputs({ state, node: targetNode, inputs: { referenceImages: references } }), /最多接收 16 张参考图/);
+        assert.equal(validateUniversalImageInputs({ state, node: targetNode, inputs: { mask: ['first'] } }), '');
+    }
 });
 
 test('markup keeps the persisted edit input and validates its model and single image source', () => {
@@ -190,7 +191,7 @@ test('markup keeps the persisted edit input and validates its model and single i
     targetNode.data.protocolParams = { edit_guide: 'markup' };
     const args = { state, targetNode, sourceNode, sourcePort: 'image', role: 'mask' };
     assert.deepEqual(getUniversalInputRoles(targetNode, state).find(([role]) => role === 'mask'), ['mask', '标注图层', 'image']);
-    assert.match(resolveUniversalInput(args).error, /模型.*不支持标注图层/);
+    assert.equal(resolveUniversalInput(args).error, '');
 
     state.models[0].modelId = 'gpt-image-2.5-sunburst';
     assert.deepEqual(resolveUniversalInput(args), { port: 'mask', type: 'image', multiple: false, error: '', maskConsumption: 'single' });
@@ -207,7 +208,7 @@ for (const [protocol, modelId, limit] of [
     ['openai', 'gpt-image-2', 16],
     ['google', 'gemini-3.1-flash-image-preview', 14],
     ['google', 'gemini-2.5-flash-image', 3],
-    ['openai', 'compatibility-image', 5],
+    ['openai', 'compatibility-image', 16],
     ['google', 'compatibility-image', 5]
 ]) test(`${modelId} uses its ${limit}-image limit during connection editing and execution`, () => {
     const { state, targetNode } = setup();

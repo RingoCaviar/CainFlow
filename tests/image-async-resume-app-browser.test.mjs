@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/model-browser.mjs';
 
 const bytes = await readFile(new URL('./fixtures/reference-blue.png', import.meta.url));
 const png = 'data:image/png;base64,' + bytes.toString('base64');

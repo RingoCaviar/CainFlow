@@ -11,7 +11,7 @@ export const configuration = {
         { id: 'chat', modelId: 'chat', name: '受控对话', protocol: 'openai', taskType: 'chat', providerIds: ['p'] },
         { id: 'image', modelId: 'gpt-image-1', name: '受控图片', protocol: 'openai', taskType: 'image', providerIds: ['p'] },
         { id: 'google', modelId: 'gemini-image', name: '完整参考图片', protocol: 'google', taskType: 'image', providerIds: ['p'] },
-        { id: 'video', modelId: 'veo-3', name: '受控视频', protocol: 'veo-unified', taskType: 'video', providerIds: ['p'] }
+        { id: 'video', modelId: 'veo-3', name: '受控视频', protocol: 'veo-openai', taskType: 'video', providerIds: ['p'] }
     ],
     providers: [{ id: 'p', name: '受控供应商', endpoint: 'https://controlled.test/v1', apikey: 'integration-test' }]
 };

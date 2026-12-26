@@ -1,3 +1,4 @@
+import { bindFixtureModels } from './fixtures/model-api/consumer.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -103,6 +104,7 @@ test('cancelling a running node durably fences its active Media operation before
         selectedNodes: new Set(), requestTimeoutEnabled: false
     };
     let finishExecution;
+    bindFixtureModels(state);
     const cancellations = [];
     const api = createWorkflowRunnerApi({
         state,

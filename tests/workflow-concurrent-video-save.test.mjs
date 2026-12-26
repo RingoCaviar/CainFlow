@@ -1,3 +1,4 @@
+import { bindFixtureModels } from './fixtures/model-api/consumer.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -44,10 +45,11 @@ test('retained legacy save nodes pass through concurrent videos without exportin
         nodes: new Map([[promptNode.id, promptNode], [videoNode.id, videoNode], [saveNode.id, saveNode]]),
         connections,
         providers: [{ id: 'provider', endpoint: 'https://controlled.test/v1', apikey: 'fixture' }],
-        models: [{ id: 'model', modelId: 'controlled', protocol: 'async-video-api', taskType: 'video', providerIds: ['provider'] }], selectedNodes: new Set(),
+        models: [{ id: 'model', modelId: 'controlled', protocol: 'veo-openai', taskType: 'video', providerIds: ['provider'] }], selectedNodes: new Set(),
         runningNodeIds: new Set(), runningNodeCancelHandlers: new Map(),
         concurrentRequestMode: true
     };
+    bindFixtureModels(state);
     let savedVideos = null;
     const executedNodeTypes = [];
     const inputConnectionsByNode = {

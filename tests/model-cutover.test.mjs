@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { previewCutover, commitCutover, mediaNeedsApproval } from '../js/features/settings/model-cutover.js';
-import { restoreTextDraft } from '../js/features/model-api/index.js';
+import { protocolCatalog, restoreTextDraft } from '../js/features/model-api/index.js';
 import { resolveWorkflowModelReferences } from '../js/features/persistence/workflow-model-resolver.js';
 import { createChatRequestPlan } from '../js/features/execution/chat-request-plan.js';
 import { importProviderSession } from '../js/features/settings/provider-import.js';
@@ -276,6 +276,6 @@ test('a changed published definition refreshes only its own grants without chang
     assert.equal(refreshed.protocolId, model.protocolId);
     assert.equal(refreshed.providerModelId, model.providerModelId);
     assert.equal(refreshed.modelApi.catalog.endpoints[0].url, 'https://relay.invalid/v1/chat/completions');
-    assert.equal(refreshed.protocolVersion, 1);
+    assert.equal(refreshed.protocolVersion, protocolCatalog.get(model.protocolId).version);
     assert.equal(refreshed.lastSuccess, undefined);
 });

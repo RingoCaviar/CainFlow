@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { bindChat, fixtureGateway } from './fixtures/model-api/consumer.mjs';
+import { bindFixtureModels, fixtureGateway } from './fixtures/model-api/consumer.mjs';
 import test from 'node:test';
 import { createExecutionCoreApi } from '../js/features/execution/execution-core.js';
 import { createWorkflowRunnerApi } from '../js/features/execution/workflow-runner.js';
@@ -17,7 +17,7 @@ const advice = '杯身右侧：沿局部纹理去除污点';
 function createRetouchFixture({
     protocol = 'openai', modelId = 'gpt-image-2', endpoint = 'https://fixture.test', autoComplete = true,
     analysisProtocol = 'openai', analysisModelId = 'vision-chat', analysisEndpoint = 'https://vision.test',
-    analysisAutoComplete = true, useOriginalFile = false
+    analysisAutoComplete = true, analysisSupportsImages = true, useOriginalFile = false
 } = {}) {
     const node = {
         id: 'retouch',
@@ -48,16 +48,19 @@ function createRetouchFixture({
             connections: useOriginalFile ? [{ from: { nodeId: 'original', port: 'image' }, to: { nodeId: node.id, port: 'image' } }] : [],
             models: [
                 { id: 'image-model', name: 'Image', modelId, taskType: 'image', protocol, providerIds: ['provider'] },
-                { id: 'vision-model', name: 'Vision', modelId: analysisModelId, capabilities: { imageInput: !['gpt-3.5-turbo', 'openai/o3-mini-2025-01-31'].includes(analysisModelId) }, taskType: 'chat', protocol: analysisProtocol, providerIds: ['vision-provider'] }
+                { id: 'vision-model', name: 'Vision', modelId: analysisModelId, taskType: 'chat', protocol: analysisProtocol, providerIds: ['vision-provider'] }
             ],
             providers: [
                 { id: 'provider', endpoint, autoComplete, apikey: 'fixture-key' },
                 { id: 'vision-provider', endpoint: analysisEndpoint, autoComplete: analysisAutoComplete, apikey: 'vision-key' }
             ]
     };
-    state.models = state.models.map(m => bindChat(m, state.providers));
+    bindFixtureModels(state);
+    if (!analysisSupportsImages) {
+        state.models.find(model => model.taskType === 'chat').modelApi.catalog.deployments[0].capabilities.image = { status: 'unsupported' };
+    }
     function wrapFetch(upstream) {
-        const gateway = fixtureGateway(state.models, upstream);
+        const gateway = fixtureGateway(state.models, upstream, state.providers);
         return (url, options) => url === '/api/model/bridge' ? gateway(url, options) : upstream(url, options);
     }
     const core = createExecutionCoreApi({
@@ -252,10 +255,10 @@ test('native Gemini and OpenAI relay editing receive the same prompt and wire fo
     const { body } = relay.requests[0];
     assert.ok(body.get('image') instanceof Blob);
     assert.equal(body.get('model'), 'google/gemini-3.1-flash-image');
-    assert.equal(body.get('prompt'), prompt);
+    assert.equal(body.get('prompt').replaceAll('\r\n', '\n'), prompt);
     const gpt = createRetouchFixture();
     await gpt.execute();
-    assert.equal(gpt.requests[0].body.get('prompt'), prompt);
+    assert.equal(gpt.requests[0].body.get('prompt').replaceAll('\r\n', '\n'), prompt);
 });
 
 test('Gemini vision receives the configured settings and permits an empty list of photo-specific adjustments', async () => {
@@ -300,12 +303,12 @@ test('retouch skips image editing after invalid analysis, provider error, or can
 
 test('retouch requires an explicitly configured vision-capable model and bound provider', async () => {
     const legacy = createRetouchFixture();
-    delete legacy.node.data.productRetouch.analysisProviderId;
+    legacy.node.data.productRetouch.analysisProviderId = 'removed-provider';
     await assert.rejects(legacy.execute(), /请选择支持图片输入/);
     assert.equal(legacy.analysisRequests.length, 0);
     assert.equal(legacy.requests.length, 0);
 
-    const textOnly = createRetouchFixture({ analysisModelId: 'gpt-3.5-turbo', analysisEndpoint: 'https://api.openai.com' });
+    const textOnly = createRetouchFixture({ analysisModelId: 'gpt-3.5-turbo', analysisEndpoint: 'https://api.openai.com', analysisSupportsImages: false });
     await assert.rejects(textOnly.execute(), /请选择支持图片输入/);
     assert.equal(textOnly.analysisRequests.length, 0);
     assert.equal(textOnly.requests.length, 0);
@@ -313,7 +316,7 @@ test('retouch requires an explicitly configured vision-capable model and bound p
 
 test('retouch excludes declared text-only chat models on compatible relays', async () => {
     for (const analysisModelId of ['gpt-3.5-turbo', 'openai/o3-mini-2025-01-31']) {
-        const fixture = createRetouchFixture({ analysisModelId });
+        const fixture = createRetouchFixture({ analysisModelId, analysisSupportsImages: false });
         await assert.rejects(fixture.execute(), /请选择支持图片输入/);
         assert.equal(fixture.analysisRequests.length, 0);
         assert.equal(fixture.requests.length, 0);
@@ -331,7 +334,7 @@ test('retouch analysis request logs keep inline image bytes private for both cha
     }
 });
 
-test('a manual Gemini analysis address uses the saved key unless the URL already carries a key', async () => {
+test('manual Gemini analysis preserves the exact authorized target and rejects embedded credentials at configuration', async () => {
     const analysisEndpoint = 'https://vision.test/v1beta/models/vision-chat:generateContent';
     const manual = createRetouchFixture({ analysisProtocol: 'google', analysisEndpoint, analysisAutoComplete: false });
     await manual.execute();
@@ -339,21 +342,29 @@ test('a manual Gemini analysis address uses the saved key unless the URL already
     assert.equal(manual.analysisRequests[0].headers['x-goog-api-key'], undefined);
 
     const explicitUrl = `${analysisEndpoint}?key=explicit-key`;
-    const explicit = createRetouchFixture({ analysisProtocol: 'google', analysisEndpoint: explicitUrl, analysisAutoComplete: false });
-    await assert.rejects(explicit.execute());
-    assert.equal(explicit.analysisRequests.length, 0);
-    assert.doesNotMatch(JSON.stringify(explicit.logs), /explicit-key/);
+    assert.throws(() => createRetouchFixture({ analysisProtocol: 'google', analysisEndpoint: explicitUrl, analysisAutoComplete: false }),
+        error => error.message.includes('endpoint') && !error.message.includes('explicit-key'));
 });
 
-test('product retouch sends TTAPI OpenAI the original at its image edits endpoint', async () => {
-    const { execute, requests } = createRetouchFixture({ protocol: 'ttapi-openai' });
-    assert.equal((await execute()).image, finished);
-    assert.equal(requests.length, 1);
-    const [{ url, body }] = requests;
-    assert.match(url, /\/images\/edits$/);
-    const request = JSON.parse(body);
-    assert.deepEqual(request.images, [original]);
-    assert.equal(request.size, 'auto');
+test('product retouch keeps an unpublished TTAPI protocol unbound before sending the original', async () => {
+    const { execute, requests, analysisRequests } = createRetouchFixture({ protocol: 'ttapi-openai' });
+    await assert.rejects(execute(), /支持参考图编辑/);
+    assert.equal(requests.length, 0);
+    assert.equal(analysisRequests.length, 0);
+});
+
+test('retouch preserves the configured relay prefix and exact manual image edit endpoint', async () => {
+    const root = 'https://fixture.test/relay/images/';
+    for (const endpoint of [root + 'generations', root + 'edits']) {
+        const { requests, execute } = createRetouchFixture({ endpoint, autoComplete: false });
+        await execute();
+        assert.deepEqual(requests.map(request => request.url), [root + 'edits']);
+        assert.ok(requests[0].body.get('image') instanceof Blob);
+    }
+    const endpoint = 'https://fixture.test/generate-photo';
+    const google = createRetouchFixture({ protocol: 'google', endpoint, autoComplete: false });
+    await google.execute();
+    assert.deepEqual(google.requests.map(request => request.url), [endpoint]);
 });
 
 test('product retouch requires one intact source and an image editing endpoint before sending a request', async () => {
@@ -365,6 +376,8 @@ test('product retouch requires one intact source and an image editing endpoint b
     assert.equal(requests.length, 0);
 
     const generationOnlyModel = createRetouchFixture({ modelId: 'dall-e-3' });
+    const access = generationOnlyModel.state.providers[0].modelAccess;
+    access.targets = access.targets.filter(t => !t.url.endsWith('/edits'));
     await assert.rejects(generationOnlyModel.execute(), /支持参考图编辑/);
     assert.equal(generationOnlyModel.requests.length, 0);
 

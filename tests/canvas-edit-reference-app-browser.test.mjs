@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { withAppBrowser, waitForAutosave } from './helpers/app-browser.mjs';
+import { withAppBrowser, waitForAutosave } from './helpers/model-browser.mjs';
 
 const session = {
     autoCheckUpdatesOnLoad: false,
@@ -576,7 +576,7 @@ test('an independent copy cannot inherit a pending image task belonging to the o
 });
 
 test('an independent video copy cannot inherit a pending remote task belonging to the original node', {timeout:30000},async()=>{
-    await withAppBrowser({...session,models:[...session.models,{id:'video',modelId:'veo-3',name:'受控视频',protocol:'veo-unified',taskType:'video',providerIds:['p']}],nodes:session.nodes.map(node=>node.id==='target'?{...node,type:'VideoGenerate',apiConfigId:'video',videoId:'original-video-task',videoStatus:'processing'}:node)},async app=>{
+    await withAppBrowser({...session,models:[...session.models,{id:'video',modelId:'veo-3',name:'受控视频',protocol:'veo-openai',taskType:'video',providerIds:['p']}],nodes:session.nodes.map(node=>node.id==='target'?{...node,type:'VideoGenerate',apiConfigId:'video',videoId:'original-video-task',videoStatus:'processing'}:node)},async app=>{
         await action(app,'target','context-menu-copy-nodes');
         await paste(app);
         const graph=await saved(app,'s=>s.nodes.length===4');
@@ -611,7 +611,7 @@ for(const [type,sourceType,port] of [['ImageMerge','ImageImport','image'],['Text
 const nodeTypes=['ImageImport','ImageCompare','ImageMerge','ImageResize','ColorReset','ImageGenerate','VideoGenerate','CameraControl','CustomParams','TextChat','Text','TextMerge','TextSplit','ImagePreview','ImageSave'];
 for(const type of nodeTypes) {
     test(`${type} ${type === 'ImageSave' ? 'rejects duplication and preserves legacy delete undo' : 'copy delete undo redo'} leaves an unrelated reference graph intact and preserves disabled state`,{timeout:30000},async()=>{
-        await withAppBrowser({...session,models:[...session.models,{id:'video',modelId:'veo-3',name:'受控视频',protocol:'veo-unified',taskType:'video',providerIds:['p']}],nodes:[
+        await withAppBrowser({...session,models:[...session.models,{id:'video',modelId:'veo-3',name:'受控视频',protocol:'veo-openai',taskType:'video',providerIds:['p']}],nodes:[
             ...session.nodes.map(n=>({...n,x:1600+n.x})),
             {id:'sample',type,x:60,y:260,enabled:false,customTitle:'复制样本',apiConfigId:type==='VideoGenerate'?'video':type==='TextChat'?'chat':'image',providerId:'p',params:[{key:'payload',value:'saved value'}],text:'one\n\ntwo',outputCount:2}
         ]},async app=>{

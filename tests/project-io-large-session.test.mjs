@@ -124,7 +124,7 @@ test('restart preserves explicit search settings, compaction limits and literal 
     const providers = [{ id: 'p', type: 'openai', endpoint: 'https://controlled.test/chat', autoComplete: false,
         responsesEndpoint: 'https://controlled.test/responses' }];
     const models = ['none', 'web', 'images'].map((agentSearch, index) => ({ id: `m${index}`, name: 'Controlled',
-        modelId: 'controlled', protocol: 'openai', taskType: 'chat', providerIds: ['p'], agentSearch, autoCompactTokenLimit: 23456 }));
+        modelId: `controlled-${index}`, protocol: 'openai', taskType: 'chat', providerIds: ['p'], agentSearch, autoCompactTokenLimit: 23456 }));
     const first = createHarness(1, 0, { providers, models });
     assert.equal(await first.api.loadState(), true);
     const second = createHarness(1, 0, { providers: first.state.providers, models: first.state.models });

@@ -8,6 +8,7 @@ export function fixture(protocol = 'openai-chat') {
     const authorization = { deploymentId: 'd', providerId: 'p', targets: [{ ...catalog.endpoints[0], version: 1 }] };
     const modelApi = { catalog, bindings: { p: { deploymentId: 'd', authorization } } };
     return { provider: { id: 'p', name: 'Relay', endpoint: 'https://relay.invalid' },
-        model: { id: 'm', name: 'Example', modelId: 'unused', taskType: 'chat', protocol: 'openai',
+        model: { id: 'm', name: 'Example', modelId: catalog.deployments[0].upstreamModelId, taskType: 'chat', protocol: 'openai',
+            providerId: 'p', providerModelId: 'fixture-model', protocolId: protocol,
             providerIds: ['p'], modelApi }, messages: [{ role: 'user', content: '说明' }] };
 }

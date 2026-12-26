@@ -16,7 +16,9 @@ test('a file-only chat copy remaps path, fields and response without changing pr
         output: { choices: 'result.answers' } };
     const catalog = createProtocolCatalog([copy]);
     for (const invalid of [{ path: '//elsewhere.invalid' }, { secret: 'forbidden' }, { script: 'bad' },
-        { auth: 'unknown' }, { version: 0 }, { adapter: 'missing' }]) {
+        { auth: 'unknown' }, { version: 0 }, { adapter: 'missing' },
+        { encodes: ['chat'], parameters: { 'reasoning.effort': ['high'] } },
+        { parameters: { 'reasoning.effort': ['low', 'low'] } }]) {
         assert.throws(() => createProtocolCatalog([{ ...copy, ...invalid }]));
     }
     assert.throws(() => createProtocolCatalog([copy, copy]));

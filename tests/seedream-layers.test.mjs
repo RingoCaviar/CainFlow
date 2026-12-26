@@ -1,39 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createImageRequestPlan } from '../js/features/execution/image-request-plan.js';
+import { archivedSeedreamBody, seedreamDelivery } from './fixtures/model-api/seedream.mjs';
+import { validateRemoteSeedreamLayerSource } from '../js/features/execution/seedream-layers.js';
 
 const pro = 'doubao-seedream-5-0-pro-260628';
 const flash = 'doubao-seedream-5-0-flash-260915';
 const latest = 'doubao-seedream-5-5-261028';
 function plan(modelId, values = {}, images = ['https://example.test/poster.png'], resolution = '') {
-    return createImageRequestPlan({ model: { modelId, protocol: 'seedream' },
-        provider: { endpoint: 'https://ark.example.test' }, settings: { resolution, protocolParams: values },
-        prompt: '', inputs: { referenceImages: images } });
+    return archivedSeedreamBody({ modelId, protocol: 'seedream' }, values, images, resolution);
 }
 
-test('poster decomposition permits an empty prompt and forwards version-specific nested options in preview and execution', () => {
+test('poster decomposition permits an empty prompt and preserves version-specific nested options in archived requests', () => {
     const request = plan(latest, { layer_decomposition: 'true', text_recognition: 'true', layer_max_images: '2' }, undefined, 'auto');
-    assert.deepEqual(request.preview().requestBody, { model: latest, size: 'auto', image: 'https://example.test/poster.png',
+    assert.deepEqual(request, { model: latest, size: 'auto', image: 'https://example.test/poster.png',
         layer_decomposition: true, layer_decomposition_options: { max_images: 2, text_recognition: true } });
-    assert.deepEqual(request.buildBody(), request.preview().requestBody);
 });
 test('layer inputs, dimensions and option bounds are checked before a request is produced', () => {
     const opts = { layer_decomposition: 'true' };
     for (const model of [latest, pro, flash]) {
-        for (const size of ['auto','1K','1.5K','2K']) assert.equal(plan(model, opts, undefined, size).buildBody().size, size);
+        for (const size of ['auto','1K','1.5K','2K']) assert.equal(plan(model, opts, undefined, size).size, size);
         assert.throws(() => plan(model, opts, undefined, 'custom'), /拆分/);
         assert.throws(() => plan(model, opts, []), /一张/);
         assert.throws(() => plan(model, opts, ['https://x.test/1.jpg','https://x.test/2.jpg']), /一张/);
         assert.throws(() => plan(model, opts, ['https://x.test/p.gif']), /PNG/);
         assert.throws(() => plan(model, opts, ['data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAA=']), /262144/);
-        assert.ok(!Object.hasOwn(plan(model, { ...opts, background: 'transparent' }).buildBody(), 'background'));
+        assert.ok(!Object.hasOwn(plan(model, { ...opts, background: 'transparent' }), 'background'));
     }
-    for (const max of [2,100]) assert.equal(plan(latest, { ...opts, layer_max_images: max }).buildBody().layer_decomposition_options.max_images,max);
+    for (const max of [2,100]) assert.equal(plan(latest, { ...opts, layer_max_images: max }).layer_decomposition_options.max_images,max);
     for (const max of [1,101,4.5,'bad']) assert.throws(() => plan(latest,{ ...opts, layer_max_images: max }),/2 至 100/);
-    assert.ok(!Object.hasOwn(plan(latest, opts).buildBody(),'layer_decomposition_options'));
-    for (const model of [pro, flash]) assert.ok(!Object.hasOwn(plan(model, { ...opts, text_recognition: true, layer_max_images: 100 }).buildBody(),'layer_decomposition_options'));
-    assert.ok(!Object.hasOwn(plan(latest, { text_recognition: true }).buildBody(),'layer_decomposition_options'));
-    assert.equal(plan(latest, { ...opts, text_recognition: false }).buildBody().layer_decomposition_options.text_recognition, false);
+    assert.ok(!Object.hasOwn(plan(latest, opts),'layer_decomposition_options'));
+    for (const model of [pro, flash]) assert.ok(!Object.hasOwn(plan(model, { ...opts, text_recognition: true, layer_max_images: 100 }),'layer_decomposition_options'));
+    assert.ok(!Object.hasOwn(plan(latest, { text_recognition: true }),'layer_decomposition_options'));
+    assert.equal(plan(latest, { ...opts, text_recognition: false }).layer_decomposition_options.text_recognition, false);
 });
 
 test('saved canvas and Agent expose valid layer options on a dedicated 5.5 endpoint', async () => {
@@ -58,45 +56,38 @@ test('saved canvas and Agent expose valid layer options on a dedicated 5.5 endpo
         connections: [{ id:'s', from:{nodeId:'poster',port:'image'},to:{nodeId:'split',port:'referenceImages'},type:'image',order:0 }] };
     const item = { b64_json:png.toString('base64'), output_format:'png',size:'512x512' };
     const ocr = { text:'海报',lines:[{ runs:[{ text:'海报',style:{bold:false} }] }] };
-    let saved = 0;
-    const result = await executeSavedWorkflow({ document,nodeIds:['split'],models:[model],providers:[provider],
-        loadMedia: async () => 'data:image/png;base64,' + input.toString('base64'),
-        saveMedia: async () => 'media:out' + ++saved,
-        requestProvider: async ({ body }) => {
-            const data = JSON.parse(body);
-            assert.equal(data.model,'ep-poster');
-            assert.equal(data.layer_decomposition_options.text_recognition,true);
-            return Response.json({ data:[{...item,z_index:1,name:'标题',text_recognition:ocr,bounding_box:{normalized:[0,0,500,500]}},{...item,z_index:0,name:'底图'}] });
-        } });
-    assert.equal(result.outcome,'completed',JSON.stringify(result.nodeResults));
-    const output = result.document.nodes[1];
-    assert.deepEqual(output.mediaAssetKeys,['media:out1','media:out2']);
-    assert.deepEqual(output.seedreamResults.map(item=>item.name),['底图','标题']);
-    assert.deepEqual(output.seedreamResults[1].text_recognition,ocr);
+    const body = archivedSeedreamBody(model, params, ['data:image/png;base64,' + input.toString('base64')], 'auto');
+    assert.equal(body.model, 'ep-poster');
+    assert.equal(body.layer_decomposition_options.text_recognition, true);
+    const group = seedreamDelivery(model);
+    await group.consume(Response.json({ data: [{ ...item, z_index: 1, name: '标题', text_recognition: ocr,
+        bounding_box: { normalized: [0, 0, 500, 500] } }, { ...item, z_index: 0, name: '底图' }] }), body);
+    assert.equal(group.stored.length, 2);
+    assert.deepEqual(group.members.map(member => member.metadata.name), ['底图', '标题']);
+    assert.deepEqual(group.members[1].metadata.text_recognition, ocr);
+    const expired = seedreamDelivery(model);
     let downloads = 0;
-    const fail = await executeSavedWorkflow({ document:result.document, nodeIds:['split'], models:[model], providers:[provider],
-        loadMedia: async () => 'data:image/png;base64,' + input.toString('base64'),
-        saveMedia: async () => { throw Error('partial split must never be published'); },
-        requestProvider: async ({method}) => {
-            if (method === 'GET') { downloads++; return new Response('expired', {status:404}); }
-            return Response.json({data:[{...item,z_index:0},{z_index:1,url:'https://example.test/expired.png'}]});
-        } });
+    await assert.rejects(expired.consume(Response.json({ data: [{ ...item, z_index: 0 },
+        { z_index: 1, url: 'https://example.test/expired.png' }] }), body, () => { downloads++; throw Error('expired'); }));
     assert.equal(downloads, 1);
-    assert.notEqual(fail.outcome, 'completed');
-    assert.deepEqual(fail.document.nodes[1].mediaAssetKeys, output.mediaAssetKeys);
-    assert.deepEqual(fail.document.nodes[1].seedreamResults, output.seedreamResults);
-    for (const [version, count] of [[pro,18], [flash,18], [latest,31]]) {
-        let attemptedSaves = 0;
-        const invalid = await executeSavedWorkflow({ document:result.document, nodeIds:['split'],
-            models:[{...model,seedreamModelId:version}], providers:[provider],
-            loadMedia: async () => 'data:image/png;base64,' + input.toString('base64'),
-            saveMedia: async () => 'media:unexpected' + ++attemptedSaves,
-            requestProvider: async () => Response.json({ model:'ep-poster',
-                data:Array.from({length:count},(_,z_index)=>({...item,z_index})) }) });
-        assert.notEqual(invalid.outcome, 'completed');
-        assert.equal(attemptedSaves, 0);
-        assert.deepEqual(invalid.document.nodes[1].mediaAssetKeys,output.mediaAssetKeys);
+    assert.deepEqual(expired.stored, []);
+    for (const [version, count] of [[pro, 18], [flash, 18], [latest, 31]]) {
+        const invalid = seedreamDelivery({ ...model, seedreamModelId: version });
+        await assert.rejects(invalid.consume(Response.json({ data: Array.from({ length: count }, (_, z_index) => ({ ...item, z_index })) }), body));
+        assert.deepEqual(invalid.stored, []);
     }
+
+    document.nodes[1].mediaAssetKeys = ['media:base', 'media:title'];
+    document.nodes[1].imageCount = 2;
+    document.nodes[1].seedreamResults = group.members.map(member => member.metadata);
+    let creates = 0;
+    const blocked = await executeSavedWorkflow({ document, nodeIds: ['split'], models: [model], providers: [provider],
+        loadMedia: async () => 'data:image/png;base64,' + input.toString('base64'),
+        requestProvider: () => { creates++; }, saveMedia: () => assert.fail('no replacement asset expected') });
+    assert.equal(creates, 0);
+    assert.equal(blocked.outcome, 'failed');
+    assert.deepEqual(blocked.document.nodes[1].mediaAssetKeys, document.nodes[1].mediaAssetKeys);
+    assert.deepEqual(blocked.document.nodes[1].seedreamResults, document.nodes[1].seedreamResults);
 });
 test('preview keeps remote layer sources offline and execution checks the original bytes before provider submission', async () => {
     const { readFile } = await import('node:fs/promises');
@@ -104,8 +95,8 @@ test('preview keeps remote layer sources offline and execution checks the origin
     const reference = 'https://files.example.test/original?id=42';
     const request = plan(latest,{layer_decomposition:'true'},[reference]);
     let reads = 0;
-    const check = blob => request.readAttachments({readImage: async url => { assert.equal(url,reference); reads++; return blob; }});
-    assert.equal(request.preview().requestBody.image,reference);
+    const check = blob => validateRemoteSeedreamLayerSource(request, async url => { assert.equal(url,reference); reads++; return blob; });
+    assert.equal(request.image,reference);
     assert.equal(reads,0);
     await assert.rejects(check(new Blob(['GIF89a'],{type:'image/png'})),/PNG|JPEG/);
     const original = await readFile(new URL('./fixtures/reference-red.png', import.meta.url));

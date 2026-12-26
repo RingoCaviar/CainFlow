@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { createPromptAgentExecutionAdapter } from '../js/features/prompt-agent/prompt-agent-execution-adapter.js';
 import { createPromptAgentNodeAdapter } from '../js/features/prompt-agent/prompt-agent-node-adapter.js';
+import { bindFixtureModels } from './fixtures/model-api/consumer.mjs';
 
 test('legacy generation captures providers before async startup and blocks dropdown fallback before snapshot', async () => {
     const state = { models: [{ id: 'image', providerIds: ['a', 'b'] }], providers: [{ id: 'b', endpoint: 'https://second.test', apikey: 'fixed' }] };
@@ -36,6 +37,7 @@ test('a newly created Agent target runs without any canvas selection and retries
         models: [{ id: 'image-model', modelId: 'gpt-image-test', taskType: 'image', protocol: 'openai', providerIds: ['provider'] }],
         providers: [{ id: 'provider', endpoint: 'https://example.test/v1', apikey: 'controlled-key' }]
     };
+    bindFixtureModels(state);
     let creations = 0;
     const nodeAdapter = createPromptAgentNodeAdapter({
         state, documentRef: { getElementById: () => null },

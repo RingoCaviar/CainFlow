@@ -1,3 +1,4 @@
+import { bindFixtureModels } from './fixtures/model-api/consumer.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createExecutionCoreApi } from '../js/features/execution/execution-core.js';
@@ -6,15 +7,16 @@ import { registerProtocol, setProtocolOverride, clearProtocolOverride, getProtoc
 import { GoogleProtocol } from '../js/features/execution/protocols/google.js';
 import { TtapiOpenaiProtocol } from '../js/features/execution/protocols/ttapi-openai.js';
 import { OpenaiProtocol } from '../js/features/execution/protocols/openai.js';
-import { buildGoogleImageRequest } from '../js/features/execution/provider-request-utils.js';
+import { buildGoogleImageRequest, buildTtapiOpenAiImageRequest } from '../js/features/execution/provider-request-utils.js';
 
 function fixture(protocol = 'google') {
-    registerProtocol(protocol === 'google' ? GoogleProtocol : TtapiOpenaiProtocol);
+    registerProtocol(({ google: GoogleProtocol, openai: OpenaiProtocol, 'ttapi-openai': TtapiOpenaiProtocol })[protocol]);
     clearProtocolOverride(protocol);
     const node = { id: 'target', type: 'ImageGenerate', apiConfigId: 'image', providerId: 'provider', data: { prompt: 'effective recipe', generationCount: 1, resolution: 'auto' } };
     const state = { nodes: new Map([[node.id, node]]), connections: [],
         models: [{ id: 'image', modelId: protocol === 'google' ? 'gemini-3.1-flash-image-preview' : 'gpt-image-1', protocol, taskType: 'image', providerIds: ['provider'] }],
         providers: [{ id: 'provider', name: 'provider', endpoint: 'https://controlled.test', apikey: 'fixture' }] };
+    if (protocol !== 'ttapi-openai') bindFixtureModels(state);
     const documentRef = { getElementById: () => null, querySelectorAll: () => [] };
     const core = createExecutionCoreApi({ state, nodeConfigs: {}, documentRef, windowRef: {} });
     const revision = createImageGenerationRevisionApi({ state, documentRef, getCachedOutputValue: core.getCachedOutputValue });
@@ -30,29 +32,23 @@ test('same-model effective thinking defaults alter the public request and mark t
     f.revision.observeAll(); assert.equal(f.node.generationDirty, true);
 });
 
-test('Google request preview preserves ordered references and uses the selected model limits and parameters', () => {
+test('Google image aliases preserve ordered references and share the selected protocol limits', () => {
     const f = fixture();
     f.model.modelId = 'gemini-3.1-flash-image';
-    f.node.data = { ...f.node.data, aspect: '1:8', resolution: '512', search: true };
-    const images = Array.from({ length: 14 }, (_, index) => `data:image/png;base64,${Buffer.from(String(index)).toString('base64')}`);
-    const source = { id: 'source', type: 'ImagePreview', data: { imageList: images, imageCount: images.length } };
+    f.node.data = { ...f.node.data, aspect: '4:3', resolution: '2K', search: true };
+    const images = Array.from({ length: 6 }, (_, index) => `data:image/png;base64,${Buffer.from(String(index)).toString('base64')}`);
+    const source = { id: 'source', type: 'ImagePreview', data: { imageList: images.slice(0, 5), imageCount: 5 } };
     f.state.nodes.set(source.id, source);
     f.state.connections.push({ id: 'reference', type: 'image', order: 0, from: { nodeId: source.id, port: 'image' }, to: { nodeId: f.node.id, port: 'referenceImages' } });
     const preview = f.preview();
-    assert.deepEqual(preview.contents[0].parts.slice(1).map(part => part.inlineData.data), images.map(image => image.split(',')[1]));
-    assert.deepEqual(preview.generationConfig.imageConfig, { aspectRatio: '1:8', imageSize: '512' });
+    assert.deepEqual(preview.contents[0].parts.slice(1).map(part => part.inlineData.data), images.slice(0, 5).map(image => image.split(',')[1]));
+    assert.deepEqual(preview.generationConfig.imageConfig, { aspectRatio: '4:3', imageSize: '2K' });
     assert.deepEqual(preview.tools, [{ googleSearch: {} }]);
-
     f.model.modelId = 'gemini-2.5-flash-image';
-    assert.throws(f.preview, /最多接收 3 张.*14 张/);
+    assert.deepEqual(f.preview(), preview);
+    source.data = { imageList: images, imageCount: 6 };
+    assert.throws(f.preview, /最多接收 5 张.*6 张/);
     assert.equal(f.state.connections.length, 1);
-    source.data = { imageList: images.slice(0, 3), imageCount: 3 };
-    assert.throws(f.preview, /不支持/);
-    f.node.data.aspect = '4:3';
-    f.node.data.resolution = '1K';
-    const fixed = f.preview();
-    assert.deepEqual(fixed.generationConfig.imageConfig, { aspectRatio: '4:3' });
-    assert.equal(fixed.tools, undefined);
 });
 
 test('known Gemini requests validate custom sizing and keep the image response mode with other custom settings', () => {
@@ -86,18 +82,21 @@ test('only effective thinking changes matter, including a provider capability th
     assert.doesNotThrow(() => f.revision.observeAll()); assert.equal(f.node.generationDirty, true);
 });
 
-test('same-ID protocol overrides change the public reference wire field while presentation-only overrides stay clean', t => {
+test('retained TTAPI drafts detect changes in the legacy adapter wire field while a new request requires a published binding', t => {
     const f = fixture('ttapi-openai'); t.after(() => clearProtocolOverride('ttapi-openai'));
     const source = { id: 'source', type: 'ImagePreview', data: { mediaAssetKeys: ['media:original'], imageCount: 1, imageList: ['data:image/png;base64,AAAA'] } };
     f.state.nodes.set(source.id, source); f.state.connections.push({ id: 'reference', type: 'image', order: 0, from: { nodeId: source.id, port: 'image' }, to: { nodeId: f.node.id, port: 'referenceImages' } });
     f.revision.initializeNode(f.node.id);
-    const original = f.preview(); assert.ok(original.images); assert.equal(original.reference_images, undefined);
+    assert.throws(f.preview, /供应商|提供商|协议/);
+    const body = () => buildTtapiOpenAiImageRequest({ modelCfg: f.model, prompt: f.node.data.prompt,
+        inputs: { referenceImages: source.data.imageList } });
+    const original = body(); assert.ok(original.images); assert.equal(original.reference_images, undefined);
     setProtocolOverride('ttapi-openai', { protocolId: 'ttapi-openai', config: { label: 'renamed protocol', name: 'presentation name',
         parameters: { referenceImages: { label: 'renamed socket', portLabel: 'renamed {index}', note: 'new help' },
             size: { options: getProtocol('ttapi-openai').parameters.size.options.map(option => ({ ...option, label: `renamed ${option.label}` })) } } } });
-    assert.deepEqual(f.preview(), original); f.revision.observeAll(); assert.equal(f.node.generationDirty, false);
+    assert.deepEqual(body(), original); f.revision.observeAll(); assert.equal(f.node.generationDirty, false);
     setProtocolOverride('ttapi-openai', { protocolId: 'ttapi-openai', config: { parameters: { referenceImages: { requestField: 'reference_images' } } } });
-    const changed = f.preview(); assert.deepEqual(changed.reference_images, original.images); assert.equal(changed.images, undefined);
+    const changed = body(); assert.deepEqual(changed.reference_images, original.images); assert.equal(changed.images, undefined);
     f.revision.observeAll(); assert.equal(f.node.generationDirty, true);
 });
 

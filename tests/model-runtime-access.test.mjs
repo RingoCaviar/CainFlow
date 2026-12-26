@@ -8,7 +8,8 @@ import { resolveAgentProvider } from '../js/features/prompt-agent/prompt-agent-p
 
 test('changing the node provider never transfers an existing job to another grant', () => {
     const { provider } = setup();
-    const model = { id: 'm', protocol: 'openai', taskType: 'image', providerIds: ['p','other'] };
+    const model = { id: 'm', modelId: 'opaque', protocol: 'veo-openai', protocolId: 'veo-openai',
+        taskType: 'video', providerId: 'p', providerModelId: 'owned', providerIds: ['p'] };
     const state = { models: [model], providers: [provider, { id: 'other' }] };
     const node = {};
     assert.equal(resolveAgentProvider(model, state.providers, 'p'), provider);
@@ -21,9 +22,10 @@ test('changing the node provider never transfers an existing job to another gran
 
 function setup() {
     const endpoint = 'https://access.invalid';
-    const targets = Object.entries({ models: '/v1/models', 'protocol-test': '/create', create: '/create',
-        poll: '/jobs/{taskId}', download: '/jobs/{taskId}/content' }).map(([operation, path]) => ({
-        operation, version: 2, url: endpoint + path, deploymentId: 'd', endpointId: operation, protocolId: 'video'
+    const targets = Object.entries({ models: '/v1/models', 'protocol-test': '/create', create: '/v1/videos',
+        poll: '/v1/videos/{taskId}', download: '/v1/videos/{taskId}/content' }).map(([operation, path]) => ({
+        operation, version: 2, url: endpoint + path, deploymentId: 'd', endpointId: operation,
+        protocolId: 'veo-openai', authMethod: 'bearer'
     }));
     const provider = { id: 'p', endpoint, modelAccess: { targets }, get apikey() { throw Error('legacy secret'); } };
     const requests = [], readers = new Map();
@@ -62,22 +64,23 @@ test('catalog uses a scoped reference and even a saved OPTIONS grant cannot star
 
 test('HTTP and saved worker use scoped multipart, poll and binary download without exposing auth or URLs', async () => {
     const { provider, endpoint, fetchImpl, requests, transport } = setup();
-    const worker = savedMediaRequester(provider, assert.fail, transport);
+    const model = { providerId: 'p', providerModelId: 'owned', protocolId: 'veo-openai' };
+    const worker = savedMediaRequester(provider, assert.fail, transport, model);
     const form = new FormData();
     form.append('image', new Blob(['first']), 'first.png');
     form.append('image', new Blob(['second']), 'second.png');
-    await (await requestMedia(fetchImpl, provider, endpoint + '/create', 'create', { body: form })).text();
-    await (await worker({ method: 'POST', url: endpoint + '/create', body: form })).text();
+    await (await requestMedia(fetchImpl, provider, endpoint + '/v1/videos', 'create', { body: form })).text();
+    await (await worker({ method: 'POST', url: endpoint + '/v1/videos', body: form })).text();
     for (const { body } of requests) {
         assert.match(atob(body.multipart), /first.png[\s\S]*second.png/);
         assert.match(body.contentType, /boundary=/);
     }
-    await (await worker({ method: 'GET', operation: 'poll', url: endpoint + '/jobs/t1' })).text();
-    const response = await worker({ method: 'GET', headers: { Accept: 'application/json' }, url: endpoint + '/jobs/t1/content' });
+    await (await worker({ method: 'GET', operation: 'poll', url: endpoint + '/v1/videos/t1' })).text();
+    const response = await worker({ method: 'GET', headers: { Accept: 'application/json' }, url: endpoint + '/v1/videos/t1/content' });
     assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [255,0]);
     assert.equal(requests[2].body.taskId, 't1');
     assert.equal(requests[3].body.operation, 'download');
     assert.doesNotMatch(JSON.stringify(requests), /access.invalid|authorization":|apikey/i);
-    await assert.rejects(worker({ method: 'GET', url: endpoint + '/jobs/../content' }), /授权/);
+    await assert.rejects(worker({ method: 'GET', url: endpoint + '/v1/videos/../content' }), /授权/);
     assert.equal(requests.length, 4);
 });

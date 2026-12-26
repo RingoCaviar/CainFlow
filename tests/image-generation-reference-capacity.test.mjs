@@ -1,18 +1,25 @@
 import test from 'node:test';
-import { bindChat } from './fixtures/model-api/consumer.mjs';
+import { bindFixtureModels, fixtureGateway } from './fixtures/model-api/consumer.mjs';
 import assert from 'node:assert/strict';
 import { createExecutionCoreApi } from '../js/features/execution/execution-core.js';
 import { createWorkflowRunnerApi } from '../js/features/execution/workflow-runner.js';
 import { registerProtocol } from '../js/features/execution/protocols/index.js';
-import { OpenaiProtocol } from '../js/features/execution/protocols/openai.js';
+import { GoogleProtocol } from '../js/features/execution/protocols/google.js';
 import { registerPromptImageMention } from '../js/nodes/prompt-image-mentions.js';
 import { createReferenceImageCatalog } from '../js/features/media/reference-image-catalog.js';
 
 const noop=()=>{};
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=';
-const registerCapacity=capacity=>registerProtocol({...OpenaiProtocol,id:'wide-image-references',label:'controlled wide image protocol',
- parameters:{...OpenaiProtocol.parameters,referenceImages:{...OpenaiProtocol.parameters.referenceImages,portCount:capacity}}});
+const registerCapacity=capacity=>registerProtocol({...GoogleProtocol,
+ parameters:{...GoogleProtocol.parameters,referenceImages:{...GoogleProtocol.parameters.referenceImages,portCount:capacity}}});
 const element=()=>({style:{},dataset:{},classList:{add:noop,remove:noop,toggle:noop,contains:()=>false},querySelector:()=>null,querySelectorAll:()=>[],getBoundingClientRect:()=>({width:240}),setAttribute:noop,removeAttribute:noop});
+
+function references(body) {
+    return body.contents[0].parts.filter(part => part.inlineData).map(({ inlineData }) => `data:${inlineData.mimeType};base64,${inlineData.data}`);
+}
+function textPrompt(body) {
+    return body.contents[0].parts.find(part => part.text)?.text;
+}
 
 function fixture() {
  registerCapacity(70);
@@ -23,7 +30,8 @@ function fixture() {
  const connections=[{id:'second-edge',type:'image',order:1,from:{nodeId:second.id,port:'image'},to:{nodeId:target.id,port:'referenceImages'},extension:{keep:'second'}},
   {id:'first-edge',type:'image',order:0,from:{nodeId:first.id,port:'image'},to:{nodeId:target.id,port:'referenceImages'},extension:{keep:'first'}}];
  const state={nodes:new Map([first,second,target].map(node=>[node.id,node])),connections,selectedNodes:new Set([target.id]),canvas:{zoom:1,x:0,y:0},requestTimeoutEnabled:false,
-  models:[{id:'image',modelId:'controlled-image',name:'wide image',protocol:'wide-image-references',providerIds:['provider'],taskType:'image'}],providers:[{id:'provider',name:'fixture',endpoint:'https://controlled.test/v1',apikey:'fixture-key'}]};
+  models:[{id:'image',modelId:'controlled-image',name:'wide image',protocol:'google',providerIds:['provider'],taskType:'image'}],providers:[{id:'provider',name:'fixture',endpoint:'https://controlled.test/v1',apikey:'fixture-key'}]};
+ bindFixtureModels(state);
  const documentRef={getElementById:id=>id==='target-apiconfig'?{value:'image'}:id==='target-provider'?{value:'provider'}:id==='target-prompt'?{value:target.promptDraft ?? 'full ordered originals'}:null,
   querySelectorAll:()=>[],defaultView:{requestAnimationFrame:callback=>callback()}};
  const requests=[];
@@ -32,7 +40,10 @@ function fixture() {
   getHistoryEntry:async()=>({image:`data:image/png;base64,${png}`,fileVersion:'v1'})});
  const core=createExecutionCoreApi({state,nodeConfigs:{},documentRef,windowRef:{requestAnimationFrame:callback=>callback()},
   referenceImageCatalog,
-  fetchRef:async(_url,options)=>{requests.push(JSON.parse(options.body));return new Response(JSON.stringify({data:[{b64_json:png}]}),{headers:{'Content-Type':'application/json'}})},
+  fetchRef:fixtureGateway(state.models, async (_url, options) => {
+       requests.push(JSON.parse(options.body));
+       return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: png } }] } }] });
+   }, state.providers),
   getProxyHeaders:()=>({}),showToast:noop,addLog:noop,logRequestToPanel:noop,recordNodeRequest:noop,saveHistoryEntry:async()=>true,
   refreshDependentImageResizePreviews:async()=>{},fitNodeToContent:noop,scheduleSave:noop,getAbortMessage:()=>''});
  const runner=createWorkflowRunnerApi({state,nodeConfigs:{ImageGenerate:{title:'image',outputs:[{name:'image',type:'image'}]}},documentRef,confirmRef:()=>true,
@@ -43,7 +54,7 @@ function fixture() {
 
 test('cached request preview collects all 65 originals for a capacity-70 image protocol and validates smaller real capacity',()=>{
  const {core,state,target,images}=fixture(),connections=structuredClone(state.connections);
- assert.deepEqual(core.buildNodeRequestPreview(target.id).requestBody.reference_images,images);
+ assert.deepEqual(references(core.buildNodeRequestPreview(target.id).requestBody),images);
  registerCapacity(64);
  assert.throws(()=>core.buildNodeRequestPreview(target.id),/64.*65/);
  assert.deepEqual(state.connections,connections);
@@ -63,19 +74,19 @@ test('prompt mentions send history originals alongside ordered connected images 
     target.promptDraft = `构图参照${upstream}，配色参照${history}`;
 
     const preview = await core.buildNodeRequestPreview(target.id);
-    assert.equal(preview.requestBody.prompt, '构图参照参考图 29，配色参照参考图 66');
-    assert.deepEqual(preview.requestBody.reference_images, [...images, `data:image/png;base64,${png}`]);
+    assert.equal(textPrompt(preview.requestBody), '构图参照参考图 29，配色参照参考图 66');
+    assert.deepEqual(references(preview.requestBody), [...images, `data:image/png;base64,${png}`]);
     await runner.runWorkflow({ mode: 'selected-only', selectedNodeIds: [target.id] });
-    assert.equal(requests[0]?.prompt, preview.requestBody.prompt);
-    assert.deepEqual(requests[0]?.reference_images, preview.requestBody.reference_images);
+    assert.equal(textPrompt(requests[0]), textPrompt(preview.requestBody));
+    assert.deepEqual(references(requests[0]), references(preview.requestBody));
     assert.deepEqual(state.connections, connections);
     assert.equal(target.data.imagePromptMentions.length, 2);
 
     first.data.imageList[28] = 'data:image/png;base64,UkVHRU5FUkFURUQ=';
     first.data.mediaAssetKeys[28] = 'media:regenerated';
     const regenerated = await core.buildNodeRequestPreview(target.id);
-    assert.equal(regenerated.requestBody.prompt, preview.requestBody.prompt);
-    assert.equal(regenerated.requestBody.reference_images[28], first.data.imageList[28]);
+    assert.equal(textPrompt(regenerated.requestBody), textPrompt(preview.requestBody));
+    assert.equal(references(regenerated.requestBody)[28], first.data.imageList[28]);
 
     state.connections = state.connections.filter(connection => connection.id !== selectedSlot.connectionId);
     await assert.rejects(core.buildNodeRequestPreview(target.id), /无法读取 @图片29/);
@@ -94,8 +105,8 @@ test('execution keeps the selected scene original when another node changes afte
     await core.captureSceneReferenceImages({ mode: 'all', executionOrder: [first.id, target.id] }, signal);
     first.data.image = 'data:image/png;base64,REVG';
     await core.executeNode(target, {}, signal);
-    assert.deepEqual(requests[0]?.reference_images, [image]);
-    assert.equal(requests[0]?.prompt, '沿用 参考图 1');
+    assert.deepEqual(references(requests[0]), [image]);
+    assert.equal(textPrompt(requests[0]), '沿用 参考图 1');
     await assert.rejects(core.buildNodeRequestPreview(target.id), /无法读取 @图片1/);
 });
 
@@ -106,7 +117,7 @@ test('the public workflow runner sends the complete ordered 65-image input to th
  assert.equal(result.reason,'finished',target.executionFailure?.message);
  assert.equal(target.isFailed,false,target.executionFailure?.message);
  assert.equal(requests.length,1,target.executionFailure?.message);
- assert.deepEqual(requests[0].reference_images,images);
+ assert.deepEqual(references(requests[0]),images);
  assert.deepEqual(first.data.imageList,images.slice(0,33));assert.deepEqual(second.data.imageList,images.slice(33));
  assert.deepEqual(state.connections,connections);
  registerCapacity(64);requests.length=0;
@@ -129,7 +140,7 @@ test('request preview and current-only generation reject an empty reference sour
  assert.deepEqual(second.data,{});
  assert.deepEqual(state.connections,connections);
  second.enabled=false;
- assert.deepEqual(core.buildNodeRequestPreview(target.id).requestBody.reference_images,images.slice(0,33));
+ assert.deepEqual(references(core.buildNodeRequestPreview(target.id).requestBody),images.slice(0,33));
 });
 
 test('a prompt image cannot hide an incomplete connected reference batch in the request preview', async () => {
@@ -146,8 +157,9 @@ test('a prompt image cannot hide an incomplete connected reference batch in the 
 
 for(const type of ['VideoGenerate','TextChat']) test(`${type} retains its existing aggregation limit in cached preview and public workflow execution`,async()=>{
  const {core,runner,target,requests,state}=fixture(),connections=structuredClone(state.connections);target.type=type;
- state.models[0].taskType=type==='VideoGenerate'?'video':'chat';state.models[0].protocol=type==='VideoGenerate'?'async-video-api':'openai';
-    if (type === 'TextChat') state.models[0] = bindChat(state.models[0], state.providers);
+ state.models = [{ id:'image', modelId:'controlled', taskType:type==='VideoGenerate'?'video':'chat',
+     protocol:type==='VideoGenerate'?'veo-openai':'openai', providerIds:['provider'] }];
+ bindFixtureModels(state);
  assert.throws(()=>core.buildNodeRequestPreview(target.id),/最多接收 64 张/);
  await runner.runWorkflow({mode:'selected-only',selectedNodeIds:[target.id]});
  assert.match(target.executionFailure?.message||'',/最多接收 64 张/);

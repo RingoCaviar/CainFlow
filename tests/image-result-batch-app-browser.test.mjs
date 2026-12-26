@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile, unlink } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser } from './helpers/model-browser.mjs';
 
 const originals = await Promise.all(['red', 'orange', 'yellow', 'blue', 'green'].map(async color =>
     'data:image/png;base64,' + (await readFile(new URL(`./fixtures/reference-${color}.png`, import.meta.url))).toString('base64')));

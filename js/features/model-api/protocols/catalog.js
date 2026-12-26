@@ -21,7 +21,12 @@ function validate(def) {
     check(Array.isArray(def.encodes) && isRecord(def.request) && isRecord(def.output), 'mapping');
     check(!chatFamilies.has(def.id) || def.adapter === def.id, 'adapter');
     if (def.task !== 'video') check(!def.poll && !def.download, 'operation');
-    if (def.task === 'chat') check(!def.parameters, 'parameters');
+    if (def.task === 'chat' && def.parameters) {
+        fields(def.parameters, 'parameters', ['reasoning.effort']);
+        const levels = def.parameters['reasoning.effort'];
+        check(def.encodes.includes('reasoning.effort') && Array.isArray(levels) && levels.length > 0 &&
+            levels.every(nonBlank) && new Set(levels).size === levels.length, 'reasoning.effort');
+    }
     if (def.task === 'image' && def.parameters) {
         const allowed = { quality: ['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'standard', 'hd'],
             moderation: ['auto', 'low'], background: ['auto', 'transparent', 'opaque'] };
@@ -96,8 +101,21 @@ export function createProtocolCatalog(definitions) {
             const def = this.media(model, provider, task);
             const path = ({ create: def.path, edit: def.edit || def.path, query: def.poll, download: def.download })[operation];
             check(typeof path === 'string', 'operation');
+            if (task === 'image' && provider.autoComplete === false) {
+                const endpoint = new URL(address(provider, model.modelId, def));
+                if (operation === 'edit' && def.edit && def.edit !== def.path) {
+                    // A full generation URL may have a custom prefix. Only replace the declared route.
+                    const generation = def.path.replace(/^\/v\d+(?:beta)?\//, '/');
+                    const edit = def.edit.replace(/^\/v\d+(?:beta)?\//, '/');
+                    if (!endpoint.pathname.endsWith(edit)) {
+                        check(endpoint.pathname.endsWith(generation), 'edit');
+                        endpoint.pathname = endpoint.pathname.slice(0, -generation.length) + edit;
+                    }
+                }
+                return endpoint.href;
+            }
             if (path.includes('{taskId}')) check(nonBlank(taskId) && !['.', '..'].includes(taskId), 'taskId');
-            return address({ ...provider, autoComplete: true }, model.modelId, {
+            return address({ endpoint: provider.endpoint, autoComplete: true }, model.modelId, {
                 path: path.replace('{taskId}', () => encodeURIComponent(taskId))
             });
         },
@@ -109,6 +127,9 @@ export function createProtocolCatalog(definitions) {
             const endpoint = { id: deploymentId + '/' + def.id + '/' + def.version, protocolId: def.id,
                 providerId: provider.id, url: address(provider, modelId, def) };
             const capabilities = Object.fromEntries(def.encodes.map(key => [key, { status: 'supported' }]));
+            if (def.parameters?.['reasoning.effort']) {
+                capabilities['reasoning.effort'].enum = [...def.parameters['reasoning.effort']];
+            }
             const deployment = { id: deploymentId, upstreamModelId: modelId, providerId: provider.id,
                 profileId: 'builtin/generic-chat', endpointIds: [endpoint.id], defaultEndpointId: endpoint.id, capabilities };
             return { bindings: { [provider.id]: { deploymentId } }, catalog: {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { withAppBrowser, waitForAutosave, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser, waitForAutosave, reloadAppBrowser } from './helpers/model-browser.mjs';
 import { nativeClick, openParameters } from './helpers/image-first-integrated-fixture.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 

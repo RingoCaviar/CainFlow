@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/app-browser.mjs';
+import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/model-browser.mjs';
 import { readFile } from 'node:fs/promises';
 
 const extension = { vendor: 'future-plugin', nested: [null, { flag: false, zero: 0 }], text: '保留未知配置' };

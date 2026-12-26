@@ -11,7 +11,7 @@ const blueHash = createHash('sha256').update(await readFile(blueFile)).digest('h
 const configuration = {
     autoCheckUpdatesOnLoad: false, autoRetry: false,
     models: [{ id: 'chat', modelId: 'chat', name: '受控对话', protocol: 'openai', taskType: 'chat', providerIds: ['p'] },
-        { id: 'video', modelId: 'veo-3', name: '受控视频', protocol: 'veo-unified', taskType: 'video', providerIds: ['p'] }],
+        { id: 'video', modelId: 'veo-3', name: '受控视频', protocol: 'veo-openai', taskType: 'video', providerIds: ['p'] }],
     providers: [{ id: 'p', name: '受控供应商', endpoint: 'https://controlled.test/v1', apikey: 'test' }]
 };
 const saved = app => app.evaluate("fetch('/api/storage/documents/session').then(response=>response.json()).then(record=>record.value)");

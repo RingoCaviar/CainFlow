@@ -71,7 +71,7 @@ test('configuration export uses the desktop save dialog for a detached download 
 
 test('configuration ZIP export/import retains declared search abilities, compaction limits and literal Responses addresses', async () => {
     const models = ['none', 'web', 'images'].map((agentSearch, index) => ({
-        id: `model${index}`, name: `模型${index}`, modelId: 'controlled-chat', protocol: 'openai',
+        id: `model${index}`, name: `模型${index}`, modelId: `controlled-chat-${index}`, protocol: 'openai',
         taskType: 'chat', providerIds: ['p'], agentSearch, autoCompactTokenLimit: 23456
     }));
     const providers = [{ id: 'p', name: '受控 Provider', endpoint: 'https://controlled.test/chat',

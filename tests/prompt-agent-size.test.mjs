@@ -105,10 +105,12 @@ test('size preferences keep follow distinct from automatic and persist by model 
 });
 
 import { createPromptAgentCanvasAdapter } from '../js/features/prompt-agent/prompt-agent-canvas-adapter.js';
+import { bindFixtureModels } from './fixtures/model-api/consumer.mjs';
 test('multi-step defaults fill missing fields only and validation precedes all resource preparation', async () => {
  const model={id:'image',modelId:'gpt-image-2',protocol:'openai',taskType:'image',providerIds:['p']};
  let reads=0, creates=0;
- const adapter=createPromptAgentCanvasAdapter({state:{models:[model],providers:[{id:'p',endpoint:'https://test.test',apikey:'key'}],nodes:new Map()},
+  const state = bindFixtureModels({models:[model],providers:[{id:'p',endpoint:'https://test.test',apikey:'key'}],nodes:new Map()});
+  const adapter=createPromptAgentCanvasAdapter({state,
   documentRef:{getElementById:()=>null},nodeAdapter:{getContext:()=>null},getImageAsset:()=>{reads++;},addNode:()=>{creates++;}});
  const plan={steps:[{id:'a',type:'ImageGenerate',title:'横幅',parameters:{prompt:'a',aspect:'16:9'}},{id:'b',type:'ImageGenerate',title:'方图',parameters:{prompt:'b',aspect:'1:1',resolution:'1K'}}],agentProviders:{image:'p'},agentSizes:{image:{resolution:'2K'}}};
  const sizes=adapter.sizesFor(plan,'image');assert.equal(sizes.a.effective.resolution,'2K');assert.equal(sizes.b.effective.resolution,'1K');
@@ -124,22 +126,23 @@ test('unused explicit dimensions and an unsupported automatic ratio are never si
  assert.equal(sized.patch.customWidth,undefined);assert.equal(sized.effective.aspectRatio,'16:9');
 });
 
-test('Agent size options and plans use the selected OpenAI image model', () => {
+test('Agent size options follow the OpenAI image protocol across model aliases and saved sizes', () => {
     const protocol = 'openai';
     const modelId = 'gpt-image-1.5';
     const options = sizeCapabilities(protocol, modelId);
-    assert.deepEqual(options.resolutions.map(option => option.value), ['', '1K']);
-    assert.deepEqual(options.aspects.map(option => option.value), ['1:1', '2:3', '3:2']);
-    assert.throws(() => resolveAgentSize({ protocol, modelId, parameters: { resolution: '2K' } }), /分辨率/);
-    assert.throws(() => resolveAgentSize({ protocol, modelId, parameters: { aspectRatio: '16:9' } }), /不支持所选比例/);
+    assert.deepEqual(options, sizeCapabilities(protocol, 'private-alias'));
+    assert.deepEqual(options.resolutions.map(option => option.value), ['', '1K', '2K', '4K', 'custom']);
+    assert.ok(options.aspects.some(option => option.value === '16:9'));
+    assert.match(resolveAgentSize({ protocol, modelId, parameters: { resolution: '2K', aspectRatio: '16:9' } }).summary, /2048 × 1152/);
+    assert.throws(() => resolveAgentSize({ protocol, modelId, parameters: { resolution: '8K' } }), /分辨率/);
 
     const old = resolveAgentSize({ protocol, modelId, parameters: { resolution: '1536x1024', aspectRatio: '' } });
     assert.deepEqual(old.patch, { resolution: '1K', aspectRatio: '3:2' });
     assert.match(old.summary, /1536 × 1024/);
 
     const dimensions = resolveAgentSize({ protocol, modelId, parameters: parseSizeAnswer('1024×1536') });
-    assert.deepEqual(dimensions.patch, { resolution: '1K', aspectRatio: '2:3' });
+    assert.deepEqual(dimensions.patch, { resolution: 'custom', customWidth: 1024, customHeight: 1536 });
     assert.match(dimensions.summary, /1024 × 1536/);
     assert.deepEqual(parseSizeAnswer('用 512px'), { resolution: '512px' });
-    assert.match(resolveAgentSize({ protocol, modelId: 'dall-e-2', parameters: { resolution: '512x512' } }).summary, /512 × 512/);
+    assert.throws(() => resolveAgentSize({ protocol, modelId: 'dall-e-2', parameters: { resolution: '512x512' } }), /总像素数/);
 });

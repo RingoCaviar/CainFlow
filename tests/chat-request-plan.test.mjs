@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createChatRequestPlan, requestChatCompletion } from '../js/features/execution/chat-request-plan.js';
 import { bindChat, fixtureGateway } from './fixtures/model-api/consumer.mjs';
+import { harness, ids } from './fixtures/model-api/harness.mjs';
+import { preflightModelMigration } from '../js/features/model-api/index.js';
 
 const provider = { id: 'relay', endpoint: 'https://relay.invalid/v1', apikey: 'never-forward' };
 function input(protocol, overrides = {}) {
@@ -9,11 +11,10 @@ function input(protocol, overrides = {}) {
     return { provider, model, messages: [{ role: 'user', content: 'read' }], ...overrides };
 }
 const chat = { choices: [{ message: { content: 'ok' } }] };
-const responses = { output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }] };
+const responses = { status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }] };
 const google = { candidates: [{ content: { parts: [{ text: 'ok' }] } }] };
 for (const [protocol, route, payload] of [
     ['openai', '/v1/chat/completions', chat], ['responses', '/v1/responses', responses],
-    ['ark-chat', '/api/v3/chat/completions', chat], ['ark-responses', '/api/v3/responses', responses],
     ['google', '/v1beta/models/opaque:generateContent', google]
 ]) {
     test(protocol + ' executes the preview on its authorized endpoint without legacy credentials', async () => {
@@ -48,17 +49,35 @@ test('search and files never infer a different URL from the host or model name',
         assert.match(JSON.stringify(requestBody), /brief.pdf.*redacted/);
     }
 });
-test('Ark preserves audio and video order and supports opaque audio file IDs', () => {
-    const args = input('ark-chat', { media: [
-        { type: 'audio', mimeType: 'audio/wav', data: 'QUJD' },
-        { type: 'video', mimeType: 'video/mp4', url: 'https://media.invalid/a.mp4' }
-    ] });
-    const body = createChatRequestPlan(args).requestBody;
-    assert.deepEqual(body.messages[0].content.map(part => part.type), ['text', 'input_audio', 'video_url']);
-    const audio = createChatRequestPlan(input('ark-responses', {
-        media: [{ type: 'audio', fileId: 'file-opaque', mimeType: 'audio/wav' }]
-    }));
-    assert.equal(audio.requestBody.input[0].content.at(-1).file_id, '[redacted]');
+for (const [protocol, route, payload] of [
+    ['ark-chat', '/api/v3/chat/completions', chat], ['ark-responses', '/api/v3/responses', responses]
+]) test(protocol + ' retains its original adapter and cannot silently become a new published binding', async () => {
+    const args = input(protocol);
+    assert.throws(() => createChatRequestPlan(args), /未绑定/);
+    const { catalog } = preflightModelMigration({ models: [args.model], providers: [provider] });
+    assert.ok(catalog.endpoints[0].url.endsWith(route));
+    assert.doesNotMatch(JSON.stringify(catalog), /never-forward/);
+    const { client, context, captured } = harness(payload, { catalog });
+    const request = { deploymentId: catalog.deployments[0].id, messages: [{ role: 'user', content: [
+        { type: 'text', text: 'read' },
+        { type: 'audio', source: { kind: 'inline', mimeType: 'audio/wav', data: 'QUJD' } },
+        { type: 'video', source: { kind: 'url', url: 'https://media.invalid/a.mp4' } },
+        { type: 'audio', source: { kind: 'file', fileId: 'file-opaque' } }
+    ] }] };
+    const preview = client.preview(request, context);
+    const result = await client.complete(request, context, ids);
+    assert.equal(result.text, 'ok');
+    assert.equal(captured.length, 1);
+    assert.equal(preview.url, catalog.endpoints[0].url);
+    assert.doesNotMatch(JSON.stringify(preview), /file-opaque|QUJD/);
+    const body = captured[0].body;
+    if (protocol === 'ark-chat') {
+        assert.deepEqual(body.messages[0].content.map(p => p.type), ['text', 'input_audio', 'video_url', 'input_audio']);
+        assert.equal(body.messages[0].content.at(-1).input_audio.file_id, 'file-opaque');
+    } else {
+        assert.deepEqual(body.input[0].content.map(p => p.type), ['input_text', 'input_audio', 'input_video', 'input_audio']);
+        assert.equal(body.input[0].content.at(-1).file_id, 'file-opaque');
+    }
 });
 test('deployment capabilities control parameters and media before any transport', () => {
     const args = input('openai');

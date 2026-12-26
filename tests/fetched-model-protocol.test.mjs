@@ -18,7 +18,7 @@ test('missing legacy protocol IDs survive loading and cannot execute under the s
             protocol, providerIds: ['site'] }, 0, [provider]);
         assert.equal(model.protocol, protocol);
         assert.equal(getEffectiveProtocol(model, provider), protocol);
-        assert.throws(() => resolveProviderUrl(provider, model, 'image'), /供应商与模型.*原协议/);
+        assert.throws(() => resolveProviderUrl(provider, model, 'image'), /选择供应商及用途协议/);
     }
 });
 
@@ -34,7 +34,7 @@ test('workflow execution rejects a model whose compatibility format is empty', (
             { name: 'Unknown image', modelId: 'unknown-image', protocol: '' },
             'image'
         ),
-        /供应商与模型.*原协议/
+        /选择供应商及用途协议/
     );
 });
 
@@ -48,16 +48,16 @@ test('local image drafts preserve legacy per-site controls without choosing an e
     assert.equal(getImageDraftProtocol({ ...model, providerModelId: 'managed' }, b), '');
     assert.equal(getImageDraftProtocol({ ...model, protocol: 'retired' }, b), 'retired');
     assert.equal(getEffectiveProtocol(model, b), '');
-    assert.throws(() => resolveProviderUrl(b, model, 'image'), /原协议/);
+    assert.throws(() => resolveProviderUrl(b, model, 'image'), /选择供应商及用途协议/);
 });
 
-test('old rows without a protocol need a known site or endpoint, even for a familiar model ID', () => {
+test('old rows without a protocol cannot borrow a known site type or familiar model name', () => {
     const source = { id: 'img', taskType: 'image', modelId: 'gpt-image-1', providerIds: ['site'] };
     const provider = { id: 'site', endpoint: 'https://relay.invalid/v1' };
     const model = normalizeModelConfig(source, 0, [provider]);
     assert.equal(model.protocol, '');
-    assert.throws(() => resolveProviderUrl(provider, model, 'image'), /供应商与模型.*原协议/);
-    assert.equal(normalizeModelConfig(source, 0, [{ ...provider, type: 'google' }]).protocol, 'google');
+    assert.throws(() => resolveProviderUrl(provider, model, 'image'), /选择供应商及用途协议/);
+    assert.equal(normalizeModelConfig(source, 0, [{ ...provider, type: 'google' }]).protocol, '');
 });
 
 test('only known legacy Ark defaults resolve to Seedream and stale IDs are blocked', () => {
@@ -69,7 +69,7 @@ test('only known legacy Ark defaults resolve to Seedream and stale IDs are block
     for (const protocol of [null, 0, 'removed']) {
         const model = normalizeModelConfig({ ...source, protocol }, 0, [provider]);
         assert.equal(getEffectiveProtocol(model, provider), protocol || null);
-        assert.throws(() => resolveProviderUrl(provider, model, 'image'), /供应商与模型.*原协议/);
+        assert.throws(() => resolveProviderUrl(provider, model, 'image'), /选择供应商及用途协议/);
     }
 });
 

@@ -1,7 +1,7 @@
 {
   "id": "google-generate-content",
   "name": "Google Gemini",
-  "version": 1,
+  "version": 2,
   "task": "chat",
   "adapter": "google-generate-content",
   "path": "/v1beta/models/{model}:generateContent",
@@ -9,6 +9,9 @@
   "auth": "google",
   "request": {},
   "output": {},
+  "parameters": {
+    "reasoning.effort": ["minimal", "low", "medium", "high"]
+  },
   "encodes": [
     "chat",
     "instructions",
@@ -20,6 +23,8 @@
     "temperature",
     "topP",
     "maxOutputTokens",
+    "reasoning.effort",
+    "reasoning.enabled",
     "json",
     "json_schema",
     "audio",

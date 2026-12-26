@@ -36,5 +36,5 @@ export function harness(reply, { catalog = configuration(), adapters, split = 7 
             targets: catalog.endpoints.filter(e => deployment.endpointIds.includes(e.id))
                 .map(({ id, protocolId, url }) => ({ id, protocolId, url, version: 1 })) } };
     };
-    return { captured, client, transport, registry, contextFor, context: contextFor('d') };
+    return { captured, client, transport, registry, contextFor, context: contextFor(catalog.deployments[0].id) };
 }

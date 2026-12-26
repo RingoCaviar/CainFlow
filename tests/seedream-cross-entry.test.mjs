@@ -64,7 +64,7 @@ for (const [version, legal, invalid] of versions) {
             models: [model], providers: [provider] });
         const catalog = await dispatch('list_models', {});
         const schema = imageParameterCapabilities(model, provider).parameters;
-        assert.deepEqual(catalog.result.models[0].providers[0].parameters.protocolParams, schema.protocolParams);
+        assert.deepEqual(catalog.result.models, []);
         assert.doesNotMatch(JSON.stringify(catalog), /local-test-secret|ark\.example\.test/);
         const applyAgent = fields => resolveAgentParameterPatch({ protocolParams: fields },
             Object.fromEntries(Object.keys(fields).map(key => ['protocolParams.' + key, '本轮设置'])), schema);

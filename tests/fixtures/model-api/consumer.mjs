@@ -1,4 +1,6 @@
 import { previewCutover } from '../../../js/features/settings/model-cutover.js';
+import { splitProviderModels } from '../../../js/features/settings/provider-import.js';
+import { providerConnection } from '../../../js/features/execution/provider-access.js';
 
 export function withFixtureGateway(call) {
     return options => {
@@ -16,7 +18,9 @@ export function bindChat(model, providers) {
     const source = { id: 'chat', modelId: model.id || 'chat', protocol: 'openai', ...model, taskType: 'chat',
         providerIds: model.providerIds ?? (model.providerId ? [model.providerId] : providers.map(p => p.id)),
         capabilities: { imageInput: model.capabilities?.imageInput ?? model.modelId !== 'gpt-3.5-turbo' } };
-    const { models: [bound] } = previewCutover({ models: [source], providers: providers.map(({ apikey, ...p }) => p) }, () => '');
+    const { models } = splitProviderModels([source], providers);
+    const { models: [bound] } = previewCutover({ models, providers: providers.map(({ apikey, ...p }) => p) }, () => '');
+    if (!bound?.modelApi) return source;
     const { catalog, bindings } = bound.modelApi;
     for (const d of catalog.deployments) {
         const supported = { status: 'supported' };
@@ -29,11 +33,30 @@ export function bindChat(model, providers) {
     return { ...bound, capabilities: model.capabilities };
 }
 
+// Seed explicitly configured offline consumers through the same protocol projection as Settings.
+export function bindFixtureModels(state) {
+    const { models } = splitProviderModels(state.models, state.providers);
+    const plan = previewCutover({ models, providers: state.providers }, () => '');
+    state.models = plan.models;
+    state.providers = state.providers.map(({ apikey, ...site }) => {
+        const batch = plan.batches.find(item => item.providerId === site.id);
+        const targets = batch.targets.filter(t => t.operation !== 'chat').map(t => ({ ...t, version: 1 }));
+        return { ...site, modelAccess: { targets, connection: providerConnection(site) } };
+    });
+    for (const model of state.models) {
+        const binding = model.modelApi?.bindings?.[model.providerId];
+        if (!binding) continue;
+        const batch = plan.batches.find(item => item.providerId === model.providerId);
+        binding.authorization = { deploymentId: binding.deploymentId, providerId: model.providerId,
+            targets: batch.targets.filter(target => target.deploymentId === binding.deploymentId)
+                .map(t => ({ id: t.endpointId, protocolId: t.protocolId, url: t.url, version: 1 })) };
+    }
+    return state;
+}
+
 // Translate isolated upstream fixtures into the same open/read/cancel frames as the local gateway.
 // Self contained so that browser tests can exercise the real HTTP bridge.
-export function fixtureGateway(models, upstream, providers = []) {
-    const endpoints = models.flatMap(m => m.modelApi?.catalog.endpoints ?? []);
-    const grants = providers.flatMap(p => (p.modelAccess?.targets || []).map(target => ({ ...target, providerId: p.id })));
+export function fixtureGateway(models, upstream, providers = [], readConfiguration) {
     const pending = new Map();
     return async (url, options) => {
         if (url !== '/api/model/bridge') throw Error('Unexpected request ' + url);
@@ -41,10 +64,13 @@ export function fixtureGateway(models, upstream, providers = []) {
         const reply = result => Response.json({ result });
         const id = data.attemptId;
         if (action === 'open') {
+            const config = readConfiguration ? await readConfiguration() : { models, providers };
+            const endpoints = config.models.flatMap(m => m.modelApi?.catalog.endpoints ?? []);
+            const grants = config.providers.flatMap(p => (p.modelAccess?.targets || []).map(target => ({ ...target, providerId: p.id })));
             const grant = grants.find(t => t.providerId === data.providerId && t.deploymentId === data.deploymentId
                 && t.endpointId === data.endpointId && t.protocolId === data.protocolId && t.version === data.authorizationVersion
                 && t.operation === data.body?.operation);
-            const media = Boolean(grant) || (!providers.length && data.body?.operation === 'create' && data.endpointId.startsWith('create/'));
+            const media = Boolean(grant) || (!readConfiguration && !providers.length && data.body?.operation === 'create' && data.endpointId.startsWith('create/'));
             const target = grant || (media ? { url: decodeURIComponent(data.endpointId.slice(7)), protocolId: data.protocolId } :
                 endpoints.find(e => e.id === data.endpointId && e.providerId === data.providerId));
             if (!target || target.protocolId !== data.protocolId) throw Error('Unexpected test endpoint');
@@ -60,7 +86,9 @@ export function fixtureGateway(models, upstream, providers = []) {
             const status = response.status ?? (response.ok ? 200 : 500);
             const type = response.headers?.get?.('content-type') ?? 'application/json';
             if (grant) {
-                if (!options.signal?.aborted) pending.set(id, new Uint8Array(await response.arrayBuffer()));
+                const bytes = response.arrayBuffer ? new Uint8Array(await response.arrayBuffer())
+                    : new TextEncoder().encode(response.text ? await response.text() : JSON.stringify(await response.json()));
+                if (!options.signal?.aborted) pending.set(id, bytes);
                 return reply({ status, headers: { 'content-type': type } });
             }
             let raw;

@@ -1,3 +1,4 @@
+import { bindFixtureModels, fixtureGateway } from './fixtures/model-api/consumer.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createExecutionCoreApi } from '../js/features/execution/execution-core.js';
@@ -51,25 +52,20 @@ test('image generation persists its result for restart and still publishes downs
         'generate-1-generation-count': { value: '1' },
         'generate-1-prompt': { value: 'prompt' }
     }));
-    const api = createExecutionCoreApi({
-        state: {
+    const state = bindFixtureModels({
             nodes: new Map([[generated.id, generated], [preview.id, preview]]),
             connections: [{
                 from: { nodeId: generated.id, port: 'image' },
                 to: { nodeId: preview.id, port: 'image' }
             }],
-            models: [{ id: 'model', name: 'Image model', modelId: 'image-model', protocol: 'openai', providerIds: ['provider'] }],
+            models: [{ id: 'model', name: 'Image model', modelId: 'image-model', protocol: 'openai', taskType: 'image', providerIds: ['provider'] }],
             providers: [{ id: 'provider', name: 'Provider', endpoint: 'https://example.test/v1', apikey: '<REDACTED>', type: 'openai' }]
-        },
-        nodeConfigs: {},
+    });
+    const api = createExecutionCoreApi({
+        state, nodeConfigs: {},
         documentRef: { getElementById: (id) => elements.get(id) || null, querySelectorAll: () => [] },
         windowRef: { requestAnimationFrame: (callback) => callback() },
-        fetchRef: async () => ({
-            ok: true,
-            headers: { get: () => 'application/json' },
-            text: async () => JSON.stringify({ data: [{ b64_json: 'AAAA' }] }),
-            json: async () => ({ data: [{ b64_json: 'AAAA' }] })
-        }),
+        fetchRef: fixtureGateway(state.models, async () => Response.json({ data: [{ b64_json: 'AAAA' }] }), state.providers),
         getProxyHeaders: () => ({}),
         showToast: () => {},
         addLog: () => {},
@@ -128,17 +124,17 @@ function createSequentialGenerationHarness(saveMediaAsset, { withSaveNode = fals
     const state = {
         nodes: new Map([[node.id, node], ...(withSaveNode ? [[save.id, save]] : [])]),
         connections: withSaveNode ? [{ from: { nodeId: node.id, port: 'image' }, to: { nodeId: save.id, port: 'image' } }] : [],
-        models: [{ id: 'model', name: 'Image model', modelId: 'image-model', protocol: 'openai', providerIds: ['provider'] }],
+        models: [{ id: 'model', name: 'Image model', modelId: 'image-model', protocol: 'openai', taskType: 'image', providerIds: ['provider'] }],
         providers: [{ id: 'provider', name: 'Provider', endpoint: 'https://example.test/v1', apikey: '<REDACTED>', type: 'openai' }]
     };
+    bindFixtureModels(state);
     const api = createExecutionCoreApi({
         state, nodeConfigs: {},
         documentRef: { getElementById: (id) => elements.get(id) || null, querySelectorAll: () => [] },
         windowRef: { requestAnimationFrame: (callback) => callback() },
-        fetchRef: async () => {
-            const body = { data: [{ b64_json: `AAAA${++requestCount}` }] };
-            return { ok: true, headers: { get: () => 'application/json' }, text: async () => JSON.stringify(body), json: async () => body };
-        },
+        fetchRef: fixtureGateway(state.models, async () => Response.json({
+            data: [{ b64_json: `AAAA${++requestCount}` }]
+        }), state.providers),
         getProxyHeaders: () => ({}), showToast() {}, addLog() {}, logRequestToPanel() {},
         recordNodeRequest() {}, saveHistoryEntry: async () => true,
         getActiveWorkflowId: () => 'workflow-1',
@@ -279,6 +275,7 @@ test('batched workflow generation retains its own result and propagates downstre
         providers: [{ id: 'provider', endpoint: 'https://example.test/v1', apikey: 'controlled-key' }], selectedNodes: new Set(),
         runningNodeIds: new Set(), runningNodeCancelHandlers: new Map(), concurrentRequestMode: false
     };
+    bindFixtureModels(state);
     const generatedCacheWrites = [];
     const downstreamImages = [];
     const executed = [];

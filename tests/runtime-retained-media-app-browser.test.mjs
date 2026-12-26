@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 import test from 'node:test';
-import { withAppBrowser } from './helpers/app-browser.mjs';
+import { withAppBrowser } from './helpers/model-browser.mjs';
 import { configuration, recordPlayableVideo, controlProviders, upload, openParameters, runNode, saved } from './helpers/image-first-integrated-fixture.mjs';
 
 async function disconnect(app, id, edgeId) {

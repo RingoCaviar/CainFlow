@@ -278,7 +278,7 @@ const retained = [
 ];
 const matrixSession = {
     ...session,
-    models: [...session.models, { id: 'video', modelId: 'veo-3', name: '受控视频', protocol: 'veo-unified', taskType: 'video', providerIds: ['p'] }],
+    models: [...session.models, { id: 'video', modelId: 'veo-3', name: '受控视频', protocol: 'veo-openai', taskType: 'video', providerIds: ['p'] }],
     nodeDefaults: { VideoGenerate: { apiConfigId: 'video', providerId: 'p' } },
     connections: retained
 };

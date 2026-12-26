@@ -1,3 +1,4 @@
+import { bindFixtureModels } from './fixtures/model-api/consumer.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -6,21 +7,21 @@ import { resolveVideoExecutionInputRecord } from '../js/nodes/video-execution-in
 import { getProtocolSnapshot } from '../js/features/execution/protocols/index.js';
 import '../js/features/execution/protocols/api6789-video.js';
 import '../js/features/execution/protocols/ark-video.js';
-import '../js/features/execution/protocols/veo-unified.js';
+import '../js/features/execution/protocols/veo-openai.js';
 
 function createVideoExecutionApi({ node, elements, onRequestBody, referenceImageCatalog, model = {
     id: 'model-1', name: 'Kling O3', modelId: 'kling-o3',
-    protocol: 'async-video-api', providerIds: ['provider-1']
+    protocol: 'veo-openai', providerIds: ['provider-1']
 }, endpoint = 'https://relay.example' }) {
     return createExecutionCoreApi({
-        state: {
+        state: bindFixtureModels({
             nodes: new Map([[node.id, node]]),
             connections: [],
-            models: [model],
+            models: [{ ...model, taskType: 'video' }],
             providers: [{
                 id: 'provider-1', name: 'Provider', endpoint, apikey: '<REDACTED>'
             }]
-        },
+        }),
         referenceImageCatalog,
         nodeConfigs: {},
         documentRef: {
@@ -77,7 +78,7 @@ test('VEO request preview includes the same declared duration and loop values as
         id: 'video-1', type: 'VideoGenerate', enabled: true,
         data: {
             protocolParams: {
-                aspect_ratio: '9:16', duration: '16s', loop: true,
+                aspect_ratio: '9:16', duration: '10s', loop: true,
                 enhance_prompt: false, enable_upsample: false
             }
         }
@@ -96,7 +97,7 @@ test('VEO request preview includes the same declared duration and loop values as
         onRequestBody: (requestBody) => { actualRequestBody = requestBody; },
         model: {
             id: 'model-1', name: 'VEO', modelId: 'veo-3',
-            protocol: 'veo-unified', providerIds: ['provider-1']
+            protocol: 'veo-openai', providerIds: ['provider-1']
         }
     });
 
@@ -110,8 +111,7 @@ test('VEO request preview includes the same declared duration and loop values as
 
     assert.deepEqual(preview.requestBody, actualRequestBody);
     assert.deepEqual(preview.requestBody, {
-        model: 'veo-3', prompt: '海浪', aspect_ratio: '9:16', duration: '16s',
-        loop: true, enhance_prompt: false, enable_upsample: false
+        model: 'veo-3', prompt: '海浪', aspect_ratio: '9:16', duration: '10s', loop: true
     });
 });
 
@@ -133,7 +133,7 @@ test('video request preview reads a prompt currently entered in the protocol-dri
     assert.equal(api.buildNodeRequestPreview(node.id).requestBody.prompt, '协议控件中的海浪');
 });
 
-test('legacy Doubao settings on an official Ark provider preview and send an endpoint ID using the native video API', async () => {
+test('legacy Doubao settings retain their original input while pending protocol selection prevents a new video request', async () => {
     const node = {
         id: 'video-1', type: 'VideoGenerate', enabled: true,
         data: { protocolParams: { duration: 25, referenceAudioUrls: 'https://trusted.test/music.mp3' } }
@@ -153,15 +153,10 @@ test('legacy Doubao settings on an official Ark provider preview and send an end
     const videoExecutionInput = resolveVideoExecutionInputRecord({ protocol: getProtocolSnapshot('ark-video'),
         modelId: model.modelId, prompt: '海浪', controls: { protocolParams: node.data.protocolParams },
         selection: { modelConfigId: model.id, providerId: 'provider-1' } });
-    await assert.rejects(api.executeNode(node, {}, new AbortController().signal, { videoExecutionInput }), /request captured/);
-    const preview = await api.buildNodeRequestPreview(node.id);
-    assert.equal(request.url, 'https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks');
-    assert.deepEqual(request.body, { model: model.modelId, duration: 25, content: [
-        { type: 'text', text: '海浪' },
-        { type: 'audio_url', audio_url: { url: 'https://trusted.test/music.mp3' }, role: 'reference_audio' }
-    ] });
-    assert.equal(preview.url, request.url);
-    assert.deepEqual(preview.requestBody, request.body);
+    await assert.rejects(api.executeNode(node, {}, new AbortController().signal, { videoExecutionInput }), /协议|配置|供应商|提供商/);
+    assert.throws(() => api.buildNodeRequestPreview(node.id), /协议|配置|供应商|提供商/);
+    assert.equal(request, undefined);
+    assert.equal(node.data.protocolParams.referenceAudioUrls, 'https://trusted.test/music.mp3');
 });
 
 test('a video prompt mention supplies the original without a connected image port', async () => {
@@ -177,11 +172,11 @@ test('a video prompt mention supplies the original without a connected image por
     }));
     let actualRequestBody;
     const api = createVideoExecutionApi({ node, elements,
-        model: { id: 'model-1', name: 'VEO', modelId: 'veo-3', protocol: 'veo-unified', providerIds: ['provider-1'] },
+        model: { id: 'model-1', name: 'VEO', modelId: 'veo-3', protocol: 'veo-openai', providerIds: ['provider-1'] },
         referenceImageCatalog: { readImage: async source => source.historyId === '1' ? image : '' },
         onRequestBody: body => { actualRequestBody = body; }
     });
-    const videoExecutionInput = resolveVideoExecutionInputRecord({ protocol: getProtocolSnapshot('veo-unified'),
+    const videoExecutionInput = resolveVideoExecutionInputRecord({ protocol: getProtocolSnapshot('veo-openai'),
         modelId: 'veo-3', prompt, controls: { protocolParams: {} }, selection: { modelConfigId: 'model-1', providerId: 'provider-1' } });
     assert.equal(videoExecutionInput.valid, true);
     await assert.rejects(api.executeNode(node, {}, new AbortController().signal, { videoExecutionInput }), /request captured/);

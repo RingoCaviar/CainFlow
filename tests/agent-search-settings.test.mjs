@@ -22,7 +22,8 @@ test('old configuration defaults and explicit search opt-out survive repeated no
 test('search uses only the current model and ignores legacy dedicated selection', () => {
     assert.equal(evaluate().model.id, 'chat');
     assert.equal(evaluate({ model: search }).model.id, 'search');
-    assert.equal(evaluate({ model: { ...chat, protocol: 'google' }, kind: 'images' }).available, true);
+    assert.equal(evaluate({ model: { ...chat, protocol: 'google' }, kind: 'web' }).available, true);
+    assert.equal(evaluate({ model: { ...chat, protocol: 'google' }, kind: 'images' }).reason, 'unsupported');
     assert.equal(evaluate({ model: search, settings: { mode: 'off' } }).reason, 'off');
     assert.equal(evaluate({ model: { ...search, providerIds: ['removed'] } }).reason, 'provider');
 });

@@ -5,7 +5,7 @@ import { readFile, unlink } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expectToastDuring, withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/app-browser.mjs';
+import { expectToastDuring, withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/model-browser.mjs';
 import { nativeClick } from './helpers/image-first-integrated-fixture.mjs';
 
 const originals = await Promise.all(['red', 'blue', 'green'].map(async color =>

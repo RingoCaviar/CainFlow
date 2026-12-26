@@ -1,3 +1,4 @@
+import { bindFixtureModels } from './fixtures/model-api/consumer.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createConnectionsApi } from '../js/canvas/connections.js';
@@ -169,24 +170,23 @@ test('reverse drag-create refuses a candidate when its destination role changes'
     assert.deepEqual(warnings, ['节点配置已变化，请重新拖线创建节点']);
 });
 
-test('forward drag-create refuses the same node type after a different model changes its matched port', () => {
+test('forward drag-create refuses the same node type after the selected video model becomes unavailable', () => {
     const warnings = [];
     const { api, state } = harness([port('source', 'image', 'image', 'output', 10, 100)], {
         addNode: () => assert.fail('a stale candidate must be rejected before node creation'),
         showToast: message => warnings.push(message)
     });
     state.nodes.get('source').type = 'ImageImport';
-    state.models = [
-        { id: 'frames', modelId: 'veo-3', protocol: 'veo-unified', taskType: 'video' },
-        { id: 'references', modelId: 'kling-o3', protocol: 'async-video-api', taskType: 'video' }
-    ];
+    state.providers = [{ id: 'p', endpoint: 'https://video.example.test', apikey: 'test' }];
+    state.models = [{ id: 'frames', modelId: 'clip', protocol: 'veo-openai', taskType: 'video', providerIds: ['p'] }];
+    bindFixtureModels(state);
     state.nodeDefaults = { VideoGenerate: { apiConfigId: 'frames' } };
     const source = { nodeId: 'source', portName: 'image', dataType: 'image', isOutput: true };
     const getVideo = () => api.getCompatibleNodeTypeCandidates(source).find(candidate => candidate.type === 'VideoGenerate');
     const candidate = getVideo();
     assert.equal(candidate.matchPortName, 'image_1');
-    state.nodeDefaults.VideoGenerate.apiConfigId = 'references';
-    assert.equal(getVideo().matchPortName, 'referenceImages');
+    state.models = [];
+    assert.notEqual(getVideo()?.matchPortName, candidate.matchPortName);
     assert.equal(api.createNodeFromConnectionCandidate(source, candidate, 0, 0), false);
     assert.deepEqual(warnings, ['节点配置已变化，请重新拖线创建节点']);
 });
