@@ -190,7 +190,8 @@ export function resolveUniversalInput({ state, sourceNode, sourcePort, sourceTyp
         ? connectionLookup.createsCycle(sourceNode.id, targetNode.id)
         : createsCycle(ignoreConnectionId ? connections.filter(edge => edge.id !== ignoreConnectionId) : connections, sourceNode.id, targetNode.id);
     if (wouldCycle) return failure('此连接会形成循环，请选择其他来源。');
-    if (port === FILE_ATTACHMENTS_PORT) return { port, type, multiple, error: '' };
+    // Style is prompt text. It can be wired before model selection, which is still checked at run time.
+    if (port === FILE_ATTACHMENTS_PORT || port === 'style') return { port, type, multiple, error: '' };
     if (targetNode.type !== 'ImageGenerate') {
         if (targetNode.type === 'ImageResize' && hasRemoteImageOutput(sourceNode)) return failure('URL 图片不支持连接到图片缩放节点。');
         return { port, type, multiple, error: '' };

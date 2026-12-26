@@ -317,9 +317,11 @@ for (const type of allTypes) for (const direction of ['input', 'output']) {
                     assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer > .node').length"), 4);
                     continue;
                 }
-                // Exercise one real creation per rendered port. The menu assertion
-                // below still checks every compatible candidate for that port.
-                for (const candidate of expected.slice(0, 1)) {
+                // Check the whole menu, then create one target per port. Style has
+                // two distinct consumers that must both accept a link before model selection.
+                const styleOutput = direction === 'output' && port.type === 'style';
+                const creations = styleOutput ? expected : expected.slice(0, 1);
+                for (const candidate of creations) {
                     t.diagnostic(`${type}.${port.name} ${direction}: create ${candidate}`);
                     await dragFromPort(app, selector, { x: direction === 'output' ? 620 : 200, y: 240 });
                     assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#connection-create-popup [data-popup-node-type]')].map(p=>p.dataset.popupNodeType).sort()"), [...expected].sort(), `${type}.${port.name} menu matches compatible node types`);
@@ -335,6 +337,7 @@ for (const type of allTypes) for (const direction of ['input', 'output']) {
                         assert.notEqual(link.to.port, 'auto', 'a visual universal input stores its real logical role');
                     } else assert.deepEqual(direction === 'output' ? link.from : link.to, { nodeId: 'source', port: port.name }, 'the connection retains the exact dragged port');
                     assert.equal(direction === 'output' ? link.to.nodeId : link.from.nodeId, id, 'the other endpoint is the newly created node');
+                    if (styleOutput) assert.equal(link.to.port, 'style', candidate);
                     const types = await app.evaluate(`(()=>{const from=document.querySelector('#${link.from.nodeId} .node-port[data-direction="output"][data-port="${link.from.port}"]'),to=document.querySelector('#${link.to.nodeId} .node-port[data-direction="input"][data-port="${link.to.port}"]');return {from:from?.dataset.type,to:to?.dataset.type}})()`);
                     assert.ok(types.from && types.to && (types.to === 'any' || types.from === types.to), `${type}.${port.name} -> ${candidate} uses actual compatible ports`);
                     assert.equal(link.type, types.from, 'the stored type is the real source type');

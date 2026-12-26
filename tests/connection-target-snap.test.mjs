@@ -4,6 +4,7 @@ import { createConnectionsApi } from '../js/canvas/connections.js';
 import { listNodeDefinitions } from '../js/nodes/registry.js';
 import '../js/features/execution/protocols/api6789-video.js';
 import '../js/features/execution/protocols/veo-unified.js';
+import '../js/features/execution/protocols/veo-openai.js';
 import '../js/features/execution/protocols/openai.js';
 
 function classList() {
@@ -88,9 +89,12 @@ test('every registered output offers the expected creation targets and concrete 
         video: []
     };
     const { api, state } = harness();
+    state.providers = [{ id: 'p', name: '受控供应商', endpoint: 'https://controlled.test/v1' }];
     state.models = [
-        { id: 'video', modelId: 'veo-3', protocol: 'veo-unified', taskType: 'video' },
-        { id: 'image', modelId: 'gpt-image-1', protocol: 'openai', taskType: 'image' }
+        { id: 'video', providerId: 'p', providerModelId: 'local-video', modelId: 'veo-3',
+            protocolId: 'veo-openai', protocol: 'veo-openai', taskType: 'video' },
+        { id: 'image', providerId: 'p', providerModelId: 'local-image', modelId: 'gpt-image-1',
+            protocolId: 'openai', protocol: 'openai', taskType: 'image' }
     ];
     for (const definition of listNodeDefinitions()) {
         state.nodes.set('source', { id: 'source', type: definition.type, data: {} });
@@ -104,6 +108,7 @@ test('every registered output offers the expected creation targets and concrete 
                 assert.ok(candidate.matchPortName);
                 assert.notEqual(candidate.matchPortName, 'auto');
                 assert.equal(candidate.destinationPort, candidate.matchPortName);
+                if (output.type === 'style') assert.equal(candidate.destinationPort, 'style', candidate.type);
             }
         }
     }
