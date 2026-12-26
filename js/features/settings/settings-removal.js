@@ -156,7 +156,8 @@ export function createSettingsRemoval({ state, documentRef: doc, saveState, show
         bar.innerHTML = '<label><input type="checkbox"> 全选' + target + '</label><span aria-live="polite"></span>' +
             '<button class="btn btn-secondary btn-sm">取消</button><button class="btn btn-danger btn-sm">删除所选</button>';
         const all = bar.querySelector('input');
-        const records = [...doc.querySelectorAll(kind === 'provider' ? '#providers-list button' : '#models-list .model-config-card')];
+        const list = doc.getElementById(kind === 'provider' ? 'providers-list' : 'models-list');
+        const records = [...list.children].filter(row => row.dataset.orderId);
         const boxes = new Map();
         const update = () => {
             bar.querySelector('span').textContent = '已选 ' + selected.size + ' / ' + records.length;
@@ -166,7 +167,7 @@ export function createSettingsRemoval({ state, documentRef: doc, saveState, show
             all.disabled = !records.length;
         };
         for (const row of records) {
-            const id = row.dataset[kind + 'Id'];
+            const id = row.dataset.orderId;
             const box = doc.createElement('input');
             box.type = 'checkbox';
             box.className = 'bulk-pick';

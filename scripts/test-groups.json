@@ -18,7 +18,7 @@
   ],
   "rules": [
     {
-      "pattern": "^(?:css/protocol-developer-panel[.]css|js/features/settings/(?:card-toggle-gesture|protocol-developer-panel|provider-setup|settings-card-order)[.]js)$",
+      "pattern": "^(?:css/protocol-developer-panel[.]css|js/features/settings/(?:card-toggle-gesture|protocol-developer-panel|provider-setup)[.]js)$",
       "tests": ["tests/model-library-app-browser.test.mjs", "tests/model-provider-onboarding-app-browser.test.mjs", "tests/protocol-overrides.test.mjs"]
     },
     {
@@ -575,6 +575,10 @@
     "tests/model-api-execution.test.mjs": {
       "tier": "integration", "groups": ["protocol"],
       "sources": ["js/features/model-api/execution/execution.js","js/features/model-api/execution/journal.js","js/features/model-api/execution/policy.js","js/features/model-api/transport/frames.js","js/features/model-api/contracts/values.js","js/features/model-api/transport/client.js"]
+    },
+    "tests/settings-card-order-app-browser.test.mjs": {
+      "tier": "browser", "groups": ["settings", "ui"],
+      "sources": ["js/features/settings/settings-card-order.js", "js/features/settings/settings-controller.js", "js/features/settings/provider-workspace.js", "js/features/settings/provider-models.js", "js/features/settings/model-settings.js", "js/features/settings/settings-removal.js", "css/features/settings.css"]
     },
     "tests/model-api-chat.test.mjs": {"tier": "fast", "groups": ["protocol"]},
     "tests/model-api-chat-loop.test.mjs": {"tier": "integration", "groups": ["protocol"]},

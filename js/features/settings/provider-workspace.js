@@ -2,6 +2,7 @@ import { createHttpBridge } from '../model-api/index.js';
 import { onModelDelivery } from '../execution/model-runtime.js';
 import { addProviderModels, protocolControl, providerModels, renderProviderModels, updateProviderStatus } from './provider-models.js';
 import { commitCutover, previewCutover, saveAuthorizedSettings } from './model-cutover.js';
+import { bindSettingsCardOrder, createOrderHandle, moveSettingsCard } from './settings-card-order.js';
 
 const catalogOf = provider => provider?.modelAccess?.targets?.find(t => t.operation === 'models');
 
@@ -97,6 +98,48 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         }).finally(() => writing--);
         return pending;
     }
+
+    function bindOrder(list, field, keyOf) {
+        const manage = doc.getElementById('provider-manage');
+        const busy = () => writing > 0 || !!proposedRows || !!manage.value;
+        return bindSettingsCardOrder(list, busy, (from, to, after) => {
+            const previous = state[field];
+            const next = moveSettingsCard(previous, keyOf, from, to, after);
+            if (previous === next) return;
+            manage.disabled = true;
+            queue(async () => {
+                try {
+                    state[field] = next;
+                    if (!await saveAuthorizedSettings(ctx.saveState)) throw new Error('storage');
+                } catch {
+                    if (state[field] === next) state[field] = previous;
+                    ctx.showToast('排序未能保存，请重试。', 'error');
+                    return false;
+                } finally {
+                    manage.disabled = false;
+                }
+                const cards = [...list.children];
+                const source = cards.find(card => card.dataset.orderId === from);
+                const target = cards.find(card => card.dataset.orderId === to);
+                if (source && target) {
+                    const anchor = after ? target.nextElementSibling : target;
+                    const focused = source.contains(doc.activeElement) && doc.activeElement;
+                    if (list.moveBefore) list.moveBefore(source, anchor);
+                    else list.insertBefore(source, anchor);
+                    if (focused) {
+                        focused.focus({ preventScroll: true });
+                        focused.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                    }
+                }
+                if (search.value && !matches.hidden) search.oninput();
+                models.updateAllNodeModelDropdowns({ orderOnly: true });
+                return true;
+            });
+        });
+    }
+    const cancelProviderOrder = bindOrder(providersList, 'providers', provider => provider.id);
+    const cancelModelOrder = bindOrder(modelsList, 'models', row => row.providerId === store.activeProviderId && row.providerModelId);
+    const cancelOrder = () => cancelProviderOrder() || cancelModelOrder();
 
     async function persist(provider, proposed, key = '') {
         const providers = state.providers.filter(p => p.id !== provider.id);
@@ -327,6 +370,7 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
     }
 
     function reset() {
+        cancelOrder();
         search.value = '';
         matches.hidden = true;
         store.activeModelFetchRequestId++;
@@ -357,7 +401,11 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
             button.append(provider.name || provider.endpoint);
             button.setAttribute('aria-current', String(provider === current()));
             button.onclick = () => select(provider.id);
-            providersList.append(button);
+            const row = doc.createElement('div');
+            row.className = 'provider-order-row';
+            row.dataset.orderId = provider.id;
+            row.append(button, createOrderHandle(doc, '供应商「' + (provider.name || provider.endpoint) + '」', state.providers.length < 2));
+            providersList.append(row);
         }
         modelsList.replaceChildren();
         if (!current() && !editing) {
@@ -378,5 +426,5 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         panel.querySelector('input').focus();
     }
 
-    return { render, reset, select, addProvider, manual, fetchList, addSelected, get busy() { return writing > 0; } };
+    return { render, reset, select, addProvider, manual, fetchList, addSelected, cancelOrder, get busy() { return writing > 0; } };
 }

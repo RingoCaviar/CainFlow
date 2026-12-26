@@ -78,6 +78,7 @@ export function createSettingsControllerApi(options) {
         });
         const { requestCloseSettings } = closeCoordinator;
         const handleEscape = () => {
+            if (setup.cancelOrder()) return { closed: false, overlayClosed: true };
             const matches = documentRef.getElementById('provider-matches');
             if (matches && !matches.hidden) {
                 matches.hidden = true;

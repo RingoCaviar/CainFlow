@@ -336,7 +336,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings }) {
         modelSelect?.dispatchEvent(new windowRef.Event('cainflow:image-model-configuration-changed'));
     }
 
-    function updateAllNodeModelDropdowns() {
+    function updateAllNodeModelDropdowns({ orderOnly = false } = {}) {
         for (const [id, node] of state.nodes) {
             if (['ImageGenerate', 'VideoGenerate', 'TextChat', 'ArkInference'].includes(node.type)) {
                 const modelSelect = documentRef.getElementById(`${id}-apiconfig`);
@@ -351,12 +351,13 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings }) {
                     : ({ VideoGenerate: 'video', TextChat: 'chat', ArkInference: 'inference' }[node.type]);
                 const models = getModelsForTask(state.models, taskType);
                 if (mountProviderPicker(state, node, taskType, modelSelect, providerSelect)) {
-                    if (models.some(model => model.id === currentModelId)) {
+                    if (!orderOnly && models.some(model => model.id === currentModelId)) {
                         if (taskType === 'image') syncImageGenerateResolutionOptions(id);
                         if (taskType === 'video') providerSelect.dispatchEvent(new windowRef.Event('change', { bubbles: true }));
                     }
                     continue;
                 }
+                if (orderOnly) continue;
                 if (currentModelId && !models.some(m => m.id === currentModelId)) {
                     modelSelect.replaceChildren(new Option('缺失模型 · ' + currentModelId, currentModelId));
                     continue;

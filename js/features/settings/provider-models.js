@@ -1,5 +1,6 @@
 import { protocolCatalog, recommendProtocol } from '../model-api/index.js';
 import { canUseProviderModel } from '../execution/model-runtime.js';
+import { createOrderHandle } from './settings-card-order.js';
 
 const tasks = { chat: '对话', image: '生图', video: '视频' };
 const formats = { 'openai-chat': 'openai', 'openai-responses': 'responses', 'google-generate-content': 'google' };
@@ -71,10 +72,12 @@ export function updateProviderStatus(list, rows, provider) {
 
 export function renderProviderModels({ doc, list, rows, providerId, expanded, toggle, change, provider }) {
     list.replaceChildren();
-    for (const group of providerModels(rows, providerId)) {
+    const groups = providerModels(rows, providerId);
+    for (const group of groups) {
         const card = doc.createElement('section');
         card.className = 'model-config-card provider-model';
         card.dataset.modelId = group.id;
+        card.dataset.orderId = group.id;
         const title = doc.createElement('button');
         title.className = 'card-header';
         title.setAttribute('aria-expanded', String(expanded === group.id));
@@ -93,7 +96,7 @@ export function renderProviderModels({ doc, list, rows, providerId, expanded, to
         status.textContent = groupStatus(group, provider);
         const summary = doc.createElement('div');
         summary.className = 'provider-model-summary';
-        summary.append(title, status);
+        summary.append(title, status, createOrderHandle(doc, '模型「' + group.name + '」', groups.length < 2));
         card.append(summary);
         list.append(card);
         if (expanded !== group.id) continue;
