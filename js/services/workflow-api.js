@@ -90,10 +90,19 @@ export async function readWorkflowProtection(name) {
     return result?.ok === false ? null : result.json();
 }
 
-export async function deleteWorkflowFile(name) {
+function workflowDeleteOptions(expectedWorkflowIds) {
+    if (!expectedWorkflowIds) return { method: 'DELETE' };
+    return {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedWorkflowIds })
+    };
+}
+
+export async function deleteWorkflowFile(name, workflowId) {
     const result = await requestWorkflow(
         `/api/workflows/${encodeURIComponent(name)}`,
-        { method: 'DELETE' },
+        workflowDeleteOptions(workflowId ? { [name]: workflowId } : null),
         '删除工作流失败'
     );
     return result?.ok === false ? result : true;
@@ -132,10 +141,10 @@ export async function renameWorkflowFolder(oldName, newName) {
     return result?.ok === false ? result : result.json();
 }
 
-export async function deleteWorkflowFolder(name, { deleteContents = false } = {}) {
+export async function deleteWorkflowFolder(name, { deleteContents = false, expectedWorkflowIds } = {}) {
     const result = await requestWorkflow(
         `/api/workflow-folders/${encodeURIComponent(name)}?delete_contents=${deleteContents ? '1' : '0'}`,
-        { method: 'DELETE' },
+        workflowDeleteOptions(expectedWorkflowIds),
         '删除工作流文件夹失败'
     );
     return result?.ok === false ? result : result.json();

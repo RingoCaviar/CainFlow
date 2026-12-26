@@ -3720,11 +3720,15 @@ class StorageService(UndoMediaMixin):
                 generation=generation+1, updated_at=? WHERE workflow_id=? AND tombstoned=0''',
                 (now, workflow_id))
             db.execute('DELETE FROM media_workflow_owner_lists WHERE workflow_id=?', (workflow_id,))
+            # Legacy migration owners use unescaped "migration:workflow:node".
+            # Additional separators make ownership ambiguous, so retain those references.
             cursor = db.execute('''DELETE FROM media_asset_refs
                 WHERE (owner_type IN ('workflow-node', 'workflow-import', 'workflow-undo')
                     AND substr(owner_id, 1, length(?) + 1) = ? || ':')
+                    OR (owner_type='workflow-migration' AND instr(owner_id, ?)=1
+                        AND owner_id NOT GLOB 'migration:*:*:*')
                     OR (owner_type='workflow-operation' AND json_extract(owner_id, '$[0]')=?) ''',
-                (workflow_id, workflow_id, workflow_id))
+                (workflow_id, workflow_id, f'migration:{workflow_id}:', workflow_id))
             references_deleted += cursor.rowcount
             for row in db.execute("SELECT DISTINCT owner_id FROM media_asset_refs WHERE owner_type='prompt-agent-result' AND owner_id LIKE 'session:%'").fetchall():
                 try:

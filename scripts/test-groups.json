@@ -858,6 +858,7 @@
     "tests/workflow-autosave.test.mjs": {"tier": "fast", "groups": ["workflow"]},
     "tests/workflow-background-run.test.mjs": {"tier": "fast", "groups": ["workflow"]},
     "tests/workflow-concurrent-video-save.test.mjs": {"tier": "fast", "groups": ["workflow", "media", "nodes"]},
+    "tests/workflow-delete-app-browser.test.mjs": {"tier": "browser", "groups": ["workflow", "media"], "sources": ["js/features/workflow/workflow-manager.js", "js/features/workflow/workflow-autosave.js", "js/features/workflow/workflow-tab-close.js", "js/services/workflow-api.js", "backend/routes/workflow_routes.py", "backend/services/workflow_service.py"]},
     "tests/workflow-deleted-node-media.test.mjs": {"tier": "browser", "groups": ["workflow", "media", "nodes", "canvas"]},
     "tests/workflow-desk-contraction-guard.test.mjs": {"tier": "fast", "groups": ["workflow"]},
     "tests/workflow-desk.test.mjs": {"tier": "fast", "groups": ["workflow"]},

@@ -1662,13 +1662,17 @@ else:
             service = self.make_service(root)
             shared = service.put_media_asset(b'shared', 'image/png', 'workflow-import', 'workflow-a:import')
             stale = service.put_media_asset(b'stale', 'image/png', 'workflow-node', 'workflow-a:node')
+            migrated = service.put_media_asset(b'staged', 'image/png', 'workflow-migration', 'migration:workflow-a:node')
+            retained = service.put_media_asset(b'other', 'image/png', 'workflow-migration', 'migration:workflow-a:copy:node')
             service.add_media_reference('history', '1', shared['asset_key'])
 
             result = service.release_workflow_media_references('workflow-a')
 
-            self.assertEqual(2, result['referencesDeleted'])
+            self.assertEqual(3, result['referencesDeleted'])
             self.assertIsNotNone(service.get_asset_info(shared['asset_key']))
             self.assertIsNone(service.get_asset_info(stale['asset_key']))
+            self.assertIsNone(service.get_asset_info(migrated['asset_key']))
+            self.assertIsNotNone(service.get_asset_info(retained['asset_key']))
 
     def test_releasing_workflow_media_also_removes_undo_snapshot_owners(self):
         with tempfile.TemporaryDirectory() as root:

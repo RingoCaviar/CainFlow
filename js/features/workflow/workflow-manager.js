@@ -205,8 +205,9 @@ export function createWorkflowManagerApi({
     const saveOutcomes = new Map();
     let visibleSaveWarning;
     const relocatingWorkflows = new Set();
+    const deletingWorkflows = new Set();
     const autosave = createWorkflowAutosave({
-        isBlocked: id => relocatingWorkflows.has(id),
+        isBlocked: id => relocatingWorkflows.has(id) || deletingWorkflows.has(id),
         canSave: () => !state.canvasPlanApplying && !state.historyTransitionInProgress && !state.dragging && !state.resizing,
         save: async (workflowId) => {
             const tab = (state.workflowTabs || []).find(tab => tab.workflowId === workflowId);
@@ -813,6 +814,10 @@ export function createWorkflowManagerApi({
     const workflowWriteQueues = new Map();
     function saveWorkflowToFile(name, data, options = {}) {
         const id = data?.workflowId || name;
+        if (deletingWorkflows.has(id)) {
+            const outcome = { ok: false, documentPersisted: false, error: new Error('工作流正在删除') };
+            return Promise.resolve(options.returnOutcome || options.recovery ? outcome : false);
+        }
         const previous = workflowWriteQueues.get(id) || Promise.resolve();
         const next = previous.catch(() => {}).then(() => options.recovery
             ? options.recovery.resume()
@@ -1093,26 +1098,30 @@ export function createWorkflowManagerApi({
         return result;
     }
 
+    async function releaseDeletedWorkflows(workflowIds) {
+        for (const id of workflowIds) {
+            autosave.forget(id);
+            saveOutcomes.delete(id);
+            pendingLegacyMediaMigrations.delete(id);
+        }
+        syncSaveWarning();
+        await releaseOrQueueWorkflowMedia(workflowIds);
+    }
+
     async function deleteWorkflowFile(name) {
         const tab = getWorkflowTab(name);
         const storedData = tab?.data || await loadWorkflowFromFileService(name);
         const workflowId = tab?.workflowId || storedData?.workflowId || '';
-        if (workflowId) {
-            const saved = await flushAutosave([workflowId]);
-            if (saved.results.some(item => item.status !== 'committed')) return false;
-            await workflowWriteQueues.get(workflowId);
+        if (storedData?.ok === false) {
+            showToast(storedData.message, 'error');
+            return false;
         }
-        const result = await deleteWorkflowFileService(name);
+        const result = await deleteWorkflowFileService(name, workflowId);
         if (result !== true) {
             showToast(result.message, 'error');
             return false;
         }
-        if (workflowId) {
-            autosave.forget(workflowId);
-            saveOutcomes.delete(workflowId);
-            syncSaveWarning();
-            await releaseOrQueueWorkflowMedia([workflowId]);
-        }
+        if (workflowId) await releaseDeletedWorkflows([workflowId]);
         return true;
     }
 
@@ -1144,7 +1153,7 @@ export function createWorkflowManagerApi({
     }
 
     async function deleteWorkflowFolderOnDisk(name, { deleteContents = false } = {}) {
-        const workflowIds = [];
+        const workflowIds = new Map();
         if (deleteContents) {
             const names = listWorkflowNamesInFolder(name, state.workflowFolders);
             for (const workflowName of names) {
@@ -1155,21 +1164,18 @@ export function createWorkflowManagerApi({
                     return null;
                 }
                 const workflowId = tab?.workflowId || data?.workflowId || '';
-                if (workflowId) workflowIds.push(workflowId);
+                if (workflowId) workflowIds.set(workflowName, workflowId);
             }
         }
-        if (deleteContents) {
-            const saved = await flushAutosave(workflowIds);
-            if (saved.results.some(item => item.status !== 'committed')) return null;
-        }
-        const result = await deleteWorkflowFolderService(name, { deleteContents });
+        const result = await deleteWorkflowFolderService(name, {
+            deleteContents, expectedWorkflowIds: deleteContents ? Object.fromEntries(workflowIds) : undefined
+        });
         if (result?.ok === false) {
             showToast(result.message, 'error');
             return null;
         }
-        if (deleteContents && workflowIds.length > 0) {
-            workflowIds.forEach(id => autosave.forget(id));
-            await releaseOrQueueWorkflowMedia(workflowIds);
+        if (deleteContents) {
+            await releaseDeletedWorkflows(result.deleted.map(name => workflowIds.get(name)).filter(Boolean));
         }
         return result;
     }
@@ -2040,11 +2046,9 @@ export function createWorkflowManagerApi({
         let payload = null;
         let removedNames = [];
         if (deleteContents) {
-            const removal = await removeWorkflowTabs(workflowNames, {
-                persistRemoval: async () => {
-                    payload = await deleteWorkflowFolderOnDisk(folderId, { deleteContents: true });
-                    return payload?.deleted || [];
-                }
+            const removal = await deleteWorkflowTabs(workflowNames, async () => {
+                payload = await deleteWorkflowFolderOnDisk(folderId, { deleteContents: true });
+                return payload?.deleted || [];
             });
             removedNames = removal.removedNames;
         } else {
@@ -2347,6 +2351,27 @@ export function createWorkflowManagerApi({
         return true;
     }
 
+    async function deleteWorkflowTabs(names, persistRemoval) {
+        const result = await withWorkflowClose(async () => {
+            const tabs = names.map(name => getWorkflowTab(name)).filter(Boolean);
+            if (tabs.some(isWorkflowRunning)) {
+                showToast('所选工作流正在运行，请停止后再删除', 'warning');
+                return false;
+            }
+            const ids = tabs.map(tab => tab.workflowId);
+            ids.forEach(id => deletingWorkflows.add(id));
+            try {
+                // A confirmed deletion may discard pending edits. Wait for writes
+                // already in flight so they cannot recreate the deleted file.
+                await Promise.allSettled(ids.map(id => workflowWriteQueues.get(id)));
+                return await removeWorkflowTabsNow(names, { persistRemoval });
+            } finally {
+                ids.forEach(id => deletingWorkflows.delete(id));
+            }
+        });
+        return result || { complete: false, removedNames: [] };
+    }
+
     async function removeWorkflowTabs(names, options = {}) {
         const body = documentRef.body;
         const previousInert = body?.inert;
@@ -2415,7 +2440,7 @@ export function createWorkflowManagerApi({
                 return true;
             },
             persistRemoval,
-            releaseTab: releaseWorkflowTabMemory
+            releaseTab: persistRemoval ? undefined : releaseWorkflowTabMemory
         });
         if (!result.removed) {
             if (createdFallback && !result.activated && !fallbackCleaned) {
@@ -2426,7 +2451,13 @@ export function createWorkflowManagerApi({
             return result;
         }
 
-        state.workflowTabs = result.tabs;
+        if (persistRemoval) {
+            const removedIds = workflowDesk.snapshot().open.filter(record => result.removedNames.includes(record.label))
+                .map(record => record.workflowId);
+            await workflowDesk.workflows(removedIds).close();
+        } else {
+            state.workflowTabs = result.tabs;
+        }
         if (createdFallback) await saveWorkflowToFile(fallbackTab.name, fallbackTab.data);
         renderWorkflowList();
         scheduleSave({ dirty: false });
@@ -2942,14 +2973,12 @@ export function createWorkflowManagerApi({
             if (!discardConfirmed) return false;
         }
 
-        const removal = await removeWorkflowTabs(names, {
-            persistRemoval: async (targetNames) => {
-                const deletedNames = [];
-                for (const name of targetNames) {
-                    if (await deleteWorkflowFile(name)) deletedNames.push(name);
-                }
-                return deletedNames;
+        const removal = await deleteWorkflowTabs(names, async (targetNames) => {
+            const deletedNames = [];
+            for (const name of targetNames) {
+                if (await deleteWorkflowFile(name)) deletedNames.push(name);
             }
+            return deletedNames;
         });
         const deletedNames = removal.removedNames;
         if (deletedNames.length === 0) return false;
@@ -2985,9 +3014,7 @@ export function createWorkflowManagerApi({
             if (!discardConfirmed) return false;
         }
 
-        const removal = await removeWorkflowTabs([name], {
-            persistRemoval: async () => (await deleteWorkflowFile(name)) ? [name] : []
-        });
+        const removal = await deleteWorkflowTabs([name], async () => (await deleteWorkflowFile(name)) ? [name] : []);
         if (removal.complete) {
             removeDeletedWorkflowMetadata(removal.removedNames);
             removeWorkflowEntriesFromCache([name]);
@@ -3230,7 +3257,7 @@ export function createWorkflowManagerApi({
     let closingWorkflows = false;
     async function withWorkflowClose(action) {
         if (closingWorkflows || state.isRunStarting || state.canvasPlanApplying || state.historyTransitionInProgress) {
-            showToast('工作流正在提交，请稍后关闭', 'warning');
+            showToast('工作流正在提交，请稍后再试', 'warning');
             return false;
         }
         closingWorkflows = true;

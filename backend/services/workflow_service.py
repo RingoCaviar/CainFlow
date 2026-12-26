@@ -13,6 +13,10 @@ _workflow_write_lock = threading.RLock()
 MCP_WRITE_REVISION = 'canvasMcpWriteRevision'
 
 
+class WorkflowIdentityConflict(RuntimeError):
+    pass
+
+
 @contextmanager
 def _workflow_cross_process_lock(workflows_dir):
     os.makedirs(workflows_dir, exist_ok=True)
@@ -203,25 +207,28 @@ def rename_workflow(old_name, new_name):
     return True
 
 
-def delete_workflow(name):
+def delete_workflow(name, *, expected_workflow_id=None):
     filepath = get_safe_path(name)
     if not filepath:
         return False
     with lock_workflow_files():
         if not os.path.exists(filepath):
             return False
-        workflow_id = _read_deleted_workflow_id(filepath)
+        workflow_id = _read_deleted_workflow_id(filepath, expected_workflow_id)
         os.remove(filepath)
     _clear_deleted_snapshots([workflow_id])
     return True
 
 
-def _read_deleted_workflow_id(filepath):
+def _read_deleted_workflow_id(filepath, expected_id=None):
     try:
         with open(filepath, 'rb') as file:
-            return _workflow_document(file.read()).get('workflowId')
+            workflow_id = _workflow_document(file.read()).get('workflowId')
     except (OSError, ValueError):
         return None
+    if expected_id and workflow_id and workflow_id != expected_id:
+        raise WorkflowIdentityConflict('磁盘上的工作流已更换，请重新加载后再删除')
+    return workflow_id
 
 
 def _clear_deleted_snapshots(workflow_ids):
@@ -264,7 +271,7 @@ def rename_workflow_folder(old_name, new_name):
         return {'moved': moved}
 
 
-def delete_workflow_folder(name, delete_contents=False):
+def delete_workflow_folder(name, delete_contents=False, *, expected_workflow_ids=None):
     folderpath = get_safe_folder_path(name)
     if not folderpath:
         return None
@@ -274,7 +281,9 @@ def delete_workflow_folder(name, delete_contents=False):
         workflow_files = _collect_workflow_files_under(folderpath)
         workflow_names = [_workflow_name_from_file(filepath) for filepath in workflow_files]
         if delete_contents:
-            workflow_ids = [_read_deleted_workflow_id(filepath) for filepath in workflow_files]
+            expected_ids = expected_workflow_ids or {}
+            workflow_ids = [_read_deleted_workflow_id(filepath, expected_ids.get(workflow_name))
+                            for filepath, workflow_name in zip(workflow_files, workflow_names)]
             shutil.rmtree(folderpath)
         else:
             moved = []
