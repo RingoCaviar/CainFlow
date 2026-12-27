@@ -80,7 +80,7 @@
     border-color: color-mix(in srgb, var(--accent-red) 65%, var(--border-color));
 }
 
-/* 鸟瞰 LOD（缩放 < 50%）：隐藏微小缎带，节点切换为高对比语义状态图标卡，连线启用 non-scaling-stroke */
+/* 鸟瞰 LOD（缩放 < 50%）：仅显示执行状态图标，连线启用 non-scaling-stroke */
 .node-lod-status-card {
     display: none;
 }
@@ -97,29 +97,16 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    max-width: 140%;
-    padding: 6px 14px;
-    border-radius: 999px;
+    width: 40px;
+    height: 40px;
+    font-size: 28px;
+    line-height: 1;
+    border-radius: 50%;
     border: 2px solid currentColor;
     background: var(--bg-card);
     color: var(--text-primary);
     pointer-events: none;
     z-index: 8;
-}
-
-.canvas-lod-birdseye .node-lod-status-card__icon {
-    font-size: 28px;
-    line-height: 1;
-}
-
-.canvas-lod-birdseye .node-lod-status-card__title {
-    font-size: 14px;
-    font-weight: 700;
-    max-width: 90%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 .canvas-lod-birdseye .node-lod-status-card[data-state="running"] { color: var(--text-link, var(--accent-blue)); }

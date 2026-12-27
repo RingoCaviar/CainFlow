@@ -77,20 +77,19 @@ function syncNodeRibbon(node, visualState, meta, documentRef) {
 
 function syncNodeLodCard(node, visualState, meta, documentRef) {
     let lodCard = node.el.querySelector(':scope > .node-lod-status-card');
+    if (visualState === NODE_VISUAL_STATES.IDLE) {
+        lodCard?.remove();
+        return;
+    }
+    if (lodCard?.dataset.state === visualState) return;
     if (!lodCard) {
         lodCard = documentRef.createElement('div');
         lodCard.className = 'node-lod-status-card';
         lodCard.setAttribute('aria-hidden', 'true');
         node.el.append(lodCard);
     }
-    const title = node.customTitle || node.defaultTitle || node.type;
-    const signature = `${visualState}|${title}`;
-    if (lodCard.dataset.renderSig === signature) return;
-    lodCard.dataset.renderSig = signature;
     lodCard.dataset.state = visualState;
-    lodCard.innerHTML = `<span class="node-lod-status-card__icon">${meta ? meta.icon : '○'}</span>`
-        + '<span class="node-lod-status-card__title"></span>';
-    lodCard.querySelector('.node-lod-status-card__title').textContent = title;
+    lodCard.textContent = meta?.icon ?? '○';
 }
 
 function renderBadgeGroup(documentRef, { text, className }) {
@@ -197,7 +196,7 @@ export function createExecutionVisualsController({
             }
         );
 
-        // 1. Update node external ribbons + birdseye LOD summary cards (skip DOM writes if unchanged)
+        // 1. Update node external ribbons and birdseye status icons.
         for (const [id, node] of state.nodes.entries()) {
             if (!node?.el) continue;
             const visualState = nodeVisualStates.get(id) || NODE_VISUAL_STATES.IDLE;

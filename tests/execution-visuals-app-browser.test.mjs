@@ -11,7 +11,7 @@ const visualSession = {
     nodes: [
         { id: 'n_pruned_src', type: 'Text', x: 40, y: 120, text: 'upstream' },
         { id: 'n_frozen', type: 'TextChat', x: 380, y: 120, executionMode: 'freeze', isSucceeded: true, lastText: 'locked', apiConfigId: 'chat', providerId: 'p' },
-        { id: 'n_bypass', type: 'Text', x: 720, y: 120, executionMode: 'bypass', text: 'skip' },
+        { id: 'n_bypass', type: 'Text', x: 720, y: 120, executionMode: 'bypass', customTitle: '直通文本', text: 'skip' },
         { id: 'n_idle', type: 'Text', x: 1060, y: 120, text: 'idle' },
         { id: 'n_disabled', type: 'Text', x: 40, y: 420, executionMode: 'disabled', text: 'off' },
         { id: 'n_unconnected', type: 'Text', x: 380, y: 420, executionMode: 'bypass', text: 'unconnected' }
@@ -222,12 +222,25 @@ test('Variant B renders external top ribbons, port-aligned Bypass bridges, edge 
         assert.equal(await app.evaluate(endpointsMatch), true, 'bridge stays attached at birdseye zoom');
         const lodMetrics = await app.evaluate(`(() => {
             const ribbonDisplay = getComputedStyle(document.querySelector('#n_bypass > .node-execution-ribbon')).display;
-            const lodDisplay = getComputedStyle(document.querySelector('#n_frozen > .node-lod-status-card')).display;
+            const frozen = document.querySelector('#n_frozen > .node-lod-status-card');
+            const bypass = document.querySelector('#n_bypass > .node-lod-status-card');
+            const idle = document.querySelector('#n_idle > .node-lod-status-card');
             const vectorEffect = getComputedStyle(document.querySelector('#connections-svg path[data-conn-id="e_pruned"]')).vectorEffect;
-            return { ribbonDisplay, lodDisplay, vectorEffect };
+            return {
+                ribbonDisplay, vectorEffect,
+                lodDisplay: getComputedStyle(frozen).display,
+                frozenIcon: frozen.textContent,
+                bypassIcon: bypass.textContent,
+                hasIdleBadge: Boolean(idle),
+                title: document.querySelector('#n_bypass .node-title').textContent
+            };
         })()`);
         assert.equal(lodMetrics.ribbonDisplay, 'none', 'tiny ribbon hidden at birdseye zoom');
-        assert.equal(lodMetrics.lodDisplay, 'flex', 'LOD icon summary card shown at birdseye zoom');
+        assert.equal(lodMetrics.lodDisplay, 'flex', 'status icon shown at birdseye zoom');
+        assert.equal(lodMetrics.frozenIcon, '○', 'omit the default node name');
+        assert.equal(lodMetrics.bypassIcon, '↷', 'omit the custom node name');
+        assert.equal(lodMetrics.hasIdleBadge, false, 'idle nodes need no placeholder');
+        assert.equal(lodMetrics.title, '直通文本', 'keep the original node title');
         assert.equal(lodMetrics.vectorEffect, 'non-scaling-stroke', 'wires keep readable stroke width at birdseye zoom');
 
         // 5. Disabling decorative animations stops pulse overlays without hiding ribbons/badges
