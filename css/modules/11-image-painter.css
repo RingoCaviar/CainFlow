@@ -140,12 +140,26 @@
     background-size: 100% 100%, 100% 100%, var(--painter-board-check-size) var(--painter-board-check-size);
 }
 
-#painter-canvas {
+.painter-layer {
     position: absolute;
     inset: 0 auto auto 0;
     display: block;
-    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.24);
+    max-width: none;
+    max-height: none;
+    transform-origin: 0 0;
     cursor: crosshair;
+}
+
+.painter-composited > .painter-layer {
+    will-change: transform;
+}
+
+.painter-source {
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.24);
+}
+
+.painter-layer[hidden] {
+    display: none;
 }
 
 .painter-floating-actions {

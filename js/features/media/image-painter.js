@@ -1,4 +1,5 @@
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
+import { createPainterLayers } from './image-painter-layers.js';
 /**
  * 提供图片绘制与编辑器能力，负责画布绘制、结果回写与图片覆盖保存。
  */
@@ -53,7 +54,9 @@ export function createImagePainterApi({
                 </div>
             </div>
             <div class="painter-canvas-container">
-                <canvas id="painter-canvas"></canvas>
+                <img class="painter-layer painter-source" alt="" draggable="false" crossorigin="anonymous">
+                <canvas class="painter-layer" id="painter-canvas"></canvas>
+                <canvas class="painter-layer painter-draft" aria-hidden="true"></canvas>
             </div>
             <div class="painter-color-panel" id="color-picker-panel" role="group" aria-label="自定义颜色">
                 <canvas id="hue-wheel" class="painter-hue-canvas" role="slider" tabindex="0" aria-label="色相" aria-valuemin="0" aria-valuemax="359" aria-valuenow="190"></canvas>
@@ -86,9 +89,12 @@ export function createImagePainterApi({
         </div>`;
 
         documentRef.body.appendChild(overlay);
-        const canvas = overlay.querySelector('#painter-canvas');
-        const ctx = canvas.getContext('2d');
         const container = overlay.querySelector('.painter-canvas-container');
+        const img = container.querySelector('.painter-source');
+        const canvas = container.querySelector('#painter-canvas');
+        const draft = container.querySelector('.painter-draft');
+        const layers = createPainterLayers(img, canvas, draft);
+        container.classList.toggle('painter-composited', state.canvasGpuAccelerationEnabled !== false);
         const undoBtn = overlay.querySelector('#painter-undo');
         if (saveCopy) {
             const button = overlay.querySelector('#painter-save');
@@ -96,10 +102,10 @@ export function createImagePainterApi({
             button.setAttribute('aria-label', saveLabel);
         }
 
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.src = src;
-
+        let viewFrame = null;
+        let strokeFrame = null;
+        let strokeRect = null;
+        let ready = false;
         let scale = 1;
         let offsetX = 0;
         let offsetY = 0;
@@ -109,7 +115,6 @@ export function createImagePainterApi({
         let isDrawing = false;
         let isPanning = false;
         let startPan = { x: 0, y: 0 };
-        let shapes = [];
         let currentShape = null;
         const sizeSlider = overlay.querySelector('#painter-size-slider');
         const sizeValue = overlay.querySelector('#painter-size-value');
@@ -124,84 +129,42 @@ export function createImagePainterApi({
         }
 
         function resetView() {
+            viewFrame = null;
+            if (!img.naturalWidth || !overlay.isConnected) return;
             const rect = container.getBoundingClientRect();
             if (rect.width === 0 || rect.height === 0) {
-                requestAnimationFrameRef(resetView);
+                viewFrame = requestAnimationFrameRef(resetView);
                 return;
             }
             const padding = Math.min(100, rect.width * 0.25, rect.height * 0.25);
-            const nextScale = Math.min((rect.width - padding) / img.width, (rect.height - padding) / img.height);
-            scale = nextScale;
-            offsetX = (rect.width - img.width * scale) / 2;
-            offsetY = (rect.height - img.height * scale) / 2;
-            render();
+            scale = Math.min((rect.width - padding) / canvas.width, (rect.height - padding) / canvas.height);
+            offsetX = (rect.width - canvas.width * scale) / 2;
+            offsetY = (rect.height - canvas.height * scale) / 2;
+            updateView();
+            ready = true;
         }
 
         img.onload = () => {
-            canvas.width = img.width;
-            canvas.height = img.height;
-            requestAnimationFrameRef(() => {
-                resetView();
-                setTimeout(resetView, 100);
-            });
+            layers.initialize();
+            onResize();
         };
+        img.src = src;
 
         function onResize() {
-            if (documentRef.body.contains(overlay)) resetView();
+            if (viewFrame === null) viewFrame = requestAnimationFrameRef(resetView);
         }
 
         windowRef.addEventListener('resize', onResize);
 
-        function render() {
-            if (!img.naturalWidth) return;
-            ctx.setTransform(1, 0, 0, 1, 0, 0);
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            ctx.drawImage(img, 0, 0);
-
-            ctx.lineCap = 'round';
-            ctx.lineJoin = 'round';
-
-            shapes.forEach((shape) => drawShape(shape));
-            if (currentShape) drawShape(currentShape);
-
-            canvas.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${scale})`;
-            canvas.style.transformOrigin = '0 0';
-            undoBtn.disabled = shapes.length === 0;
+        function updateView() {
+            strokeRect = null;
+            const transform = `translate(${offsetX}px, ${offsetY}px) scale(${scale})`;
+            img.style.transform = canvas.style.transform = draft.style.transform = transform;
         }
 
-        function drawShape(shape) {
-            ctx.beginPath();
-            ctx.strokeStyle = shape.color || currentColor;
-            ctx.lineWidth = shape.strokeWidth || 4;
-
-            if (shape.type === 'pen') {
-                if (shape.points.length < 2) return;
-                ctx.moveTo(shape.points[0].x, shape.points[0].y);
-                for (let i = 1; i < shape.points.length; i++) ctx.lineTo(shape.points[i].x, shape.points[i].y);
-                ctx.stroke();
-            } else if (shape.type === 'line') {
-                ctx.moveTo(shape.start.x, shape.start.y);
-                ctx.lineTo(shape.end.x, shape.end.y);
-                ctx.stroke();
-            } else if (shape.type === 'arrow') {
-                const h = 20;
-                const a = Math.atan2(shape.end.y - shape.start.y, shape.end.x - shape.start.x);
-                ctx.moveTo(shape.start.x, shape.start.y);
-                ctx.lineTo(shape.end.x, shape.end.y);
-                ctx.stroke();
-                ctx.beginPath();
-                ctx.moveTo(shape.end.x, shape.end.y);
-                ctx.lineTo(shape.end.x - h * Math.cos(a - Math.PI / 6), shape.end.y - h * Math.sin(a - Math.PI / 6));
-                ctx.moveTo(shape.end.x, shape.end.y);
-                ctx.lineTo(shape.end.x - h * Math.cos(a + Math.PI / 6), shape.end.y - h * Math.sin(a + Math.PI / 6));
-                ctx.stroke();
-            } else if (shape.type === 'rect') {
-                ctx.strokeRect(shape.start.x, shape.start.y, shape.end.x - shape.start.x, shape.end.y - shape.start.y);
-            } else if (shape.type === 'circle') {
-                const r = Math.sqrt(Math.pow(shape.end.x - shape.start.x, 2) + Math.pow(shape.end.y - shape.start.y, 2));
-                ctx.arc(shape.start.x, shape.start.y, r, 0, 2 * Math.PI);
-                ctx.stroke();
-            }
+        function previewStroke() {
+            strokeFrame = null;
+            if (currentShape) layers.preview(currentShape);
         }
 
         let hsb_h = 190;
@@ -253,7 +216,6 @@ export function createImagePainterApi({
             hueWheel.setAttribute('aria-valuenow', String(Math.floor(hsb_h)));
             overlay.querySelector('#s-val').textContent = `${Math.round(hsb_s)}%`;
             overlay.querySelector('#b-val').textContent = `${Math.round(hsb_b)}%`;
-            render();
         }
 
         function initHueWheel() {
@@ -341,12 +303,13 @@ export function createImagePainterApi({
         });
 
         function getPos(e) {
-            const rect = canvas.getBoundingClientRect();
-            return { x: (e.clientX - rect.left) / scale, y: (e.clientY - rect.top) / scale };
+            strokeRect ??= canvas.getBoundingClientRect();
+            return { x: (e.clientX - strokeRect.left) / scale, y: (e.clientY - strokeRect.top) / scale };
         }
 
         const onWheel = (e) => {
             e.preventDefault();
+            if (!ready) return;
             const nz = Math.max(0.05, Math.min(50, scale * (e.deltaY > 0 ? 0.9 : 1.1)));
             const rect = container.getBoundingClientRect();
             const cx = e.clientX - rect.left;
@@ -354,10 +317,11 @@ export function createImagePainterApi({
             offsetX = cx - (cx - offsetX) * (nz / scale);
             offsetY = cy - (cy - offsetY) * (nz / scale);
             scale = nz;
-            render();
+            updateView();
         };
 
         const onMouseDown = (e) => {
+            if (!ready || saving || isDrawing || isPanning) return;
             if (e.button === 1 || (e.button === 0 && e.altKey)) {
                 isPanning = true;
                 startPan = { x: e.clientX - offsetX, y: e.clientY - offsetY };
@@ -377,12 +341,12 @@ export function createImagePainterApi({
             if (isPanning) {
                 offsetX = e.clientX - startPan.x;
                 offsetY = e.clientY - startPan.y;
-                render();
+                updateView();
             } else if (isDrawing) {
                 const p = getPos(e);
-                if (currentTool === 'pen') currentShape.points.push(p);
+                if (currentShape.type === 'pen') currentShape.points.push(p);
                 else currentShape.end = p;
-                render();
+                if (strokeFrame === null) strokeFrame = requestAnimationFrameRef(previewStroke);
             }
         };
 
@@ -392,12 +356,12 @@ export function createImagePainterApi({
                 container.style.cursor = 'crosshair';
             } else if (isDrawing) {
                 isDrawing = false;
-                if (currentShape) {
-                    shapes.push(currentShape);
-                    if (shapes.length > 20) shapes.shift();
-                }
+                if (strokeFrame !== null) windowRef.cancelAnimationFrame(strokeFrame);
+                strokeFrame = null;
+                layers.commit(currentShape);
                 currentShape = null;
-                render();
+                strokeRect = null;
+                undoBtn.disabled = false;
             }
         };
 
@@ -424,16 +388,19 @@ export function createImagePainterApi({
         updateStrokeSize(currentStrokeWidth);
 
         function undo() {
-            if (shapes.length > 0) {
-                shapes.pop();
-                render();
-            }
+            if (!saving) undoBtn.disabled = !layers.undo();
         }
 
         function cleanup() {
+            img.onload = null;
+            if (viewFrame !== null) windowRef.cancelAnimationFrame(viewFrame);
+            if (strokeFrame !== null) windowRef.cancelAnimationFrame(strokeFrame);
             overlay.classList.remove('active');
             documentRef.body?.classList.remove('preview-active');
-            const removeOverlay = () => overlay.remove();
+            const removeOverlay = () => {
+                overlay.remove();
+                layers.dispose();
+            };
             const fade = overlay.getAnimations?.().find(animation => animation.transitionProperty === 'opacity');
             if (fade) fade.finished.then(removeOverlay, removeOverlay);
             else removeOverlay();
@@ -445,15 +412,11 @@ export function createImagePainterApi({
 
         let saving = false;
         async function save() {
-            if (saving || !img.complete || !img.naturalWidth) return;
+            if (saving || !ready) return;
+            if (isDrawing) onMouseUp();
             saving = true;
             try {
-                ctx.setTransform(1, 0, 0, 1, 0, 0);
-                ctx.clearRect(0, 0, canvas.width, canvas.height);
-                ctx.drawImage(img, 0, 0);
-                shapes.forEach((shape) => drawShape(shape));
-
-                const data = canvas.toDataURL('image/png');
+                const data = await layers.exportPng();
                 if (saveCopy) {
                     await saveCopy(data);
                     cleanup();
