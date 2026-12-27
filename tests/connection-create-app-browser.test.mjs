@@ -300,11 +300,16 @@ for (const type of allTypes) for (const direction of ['input', 'output']) {
         await withAppBrowser({ ...matrixSession, nodes: [...protectedNodes, { id: 'source', type, x: direction === 'output' ? 60 : 620, y: 260, ...dynamicData[type] }] }, async app => {
             const ports = await app.evaluate(`[...document.querySelectorAll('#source .node-port[data-direction="${direction}"]')].filter(p=>!p.classList.contains('hidden')&&p.offsetHeight>0).map(p=>({name:p.dataset.port,type:p.dataset.type}))`);
             assert.ok(ports.length > 0, `${type} exposes ${direction} ports`);
+            if (direction === 'input' && type === 'ImageGenerate') {
+                assert.ok(ports.some(port => port.name === 'mask' && port.type === 'image'), 'the mask has its own visible image input');
+            }
             let checked = 0;
             for (const port of ports) {
                 const selector = `#source .node-port[data-direction="${direction}"][data-port="${port.name}"] .port-dot`;
                 const expected = direction === 'input' && type === 'ImageGenerate' && port.name === 'auto'
                     ? allTypes.filter(type => type !== 'VideoGenerate')
+                    // A blank node cannot supply the one existing image required by a mask.
+                    : direction === 'input' && type === 'ImageGenerate' && port.name === 'mask' ? []
                     : direction === 'input' && type === 'ImageSave' && port.name === 'auto' ? [...new Set([...outputCandidates.image, ...outputCandidates.video])]
                     : direction === 'input' && type === 'ECommerceImageSet' && port.name === 'auto' ? [...outputCandidates.image, ...outputCandidates.style]
                     : direction === 'input' && ['ImagePreview', 'ImageResize', 'ColorReset', 'ImageCompare', 'ImageMerge', 'CameraControl', 'ProductRetouch'].includes(type) && port.name === 'auto' ? outputCandidates.image
@@ -315,6 +320,7 @@ for (const type of allTypes) for (const direction of ['input', 'output']) {
                     assert.equal(await app.evaluate("document.getElementById('connection-create-popup').classList.contains('hidden')"), true,
                         `${type}.${port.name} has no compatible node to create from an empty canvas drop`);
                     assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer > .node').length"), 4);
+                    assert.deepEqual(await savedConnectionRecords(app, 2), retained, `${type}.${port.name} preserves reference order`);
                     continue;
                 }
                 // Check the whole menu, then create one target per port. Style has
