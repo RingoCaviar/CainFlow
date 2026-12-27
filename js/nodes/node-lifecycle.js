@@ -1572,6 +1572,7 @@ export function createNodeLifecycleApi({
         if (restoredMediaAssetKeys.length > 0) {
             nodeData.data.mediaAssetKeys = restoredMediaAssetKeys.slice();
             nodeData.data.imageAssetKey = restoredMediaAssetKeys[0];
+            if (effectiveRestoreData.imageOutputEdited === true) nodeData.editedImageOutput = restoredMediaAssetKeys.join('|');
             if (normalizedType === 'ImageImport') {
                 nodeData.imageImportAssetKey = restoredMediaAssetKeys[0];
                 nodeData.data.imageImportAssetKey = restoredMediaAssetKeys[0];

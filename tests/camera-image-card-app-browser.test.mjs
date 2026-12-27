@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
-import { checkNodeImagePreview } from './helpers/image-first-integrated-fixture.mjs';
+import { checkNodeImagePreview, checkNodePreviewActions, cropCenterHalf, nativeClick } from './helpers/image-first-integrated-fixture.mjs';
 
 const camera = { id: 'camera-card', type: 'CameraControl', x: 610, y: 40, width: 400, height: 350, userResized: true,
     customTitle: '保留视角标题', pitch: 23, yaw: -47, distance: 7.2, fov: 66, roll: -9, cameraViewMode: 'thirdPerson' };
@@ -65,10 +65,20 @@ test('the lower panel delegates to the original camera editor and preserves all 
         await app.waitFor("document.querySelector('#camera-card-camera-preview img')?.naturalWidth>0");
         assert.equal(await app.evaluate("getComputedStyle(document.querySelector('#camera-card-camera-preview img')).objectFit"), 'contain');
         await checkNodeImagePreview(app, '#camera-card-camera-preview');
+        await nativeClick(app, '#camera-card-camera-preview', { count: 2 });
+        await app.waitFor("document.querySelector('.fullscreen-overlay img')?.naturalWidth > 0");
+        const width = await app.evaluate("document.querySelector('.fullscreen-overlay img').naturalWidth");
+        await checkNodePreviewActions(app);
+        await cropCenterHalf(app);
+        const cropped = `Math.abs(document.querySelector('#camera-card-camera-preview img')?.naturalWidth - ${width / 2}) <= 2`;
+        await app.waitFor(cropped);
+        await nativeClick(app, '.fullscreen-close');
+        assert.equal(await app.evaluate("document.querySelectorAll('.node-import').length"), 1);
         await open(app);
         assert.match(await summary(app), /yaw 73°.*pitch -15°.*distance 4\.6.*FOV 85°.*roll 17°/);
         await app.waitFor("fetch('/api/storage/documents/session').then(response=>response.json()).then(record=>{const node=record.value?.nodes.find(node=>node.id==='camera-card');return node?.yaw===73 && node?.roll===17 && node?.cameraViewMode==='firstPerson' && !!node?.cameraPreviewImage})");
         await reloadAppBrowser(app);
+        await app.waitFor(cropped);
         await open(app);
         assert.match(await summary(app), /yaw 73°.*pitch -15°.*distance 4\.6.*FOV 85°.*roll 17°/);
         assert.deepEqual((await geometry(app)).slice(0, 3), ['610px', '40px', 400]);

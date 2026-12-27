@@ -2,8 +2,8 @@ import test from 'node:test';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { withAppBrowser, delay } from './helpers/app-browser.mjs';
-import { checkNodePreviewActions, cropCenterHalf } from './helpers/image-first-integrated-fixture.mjs';
+import { withAppBrowser, delay, waitForAutosave, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { checkNodePreviewActions, cropCenterHalf, saved } from './helpers/image-first-integrated-fixture.mjs';
 
 const image = 'data:image/png;base64,' + (await readFile(new URL('./fixtures/reference-orange.png', import.meta.url))).toString('base64');
 const configuration = {
@@ -32,9 +32,23 @@ async function importImage(app) {
     await app.waitFor("document.querySelector('#media-import-drop img')?.naturalWidth>0");
 }
 
-test('cropping an uploaded copy updates its own original and keeps the viewer open', async () => {
+test('cropping an uploaded image keeps the viewer open and leaves a manually pasted node unchanged', async () => {
     await withAppBrowser({ ...configuration, nodes: [{ id: 'media-import', type: 'ImageImport', x: 90, y: 90 }], connections: [] }, async app => {
         await importImage(app);
+        await app.evaluate(`(() => {
+            const invoke = (id, action) => {
+                document.getElementById(id).dispatchEvent(new MouseEvent('contextmenu', {
+                    bubbles: true, cancelable: true, clientX: 800, clientY: 450
+                }));
+                document.getElementById('context-menu-' + action + '-nodes').click();
+            };
+            invoke('media-import', 'copy');
+            invoke('canvas-container', 'paste');
+        })()`);
+        await app.waitFor("document.querySelector('.node-import:not(#media-import) .file-drop-zone img')?.naturalWidth > 0");
+        await waitForAutosave(app);
+        const copy = (await saved(app)).nodes.find(node => node.id !== 'media-import');
+        assert.equal(copy.mediaAssetKeys.length, 1);
         await click(app, '#media-import-drop', 2);
         await app.waitFor("document.querySelector('.fullscreen-overlay.active img')?.naturalWidth === 1024");
         await checkNodePreviewActions(app);
@@ -42,9 +56,18 @@ test('cropping an uploaded copy updates its own original and keeps the viewer op
         const cropped = "Math.abs(document.querySelector('.fullscreen-overlay img')?.naturalWidth - 512) <= 2";
         await app.waitFor(cropped);
         await click(app, '.fullscreen-close');
+        await waitForAutosave(app);
+        await reloadAppBrowser(app);
+        await app.waitFor("document.querySelector('#media-import-drop img')?.naturalWidth > 0");
         await click(app, '#media-import-drop', 2);
         await app.waitFor(cropped);
-        assert.equal(await app.evaluate("document.querySelectorAll('.node-import').length"), 1);
+        const { nodes } = await saved(app);
+        assert.equal(nodes.length, 2);
+        assert.deepEqual(nodes.find(node => node.id === copy.id).mediaAssetKeys, copy.mediaAssetKeys);
+        assert.notDeepEqual(nodes.find(node => node.id === 'media-import').mediaAssetKeys, copy.mediaAssetKeys);
+        await click(app, '.fullscreen-close');
+        await click(app, '#' + copy.id + '-drop', 2);
+        await app.waitFor("document.querySelector('.fullscreen-overlay.active img')?.naturalWidth === 1024");
     });
 });
 

@@ -2,6 +2,7 @@ import { prependMenuIcon } from '../ui/context-menu-icons.js';
 import { getMimeFromDataUri, resolveSaveFilename } from '../../core/save-filename.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 import { downloadPreviewImage } from './preview-image-download.js';
+import { commercePreviewPositions, saveEditedImageOutput } from './image-painter-output.js';
 import { beginPreviewAction } from './preview-action-status.js';
 import { isOriginalFileUrl } from '../workflow/file-import.js';
 import { createImagePreviewBatchNavigation } from '../../nodes/image-preview-batch-navigation.js';
@@ -125,7 +126,6 @@ export function createMediaControllerApi({
     syncClonesFromSource = () => {},
     openImagePainter,
     resolveEditSource = source => source,
-    saveEditedCopy,
     getHistory = async () => [],
     getHistoryMetadata = null,
     getHistoryEntry = null,
@@ -418,7 +418,7 @@ export function createMediaControllerApi({
     function persistImageImportData(nodeId, node, imageData, beforePublish) {
         const writeToken = (parseInt(node.imageImportWriteToken || '0', 10) || 0) + 1;
         node.imageImportWriteToken = writeToken;
-        clearStaleImageImportAssetState(node);
+        if (!beforePublish) clearStaleImageImportAssetState(node);
 
         const write = (async () => {
             const workflowId = getActiveWorkflowId();
@@ -2252,6 +2252,12 @@ export function createMediaControllerApi({
         }
     }
 
+    // A restore pass must not replay an unchanged input over a manual edit. A new
+    // output has a different reference list and resumes normal automatic refresh.
+    function hasEditedImageOutput(node) {
+        return node?.editedImageOutput && node.editedImageOutput === getNodeMediaAssetKeys(node).join('|');
+    }
+
     async function refreshDependentImageResizePreviews(sourceNodeId, options = {}, visited = options.visited ?? new Set()) {
         if (visited.has(sourceNodeId)) return;
         visited.add(sourceNodeId);
@@ -2282,6 +2288,12 @@ export function createMediaControllerApi({
             if (!node) continue;
             if (node.enabled === false) {
                 await refreshDependentImageResizePreviews(nodeId, { ...options, sourceImage: null }, visited);
+                continue;
+            }
+            if (options.preserveEdits && hasEditedImageOutput(node)) {
+                const next = { ...options };
+                delete next.sourceImage;
+                await refreshDependentImageResizePreviews(nodeId, next, visited);
                 continue;
             }
 
@@ -2363,7 +2375,11 @@ export function createMediaControllerApi({
         const processingTypes = ['ImageResize', 'ColorReset', 'ImageCompare', 'ImageMerge'];
         const nodeIds = Array.from(state.nodes.values()).filter(node => processingTypes.includes(node.type)).map(node => node.id);
         await refreshImageChains(nodeIds, async (nodeId, visited) => {
-            const pass = { ...options, visited };
+            const pass = { ...options, visited, preserveEdits: true };
+            if (hasEditedImageOutput(getNodeById(nodeId))) {
+                await refreshDependentImageResizePreviews(nodeId, pass);
+                return;
+            }
             const type = getNodeById(nodeId)?.type;
             if (type === 'ImageCompare' || type === 'ImageMerge') {
                 if (type === 'ImageMerge') await syncImageMergeNode(nodeId);
@@ -2388,10 +2404,12 @@ export function createMediaControllerApi({
             const incomingImage = state.connections.find(edge => edge.to?.nodeId === node.id && edge.to.port === 'image');
             const incomingVideo = state.connections.find(edge => edge.to?.nodeId === node.id && edge.to.port === 'video');
             const imageSource = getNodeById(incomingImage?.from?.nodeId), videoSource = getNodeById(incomingVideo?.from?.nodeId);
-            const images = imageSource?.enabled !== false && imageSource ? await getNodeOutputImageListAsync(imageSource) : [];
+            const images = !hasEditedImageOutput(node) && imageSource?.enabled !== false && imageSource
+                ? await getNodeOutputImageListAsync(imageSource) : [];
             if (getNodeById(node.id) !== node) continue;
             const videos = videoSource?.enabled !== false && videoSource ? getStoredSaveVideos(videoSource) : [];
-            await syncImageSaveNode(node.id, { images, videos });
+            if (!hasEditedImageOutput(node)) await syncImageSaveNode(node.id, { images, videos });
+            else if (videos.length) await syncImageSaveNode(node.id, { videos });
         }
 
         const sourceNodeIds = Array.from(state.nodes.values())
@@ -2403,7 +2421,7 @@ export function createMediaControllerApi({
             .map((node) => node.id);
 
         await refreshImageChains(sourceNodeIds, (nodeId, visited) =>
-            refreshDependentImageResizePreviews(nodeId, options, visited));
+            refreshDependentImageResizePreviews(nodeId, { ...options, preserveEdits: true }, visited));
         scheduleDisplayImageMemorySweep({ restoreLimit: displayImageMemoryManager.maxRestorePerSweep });
     }
 
@@ -4003,10 +4021,82 @@ export function createMediaControllerApi({
         img.style.transformOrigin = 'center center';
     }
 
+    function createPreviewImageEditor(node, images, positions) {
+        const { id, type } = node;
+        const workflowId = getActiveWorkflowId();
+        if (type === 'ECommerceImageSet') positions = commercePreviewPositions(getNodeMediaAssetKeys(node), images);
+        const sourceVersion = () => {
+            if (type === 'CameraControl') return node.data.cameraPreviewImage;
+            if (type === 'ImageImport' && node.importMode === 'original') return node.fileImport;
+            if (type === 'ImageImport' && node.importMode === 'url') return node.imageUrl;
+            return getNodeMediaAssetKeys(node).join('|') || getCanonicalImageList(node)[0];
+        };
+        let version = sourceVersion();
+        return async (index, dataUrl, isSelected = () => true) => {
+            const expectedVersion = version;
+            const isCurrent = () => getNodeById(id) === node && getActiveWorkflowId() === workflowId
+                && !isNodeRunning(id) && !node.isClone && node.enabled !== false
+                && sourceVersion() === expectedVersion && isSelected();
+            if (!isCurrent() || !isInlineImageData(dataUrl)) return false;
+            if (type === 'ImageImport') {
+                const saved = await persistImageImportData(id, node, dataUrl, async () => {
+                    if (!isCurrent()) return false;
+                    if (node.importMode === 'original') {
+                        // Changing the source also records undo and checks file-only connections.
+                        if (!await node.changeFromOriginalFile('upload', { isCurrentDraft: isCurrent })) return false;
+                    } else pushHistory();
+                    node.importMode = 'upload';
+                    node.imageUrl = '';
+                    const urlInput = getNodeElement(id, 'url-input');
+                    if (urlInput) urlInput.value = '';
+                    node.imageData = node.data.image = dataUrl;
+                });
+                if (!saved) return false;
+            } else if (type === 'CameraControl') {
+                pushHistory();
+                node.data.cameraPreviewImage = dataUrl;
+                await syncCameraControlNodePreview(id, node.data.image);
+            } else {
+                const size = type === 'ImageResize' ? parseResolutionText(await getImageResolution(dataUrl)) : null;
+                const saved = await saveEditedImageOutput({
+                    node, workflowId, images, positions, index, dataUrl, keys: getNodeMediaAssetKeys(node),
+                    isCurrent, pushHistory, saveWorkflowNodeMediaAsset, saveWorkflowNodeMediaAssets, cancelWorkflowNodeMediaOperation
+                });
+                if (!saved) return false;
+                clearNodePreviewThumbnail(node);
+                if (isSlottedPreviewNode(node)) {
+                    beginDisplayImageAssetWrite(node);
+                    storedPreviewSlots.delete(node);
+                    previewSlotReads.delete(node);
+                    const updated = images.with(index, dataUrl);
+                    if (type === 'ImageSave') renderImageSavePreview(id, updated);
+                    else renderImagePreviewImage(id, updated);
+                    updateResolutionBadgeSoon(id, dataUrl);
+                } else if (type === 'ImageResize') {
+                    const meta = { outputWidth: size?.width, outputHeight: size?.height,
+                        outputFormat: detectOutputFormat(dataUrl), estimatedBytes: estimateDataUrlSize(dataUrl) };
+                    persistProcessingParameters(node, meta);
+                    restoreImageResizePreview(id, dataUrl, { ...node.resizePreviewMeta, ...meta });
+                } else if (type === 'ColorReset') {
+                    restoreColorResetPreview(id, dataUrl, { ...node.colorResetPreviewMeta, dataUrl });
+                } else if (type === 'ImageCompare') {
+                    node.compareImageB = node.data.compareImageB = dataUrl;
+                    renderImageComparePreview(id, node.compareImageA, dataUrl);
+                    updateResolutionBadgeSoon(id, dataUrl);
+                } else void cacheNodePreviewThumbnail(node, dataUrl);
+            }
+            version = sourceVersion();
+            if (type !== 'ImageImport') {
+                syncClonesFromSource(id);
+                scheduleSave();
+            }
+            return true;
+        };
+    }
+
     async function openFullscreenPreview(src, nodeId = null, options = {}) {
         const independentImages = Array.isArray(options.images) ? normalizeImageList(options.images) : null;
-        // Explicit batches keep their own originals and paging. Only canvas previews
-        // supply a previewNode for descriptions and saving edits as new inputs.
+        // Explicit batches own their paging. Canvas previews still identify the node to edit.
         if (independentImages) nodeId = null;
         displayImageMemoryManager.beginFullscreenPreview(nodeId);
         const overlay = documentRef.createElement('div');
@@ -4026,11 +4116,10 @@ export function createMediaControllerApi({
         const images = context.images;
         let currentIndex = independentImages && Number.isInteger(options.index)
             ? Math.max(0, Math.min(images.length - 1, options.index))
-            : images.findIndex((image) => image === src);
+            : images[context.index] === src ? context.index : images.indexOf(src);
         if (currentIndex < 0) currentIndex = context.index;
         if (currentIndex < 0) currentIndex = 0;
         const canEdit = Boolean(context.node);
-        const editInPlace = nodeId && context.node?.type === 'ImageImport' && context.node.importMode === 'upload';
         const canDescribe = canEdit || typeof options.onDescriptionChange === 'function';
         const canAnnotate = typeof options.onAnnotate === 'function';
         overlay.classList.toggle('has-paint-action', canEdit || canAnnotate);
@@ -4159,12 +4248,7 @@ export function createMediaControllerApi({
             previewIndexDirty = false;
         };
         const currentSource = () => images[currentIndex] || src;
-        const saveEdit = async dataUrl => {
-            const node = context.node;
-            if (getNodeById(node.id) !== node) return false;
-            if (editInPlace) return node.importMode === 'upload' && loadImageData(node.id, dataUrl);
-            return saveEditedCopy(node, dataUrl);
-        };
+        const saveEdit = canEdit && createPreviewImageEditor(context.node, images, options.positions);
         cropper = createFullscreenImageCropper({
             overlay,
             imageElement: img,
@@ -4172,16 +4256,18 @@ export function createMediaControllerApi({
             enabled: canEdit,
             getSource: currentSource,
             resolveSource: resolveEditSource,
-            onApply: saveEdit,
+            onApply: dataUrl => {
+                const index = currentIndex;
+                return saveEdit(index, dataUrl, () => overlay.isConnected && currentIndex === index);
+            },
             onApplied: (croppedData) => {
-                if (editInPlace) {
-                    images[currentIndex] = croppedData;
-                    img.src = croppedData;
-                    showToast('图片已裁剪', 'success');
-                } else {
-                    cleanup();
-                    showToast('已创建裁剪后的图片导入节点', 'success');
+                images[currentIndex] = croppedData;
+                img.src = croppedData;
+                if (activeThumb) {
+                    activeThumb.querySelector('img')?.remove();
+                    mountThumbnail(activeThumb, currentIndex);
                 }
+                showToast('图片已裁剪', 'success');
             },
             resetTransform,
             showToast,
@@ -4430,10 +4516,9 @@ export function createMediaControllerApi({
                     if (!overlay.isConnected || source !== currentSource()) return;
                     cleanup();
                     openImagePainter(original, {
-                        saveLabel: editInPlace ? '确认编辑' : '保存为新图片导入节点',
                         async onSave(dataUrl) {
-                            if (!await saveEdit(dataUrl)) throw new Error('保存编辑结果失败');
-                            showToast(editInPlace ? '图片已更新' : '已创建图片导入节点', 'success');
+                            if (!await saveEdit(currentIndex, dataUrl)) throw new Error('保存编辑结果失败');
+                            showToast('图片已更新', 'success');
                         }
                     });
                 } catch (error) {

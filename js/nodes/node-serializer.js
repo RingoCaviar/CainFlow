@@ -118,6 +118,7 @@ export function createNodeSerializer({ state, documentRef }) {
                 : (imageAssetKey.startsWith('media:') ? [imageAssetKey] : []);
             if (mediaAssetKeys.length > 0 && (!isTransientImageGeneration || node.data?.mediaIntegrity?.state === 'missing')) {
                 serialized.mediaAssetKeys = mediaAssetKeys;
+                if (node.editedImageOutput === mediaAssetKeys.join('|')) serialized.imageOutputEdited = true;
             }
             if (node.data?.mediaIntegrity?.state === 'missing') {
                 serialized.mediaIntegrity = JSON.parse(JSON.stringify(node.data.mediaIntegrity));

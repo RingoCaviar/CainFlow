@@ -60,7 +60,6 @@ import { createMediaControllerApi } from '../features/media/media-controller.js'
 import { collectRetainedNodeAssetIds as collectRetainedNodeAssetIdsForWorkflows } from '../features/media/node-asset-retention.js';
 import { createMissingMediaBrowserActions } from '../features/media/missing-media-action-browser.js';
 import { createImagePainterApi } from '../features/media/image-painter.js';
-import { createEditedImageImport } from '../features/media/image-painter-output.js';
 import { createCameraControlNodeApi } from '../features/camera/camera-control-node-proxy.js';
 import { createExecutionCoreApi } from '../features/execution/execution-core.js';
 import { rememberWorkflowMediaOperation } from '../features/media/workflow-media-operation.js';
@@ -704,10 +703,6 @@ const mediaControllerApi = createMediaControllerApi({
         if (!response.ok) throw new Error('无法读取原图，请重新打开图片。');
         return blobToDataUrl(await response.blob());
     },
-    saveEditedCopy: (sourceNode, dataUrl) => createEditedImageImport({
-        sourceNode, dataUrl, occupied: [...state.nodes.values()].map(node => nodeBounds(node)),
-        addNode, loadImageData, removeNode, selectNode
-    }),
     getHistory,
     getHistoryMetadata,
     getHistoryEntry,

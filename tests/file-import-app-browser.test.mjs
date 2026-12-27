@@ -260,7 +260,7 @@ test('dragging a TXT preview moves its node until text selection is activated', 
     })()` });
 });
 
-test('double-clicking a linked image offers paint and crop on the original', async () => {
+test('cropping a linked image edits the same node', async () => {
     const image = await readFile(new URL('./fixtures/reference-red.png', import.meta.url));
     const fileImport = { id: 'b'.repeat(32), kind: 'image', name: 'cover.png' };
     await withAppBrowser({
@@ -280,30 +280,22 @@ test('double-clicking a linked image offers paint and crop on the original', asy
         await nativeClick(app, '#file .original-file-preview', { count: 2 });
         await app.waitFor("document.querySelector('.fullscreen-overlay.active img')?.naturalWidth > 0");
         await checkNodePreviewActions(app);
-        await nativeClick(app, '.fullscreen-paint-btn');
-        await app.waitFor("document.querySelector('#painter-canvas')?.style.transform");
-        await nativeClick(app, '#painter-save');
-        await app.waitFor("!document.querySelector('.painter-overlay') && document.querySelectorAll('.node-import').length === 2");
-
-        await nativeClick(app, '#file .original-file-preview', { count: 2 });
-        await app.waitFor("document.querySelector('.fullscreen-overlay.active img')?.naturalWidth === 1024");
-        await checkNodePreviewActions(app);
         await cropCenterHalf(app);
-        await app.waitFor("!document.querySelector('.fullscreen-overlay') && document.querySelectorAll('.node-import').length === 3");
-        const [painted, [width, height]] = await app.evaluate(`import('/js/app/bootstrap.js').then(m => m.bootstrapCainFlowApp())
-            .then(({ state, mediaControllerApi }) => Promise.all([...state.nodes.values()].filter(node => node.id !== 'file').map(async node => {
+        await app.waitFor("document.querySelectorAll('.node-import').length > 1 || Math.abs(document.querySelector('.fullscreen-overlay img')?.naturalWidth - 512) <= 2");
+        assert.equal(await app.evaluate("document.querySelectorAll('.node-import').length"), 1);
+        const [width, height] = await app.evaluate(`import('/js/app/bootstrap.js').then(m => m.bootstrapCainFlowApp())
+            .then(async ({ mediaControllerApi }) => {
                 const image = new Image();
-                image.src = (await mediaControllerApi.getNodeFullscreenImageContext(node.id)).images[0];
+                image.src = (await mediaControllerApi.getNodeFullscreenImageContext('file')).images[0];
                 await image.decode();
                 return [image.naturalWidth, image.naturalHeight];
-            })))`);
-        assert.deepEqual(painted, [1024, 768]);
+            })`);
         assert.ok(Math.abs(width - 512) <= 2 && Math.abs(height - 384) <= 2, 'the crop uses original pixels');
-        assert.ok(await app.evaluate(`(() => {
-            const [a, b] = [...document.querySelectorAll('.node-import:not(#file)')].map(node => node.getBoundingClientRect());
-            return a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
-        })()`), 'the two edited copies are both accessible');
-        assert.equal(await app.evaluate(`document.querySelector('${selector}').naturalWidth`), 1024);
+        await nativeClick(app, '.fullscreen-close');
+        await app.waitFor("document.querySelector('#file-drop img')?.naturalWidth > 0");
+        await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'z', code: 'KeyZ', modifiers: 2 });
+        await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ' });
+        await app.waitFor(`document.querySelector('${selector}')?.naturalWidth === 1024`);
         assert.equal(await app.evaluate(`import('/js/app/bootstrap.js').then(m => m.bootstrapCainFlowApp())
             .then(app => app.state.nodes.get('file').fileImport.id)`), fileImport.id);
         await app.send('Fetch.disable', {});

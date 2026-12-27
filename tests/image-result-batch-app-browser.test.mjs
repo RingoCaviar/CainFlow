@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { readFile, unlink } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { withAppBrowser, reloadAppBrowser } from './helpers/model-browser.mjs';
+import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/model-browser.mjs';
+import { checkNodePreviewActions, cropCenterHalf } from './helpers/image-first-integrated-fixture.mjs';
 
 const originals = await Promise.all(['red', 'orange', 'yellow', 'blue', 'green'].map(async color =>
     'data:image/png;base64,' + (await readFile(new URL(`./fixtures/reference-${color}.png`, import.meta.url))).toString('base64')));
@@ -102,6 +103,22 @@ test('whole-batch navigation retains a missing first slot and opens the second o
         assert.equal(await app.evaluate("document.querySelector('.fullscreen-overlay img').src"), originals[1]);
         assert.equal(await app.evaluate('resultBatchRequests.length'), 0);
         assert.deepEqual((await saved(app)).nodes.find(node => node.id === 'source').mediaAssetKeys, before.mediaAssetKeys);
+        await checkNodePreviewActions(app);
+        await cropCenterHalf(app);
+        await app.waitFor("Math.abs(document.querySelector('.fullscreen-overlay img')?.naturalWidth - 512) <= 2");
+        await cropCenterHalf(app);
+        await app.waitFor("Math.abs(document.querySelector('.fullscreen-overlay img')?.naturalWidth - 256) <= 2");
+        await waitForAutosave(app);
+        const { nodes } = await saved(app);
+        assert.equal(nodes.length, 1);
+        const keys = nodes[0].mediaAssetKeys;
+        assert.notEqual(keys[1], before.mediaAssetKeys[1]);
+        assert.deepEqual(keys, [before.mediaAssetKeys[0], keys[1], before.mediaAssetKeys[2]]);
+        assert.equal(nodes[0].imagePreviewIndex, 1);
+        await reloadAppBrowser(app);
+        await app.waitFor("document.querySelector('#source-image-results .image-node-result-count')?.textContent === '2 / 3'");
+        await app.evaluate("document.querySelector('#source-image-results [data-result-action=preview]').click()");
+        await app.waitFor("Math.abs(document.querySelector('.fullscreen-overlay img')?.naturalWidth - 256) <= 2");
     });
 });
 

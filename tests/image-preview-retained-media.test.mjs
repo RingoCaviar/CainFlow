@@ -31,6 +31,22 @@ test('empty preview input retains the complete current-session media and browse 
     assert.deepEqual(operations, [], 'missing input does not release, read or persist a replacement image');
 });
 
+test('restoring media keeps an edited preview until an upstream change supplies a new result', async () => {
+    const source = { id: 'source', type: 'ImageGenerate', data: { imageList: ['original'], mediaAssetKeys: ['media:original'] } };
+    const preview = { id: 'preview', type: 'ImagePreview', editedImageOutput: 'media:edit',
+        data: { imageList: ['edit'], mediaAssetKeys: ['media:edit'], imageCount: 1, imageAssetReady: true } };
+    const { state, api } = mediaHarness([source, preview], {}, { referenceMediaAsset: async () => true });
+    state.connections.push({ from: { nodeId: source.id, port: 'image' }, to: { nodeId: preview.id, port: 'image' } });
+    await api.refreshAllRecoverableMediaNodes();
+    assert.deepEqual(preview.data.imageList, ['edit']);
+    assert.deepEqual(preview.data.mediaAssetKeys, ['media:edit']);
+    source.data.imageList = ['new'];
+    source.data.mediaAssetKeys = ['media:new'];
+    await api.refreshDependentImageResizePreviews(source.id);
+    assert.deepEqual(preview.data.imageList, ['new']);
+    assert.deepEqual(preview.data.mediaAssetKeys, ['media:new']);
+});
+
 test('a first-use preview with no input stays empty', async () => {
     const node = { id: 'preview', type: 'ImagePreview', data: {} };
     const { api, operations } = mediaHarness([node]);

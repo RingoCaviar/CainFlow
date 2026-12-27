@@ -157,12 +157,35 @@ test('a preview can browse its complete batch with thumbnails and original aspec
         await nativeClick(app, '.fullscreen-paint-btn');
         await app.waitFor("document.querySelector('#painter-canvas')?.style.transform");
         assert.equal(await app.evaluate("document.querySelector('.painter-source').src"), originals[1], 'editing follows the selected original');
+        assert.equal(await app.evaluate("document.querySelector('#painter-save').getAttribute('aria-label')"), '确认编辑');
+        const center = await app.evaluate(`(() => {
+            const rect = document.querySelector('#painter-canvas').getBoundingClientRect();
+            return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+        })()`);
+        for (const [type, dx] of [['mousePressed', 0], ['mouseMoved', 40], ['mouseReleased', 40]]) {
+            await app.send('Input.dispatchMouseEvent', { type, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1,
+                x: center.x + dx, y: center.y });
+        }
+        assert.equal(await app.evaluate("document.querySelector('#painter-undo').disabled"), false, 'the brush stroke was committed');
         await nativeClick(app, '#painter-save');
-        await app.waitFor("!document.querySelector('.painter-overlay') && document.querySelector('.node-import .file-drop-zone img')?.naturalWidth > 0");
+        await app.waitFor("!document.querySelector('.painter-overlay')");
         await waitForAutosave(app);
         const edited = await saved(app);
-        assert.deepEqual(edited.nodes.find(node => node.id === 'batch-preview').mediaAssetKeys, selected.mediaAssetKeys);
+        assert.deepEqual(edited.nodes.map(node => node.id), before.nodes.map(node => node.id));
+        const keys = edited.nodes.find(node => node.id === 'batch-preview').mediaAssetKeys;
+        assert.notEqual(keys[1], selected.mediaAssetKeys[1]);
+        assert.deepEqual(keys, [selected.mediaAssetKeys[0], keys[1], selected.mediaAssetKeys[2]]);
+        assert.deepEqual(edited.nodes.find(node => node.id === 'batch-source').mediaAssetKeys, selected.mediaAssetKeys);
         assert.deepEqual(edited.connections, configuration.connections);
+        await reloadAppBrowser(app);
+        await app.evaluate(`import('/js/app/bootstrap.js').then(m => m.bootstrapCainFlowApp())
+            .then(({mediaControllerApi}) => mediaControllerApi.refreshAllRecoverableMediaNodes({ cascade: true }))`);
+        await waitForAutosave(app);
+        assert.deepEqual((await saved(app)).nodes.find(node => node.id === 'batch-preview').mediaAssetKeys, keys);
+        await app.waitFor("document.querySelector('#batch-preview-preview .image-save-preview-counter')?.textContent==='2 / 3'");
+        await app.evaluate("document.getElementById('batch-preview-fullscreen').click()");
+        await app.waitFor("document.querySelector('.fullscreen-overlay img')?.naturalWidth > 0");
+        assert.notEqual(await app.evaluate("document.querySelector('.fullscreen-overlay img').src"), originals[1]);
     });
 });
 

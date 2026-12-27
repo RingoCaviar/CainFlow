@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
-import { checkNodePreviewActions, key, nativeClick } from './helpers/image-first-integrated-fixture.mjs';
+import { checkNodePreviewActions, cropCenterHalf, key, nativeClick } from './helpers/image-first-integrated-fixture.mjs';
 
 const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=';
 const session = {
@@ -79,6 +79,19 @@ test('image import keeps its original upload and URL previews on a compact card 
         assert.equal(await app.evaluate("document.querySelector('.painter-source').naturalWidth"), 1024);
         await key(app, 'Escape');
         await app.waitFor("!document.querySelector('.painter-overlay')");
+        await nativeClick(app, '#import-card-url-preview', { count: 2 });
+        await app.waitFor("document.querySelector('.fullscreen-overlay img')?.naturalWidth === 1024");
+        await checkNodePreviewActions(app);
+        await cropCenterHalf(app);
+        await app.waitFor("Math.abs(document.querySelector('.fullscreen-overlay img')?.naturalWidth - 512) <= 2");
+        await nativeClick(app, '.fullscreen-close');
+        await app.waitFor("document.querySelector('#import-card-drop img')?.naturalWidth > 0");
+        assert.equal(await app.evaluate("document.querySelectorAll('.node-import').length"), 1);
+        await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'z', code: 'KeyZ', modifiers: 2 });
+        await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ' });
+        await app.waitFor("document.querySelector('#import-card-url-preview img')?.naturalWidth === 1024");
+        await open(app, 'import-card');
+        assert.equal(await app.evaluate("document.getElementById('import-card-url-input').value"), url);
         await app.evaluate("document.querySelector('#image-parameter-panel .image-import-mode-btn[data-mode=upload]').click()");
         await app.waitFor("!document.getElementById('import-card-upload-section').classList.contains('hidden') && document.querySelector('#image-parameter-panel .image-import-url-fields').hidden");
         await upload(app);

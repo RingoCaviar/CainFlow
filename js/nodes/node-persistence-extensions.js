@@ -10,7 +10,7 @@ const knownFields = new Set(`
     advancedExpanded imageSizeDrafts seedreamLastFailure seedreamResults protocolParams protocolVariantDrafts protocolVariantKey generationRevision generationDirty generationAttemptIncomplete
     apiGenerationProgress executionFailure isSucceeded isFailed runStatus runStartedAt lastResponse lastText
     image imageData imageDataList images imageList imagePromptList imageAssetKey imageImportAssetKey mediaAssetKeys imageAssetReady imageCount
-    imagePreviewIndex imagePreviewThumbnail imageHydratedAt imageMemoryReleased imageResultPersistence mediaIntegrity
+    imagePreviewIndex imagePreviewThumbnail imageHydratedAt imageMemoryReleased imageResultPersistence imageOutputEdited mediaIntegrity
     previewInputState saveInputState saveInputMessage
     resizePreviewData resizePreviewMeta colorResetPreviewData colorResetPreviewMeta
     imageDescription imageDescriptions importMode imageUrl previewZoom

@@ -131,7 +131,8 @@ export function createImageNodeResults({ state, documentRef, createActions = () 
             }));
             const available = slots.map(slot =>
                 slot.status === 'fulfilled' && /^data:image\//i.test(slot.value || '') ? slot.value : null);
-            return { images: available.filter(Boolean), index: available.slice(0, index).filter(Boolean).length };
+            const positions = available.flatMap((image, slot) => image ? [slot] : []);
+            return { images: available.filter(Boolean), index: positions.indexOf(index), positions };
         }
         const loadThumbnail = slot => {
             if (missingSlots.has(slot)) return Promise.reject(new Error('原图缺失'));
