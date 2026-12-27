@@ -2,6 +2,50 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withAppBrowser, waitForAutosave, reloadAppBrowser} from './helpers/app-browser.mjs';
 
+test('running cards pulse only the glow opacity and release it when hidden or stopped', { timeout: 30000 }, async () => {
+    await withAppBrowser({
+        autoCheckUpdatesOnLoad: false,
+        nodes: [{ id: 'pulse-card', type: 'Text', x: 80, y: 130 }]
+    }, async app => {
+        const result = await app.evaluate(`(() => {
+            const node = document.getElementById('pulse-card');
+            const shell = node.querySelector('.node-glass-bg');
+            const canvas = document.getElementById('canvas-container');
+            const glow = () => getComputedStyle(shell, '::before');
+            node.classList.add('running');
+            const pulse = shell.getAnimations({ subtree: true }).find(a => a.animationName === 'node-running-super-glow');
+            pulse.pause();
+            const sample = time => {
+                pulse.currentTime = time;
+                return { shadow: glow().boxShadow, opacity: Number(glow().opacity), card: getComputedStyle(node).opacity };
+            };
+            const low = sample(0);
+            const high = sample(1250);
+            const suppressed = [];
+            for (const [target, name] of [
+                [node, 'selected'], [node, 'is-virtualized'], [canvas, 'canvas-dense-mode'],
+                [canvas, 'canvas-performance-protected'], [document.documentElement, 'animations-disabled']
+            ]) {
+                target.classList.add(name);
+                if (glow().content === 'none' && glow().animationName === 'none') suppressed.push(name);
+                target.classList.remove(name);
+            }
+            const resumed = glow().animationName;
+            node.classList.remove('running');
+            return { low, high, suppressed, resumed, stopped: glow().content };
+        })()`);
+        assert.notEqual(result.low.shadow, 'none');
+        assert.equal(result.low.shadow, result.high.shadow);
+        assert.ok(result.low.opacity < result.high.opacity);
+        assert.equal(result.low.card, '1');
+        assert.equal(result.high.card, '1');
+        assert.deepEqual(result.suppressed, ['selected', 'is-virtualized', 'canvas-dense-mode',
+            'canvas-performance-protected', 'animations-disabled']);
+        assert.equal(result.resumed, 'node-running-super-glow');
+        assert.equal(result.stopped, 'none');
+    });
+});
+
 test('SVG fallback switches between animated arrows and static overview color', { timeout: 30000 }, async () => {
     await withAppBrowser({
         autoCheckUpdatesOnLoad: false, canvasGpuAccelerationEnabled: false,

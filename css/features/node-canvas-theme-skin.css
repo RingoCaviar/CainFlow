@@ -423,7 +423,6 @@ html:root #canvas-container {
     --node-border-success: var(--accent-green);
     --node-border-error: var(--accent-red);
     --node-border-locked: var(--node-border);
-    --node-running-glow-subtle: color-mix(in srgb, var(--node-border-running) 12%, transparent);
     --node-running-glow-strong: color-mix(in srgb, var(--node-border-running) 28%, transparent);
     --node-section-divider: color-mix(in srgb, var(--node-border) 78%, transparent);
     /* Leave contrast headroom for the gradients painted over the canvas base. */

@@ -71,10 +71,6 @@
     filter: none !important;
 }
 
-#canvas-container.canvas-dense-mode .node.running {
-    animation: none !important;
-}
-
 .node input,
 .node textarea,
 .node select,
@@ -147,20 +143,26 @@
 }
 
 @keyframes node-running-super-glow {
-    0%,
-    100% {
-        box-shadow: 0 0 4px var(--node-running-glow-subtle);
-    }
-
-    50% {
-        box-shadow: 0 0 10px var(--node-running-glow-strong);
-    }
+    0%, 100% { opacity: 0.43; }
+    50% { opacity: 1; }
 }
 
 .node.running {
     z-index: 1000 !important;
-    animation: node-running-super-glow 2.5s ease-in-out infinite !important;
     overflow: visible !important;
+}
+
+/* Rasterize the shadow once. Only the glow fades, leaving the card and
+   its selection and focus indicators on their own paint paths. */
+html:not(.animations-disabled) #canvas-container:not(.canvas-dense-mode, .canvas-performance-protected)
+    .node.running:not(.is-virtualized, .selected, :focus-visible) > .node-glass-bg::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: 0 0 10px var(--node-running-glow-strong);
+    animation: node-running-super-glow 2.5s ease-in-out infinite;
 }
 
 .node.workflow-running-locked {
