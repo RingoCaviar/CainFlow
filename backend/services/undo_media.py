@@ -1,6 +1,7 @@
 """Session-only history protection. Persistent workflow owners remain authoritative."""
 import json
 import os
+import sqlite3
 import time
 
 def process_has_exited(pid):
@@ -29,7 +30,7 @@ def process_has_exited(pid):
 
 
 class UndoMediaMixin:
-    def undo_media_request(self, request):
+    def undo_media_request(self, request, *, collect_released=False, retry_workflows=(), legacy_imports=()):
         self.initialize()
         self.assert_storage_writable()
         action = request.get('action')
@@ -53,27 +54,40 @@ class UndoMediaMixin:
                 if db.execute('SELECT 1 FROM meta WHERE key=?', (f'undo-ended:{runtime}:{page}',)).fetchone():
                     raise ValueError('Undo session has ended')
                 missing = []
-                for key in set(keys):
+                protected = 0
+                for key in set(keys).union(legacy_imports):
                     info = db.execute('SELECT relative_path FROM assets WHERE asset_key=?', (key,)).fetchone()
                     if not info or not os.path.isfile(os.path.join(self.assets_dir, info['relative_path'])):
-                        missing.append(key)
+                        if key not in legacy_imports:
+                            missing.append(key)
                         continue
+                    protected += 1
                     db.execute('INSERT OR IGNORE INTO media_asset_refs(owner_type,owner_id,asset_key,created_at) VALUES(?,?,?,?)',
                                ('session-undo', owner, key, int(time.time() * 1000)))
                 db.execute('INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)', (owner, json.dumps({
                     'runtime': runtime, 'pid': os.getpid(), 'page': page, 'workflow': request.get('workflowId', ''), 'record': record})))
-            return {'protected': len(set(keys)) - len(missing), 'missing': missing}
+            return {'protected': protected, 'missing': missing}
         if action not in {'release', 'end'}:
             raise ValueError('Invalid undo action')
         if action == 'release' and (not isinstance(request.get('recordIds'), list) or any(not isinstance(item, str) for item in request['recordIds'])):
             raise ValueError('Invalid undo records')
+        released_keys = set() if collect_released and action == 'release' else None
+        record_ids = set(request.get('recordIds') or []) if action == 'release' else set()
         with self._lock, self._connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if released_keys is not None:
+                for workflow_id in retry_workflows:
+                    released_keys.update(row[0] for row in db.execute('''SELECT p.asset_key
+                        FROM media_gc_candidate_provenance p JOIN meta m ON m.key='undo-pending:' || p.asset_key
+                        WHERE p.workflow_id=?''', (workflow_id,)))
             rows = db.execute("SELECT key,value FROM meta WHERE key LIKE 'undo-session:%'").fetchall()
             owners = [row['key'] for row in rows if row['key'].startswith(prefix)
-                      and (action == 'end' or json.loads(row['value']).get('record') in request.get('recordIds', []))]
+                      and (action == 'end' or json.loads(row['value']).get('record') in record_ids)]
             if action == 'end':
                 db.execute('INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)', (f'undo-ended:{runtime}:{page}', json.dumps({'runtime': runtime, 'pid': os.getpid()})))
-            released = self._release_undo_owners(db, owners)
+            released = self._release_undo_owners(db, owners, released_keys)
+        if released_keys is not None:
+            return {'referencesReleased': released, **self._collect_released_undo(released_keys)}
         result = self.cleanup_undo_candidates()
         if action == 'end':
             deadline = time.monotonic() + 2
@@ -84,13 +98,15 @@ class UndoMediaMixin:
                     break
         return {'referencesReleased': released, **result}
 
-    def _release_undo_owners(self, db, owners):
+    def _release_undo_owners(self, db, owners, released_keys=None):
         released = 0
         for owner in owners:
             metadata = db.execute('SELECT value FROM meta WHERE key=?', (owner,)).fetchone()
             workflow = json.loads(metadata['value']).get('workflow') if metadata else None
             keys = db.execute("SELECT asset_key FROM media_asset_refs WHERE owner_type='session-undo' AND owner_id=?", (owner,)).fetchall()
             for row in keys:
+                if released_keys is not None:
+                    released_keys.add(row['asset_key'])
                 if workflow:
                     db.execute('INSERT OR IGNORE INTO media_gc_candidate_provenance(asset_key,workflow_id,observed_at) VALUES(?,?,?)',
                                (row['asset_key'], workflow, int(time.time() * 1000)))
@@ -98,6 +114,37 @@ class UndoMediaMixin:
             released += db.execute("DELETE FROM media_asset_refs WHERE owner_type='session-undo' AND owner_id=?", (owner,)).rowcount
             db.execute('DELETE FROM meta WHERE key=?', (owner,))
         return released
+
+    def _collect_released_undo(self, keys):
+        from backend.services import workflow_service
+        from backend.services.storage_service import StorageError
+
+        # The durable queue survives a busy file or a batch that exceeds this call's time budget.
+        deleted = 0
+        keys = sorted(keys)
+        remaining = len(keys)
+        deadline = time.monotonic() + 2
+        for offset in range(0, len(keys), 100):
+            if time.monotonic() >= deadline:
+                break
+            batch = keys[offset:offset + 100]
+            try:
+                with (self._lock, workflow_service.lock_workflow_files(self.workflows_dir),
+                      workflow_service.lock_file(self._safety_path + '.lock'), self._connect() as db):
+                    db.execute('BEGIN IMMEDIATE')
+                    saved = set()
+                    batch_deleted = self._delete_cache_candidates(db, batch, saved_keys=saved)
+                    settled = []
+                    for key in batch:
+                        exists = db.execute('SELECT 1 FROM assets WHERE asset_key=?', (key,)).fetchone()
+                        if not exists or key in saved or self._asset_has_consumers(db, key):
+                            settled.append(('undo-pending:' + key,))
+                    db.executemany('DELETE FROM meta WHERE key=?', settled)
+                deleted += batch_deleted
+                remaining -= len(settled)
+            except (StorageError, sqlite3.Error, OSError, ValueError):
+                break
+        return {'assetsDeleted': deleted, 'filesPending': remaining}
 
     def recover_undo_sessions(self, ending=False):
         self.initialize()

@@ -22,6 +22,10 @@ RUN_SCOPE = {'workflowId', 'runId'}
 RUN_TARGETS = {'nodeIds', 'targetNodeId', 'targetNodeIds', 'groupId'}
 METHOD_ARGUMENTS = {
     'list_workflows': {'offset', 'limit'},
+    'get_cache_usage': {'workflowId'},
+    'clear_unused_assets': set(),
+    'clear_temporary_files': set(),
+    'clear_canvas_undo': REVISION_SCOPE,
     'read_canvas': REVISION_SCOPE | {'nodeIds', 'offset', 'connectionOffset', 'textOffset', 'assetOffset'},
     'list_models': {'taskType'},
     'get_canvas_capabilities': {'nodeTypes'},
@@ -56,7 +60,7 @@ METHOD_ARGUMENTS = {
     'apply_visual_refinement': REVISION_SCOPE | {'targets', 'targetIndex', 'strategy', 'refinement', 'modelId', 'providerId'},
 }
 EDITS = {'edit_canvas', 'generate_image_batch', 'import_history', 'apply_prompt', 'insert_blueprint', 'insert_asset_kit', 'apply_visual_refinement'}
-REQUIRE_REVISION = EDITS | {'save_blueprint', 'create_snapshot', 'derive_snapshot', 'preview_workflow_run', 'run_workflow', 'stop_workflow', 'undo_canvas', 'redo_canvas', 'read_visual_review', 'get_visual_review_image', 'preview_visual_refinement'}
+REQUIRE_REVISION = EDITS | {'clear_canvas_undo', 'save_blueprint', 'create_snapshot', 'derive_snapshot', 'preview_workflow_run', 'run_workflow', 'stop_workflow', 'undo_canvas', 'redo_canvas', 'read_visual_review', 'get_visual_review_image', 'preview_visual_refinement'}
 SCOPED = REQUIRE_REVISION | {'read_canvas', 'list_snapshots', 'get_workflow_run', 'get_run_image'}
 OFFSET_KEYS = {'offset', 'textOffset', 'connectionOffset', 'assetOffset', 'index'}
 IMAGE_PREFIX = re.compile(r'^data:(image/(?:png|jpeg|webp|gif|svg\+xml));base64,', re.IGNORECASE)
@@ -94,7 +98,7 @@ def _validate(method, args):
     if (not isinstance(method, str) or method not in METHOD_ARGUMENTS or not isinstance(args, dict)
             or args.keys() - METHOD_ARGUMENTS[method]):
         raise CanvasMcpError(400, '未知的画布工具或参数。', 'invalid_arguments')
-    if method in SCOPED and not _short_id(args.get('workflowId')):
+    if (method in SCOPED or 'workflowId' in args) and not _short_id(args.get('workflowId')):
         raise CanvasMcpError(400, '请提供 list_workflows 返回的工作流 ID。', 'invalid_arguments')
     if (method in REQUIRE_REVISION or 'revision' in args) and not _short_id(args.get('revision')):
         raise CanvasMcpError(400, '请提供 read_canvas 返回的工作流版本。', 'invalid_arguments')
@@ -159,6 +163,7 @@ class CanvasMcpService:
         self._edits = threading.Lock()
         self._runs = OrderedDict()
         self._history = OrderedDict()
+        self._deferred_undo_releases = {}
         self._undo_session = uuid.uuid4().hex
         self._undo_used = threading.Event()
 
@@ -191,6 +196,8 @@ class CanvasMcpService:
                     pass
 
     def call(self, method, args):
+        from backend.services.storage_service import StorageError
+
         self._require_open()
         _validate(method, args)
         try:
@@ -200,6 +207,8 @@ class CanvasMcpService:
             status = {'runtime_unavailable': 503, 'runtime_timeout': 504, 'invalid_arguments': 400,
                       'stale_revision': 409, 'result_too_large': 413}.get(code, 422)
             raise CanvasMcpError(status, str(error), code) from error
+        except StorageError as error:
+            raise CanvasMcpError(503, '本地存储暂时不可用，请稍后重试。', 'storage_unavailable') from error
         except (ValueError, TypeError, binascii.Error) as error:
             raise CanvasMcpError(400, '工具参数无效，或工作流数据格式不正确。', 'invalid_arguments') from error
 
@@ -208,6 +217,22 @@ class CanvasMcpService:
 
         if method == 'list_workflows':
             return storage.list_saved_workflows(args.get('offset', 0), args.get('limit', 20))
+        if method == 'get_cache_usage':
+            with self._edits:
+                self._require_open()
+                usage = storage.cache_usage()
+                if 'workflowId' in args:
+                    saved = self._read(args['workflowId'])
+                    entry = self._history.get(saved['workflowId'], {})
+                    undo, redo = len(entry.get('undo', [])), len(entry.get('redo', []))
+                    current = entry.get('revision') == saved['revision']
+                    usage.update(_scope(saved), undoRecords=undo if current else 0, redoRecords=redo if current else 0,
+                                 outdatedRecords=0 if current else undo + redo)
+                return usage
+        if method == 'clear_unused_assets':
+            return storage.clear_unused_assets(self.release_obsolete_undo)
+        if method == 'clear_temporary_files':
+            return storage.clear_temporary_files()
         if method == 'get_canvas_capabilities':
             return self._worker(method, args, configuration={})['result']
         if method == 'create_workflow':
@@ -259,6 +284,8 @@ class CanvasMcpService:
                 return self._worker(method, args, saved)['result']
             if method == 'run_workflow':
                 return self._start_run(saved, args)
+            if method == 'clear_canvas_undo':
+                return {**_scope(saved), **self._discard_history([workflow_id])}
             if method in ('undo_canvas', 'redo_canvas'):
                 return self._restore(saved, method)
 
@@ -441,15 +468,49 @@ class CanvasMcpService:
         protect_workflow_undo(self._undo_session, record_id, saved['document'])
         return {'recordId': record_id, 'document': saved['document']}
 
-    def _release_undo(self, snapshots):
-        from backend.services.canvas_mcp_storage import release_workflow_undo
+    def _release_undo(self, snapshots, *, required=False, retry_workflows=(), retry_all=False):
+        from backend.services.canvas_mcp_storage import release_workflow_undo_records
         from backend.services.storage_service import StorageError
-        for snapshot in snapshots:
-            try:
-                release_workflow_undo(self._undo_session, snapshot['recordId'])
-            except (StorageError, sqlite3.Error, OSError, ValueError):
-                # The workflow may already be saved. The undo session can still release this record later.
-                pass
+
+        records = {snapshot['recordId']: snapshot['document']['workflowId'] for snapshot in snapshots}
+        records.update({record: workflow for record, workflow in self._deferred_undo_releases.items()
+                        if retry_all or workflow in retry_workflows})
+        if not records and not retry_workflows:
+            return {'assetsDeleted': 0, 'filesPending': 0}
+        try:
+            result = release_workflow_undo_records(self._undo_session, list(records), retry_workflows=retry_workflows)
+        except (StorageError, sqlite3.Error, OSError, ValueError) as error:
+            if required:
+                raise StorageError('撤销记录未能清理，请重试。') from error
+            # The graph is already saved. Retry these retired IDs during the next explicit cleanup.
+            self._deferred_undo_releases.update(records)
+            return
+        for record in records:
+            self._deferred_undo_releases.pop(record, None)
+        return {key: result[key] for key in ('assetsDeleted', 'filesPending')}
+
+    def release_obsolete_undo(self):
+        from backend.services.canvas_mcp_storage import workflows_at_revisions
+
+        with self._edits:
+            revisions = {key: entry['revision'] for key, entry in self._history.items()
+                         if entry['undo'] or entry['redo']}
+            if self._closed.is_set() or not (revisions or self._deferred_undo_releases):
+                return 0
+            obsolete = revisions.keys() - workflows_at_revisions(revisions) if revisions else set()
+            return self._discard_history(obsolete, retry_all=True)['assetsDeleted']
+
+    def _discard_history(self, workflow_ids, *, retry_all=False):
+        # Keep the stacks usable if their storage transaction fails, so clearing can be retried.
+        records = []
+        for key in workflow_ids:
+            entry = self._history.get(key)
+            if entry:
+                records.extend(entry['undo'] + entry['redo'])
+        released = self._release_undo(records, required=True, retry_workflows=workflow_ids, retry_all=retry_all)
+        for key in workflow_ids:
+            self._history.pop(key, None)
+        return {'recordsCleared': len(records), **released}
 
     def _history_for(self, saved):
         key = saved['document']['workflowId']

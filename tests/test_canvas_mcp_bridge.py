@@ -33,10 +33,11 @@ def running_server(token=TOKEN, data_dir=None):
         root = Path(data_dir or isolated_data)
         storage = StorageService(
             database_path=str(root / 'cainflow.db'), assets_dir=str(root / 'assets'),
-            temp_dir=str(root / 'temp'), exports_dir=str(root / 'exports'),
+            temp_dir=str(root / 'temp'), exports_dir=str(root / 'exports'), workflows_dir=str(root / 'workflows'),
         )
         with isolated_model_grants(), patch.dict(os.environ), patch('backend.config.DATA_DIR', str(root)), \
                 patch('backend.config.WORKFLOWS_DIR', str(root / 'workflows')), \
+                patch('backend.routes.storage_routes.storage_service', storage), \
                 patch('backend.services.canvas_mcp_storage.storage_service', storage), \
                 patch('backend.services.subflow_blueprint_service.storage_service', storage), \
                 patch('backend.services.asset_kit_service.storage_service', storage), \
@@ -174,8 +175,14 @@ class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
                         self.assertIn(f'`{name}`', table)
                         if name in REQUIRE_REVISION:
                             self.assertTrue({'workflowId', 'revision'} <= set(tools[name].input_schema['required']))
-                for name in ('get_canvas_capabilities', 'preview_workflow_run'):
+                for name in ('get_canvas_capabilities', 'preview_workflow_run', 'get_cache_usage'):
                     self.assertTrue(tools[name].annotations.read_only_hint)
+                for name in ('clear_unused_assets', 'clear_temporary_files', 'clear_canvas_undo'):
+                    self.assertTrue(tools[name].annotations.destructive_hint)
+                    self.assertFalse(tools[name].annotations.open_world_hint)
+                usage = await client.call_tool('get_cache_usage', {})
+                self.assertFalse(usage.is_error, usage.content)
+                self.assertEqual(usage.structured_content, {'mediaBytes': 0, 'mediaMB': 0})
                 catalog = await client.call_tool('get_canvas_capabilities', {'nodeTypes': ['TextMerge', 'ImageGenerate', 'ImageSave']})
                 self.assertFalse(catalog.is_error, catalog.content)
                 merge, generator, retired = catalog.structured_content['nodeTypes']
@@ -188,6 +195,13 @@ class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(created.is_error)
                 self.assertIn('workflowId', created.structured_content)
                 source = {key: created.structured_content[key] for key in ('workflowId', 'revision')}
+                for method in ('clear_temporary_files', 'clear_unused_assets'):
+                    reply = await client.call_tool(method, {})
+                    self.assertFalse(reply.is_error, reply.content)
+                    self.assertTrue(reply.structured_content['complete'])
+                cleared = await client.call_tool('clear_canvas_undo', source)
+                self.assertFalse(cleared.is_error, cleared.content)
+                self.assertEqual(cleared.structured_content['recordsCleared'], 0)
                 self.assertNotIn('estimate_run', tools)
                 self.assertNotIn('confirm_run_cost', tools)
                 checkpoint = await client.call_tool('create_snapshot', {**source, 'name': 'stdio checkpoint'})
@@ -554,6 +568,172 @@ class CanvasMcpServiceTests(unittest.TestCase):
             self.assertNotEqual(status, 200)
             self.assertEqual(self.call(port, 'get_visual_review_image', {**scope, 'target': {
                 'sourceNodeId': imported['id'], 'assetKey': keys[1]}})['data'], image['data'])
+
+    def test_cache_tools_clear_unused_assets_and_temporary_files_independently(self):
+        from backend.services import canvas_mcp_storage
+
+        with running_server() as port:
+            store = canvas_mcp_storage.storage_service
+            self.assertEqual(self.call(port, 'get_cache_usage'), {'mediaBytes': 0, 'mediaMB': 0})
+            item = store.put_asset('image-import:unused', b'unused', 'image/png', 'image-import')
+            stale = Path(store.assets_dir, item['relative_path'])
+            stray = Path(store.assets_dir, 'old.png')
+            temporary = Path(store.temp_dir, 'work.tmp')
+            stray.write_bytes(b'stray')
+            temporary.write_bytes(b'temporary')
+
+            for method in ('clear_temporary_files', 'clear_unused_assets'):
+                self.assertEqual(external(port, method, {'path': str(stale)})[0], 400)
+                self.assertEqual(external(port, method, token='wrong-token')[0], 401)
+            self.assertEqual(self.call(port, 'clear_temporary_files'),
+                             {'temporaryDeleted': 1, 'temporaryFailed': 0, 'complete': True})
+            self.assertTrue(stale.exists() and stray.exists())
+            self.assertFalse(temporary.exists())
+            temporary.write_bytes(b'new')
+            assets = self.call(port, 'clear_unused_assets')
+            self.assertTrue(assets['complete'], assets)
+            self.assertEqual((assets['assetsDeleted'], assets['orphanFilesDeleted']), (1, 1))
+            self.assertFalse(stale.exists() or stray.exists())
+            self.assertTrue(temporary.exists())
+            self.assertEqual(self.call(port, 'clear_unused_assets')['assetsDeleted'], 0)
+            self.assertEqual(self.call(port, 'get_cache_usage')['mediaBytes'], 0)
+
+    def test_unused_cleanup_releases_mcp_records_invalidated_by_an_external_save_or_workflow_deletion(self):
+        from backend.services import canvas_mcp_storage as storage, workflow_service
+
+        for operation in ('save', 'delete'):
+            with self.subTest(operation=operation), running_server() as port:
+                created = self.call(port, 'create_workflow')
+                workflow_id = created['workflowId']
+                paths, originals, items, keys = self.prepare_history_pair(port)
+                imported = self.call(port, 'import_history', {
+                    'workflowId': workflow_id, 'revision': created['revision'], 'items': items[:1]})
+                self.call(port, 'edit_canvas', {
+                    'workflowId': workflow_id, 'revision': imported['revision'],
+                    'plan': {'version': 1, 'steps': [], 'deletes': [{'nodeId': imported['imported'][0]['nodeId']}]}})
+                self.call(port, 'clear_unused_assets')
+                store = storage.storage_service
+                cached = Path(store.assets_dir, store.get_asset_info(keys[0])['relative_path'])
+                self.assertTrue(cached.exists(), 'a usable MCP undo record still needs this file')
+                saved = storage.read_saved_workflow(workflow_id)
+                if operation == 'save':
+                    storage.save_saved_workflow(workflow_id, saved['revision'],
+                                                {**saved['document'], 'nodes': [{'id': 'new', 'type': 'Text'}]})
+                    usage = self.call(port, 'get_cache_usage', {'workflowId': workflow_id})
+                    self.assertEqual((usage['undoRecords'], usage['redoRecords'], usage['outdatedRecords']), (0, 0, 2))
+                    self.assertTrue(cached.exists(), 'checking usage must not release any files')
+                else:
+                    self.assertTrue(workflow_service.delete_workflow(saved['name'], expected_workflow_id=workflow_id))
+
+                status, _, result = request(port, '/api/storage/maintenance',
+                                            {'action': 'clear-assets', 'mode': 'unused', 'keepKeys': [keys[0]]})
+                self.assertEqual(status, 200, result)
+                self.assertTrue(cached.exists(), 'the existing keepKeys contract protects explicitly retained files')
+                if operation == 'delete':
+                    status, _, result = request(port, '/api/storage/maintenance', {'action': 'clear-assets', 'mode': 'unused'})
+                    self.assertEqual(status, 200, result)
+                    self.assertEqual(result['assetsDeleted'], 1)
+                else:
+                    result = self.call(port, 'clear_unused_assets')
+                    self.assertTrue(result['complete'])
+                    self.assertEqual(result['assetsDeleted'], 1)
+                self.assertFalse(cached.exists())
+                self.assertEqual(paths[0].read_bytes(), originals[0])
+
+    def test_legacy_imports_survive_both_cleanup_entry_points_until_undo_is_cleared(self):
+        from backend.services import canvas_mcp_storage as storage
+
+        with running_server() as port:
+            store = storage.storage_service
+            created = storage.create_saved_workflow('旧画布')
+            workflow_id = created['workflowId']
+            nodes = [{'id': 'old', 'type': 'ImageImport'},
+                     {'id': 'other', 'type': 'ImageImport', 'data': {'imageImportAssetKey': 'image-import:custom'}}]
+            images = [b'old import', b'explicit import']
+            files = []
+            for key, content in zip(('image-import:old', 'image-import:custom'), images):
+                asset = store.put_asset(key, content, 'image/png', 'image-import')
+                files.append(Path(store.assets_dir, asset['relative_path']))
+            saved = storage.save_saved_workflow(workflow_id, created['revision'], {**created['document'], 'nodes': nodes})
+            deleted = self.call(port, 'edit_canvas', {
+                'workflowId': workflow_id, 'revision': saved['revision'],
+                'plan': {'version': 1, 'steps': [], 'deletes': [{'nodeId': node['id']} for node in nodes]}})
+            self.assertTrue(self.call(port, 'clear_unused_assets')['complete'])
+            self.assertEqual(request(port, '/api/storage/maintenance', {'action': 'clear-assets', 'mode': 'unused'})[0], 200)
+            self.assertEqual([path.read_bytes() for path in files], images)
+            # The restored workflow is saved even if releasing the spent undo record temporarily fails.
+            with patch.object(storage, 'release_workflow_undo_records', side_effect=OSError('busy')):
+                restored = self.call(port, 'undo_canvas', {'workflowId': workflow_id, 'revision': deleted['revision']})
+            self.assertEqual(len(storage.read_saved_workflow(workflow_id)['document']['nodes']), 2)
+            self.assertEqual([path.read_bytes() for path in files], images)
+            redone = self.call(port, 'redo_canvas', {'workflowId': workflow_id, 'revision': restored['revision']})
+            cleared = self.call(port, 'clear_canvas_undo', {'workflowId': workflow_id, 'revision': redone['revision']})
+            self.assertEqual(cleared['assetsDeleted'], 2)
+            self.assertFalse(any(path.exists() for path in files))
+
+    def test_cache_reports_mcp_history_and_clears_only_the_selected_workflows_records(self):
+        from backend.services import canvas_mcp_storage
+
+        with running_server() as port:
+            storage_service = canvas_mcp_storage.storage_service
+            while not storage_service.scan_saved_media_integrity_page()['complete']:
+                pass
+            first = self.call(port, 'create_workflow', {'name': '第一个'})
+            second = self.call(port, 'create_workflow', {'name': '第二个'})
+            paths, originals, items, keys = self.prepare_history_pair(port)
+            first_id, second_id = first['workflowId'], second['workflowId']
+            imported = self.call(port, 'import_history', {
+                'workflowId': first_id, 'revision': first['revision'], 'items': items})
+            shared = self.call(port, 'import_history', {
+                'workflowId': second_id, 'revision': second['revision'], 'items': items[1:]})
+            files = [Path(storage_service.assets_dir, storage_service.get_asset_info(key)['relative_path'])
+                     for key in keys]
+            deleted = self.call(port, 'edit_canvas', {
+                'workflowId': first_id, 'revision': imported['revision'],
+                'plan': {'version': 1, 'steps': [], 'deletes': [{'nodeId': row['nodeId']} for row in imported['imported']]}})
+            scope = {'workflowId': first_id, 'revision': deleted['revision']}
+            usage = self.call(port, 'get_cache_usage', {'workflowId': first_id})
+            self.assertEqual((usage['undoRecords'], usage['redoRecords']), (2, 0))
+            self.assertEqual(usage['mediaBytes'], sum(map(len, originals)))
+            self.assertEqual(usage['mediaMB'], usage['mediaBytes'] / (1024 * 1024))
+            self.assertTrue(all(path.exists() for path in files))
+            self.assertEqual(self.call(port, 'get_cache_usage', {'workflowId': second_id})['undoRecords'], 1)
+
+            restored = self.call(port, 'undo_canvas', scope)
+            self.assertEqual(self.call(port, 'read_canvas', {'workflowId': first_id})['totalNodes'], 2)
+            self.assertEqual(self.call(port, 'get_cache_usage', {'workflowId': first_id})['redoRecords'], 1)
+            removed = self.call(port, 'redo_canvas', {'workflowId': first_id, 'revision': restored['revision']})
+            current = {'workflowId': first_id, 'revision': removed['revision']}
+            self.assertEqual(external(port, 'clear_canvas_undo', scope)[1]['errorCode'], 'stale_revision')
+            self.assertEqual(external(port, 'clear_canvas_undo', current, token='wrong-token')[0], 401)
+            self.assertTrue(files[0].exists())
+
+            with patch.object(canvas_mcp_storage, 'release_workflow_undo_records', side_effect=OSError('busy')):
+                self.assertEqual(external(port, 'clear_canvas_undo', current)[1]['errorCode'], 'storage_unavailable')
+            self.assertTrue(files[0].exists())
+            self.assertEqual(self.call(port, 'get_cache_usage', {'workflowId': first_id})['undoRecords'], 2)
+            with patch.object(storage_service, '_delete_cache_candidates', side_effect=OSError('file busy')):
+                cleared = self.call(port, 'clear_canvas_undo', current)
+                self.assertEqual(cleared['recordsCleared'], 2)
+                self.assertGreaterEqual(cleared['filesPending'], 1)
+                self.assertTrue(files[0].exists())
+            self.assertEqual(cleared['revision'], removed['revision'])
+            retried = self.call(port, 'clear_canvas_undo', current)
+            self.assertEqual((retried['recordsCleared'], retried['assetsDeleted'], retried['filesPending']), (0, 1, 0))
+            self.assertFalse(self.call(port, 'undo_canvas', current)['changed'])
+            self.assertFalse(self.call(port, 'redo_canvas', current)['changed'])
+            self.assertFalse(files[0].exists())
+            self.assertEqual(files[1].read_bytes(), originals[1])
+            self.assertEqual([path.read_bytes() for path in paths], originals)
+            undone = self.call(port, 'undo_canvas', {'workflowId': second_id, 'revision': shared['revision']})
+            self.assertTrue(undone['changed'])
+            other = self.call(port, 'get_cache_usage', {'workflowId': second_id})
+            self.assertEqual((other['undoRecords'], other['redoRecords']), (0, 1))
+            self.assertTrue(files[1].exists())
+            self.assertEqual(self.call(port, 'clear_canvas_undo', {
+                'workflowId': second_id, 'revision': undone['revision']})['recordsCleared'], 1)
+            self.assertFalse(files[1].exists())
+            self.assertEqual(paths[1].read_bytes(), originals[1])
 
     def test_batch_history_import_reopens_with_each_original_owned_by_its_node(self):
         from backend.services import canvas_mcp_app_data as app

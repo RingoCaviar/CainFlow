@@ -2,6 +2,7 @@ import base64
 import copy
 import json
 import tempfile
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -12,7 +13,7 @@ from backend.services import canvas_mcp_app_data, canvas_mcp_storage, workflow_s
 from backend.services.canvas_mcp_bridge import CanvasMcpError, CanvasMcpService
 from backend.services.canvas_mcp_worker import CanvasWorker
 from backend.services.media_library import MediaLibrary
-from backend.services.storage_service import StorageService
+from backend.services.storage_service import StorageError, StorageService
 from tests.helpers.canvas_mcp_models import isolated_model_grants, local_media_endpoint, media_configuration
 
 
@@ -23,7 +24,7 @@ class CanvasMcpStorageTests(unittest.TestCase):
         self.workflows = root / 'workflows'
         self.storage = StorageService(
             database_path=str(root / 'db.sqlite3'), assets_dir=str(root / 'assets'),
-            temp_dir=str(root / 'temp'), exports_dir=str(root / 'exports'),
+            temp_dir=str(root / 'temp'), exports_dir=str(root / 'exports'), workflows_dir=str(self.workflows),
         )
         self.enterContext(patch.object(config, 'WORKFLOWS_DIR', str(self.workflows)))
         self.enterContext(patch.object(canvas_mcp_storage, 'storage_service', self.storage))
@@ -357,6 +358,168 @@ class CanvasMcpStorageTests(unittest.TestCase):
         workflow_service.save_workflow('Draft', current_ui, 2)
         with self.assertRaisesRegex(RuntimeError, 'changed by Canvas MCP'):
             workflow_service.save_workflow('Draft', stale_ui, 1)
+
+    def test_unreadable_database_keeps_original_files_during_cache_cleanup(self):
+        Path(self.storage.database_path).write_bytes(b'corrupt database')
+        cache = Path(self.storage.assets_dir)
+        cache.mkdir()
+        old = cache / 'old.png'
+        old.write_bytes(b'original bytes')
+        result = canvas_mcp_storage.clear_unused_assets()
+        self.assertEqual(old.read_bytes(), b'original bytes')
+        self.assertTrue(result['repairRequired'])
+        self.assertFalse(result['complete'])
+        self.assertEqual(self.storage.get_storage_safety_status()['reason'], 'database_unreadable')
+        reopened = StorageService(database_path=self.storage.database_path, assets_dir=self.storage.assets_dir,
+                                  temp_dir=self.storage.temp_dir, exports_dir=self.storage.exports_dir,
+                                  workflows_dir=str(self.workflows))
+        with patch.object(canvas_mcp_storage, 'storage_service', reopened):
+            self.assertTrue(canvas_mcp_storage.clear_unused_assets()['repairRequired'])
+        self.assertEqual(old.read_bytes(), b'original bytes')
+
+    def test_cleanup_from_an_old_storage_instance_preserves_the_new_directory_and_epoch(self):
+        self.storage.initialize()
+        other = StorageService(database_path=self.storage.database_path,
+                               assets_dir=self.storage.assets_dir + '-moved', temp_dir=self.storage.temp_dir,
+                               exports_dir=self.storage.exports_dir, workflows_dir=str(self.workflows))
+        current = other.get_storage_safety_status()
+        stray = Path(self.storage.assets_dir, 'old.png')
+        stray.write_bytes(b'keep')
+        result = canvas_mcp_storage.clear_unused_assets()
+        self.assertFalse(result['complete'])
+        self.assertEqual(stray.read_bytes(), b'keep')
+        self.assertEqual(json.loads(Path(other._safety_path).read_text())['storageEpoch'], current['storageEpoch'])
+
+    def test_scan_and_switch_to_formal_storage_cannot_publish_competing_epochs(self):
+        backup = self.storage.create_media_migration_backup()
+        epoch = self.storage.get_storage_safety_status()['storageEpoch']
+        self.storage.migrate_legacy_media_workflows_page([], epoch)
+        while not self.storage.scan_saved_media_integrity_page()['complete']:
+            pass
+        self.storage.mark_clean_shutdown()
+        other = StorageService(database_path=self.storage.database_path, assets_dir=self.storage.assets_dir,
+                               temp_dir=self.storage.temp_dir, exports_dir=self.storage.exports_dir,
+                               workflows_dir=str(self.workflows))
+        self.assertEqual(other.get_storage_safety_status()['storageEpoch'], epoch)
+        scanning, switching, proceed = threading.Event(), threading.Event(), threading.Event()
+        original = self.storage.scan_media_integrity_page
+
+        def scan(*args):
+            scanning.set()
+            if not proceed.wait(5):
+                raise AssertionError('scan did not resume')
+            return original(*args)
+
+        def switch():
+            switching.set()
+            return other.activate_formal_media_authority(backup['backupId'])
+
+        with patch.object(self.storage, 'scan_media_integrity_page', side_effect=scan), ThreadPoolExecutor(2) as pool:
+            page = pool.submit(self.storage.scan_saved_media_integrity_page)
+            try:
+                self.assertTrue(scanning.wait(5))
+                activation = pool.submit(switch)
+                self.assertTrue(switching.wait(5))
+                with self.assertRaises(TimeoutError):
+                    activation.result(timeout=0.1)
+            finally:
+                proceed.set()
+            page.result(timeout=5)
+            try:
+                activation.result(timeout=5)
+            except StorageError:
+                while not self.storage.scan_saved_media_integrity_page()['complete']:
+                    pass
+                switch()
+        self.storage.mark_clean_shutdown()
+        self.assertTrue(canvas_mcp_storage.clear_unused_assets()['storageChanged'])
+        current = json.loads(Path(other._safety_path).read_text())['storageEpoch']
+        self.assertEqual(current, other.get_storage_safety_status()['storageEpoch'])
+        self.assertNotEqual(current, epoch)
+
+    def test_unused_cleanup_reads_bom_workflows_and_counts_files_removed_during_verification(self):
+        created = canvas_mcp_storage.create_saved_workflow('Draft')
+        workflow = self.workflows / 'Draft.json'
+        workflow.write_bytes(b'\xef\xbb\xbf' + workflow.read_bytes())
+        asset = self.storage.put_asset('image-import:unused', b'unused', 'image/png', 'image-import')
+        path = Path(self.storage.assets_dir, asset['relative_path'])
+        stray = Path(self.storage.assets_dir, 'old.png')
+        stray.write_bytes(b'stray')
+        self.assertEqual(canvas_mcp_storage.read_saved_workflow(created['workflowId'])['name'], 'Draft')
+        self.assertFalse(self.storage.scan_saved_media_integrity_page(batch_size=1)['complete'])
+        result = canvas_mcp_storage.clear_unused_assets()
+        self.assertTrue(result['complete'], result)
+        self.assertEqual((result['assetsDeleted'], result['orphanFilesDeleted']), (1, 1))
+        self.assertFalse(path.exists() or stray.exists())
+
+    def test_incomplete_scan_keeps_the_number_of_files_already_removed(self):
+        self.storage.initialize()
+        self.workflows.mkdir(exist_ok=True)
+        (self.workflows / 'damaged.json').write_bytes(b'{')
+        orphan = Path(self.storage.assets_dir, 'unused.png')
+        orphan.write_bytes(b'unregistered')
+        result = canvas_mcp_storage.clear_unused_assets()
+        self.assertFalse(result['complete'])
+        self.assertTrue(result['verificationPending'])
+        self.assertEqual(result['orphanFilesDeleted'], 1)
+        self.assertFalse(orphan.exists())
+        row = self.storage.put_asset('image-import:unverified', b'keep', 'image/png', 'image-import')
+        service = CanvasMcpService('local-cache-storage-test-0123456789')
+        with self.assertRaises(CanvasMcpError) as failure:
+            service.call('clear_unused_assets', {})
+        self.assertEqual(failure.exception.code, 'storage_unavailable')
+        self.assertTrue(Path(self.storage.assets_dir, row['relative_path']).exists())
+
+    def test_releasing_mcp_undo_waits_for_an_editor_save_before_checking_its_image(self):
+        source = canvas_mcp_storage.create_saved_workflow('Source')
+        while not self.storage.scan_saved_media_integrity_page()['complete']:
+            pass
+        row = self.storage.put_asset('image-import:shared', b'shared', 'image/png', 'image-import')
+        nodes = [{'id': 'shared', 'type': 'ImageImport'}]
+        canvas_mcp_storage.protect_workflow_undo('mcp', 'step', {**source['document'], 'nodes': nodes})
+        writing, collecting, finish_save = threading.Event(), threading.Event(), threading.Event()
+        publish = workflow_service._atomic_write_workflow
+        collect = self.storage._collect_released_undo
+
+        def save(path, body):
+            writing.set()
+            if not finish_save.wait(5):
+                raise AssertionError('concurrent cleanup did not reach the collector')
+            publish(path, body)
+
+        def release(keys):
+            collecting.set()
+            return collect(keys)
+
+        with patch.object(workflow_service, '_atomic_write_workflow', side_effect=save), \
+                patch.object(self.storage, '_collect_released_undo', side_effect=release), ThreadPoolExecutor(2) as pool:
+            writer = pool.submit(workflow_service.save_workflow, 'Other',
+                                 json.dumps({'workflowId': 'other', 'nodes': nodes}).encode())
+            try:
+                self.assertTrue(writing.wait(5))
+                cleanup = pool.submit(canvas_mcp_storage.release_workflow_undo_records, 'mcp', ['step'])
+                self.assertTrue(collecting.wait(5))
+                with self.assertRaises(TimeoutError):
+                    cleanup.result(timeout=0.1)
+            finally:
+                finish_save.set()
+            writer.result(timeout=5)
+            result = cleanup.result(timeout=5)
+        self.assertEqual((result['assetsDeleted'], result['filesPending']), (0, 0))
+        self.assertEqual(Path(self.storage.assets_dir, row['relative_path']).read_bytes(), b'shared')
+
+    def test_clearing_a_large_mcp_undo_record_releases_every_unshared_file(self):
+        saved = canvas_mcp_storage.create_saved_workflow('Batch')
+        while not self.storage.scan_saved_media_integrity_page()['complete']:
+            pass
+        assets = [self.storage.put_asset(f'media:bulk-{i}', str(i).encode(), 'image/png', 'media')
+                  for i in range(125)]
+        keys = [row['asset_key'] for row in assets]
+        canvas_mcp_storage.protect_workflow_undo('mcp', 'many', {
+            **saved['document'], 'nodes': [{'id': 'all', 'type': 'ImageImport', 'mediaAssetKeys': keys}]})
+        result = canvas_mcp_storage.release_workflow_undo_records('mcp', ['many'])
+        self.assertEqual(result['assetsDeleted'], len(assets))
+        self.assertFalse(any(Path(self.storage.assets_dir, row['relative_path']).exists() for row in assets))
 
     def test_media_results_are_staged_and_owned_by_the_saved_workflow(self):
         saved = canvas_mcp_storage.create_saved_workflow('Images')

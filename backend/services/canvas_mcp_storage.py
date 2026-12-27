@@ -5,6 +5,8 @@ import hashlib
 import json
 import re
 import sqlite3
+import stat
+import time
 import uuid
 from contextlib import nullcontext
 from collections import Counter
@@ -37,19 +39,27 @@ def _require_workflow_id(workflow_id):
         raise CanvasMcpError(400, 'A saved workflowId is required.', 'invalid_arguments')
 
 
-def _workflow_files():
+def _workflow_files(*, require_complete=False):
+    def walk_error(error):
+        if require_complete:
+            raise error
+
     root = Path(config.WORKFLOWS_DIR).resolve()
-    for name in workflow_service.list_workflows(root)['workflows']:
+    for name in workflow_service.list_workflows(root, onerror=walk_error)['workflows']:
         filepath = get_safe_path(name)
         if not filepath:
             continue
         path = Path(filepath)
         try:
-            if path.is_symlink() or not path.resolve().is_relative_to(root) or not path.is_file():
+            if path.is_symlink() or not path.resolve().is_relative_to(root) or not stat.S_ISREG(path.stat().st_mode):
                 continue
             body = path.read_bytes()
             document = json.loads(body.decode('utf-8-sig'))
+            if require_complete and not isinstance(document, dict):
+                raise ValueError('Invalid workflow document')
         except (OSError, RuntimeError, UnicodeError, ValueError):
+            if require_complete:
+                raise
             continue
         if isinstance(document, dict) and _valid_workflow_id(document.get('workflowId')):
             yield name, path, body, document
@@ -213,17 +223,91 @@ def _owner_manifest(document, owner_lists):
     return [dict(owner) for owner in owner_lists], consumers
 
 
+def workflows_at_revisions(revisions):
+    with workflow_service.lock_workflow_files():
+        try:
+            return {doc['workflowId'] for _, _, body, doc in _workflow_files(require_complete=True)
+                    if doc['workflowId'] in revisions and _revision(body) == revisions[doc['workflowId']]}
+        except (OSError, RuntimeError, ValueError) as error:
+            raise StorageError('有工作流暂时读不到，原有的撤销记录已保留。') from error
+
+
+def cache_usage():
+    size = storage_service.get_stats()['actualMediaBytes']
+    return {'mediaBytes': size, 'mediaMB': size / (1024 * 1024)}
+
+
+def _verify_unused_assets(result):
+    # Each page saves its progress. Leave slower or competing scans for the next request.
+    deadline = time.monotonic() + 3
+    try:
+        while time.monotonic() < deadline:
+            scan = storage_service.scan_saved_media_integrity_page()
+            result['orphanFilesDeleted'] += scan.get('orphanFilesDeleted', 0)
+            if 'orphanFilesFailed' in scan:
+                result['orphanFilesFailed'] = scan['orphanFilesFailed']
+            if not scan['complete']:
+                continue
+            if storage_service.get_storage_safety_status()['state'] == 'healthy':
+                retry = storage_service.cleanup_assets('unused')
+                for field in ('assetsDeleted', 'orphanFilesDeleted'):
+                    retry[field] += result[field]
+                result.update(retry)
+            return
+    except (StorageError, ValueError, sqlite3.Error, OSError):
+        # Keep the number already removed if verification cannot finish.
+        return
+
+
+def clear_unused_assets(release_obsolete_undo=None):
+    blocker = storage_service.cache_cleanup_blocker()
+    result = {'gcSuspended': True, 'assetsDeleted': 0, 'candidatesRetained': 0,
+              'orphanFilesDeleted': 0, 'orphanFilesFailed': 0}
+    if not blocker:
+        released = release_obsolete_undo() if release_obsolete_undo else 0
+        try:
+            result = storage_service.cleanup_assets('unused')
+        except (StorageError, ValueError, sqlite3.Error, OSError) as error:
+            if not released:
+                raise StorageError('暂时无法核对已保存的素材。') from error
+        result['assetsDeleted'] += released
+        if result['gcSuspended'] and not storage_service.get_storage_safety_status()['backgroundScanPending']:
+            _verify_unused_assets(result)
+        if result['gcSuspended']:
+            blocker = storage_service.cache_cleanup_blocker()
+    return {
+        **{key: result[key] for key in ('assetsDeleted', 'orphanFilesDeleted', 'candidatesRetained', 'orphanFilesFailed')},
+        'verificationPending': result['gcSuspended'] and blocker is None, 'repairRequired': blocker == 'repair_required',
+        'storageChanged': blocker == 'storage_changed',
+        'complete': not (result['gcSuspended'] or result['candidatesRetained'] or result['orphanFilesFailed']),
+    }
+
+
+def clear_temporary_files():
+    storage_service.assert_storage_writable()
+    result = storage_service.clear_temporary_files()
+    return {**result, 'complete': result['temporaryFailed'] == 0}
+
+
 def protect_workflow_undo(page_id, record_id, document):
-    owners, _ = _owner_manifest(document, None)
+    owners, consumers = _owner_manifest(document, None)
+    legacy_keys = {key for node in consumers.values() if node.get('type') == 'ImageImport'
+                   for key in storage_service.legacy_import_keys(node)}
     return storage_service.undo_media_request({
         'action': 'protect', 'pageId': page_id, 'recordId': record_id,
         'workflowId': document['workflowId'],
         'assetKeys': list(dict.fromkeys(key for owner in owners for key in owner['assetKeys'])),
-    })
+    }, legacy_imports=legacy_keys)
 
 
 def release_workflow_undo(page_id, record_id):
     return storage_service.undo_media_request({'action': 'release', 'pageId': page_id, 'recordIds': [record_id]})
+
+
+def release_workflow_undo_records(page_id, record_ids, *, retry_workflows=()):
+    return storage_service.undo_media_request(
+        {'action': 'release', 'pageId': page_id, 'recordIds': record_ids}, collect_released=True,
+        retry_workflows=retry_workflows)
 
 
 def end_workflow_undo(page_id):

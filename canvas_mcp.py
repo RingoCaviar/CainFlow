@@ -175,7 +175,8 @@ class CanvasPlan(BaseModel):
 def call_canvas(port: int, token: str, method: str, args: dict[str, Any]) -> dict[str, Any]:
     # Connect directly to loopback. System proxies and redirects must not
     # receive the credential or tool arguments.
-    connection = HTTPConnection('127.0.0.1', port, timeout=15)
+    timeout = 120 if method in {'get_cache_usage', 'clear_unused_assets', 'clear_temporary_files', 'clear_canvas_undo'} else 15
+    connection = HTTPConnection('127.0.0.1', port, timeout=timeout)
     try:
         connection.request('POST', '/api/canvas-mcp/call', json.dumps({'method': method, 'args': args}, allow_nan=False), {
             'Content-Type': 'application/json',
@@ -214,6 +215,8 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
         'and derive_snapshot to create an independent workflow. Restoring and deleting snapshots require the editor. '
         'Use list_blueprints and get_blueprint to inspect reusable subflows. Insert independent copies with '
         'insert_blueprint or create a new entry with save_blueprint. Replacement and deletion are editor-only. '
+        'Use get_cache_usage to inspect storage. Clean only the requested category. The tools clear_unused_assets and '
+        'clear_temporary_files act on app-wide disk caches. Use clear_canvas_undo to discard the named workflow’s MCP undo and redo. '
         'Use list_asset_kit to find shared local assets by name, tag or group; use insert_asset_kit with the returned ID. '
         'Asset kit metadata and source-file changes are editor-only. '
         'Pass workflowId and revision for edits, execution and read_canvas pagination. Read again after a stale revision. '
@@ -462,6 +465,26 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
         """Stop MCP execution for the specified workflow or the running branches of the given nodes."""
         return await call('stop_workflow', workflowId=workflowId, revision=revision,
                           **({'nodeIds': nodeIds} if nodeIds is not None else {}))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_cache_usage(workflowId: str | None = None) -> dict[str, Any]:
+        """Read total local media bytes and MB. A workflow ID also returns usable undo and redo counts and the number of outdated MCP records."""
+        return await call('get_cache_usage', **({'workflowId': workflowId} if workflowId is not None else {}))
+
+    @mcp.tool(annotations=EDIT)
+    async def clear_unused_assets() -> dict[str, Any]:
+        """Remove unused managed copies across CainFlow. Keep referenced files and directory originals. Retry if verificationPending, reopen the local service if storageChanged, or repair the media index if repairRequired."""
+        return await call('clear_unused_assets')
+
+    @mcp.tool(annotations=EDIT)
+    async def clear_temporary_files() -> dict[str, Any]:
+        """Clean the CainFlow server's temporary files. Browser caches and desktop menus are managed in the editor."""
+        return await call('clear_temporary_files')
+
+    @mcp.tool(annotations=EDIT)
+    async def clear_canvas_undo(workflowId: str, revision: str) -> dict[str, Any]:
+        """Discard the named workflow's MCP undo and redo records. Return recordsCleared, assetsDeleted and filesPending. Repeat for pending files. Editor undo is separate."""
+        return await call('clear_canvas_undo', workflowId=workflowId, revision=revision)
 
     @mcp.tool(annotations=EDIT)
     async def undo_canvas(workflowId: str, revision: str) -> dict[str, Any]:

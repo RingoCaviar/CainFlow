@@ -13,7 +13,7 @@ export const canvasMcpSettingsCard = `
                         <span class="toggle-slider"></span>
                     </label>
                 </div>
-                <p class="general-settings-mcp-note" id="canvas-mcp-permissions">本地服务运行时，客户端可以按 ID 读取、编辑和运行已保存的工作流，并获取运行结果。</p>
+                <p class="general-settings-mcp-note" id="canvas-mcp-permissions">客户端可以读取、编辑和运行已保存的工作流、查看结果，也能清理没用到的素材和临时文件。</p>
                 <p class="general-settings-mcp-note" id="canvas-mcp-status" role="status"></p>
                 <button class="btn btn-secondary btn-sm general-settings-mcp-action" type="button" id="btn-retry-canvas-mcp-status" hidden>重新读取状态</button>
                 <div id="canvas-mcp-connection-guide" hidden>

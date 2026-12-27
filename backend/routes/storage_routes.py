@@ -347,6 +347,13 @@ def handle_post(handler):
         if path == '/api/storage/maintenance':
             data = read_json_body(handler)
             action = str(data.get('action') or '')
+            released = 0
+            if action == 'clear-temporary' or (action == 'clear-assets' and data.get('mode') == 'unused'
+                                               and not data.get('keepKeys')):
+                settings = getattr(getattr(handler, 'server', None), 'canvas_mcp_settings', None)
+                service = settings.service if settings else None
+                if service:
+                    released = service.release_obsolete_undo()
             if action == 'clear-temporary':
                 result = storage_service.clear_temporary()
             elif action == 'clear-temporary-files':
@@ -385,6 +392,8 @@ def handle_post(handler):
                 )
             else:
                 raise StorageError('Unknown maintenance action')
+            if released:
+                result['assetsDeleted'] = result.get('assetsDeleted', 0) + released
             write_json(handler, {'success': True, **result})
             return True
         if path == '/api/storage/migration':

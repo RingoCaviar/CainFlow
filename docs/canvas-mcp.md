@@ -10,7 +10,7 @@ CainFlow 提供本机 stdio MCP 接入。本地服务运行时，外部客户端
 
 关闭开关会停止接收外部调用。CainFlow 会记住开关状态。再次启用可继续使用原令牌。如果本地服务重启后端口变化，或已安装的 MCP 适配器需要更新，重新复制客户端配置并重载客户端。
 
-MCP 接口仅接受本机回环连接。配置内的令牌授予已保存工作流的读取、编辑和运行权限，请只粘贴到信任的本机客户端。
+MCP 接口仅接受本机回环连接。持有配置令牌的客户端可以读取、编辑和运行已保存的工作流，也可以清理本地缓存。请只把配置粘贴到信任的本机客户端。
 
 ## 无窗口运行本地服务
 
@@ -82,6 +82,10 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 | `preview_workflow_run` | 按已保存版本预览运行范围，返回依赖顺序、锁定和跳过的节点，以及需要在编辑器里执行的节点。 |
 | `run_workflow` | 默认运行整个工作流。`nodeIds` 只运行指定节点，`groupId` 只运行分组成员。`targetNodeId` 或 `targetNodeIds` 运行到一个或多个终点，共享上游只执行一次。每次可指定一种范围，返回 `runId`。 |
 | `stop_workflow` | 停止指定工作流的 MCP 运行。也可传 `nodeIds`，停止这些节点的运行分支。 |
+| `get_cache_usage` | 查看全部本地素材用了多少空间，返回字节数和 MB。传入 `workflowId` 可查看当前保存版本、能用的 MCP 撤销和重做记录数。`outdatedRecords` 单独统计已经失效的记录。 |
+| `clear_unused_assets` | 扫描整个应用，删除已无任何记录使用的素材副本和遗留文件。工作流被删除或被其他窗口保存后，也会释放已经失效的 MCP 撤销记录。 |
+| `clear_temporary_files` | 清理 CainFlow 服务的临时文件目录。打开窗口后也可以在“更多 → 清理缓存”清理浏览器缓存。 |
+| `clear_canvas_undo` | 用 `workflowId` 和 `revision` 清空指定工作流的 MCP 撤销与重做记录，释放只为它们保留的图片。返回清空的记录数、删除的素材数和待清理数。编辑器中的撤销记录单独管理。 |
 | `undo_canvas` / `redo_canvas` | 撤销或重做指定工作流的一步 MCP 画布操作。 |
 | `get_workflow_run` | 使用 `workflowId`、`runId` 分页获取运行状态、节点结果、可用文本和图片信息。 |
 | `get_run_image` | 读取指定运行节点的一张图片，`index` 从零开始。 |
@@ -104,6 +108,8 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 - 电商套图节点的 `parameters.productInfo` 支持按字段更新 `name`（商品名称）、`sellingPoints`（核心卖点，字符串数组）、`audience`（目标人群）、`useCases`（使用场景）和 `details`（商品资料）。`parameters.copyLanguage` 设置图中文字的语言，从 `parameterOptions.copyLanguage` 选择语言代码，例如 `auto`、`en` 或 `ja`。修改语言后在节点参数列重新生成方案。步骤使用 `execute: false`。
 - 已规划的详情页通过 `commerceDetailPage` 返回 `sectionCount` 和 `readySectionCount`。在编辑器里进行整页规划、版式调整、文案编辑和套图运行。套图输出端口按阅读顺序发布模型成图。
 - 需要生成的新生图节点填写 `parameters.prompt`。新生图步骤和批处理必须同时指定 `modelId` 与 `providerId`，分别传 `list_models` 返回的配置项 `id` 和该项下的供应商 `id`。已有节点可以沿用原选择。微调历史图片等没有原绑定的目标时，预览和确认应用均需传入相同的两项 ID。缺失或失效的绑定不会自动改用其他供应商。
+
+例如，对客户端说“看看本地素材用了多少 MB”，再按需说“清掉没用到的素材”。两项文件清理工具作用于整个应用。返回 `complete: true` 表示该项清理已完成。若 `verificationPending` 为真，服务还在检查哪些文件在用，可以稍后重试。若 `repairRequired` 为真，先修复本地素材索引。若 `storageChanged` 为真，重新打开本地服务以使用新的素材目录。要丢弃指定工作流的 MCP 撤销和重做记录，可以说“清空这个工作流的 MCP 撤销记录”。如果返回的 `filesPending` 大于零，稍后可用同一保存版本重试。
 
 编辑、运行、停止、撤销和重做都需要 `read_canvas` 返回的 `workflowId` 和 `revision`，以确认要操作的已保存版本。内置 Agent 可以直接处理「运行选中的节点」「运行节点『主图』」「运行到『主图』」「停止当前工作流」「撤销上一步」「重做上一步」。模型规划的已有节点编辑会先展示就地变更预览。
 
