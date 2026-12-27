@@ -257,34 +257,11 @@ export function createExecutionCoreApi({
         });
     }
 
-    function renderApiGenerationProgressState(nodeId, {
-        current = 0,
-        total = 1
-    } = {}) {
-        const progressEl = documentRef.getElementById(`${nodeId}-generation-progress`);
-        if (!progressEl) return;
-
-        const safeTotal = Math.max(1, parseInt(total, 10) || 1);
-        const safeCurrent = Math.max(0, Math.min(safeTotal, parseInt(current, 10) || 0));
-        progressEl.textContent = `${safeCurrent}/${safeTotal}`;
-        progressEl.dataset.total = String(safeTotal);
-        progressEl.classList.remove('hidden');
-
-        requestNodeFit(nodeId);
-    }
-
-    function renderNodeApiGenerationProgress(node, fallback = {}) {
-        const runtimeProgress = node?.apiGenerationProgress;
-        if (runtimeProgress) {
-            renderApiGenerationProgressState(node.id, {
-                current: runtimeProgress.completed,
-                total: runtimeProgress.total
-            });
-            if (node.type === 'ImageGenerate') onNodeResultUpdated(node.id, { progressOnly: true });
-            return;
+    function notifyGenerationProgress(node) {
+        const progress = node.apiGenerationProgress;
+        if (progress && (node.type === 'ImageGenerate' || (node.type === 'TextChat' && progress.total > 1))) {
+            onNodeResultUpdated(node.id, { progressOnly: true });
         }
-
-        renderApiGenerationProgressState(node.id, fallback);
     }
 
     function incrementNodeApiGenerationProgress(node, amount = 1, fallback = {}) {
@@ -303,24 +280,19 @@ export function createExecutionCoreApi({
             total,
             completed
         };
-        renderApiGenerationProgressState(node.id, { current: completed, total });
-        if (node.type === 'ImageGenerate') onNodeResultUpdated(node.id, { progressOnly: true });
+        notifyGenerationProgress(node);
     }
 
-    function completeNodeApiGenerationProgress(node, fallback = { current: 1, total: 1 }) {
+    function completeNodeApiGenerationProgress(node) {
         const runtimeProgress = node?.apiGenerationProgress;
-        if (!runtimeProgress) {
-            renderApiGenerationProgressState(node.id, fallback);
-            return;
-        }
+        if (!runtimeProgress) return;
         const total = Math.max(1, parseInt(runtimeProgress.total, 10) || 1);
         node.apiGenerationProgress = {
             ...runtimeProgress,
             total,
             completed: total
         };
-        renderApiGenerationProgressState(node.id, { current: total, total });
-        if (node.type === 'ImageGenerate') onNodeResultUpdated(node.id, { progressOnly: true });
+        notifyGenerationProgress(node);
     }
 
     function getConcurrentRequestRetryLimit() {
@@ -1842,7 +1814,7 @@ export function createExecutionCoreApi({
         downloadGeneratedVideo,
         blobToDataUrl,
         commitImageGenerateOutputs,
-        renderNodeApiGenerationProgress,
+        notifyGenerationProgress,
         incrementNodeApiGenerationProgress,
         completeNodeApiGenerationProgress,
         saveImageGenerationHistoryEntry,
@@ -2729,10 +2701,7 @@ export function createExecutionCoreApi({
                     else resetImageGenerateRunOutputs(node);
                 }
                 if (!prepared && !singleRetry) {
-                    renderNodeApiGenerationProgress(node, {
-                        current: executionContext.concurrentExecution ? 0 : node.generationCompletedCount,
-                        total: generationCount
-                    });
+                    notifyGenerationProgress(node);
                 }
 
                 const shouldRunConcurrentRequests = isConcurrentRequestModeEnabled() &&
@@ -2919,10 +2888,7 @@ export function createExecutionCoreApi({
                     const currentRequestIndex = nextGenerationIndex - 1;
                     sequentialRequestIndex = currentRequestIndex;
                     executionContext.concurrentRequestStatus?.markRequestStatus?.(currentRequestIndex, 'running');
-                    renderNodeApiGenerationProgress(node, {
-                        current: node.generationCompletedCount,
-                        total: generationCount
-                    });
+                    notifyGenerationProgress(node);
                     const requestBody = requestPlan.buildBody(attachments);
                     showToast(
                         generationCount > 1
@@ -3041,10 +3007,7 @@ export function createExecutionCoreApi({
             } catch (err) {
                 if (prepared || singleRetry) throw err;
                 if (isAbortLikeError(err, signal)) {
-                    renderNodeApiGenerationProgress(node, {
-                        current: Math.max(0, parseInt(node.generationCompletedCount || '0', 10) || 0),
-                        total: targetGenerationCount
-                    });
+                    notifyGenerationProgress(node);
                     if (errorEl) {
                         errorEl.innerHTML = '';
                         errorEl.style.display = 'none';
@@ -3054,10 +3017,7 @@ export function createExecutionCoreApi({
                 if (Number.isInteger(sequentialRequestIndex)) {
                     executionContext.concurrentRequestStatus?.markRequestStatus?.(sequentialRequestIndex, 'failed', err);
                 }
-                renderNodeApiGenerationProgress(node, {
-                    current: Math.max(0, parseInt(node.generationCompletedCount || '0', 10) || 0),
-                    total: targetGenerationCount
-                });
+                notifyGenerationProgress(node);
                 if (errorEl) {
                     const completedCount = Math.max(0, parseInt(node.generationCompletedCount || '0', 10) || 0);
                     const progressText = targetGenerationCount > 1
@@ -3120,7 +3080,7 @@ export function createExecutionCoreApi({
             const responseArea = documentRef.getElementById(`${id}-response`);
             showToast(`正在调用 ${modelCfg.name}...`, 'info', 5000);
             responseArea.innerHTML = '<div class="chat-response-placeholder">正在生成回复...</div>';
-            renderNodeApiGenerationProgress(node, { current: 0, total: 1 });
+            notifyGenerationProgress(node);
 
             try {
                 const attachments = await prepareModelFileAttachments(inputs[FILE_ATTACHMENTS_PORT], {
@@ -3165,7 +3125,6 @@ export function createExecutionCoreApi({
                     lastResponse: responseHtml
                 };
             } catch (err) {
-                renderNodeApiGenerationProgress(node, { current: 0, total: 1 });
                 responseArea.innerHTML = `<div class="chat-response-placeholder" style="color:var(--accent-red)">失败: ${escapeHtml(err.message)}</div>`;
                 throw err;
             } finally {

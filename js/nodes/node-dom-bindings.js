@@ -2268,13 +2268,6 @@ ${escapeHtml(part)}</pre>
             node.generationCount = count;
             node.data.generationCount = count;
         }
-
-        const progressEl = documentRef.getElementById(`${id}-generation-progress`);
-        if (progressEl) {
-            const completedCount = Math.max(0, parseInt(node?.generationCompletedCount || '0', 10) || 0);
-            progressEl.textContent = `${Math.min(completedCount, count)}/${count}`;
-            progressEl.classList.remove('hidden');
-        }
     }
 
     function getPx(style, name) {

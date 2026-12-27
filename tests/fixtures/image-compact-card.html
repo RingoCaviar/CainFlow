@@ -31,7 +31,8 @@ try {
         node.querySelector('#sample-background').value = 'opaque';
         details.open = false;
         result.push({theme, collapsed, expanded, saved:node.querySelector('#sample-background').value,
-            quality:visible('quality'), prompt:visible('prompt'), progress:visible('generation-progress'),
+            quality:visible('quality'), prompt:visible('prompt'), count:visible('generation-count'),
+            hasProgress:!!node.querySelector('.node-generation-progress-field'),
             ports:node.querySelectorAll('.node-port').length, height, expandedHeight});
     }
     const node = document.getElementById('card');

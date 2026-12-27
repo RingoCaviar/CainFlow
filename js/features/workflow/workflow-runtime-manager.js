@@ -832,6 +832,12 @@ export function createWorkflowRuntimeManager({
             }
             return;
         }
+        if (node.type === 'TextChat') {
+            const progress = runtimeNode.apiGenerationProgress;
+            if (progress?.total > 1 && state.runningNodeIds.has(node.id)) node.apiGenerationProgress = { ...progress };
+            else delete node.apiGenerationProgress;
+            return;
+        }
         if (node.type === 'ImageGenerate') {
             const progress = runtimeNode.apiGenerationProgress;
             if (progress && Number.isInteger(progress.completed) && Number.isInteger(progress.total)
@@ -839,24 +845,7 @@ export function createWorkflowRuntimeManager({
                 node.apiGenerationProgress = { completed: progress.completed, total: progress.total };
             } else delete node.apiGenerationProgress;
             renderImageNodeRunState(node);
-            return;
         }
-        const progressEl = documentRef.getElementById(`${node.id}-generation-progress`);
-        if (!progressEl) return;
-        const total = Math.max(
-            1,
-            parseInt(runtimeNode?.apiGenerationProgress?.total ?? runtimeNode?.data?.generationCount ?? runtimeNode?.generationCount ?? progressEl.dataset.total ?? '1', 10) || 1
-        );
-        const completed = Math.max(
-            0,
-            Math.min(
-                total,
-                parseInt(runtimeNode?.apiGenerationProgress?.completed ?? runtimeNode?.generationCompletedCount ?? '0', 10) || 0
-            )
-        );
-        progressEl.textContent = `${completed}/${total}`;
-        progressEl.dataset.total = String(total);
-        progressEl.classList.remove('hidden');
     }
 
     function syncVisibleTextNode(runtimeNode, node) {
@@ -1002,7 +991,6 @@ export function createWorkflowRuntimeManager({
             const recovery = documentRef.getElementById(`${node.id}-video-recovery`);
             if (recovery) recovery.open = true;
         }
-        syncVisibleGenerationProgress(node, runtimeNode);
     }
 
     async function syncVisibleNodeResult(workflow, runtimeNodeId, sourceContext = null) {
@@ -1450,6 +1438,7 @@ export function createWorkflowRuntimeManager({
         }
 
         node.runStatus = payload.status || 'idle';
+        if (node.type === 'TextChat' && node.runStatus !== 'running') delete node.apiGenerationProgress;
         if (node.type === 'ECommerceImageSet') node.commerceRunPartial = payload.commerceRunPartial;
         if (payload.status === 'waiting' || payload.status === 'running' || payload.running === true) {
             clearNodeExecutionFailure(node);
@@ -1576,7 +1565,7 @@ export function createWorkflowRuntimeManager({
                     preserveImageBatch: runtimeNode?.imageGenerationRetryActive === true || runtimeNode?.preserveImageResult === true
                 });
                 if (runtimeNode?.type === 'ECommerceImageSet') syncVisibleGenerationProgress(state.nodes.get(nodeId), runtimeNode);
-                if (runtimeNode?.type === 'ProductRetouch') {
+                if (runtimeNode?.type === 'ProductRetouch' || runtimeNode?.type === 'TextChat') {
                     syncVisibleGenerationProgress(state.nodes.get(nodeId), runtimeNode);
                     onVisibleNodeChanged(nodeId);
                 }

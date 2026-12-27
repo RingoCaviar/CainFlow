@@ -190,13 +190,13 @@ test('waiting and running clear this attempt output and failure while preserving
         await app.waitFor("statusPending.source===true&&document.getElementById('target-run-status').textContent==='待运行'");
         assert.equal(await app.evaluate("document.getElementById('target-image-results').hidden"), true, 'entering waiting immediately removes the previous successful result');
         await expectSavedOutputCleared(app, 'target', oldKeys);
-        assert.equal(await app.evaluate("document.getElementById('target-generation-progress').checkVisibility()"), false, 'waiting has no invented numerical progress');
+        assert.equal(await app.evaluate("document.getElementById('target-generation-progress') === null"), true);
         assert.equal(await app.evaluate("(()=>{const controls=[...document.querySelectorAll('.image-reference-overview .image-reference-drag')];return controls.length===1&&controls.every(control=>control.dataset.reorderDisabled==='true')})()"), true, 'reference mutation obeys the runtime lock');
         assert.equal(await app.evaluate("document.getElementById('target-assistant')"), null);
         for (const id of ['outside', 'disabled-old']) assert.match(await app.evaluate(`document.querySelector('[data-node-id=${id}] .node-failure-summary').textContent`), /已收到响应，结果未知/);
         await app.evaluate("statusHold=['target'];statusRelease.source()");
         await app.waitFor("statusPending.target===true&&document.getElementById('target-run-status').textContent==='运行中'");
-        assert.doesNotMatch(await app.evaluate("document.getElementById('target-generation-progress').textContent"), /\d+\s*%/);
+        assert.equal(await app.evaluate("document.querySelector('#target > .node-card-run-status').textContent"), '运行中');
         // A bottom-clamped parameter editor can overlap its card. Dismiss it
         // through the supported keyboard action before using the card cancel.
         await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
@@ -340,7 +340,7 @@ test('automatic retry clears the failed attempt and stale result before its held
         assert.equal(await app.evaluate("document.querySelector('#retry-node .node-failure-indicator').classList.contains('hidden')"), true);
         assert.equal(await app.evaluate("document.getElementById('retry-node-image-results').hidden"), true);
         await expectSavedOutputCleared(app, 'retry-node', oldKeys);
-        assert.doesNotMatch(await app.evaluate("document.getElementById('retry-node-generation-progress').textContent"), /\d+\s*%/);
+        assert.equal(await app.evaluate("document.getElementById('retry-node-generation-progress') === null"), true);
         await app.evaluate("document.querySelector('#modal-error .modal-close')?.click();document.getElementById('btn-stop').focus({preventScroll:true})");
         await click(app, '#btn-stop');
         await app.waitFor("document.getElementById('btn-stop').disabled&&document.getElementById('retry-node-run-status').textContent==='已取消'");

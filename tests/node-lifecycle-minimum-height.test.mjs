@@ -35,10 +35,10 @@ function createLayoutFixture() {
         matches: () => false,
         computedStyle: createStyle({ minHeight: '72px', height: '120px' })
     };
-    const progress = {
+    const actions = {
         tagName: 'DIV',
         style: {},
-        classList: createClassList('node-generation-progress-field'),
+        classList: createClassList('image-node-run-actions'),
         children: [],
         offsetHeight: 48,
         scrollHeight: 48,
@@ -50,7 +50,7 @@ function createLayoutFixture() {
         tagName: 'DIV',
         style: {},
         classList: createClassList('node-body'),
-        children: [textarea, progress],
+        children: [textarea, actions],
         offsetParent: {},
         matches: () => false,
         querySelector: () => null,

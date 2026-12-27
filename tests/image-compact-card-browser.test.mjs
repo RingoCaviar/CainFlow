@@ -2,14 +2,25 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runUiFixture } from './helpers/ui-browser-fixture.mjs';
 
-test('image card retains editable advanced values and primary controls across seven themes', async () => {
-    const results = await runUiFixture('tests/fixtures/image-compact-card.html');
+let results;
+test.before(async () => {
+    results = await runUiFixture('tests/fixtures/image-compact-card.html');
     assert.equal(results.length, 8, JSON.stringify(results));
+});
+
+test('image cards keep the generation count without a standalone progress row across seven themes', () => {
+    for (const result of results.slice(0, 7)) {
+        assert.equal(result.count, true, result.theme);
+        assert.equal(result.hasProgress, false, result.theme);
+    }
+});
+
+test('image card retains editable advanced values and primary controls across seven themes', () => {
     for (const result of results.slice(0, 7)) {
         assert.equal(result.collapsed, true, result.theme);
         assert.equal(result.expanded, true, result.theme);
         assert.equal(result.saved, 'opaque');
-        assert.ok(result.quality && result.prompt && result.progress);
+        assert.ok(result.quality && result.prompt);
         assert.equal(result.ports, 8, 'includes the dedicated visual style and file attachment inputs');
         assert.ok(result.expandedHeight > result.height + 30, `${result.theme}: local collapse must visibly reduce card height`);
     }

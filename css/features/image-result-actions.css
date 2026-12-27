@@ -177,7 +177,7 @@
 }
 .image-node-result-count:focus-visible, .image-node-result-thumbnail:focus-visible, .image-node-result-batch-heading button:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 1px; }
 .image-node-run-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 4px 0 10px; }
-.node-generate .node-generation-progress-field { margin-top: auto; }
+.node-generate .image-node-run-actions { margin-top: auto; }
 .image-node-run-actions > button { font-size: 13px; min-height: 30px; }
 .image-node-run-status { flex: 1; color: var(--text-secondary); font-size: 13px; }
 .image-node-run-status[data-status=error] { color: var(--text-danger); }

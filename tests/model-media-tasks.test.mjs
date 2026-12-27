@@ -124,7 +124,7 @@ function videoFixture({ status = 'completed', persist, onPoll, submission, pollR
     const api = createAsyncMediaExecutionApi({
         state, documentRef: { getElementById: () => null }, windowRef: {},
         addLog: noop, logRequestToPanel: noop, getNodeGenerationDurationSeconds: () => 1,
-        renderNodeApiGenerationProgress: noop, completeNodeApiGenerationProgress: noop, incrementNodeApiGenerationProgress: noop,
+        notifyGenerationProgress: noop, completeNodeApiGenerationProgress: noop, incrementNodeApiGenerationProgress: noop,
         fetchRef: async (url, init) => {
             if (init.method === 'HEAD') return localVideo(url);
             assert.equal(url, '/api/model/bridge');

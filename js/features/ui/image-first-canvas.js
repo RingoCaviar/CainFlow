@@ -577,8 +577,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                 }
             }
             if (view.batch) {
-                const { hasRequests, allFailed } = view.batch.refresh({ running, blocked: !!issue || running || node.enabled === false || node.isClone === true });
-                view.form.classList.toggle('has-image-batch', hasRequests);
+                const { allFailed } = view.batch.refresh({ running, blocked: !!issue || running || node.enabled === false || node.isClone === true });
                 view.form.classList.toggle('has-failed-image-batch', allFailed);
             }
             configuration.hidden = !issue;
@@ -1235,7 +1234,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         form.className = 'node-body image-first-parameter-content';
         form.dataset.nodeId = node.id;
         for (const element of Array.from(body.children)) {
-            if (element === result || element.id === `${nodeId}-error` || element.classList.contains('image-node-run-actions') || element.classList.contains('node-generation-progress-field')) continue;
+            if (element === result || element.id === `${nodeId}-error` || element.classList.contains('image-node-run-actions')) continue;
             form.append(element);
         }
         installUniversalInput(node);
@@ -1294,8 +1293,6 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         form.append(footerTools);
         const placeholder = documentRef.createElement('div'); placeholder.className = 'image-first-placeholder';
         const runState = body.querySelector('.image-node-run-actions');
-        const progress = body.querySelector('.node-generation-progress-field');
-        if (runState && progress) runState.append(progress);
         const runFeedback = documentRef.createElement('div'); runFeedback.className = 'image-parameter-run-feedback';
         runFeedback.setAttribute('aria-label', '本轮生成状态');
         if (runState) runFeedback.append(runState);
@@ -1318,7 +1315,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         if (fullError) { fullError.tabIndex = 0; fullError.setAttribute('aria-label', '完整运行错误'); form.append(fullError); }
         body.append(placeholder, result);
         form.append(runFeedback, batch.element);
-        registerView(node, { form, fragment: documentRef.createDocumentFragment(), sections, placeholder, result, countField, groupButtons, settingsPopup, settingsEntry, footerTools, batch, group: null }, [result, progress]);
+        registerView(node, { form, fragment: documentRef.createDocumentFragment(), sections, placeholder, result, countField, groupButtons, settingsPopup, settingsEntry, footerTools, batch, group: null }, [result]);
     }
     updateMode();
     for (const type of ['input', 'change']) countSlot.addEventListener(type, () => {

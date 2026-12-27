@@ -18,8 +18,9 @@ export function projectImageCardRunStatus(node, running) {
         const stage = node.productRetouchStage;
         const label = stage === 'analyzing' ? '分析中' : stage === 'retouching' ? '精修中' : '运行中';
         const progress = readProgress(node);
-        const count = progress && `${progress.completed}/${progress.total}`;
-        return { status, label: count ? `${label} · ${node.type === 'ECommerceImageSet' ? '已完成 ' : ''}${count}` : label };
+        if (!progress || (progress.total === 1 && ['ImageGenerate', 'TextChat'].includes(node.type))) return { status, label };
+        const count = `${progress.completed}/${progress.total}`;
+        return { status, label: `${label} · ${node.type === 'ECommerceImageSet' ? '已完成 ' : ''}${count}` };
     }
     if (status === 'error' && !running) return { status, label: '执行失败' };
     if (status === 'completed' && !running) {
@@ -46,16 +47,6 @@ export function renderImageNodeRunState(node) {
     }
     const feedback = queryImageNodeRunControl(node, '.image-parameter-run-feedback');
     if (feedback) feedback.dataset.status = status;
-    const progress = queryImageNodeRunControl(node, '.api-generation-progress');
-    if (progress) {
-        const { completed, total } = node.apiGenerationProgress || {};
-        const known = status !== 'waiting' && Number.isInteger(completed) && Number.isInteger(total) && total > 0 && completed >= 0 && completed <= total;
-        const field = progress.closest('.node-generation-progress-field');
-        if (progress.hidden !== !known) progress.hidden = !known;
-        if (field && field.hidden !== !known) field.hidden = !known;
-        const label = `${completed}/${total}`;
-        if (known && progress.textContent !== label) progress.textContent = label;
-    }
     const dirty = queryImageNodeRunControl(node, '[data-image-generation-dirty]');
     if (dirty) dirty.hidden = node.generationDirty !== true;
     const message = node.executionFailure?.message || '';

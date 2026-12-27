@@ -203,7 +203,7 @@ export function createImageGenerationBatchView({ node, documentRef, retryImage, 
         const message = retryMessage || (hasRetryableSlot && !hasRetryRecord && (single || expanded) ? '此批次缺少重试所需的记录，重新生成后可逐张重试。' : '');
         setText(note, message);
         setHidden(note, !message);
-        return { hasRequests: requests.length > 0, allFailed: failed > 0 && failed === requests.length };
+        return { allFailed: failed > 0 && failed === requests.length };
     }
 
     function focusDetails() {

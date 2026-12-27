@@ -254,8 +254,7 @@ test('a genuinely incomplete batch says partially completed with its real progre
         await app.waitFor("partialRequests===2&&document.getElementById('partial-run-status').dataset.status==='completed'&&document.getElementById('btn-stop').disabled");
         assert.equal(await app.evaluate("document.getElementById('partial-run-status').textContent"), '部分完成');
         assert.equal(await app.evaluate("document.querySelector('#partial > .node-card-run-status:not([hidden])').textContent"), '部分完成 · 1/2');
-        assert.equal(await app.evaluate("document.getElementById('partial-generation-progress').textContent"), '1/2');
-        assert.equal(await app.evaluate("document.getElementById('partial-generation-progress').checkVisibility()"), false);
+        assert.equal(await app.evaluate("document.getElementById('partial-generation-progress') === null"), true);
         assert.match(await app.evaluate(`document.querySelector('${section}').innerText`), /已完成 1\/2 张/);
         assert.equal(await app.evaluate("!document.querySelector('[data-node-id=partial] [data-image-generation-dirty]')"), true);
         await app.waitFor("fetch('/api/storage/documents/session').then(r=>r.json()).then(r=>r.value.nodes.find(n=>n.id==='partial')?.generationRevision?.dirty===true)");
@@ -268,8 +267,7 @@ test('a genuinely incomplete batch says partially completed with its real progre
         assert.equal(await app.evaluate(`document.querySelector('${toggle}').getAttribute('aria-expanded')`), 'true');
         await app.evaluate("partialFail=false;document.querySelector('[data-parameter-action=generate]').click()");
         await app.waitFor("partialRequests===4&&document.getElementById('partial-run-status').textContent==='完成'&&document.getElementById('btn-stop').disabled");
-        assert.equal(await app.evaluate("document.getElementById('partial-generation-progress').textContent"), '2/2');
-        assert.equal(await app.evaluate("document.getElementById('partial-generation-progress').checkVisibility()"), false);
+        assert.equal(await app.evaluate("document.getElementById('partial-generation-progress') === null"), true);
         assert.equal(await app.evaluate(`document.querySelector('${toggle}').getAttribute('aria-expanded')`), 'false', 'a new batch starts with its details collapsed');
         assert.match(await app.evaluate(`document.querySelector('${section}').innerText`), /已完成 2\/2 张/);
         assert.equal(await app.evaluate("!document.querySelector('[data-node-id=partial] [data-image-generation-dirty]')"), true);
@@ -449,7 +447,7 @@ test('waiting has no fabricated progress and the original reachable two-second c
             };
         })()`);
         assert.deepEqual(await runningEdge(), { selected: false, outline: true, ring: false, filter: 'none', track: false });
-        assert.equal(await app.evaluate("document.getElementById('target-generation-progress').checkVisibility()"), false);
+        assert.equal(await app.evaluate("document.getElementById('target-generation-progress') === null"), true);
         assert.doesNotMatch(await app.evaluate(`document.querySelector('${section}')?.checkVisibility() ? document.querySelector('${section}').innerText : ''`), /\d+\/\d+/);
         assert.equal(await app.evaluate("document.querySelector('[data-parameter-action=generate]').disabled"), true);
         assert.equal(await app.evaluate("(()=>{const controls=[...document.querySelectorAll('.image-reference-overview .image-reference-drag')];return controls.length>0&&controls.every(control=>control.dataset.reorderDisabled==='true')})()"), true);
@@ -467,14 +465,14 @@ test('waiting has no fabricated progress and the original reachable two-second c
                 text: status.innerText.trim(),
                 height: rect.height,
                 aboveFooter: rect.bottom <= button.closest('footer').getBoundingClientRect().top + 1,
-                progressVisible: document.getElementById('upstream-generation-progress').checkVisibility(),
+                hasProgress: !!document.getElementById('upstream-generation-progress'),
                 button: button.innerText.trim(),
                 disabled: button.disabled
             };
         })()`);
         assert.equal(compact.text, '正在生成 1 张图片');
         assert.ok(compact.height > 0 && compact.height <= 40 && compact.aboveFooter, JSON.stringify(compact));
-        assert.equal(compact.progressVisible, false);
+        assert.equal(compact.hasProgress, false);
         assert.equal(compact.button, '生成');
         assert.equal(compact.disabled, true);
         assert.deepEqual(await runningEdge(), { selected: true, outline: false, ring: true, filter: 'none', track: false });

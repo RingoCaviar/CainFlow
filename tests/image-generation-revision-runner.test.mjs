@@ -23,6 +23,12 @@ test('card indicators report current work and never revive a restored attempt', 
     assert.deepEqual(projectImageCardRunStatus(image, true), { status: 'waiting', label: '等待执行' });
     image.runStatus = 'running';
     assert.deepEqual(projectImageCardRunStatus(image, true), { status: 'running', label: '运行中 · 1/2' });
+    for (const type of ['ImageGenerate', 'TextChat']) {
+        const node = { type, runStatus: 'running', apiGenerationProgress: { completed: 0, total: 1 } };
+        assert.equal(projectImageCardRunStatus(node, true).label, '运行中');
+        node.apiGenerationProgress = { completed: 1, total: 3 };
+        assert.equal(projectImageCardRunStatus(node, true).label, '运行中 · 1/3');
+    }
     image.runStatus = 'completed';
     assert.deepEqual(projectImageCardRunStatus(image, false), { status: 'partial', label: '部分完成 · 1/2' });
     requests[1].status = 'success';

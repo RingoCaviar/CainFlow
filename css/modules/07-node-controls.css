@@ -121,11 +121,6 @@
     margin-block-start: 8px;
 }
 
-:is(.node-chat, .node-video-generate):not(.running, .completed, .error) .node-generation-progress-field,
-:is(.node-chat, .node-video-generate):not(.running) .node-generation-progress-field:not(:has(.api-generation-progress[data-total])) {
-    display: none;
-}
-
 .node-video-generate .node-field-row-compact {
     gap: 10px;
     align-items: flex-start;

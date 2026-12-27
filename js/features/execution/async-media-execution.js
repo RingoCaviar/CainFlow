@@ -105,7 +105,7 @@ export function createAsyncMediaExecutionApi({
     downloadGeneratedVideo,
     blobToDataUrl,
     commitImageGenerateOutputs,
-    renderNodeApiGenerationProgress,
+    notifyGenerationProgress,
     incrementNodeApiGenerationProgress,
     completeNodeApiGenerationProgress,
     saveImageGenerationHistoryEntry,
@@ -714,7 +714,7 @@ export function createAsyncMediaExecutionApi({
         const offset = concurrentRequestStatus?.requestOffset ?? 0;
         const aggregate = concurrentRequestStatus?.total > generationCount;
         if (!collectOnly) {
-            renderNodeApiGenerationProgress(node, { current: 0, total: generationCount });
+            notifyGenerationProgress(node);
             updateAsyncImageGenerationStatus(id, '创建中：正在提交图片异步任务...', 'progress');
             if (responseArea) responseArea.innerHTML = '<div class="chat-response-placeholder">正在提交图片异步任务...</div>';
         }
@@ -907,7 +907,7 @@ export function createAsyncMediaExecutionApi({
             prompt
         });
         node.isSucceeded = true;
-        completeNodeApiGenerationProgress(node, { current: generationCount, total: generationCount });
+        completeNodeApiGenerationProgress(node);
         updateAsyncImageGenerationStatus(id, generationCount > 1 ? `已完成：${generationCount} 张图片都已生成完成` : '已完成：图片生成成功', 'success');
         if (responseArea) {
             responseArea.innerHTML = results.map((result, index) => {
@@ -950,7 +950,7 @@ export function createAsyncMediaExecutionApi({
         const resumeIdInput = documentRef.getElementById(`${nodeId}-resume-image-id`);
         if (resumeIdInput) resumeIdInput.value = imageTaskId;
 
-        renderNodeApiGenerationProgress(node, { current: 0, total: 1 });
+        notifyGenerationProgress(node);
         updateAsyncImageGenerationStatus(nodeId, `轮询中：正在恢复任务 ${imageTaskId} 的状态...`, 'progress');
         if (responseArea) {
             responseArea.innerHTML = `<div class="chat-response-placeholder">正在恢复任务 ${escapeHtml(imageTaskId)} 的进度...</div>`;
@@ -974,7 +974,7 @@ export function createAsyncMediaExecutionApi({
                 responseArea.innerHTML = `<div><strong>图片异步任务完成</strong></div><div>任务 ID：${escapeHtml(imageTaskId)}</div><div style="margin-top:6px;"><a href="${escapeHtml(finalResult.imageUrl)}" target="_blank" rel="noreferrer">打开图片结果</a></div>`;
             }
             updateAsyncImageGenerationStatus(nodeId, finalResult.statusText || `已完成：任务 ${imageTaskId} 已恢复`, 'success');
-            completeNodeApiGenerationProgress(node, { current: 1, total: 1 });
+            completeNodeApiGenerationProgress(node);
             scheduleSave();
             return {
                 image: imageData,
@@ -1046,7 +1046,6 @@ export function createAsyncMediaExecutionApi({
         const resumeIdInput = documentRef.getElementById(`${nodeId}-resume-video-id`);
         if (resumeIdInput) resumeIdInput.value = videoId;
 
-        renderNodeApiGenerationProgress(node, { current: 0, total: 1 });
         updateVideoGenerationStatus(nodeId, `轮询中：正在恢复任务 ${videoId} 的状态...`, 'progress');
         if (responseArea) {
             responseArea.innerHTML = `<div class="chat-response-placeholder">正在恢复任务 ${escapeHtml(videoId)} 的进度...</div>`;
@@ -1119,7 +1118,7 @@ export function createAsyncMediaExecutionApi({
                     })}<div style="margin-top:6px;" class="chat-response-placeholder">${escapeHtml(safeFinalResult.statusText || '任务已恢复')}</div>`;
             }
             updateVideoGenerationStatus(nodeId, safeFinalResult.statusText || `已完成：任务 ${videoId} 已恢复`, 'success');
-            completeNodeApiGenerationProgress(node, { current: 1, total: 1 });
+            completeNodeApiGenerationProgress(node);
             if (downloadBtn) downloadBtn.disabled = !safeFinalResult.videoUrl;
             connectionProjection?.nodeGeometryChanged(nodeId);
             signal?.throwIfAborted();
@@ -1216,7 +1215,6 @@ export function createAsyncMediaExecutionApi({
 
         const results = [];
         const cachedVideoBlobs = [];
-        renderNodeApiGenerationProgress(node, { current: 0, total: generationCount });
         if (responseArea) {
             responseArea.innerHTML = '<div class="chat-response-placeholder">正在提交视频任务...</div>';
         }
@@ -1369,7 +1367,7 @@ export function createAsyncMediaExecutionApi({
         }
         updateVideoGenerationStatus(id, generationCount > 1 ? `已完成：${generationCount} 个视频都已生成完成` : '已完成：视频生成成功', 'success');
         if (downloadBtn) downloadBtn.disabled = !lastResult.videoUrl;
-        completeNodeApiGenerationProgress(node, { current: generationCount, total: generationCount });
+        completeNodeApiGenerationProgress(node);
         connectionProjection?.nodeGeometryChanged(id);
         signal?.throwIfAborted();
         for (const [index, task] of tasks.entries()) {

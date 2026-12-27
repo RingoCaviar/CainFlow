@@ -530,9 +530,6 @@ html:root #canvas-container .node-chat.image-first-card .is-empty .chat-response
 .image-first-summary button:hover { border-color: var(--border-color); color: var(--text-primary); }
 
 .image-parameter-panel .image-node-run-actions { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 6px; margin: 0; min-height: 22px; }
-.image-parameter-panel .node-generation-progress-field { display: block; margin: 0; padding: 0; min-height: 0; }
-.image-parameter-panel .node-generation-progress-field > label { display: none; }
-.image-parameter-panel .image-generation-progress { min-height: 0; padding: 0; border: 0; background: transparent; font-size: 12px; line-height: 22px; }
 .image-parameter-panel .image-parameter-run-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.4; }
 /* The floating editor sits outside the canvas and cannot inherit its danger tokens. */
 .image-parameter-panel .image-parameter-run-feedback {
@@ -559,7 +556,7 @@ html:root #canvas-container .node-chat.image-first-card .is-empty .chat-response
     font-weight: 700;
     line-height: 1;
 }
-.image-parameter-panel .image-parameter-run-feedback:has(.node-failure-summary:not(.hidden)) :is(.image-generation-progress, [data-image-run-action=details]) {
+.image-parameter-panel .image-parameter-run-feedback:has(.node-failure-summary:not(.hidden)) [data-image-run-action=details] {
     color: var(--node-danger-text);
     border-color: var(--node-danger-border);
 }
@@ -576,7 +573,6 @@ html:root #canvas-container .node-chat.image-first-card .is-empty .chat-response
 .image-parameter-scroll > .image-generation-batch { margin: var(--parameter-spacing) 0 0; }
 .image-generation-batch[hidden],
 .image-generation-batch [hidden],
-.image-parameter-panel .has-image-batch .node-generation-progress-field,
 .image-parameter-panel .has-failed-image-batch .image-parameter-run-feedback { display: none; }
 .image-generation-batch-heading,
 .image-generation-batch-item {
@@ -1962,7 +1958,7 @@ html:root #canvas-container .node.node-import .is-tall-import-preview img { obje
 
 .image-parameter-panel .image-parameter-run-feedback .image-node-run-status { display: none; }
 .image-parameter-panel .image-parameter-run-feedback .image-node-run-actions { display: contents; }
-.image-parameter-panel .image-parameter-run-feedback:not(:has(.node-failure-summary:not(.hidden), [data-image-run-action="details"]:not([hidden]))):not(.image-first-parameter-content:not(.has-image-batch) .image-parameter-run-feedback:has(.node-generation-progress-field:not([hidden]))) { display: none; }
+.image-parameter-panel .image-parameter-run-feedback:not(:has(.node-failure-summary:not(.hidden), [data-image-run-action="details"]:not([hidden]))) { display: none; }
 
 /* Keep compact editors focused on controls; retain warnings and source actions. */
 .image-parameter-panel:not([data-node-type="ImageGenerate"]) .image-first-parameter-content.node-body { gap: 6px; }

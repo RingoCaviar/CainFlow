@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { createNodeMarkup } from '../js/nodes/node-view-factory.js';
+import { NODE_CONFIGS } from '../js/nodes/registry.js';
 
 const core = await readFile(new URL('../css/modules/04-node-core.css', import.meta.url), 'utf8');
 const media = await readFile(new URL('../css/modules/05-node-media.css', import.meta.url), 'utf8');
@@ -93,11 +95,17 @@ test('chat cards use all manually allocated height and resize both prompt fields
     assert.match(interactions, /chatResponseTargets[\s\S]*?resizeRole === 'chat-response'/);
 });
 
-test('generation progress stays inside the node body padding', () => {
-    assert.match(media, /\.image-generation-progress\s*\{[\s\S]*?width:\s*100%;[\s\S]*?max-width:\s*100%;[\s\S]*?min-width:\s*0;[\s\S]*?box-sizing:\s*border-box;/);
-    assert.match(media, /\.node-generation-progress-field\s*\{[^}]*position:\s*static;[^}]*width:\s*auto;[^}]*max-width:\s*100%;[^}]*min-width:\s*0;[^}]*align-self:\s*stretch;/);
-    assert.doesNotMatch(media, /\.node-generation-progress-field\s*\{[^}]*position:\s*absolute;/);
-    assert.match(viewFactory, /<div class="node-field node-generation-progress-field">\s*<label>生成进度<\/label>\s*<div class="image-generation-progress api-generation-progress"/);
+test('generation cards omit the standalone progress row and retain their count controls', () => {
+    for (const type of ['ImageGenerate', 'VideoGenerate', 'TextChat']) {
+        for (const generationCount of [1, 3]) {
+            const markup = createNodeMarkup({
+                type, id: 'sample', config: NODE_CONFIGS[type],
+                restoreData: { generationCount }, state: { models: [], providers: [] }
+            });
+            assert.doesNotMatch(markup, /生成进度|generation-progress/, type);
+            if (type !== 'TextChat') assert.match(markup, /id="sample-generation-count"/, type);
+        }
+    }
 });
 
 test('the resize handle can restore the dynamic default size', () => {

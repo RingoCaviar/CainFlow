@@ -38,10 +38,10 @@ test('runtime content projections refit every generation card type', async () =>
             ['node-video-status', element()], ['node-response', element()], ['node-resume-video-id', element()], ['node-resume-video', element()]
         ]],
         ['ImageGenerate', { imageTaskId: 'task-2', imageTaskStatus: 'queued', imageTaskStatusText: '图片异步状态更新后的较长说明' }, [
-            ['node-image-async-status', element()], ['node-image-async-response', element()], ['node-resume-image-id', element()], ['node-resume-image', element()], ['node-generation-progress', element()]
+            ['node-image-async-status', element()], ['node-image-async-response', element()], ['node-resume-image-id', element()], ['node-resume-image', element()]
         ]],
         ['TextChat', { text: 'ignored' }, [
-            ['node-response', element()], ['node-generation-progress', element()]
+            ['node-response', element()]
         ]]
     ]) {
         let finishRun;
@@ -81,6 +81,22 @@ test('runtime content projections refit every generation card type', async () =>
         await manager.runWorkflowInContext({ workflowId: `workflow-${type}`, workflowName: type }, { nodes: [{ id: 'node' }], connections: [] });
         await new Promise((resolve) => setImmediate(resolve));
         assert.deepEqual(fittedNodeIds, ['node'], `${type} should refit after its visible result changes`);
+        if (type === 'TextChat') {
+            const project = status => manager.applyVisibleNodeRunState({ workflowId: 'workflow-TextChat', workflowName: type }, { nodeId: 'node', status });
+            project('running');
+            runtimeNode.apiGenerationProgress = { completed: 1, total: 3 };
+            project('result-updated');
+            await new Promise(resolve => setImmediate(resolve));
+            assert.deepEqual(visibleNode.apiGenerationProgress, { completed: 1, total: 3 });
+            project('completed');
+            assert.equal(visibleNode.apiGenerationProgress, undefined);
+            project('running');
+            runtimeNode.apiGenerationProgress = { completed: 0, total: 1 };
+            project('result-updated');
+            await new Promise(resolve => setImmediate(resolve));
+            assert.equal(visibleNode.apiGenerationProgress, undefined);
+            project('completed');
+        }
         finishRun();
     }
 });

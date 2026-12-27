@@ -573,10 +573,6 @@ html.animations-disabled .node.parameter-brush-applied-highlight {
     min-height: auto;
 }
 
-.node-body-has-generation-progress {
-    padding-bottom: 10px;
-}
-
 .node-field {
     display: flex;
     flex-direction: column;

@@ -632,11 +632,6 @@ function renderImageGenerateBody(id, restoreData, models, providers) {
                     : `<div class="chat-response-placeholder">${escapeHtml(rd.imageTaskStatusText || '创建任务后会自动轮询 /v1/videos/{id}')}</div>`}</div>
             </div>
         </div>
-        ${renderNodeFormField({
-            label: '生成进度',
-            fieldClass: 'node-generation-progress-field',
-            content: `<div class="image-generation-progress api-generation-progress" id="${id}-generation-progress" aria-live="polite">0/${generationCount}</div>`
-        })}
         <div class="node-field ${isNewApiAsyncImage ? '' : 'hidden'}" id="${id}-resume-image-id-field">
             <label>恢复任务 ID</label>
             <input type="text" id="${id}-resume-image-id" value="${escapeHtml(rd.imageTaskId || '')}" placeholder="输入或粘贴任务 ID" />
@@ -859,10 +854,6 @@ function renderVideoGenerateBody(id, restoreData, models, providers) {
                             : `<div class="chat-response-placeholder node-video-result-placeholder">${escapeHtml(statusText)}</div>`)}</div>
                 </div>
             </div>
-            <div class="node-field node-generation-progress-field">
-                <label>生成进度</label>
-                <div class="image-generation-progress api-generation-progress" id="${id}-generation-progress" aria-live="polite">0/${generationCount}</div>
-            </div>
             <div class="node-field node-field-row node-video-download-field">
                 <button type="button" class="save-btn-secondary video-node-action-btn" id="${id}-download-video" ${videoUrl ? '' : 'disabled'} style="width:100%;">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -972,10 +963,6 @@ function renderTextChatBody(id, restoreData, models, providers) {
                 <div class="chat-response-wrapper" id="${id}-wrapper">
                     <div class="chat-response-area" id="${id}-response" role="region" tabindex="0" aria-labelledby="${id}-response-label"${getChatResponseHeightStyle(rd)}>${response || '<div class="chat-response-placeholder">运行后显示回复</div>'}</div>
                 </div>
-            </div>
-            <div class="node-field node-generation-progress-field">
-                <label>生成进度</label>
-                <div class="image-generation-progress api-generation-progress" id="${id}-generation-progress" aria-live="polite">0/1</div>
             </div>
         </section>
     `;
@@ -1436,15 +1423,10 @@ export function createNodeMarkup({ type, id, config, restoreData, state }) {
     const customTitle = typeof restoreData?.customTitle === 'string' && restoreData.customTitle.trim()
         ? restoreData.customTitle.trim()
         : '';
-    const bodyClasses = ['node-body'];
-    if (type === 'ImageGenerate' || type === 'TextChat') {
-        bodyClasses.push('node-body-has-generation-progress');
-    }
-    const bodyClassName = bodyClasses.join(' ');
     return [
         renderNodeHeader(id, effectiveConfig, { customTitle, isClone }),
         renderPortSections(id, effectiveConfig),
-        `<div class="${bodyClassName}">`,
+        '<div class="node-body">',
         renderNodeBody(type, id, restoreData, state),
         '</div>',
         renderNodeRunCancelButton(id)

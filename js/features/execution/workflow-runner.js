@@ -2156,17 +2156,6 @@ export function createWorkflowRunnerApi({
         return batches[Math.floor(index / requestsPerBatch)];
     }
 
-    function renderApiNodeGenerationProgress(node, current, total) {
-        if (!node?.id) return;
-        const progressEl = documentRef.getElementById(`${node.id}-generation-progress`);
-        if (!progressEl) return;
-        const safeTotal = Math.max(1, parseInt(total, 10) || 1);
-        const safeCurrent = Math.max(0, Math.min(safeTotal, parseInt(current, 10) || 0));
-        progressEl.textContent = `${safeCurrent}/${safeTotal}`;
-        progressEl.dataset.total = String(safeTotal);
-        progressEl.classList.remove('hidden');
-    }
-
     function prepareApiNodeGenerationProgress(node, batchCount) {
         const total = getApiNodeRunCount(node, batchCount);
         if (total <= 0) return;
@@ -2178,7 +2167,6 @@ export function createWorkflowRunnerApi({
             ? Math.max(0, Math.min(total, parseInt(existingProgress.completed, 10) || 0))
             : 0;
         node.apiGenerationProgress = { total, completed };
-        renderApiNodeGenerationProgress(node, completed, total);
     }
 
     function getNodeOutputPortNames(node, dataType) {

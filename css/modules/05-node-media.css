@@ -518,50 +518,7 @@
     line-height: 1.45;
 }
 
-.image-generation-progress {
-    margin-top: 8px;
-    width: 100%;
-    max-width: 100%;
-    min-width: 0;
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    text-align: center;
-    padding: 14px 12px;
-    border-radius: var(--radius-sm);
-    background: rgba(168, 85, 247, 0.08);
-    border: 1px solid rgba(168, 85, 247, 0.18);
-    color: var(--accent-purple);
-    font-size: 16px;
-    font-weight: 700;
-    line-height: 1.2;
-    font-variant-numeric: tabular-nums;
-}
-
-.node-generation-progress-field {
-    position: static;
-    width: auto;
-    max-width: 100%;
-    min-width: 0;
-    align-self: stretch;
-    box-sizing: border-box;
-    overflow: hidden;
-    margin-top: 0;
-    margin-bottom: 0;
-    padding-bottom: 0;
-}
-
-.node-body:has(.api-generation-progress) {
-    padding-bottom: 10px;
-}
-
-.node-body:has(.api-generation-progress) .api-generation-progress {
-    margin-top: 0;
-    margin-bottom: 0;
-}
-
-/* Put spare resized height into the prompt instead of leaving a tail below progress. */
+/* Let the prompt absorb spare height when the card is resized. */
 .node-generate .node-body {
     flex: 1 1 auto;
     padding-bottom: 4px;
