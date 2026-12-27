@@ -55,7 +55,6 @@ export function createCanvasOrgControllerApi({
     const dragBadges = new Map();
     let activeDrag = null;
     let activeResize = null;
-    let noteInputUndoPushed = new WeakSet();
 
     function getGroupsLayer() {
         return elements.groupsLayer || documentRef.getElementById('groups-layer');
@@ -412,8 +411,9 @@ export function createCanvasOrgControllerApi({
             shareBtn.setAttribute('aria-pressed', String(shared));
             shareBtn.classList.toggle('is-active', shared);
             shareBtn.title = shared
-                ? '已开启「供 Agent 参考」：Prompt Agent 实时读取此便签（不写入记忆），点击关闭'
-                : '供 Agent 参考（默认关闭，开启后 Prompt Agent 实时读取此便签作为参考）';
+                ? 'Agent 每次回答前都会参考这张便签。点击关闭。'
+                : '打开后，你每次发消息，Agent 都会读这张便签，结合里面的内容回答你。';
+            shareBtn.setAttribute('aria-description', shareBtn.title);
             shareBtn.textContent = shared ? 'Agent 参考中' : '供 Agent';
         }
 
@@ -440,12 +440,13 @@ export function createCanvasOrgControllerApi({
         el.id = note.id;
         el.className = 'canvas-note canvas-org-surface';
         el.dataset.noteId = note.id;
+        el.tabIndex = -1;
         el.dataset.orgColor = normalizeOrgColor(note.color, DEFAULT_NOTE_COLOR);
 
         el.innerHTML = `
             <div class="canvas-note-header">
                 <span class="canvas-group-color-dot" aria-hidden="true"></span>
-                <input type="text" class="canvas-note-title" placeholder="便签标题（可选）" maxlength="120" aria-label="注释便签标题">
+                <input type="text" class="canvas-note-title" placeholder="便签标题（可选）" aria-label="注释便签标题">
                 <button type="button" class="canvas-note-agent-toggle" data-note-action="toggle-share-agent" aria-pressed="false" aria-label="供 Agent 参考">供 Agent</button>
             </div>
             <textarea class="canvas-note-body" placeholder="记录创作意图或备注（纯文本）..." aria-label="注释便签正文"></textarea>
@@ -464,50 +465,65 @@ export function createCanvasOrgControllerApi({
             toggleNoteShareWithAgent(note.id);
         });
 
-        const handleTextFocus = () => {
-            noteInputUndoPushed.delete(el);
-            selectNote(note.id);
-        };
-        const ensureTextUndo = () => {
-            if (!noteInputUndoPushed.has(el)) {
-                pushHistory();
-                noteInputUndoPushed.add(el);
-            }
-        };
-
-        titleInput.addEventListener('pointerdown', (e) => e.stopPropagation());
-        titleInput.addEventListener('focus', handleTextFocus);
-        titleInput.addEventListener('input', () => {
-            ensureTextUndo();
-            note.title = titleInput.value.slice(0, 120);
-            scheduleSave();
-        });
-        titleInput.addEventListener('blur', () => {
-            noteInputUndoPushed.delete(el);
-        });
-
-        bodyTextarea.addEventListener('pointerdown', (e) => e.stopPropagation());
-        bodyTextarea.addEventListener('focus', handleTextFocus);
-        bodyTextarea.addEventListener('input', () => {
-            ensureTextUndo();
-            note.content = bodyTextarea.value.slice(0, 20000);
-            scheduleSave();
-        });
-        bodyTextarea.addEventListener('blur', () => {
-            noteInputUndoPushed.delete(el);
-        });
+        for (const [field, key] of [[titleInput, 'title'], [bodyTextarea, 'content']]) {
+            let historyPushed = false;
+            const hint = '拖动便签，双击编辑文字';
+            field.readOnly = true;
+            field.title = hint;
+            const edit = () => {
+                field.readOnly = false;
+                field.title = '';
+                field.focus({ preventScroll: true });
+            };
+            // Canvas mousedown normally claims focus, which would end editing before text selection.
+            field.addEventListener('mousedown', (e) => {
+                if (e.button === 0) e.stopPropagation();
+            });
+            field.addEventListener('focus', () => selectNote(note.id));
+            field.addEventListener('dblclick', (e) => {
+                e.stopPropagation();
+                if (field.readOnly) edit();
+            });
+            field.addEventListener('keydown', (e) => {
+                if (e.isComposing) return;
+                if (field.readOnly && e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    edit();
+                } else if (e.key === 'Escape' || (field === titleInput && e.key === 'Enter')) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    el.focus({ preventScroll: true });
+                }
+            });
+            field.addEventListener('input', () => {
+                if (!historyPushed) {
+                    pushHistory();
+                    historyPushed = true;
+                }
+                note[key] = field.value;
+                scheduleSave();
+            });
+            field.addEventListener('blur', () => {
+                historyPushed = false;
+                field.readOnly = true;
+                field.title = hint;
+            });
+        }
 
         el.addEventListener('pointerdown', (e) => {
-            if (e.button !== 0) return;
             e.stopPropagation();
+            if (e.button !== 0) return;
+            if (e.target === titleInput || e.target === bodyTextarea) {
+                if (!e.target.readOnly) return;
+                // Leave the native scrollbar available on long notes.
+                if (e.target === bodyTextarea && e.offsetX >= bodyTextarea.clientWidth) return;
+            }
+            e.preventDefault();
+            el.focus({ preventScroll: true });
             selectNote(note.id);
-            if (e.target === resizeHandle) {
-                startResize('note', note.id, e);
-                return;
-            }
-            if (e.target.closest('.canvas-note-header') && e.target !== titleInput && !e.target.closest('.canvas-note-agent-toggle')) {
-                startDrag('note', note.id, e);
-            }
+            if (e.target === resizeHandle) startResize('note', note.id, e);
+            else startDrag('note', note.id, e);
         });
 
         layer.appendChild(el);
@@ -915,8 +931,8 @@ export function createCanvasOrgControllerApi({
         pushHistory();
         const note = {
             id: createNoteId(),
-            title: typeof title === 'string' ? title.slice(0, 120) : '',
-            content: typeof content === 'string' ? content.slice(0, 20000) : '',
+            title: typeof title === 'string' ? title : '',
+            content: typeof content === 'string' ? content : '',
             color: normalizeOrgColor(color, DEFAULT_NOTE_COLOR),
             x: pos.x,
             y: pos.y,
@@ -934,11 +950,10 @@ export function createCanvasOrgControllerApi({
             updateGroupElement(state.groups.get(resolvedGroupId));
         }
 
-        const el = renderNoteElement(note);
+        renderNoteElement(note);
         selectNote(note.id);
         syncMemberVisibility();
         scheduleSave();
-        el?.querySelector('.canvas-note-body')?.focus?.();
         return note;
     }
 

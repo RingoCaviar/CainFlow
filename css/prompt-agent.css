@@ -395,6 +395,8 @@ body.toolbar-controls-active .prompt-agent-panel.active {
 }
 
 .prompt-agent-processing { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; color: var(--text-secondary); font-size: 13px; line-height: 1.5; }
+.prompt-agent-processing-notes { flex: none; color: var(--text-link); font-weight: 600; }
+.prompt-agent-processing > :last-child { min-width: 0; overflow-wrap: anywhere; }
 .prompt-agent-processing-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--text-link); }
 .prompt-agent-message-body { overflow-wrap: anywhere; }
 .prompt-agent-message-body:not(:has(> *)),

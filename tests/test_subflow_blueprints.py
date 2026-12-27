@@ -65,6 +65,15 @@ class SubflowBlueprintServiceTests(unittest.TestCase):
             ],
         }
 
+    def test_long_note_round_trip(self):
+        graph = self._sample_graph()
+        note = graph['notes'][0]
+        note.update(title='标题' * 80, content='正文' * 11000)
+        created = svc.create_blueprint({'name': '长便签', 'graph': graph})
+        restored = svc.get_blueprint(created['id'])['graph']['notes'][0]
+        self.assertEqual(restored['title'], note['title'])
+        self.assertEqual(restored['content'], note['content'])
+
     def test_crud_sanitization_summary_and_filtering(self):
         created = svc.create_blueprint({
             'name': '电商精修链',

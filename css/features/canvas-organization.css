@@ -378,6 +378,13 @@
     box-sizing: border-box;
 }
 
+.canvas-note,
+.canvas-note :is(.canvas-note-title, .canvas-note-body):read-only {
+    cursor: grab;
+}
+
+.canvas-note:active,
+.canvas-note :is(.canvas-note-title, .canvas-note-body):read-only:active,
 .canvas-note-header:active {
     cursor: grabbing;
 }
@@ -394,7 +401,7 @@
     padding: 2px 4px;
 }
 
-.canvas-note-title:focus-visible {
+.canvas-note-title:focus {
     outline: 2px solid var(--org-group-border-active);
     outline-offset: 1px;
 }
@@ -456,7 +463,7 @@
     overflow-wrap: break-word;
 }
 
-.canvas-note-body:focus-visible {
+.canvas-note-body:focus {
     outline: 2px solid var(--org-group-border-active);
     outline-offset: -2px;
 }

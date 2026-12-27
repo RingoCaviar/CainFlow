@@ -205,8 +205,8 @@ def _sanitize_graph(raw_graph):
         color = str(raw_note.get('color') or 'amber').strip().lower()
         notes.append({
             'id': note_id,
-            'title': str(raw_note.get('title') or '')[:120],
-            'content': str(raw_note.get('content') or '')[:20000],
+            'title': str(raw_note.get('title') or ''),
+            'content': str(raw_note.get('content') or ''),
             'color': color if color in ALLOWED_ORG_COLORS else 'amber',
             'x': round(float(raw_note.get('x') or 0)),
             'y': round(float(raw_note.get('y') or 0)),

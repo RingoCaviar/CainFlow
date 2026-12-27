@@ -1,3 +1,4 @@
+import { collectSharedCanvasNotes } from './prompt-agent-canvas-context.js';
 import { hasKeyedCanvasSnapshot } from './prompt-agent-result-reference.js';
 import { historyReference } from '../history/history-reference.js';
 import { imageVariantId } from '../execution/seedream.js';
@@ -673,11 +674,11 @@ export function createPromptAgentController({
         announceCommandOptions(`Agent 命令列表已展开，共 ${commandMatches.length} 项。使用上下方向键选择，Enter 执行。`);
     }
 
-    function beginOperation(kind) {
+    function beginOperation(kind, canvasContext = null) {
         if (!visibleWorkflowId) visibleWorkflowId = getWorkflowId();
         const store = createPromptAgentConversationStore();
         store.restore(snapshotWorkflow());
-        const operation = { kind, controller: new AbortController(), revision: workflowRevision,
+        const operation = { kind, canvasContext, controller: new AbortController(), revision: workflowRevision,
             workflowId: getWorkflowId(), store, creativeTask: conversationStore.getCreativeTask() };
         pendingOperations.set(operation.workflowId, operation);
         activeOperation = operation;
@@ -817,6 +818,13 @@ export function createPromptAgentController({
         const label = documentRef.createElement('span');
         label.textContent = operation.status || '正在处理…';
         indicator.appendChild(dot);
+        const count = collectSharedCanvasNotes(operation.canvasContext?.notes, operation.canvasContext?.groups).length;
+        if (count) {
+            const notes = documentRef.createElement('span');
+            notes.className = 'prompt-agent-processing-notes';
+            notes.textContent = `正在使用 ${count} 张便签`;
+            indicator.appendChild(notes);
+        }
         indicator.appendChild(label);
         messages.appendChild(indicator);
         operation.processingElement = indicator;
@@ -2731,7 +2739,7 @@ export function createPromptAgentController({
             ? (selectedIds.length === 1 ? nodeAdapter?.getContext?.(selectedIds[0]) : null)
             : includeSelection ? nodeAdapter?.getSelectedContext?.() : null;
         scrollToLatest();
-        const operation = beginOperation('reply');
+        const operation = beginOperation('reply', canvasContext);
         const imageChoice = () => {
             const id = conversationStore.getImageModelId();
             return JSON.stringify([id, conversationStore.getProvider('image', id), conversationStore.getSize(id)]);
@@ -2743,7 +2751,6 @@ export function createPromptAgentController({
         operation.sizeSettings = conversationStore.getSize(conversationStore.getImageModelId());
         operation.imageSizeCapabilities = imageSizeCapabilities();
         operation.imageParameterCapabilities = selectedImageParameterCapabilities();
-        operation.canvasContext = canvasContext;
         operation.selectedContext = selectedContext;
         operation.autoCompactTokenLimit = getAutoCompactTokenLimit();
         operation.discardOverLimitContext = getDiscardOverLimitContext();

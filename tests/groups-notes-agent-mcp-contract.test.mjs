@@ -22,7 +22,7 @@ function makeBaseCanvas({ notes = [], groups = [] } = {}) {
     });
 }
 
-test('unshared sticky notes never leak into Prompt Agent input, while shareWithAgent notes inject live with char budget', () => {
+test('unshared sticky notes never leak into Prompt Agent input, while shareWithAgent notes inject live', () => {
     const privateNote = {
         id: 'note_priv',
         title: '私密过程备注',
@@ -63,7 +63,7 @@ test('unshared sticky notes never leak into Prompt Agent input, while shareWithA
     assert.equal(lastContent.includes('私密过程备注'), false);
     assert.equal(lastContent.includes('note_priv'), false);
     assert.deepEqual(payload.canvas.notes.map(n => n.id), ['note_shared']);
-    assert.deepEqual(payload.canvas.page.notes.map(n => n.id), ['note_shared']);
+    assert.equal(payload.canvas.page.notes, undefined);
 
     // Shared note is injected live as explicit creative reference
     assert.equal(Array.isArray(payload.sharedCanvasNotes), true);
@@ -100,22 +100,24 @@ test('unshared sticky notes never leak into Prompt Agent input, while shareWithA
     assert.equal(afterDelete.includes('必须保留冷色调胶片颗粒感'), false);
 });
 
-test('shared sticky notes respect total character budget and mark truncation', () => {
-    const longContent = 'A'.repeat(3000);
+test('shared notes send full text once even with repeated canvas reads', () => {
     const notes = [
-        { id: 'note_1', title: '一', content: longContent, color: 'amber', x: 0, y: 0, width: 240, height: 160, shareWithAgent: true },
-        { id: 'note_2', title: '二', content: 'B'.repeat(3000), color: 'blue', x: 260, y: 0, width: 240, height: 160, shareWithAgent: true }
+        { id: 'note_1', title: '长标题'.repeat(60), content: '  ' + '正文'.repeat(11000) + '尾部  ', shareWithAgent: true },
+        { id: 'note_2', title: '第二张', content: '另一个要求', shareWithAgent: true }
     ];
-    const canvasContext = makeBaseCanvas({ notes });
-    const payload = JSON.parse(createPromptAgentInput({
-        message: '参考便签',
-        canvasContext
-    }).messages.at(-1).content);
-
-    assert.ok(Array.isArray(payload.sharedCanvasNotes));
-    const totalChars = payload.sharedCanvasNotes.reduce((sum, n) => sum + (n.title?.length || 0) + (n.content?.length || 0), 0);
-    assert.ok(totalChars <= 4000, `expected totalChars <= 4000, got ${totalChars}`);
-    assert.equal(payload.sharedCanvasNotesTruncated, true);
+    const canvasContext = makeBaseCanvas({ notes: [...notes, { id: 'blank', content: '  ', shareWithAgent: true }] });
+    const page = canvasContext.read({ redactUnsharedNotes: true });
+    const text = createPromptAgentInput({
+        message: '参考便签', canvasContext, canvasReads: [page, page]
+    }).messages.at(-1).content;
+    const payload = JSON.parse(text);
+    assert.deepEqual(payload.sharedCanvasNotes, notes.map(({ id, title, content }) => ({ id, title, content })));
+    for (const { title, content } of notes) {
+        assert.equal(text.split(title).length, 2);
+        assert.equal(text.split(content).length, 2);
+    }
+    assert.ok(payload.canvasReads.every(read => !Object.hasOwn(read, 'notes')));
+    assert.equal(canvasContext.read().notes[0].content, notes[0].content);
 });
 
 test('read_canvas exposes top-level groups, notes and read-only node groupId', async () => {
@@ -215,7 +217,7 @@ test('shared CanvasPlan validates and applies group/note create, update, member 
                 { action: 'update', groupId: createdGroupId, title: '阶段一改', color: 'violet', collapsed: true, addNodeIds: ['n2'], removeNodeIds: ['n1'] }
             ],
             noteOperations: [
-                { action: 'update', noteId: createdNoteId, content: '已更新说明', shareWithAgent: false }
+                { action: 'update', noteId: createdNoteId, title: '题'.repeat(150), content: '文'.repeat(21000), shareWithAgent: false }
             ]
         }
     });
@@ -223,7 +225,8 @@ test('shared CanvasPlan validates and applies group/note create, update, member 
     assert.equal(updated.document.groups[0].color, 'violet');
     assert.equal(updated.document.groups[0].collapsed, true);
     assert.deepEqual(updated.document.groups[0].nodeIds, ['n2']);
-    assert.equal(updated.document.notes[0].content, '已更新说明');
+    assert.equal(updated.document.notes[0].title, '题'.repeat(150));
+    assert.equal(updated.document.notes[0].content, '文'.repeat(21000));
     assert.equal(updated.document.notes[0].shareWithAgent, false);
 
     // Ungroup keeps member nodes and notes; delete note removes note

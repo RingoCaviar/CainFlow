@@ -37,6 +37,60 @@ test('sticky note body fills the available height', async () => {
     });
 });
 
+test('sticky note selects and drags from either field, edits only on double click', async () => {
+    await withAppBrowser({
+        ...baseSession,
+        nodes: [{ id: 't1', type: 'Text', x: 600, y: 100 }],
+        connections: [],
+        notes: [{ id: 'note_drag', x: 150, y: 170, width: 280, height: 200,
+            title: '拖动标题测试内容', content: '拖动正文测试内容' }]
+    }, async app => {
+        await app.waitFor("Boolean(document.querySelector('#note_drag .canvas-note-body'))");
+        const note = "document.querySelector('#note_drag')";
+        const gesture = async (selector, count, dx = 0) => {
+            const { x, y } = await app.evaluate(selector + '.getBoundingClientRect().toJSON()');
+            const mouse = (type, offset) => app.send('Input.dispatchMouseEvent', {
+                type, x: x + 14 + offset, y: y + 11, button: 'left',
+                buttons: type === 'mouseReleased' ? 0 : 1, clickCount: count
+            });
+            await mouse('mousePressed', 0);
+            if (dx) await mouse('mouseMoved', dx);
+            await mouse('mouseReleased', dx);
+        };
+        for (const part of ['title', 'body']) {
+            const field = note + `.querySelector('.canvas-note-${part}')`;
+            const left = () => app.evaluate(note + '.getBoundingClientRect().left');
+            const before = await left();
+            await gesture(field, 1);
+            assert.ok(await app.evaluate(note + ".classList.contains('is-selected')"));
+            assert.ok(await app.evaluate(`${field}.readOnly && document.activeElement !== ${field}`));
+            await gesture(field, 1, 50);
+            const moved = await left();
+            assert.ok(moved > before + 45);
+            assert.ok(await app.evaluate(field + '.readOnly'));
+            await gesture(field, 1);
+            await gesture(field, 2);
+            assert.ok(await app.evaluate(`!${field}.readOnly && document.activeElement === ${field}`));
+            await gesture(field, 1, 38);
+            assert.equal(await left(), moved);
+            assert.ok(await app.evaluate(`${field}.selectionEnd > ${field}.selectionStart`));
+            await app.send('Input.insertText', { text: '新内容' });
+            assert.ok(await app.evaluate(field + ".value.includes('新内容')"));
+            if (part === 'title') {
+                await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+                await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+            } else {
+                await gesture(note + ".querySelector('.canvas-note-title')", 1);
+            }
+            assert.ok(await app.evaluate(field + '.readOnly'));
+        }
+        const width = () => app.evaluate(note + '.getBoundingClientRect().width');
+        const original = await width();
+        await gesture(note + ".querySelector('.canvas-note-resize-handle')", 1, 40);
+        assert.ok(await width() > original + 35);
+    });
+});
+
 test('group resize previews center crossings and commits membership in one undo step', { timeout: 45000 }, async () => {
     await withAppBrowser({
         ...baseSession,
@@ -257,8 +311,11 @@ test('Ctrl+G grouping, 6-color semantic tokens, sticky notes, undo/redo and pers
             const note = document.querySelector('#notes-layer .canvas-note');
             const title = note.querySelector('.canvas-note-title');
             const body = note.querySelector('.canvas-note-body');
+            if (!title.readOnly || !body.readOnly) throw new Error('New notes must start in selection mode');
+            title.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
             title.value = '阶段备注';
             title.dispatchEvent(new Event('input', { bubbles: true }));
+            body.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
             body.value = '第一行意图\\n第二行说明';
             body.dispatchEvent(new Event('input', { bubbles: true }));
         })()`);
@@ -423,7 +480,21 @@ test('sticky note shareWithAgent toggle injects live into Prompt Agent without l
 
     await withAppBrowser(config, async app => {
         await app.send('Page.addScriptToEvaluateOnNewDocument', {
-            source: `window.agentNoteRequests=[];window.agentNoteReply={intent:'chat',message:'收到'};const origFetch=window.fetch;window.fetch=async(url,options={})=>{if(String(url)==='/proxy'&&options.body){const body=JSON.parse(options.body);if(body.messages){window.agentNoteRequests.push(body);return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(window.agentNoteReply)}}]}),{headers:{'Content-Type':'application/json'}});}}return origFetch(url,options);};`
+            source: `
+                window.agentNoteRequests = [];
+                window.agentNoteReply = { intent: 'chat', message: '收到' };
+                const origFetch = window.fetch;
+                window.fetch = async (url, options = {}) => {
+                    if (String(url) === '/proxy' && options.body) {
+                        const body = JSON.parse(options.body);
+                        if (body.messages) {
+                            window.noteStatus = document.querySelector('.prompt-agent-processing-notes')?.textContent || '';
+                            window.agentNoteRequests.push(body);
+                            return Response.json({ choices: [{ message: { content: JSON.stringify(window.agentNoteReply) } }] });
+                        }
+                    }
+                    return origFetch(url, options);
+                };`
         });
         await reloadAppBrowser(app);
         await app.waitFor("Boolean(document.querySelector('#note_agent .canvas-note-agent-toggle'))");
@@ -450,7 +521,9 @@ test('sticky note shareWithAgent toggle injects live into Prompt Agent without l
 
         // 1. Default shareWithAgent=false -> private note text must NOT appear in Prompt Agent request
         assert.equal(await app.evaluate("document.querySelector('#note_agent .canvas-note-agent-toggle').getAttribute('aria-pressed')"), 'false');
+        assert.match(await app.evaluate("document.querySelector('#note_agent .canvas-note-agent-toggle').title"), /每次发消息/);
         const firstPayloadText = await sendPrompt('第一轮提问');
+        assert.equal(await app.evaluate('window.noteStatus'), '');
         assert.equal(firstPayloadText.includes('UNIQUE_STICKY_NOTE_SIGNAL_42'), false);
         const firstPayload = JSON.parse(firstPayloadText);
         assert.equal(firstPayload.sharedCanvasNotes, undefined);
@@ -461,6 +534,9 @@ test('sticky note shareWithAgent toggle injects live into Prompt Agent without l
         await app.evaluate("document.querySelector('#note_agent .canvas-note-agent-toggle').click()");
         await app.waitFor("document.querySelector('#note_agent .canvas-note-agent-toggle').getAttribute('aria-pressed') === 'true'");
         const secondPayloadText = await sendPrompt('第二轮提问');
+        assert.equal(await app.evaluate('window.noteStatus'), '正在使用 1 张便签');
+        assert.equal(secondPayloadText.split('UNIQUE_STICKY_NOTE_SIGNAL_42').length, 2);
+        assert.equal(await app.evaluate("Boolean(document.querySelector('.prompt-agent-processing-notes'))"), false);
         const secondPayload = JSON.parse(secondPayloadText);
         assert.equal(Array.isArray(secondPayload.sharedCanvasNotes), true);
         assert.equal(secondPayload.sharedCanvasNotes.length, 1);
@@ -472,6 +548,7 @@ test('sticky note shareWithAgent toggle injects live into Prompt Agent without l
         await app.evaluate("document.querySelector('#note_agent .canvas-note-agent-toggle').click()");
         await app.waitFor("document.querySelector('#note_agent .canvas-note-agent-toggle').getAttribute('aria-pressed') === 'false'");
         const thirdPayloadText = await sendPrompt('第三轮提问');
+        assert.equal(await app.evaluate('window.noteStatus'), '');
         assert.equal(thirdPayloadText.includes('UNIQUE_STICKY_NOTE_SIGNAL_42'), false);
         const thirdPayload = JSON.parse(thirdPayloadText);
         assert.equal(thirdPayload.sharedCanvasNotes, undefined);

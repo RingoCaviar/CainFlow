@@ -56,9 +56,9 @@ function validateColor(color, label) {
     return color;
 }
 
-function validateTitle(title, label, { allowEmpty = true } = {}) {
+function validateTitle(title, label, { allowEmpty = true, maxLength = Infinity } = {}) {
     if (title === undefined) return undefined;
-    if (typeof title !== 'string' || title.length > 120 || /[\x00-\x1F\x7F]/.test(title)) {
+    if (typeof title !== 'string' || title.length > maxLength || /[\x00-\x1F\x7F]/.test(title)) {
         fail(`${label}标题无效`);
     }
     const trimmed = title.trim();
@@ -195,7 +195,7 @@ export function normalizeOrgPlanOperations(raw, context, { steps = [], deletedId
     const groupOperations = rawGroupOps.map(op => {
         if (op.action === 'create') {
             validateKeys(op, GROUP_CREATE_FIELDS, '新建分组');
-            const title = validateTitle(op.title, '分组', { allowEmpty: false }) ?? undefined;
+            const title = validateTitle(op.title, '分组', { allowEmpty: false, maxLength: 120 }) ?? undefined;
             const color = validateColor(op.color, '分组');
             const geometry = validateGeometry(op, { minWidth: MIN_GROUP_WIDTH, minHeight: MIN_GROUP_HEIGHT, label: '分组' });
             if (Object.hasOwn(op, 'collapsed') && typeof op.collapsed !== 'boolean') fail('分组折叠状态必须是布尔值');
@@ -216,7 +216,7 @@ export function normalizeOrgPlanOperations(raw, context, { steps = [], deletedId
         }
         if (op.action === 'update') {
             validateKeys(op, GROUP_UPDATE_FIELDS, '更新分组');
-            const title = validateTitle(op.title, '分组', { allowEmpty: false });
+            const title = validateTitle(op.title, '分组', { allowEmpty: false, maxLength: 120 });
             const color = validateColor(op.color, '分组');
             const geometry = validateGeometry(op, { minWidth: MIN_GROUP_WIDTH, minHeight: MIN_GROUP_HEIGHT, label: '分组' });
             if (Object.hasOwn(op, 'collapsed') && typeof op.collapsed !== 'boolean') fail('分组折叠状态必须是布尔值');
@@ -259,8 +259,8 @@ export function normalizeOrgPlanOperations(raw, context, { steps = [], deletedId
 
     const normalizeNoteFields = (op, label) => {
         const title = validateTitle(op.title, '便签', { allowEmpty: true });
-        if (Object.hasOwn(op, 'content') && (typeof op.content !== 'string' || op.content.length > 20000)) {
-            fail('便签正文无效或超过 20000 字符');
+        if (Object.hasOwn(op, 'content') && typeof op.content !== 'string') {
+            fail('便签正文必须是文本');
         }
         const color = validateColor(op.color, '便签');
         const geometry = validateGeometry(op, { minWidth: MIN_NOTE_WIDTH, minHeight: MIN_NOTE_HEIGHT, label: '便签' });

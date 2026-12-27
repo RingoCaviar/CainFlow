@@ -141,8 +141,7 @@ export function createPromptAgentInput({
     const sharedNotes = collectSharedCanvasNotes(canvasContext?.notes, canvasContext?.groups);
     const input = {
         canvas: canvasContext?.summary || null,
-        ...(sharedNotes.notes.length ? { sharedCanvasNotes: sharedNotes.notes } : {}),
-        ...(sharedNotes.truncated ? { sharedCanvasNotesTruncated: true } : {}),
+        ...(sharedNotes.length ? { sharedCanvasNotes: sharedNotes } : {}),
         creativeTask: conversation?.creativeTask || null,
         ...(confirmedNewTask ? { confirmedNewTask: true } : {}),
         ...(taskConfirmationRetry ? { taskConfirmationRetry: true } : {}),

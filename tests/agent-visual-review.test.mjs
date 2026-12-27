@@ -26,13 +26,18 @@ test('review makes one explicitly authorized multimodal call and returns structu
     const records = [], received = [];
     const model = { id: 'chat', modelId: 'gpt-4o', taskType: 'chat', protocol: 'openai', providerIds: ['p'], capabilities: { imageInput: true } };
     const provider = { id: 'p', endpoint: 'https://fixture.test/v1', apikey: 'fake' };
-    const result = await requestVisualReview({ message: 'Agent 审图：看是否清楚', canvasContext: context, referenceImages: [target], model, provider, workflowId: 'review',
+    const result = await requestVisualReview({ message: 'Agent 审图：看是否清楚', canvasContext: { ...context, notes: [
+        { id: 'shared', shareWithAgent: true, content: '审图便签内容' },
+        { id: 'private', shareWithAgent: false, content: '个人记录' }
+    ] }, referenceImages: [target], model, provider, workflowId: 'review',
         getCanvasImage: async () => image,
         recordRequest: record => records.push(record), fetchRef: async (_, request) => {
             received.push(JSON.parse(request.body));
             return Response.json({ choices: [{ message: { content: JSON.stringify({ matches: ['颜色一致'], issues: ['主体不够清楚'], directions: ['提高主体对比'], refinement: '提高对比度' }) } }] });
         } });
     assert.equal(received.length, 1);
+    assert.equal(JSON.stringify(received).split('审图便签内容').length, 2);
+    assert.equal(JSON.stringify(received).includes('个人记录'), false);
     assert.equal(records[0].purpose, 'visual-review');
     assert.deepEqual(result.visualReview.diagnosis.issues, ['主体不够清楚']);
     assert.match(result.message, /提高主体对比/);

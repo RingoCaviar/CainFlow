@@ -60,8 +60,8 @@ export function normalizeNoteRecord(raw, { index = 0 } = {}) {
     const id = typeof source.id === 'string' && source.id.trim()
         ? source.id.trim()
         : createNoteId();
-    const title = typeof source.title === 'string' ? source.title.slice(0, 120) : '';
-    const content = typeof source.content === 'string' ? source.content.slice(0, 20000) : '';
+    const title = typeof source.title === 'string' ? source.title : '';
+    const content = typeof source.content === 'string' ? source.content : '';
     const x = toFiniteNumber(source.x, 120 + index * 24);
     const y = toFiniteNumber(source.y, 120 + index * 24);
     const width = Math.max(MIN_NOTE_WIDTH, toFiniteNumber(source.width, DEFAULT_NOTE_WIDTH));

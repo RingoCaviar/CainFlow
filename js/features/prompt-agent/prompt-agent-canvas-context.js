@@ -48,7 +48,6 @@ export const CANVAS_FIELDS = Object.freeze({
 export const CANVAS_TYPES = Object.keys(CANVAS_FIELDS);
 export const CANVAS_CREATABLE_TYPES = listNodeDefinitions().map(node => node.type);
 export const CANVAS_NODE_PATCH_FIELDS = Object.freeze(['title', 'x', 'y', 'enabled', 'executionMode']);
-export const SHARED_AGENT_NOTES_CHAR_BUDGET = 4000;
 export const cloneCanvasValue = value => JSON.parse(JSON.stringify(value));
 
 // Project public canvas conventions, including default dynamic ports, without a workflow or provider configuration.
@@ -73,54 +72,15 @@ export function describeCanvasNodes(nodeTypes = Object.keys(NODE_CONFIGS)) {
     };
 }
 
-function sliceTextWithinBudget(text, maxLength) {
-    const value = String(text || '');
-    if (maxLength <= 0 || !value) return '';
-    if (value.length <= maxLength) return value;
-    let end = maxLength;
-    if (/[\uD800-\uDBFF]/.test(value[end - 1]) && /[\uDC00-\uDFFF]/.test(value[end] || '')) {
-        end -= 1;
-    }
-    return value.slice(0, Math.max(0, end));
-}
-
-export function collectSharedCanvasNotes(notes = [], groups = [], { maxTotalChars = SHARED_AGENT_NOTES_CHAR_BUDGET } = {}) {
-    const limit = Number.isInteger(maxTotalChars) && maxTotalChars > 0 ? maxTotalChars : SHARED_AGENT_NOTES_CHAR_BUDGET;
-    const shared = (Array.isArray(notes) ? notes : []).filter(note => note && note.shareWithAgent === true);
-    const result = [];
-    let used = 0;
-    let truncated = false;
-
-    for (const note of shared) {
-        const rawTitle = typeof note.title === 'string' ? note.title.trim() : '';
-        const rawContent = typeof note.content === 'string' ? note.content.trim() : '';
-        if (!rawTitle && !rawContent) continue;
-
-        const remaining = limit - used;
-        if (remaining <= 0) {
-            truncated = true;
-            break;
-        }
-        const title = sliceTextWithinBudget(rawTitle, remaining);
-        if (title.length < rawTitle.length) truncated = true;
-        const contentBudget = Math.max(0, remaining - title.length);
-        const content = sliceTextWithinBudget(rawContent, contentBudget);
-        if (content.length < rawContent.length) truncated = true;
-        if (!title && !content) {
-            truncated = true;
-            break;
-        }
-        const groupId = note.groupId !== undefined ? (note.groupId || null) : findGroupIdForNote(groups, note.id);
-        result.push({
-            id: note.id,
-            title,
-            content,
-            ...(groupId ? { groupId } : {})
-        });
-        used += title.length + content.length;
-    }
-
-    return { notes: result, truncated };
+export function collectSharedCanvasNotes(notes = [], groups = []) {
+    return (Array.isArray(notes) ? notes : []).flatMap(note => {
+        if (note?.shareWithAgent !== true) return [];
+        const title = typeof note.title === 'string' ? note.title : '';
+        const content = typeof note.content === 'string' ? note.content : '';
+        if (!title.trim() && !content.trim()) return [];
+        const groupId = note.groupId ?? findGroupIdForNote(groups, note.id);
+        return [{ id: note.id, title, content, ...(groupId ? { groupId } : {}) }];
+    });
 }
 
 function projectCanvasGroup(group) {
@@ -245,7 +205,9 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
     const projectedGroups = normalizedOrg.groups.map(projectCanvasGroup);
     const projectedNotes = normalizedOrg.notes.map(note => projectCanvasNote(note, findGroupIdForNote(projectedGroups, note.id)));
     const sharedNoteIdSet = new Set(projectedNotes.filter(note => note.shareWithAgent === true).map(note => note.id));
-    const summaryNotes = projectedNotes.filter(note => sharedNoteIdSet.has(note.id));
+    // Only sharedCanvasNotes carries text. Keep geometry for canvas edits and full records for MCP.
+    const summaryNotes = projectedNotes.filter(note => sharedNoteIdSet.has(note.id))
+        .map(({ title, content, ...metadata }) => metadata);
     const summaryGroups = projectedGroups.map(group => ({
         ...group,
         noteIds: group.noteIds.filter(id => sharedNoteIdSet.has(id))
@@ -364,7 +326,7 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
         return { ...(nodeTypes === undefined ? {} : { capabilities: describeCanvasNodes(nodeTypes) }),
             nodes: page, connections: related.slice(connectionOffset, connectionOffset + 120),
             groups: cloneCanvasValue(redactUnsharedNotes ? summaryGroups : projectedGroups),
-            notes: cloneCanvasValue(redactUnsharedNotes ? summaryNotes : projectedNotes),
+            ...(!redactUnsharedNotes ? { notes: cloneCanvasValue(projectedNotes) } : {}),
             connectionsOmitted: Math.max(0, related.length - connectionOffset - 120),
             nextConnectionOffset: connectionOffset + 120 < related.length ? connectionOffset + 120 : null,
             missingIds: nodeIds.filter(id => !projected.some(node => node.id === id)),
