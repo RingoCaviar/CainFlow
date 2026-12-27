@@ -279,7 +279,7 @@ def _recover_media_transitions_initial():
         _storage_recovery_stop.wait(0.05)
     while not _storage_recovery_stop.is_set():
         try:
-            scan = storage_service.scan_media_integrity_page(load_current_workflows(), batch_size=100)
+            scan = storage_service.scan_saved_media_integrity_page(batch_size=100)
         except Exception:
             print('Media integrity scan paused; its safety latch and checkpoint are retained.')
             break

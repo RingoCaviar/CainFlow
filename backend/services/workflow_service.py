@@ -18,9 +18,8 @@ class WorkflowIdentityConflict(RuntimeError):
 
 
 @contextmanager
-def _workflow_cross_process_lock(workflows_dir):
-    os.makedirs(workflows_dir, exist_ok=True)
-    lock_path = os.path.join(workflows_dir, '.cainflow-workflow-write.lock')
+def lock_file(lock_path):
+    os.makedirs(os.path.dirname(os.path.abspath(lock_path)), exist_ok=True)
     with open(lock_path, 'a+b') as lock_file:
         lock_file.seek(0, os.SEEK_END)
         if lock_file.tell() == 0:
@@ -45,15 +44,16 @@ def _workflow_cross_process_lock(workflows_dir):
 
 @contextmanager
 def lock_workflow_files(workflows_dir=None):
-    with _workflow_write_lock, _workflow_cross_process_lock(workflows_dir or config.WORKFLOWS_DIR):
+    path = os.path.join(workflows_dir or config.WORKFLOWS_DIR, '.cainflow-workflow-write.lock')
+    with _workflow_write_lock, lock_file(path):
         yield
 
 
-def list_workflows(workflows_dir):
+def list_workflows(workflows_dir, *, onerror=None):
     os.makedirs(workflows_dir, exist_ok=True)
     workflows = []
     folders = []
-    for root, dirnames, filenames in os.walk(workflows_dir):
+    for root, dirnames, filenames in os.walk(workflows_dir, onerror=onerror):
         dirnames.sort()
         filenames.sort()
         rel_root = os.path.relpath(root, workflows_dir)
@@ -65,6 +65,16 @@ def list_workflows(workflows_dir):
             rel_path = os.path.join(rel_root, filename[:-5]) if rel_root != '.' else filename[:-5]
             workflows.append(rel_path.replace(os.sep, '/'))
     return {'workflows': sorted(workflows), 'folders': sorted(folders)}
+
+
+def read_saved_workflows(workflows_dir):
+    """Read every saved canvas, including closed canvases and nested folders."""
+    def raise_walk_error(error):
+        raise error
+
+    for name in list_workflows(workflows_dir, onerror=raise_walk_error)['workflows']:
+        with open(os.path.join(workflows_dir, name + '.json'), 'rb') as source:
+            yield _workflow_document(source.read())
 
 
 def _workflow_name_from_file(filepath):
@@ -119,7 +129,7 @@ def load_workflow(name):
 
 def _workflow_document(body):
     try:
-        document = json.loads(body.decode('utf-8'))
+        document = json.loads(body.decode('utf-8-sig'))
         if isinstance(document, dict):
             return document
     except (UnicodeDecodeError, json.JSONDecodeError):

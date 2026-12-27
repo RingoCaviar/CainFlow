@@ -1,3 +1,4 @@
+import { getNodeMediaOperationId } from './workflow-media-operation.js';
 import { createMediaOwnershipTransition } from './media-ownership-transition.js';
 import { interruptedImageKeys } from '../persistence/snapshot-media-keys.js';
 import { readProductRetouchComparison } from '../product-retouch/product-retouch-comparison.js';
@@ -99,6 +100,7 @@ export function createWorkflowMediaOwnershipCommitter({
     recordMediaWorkflowRevision,
     replaceMediaOwnerReferenceList,
     removeMediaReference = async () => false,
+    cancelWorkflowNodeMediaOperation = null,
     recordMediaOwnershipReconciliation = async () => false
 }) {
     const transition = createMediaOwnershipTransition({
@@ -233,14 +235,16 @@ export function createWorkflowMediaOwnershipCommitter({
         for (const owner of ownerReferenceLists) {
             const temporaryOwner = temporaryOwners.get(`${owner.ownerType}\0${owner.ownerId}`);
             if (temporaryOwner) {
-                // A save may replace an asset that an older operation still lists as
-                // temporary. Guarded release only accepts assets in this owner's
-                // committed manifest. Older assets are no longer referenced by this
-                // consumer, so leave them for storage maintenance instead of reporting
-                // a failed handoff or bypassing the release guard.
                 const publishedAssetKeys = new Set(owner.assetKeys || []);
                 const released = await Promise.all(temporaryOwner.owners.map(async (candidate) => {
                     if (!Array.isArray(candidate?.assetKeys)) return { status: 'committed' };
+                    const operationId = getNodeMediaOperationId(candidate.ownerId, workflowId, owner.ownerId);
+                    if (owner.ownerType === 'workflow-import' && operationId && cancelWorkflowNodeMediaOperation
+                        && candidate.assetKeys.some(key => !publishedAssetKeys.has(key))) {
+                        // The replacement is durable. Retire the superseded import, including its temporary reference.
+                        await cancelWorkflowNodeMediaOperation(workflowId, owner.ownerId, operationId);
+                        return { status: 'committed' };
+                    }
                     return transition.releaseTemporaryOwner({
                         operationId: candidate.ownerId,
                         workflowId,

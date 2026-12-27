@@ -349,6 +349,8 @@ def handle_post(handler):
             action = str(data.get('action') or '')
             if action == 'clear-temporary':
                 result = storage_service.clear_temporary()
+            elif action == 'clear-temporary-files':
+                result = storage_service.clear_temporary_files()
             elif action == 'clear-history':
                 result = storage_service.clear_history()
             elif action == 'factory-reset':
@@ -377,8 +379,8 @@ def handle_post(handler):
                 storage_service.trim_history()
                 result = {'success': True}
             elif action == 'scan-media-integrity':
-                result = storage_service.scan_media_integrity_page(
-                    data.get('workflows') or [], data.get('batchSize') or 100,
+                result = storage_service.scan_saved_media_integrity_page(
+                    data.get('batchSize') or 100,
                     cancelled=data.get('cancelled') is True,
                 )
             else:

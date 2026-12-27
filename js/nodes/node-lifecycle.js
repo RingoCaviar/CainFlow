@@ -62,7 +62,7 @@ export function createNodeLifecycleApi({
     getImageAsset,
     getImageAssetList = async () => [],
     persistInlineImageImport = null,
-    deleteImageImportAsset = async () => false,
+    rememberRemovedNodeMedia = () => {},
     showResolutionBadge,
     restoreImageResizePreview,
     restoreColorResetPreview = () => {},
@@ -103,7 +103,6 @@ export function createNodeLifecycleApi({
     const FALLBACK_DEFAULT_NODE_WIDTH = 180;
     const FALLBACK_DEFAULT_NODE_HEIGHT = 120;
     const IMAGE_RESTORE_VIEWPORT_PREFETCH_PADDING = 360;
-    const IMAGE_IMPORT_ASSET_KEY_PREFIX = 'image-import:';
     const pendingImageRestoreTasks = [];
     let imageRestoreQueueRunning = false;
     let activeImageRestoreNodeId = '';
@@ -186,38 +185,6 @@ export function createNodeLifecycleApi({
             centerX: left + Math.max(width, 1) / 2,
             centerY: top + Math.max(height, 1) / 2
         };
-    }
-
-    function getExpectedImageImportAssetKey(nodeId) {
-        return `${IMAGE_IMPORT_ASSET_KEY_PREFIX}${String(nodeId || '').trim()}`;
-    }
-
-    function getNodeImageImportAssetKey(node) {
-        if (typeof node?.imageImportAssetKey === 'string' && node.imageImportAssetKey) {
-            return node.imageImportAssetKey;
-        }
-        if (typeof node?.data?.imageImportAssetKey === 'string' && node.data.imageImportAssetKey) {
-            return node.data.imageImportAssetKey;
-        }
-        return '';
-    }
-
-    function isImageImportAssetKeyReferenced(assetKey, excludedNodeIds = new Set()) {
-        const key = String(assetKey || '').trim();
-        if (!key) return false;
-
-        for (const node of state.nodes.values()) {
-            if (!node?.id || excludedNodeIds.has(node.id)) continue;
-            if (getNodeImageImportAssetKey(node) === key) return true;
-        }
-
-        return (state.workflowTabs || []).some((tab) => {
-            const workflowNodes = Array.isArray(tab?.data?.nodes) ? tab.data.nodes : [];
-            return workflowNodes.some((node) => {
-                if (!node?.id || excludedNodeIds.has(node.id)) return false;
-                return getNodeImageImportAssetKey(node) === key;
-            });
-        });
     }
 
     function imageRestoreBoundsIntersect(bounds, viewport, padding = 0) {
@@ -2355,7 +2322,6 @@ export function createNodeLifecycleApi({
         }
         if (!options.skipHistory) pushHistory();
         let removedConnections = false;
-        const removingIds = new Set(idsToRemove);
         const removedIds = [];
         idsToRemove.forEach((nid) => {
             const node = state.nodes.get(nid);
@@ -2363,6 +2329,7 @@ export function createNodeLifecycleApi({
             const before = state.connections.length;
             state.connections = state.connections.filter((connection) => connection.from.nodeId !== nid && connection.to.nodeId !== nid);
             if (state.connections.length !== before) removedConnections = true;
+            rememberRemovedNodeMedia(node);
             cleanupElementResources(node.el);
             disconnectNodeSizeObserver(node);
             node.el.dispatchEvent?.(new Event('canvas-node-removing', { bubbles: true }));
@@ -2370,15 +2337,6 @@ export function createNodeLifecycleApi({
             state.nodes.delete(nid);
             removedIds.push(nid);
             selectionApi.removeFromSelection(nid, { notify: false });
-            if (node.type === 'ImageImport') {
-                const importAssetKey = getNodeImageImportAssetKey(node);
-                const ownedAssetKey = importAssetKey || getExpectedImageImportAssetKey(nid);
-                // The workflow save releases persistent media ownership after
-                // the deleted node is removed from its committed owner list.
-                if (!ownedAssetKey.startsWith('media:') && !isImageImportAssetKeyReferenced(ownedAssetKey, removingIds)) {
-                    void deleteImageImportAsset(ownedAssetKey);
-                }
-            }
         });
         const preservedConnectionCount = appendPreservedConnections(preservedConnectionCandidates);
         // An atomic Agent batch publishes reference removal only after its save

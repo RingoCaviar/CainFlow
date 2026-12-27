@@ -668,6 +668,7 @@ const mediaControllerApi = createMediaControllerApi({
     getImageAsset,
     getImageAssetList,
     saveWorkflowImportMediaAsset,
+    cancelWorkflowNodeMediaOperation,
     saveWorkflowNodeMediaAsset,
     saveWorkflowNodeMediaAssets,
     deleteImageAsset,
@@ -1896,7 +1897,10 @@ function getToolbarControllerApi() {
             saveViewportState: () => getSessionManagerApi().saveViewportState({
                 workflowId: workflowManagerApi.getActiveWorkflowId(), canvas: state.canvas
             }),
-            cleanupNodeElement: (node) => node?.el && cleanupNodeElement(node),
+            cleanupNodeElement: (node) => {
+                workflowManagerApi.rememberRemovedNodeMedia(node);
+                if (node?.el) cleanupNodeElement(node);
+            },
             clearUndoStack: () => {
                 getSessionManagerApi().clearUndoStack();
             },
@@ -2157,6 +2161,7 @@ function getNodeLifecycleApi() {
     if (!registry.nodeLifecycleApi) {
         registry.nodeLifecycleApi = createNodeLifecycleApi({
             state,
+            rememberRemovedNodeMedia: node => workflowManagerApi.rememberRemovedNodeMedia(node),
             onOriginalImageChanged: id => nodeDomBindingsApi.refreshDependentReferenceSources(id),
             getActiveWorkflowId: () => workflowManagerApi.getActiveWorkflowId(),
             selectionApi,
@@ -2169,7 +2174,6 @@ function getNodeLifecycleApi() {
             getImageAssetList,
             persistInlineImageImport: (id, data) => loadImageData(id, data),
             saveWorkflowImportMediaAsset,
-            deleteImageImportAsset,
             showResolutionBadge,
             restoreImageResizePreview,
             restoreColorResetPreview,
@@ -2493,7 +2497,9 @@ const workflowManagerApi = createWorkflowManagerApi({
     panelManager,
     clearImageAssets,
     clearOrphanedNodeAssets,
+    clearOrphanedImageImportAssets,
     referenceMediaAsset,
+    cancelWorkflowNodeMediaOperation,
     removeMediaReference,
     releaseWorkflowMediaAssets,
     getStorageSafetyStatus,

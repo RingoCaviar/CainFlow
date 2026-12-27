@@ -14,11 +14,12 @@ import time
 import uuid
 import weakref
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta
 from urllib.parse import quote, unquote_to_bytes
 
 from backend import config
+from backend.services import workflow_service
 from backend.services.database_compaction import compact_sqlite_database
 from backend.services.svg_image import SVG_MIME, is_svg_mime, validate_static_svg
 from backend.services.undo_media import UndoMediaMixin
@@ -85,11 +86,12 @@ class StorageService(UndoMediaMixin):
 
     def __init__(self, database_path=None, assets_dir=None, temp_dir=None, exports_dir=None,
                  fast_check_budget_seconds=FAST_CHECK_BUDGET_SECONDS,
-                 transition_fault_injector=None, supported_schema_version=SCHEMA_VERSION):
+                 transition_fault_injector=None, supported_schema_version=SCHEMA_VERSION, workflows_dir=None):
         self.database_path = database_path or config.DATABASE_PATH
         self.assets_dir = assets_dir or config.ASSETS_DIR
         self.temp_dir = temp_dir or config.DATA_TEMP_DIR
         self.exports_dir = exports_dir or config.EXPORTS_DIR
+        self.workflows_dir = workflows_dir or config.WORKFLOWS_DIR
         identity = os.path.normcase(os.path.abspath(self.database_path))
         with self._initialization_locks_guard:
             self._initialization_lock = self._initialization_locks.setdefault(identity, threading.RLock())
@@ -111,7 +113,7 @@ class StorageService(UndoMediaMixin):
         if self._initialized:
             return
         # Serialize same-process instances before reading or replacing shared safety state.
-        with self._lock, self._initialization_lock:
+        with self._lock, self._initialization_lock, workflow_service.lock_file(self._safety_path + '.lock'):
             if self._initialized:
                 return
             fast_check_started = time.monotonic()
@@ -120,15 +122,11 @@ class StorageService(UndoMediaMixin):
             schema_version = self._read_schema_version()
             fast_check_timed_out = time.monotonic() - fast_check_started > self._fast_check_budget_seconds
             if schema_version == 'unreadable':
-                reason = ('gc_suspended', 'fast_check_timeout') if fast_check_timed_out else ('repair_required', 'database_unreadable')
-                self._initialize_safety_status(reason)
-                self._quarantine_corrupt_database()
-                self._create_schema()
+                self._replace_corrupt_database()
                 self._initialized = True
                 return
             if schema_version is not None and schema_version > self._supported_schema_version:
-                reason = ('gc_suspended', 'fast_check_timeout') if fast_check_timed_out else ('repair_required', 'unknown_schema_version')
-                self._initialize_safety_status(reason)
+                self._initialize_safety_status(('repair_required', 'unknown_schema_version'))
                 self._initialized = True
                 return
             schema_structure_changed = (
@@ -152,10 +150,10 @@ class StorageService(UndoMediaMixin):
             try:
                 self._create_schema()
             except sqlite3.DatabaseError:
-                self._quarantine_corrupt_database()
-                self._create_schema()
-            if schema_version is None:
-                self._initialize_safety_status(forced_state)
+                self._replace_corrupt_database()
+            else:
+                if schema_version is None:
+                    self._initialize_safety_status(forced_state)
             self._initialized = True
 
     def run_at_storage_epoch(self, expected_epoch, action):
@@ -353,9 +351,12 @@ class StorageService(UndoMediaMixin):
 
     def mark_clean_shutdown(self):
         self.initialize()
-        with self._lock:
-            self._safety_status['cleanShutdown'] = True
-            self._write_safety_status(self._safety_status)
+        with self._lock, workflow_service.lock_file(self._safety_path + '.lock'):
+            status = self._disk_safety_for_current_epoch()
+            if status:
+                status['cleanShutdown'] = True
+                self._write_safety_status(status)
+                self._safety_status = status
 
     def _write_json_atomic(self, path, value):
         directory = os.path.dirname(path)
@@ -865,6 +866,17 @@ class StorageService(UndoMediaMixin):
                 'phase', 'sourceIndex', 'cursor', 'cutoffRevision',
                 'partitionRevisions', 'damageCounts', 'rescanSet')
         return {key: checkpoint[key] for key in keys}
+
+    def scan_saved_media_integrity_page(self, batch_size=100, cancelled=False):
+        if cancelled:
+            return self.scan_media_integrity_page([], batch_size, cancelled=True)
+        self.initialize()
+        with (self._lock, workflow_service.lock_workflow_files(self.workflows_dir),
+              workflow_service.lock_file(self._safety_path + '.lock')):
+            if self.cache_cleanup_blocker():
+                raise StorageError('素材目录已变更或索引需要修复，文件已保留。')
+            workflows = list(workflow_service.read_saved_workflows(self.workflows_dir))
+            return self.scan_media_integrity_page(workflows, batch_size)
 
     def scan_media_integrity_page(self, workflows, batch_size=100, cancelled=False):
         """Advance a durable, epoch-fenced integrity scan without holding a long write transaction."""
@@ -1562,6 +1574,14 @@ class StorageService(UndoMediaMixin):
                 ('storage_instance_id', str(uuid.uuid4())),
             )
 
+    def _replace_corrupt_database(self):
+        repair = ('repair_required', 'database_unreadable')
+        self._initialize_safety_status(repair)
+        self._quarantine_corrupt_database()
+        self._create_schema()
+        # Bind the latch to the replacement database too, so restarting still preserves unknown originals.
+        self._initialize_safety_status(repair)
+
     def _quarantine_corrupt_database(self):
         if not os.path.exists(self.database_path):
             return
@@ -1827,23 +1847,25 @@ class StorageService(UndoMediaMixin):
 
     def activate_formal_media_authority(self, backup_id):
         self.initialize()
-        manifest_path = self.get_meta('media_migration_backup_manifest')
-        if not manifest_path or not os.path.isfile(manifest_path):
-            raise StorageError('Verified Media asset migration backup is required')
-        with open(manifest_path, encoding='utf-8') as source:
-            manifest = json.load(source)
-        report = self.get_media_integrity_report()
-        if (manifest.get('backupId') != backup_id
-                or self.get_meta('minimum_compatible_schema_version') != str(SCHEMA_VERSION)
-                or not report or report.get('damageItems')):
-            raise StorageError('Media asset authority switch gates are not satisfied')
-        self._safety_status['storageEpoch'] = str(uuid.uuid4())
-        self._safety_status.update({'state': 'scan_required', 'reason': 'formal_authority_activated',
-                                    'detectedAt': int(time.time() * 1000),
-                                    'recoveryConditions': ['complete_integrity_scan']})
-        self._write_safety_status(self._safety_status)
-        self.set_meta('media_gc_authority', 'formal')
-        return {'authority': 'formal', 'storageEpoch': self._safety_status['storageEpoch']}
+        with self._lock, workflow_service.lock_file(self._safety_path + '.lock'):
+            manifest_path = self.get_meta('media_migration_backup_manifest')
+            if not manifest_path or not os.path.isfile(manifest_path):
+                raise StorageError('Verified Media asset migration backup is required')
+            with open(manifest_path, encoding='utf-8') as source:
+                manifest = json.load(source)
+            status = self._disk_safety_for_current_epoch()
+            report = status.get('integrityReport')
+            if (status.get('state') != 'healthy' or manifest.get('backupId') != backup_id
+                    or self.get_meta('minimum_compatible_schema_version') != str(SCHEMA_VERSION)
+                    or not report or report.get('damageItems')):
+                raise StorageError('Media asset authority switch gates are not satisfied')
+            self._safety_status['storageEpoch'] = str(uuid.uuid4())
+            self._safety_status.update({'state': 'scan_required', 'reason': 'formal_authority_activated',
+                                        'detectedAt': int(time.time() * 1000),
+                                        'recoveryConditions': ['complete_integrity_scan']})
+            self._write_safety_status(self._safety_status)
+            self.set_meta('media_gc_authority', 'formal')
+            return {'authority': 'formal', 'storageEpoch': self._safety_status['storageEpoch']}
 
     @property
     def _media_quarantine_dir(self):
@@ -2017,19 +2039,30 @@ class StorageService(UndoMediaMixin):
         return {'eligible': True, 'limitExceeded': False, 'candidateCount': count,
                 'candidateBytes': byte_count, **result}
 
-    def _cache_reclamation_verified(self):
-        """A maintenance worker must not rely on another process's stale safety latch."""
-        if not self._physical_reclamation_allowed():
-            return False
+    def _disk_safety_for_current_epoch(self):
         try:
-            if os.path.getsize(self._safety_path) > MAX_SAFETY_STATE_BYTES:
-                return False
-            with open(self._safety_path, encoding='utf-8') as source:
-                status = json.load(source)
-            return (status.get('state') == 'healthy'
-                    and status.get('storageEpoch') == self._safety_status.get('storageEpoch'))
-        except (OSError, ValueError, AttributeError):
-            return False
+            if os.path.getsize(self._safety_path) <= MAX_SAFETY_STATE_BYTES:
+                with open(self._safety_path, encoding='utf-8') as source:
+                    status = json.load(source)
+                if isinstance(status, dict) and status.get('storageEpoch') == self._safety_status['storageEpoch']:
+                    return status
+        except (OSError, ValueError):
+            pass
+        return {}
+
+    def cache_cleanup_blocker(self):
+        self.initialize()
+        status = self._disk_safety_for_current_epoch()
+        if not status:
+            return 'storage_changed'
+        if 'repair_required' in (status.get('state'), self._safety_status.get('state')):
+            return 'repair_required'
+        if self._read_schema_version() != self._supported_schema_version:
+            return 'repair_required'
+        return None
+
+    def _cache_reclamation_verified(self):
+        return self._physical_reclamation_allowed() and self._disk_safety_for_current_epoch().get('state') == 'healthy'
 
     @staticmethod
     def _asset_has_consumers(db, key):
@@ -2306,41 +2339,77 @@ class StorageService(UndoMediaMixin):
     def delete_asset(self, asset_key):
         self.initialize()
         self.assert_storage_writable()
-        if not self._physical_reclamation_allowed():
-            return False
-        formal_authority = self.get_meta('media_gc_authority') == 'formal'
+        with (self._lock, workflow_service.lock_workflow_files(self.workflows_dir),
+              workflow_service.lock_file(self._safety_path + '.lock'), self._connect() as db):
+            db.execute('BEGIN IMMEDIATE')
+            return bool(self._delete_cache_candidates(db, [str(asset_key)]))
+
+    def _delete_cache_candidates(self, db, keys, max_count=None, *, saved_keys=None):
+        if not keys or not self._cache_reclamation_verified():
+            return 0
         try:
-            with self._lock, self._connect() as db:
-                db.execute('BEGIN IMMEDIATE')
-                if formal_authority:
-                    # Formal collection is finalized only by the audited expiry path.
-                    return False
-                if not self._cache_reclamation_verified():
-                    return False
-                row = db.execute('SELECT relative_path FROM assets WHERE asset_key=?', (str(asset_key),)).fetchone()
-                if not row:
-                    return False
-                if (self._asset_has_consumers(db, str(asset_key)) or db.execute(
-                        'SELECT 1 FROM media_asset_quarantine WHERE asset_key=?', (str(asset_key),)).fetchone()):
-                    return False
-                path = os.path.realpath(os.path.join(self.assets_dir, *row['relative_path'].split('/')))
-                if not path.startswith(os.path.realpath(self.assets_dir) + os.sep):
-                    raise StorageError('Unsafe Media asset path')
-                try:
-                    db.execute('DELETE FROM assets WHERE asset_key=?', (str(asset_key),))
-                except sqlite3.IntegrityError:
-                    return False
-                remaining = db.execute('SELECT COUNT(*) FROM assets WHERE relative_path=?', (row['relative_path'],)).fetchone()[0]
-                if remaining == 0:
-                    try:
-                        os.remove(path)
-                    except FileNotFoundError:
-                        pass
-        except OSError:
-            # Let the transaction roll back before persistently suspending future collection.
-            self._open_gc_circuit_breaker('media_asset_delete_failed')
+            protected = self._saved_cache_references(db, set(keys))
+            if saved_keys is not None:
+                saved_keys.update(protected)
+        except (ValueError, OSError):
+            # An unreadable or concurrently renamed canvas keeps its files until a later pass.
+            return 0
+        deleted = 0
+        for key in keys:
+            if max_count is not None and deleted >= max_count:
+                break
+            if key not in protected and self._delete_unowned_asset(db, key):
+                deleted += 1
+        return deleted
+
+    def _delete_unowned_asset(self, db, key):
+        """Check owners and unlink the final copy under the asset publication lock."""
+        if not self._cache_reclamation_verified() or db.execute(
+                "SELECT 1 FROM meta WHERE key='media_gc_authority' AND value='formal'").fetchone():
             return False
+        row = db.execute('SELECT relative_path FROM assets WHERE asset_key=?', (key,)).fetchone()
+        if not row or self._asset_has_consumers(db, key) or db.execute(
+                'SELECT 1 FROM media_asset_quarantine WHERE asset_key=?', (key,)).fetchone():
+            return False
+        # A save can move the same image between nodes. The target lists are
+        # committed one at a time after the document has already been published.
+        if db.execute('''SELECT 1 FROM media_gc_candidate_provenance p
+                JOIN media_workflow_owner_lists m ON m.workflow_id=p.workflow_id
+                LEFT JOIN media_asset_owners o USING(workflow_id, owner_type, owner_id)
+                WHERE p.asset_key=? AND m.target_digest<>?
+                    AND (o.document_revision IS NULL OR o.document_revision<>m.document_revision)
+                LIMIT 1''', (key, self._reference_list_digest([]))).fetchone():
+            return False
+        relative = row['relative_path']
+        path = os.path.realpath(os.path.join(self.assets_dir, *relative.split('/')))
+        if not path.startswith(os.path.realpath(self.assets_dir) + os.sep):
+            raise StorageError('Unsafe Media asset path')
+        db.execute('SAVEPOINT unlink_asset')
+        try:
+            db.execute('DELETE FROM assets WHERE asset_key=?', (key,))
+            if not db.execute('SELECT 1 FROM assets WHERE relative_path=? LIMIT 1', (relative,)).fetchone():
+                try:
+                    os.remove(path)
+                except FileNotFoundError:
+                    pass
+        except (OSError, sqlite3.IntegrityError) as error:
+            db.execute('ROLLBACK TO unlink_asset')
+            if isinstance(error, OSError):
+                self._open_gc_circuit_breaker('media_asset_delete_failed')
+            return False
+        finally:
+            db.execute('RELEASE unlink_asset')
         return True
+
+    def _collect_released_workflow_assets(self, db, workflow_id):
+        # A save can move files between owners. Collect once after the entire revision is durable.
+        if db.execute("""SELECT 1 FROM media_workflow_owner_lists m
+                LEFT JOIN media_asset_owners o USING(workflow_id, owner_type, owner_id)
+                WHERE m.workflow_id=? AND (o.document_revision IS NULL OR o.document_revision<>m.document_revision)
+                LIMIT 1""", (workflow_id,)).fetchone():
+            return
+        keys = [row['asset_key'] for row in self._media_gc_candidate_rows(db, [workflow_id])]
+        self._delete_cache_candidates(db, keys)
 
     def get_media_cache_limit(self):
         value = self.get_meta('media_cache_limit_bytes', DEFAULT_MEDIA_CACHE_LIMIT_BYTES)
@@ -2378,6 +2447,8 @@ class StorageService(UndoMediaMixin):
                 workflow_id = ''
             if not workflow_id:
                 raise StorageError('Invalid workflow operation owner identity')
+            if db.execute('SELECT 1 FROM media_cancelled_operation_owners WHERE owner_id=?', (owner_id,)).fetchone():
+                raise StorageError('Media operation was cancelled')
             if db.execute('SELECT 1 FROM meta WHERE key=?',
                           (f'media_workflow_tombstone:{workflow_id}',)).fetchone():
                 raise StorageError('Deleted Workflow identity cannot receive media references')
@@ -2696,6 +2767,11 @@ class StorageService(UndoMediaMixin):
         now = int(time.time() * 1000)
         db.executemany('''INSERT OR IGNORE INTO media_asset_refs(owner_type, owner_id, asset_key, created_at)
             VALUES(?, ?, ?, ?)''', [(identity[1], reference_owner_id, key, now) for key in set(keys)])
+        db.execute('''INSERT OR IGNORE INTO media_gc_candidate_provenance(asset_key, workflow_id, observed_at)
+            SELECT asset_key, ?, ? FROM media_asset_refs WHERE owner_type=? AND owner_id=?
+            AND asset_key NOT IN (SELECT asset_key FROM media_asset_owner_items
+                WHERE workflow_id=? AND owner_type=? AND owner_id=?)''',
+            (identity[0], now, identity[1], reference_owner_id, *identity))
         db.execute('''DELETE FROM media_asset_refs WHERE owner_type=? AND owner_id=?
             AND asset_key NOT IN (SELECT asset_key FROM media_asset_owner_items
                 WHERE workflow_id=? AND owner_type=? AND owner_id=?)''',
@@ -2706,6 +2782,7 @@ class StorageService(UndoMediaMixin):
                    (transition_owner_id,))
         db.execute("UPDATE media_asset_transitions SET status='completed' WHERE idempotency_key=?",
                    (transition['idempotency_key'],))
+        self._collect_released_workflow_assets(db, identity[0])
         return {'status': 'already-committed', 'generation': transition['result_generation']}
 
     def _replay_media_transition(self, db, transition):
@@ -3218,6 +3295,7 @@ class StorageService(UndoMediaMixin):
                           (workflow_id, owner_type, owner_id, next_generation, document_revision, str(storage_epoch))).fetchone():
                 self._release_replaced_legacy_node_references(
                     db, (workflow_id, owner_type, owner_id), now)
+                self._collect_released_workflow_assets(db, workflow_id)
         return {'status': 'committed', 'generation': next_generation}
 
     def put_media_asset(self, body, mime_type, owner_type, owner_id):
@@ -3267,9 +3345,6 @@ class StorageService(UndoMediaMixin):
         now = int(time.time() * 1000)
         with self._lock, self._connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            if owner_type == 'workflow-operation' and db.execute(
-                    'SELECT 1 FROM media_cancelled_operation_owners WHERE owner_id=?', (owner_id,)).fetchone():
-                raise StorageError('Media operation was cancelled')
             self._assert_legacy_workflow_owner_alive(db, owner_type, owner_id)
             existing_keys = [row[0] for row in db.execute('''SELECT asset_key
                 FROM media_operation_owner_items WHERE owner_id=? ORDER BY position''', (owner_id,))]
@@ -3332,9 +3407,13 @@ class StorageService(UndoMediaMixin):
             db.execute('BEGIN IMMEDIATE')
             db.execute('''INSERT OR IGNORE INTO media_cancelled_operation_owners(owner_id, cancelled_at)
                 VALUES(?, ?)''', (owner_id, int(time.time() * 1000)))
+            db.execute('''INSERT OR IGNORE INTO media_gc_candidate_provenance(asset_key, workflow_id, observed_at)
+                SELECT asset_key, ?, ? FROM media_asset_refs WHERE owner_type='workflow-operation' AND owner_id=?''',
+                (workflow_id, int(time.time() * 1000), owner_id))
             db.execute('''DELETE FROM media_asset_refs
                 WHERE owner_type='workflow-operation' AND owner_id=?''', (owner_id,))
             db.execute('DELETE FROM media_operation_owner_items WHERE owner_id=?', (owner_id,))
+            self._collect_released_workflow_assets(db, workflow_id)
         return {'cancelled': True, 'workflowId': workflow_id}
 
     def cleanup_superseded_operation_owners(self, now_ms=None):
@@ -3443,14 +3522,14 @@ class StorageService(UndoMediaMixin):
         undo_owners_released = self.release_legacy_undo_media_references()
         with self._connect() as db:
             keys = [row[0] for row in db.execute('''
-                SELECT asset_key FROM assets WHERE kind IN ('media', 'history', 'thumbnail', 'retired') AND NOT EXISTS (
-                    SELECT 1 FROM media_asset_refs WHERE media_asset_refs.asset_key=assets.asset_key
-                )
+                SELECT asset_key FROM assets WHERE (kind IN ('media', 'history', 'thumbnail', 'retired')
+                    OR (? IS NOT NULL AND (kind='image-import' OR asset_key LIKE 'image-import:%')))
+                AND NOT EXISTS (SELECT 1 FROM media_asset_refs WHERE media_asset_refs.asset_key=assets.asset_key)
                 AND NOT EXISTS (SELECT 1 FROM media_asset_owner_items WHERE asset_key=assets.asset_key)
                 AND NOT EXISTS (SELECT 1 FROM media_asset_quarantine WHERE asset_key=assets.asset_key)
                 AND (? IS NULL OR created_at <= ?)
-                ORDER BY created_at, asset_key LIMIT ?
-            ''', (older_than_ms, older_than_ms, -1 if max_count is None else max_count))]
+                ORDER BY created_at, asset_key
+            ''', (older_than_ms, older_than_ms, older_than_ms))]
         if (not self._physical_reclamation_allowed()
                 or self.get_meta('media_gc_authority') == 'formal'):
             return {
@@ -3461,10 +3540,13 @@ class StorageService(UndoMediaMixin):
                 'candidatesRetained': len(keys),
                 'undoOwnersReleased': undo_owners_released,
             }
-        deleted = sum(1 for key in keys if self.delete_asset(key))
-        with self._connect() as db:
-            retained = sum(1 for key in keys if db.execute(
-                'SELECT 1 FROM assets WHERE asset_key=?', (key,)).fetchone())
+        deleted = retained = 0
+        if keys:
+            with self._lock, self._connect() as db:
+                db.execute('BEGIN IMMEDIATE')
+                deleted = self._delete_cache_candidates(db, keys, max_count=max_count)
+                retained = sum(1 for key in keys if db.execute(
+                    'SELECT 1 FROM assets WHERE asset_key=?', (key,)).fetchone())
         return {
             'assetsDeleted': deleted,
             'orphanFilesDeleted': 0,
@@ -3584,7 +3666,9 @@ class StorageService(UndoMediaMixin):
 
     def _unregistered_cleanup_allowed(self, validated_scan):
         status = self._safety_status or {}
-        if status.get('reason') == 'database_unreadable':
+        disk = self._disk_safety_for_current_epoch()
+        if not disk or any(item.get('reason') == 'database_unreadable' or item.get('state') == 'repair_required'
+                           for item in (status, disk)):
             return False
         if (self._read_schema_version() != self._supported_schema_version
                 or not self._has_expected_schema_structure()):
@@ -3607,12 +3691,16 @@ class StorageService(UndoMediaMixin):
             nonlocal failed
             failed += 1
 
-        with self._lock, self._connect() as db:
-            # Serialize with file publication, so an in-flight upload is not an orphan.
+        # The verified scan already holds the storage identity lock for this page.
+        identity_lock = nullcontext() if validated_scan else workflow_service.lock_file(self._safety_path + '.lock')
+        with self._lock, identity_lock, self._connect() as db:
             db.execute('BEGIN IMMEDIATE')
+            if not self._unregistered_cleanup_allowed(validated_scan):
+                return {'deleted': 0, 'failed': 0} if detailed else 0
             referenced = {self._filesystem_relative_key(row[0])
                           for row in db.execute('SELECT DISTINCT relative_path FROM assets')}
             assets_root = os.path.realpath(self.assets_dir)
+            saved_keys = None
             for root, _, filenames in os.walk(self.assets_dir, onerror=walk_error):
                 for filename in filenames:
                     if max_count is not None and deleted >= max_count:
@@ -3624,6 +3712,12 @@ class StorageService(UndoMediaMixin):
                         try:
                             if not os.path.realpath(path).startswith(assets_root + os.sep):
                                 continue
+                            digest = os.path.splitext(filename)[0]
+                            if len(digest) == 64:
+                                if saved_keys is None:
+                                    saved_keys = self._saved_cache_references(db)
+                                if 'media:' + digest in saved_keys:
+                                    continue
                             os.remove(path)
                             deleted += 1
                         except OSError:
@@ -3685,10 +3779,91 @@ class StorageService(UndoMediaMixin):
                 self._write_safety_status(self._safety_status)
         return {'deleted': deleted, 'failed': failed} if detailed else deleted
 
-    def cleanup_assets(self, mode, keep_keys=None):
+    @staticmethod
+    def legacy_import_keys(node):
+        data = node.get('data') if isinstance(node.get('data'), dict) else {}
+        explicit = [holder[field] for holder in (node, data)
+                    for field in ('imageImportAssetKey', 'mediaAssetKeys', 'imageAssetKey') if holder.get(field)]
+        if not explicit:
+            return {'image-import:' + str(node['id'])} if node.get('id') else set()
+        return {key for value in explicit for key in (value if isinstance(value, list) else [value])
+                if isinstance(key, str) and 0 < len(key) <= 500 and not key.startswith('media:')}
+
+    def _saved_cache_references(self, db, lookup=None):
+        """Find explicit media keys and older implicit import keys in durable documents."""
+        protected = set()
+
+        def visit(document):
+            pending = [document]
+            while pending:
+                value = pending.pop()
+                if isinstance(value, dict):
+                    if lookup is not None and value.get('type') == 'ImageImport':
+                        protected.update(lookup.intersection(self.legacy_import_keys(value)))
+                    # Temporary receipts can outlive a replacement on disk. Their live
+                    # protection is tracked in media_asset_refs, separately from the graph.
+                    pending.extend(child for name, child in value.items() if name != 'mediaOwnershipTemporaryOwners')
+                elif isinstance(value, list):
+                    pending.extend(value)
+                elif isinstance(value, str) and len(value) <= 300:
+                    if (lookup is None and value.startswith('media:')) or (lookup is not None and value in lookup):
+                        protected.add(value)
+
+        for workflow in workflow_service.read_saved_workflows(self.workflows_dir):
+            visit(workflow)
+        for row in db.execute("""SELECT value_json FROM documents WHERE name IN ('session', 'subflow_blueprints')
+                UNION ALL SELECT record FROM workflow_snapshots"""):
+            visit(json.loads(row[0]))
+        return protected
+
+    def _sweep_saved_cache(self, mode, keep_keys, max_count=None):
+        """Resolve older keys against saved documents before unlinking their files."""
+        self.release_deleted_node_legacy_references()
+        released_undo = self.release_legacy_undo_media_references()
+        removed = retained = 0
+        release_nodes = mode in {'unused', 'node-orphans'}
+        with (self._lock, workflow_service.lock_workflow_files(self.workflows_dir),
+              workflow_service.lock_file(self._safety_path + '.lock'), self._connect() as db):
+            db.execute('BEGIN IMMEDIATE')
+            rows = db.execute('''SELECT a.asset_key, a.kind FROM assets a
+                WHERE NOT EXISTS (SELECT 1 FROM media_asset_refs r WHERE r.asset_key=a.asset_key
+                    AND (r.owner_type<>'node' OR ?=0))
+                AND NOT EXISTS (SELECT 1 FROM media_asset_owner_items WHERE asset_key=a.asset_key)
+                AND NOT EXISTS (SELECT 1 FROM media_operation_owner_items WHERE asset_key=a.asset_key)
+                AND NOT EXISTS (SELECT 1 FROM history WHERE asset_key=a.asset_key OR thumb_asset_key=a.asset_key)
+                AND NOT EXISTS (SELECT 1 FROM media_asset_quarantine WHERE asset_key=a.asset_key)''', (release_nodes,))
+            candidates = set()
+            for key, kind in rows:
+                is_import = kind == 'image-import' or key.startswith('image-import:')
+                if (mode in {'unused', 'all'} or kind in {'media', 'history', 'thumbnail', 'retired'}
+                        or (mode in {'image-import', 'image-import-orphans'} and is_import)
+                        or (mode == 'node-orphans' and kind in {'node', 'node-list'})
+                        or (mode == 'nodes' and not is_import)
+                        or (mode == 'orphans' and key.startswith('history:'))):
+                    candidates.add(key)
+            if candidates:
+                # Some old node rows use the node ID as their only link to a file.
+                aliases = db.execute("SELECT owner_id, asset_key FROM media_asset_refs WHERE owner_type='node'").fetchall() if release_nodes else []
+                lookup = candidates.union(owner for owner, key in aliases if key in candidates)
+                protected = keep_keys | self._saved_cache_references(db, lookup)
+                for owner, key in aliases:
+                    if key in candidates and key not in protected and owner not in protected:
+                        db.execute("DELETE FROM media_asset_refs WHERE owner_type='node' AND owner_id=? AND asset_key=?",
+                                   (owner, key))
+                for key in sorted(candidates - protected):
+                    if max_count is not None and removed >= max_count:
+                        break
+                    if self._asset_has_consumers(db, key):
+                        continue
+                    if self._delete_unowned_asset(db, key):
+                        removed += 1
+                    else:
+                        retained += 1
+        return {'assetsDeleted': removed, 'candidatesRetained': retained, 'undoOwnersReleased': released_undo}
+
+    def cleanup_assets(self, mode, keep_keys=None, *, now_ms=None, max_count=None):
         self.initialize()
         self.assert_storage_writable()
-        operation_owners_released = self.cleanup_superseded_operation_owners()
         keep_keys = {str(key) for key in (keep_keys or []) if str(key)}
         legacy_keep_keys_count = len(keep_keys)
         if legacy_keep_keys_count and self.get_meta('media_gc_authority') == 'formal':
@@ -3697,61 +3872,15 @@ class StorageService(UndoMediaMixin):
             self.set_meta('legacy_keep_keys_last_observed_at', int(time.time() * 1000))
             self.set_meta('legacy_keep_keys_observation_count',
                           int(self.get_meta('legacy_keep_keys_observation_count', '0') or 0) + 1)
-        with self._connect() as db:
-            if mode == 'node-orphans':
-                placeholders = ','.join('?' for _ in keep_keys) or "''"
-                db.execute(
-                    f'''DELETE FROM media_asset_refs
-                        WHERE owner_type = 'node' AND owner_id NOT IN ({placeholders})''',
-                    tuple(keep_keys),
-                )
-            elif mode == 'image-import':
-                db.execute("DELETE FROM media_asset_refs WHERE owner_type='workflow-import' AND owner_id NOT LIKE 'owner:%'")
-            history_keys = {
-                value for row in db.execute('SELECT asset_key, thumb_asset_key FROM history')
-                for value in row if value
-            }
-            rows = db.execute('SELECT asset_key, kind FROM assets').fetchall()
-        delete_keys = []
-        for row in rows:
-            key, kind = row['asset_key'], row['kind']
-            if mode == 'all':
-                delete_keys.append(key)
-            elif mode == 'image-import' and (kind == 'image-import' or key.startswith('image-import:')):
-                delete_keys.append(key)
-            elif mode == 'image-import-orphans' and (kind == 'image-import' or key.startswith('image-import:')) and key not in keep_keys:
-                delete_keys.append(key)
-            elif mode == 'nodes' and key not in history_keys and kind not in {'image-import', 'thumbnail'}:
-                delete_keys.append(key)
-            elif mode == 'node-orphans' and key not in history_keys and kind in {'node', 'node-list'} and key not in keep_keys:
-                delete_keys.append(key)
-            elif mode == 'orphans' and key.startswith('history:') and key not in history_keys:
-                delete_keys.append(key)
-            elif mode == 'orphans' and kind == 'thumbnail' and key not in history_keys:
-                delete_keys.append(key)
-            elif mode == 'media-orphans' and kind == 'media':
-                delete_keys.append(key)
-        failed_keys = [key for key in delete_keys if not self.delete_asset(key)]
-        deleted = len(delete_keys) - len(failed_keys)
-        media_cleanup = self.cleanup_unreferenced_media_assets()
+        released = self.cleanup_superseded_operation_owners(now_ms=now_ms)
+        result = self._sweep_saved_cache(mode, keep_keys, max_count=max_count)
         orphan_cleanup = self.cleanup_orphan_files(detailed=True)
-        # The general sweep only includes modern media kinds. Legacy node/import
-        # rows selected above must also be reported if safety holds them back.
-        retained_legacy = 0
-        with self._connect() as db:
-            for key in failed_keys:
-                row = db.execute('SELECT kind FROM assets WHERE asset_key=?', (key,)).fetchone()
-                if (row and row['kind'] not in {'media', 'history', 'thumbnail', 'retired'}
-                        and not self._asset_has_consumers(db, key)):
-                    retained_legacy += 1
         return {
-            'assetsDeleted': deleted + media_cleanup['assetsDeleted'],
-            'operationOwnersReleased': operation_owners_released,
-            'undoOwnersReleased': media_cleanup['undoOwnersReleased'],
-            'orphanFilesDeleted': media_cleanup['orphanFilesDeleted'] + orphan_cleanup['deleted'],
-            'orphanFilesFailed': media_cleanup['orphanFilesFailed'] + orphan_cleanup['failed'],
+            **result,
+            'operationOwnersReleased': released,
+            'orphanFilesDeleted': orphan_cleanup['deleted'],
+            'orphanFilesFailed': orphan_cleanup['failed'],
             'gcSuspended': not self._cache_reclamation_verified(),
-            'candidatesRetained': media_cleanup['candidatesRetained'] + retained_legacy,
             'legacyKeepKeysIgnored': legacy_keep_keys_count > 0,
             'legacyKeepKeysCount': legacy_keep_keys_count,
             'databaseCompaction': self.compact_database(),
@@ -3820,7 +3949,8 @@ class StorageService(UndoMediaMixin):
         cleanup = self.cleanup_unreferenced_media_assets()
         return {'referencesDeleted': references_deleted, **cleanup}
 
-    def clear_temporary(self, now_ms=None, managed_only=False, max_count=None):
+    def clear_temporary_files(self, now_ms=None, managed_only=False, max_count=None):
+        """Remove files from the temporary directory without sweeping saved assets."""
         self.initialize()
         deleted = failed = 0
         # A manual clear holds the same database write lock as asset publication,
@@ -3874,23 +4004,14 @@ class StorageService(UndoMediaMixin):
                         failed += 1
                 if max_count is not None and deleted >= max_count:
                     break
+        return {'temporaryDeleted': deleted, 'temporaryFailed': failed}
+
+    def clear_temporary(self, now_ms=None, managed_only=False, max_count=None):
+        temporary = self.clear_temporary_files(now_ms=now_ms, managed_only=managed_only, max_count=max_count)
         if managed_only:
-            return {'temporaryDeleted': deleted, 'temporaryFailed': failed, 'orphanAssetsDeleted': 0}
-        operation_owners_released = self.cleanup_superseded_operation_owners(now_ms=now_ms)
-        media_cleanup = self.cleanup_unreferenced_media_assets(max_count=max_count)
-        orphan_cleanup = self.cleanup_orphan_files(detailed=True)
-        orphan_deleted = media_cleanup['orphanFilesDeleted'] + orphan_cleanup['deleted']
-        return {
-            'temporaryDeleted': deleted,
-            'temporaryFailed': failed,
-            'operationOwnersReleased': operation_owners_released,
-            **media_cleanup,
-            'orphanFilesDeleted': orphan_deleted,
-            'orphanFilesFailed': media_cleanup['orphanFilesFailed'] + orphan_cleanup['failed'],
-            'orphanAssetsDeleted': orphan_deleted,
-            'gcSuspended': not self._cache_reclamation_verified(),
-            'databaseCompaction': self.compact_database(),
-        }
+            return {**temporary, 'orphanAssetsDeleted': 0}
+        result = self.cleanup_assets('unused', now_ms=now_ms, max_count=max_count)
+        return {**result, **temporary, 'orphanAssetsDeleted': result['orphanFilesDeleted']}
 
     def factory_reset(self):
         self.initialize()

@@ -215,6 +215,19 @@ class RuntimeCacheTests(unittest.TestCase):
             service.run_cache_maintenance(now_ms=now)
             self.assertEqual(['asset-new', 'user-file'], sorted(os.listdir(service.temp_dir)))
 
+    def test_maintenance_reclaims_old_unreferenced_imports_beyond_protected_ones(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = self.make_service(root)
+            for key in ['image-import:live', 'image-import:stale']:
+                service.put_asset(key, key.encode(), 'image/png', 'image-import')
+            service.put_document('session', {'nodes': [{'id': 'live', 'type': 'ImageImport'}]})
+            with service._connect() as db:
+                db.execute("UPDATE assets SET created_at=1 WHERE kind='image-import'")
+            result = service.cleanup_unreferenced_media_assets(max_count=1, older_than_ms=2)
+            self.assertEqual(1, result['assetsDeleted'])
+            self.assertIsNotNone(service.get_asset_info('image-import:live'))
+            self.assertIsNone(service.get_asset_info('image-import:stale'))
+
     def test_maintenance_removes_unregistered_files_regardless_of_name_or_age(self):
         with tempfile.TemporaryDirectory() as root:
             service = self.make_service(root)
@@ -408,7 +421,7 @@ class RuntimeCacheTests(unittest.TestCase):
                 mock.patch.object(main, '_storage_recovery_stop') as stop, \
                 mock.patch.object(main.workflow_service, 'list_workflows', return_value={'workflows': []}):
             service.recover_media_owner_transitions.return_value = {'nextCursor': ''}
-            service.scan_media_integrity_page.return_value = {'complete': True}
+            service.scan_saved_media_integrity_page.return_value = {'complete': True}
             stop.is_set.return_value = False
             stop.wait.return_value = True
             main._recover_media_transitions()
@@ -423,13 +436,13 @@ class RuntimeCacheTests(unittest.TestCase):
                 mock.patch.object(main.workflow_service, 'list_workflows', return_value={'workflows': []}):
             service.get_storage_safety_status.return_value = {'reason': 'unregistered_files_removed'}
             service.recover_media_owner_transitions.return_value = {'nextCursor': ''}
-            service.scan_media_integrity_page.return_value = {'complete': True}
+            service.scan_saved_media_integrity_page.return_value = {'complete': True}
             stop.is_set.return_value = False
             stop.wait.return_value = True
 
             main._maintain_runtime_cache()
 
-            service.scan_media_integrity_page.assert_called_once()
+            service.scan_saved_media_integrity_page.assert_called_once()
             self.assertEqual([mock.call(True), mock.call(False)],
                              service.set_background_scan_pending.call_args_list)
 

@@ -98,6 +98,7 @@ export function createMediaControllerApi({
     getImageAssetList = async () => [],
     saveImageAsset = async () => false,
     saveWorkflowImportMediaAsset = async () => null,
+    cancelWorkflowNodeMediaOperation = null,
     saveWorkflowNodeMediaAsset = async () => null,
     saveWorkflowNodeMediaAssets = async () => [],
     getActiveWorkflowId = () => '',
@@ -416,15 +417,22 @@ export function createMediaControllerApi({
         clearStaleImageImportAssetState(node);
 
         const write = (async () => {
-            const mediaAsset = await saveWorkflowImportMediaAsset(imageData, getActiveWorkflowId(), nodeId);
+            const workflowId = getActiveWorkflowId();
+            const mediaAsset = await saveWorkflowImportMediaAsset(imageData, workflowId, nodeId);
             const assetKey = mediaAsset?.asset_key || '';
             if (!assetKey) return false;
             const isCurrentWrite = () => state.nodes.get(nodeId) === node && node.imageImportWriteToken === writeToken;
-            const publishResult = !isCurrentWrite() ? false : beforePublish && await beforePublish();
-            if (publishResult === false || !isCurrentWrite()) {
-                if (mediaAsset.mediaTemporaryOwnerId) await removeMediaReference('workflow-operation', mediaAsset.mediaTemporaryOwnerId, assetKey);
-                return false;
+            let accepted = false;
+            try {
+                accepted = isCurrentWrite() && (!beforePublish || await beforePublish() !== false) && isCurrentWrite();
+            } finally {
+                if (!accepted && mediaAsset.mediaOperationId && cancelWorkflowNodeMediaOperation) {
+                    await cancelWorkflowNodeMediaOperation(workflowId, nodeId, mediaAsset.mediaOperationId);
+                } else if (!accepted && mediaAsset.mediaTemporaryOwnerId) {
+                    await removeMediaReference('workflow-operation', mediaAsset.mediaTemporaryOwnerId, assetKey);
+                }
             }
+            if (!accepted) return false;
             rememberWorkflowMediaOperation(node, [mediaAsset]);
             markImageImportAssetReady(node, assetKey, 1);
             await syncImageImportSourceState(nodeId, { refreshDependents: true });

@@ -1,5 +1,6 @@
 import { resolveSaveFilename } from '../../core/save-filename.js';
 import { beginCanvasLoad } from '../ui/canvas-load-state.js';
+import { getNodeMediaOperationId } from '../media/workflow-media-operation.js';
 import { createWorkflowAutosave } from './workflow-autosave.js';
 import { projectFileImportForShare } from './file-import.js';
 /**
@@ -97,8 +98,10 @@ export function createWorkflowManagerApi({
     panelManager,
     clearImageAssets = null,
     clearOrphanedNodeAssets = null,
+    clearOrphanedImageImportAssets = null,
     referenceMediaAsset = async () => false,
     removeMediaReference = async () => false,
+    cancelWorkflowNodeMediaOperation = null,
     releaseWorkflowMediaAssets = async () => false,
     getStorageSafetyStatus = async () => null,
     getMediaOwnerReferenceList = async () => null,
@@ -140,7 +143,8 @@ export function createWorkflowManagerApi({
         listMediaOwnerReferenceLists,
         recordMediaWorkflowRevision,
         replaceMediaOwnerReferenceList,
-        removeMediaReference
+        removeMediaReference,
+        cancelWorkflowNodeMediaOperation
     });
     async function referenceCopiedWorkflowMedia(workflowData, workflowId) {
         const appliedRefs = [];
@@ -185,6 +189,54 @@ export function createWorkflowManagerApi({
     let hasCachedWorkflowEntries = false;
     let workflowListRenderSequence = 0;
     const pendingLegacyMediaMigrations = new Map();
+    const removedNodeMedia = new Map();
+
+    function nodeMediaOperationIds(node, workflowId) {
+        const receipts = node.data?.mediaOwnershipTemporaryOwners;
+        return Array.isArray(receipts)
+            ? receipts.map(receipt => getNodeMediaOperationId(receipt?.ownerId, workflowId, node.id)).filter(Boolean)
+            : [];
+    }
+
+    function rememberRemovedNodeMedia(node) {
+        const workflowId = getActiveWorkflowId();
+        if (!workflowId || !node?.id) return;
+        const keys = [node.imageImportAssetKey, node.data?.imageImportAssetKey, node.data?.mediaAssetKeys?.[0]];
+        const legacy = node.type === 'ImageImport' && !keys.some(key => typeof key === 'string' && key.startsWith('media:'));
+        const operations = nodeMediaOperationIds(node, workflowId);
+        if (!legacy && !operations.length) return;
+        if (!removedNodeMedia.has(workflowId)) removedNodeMedia.set(workflowId, new Map());
+        const pending = removedNodeMedia.get(workflowId);
+        const entry = pending.get(node.id) || { operations: new Set(), legacy: false };
+        operations.forEach(operation => entry.operations.add(operation));
+        entry.legacy ||= Boolean(legacy);
+        pending.set(node.id, entry);
+    }
+
+    async function releaseRemovedNodeMedia(document) {
+        const workflowId = document.workflowId;
+        const pending = removedNodeMedia.get(workflowId);
+        if (!pending) return;
+        const present = new Map((document.nodes || []).map(node => [node.id, node]));
+        let sweepLegacyImports = false;
+        for (const [nodeId, entry] of pending) {
+            const saved = present.get(nodeId);
+            if (saved) {
+                // This revision may precede the deletion, or contain an undo.
+                for (const operation of nodeMediaOperationIds(saved, workflowId)) entry.operations.delete(operation);
+                if (getActiveWorkflowId() === workflowId && state.nodes.has(nodeId)) entry.legacy = false;
+            } else {
+                sweepLegacyImports ||= entry.legacy;
+                entry.legacy = false;
+                for (const operation of entry.operations) {
+                    if (await cancelWorkflowNodeMediaOperation?.(workflowId, nodeId, operation)) entry.operations.delete(operation);
+                }
+            }
+            if (!entry.legacy && !entry.operations.size) pending.delete(nodeId);
+        }
+        if (!pending.size) removedNodeMedia.delete(workflowId);
+        if (sweepLegacyImports) await clearOrphanedImageImportAssets?.();
+    }
     const pendingMediaReleaseStorageKey = 'cainflow_pending_workflow_media_releases';
     const selectedWorkflowNames = new Set();
     const workflowMutationProjectionTokens = new WeakMap();
@@ -925,6 +977,7 @@ export function createWorkflowManagerApi({
             recovery.storageEpoch ||= progress.storageEpoch;
             if (progress.mediaStatus !== 'committed') throw progress.error || new Error('媒体交接中断');
             recovery.mediaStatus = 'pending-release';
+            await releaseRemovedNodeMedia(document);
             await migration?.commit();
             pendingLegacyMediaMigrations.delete(workflowId);
             const currentTab = getWorkflowTab(name);
@@ -1141,6 +1194,7 @@ export function createWorkflowManagerApi({
 
     async function releaseDeletedWorkflows(workflowIds) {
         for (const id of workflowIds) {
+            removedNodeMedia.delete(id);
             autosave.forget(id);
             saveOutcomes.delete(id);
             legacySaveBases.delete(id);
@@ -3810,6 +3864,7 @@ export function createWorkflowManagerApi({
         snapshotActiveWorkflow,
         getActiveWorkflowName,
         getActiveWorkflowId,
+        rememberRemovedNodeMedia,
         getActiveWorkflow,
         getWorkflowNameById: (workflowId) => (state.workflowTabs || [])
             .find((tab) => tab.workflowId === workflowId)?.name || '',

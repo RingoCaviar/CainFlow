@@ -140,12 +140,17 @@ class StorageRouteSecurityTests(unittest.TestCase):
         handler.path = '/api/storage/maintenance'
         request = {'action': 'scan-media-integrity', 'workflows': [{'workflowId': 'workflow-a'}], 'batchSize': 17}
         result = {'complete': False, 'cancelled': False, 'checkpoint': {'cursor': 17}}
-        with mock.patch.object(storage_routes, 'read_json_body', return_value=request), \
-                mock.patch.object(storage_routes.storage_service, 'scan_media_integrity_page', return_value=result) as scan, \
-                mock.patch.object(storage_routes, 'write_json') as write_json:
-            self.assertTrue(storage_routes.handle_post(handler))
+        with tempfile.TemporaryDirectory() as directory:
+            closed = Path(directory, 'folder', 'closed.json')
+            closed.parent.mkdir()
+            closed.write_text('{"workflowId":"closed"}', encoding='utf-8')
+            with mock.patch.object(storage_routes, 'read_json_body', return_value=request), \
+                    mock.patch.object(storage_routes.storage_service, 'workflows_dir', directory), \
+                    mock.patch.object(storage_routes.storage_service, 'scan_media_integrity_page', return_value=result) as scan, \
+                    mock.patch.object(storage_routes, 'write_json') as write_json:
+                self.assertTrue(storage_routes.handle_post(handler))
 
-        scan.assert_called_once_with(request['workflows'], 17, cancelled=False)
+        scan.assert_called_once_with([{'workflowId': 'closed'}], 17)
         write_json.assert_called_once_with(handler, {'success': True, **result})
 
     def test_operation_owner_cancellation_maps_the_stable_owner_identity(self):

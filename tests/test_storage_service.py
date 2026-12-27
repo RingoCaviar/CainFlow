@@ -180,6 +180,7 @@ class StorageServiceTests(unittest.TestCase):
             assets_dir=os.path.join(root, 'data', 'assets'),
             temp_dir=os.path.join(root, 'data', 'temp'),
             exports_dir=os.path.join(root, 'exports'),
+            workflows_dir=os.path.join(root, 'workflows'),
         )
         if verified:
             service.initialize()
@@ -1870,6 +1871,69 @@ else:
             self.assertFalse(os.path.exists(orphan_path))
             self.assertTrue(os.path.exists(retained_path))
 
+    def test_temporary_files_and_unused_assets_can_be_cleared_separately(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = self.make_service(root)
+            registered = service.put_asset('image-import:old', b'import', 'image/png', 'image-import')
+            asset_path = os.path.join(service.assets_dir, registered['relative_path'])
+            stray_path = os.path.join(service.assets_dir, 'unused.png')
+            temp_path = os.path.join(service.temp_dir, 'render.tmp')
+            for path in (stray_path, temp_path):
+                with open(path, 'wb') as output:
+                    output.write(b'fixture')
+
+            self.assertEqual({'temporaryDeleted': 1, 'temporaryFailed': 0}, service.clear_temporary_files())
+            self.assertFalse(os.path.exists(temp_path))
+            self.assertTrue(os.path.exists(asset_path))
+            self.assertTrue(os.path.exists(stray_path))
+
+            with open(temp_path, 'wb') as output:
+                output.write(b'new temp file')
+            result = service.cleanup_assets('unused')
+            self.assertEqual(1, result['assetsDeleted'])
+            self.assertEqual(1, result['orphanFilesDeleted'])
+            self.assertFalse(os.path.exists(asset_path))
+            self.assertFalse(os.path.exists(stray_path))
+            self.assertTrue(os.path.exists(temp_path))
+
+    def test_manual_cleanup_checks_legacy_imports_against_closed_workflows_and_the_session(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = self.make_service(root)
+            paths = {}
+            for name, kind in [('unused', 'image-import'), ('migrated', 'migration'), ('closed', 'image-import'),
+                               ('draft', 'node-list'), ('implicit', 'image-import'), ('shared', 'asset')]:
+                asset = service.put_asset('image-import:' + name, name.encode(), 'image/png', kind)
+                paths[name] = os.path.join(service.assets_dir, asset['relative_path'])
+            directory = os.path.join(service.workflows_dir, 'folder')
+            os.makedirs(directory)
+            with open(os.path.join(directory, 'closed.json'), 'w', encoding='utf-8') as file:
+                json.dump({'nodes': [{'type': 'ImageImport', 'imageImportAssetKey': 'image-import:closed'},
+                                     {'type': 'ImageImport', 'id': 'implicit'}]}, file)
+            service.put_document('session', {'workflowTabs': [{'data': {
+                'nodes': [{'data': {'imageAssetKey': 'image-import:draft'}}]}}]})
+            service.add_media_reference('asset-kit', 'item', 'image-import:shared')
+
+            result = service.clear_temporary()
+
+            self.assertEqual(2, result['assetsDeleted'])
+            self.assertEqual({'closed', 'draft', 'implicit', 'shared'},
+                             {name for name, path in paths.items() if os.path.isfile(path)})
+            self.assertEqual(0, service.clear_temporary()['assetsDeleted'])
+
+    def test_unregistered_file_with_a_saved_image_key_survives_manual_cleanup(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = self.make_service(root)
+            info = service.put_asset('old-alias', b'picture', 'image/png', 'image-import')
+            path = os.path.join(service.assets_dir, info['relative_path'])
+            with service._connect() as db:
+                db.execute("DELETE FROM assets WHERE asset_key='old-alias'")
+            service.put_document('session', {'nodes': [{'mediaAssetKeys': ['media:' + info['sha256']]}]})
+            self.assertEqual(0, service.clear_temporary()['orphanFilesDeleted'])
+            self.assertTrue(os.path.isfile(path))
+            service.put_document('session', {'nodes': []})
+            self.assertEqual(1, service.clear_temporary()['orphanFilesDeleted'])
+            self.assertFalse(os.path.isfile(path))
+
     def test_manual_temporary_cleanup_reports_suspended_reclamation_without_deleting_images(self):
         with tempfile.TemporaryDirectory() as root:
             service = self.make_service(root)
@@ -1918,7 +1982,7 @@ else:
             service.release_workflow_media_references('workflow-a')
             self.assertIsNone(service.get_asset_info(shared['asset_key']))
 
-    def test_clearing_image_imports_releases_only_workflow_import_references(self):
+    def test_clearing_image_imports_preserves_an_existing_workflow_import_reference(self):
         with tempfile.TemporaryDirectory() as root:
             service = self.make_service(root)
             shared = service.put_media_asset(b'imported-image', 'image/png', 'workflow-import', 'workflow-a:import-a')
@@ -1928,6 +1992,8 @@ else:
 
             self.assertIsNotNone(service.get_asset_info(shared['asset_key']))
             service.remove_media_reference('history', '1', shared['asset_key'])
+            self.assertIsNotNone(service.get_asset_info(shared['asset_key']))
+            service.remove_media_reference('workflow-import', 'workflow-a:import-a', shared['asset_key'])
             self.assertIsNone(service.get_asset_info(shared['asset_key']))
 
     def test_export_directory_requires_absolute_writable_path_and_avoids_overwrite(self):

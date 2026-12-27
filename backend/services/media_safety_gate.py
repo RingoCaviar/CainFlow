@@ -136,8 +136,10 @@ def _run_production_sequences(seeds):
         generator = random.Random(seed)
         operations = [generator.choice(['save', 'replace', 'undo', 'delete', 'restart']) for _ in range(16)]
         with tempfile.TemporaryDirectory(prefix='cainflow-media-property-') as root:
+            workflows_dir = os.path.join(root, 'workflows')
             service = StorageService(os.path.join(root, 'data', 'cainflow.db'), os.path.join(root, 'data', 'assets'),
-                                     os.path.join(root, 'data', 'temp'), os.path.join(root, 'exports'))
+                                     os.path.join(root, 'data', 'temp'), os.path.join(root, 'exports'),
+                                     workflows_dir=workflows_dir)
             service.initialize()
             service._safety_status.update({'state': 'healthy', 'reason': 'gate', 'recoveryConditions': []})
             service._write_safety_status(service._safety_status)
@@ -147,15 +149,27 @@ def _run_production_sequences(seeds):
             generation = 0
             tombstoned = False
             reference_keys = []
+            paths = {asset['asset_key']: os.path.join(service.assets_dir, asset['relative_path']) for asset in assets}
+
+            def choose_source_asset():
+                index = generator.randrange(len(assets))
+                key = assets[index]['asset_key']
+                # A new import can reuse source bytes after the previous cache copy was collected.
+                # Never recreate an image that the model still expects the current owner to protect.
+                if key not in reference_keys and service.get_asset_info(key) is None:
+                    service.put_asset(key, f'{seed}:{index}'.encode(), 'image/png', 'media')
+                return key
+
             for revision, operation in enumerate(operations, 1):
                 if operation == 'restart':
                     service.mark_clean_shutdown()
-                    service = StorageService(service.database_path, service.assets_dir, service.temp_dir, service.exports_dir)
+                    service = StorageService(service.database_path, service.assets_dir, service.temp_dir, service.exports_dir,
+                                             workflows_dir=workflows_dir)
                     service.initialize()
                     continue
                 if tombstoned and operation == 'delete':
                     operation = 'undo'
-                keys = [] if operation == 'delete' else [assets[generator.randrange(len(assets))]['asset_key']]
+                keys = [] if operation == 'delete' else [choose_source_asset()]
                 intent = 'delete' if operation == 'delete' else ('undo' if tombstoned or operation == 'undo' else 'save')
                 service.record_media_workflow_revision('property-workflow', revision, epoch, [{
                     'ownerType': 'workflow-node', 'ownerId': 'node', 'assetKeys': keys}])
@@ -168,19 +182,26 @@ def _run_production_sequences(seeds):
                 else:
                     generation = outcome['generation']
                     tombstoned = operation == 'delete'
+                    if service.get_storage_safety_status()['state'] == 'healthy':
+                        for key in set(reference_keys) - set(keys):
+                            if service.get_asset_info(key) is not None or os.path.isfile(paths[key]):
+                                violations.append({'seed': seed, 'step': revision, 'kind': 'unreferenced_asset_retained'})
                     reference_keys = keys
+                if any(not os.path.isfile(paths[key]) for key in reference_keys):
+                    violations.append({'seed': seed, 'step': revision, 'kind': 'production_owned_file_missing'})
                 owner = service.get_media_owner_reference_list('property-workflow', 'workflow-node', 'node')
                 if (owner or {}).get('assetKeys', []) != reference_keys:
                     violations.append({'seed': seed, 'step': revision, 'kind': 'production_owner_model_mismatch'})
             revision = len(operations) + 1
-            contenders = [assets[generator.randrange(len(assets))]['asset_key'] for _ in range(2)]
+            contenders = [choose_source_asset() for _ in range(2)]
             service.record_media_workflow_revision('race-workflow', revision, epoch, [{
                 'ownerType': 'workflow-node', 'ownerId': 'node', 'assetKeys': contenders}])
             barrier, results, errors = threading.Barrier(2, timeout=10), [], []
             def contend(index):
                 try:
                     contender = StorageService(service.database_path, service.assets_dir, service.temp_dir,
-                                               service.exports_dir, transition_fault_injector=lambda stage: barrier.wait()
+                                               service.exports_dir, workflows_dir=workflows_dir,
+                                               transition_fault_injector=lambda stage: barrier.wait()
                                                if stage == 'new_owner_established' else None)
                     results.append(contender.replace_media_owner_references(
                         workflow_id='race-workflow', owner_type='workflow-node', owner_id='node',

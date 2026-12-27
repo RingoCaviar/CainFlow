@@ -10,6 +10,52 @@ from tests import test_runtime_cache as runtime_tests
 
 
 class DeletedNodeMediaTests(unittest.TestCase):
+    def test_saving_deleted_import_reclaims_file_when_its_last_node_is_gone(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = runtime_tests.RuntimeCacheTests().make_service(root)
+            asset = service.put_media_asset(b'import', 'image/png', 'workflow-import', 'wf:one')
+            key = asset['asset_key']
+            path = os.path.join(service.assets_dir, asset['relative_path'])
+            for revision, ids in enumerate([['one', 'two'], ['two'], []], start=1):
+                self.save_and_commit(service, root, {
+                    'workflowId': 'wf', 'mediaOwnershipRevision': revision,
+                    'nodes': [{'id': node_id, 'type': 'ImageImport', 'mediaAssetKeys': [key]} for node_id in ids],
+                })
+                self.assertEqual(bool(ids), os.path.isfile(path), 'Disk file must follow the last saved reference')
+
+    def test_replacing_a_saved_image_keeps_an_unindexed_closed_workflow_copy(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = runtime_tests.RuntimeCacheTests().make_service(root)
+            old = service.put_media_asset(b'old', 'image/png', 'workflow-import', 'wf:photo')
+            new = service.put_media_asset(b'new', 'image/png', 'workflow-operation', json.dumps(['wf', 'photo', 'new']))
+            old_path = os.path.join(service.assets_dir, old['relative_path'])
+            new_path = os.path.join(service.assets_dir, new['relative_path'])
+            directory = os.path.join(root, 'workflows', 'nested')
+            os.makedirs(directory)
+            closed = os.path.join(directory, 'closed.json')
+            with open(closed, 'w', encoding='utf-8') as output:
+                json.dump({'nodes': [{'id': 'other', 'type': 'ImageImport', 'imageImportAssetKey': old['asset_key']}]}, output)
+            for revision, asset in enumerate((old, new), start=1):
+                self.save_and_commit(service, root, {'workflowId': 'wf', 'mediaOwnershipRevision': revision,
+                    'nodes': [{'id': 'photo', 'type': 'ImageImport', 'mediaAssetKeys': [asset['asset_key']]}]})
+            self.assertTrue(os.path.isfile(old_path))
+            os.remove(closed)
+            service.clear_temporary()
+            self.assertFalse(os.path.isfile(old_path))
+            self.assertTrue(os.path.isfile(new_path))
+
+    def test_cancelling_an_unpublished_import_removes_the_file_and_fences_late_writes(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = runtime_tests.RuntimeCacheTests().make_service(root)
+            owner = json.dumps(['wf', 'photo', 'replace'])
+            asset = service.put_media_asset(b'old', 'image/png', 'workflow-operation', owner)
+            path = os.path.join(service.assets_dir, asset['relative_path'])
+            service.cancel_media_operation_owner(owner)
+            self.assertFalse(os.path.exists(path))
+            with self.assertRaisesRegex(StorageError, 'cancelled'):
+                service.put_media_asset(b'old', 'image/png', 'workflow-operation', owner)
+            self.assertFalse(os.path.exists(path))
+
     def save_and_commit(self, service, root, workflow):
         """Exercise the document + manifest + owner replacement save protocol."""
         directory = os.path.join(root, 'workflows')
@@ -96,8 +142,10 @@ class DeletedNodeMediaTests(unittest.TestCase):
             service.put_document('session', {'workflowTabs': [{'workflowId': 'wf', 'data': {
                 'workflowId': 'wf', 'nodes': [], 'promptAgent': agent}}]})
             service.save_history({'id': 1, 'imageAssetKey': images['history']})
-            self.save_and_commit(service, root, {'workflowId': 'wf', 'mediaOwnershipRevision': 2,
-                'nodes': [], 'promptAgent': agent})
+            # Recreate a deletion that committed before physical collection could run.
+            with mock.patch.object(service, '_cache_reclamation_verified', return_value=False):
+                self.save_and_commit(service, root, {'workflowId': 'wf', 'mediaOwnershipRevision': 2,
+                    'nodes': [], 'promptAgent': agent})
             for key in images.values():
                 self.seed_old_alias(service, 'workflow-node', 'wf:node', key)
             # A second save skips the already tombstoned owner, as the UI does.
@@ -159,7 +207,8 @@ class DeletedNodeMediaTests(unittest.TestCase):
                 key = service.put_media_asset(b'image', 'image/png', 'workflow-node', f'{workflow_id}:{node_id}')['asset_key']
                 self.save_and_commit(service, root, {'workflowId': workflow_id, 'mediaOwnershipRevision': 1,
                     'nodes': [{'id': node_id, 'type': 'ImageGenerate', 'mediaAssetKeys': [key]}]})
-                self.save_and_commit(service, root, {'workflowId': workflow_id, 'mediaOwnershipRevision': 2, 'nodes': []})
+                with mock.patch.object(service, '_cache_reclamation_verified', return_value=False):
+                    self.save_and_commit(service, root, {'workflowId': workflow_id, 'mediaOwnershipRevision': 2, 'nodes': []})
                 self.seed_old_alias(service, 'workflow-node', f'{workflow_id}:{node_id}', key)
                 if restoring:
                     epoch = service.get_storage_safety_status()['storageEpoch']
