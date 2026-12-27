@@ -101,6 +101,24 @@ export async function nativeClick(app, selector, { count = 1 } = {}) {
     await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount: count });
 }
 
+export async function checkReadOnlyCardPreview(app, surface) {
+    const selector = JSON.stringify(surface);
+    await nativeClick(app, surface);
+    assert.ok(await app.evaluate(`document.querySelector('#image-parameter-panel:not([hidden])')?.dataset.nodeId ===
+        document.querySelector(${selector}).closest('.node').id`), `single click selects ${surface}`);
+    assert.equal(await app.evaluate("!!document.querySelector('.fullscreen-overlay')"), false);
+    await nativeClick(app, surface, { count: 2 });
+    assert.ok(await app.evaluate("!!document.querySelector('.fullscreen-overlay img')"), `double click previews ${surface}`);
+    await app.waitFor("document.querySelector('.fullscreen-overlay img')?.naturalWidth > 0");
+    assert.ok(await app.evaluate(`document.querySelector('.fullscreen-overlay img').currentSrc ===
+        document.querySelector(${selector}).querySelector('img').currentSrc`));
+    assert.equal(await app.evaluate("!!document.querySelector('.fullscreen-paint-btn, .fullscreen-crop-btn')"), false);
+    await key(app, 'Escape');
+    await app.waitFor("!document.querySelector('.fullscreen-overlay')");
+    assert.ok(await app.evaluate(`document.activeElement === document.querySelector(${selector}).closest('.node')`),
+        `closing the preview restores focus to the card for ${surface}`);
+}
+
 export async function key(app, value, code = value, modifiers = 0) {
     const enter = value === 'Enter' ? { windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: '\r' } : {};
     await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: value, code, modifiers, ...enter });

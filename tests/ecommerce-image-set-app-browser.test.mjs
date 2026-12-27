@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { withAppBrowser, reloadAppBrowser } from './helpers/model-browser.mjs';
 import { uploadImageOriginal } from './helpers/image-upload.mjs';
-import { key, nativeClick as clickVisibleControl, openParameters, originals } from './helpers/image-first-integrated-fixture.mjs';
+import { checkReadOnlyCardPreview, key, nativeClick as clickVisibleControl, openParameters, originals } from './helpers/image-first-integrated-fixture.mjs';
 import { commerceImageSetSourceKey, normalizeCommerceImageSetPlan } from '../js/features/ecommerce-image-set/commerce-image-set-plan.js';
 
 const commerceProductField = field => `#image-parameter-panel [data-commerce-product-field=${field}]`;
@@ -1068,7 +1068,7 @@ test('the commerce node generates selected shots, accepts a retry during generat
         assert.notEqual(selectionRing, 'none');
         await app.waitFor(`(()=>{const node=document.querySelector('#commerce:not(.selected)');
             return !!node&&getComputedStyle(node).boxShadow==='none';})()`);
-        await nativeClick(app, '#commerce .commerce-image-set-cover');
+        await checkReadOnlyCardPreview(app, '#commerce .commerce-image-set-card');
         await app.waitFor("!!document.querySelector('#image-parameter-panel[data-node-id=commerce]:not([hidden])')");
         const selectedStyle = await app.evaluate(`(()=>{const node=document.querySelector('#commerce.selected');
             const style=getComputedStyle(node);

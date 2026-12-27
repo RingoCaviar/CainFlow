@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
+import { key, nativeClick } from './helpers/image-first-integrated-fixture.mjs';
 
 const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=';
 const session = {
@@ -67,7 +68,13 @@ test('image import keeps its original upload and URL previews on a compact card 
         })()`));
         await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]').click()");
         assert.equal(await app.evaluate("document.querySelectorAll('[id=import-card-url-input]').length"), 1);
-        await open(app, 'import-card');
+        await nativeClick(app, '#import-card-url-preview');
+        assert.equal(await app.evaluate("!!document.querySelector('.fullscreen-overlay')"), false);
+        await nativeClick(app, '#import-card-url-preview', { count: 2 });
+        await app.waitFor("document.querySelector('.fullscreen-overlay img')?.naturalWidth > 0");
+        assert.equal(await app.evaluate("document.querySelector('.fullscreen-overlay img').currentSrc"), url);
+        await key(app, 'Escape');
+        await app.waitFor("!document.querySelector('.fullscreen-overlay')");
         await app.evaluate("document.querySelector('#image-parameter-panel .image-import-mode-btn[data-mode=upload]').click()");
         await app.waitFor("!document.getElementById('import-card-upload-section').classList.contains('hidden') && document.querySelector('#image-parameter-panel .image-import-url-fields').hidden");
         await upload(app);

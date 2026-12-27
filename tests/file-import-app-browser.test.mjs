@@ -4,7 +4,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withAppBrowser } from './helpers/model-browser.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
-import { openParameters, runNode } from './helpers/image-first-integrated-fixture.mjs';
+import { checkReadOnlyCardPreview, openParameters, runNode } from './helpers/image-first-integrated-fixture.mjs';
 import { commerceImageSetSourceKey, normalizeCommerceImageSetPlan } from '../js/features/ecommerce-image-set/commerce-image-set-plan.js';
 
 test('one Import card switches between file drops, URL and managed images', { timeout: 45000 }, async () => {
@@ -851,8 +851,8 @@ test('a portrait original keeps its preview inside the Import card and opens fil
             assert.equal(await app.evaluate("Boolean(document.querySelector('.fullscreen-overlay .fullscreen-paint-btn'))"), false);
             await app.evaluate("document.querySelector('.fullscreen-overlay .fullscreen-close').click()");
         };
+        await checkReadOnlyCardPreview(app, '#portrait .original-file-preview');
         await verifyTallPreview();
-        await app.evaluate("document.querySelector('#portrait [data-file-import-image]').click()");
         const panel = '#image-parameter-panel';
         await app.waitFor(`document.querySelector('${panel}[data-node-id=portrait] [data-file-import-replace]')?.checkVisibility()`);
         assert.equal(await app.evaluate(`document.querySelector('${panel} [data-file-import-open]').textContent`),
@@ -966,6 +966,7 @@ test('original image and video reach existing downstream previews without saved 
         await app.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/storage/file-imports/content?*' }] });
         await app.evaluate('window.originalMediaAvailable = true');
         await app.waitFor("document.querySelector('#file-image [data-file-import-image]').naturalWidth > 0");
+        await checkReadOnlyCardPreview(app, '#file-image .original-file-preview');
         await app.evaluate(runWorkflowShortcut);
         await app.waitFor(`document.querySelector('#image-out img[src*="file-imports/content"]')?.naturalWidth > 0`);
         await app.waitFor(`document.querySelector('#video-out video[src*="file-imports/content"]')?.readyState > 0`);
