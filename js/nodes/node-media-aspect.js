@@ -34,10 +34,12 @@ export function syncNodeMediaAspect(node) {
         break;
     }
     const previous = activeSurfaces.get(node);
-    if (!selected && node.type === 'ImageGenerate') {
-        const surface = node.el.querySelector('.image-node-result-preview[data-preview-loading]');
-        const ratio = previous?.style.getPropertyValue('--node-media-aspect');
-        // Keep the measured geometry while a replacement batch preview is loading.
+    if (!selected && previous && node.type === 'ImageGenerate') {
+        // Keep the ratio on the card body while running so placeholder padding can't enlarge panoramas.
+        const generating = node.runStatus === 'waiting' || node.runStatus === 'running';
+        const surface = node.el.querySelector('.image-node-result-preview[data-preview-loading]')
+            || (generating && node.el.querySelector(':scope > .node-body'));
+        const ratio = previous.style.getPropertyValue('--node-media-aspect');
         if (surface && ratio) selected = { surface, ratio };
     }
     if (previous && previous !== selected?.surface) {

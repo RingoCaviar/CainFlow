@@ -92,8 +92,12 @@ const imageBridge = `
         return Response.json({ result: chunk ? { chunk } : { done: true } });
     };`;
 
+function feedbackScript(held) {
+    return `window.feedbackRequests=[];window.feedbackAborted=false;window.feedbackSuccess=false;const feedbackFetch=window.fetch;window.fetch=async(url,options={})=>{if(String(url)==='/fixture-image'&&options.body){const body=JSON.parse(options.body);if(typeof body.prompt==='string'){feedbackRequests.push(body);const success=()=>new Response(JSON.stringify({data:[{b64_json:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII='}]}),{headers:{'Content-Type':'application/json'}});if(feedbackSuccess)return success();if(${held})return await new Promise((resolve,reject)=>{window.releaseFeedback=()=>resolve(success());options.signal.addEventListener('abort',()=>{feedbackAborted=true;reject(new DOMException('The operation was aborted','AbortError'))},{once:true})});return new Response(JSON.stringify({error:{message:${JSON.stringify(failure)}}}),{status:400,headers:{'Content-Type':'application/json'}});}}return feedbackFetch(url,options)};${imageBridge}`;
+}
+
 async function controlled(app, held = false) {
-    await app.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.feedbackRequests=[];window.feedbackAborted=false;window.feedbackSuccess=false;const feedbackFetch=window.fetch;window.fetch=async(url,options={})=>{if(String(url)==='/fixture-image'&&options.body){const body=JSON.parse(options.body);if(typeof body.prompt==='string'){feedbackRequests.push(body);const success=()=>new Response(JSON.stringify({data:[{b64_json:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII='}]}),{headers:{'Content-Type':'application/json'}});if(feedbackSuccess)return success();if(${held})return await new Promise((resolve,reject)=>{window.releaseFeedback=()=>resolve(success());options.signal.addEventListener('abort',()=>{feedbackAborted=true;reject(new DOMException('The operation was aborted','AbortError'))},{once:true})});return new Response(JSON.stringify({error:{message:${JSON.stringify(failure)}}}),{status:400,headers:{'Content-Type':'application/json'}});}}return feedbackFetch(url,options)};${imageBridge}` });
+    await app.send('Page.addScriptToEvaluateOnNewDocument', { source: feedbackScript(held) });
     await reloadAppBrowser(app);
 }
 
@@ -184,6 +188,39 @@ test('a processing card failure reopens its current execution error', { timeout:
         await app.waitFor("document.getElementById('modal-error').classList.contains('active')");
         assert.equal(await app.evaluate("document.getElementById('error-modal-msg').textContent"), '无输入图片');
     });
+});
+
+test('regenerating an image changes the card size only when a new aspect ratio arrives', { timeout: 30000 }, async () => {
+    // A panorama is shorter than the loading placeholder's vertical padding.
+    const panorama = '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="40"><rect width="100%" height="100%" fill="red"/></svg>';
+    const node = { ...generate('rerun', 110, 130, 360), userResized: false,
+        images: ['data:image/svg+xml;base64,' + Buffer.from(panorama).toString('base64')], imageCount: 1 };
+    await withAppBrowser({ ...configuration, nodes: [node], connections: [] }, async app => {
+        await open(app, node.id);
+        await app.waitFor("document.querySelector('#rerun .node-media-aspect-surface img')?.naturalWidth > 0");
+        await app.evaluate(`(() => {
+            const card = document.getElementById('rerun');
+            window.cardSizes = [];
+            new ResizeObserver(() => cardSizes.push([card.offsetWidth, card.offsetHeight])).observe(card);
+        })()`);
+        await app.waitFor('cardSizes.length > 0');
+        const [width, height] = await app.evaluate('cardSizes[0]');
+        assert.ok(height < 20, 'the previous result is a thin panorama');
+        const expected = [[width, height]];
+        for (const request of [1, 2]) {
+            await press(app, submit);
+            await app.waitFor(`feedbackRequests.length === ${request} && document.querySelector('#rerun.running')`);
+            await app.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+            assert.deepEqual(await app.evaluate('cardSizes'), expected, 'waiting keeps the previous size');
+            await app.evaluate('releaseFeedback()');
+            await app.waitFor(`document.getElementById('rerun-run-status')?.dataset.status === 'completed' &&
+                document.querySelector('#rerun .image-node-result-preview img')?.naturalWidth > 0 &&
+                document.getElementById('rerun').offsetHeight === ${width} && !document.querySelector('${submit}').disabled`);
+            await app.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+            if (request === 1) expected.push([width, width]);
+            assert.deepEqual(await app.evaluate('cardSizes'), expected, 'only the first square result resizes the card');
+        }
+    }, { initScript: feedbackScript(true) });
 });
 
 test('generating an image keeps the open parameter panel in place from press through completion', { timeout: 30000 }, async () => {
