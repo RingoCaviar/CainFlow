@@ -566,6 +566,24 @@ for (const stop of ['node', 'workflow', 'before send']) {
     });
 }
 
+test('mixed image failures warn about regenerating delivered work regardless of request order', async () => {
+    const confirmations = [];
+    const f = providerBatch({ confirmImageGeneration: decision => (confirmations.push(decision), false) });
+    const rejected = { status: 'failed', recovery: 'rejected' };
+    for (const [stage, action] of [['acquire', '重新下载'], ['save', '重新保存'], ['publish', '恢复图片']]) {
+        const delivered = { status: 'failed', recovery: stage, deliveryStage: stage };
+        for (const requests of [[rejected, delivered], [delivered, rejected]]) {
+            f.node.data.concurrentRequestStatus = { batchId: 'prior', recipeFingerprint: 'recipe', total: 2, requests };
+            await f.run();
+            const decision = confirmations.shift();
+            assert.match(decision.title, /再次扣费/);
+            assert.equal(decision.danger, true);
+            assert.ok(decision.message.includes(action), decision.message);
+        }
+    }
+    assert.equal(f.attempts.length, 0, 'declining the batch must not submit another request');
+});
+
 test('confirmation accounts for every connected prompt before a fresh image request', async () => {
     const confirmations = [];
     const f = providerBatch({ count: 1, grouped: true, timeout: 1,

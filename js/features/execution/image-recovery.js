@@ -147,8 +147,12 @@ export function imageRetryLabel(stage) {
     return '重试';
 }
 
+function hasDeliveryFailure(request) {
+    return isImageDeliveryStage(request?.recovery) || isImageDeliveryStage(request?.deliveryStage);
+}
+
 export function imageGenerationDecision(request, { retry, quantity, previousTarget, target, canRestore, completed = 0 }) {
-    const delivery = isImageDeliveryStage(request.recovery) || isImageDeliveryStage(request.deliveryStage);
+    const delivery = hasDeliveryFailure(request);
     const repeatBatch = !retry && completed > 0;
     const risk = needsNewGeneration(request) || delivery || repeatBatch;
     const action = retry ? '重试 1 张' : `重新生成 ${quantity}`;
@@ -207,6 +211,8 @@ export function needsNewGeneration(request) {
 
 export function generationRisk(batch) {
     if (!Array.isArray(batch?.requests)) return;
+    // A rejection in an earlier slot must not hide a possibly billable result.
     return batch.requests.find(needsNewGeneration) ||
+        batch.requests.find(hasDeliveryFailure) ||
         batch.requests.find(item => item?.recovery || item?.deliveryStage);
 }
