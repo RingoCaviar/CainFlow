@@ -449,7 +449,7 @@
     "tests/image-assistant-performance-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"]},
     "tests/image-async-resume-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "sources": ["js/features/execution/async-media-execution.js"], "full": false, "reason": "旧版 newapi-image-async 协议已退出 provider-first 发布协议目录，异步恢复由视频与媒体任务用例覆盖。"},
     "tests/image-clipboard.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
-    "tests/image-compact-card-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "full": false, "reason": "旧版按模型名区分输出格式和尺寸能力的七主题矩阵已由按协议统一参数的紧凑参数用例覆盖。"},
+    "tests/image-compact-card-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "full": false, "reason": "七主题紧凑卡片专项验证参数展开、协议能力和模型草稿隔离；发布回归另有完整应用的生图参数与草稿测试。"},
     "tests/image-compare-advanced-interaction.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
     "tests/image-compare-media-state.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
     "tests/image-context-menu.test.mjs": {"tier": "fast", "groups": ["media", "nodes", "ui"]},

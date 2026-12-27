@@ -31,6 +31,8 @@ test('image card retains editable advanced values and primary controls across se
     assert.ok(bound.afterModelSwitchMinimum < bound.beforeModelSwitchMinimum - 15, JSON.stringify(bound));
     assert.equal(bound.afterModelSwitchWidth, 460);
     assert.ok(bound.restoredModelHeight > bound.afterModelSwitchHeight + 30, JSON.stringify(bound));
+    assert.equal(bound.switchedModel, 'remote');
+    assert.equal(bound.restoredModel, 'model');
     assert.ok(bound.afterProviderSwitchHeight < bound.beforeProviderSwitchHeight - 15, JSON.stringify(bound));
     assert.ok(bound.restoredProviderHeight > bound.afterProviderSwitchHeight + 15, JSON.stringify(bound));
     assert.equal(bound.beforeAdvancedToggleWidth, 460);
@@ -69,33 +71,37 @@ test('image card retains editable advanced values and primary controls across se
         triggerDisabled: false, dropdownOpened: true
     });
     assert.deepEqual(bound.variants, {
-        hiddenForDefault: true, shownForWebp: true, fidelityOnImage2: false,
-        fixed: { resolutions: ['', '1K'], aspects: ['1:1', '2:3', '3:2'], requested: '1536 × 1024 px',
-            fidelity: true, outputFormat: 'webp', compression: '75' }
+        hiddenForDefault: true, shownForWebp: true, fidelityOnImage2: true,
+        alias: { resolutions: ['', '1K', '2K', '4K', 'custom'],
+            aspects: ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'],
+            requested: '1536 × 1024 px', fidelity: true, outputFormat: '', compression: '' },
+        restoredWebp: ['webp', '75']
     });
-    assert.deepEqual(bound.formats.staticFormats, ['', 'png', 'jpeg', 'webp']);
-    assert.deepEqual(bound.formats.latestFormats, ['', 'png', 'jpeg', 'webp', 'gif', 'svg']);
+    const formats = ['', 'png', 'jpeg', 'webp', 'gif', 'svg'];
+    assert.deepEqual(bound.formats.originalFormats, formats);
+    assert.deepEqual(bound.formats.latestFormats, formats);
     assert.deepEqual(bound.formats.gifFields, [[true, '', '9', '2', '16', 'output'], [true, '', '200', '20', '2000', 'output']]);
     assert.equal(bound.formats.gifStep, '10');
     assert.ok(bound.formats.gifCompressionHidden && bound.formats.svgFieldsHidden);
     assert.match(bound.formats.svgSummary, /输出格式：svg/);
     assert.doesNotMatch(bound.formats.svgSummary, /帧/);
-    assert.equal(bound.formats.webpCompression, '75');
+    assert.equal(bound.formats.initialCompression, '');
+    assert.equal(bound.formats.webpCompression, '85');
     assert.deepEqual(bound.formats.gifDraft, ['7', '120']);
     assert.deepEqual(bound.formats.savedDraft, [7, 120]);
     assert.deepEqual(bound.formatDrafts, {
         formatDrafts: [
-            { unavailable: ['gif', true, 'GIF 动图（当前模型不支持）'], savedOnOlderModel: 'gif', frameFieldsHidden: true,
-                restored: ['gif', false], restoredFrames: ['7', '120'] },
-            { unavailable: ['svg', true, 'SVG 矢量（当前模型不支持）'], savedOnOlderModel: 'svg', frameFieldsHidden: true,
-                restored: ['svg', false], restoredFrames: ['7', '120'] }
+            { selected: '', available: ['gif', false, 'GIF 动图'], frameFieldsHidden: true,
+                restored: 'gif', restoredFrames: ['7', '120'] },
+            { selected: 'webp', available: ['svg', false, 'SVG 矢量'], frameFieldsHidden: true,
+                restored: 'svg', restoredFrames: ['7', '120'] }
         ],
-        explicitlyChangedFormat: 'png'
+        retainedFormat: 'svg', explicitlyChangedFormat: 'png'
     });
     assert.deepEqual(bound.markup, {
-        markupHasStaticFormats: true,
+        markupFormats: formats,
         markupGuide: ['mask', '标注图层', '连接输入端口：标注图层', '标注图层'],
-        unsupportedMarkup: ['markup', true],
+        separateGuide: '', restoredGuide: ['markup', false],
         maskGuide: ['mask', '遮罩', '连接输入端口：遮罩', '遮罩']
     });
 });
