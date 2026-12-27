@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withAppBrowser, reloadAppBrowser } from './helpers/model-browser.mjs';
-import { configuration, imageTypes, originals, graphEdge, integratedWorkflow, saved, recordPlayableVideo,
+import { checkNodePreviewActions, configuration, imageTypes, originals, graphEdge, integratedWorkflow, saved, recordPlayableVideo,
     controlProviders, upload, openParameters as openBaseParameters, runNode, nativeClick, key, persist } from './helpers/image-first-integrated-fixture.mjs';
 
 const themes = ['dark', 'pro', 'paper', 'light', 'glass-light', 'glass-dark', 'pink'];
@@ -138,6 +138,7 @@ test('nine image node types coexist with live Text, Params and Video through a c
         await openParameters(app, 'generate');
         await nativeClick(app, '#generate .image-node-result-preview', { count: 2 });
         await app.waitFor("document.querySelector('.fullscreen-overlay img')?.naturalWidth===1024");
+        await checkNodePreviewActions(app);
         const fullscreen = await app.evaluate("document.querySelector('.fullscreen-overlay img').src");
         assert.ok(originals.includes(fullscreen), 'the read action opens a provider original, not a reduced thumbnail');
         await key(app, 'Escape');

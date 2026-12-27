@@ -3,6 +3,7 @@ import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { withAppBrowser, delay } from './helpers/app-browser.mjs';
+import { checkNodePreviewActions, cropCenterHalf } from './helpers/image-first-integrated-fixture.mjs';
 
 const image = 'data:image/png;base64,' + (await readFile(new URL('./fixtures/reference-orange.png', import.meta.url))).toString('base64');
 const configuration = {
@@ -30,6 +31,22 @@ async function importImage(app) {
     await app.evaluate(`(()=>{const input=document.getElementById('media-import-file'),files=new DataTransfer();files.items.add(new File([Uint8Array.from(atob(${JSON.stringify(image.split(',')[1])}),character=>character.charCodeAt(0))],'orange.png',{type:'image/png'}));input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
     await app.waitFor("document.querySelector('#media-import-drop img')?.naturalWidth>0");
 }
+
+test('cropping an uploaded copy updates its own original and keeps the viewer open', async () => {
+    await withAppBrowser({ ...configuration, nodes: [{ id: 'media-import', type: 'ImageImport', x: 90, y: 90 }], connections: [] }, async app => {
+        await importImage(app);
+        await click(app, '#media-import-drop', 2);
+        await app.waitFor("document.querySelector('.fullscreen-overlay.active img')?.naturalWidth === 1024");
+        await checkNodePreviewActions(app);
+        await cropCenterHalf(app);
+        const cropped = "Math.abs(document.querySelector('.fullscreen-overlay img')?.naturalWidth - 512) <= 2";
+        await app.waitFor(cropped);
+        await click(app, '.fullscreen-close');
+        await click(app, '#media-import-drop', 2);
+        await app.waitFor(cropped);
+        assert.equal(await app.evaluate("document.querySelectorAll('.node-import').length"), 1);
+    });
+});
 
 for (const gesture of ['click', 'marquee']) {
     test(`Delete removes a ${gesture}-selected import node`, async () => {
@@ -132,6 +149,7 @@ test('import and preview picture gestures distinguish node dragging, parameter s
             await click(app, surface, 2);
             await app.waitFor("Boolean(document.querySelector('.fullscreen-overlay img'))");
             assert.equal(await app.evaluate("document.querySelector('.fullscreen-overlay img').src"), image);
+            await checkNodePreviewActions(app);
             await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
             await app.waitFor("!document.querySelector('.fullscreen-overlay')");
         }

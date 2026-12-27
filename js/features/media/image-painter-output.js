@@ -1,7 +1,10 @@
-/** Create a durable image input from a saved image edited in the painter. */
-export async function createEditedImageImport({ sourceNode, dataUrl, addNode, loadImageData, removeNode, selectNode }) {
-    const sourceWidth = sourceNode.width || sourceNode.el?.getBoundingClientRect?.().width || 240;
-    const importId = addNode('ImageImport', sourceNode.x + sourceWidth + 80, sourceNode.y);
+import { findNearbyNodePosition } from '../execution/node-placement.js';
+
+/** Save a painted or cropped copy without replacing the preview's source. */
+export async function createEditedImageImport({ sourceNode, dataUrl, occupied, addNode, loadImageData, removeNode, selectNode }) {
+    const sourceWidth = sourceNode.el?.offsetWidth || sourceNode.width || 240;
+    const { x, y } = findNearbyNodePosition({ x: sourceNode.x + sourceWidth + 80, y: sourceNode.y, occupied });
+    const importId = addNode('ImageImport', x, y);
     if (!importId) return false;
 
     try {

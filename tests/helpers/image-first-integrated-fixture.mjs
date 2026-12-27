@@ -101,7 +101,25 @@ export async function nativeClick(app, selector, { count = 1 } = {}) {
     await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount: count });
 }
 
-export async function checkReadOnlyCardPreview(app, surface) {
+export async function checkNodePreviewActions(app) {
+    await nativeClick(app, '.fullscreen-action-dock .preview-action-reveal');
+    const actions = await app.evaluate(`[...document.querySelectorAll('.fullscreen-overlay .preview-action-list button')]
+        .filter(button => button.checkVisibility({ visibilityProperty: true }) && !button.disabled).map(button => button.classList[0])`);
+    assert.deepEqual(actions, ['fullscreen-close', 'fullscreen-copy-btn', 'fullscreen-download-btn',
+        'fullscreen-description-btn', 'fullscreen-paint-btn', 'fullscreen-crop-btn']);
+}
+
+export async function cropCenterHalf(app) {
+    await nativeClick(app, '.fullscreen-crop-btn');
+    const rect = await app.evaluate("document.querySelector('.fullscreen-img-wrapper img').getBoundingClientRect().toJSON()");
+    for (const [type, fraction] of [['mousePressed', 0.25], ['mouseMoved', 0.75], ['mouseReleased', 0.75]]) {
+        await app.send('Input.dispatchMouseEvent', { type, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1,
+            x: rect.x + rect.width * fraction, y: rect.y + rect.height * fraction });
+    }
+    await nativeClick(app, '.fullscreen-crop-apply');
+}
+
+export async function checkNodeImagePreview(app, surface) {
     const selector = JSON.stringify(surface);
     await nativeClick(app, surface);
     assert.ok(await app.evaluate(`document.querySelector('#image-parameter-panel:not([hidden])')?.dataset.nodeId ===
@@ -112,7 +130,7 @@ export async function checkReadOnlyCardPreview(app, surface) {
     await app.waitFor("document.querySelector('.fullscreen-overlay img')?.naturalWidth > 0");
     assert.ok(await app.evaluate(`document.querySelector('.fullscreen-overlay img').currentSrc ===
         document.querySelector(${selector}).querySelector('img').currentSrc`));
-    assert.equal(await app.evaluate("!!document.querySelector('.fullscreen-paint-btn, .fullscreen-crop-btn')"), false);
+    await checkNodePreviewActions(app);
     await key(app, 'Escape');
     await app.waitFor("!document.querySelector('.fullscreen-overlay')");
     assert.ok(await app.evaluate(`document.activeElement === document.querySelector(${selector}).closest('.node')`),

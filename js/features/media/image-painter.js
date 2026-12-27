@@ -1,20 +1,16 @@
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 import { createPainterLayers } from './image-painter-layers.js';
 /**
- * 提供图片绘制与编辑器能力，负责画布绘制、结果回写与图片覆盖保存。
+ * 提供图片绘制与编辑器能力，负责画布绘制，保存目标由预览入口指定。
  */
 export function createImagePainterApi({
     state,
-    dirHandles,
-    autoSaveToDir,
-    applyEditedImage = async () => false,
-    scheduleSave,
     showToast,
     documentRef = document,
     windowRef = window,
     requestAnimationFrameRef = requestAnimationFrame
 }) {
-    function openImagePainter(src, nodeId, { saveCopy, saveLabel } = {}) {
+    function openImagePainter(src, { onSave, saveLabel }) {
         const overlay = documentRef.createElement('div');
         overlay.className = 'painter-overlay';
         documentRef.body?.classList.add('preview-active');
@@ -96,7 +92,7 @@ export function createImagePainterApi({
         const layers = createPainterLayers(img, canvas, draft);
         container.classList.toggle('painter-composited', state.canvasGpuAccelerationEnabled !== false);
         const undoBtn = overlay.querySelector('#painter-undo');
-        if (saveCopy) {
+        if (saveLabel) {
             const button = overlay.querySelector('#painter-save');
             button.title = saveLabel;
             button.setAttribute('aria-label', saveLabel);
@@ -417,58 +413,7 @@ export function createImagePainterApi({
             saving = true;
             try {
                 const data = await layers.exportPng();
-                if (saveCopy) {
-                    await saveCopy(data);
-                    cleanup();
-                    return;
-                }
-                const node = state.nodes.get(nodeId);
-                if (node?.type === 'ImageSave') {
-                    const created = await applyEditedImage({ nodeId, dataUrl: data, node, source: src });
-                    if (!created) {
-                        showToast('编辑结果未能创建图片导入节点，请重试', 'error');
-                        return;
-                    }
-                    showToast('已创建图片导入节点', 'success');
-                    cleanup();
-                    return;
-                }
-                if (node) {
-                    const handledByExternalApply = await applyEditedImage({
-                        nodeId,
-                        dataUrl: data,
-                        node,
-                        source: src
-                    });
-                    if (handledByExternalApply) {
-                        showToast('图片已更新', 'success');
-                    } else if (node.imageData !== undefined) {
-                        node.imageData = data;
-                        node.imageDataList = [data];
-                        node.data = node.data || {};
-                        node.data.image = data;
-                        node.data.images = [data];
-                        const dropZone = node.el.querySelector(`#${nodeId}-drop`);
-                        if (dropZone) {
-                            dropZone.innerHTML = `<img src="${data}" alt="已导入图片" draggable="false" style="pointer-events: none;" />`;
-                        }
-                    } else if (node.data && node.data.image !== undefined) {
-                        node.data.image = data;
-                        node.data.images = [data];
-                        node.imageData = data;
-                        node.imageDataList = [data];
-                        const nodeImage = node.el.querySelector('img');
-                        if (nodeImage) nodeImage.src = data;
-                    }
-
-                    if (!handledByExternalApply && (node.dirHandle || dirHandles.get(nodeId))) {
-                        await autoSaveToDir(nodeId, data);
-                    }
-                    scheduleSave();
-                    if (!handledByExternalApply) {
-                        showToast('图片已更新', 'success');
-                    }
-                }
+                await onSave(data);
                 cleanup();
             } catch (error) {
                 console.warn('Saving edited image failed:', error);

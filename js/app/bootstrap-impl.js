@@ -696,6 +696,18 @@ const mediaControllerApi = createMediaControllerApi({
         registry.imageFirstCanvasApi?.refreshSource(nodeId);
     },
     openImagePainter,
+    resolveEditSource: async source => {
+        if (/^data:image\//i.test(source)) return source;
+        const url = new URL(source, location.href);
+        if (url.origin !== location.origin) return resolveSceneImageSource(source);
+        const response = await fetch(url);
+        if (!response.ok) throw new Error('无法读取原图，请重新打开图片。');
+        return blobToDataUrl(await response.blob());
+    },
+    saveEditedCopy: (sourceNode, dataUrl) => createEditedImageImport({
+        sourceNode, dataUrl, occupied: [...state.nodes.values()].map(node => nodeBounds(node)),
+        addNode, loadImageData, removeNode, selectNode
+    }),
     getHistory,
     getHistoryMetadata,
     getHistoryEntry,
@@ -766,27 +778,10 @@ const {
     openFullscreenPreview
 } = mediaControllerApi;
 
-const imagePainterApi = createImagePainterApi({
-    state,
-    dirHandles,
-    autoSaveToDir,
-    applyEditedImage: async ({ nodeId, dataUrl, node }) => {
-        if (node?.type === 'ImageImport') {
-            return loadImageData(nodeId, dataUrl);
-        }
-        if (node?.type === 'ImageSave') {
-            return createEditedImageImport({
-                sourceNode: node, dataUrl, addNode, loadImageData, removeNode, selectNode
-            });
-        }
-        return false;
-    },
-    scheduleSave,
-    showToast
-});
-function buildImageResultActions(source, options = {}) {
+const imagePainterApi = createImagePainterApi({ state, showToast });
+function buildImageResultActions(source, options = {}, previewNode = null) {
     return createImageResultActions({ documentRef: document, source, getWorkflowId: () => workflowManagerApi.getActiveWorkflowId?.() || '',
-        openPreview: (image, onClose, batch = { images: [image], index: 0 }) => openFullscreenPreview(image, null, { ...batch, onClose }),
+        openPreview: (image, onClose, batch = { images: [image], index: 0 }) => openFullscreenPreview(image, null, { ...batch, onClose, previewNode }),
         prepareReference: (reference, intent) => promptAgentController.prepareImageContext(reference, intent),
         downloadImage: (image, item) => startHistoryDownload({ id: String(item.historyId || item.name || 'result').replace(/[^\p{L}\p{N}._-]/gu, '_'), image }, { downloadImage, documentRef: document, windowRef: window }),
         copyImage: uiUtils.copyImageToClipboard, showToast, ...options });
@@ -848,7 +843,7 @@ registry.imageFirstCanvasApi = createImageFirstCanvas({
             throw new Error('参考图保存失败，请重新上传');
         }
     },
-    openResultPreview: (images, index, onClose) => openFullscreenPreview(images[index], null, { images, index, onClose }),
+    openResultPreview: (images, index, onClose, previewNode) => openFullscreenPreview(images[index], null, { images, index, onClose, previewNode }),
     openShotError: (label, reason) => showErrorModal('', reason, null, `「${label}」生成失败`),
     openNodeRunError: (label, reason) => showErrorModal('', reason, null, `「${label}」执行失败`),
     openNodeFailureLog,
@@ -964,7 +959,7 @@ const nodeDomBindingsApi = createNodeDomBindingsApi({
     moveReferenceSource: (nodeId, connectionId, targetConnectionId) => connectionsApi.moveImageReferenceConnection(nodeId, connectionId, targetConnectionId),
     disconnectReferenceSource: (nodeId, connectionId) => connectionsApi.disconnectImageReferenceConnection(nodeId, connectionId),
     prepareNodeContext: reference => promptAgentController.prepareNodeContext(reference),
-    createImageResultActions: buildImageResultActions,
+    createImageResultActions: source => buildImageResultActions(source, {}, state.nodes.get(source.sourceNodeId)),
     runToNode: (nodeId, options = {}) => runWorkflow({ ...options, mode: 'target-node', targetNodeId: nodeId }),
     openNodeLog: nodeId => {
         const log = state.logs?.find(entry => entry.nodeId === nodeId);
@@ -1149,8 +1144,8 @@ function autoArrangeNodes() {
 }
 
 // ===== 图片绘制编辑器 =====
-function openImagePainter(src, nodeId) {
-    return imagePainterApi.openImagePainter(src, nodeId);
+function openImagePainter(src, options) {
+    return imagePainterApi.openImagePainter(src, options);
 }
 
 // ===== 执行引擎 =====
@@ -1410,7 +1405,7 @@ async function annotateSeedreamReference(image, reference) {
     const original = /^https?:\/\//i.test(image) ? await resolveSceneImageSource(image) : image;
     if (!isCurrent()) throw new Error('参考来源已变化，请重新打开参考图。');
     const saveLabel = count === 1 ? '保存标记副本并用作参考图' : '将选中的标记图另存为图片输入';
-    imagePainterApi.openImagePainter(original, null, { saveLabel, async saveCopy(dataUrl) {
+    imagePainterApi.openImagePainter(original, { saveLabel, async onSave(dataUrl) {
         if (!isCurrent()) throw new Error('参考来源已变化，请重新打开参考图。');
         const id = addNode('ImageImport', source.x, source.y + (source.height || 240) + 80, { customTitle: '标记参考图' });
         if (!id) throw new Error('创建标记参考图失败。');

@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expectToastDuring, withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/model-browser.mjs';
-import { nativeClick } from './helpers/image-first-integrated-fixture.mjs';
+import { checkNodePreviewActions, nativeClick } from './helpers/image-first-integrated-fixture.mjs';
 
 const originals = await Promise.all(['red', 'blue', 'green'].map(async color =>
     'data:image/png;base64,' + (await readFile(new URL(`./fixtures/reference-${color}.png`, import.meta.url))).toString('base64')));
@@ -118,6 +118,17 @@ test('a preview can browse its complete batch with thumbnails and original aspec
         await app.evaluate("document.getElementById('batch-preview-fullscreen').click()");
         await app.waitFor("Boolean(document.querySelector('.fullscreen-overlay img'))");
         assert.equal(await app.evaluate(`document.querySelector('.fullscreen-overlay img').src===${JSON.stringify(originals[0])}`), true, 'the saved first position opens the first original');
+        await nativeClick(app, '.fullscreen-thumb-item:nth-child(2)');
+        await checkNodePreviewActions(app);
+        await nativeClick(app, '.fullscreen-paint-btn');
+        await app.waitFor("document.querySelector('#painter-canvas')?.style.transform");
+        assert.equal(await app.evaluate("document.querySelector('.painter-source').src"), originals[1], 'editing follows the selected original');
+        await nativeClick(app, '#painter-save');
+        await app.waitFor("!document.querySelector('.painter-overlay') && document.querySelector('.node-import .file-drop-zone img')?.naturalWidth > 0");
+        await waitForAutosave(app);
+        const edited = await saved(app);
+        assert.deepEqual(edited.nodes.find(node => node.id === 'batch-preview').mediaAssetKeys, selected.mediaAssetKeys);
+        assert.deepEqual(edited.connections, configuration.connections);
     });
 });
 

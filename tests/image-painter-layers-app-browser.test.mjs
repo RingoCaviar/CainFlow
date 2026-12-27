@@ -125,7 +125,7 @@ test('painter keeps older ink beyond 20 undos and releases layers after saving a
             const src = source.toDataURL();
             await media.openFullscreenPreview(src, null, {
                 images: [src], async onAnnotate(image) {
-                    api.openImagePainter(image, null, {saveLabel: '保存副本', saveCopy: url => window.savedCopy = url});
+                    api.openImagePainter(image, {saveLabel: '保存副本', onSave: url => window.savedCopy = url});
                 }
             });
             document.querySelector('[aria-label=标记参考图副本]').click();

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
-import { key, nativeClick } from './helpers/image-first-integrated-fixture.mjs';
+import { checkNodePreviewActions, key, nativeClick } from './helpers/image-first-integrated-fixture.mjs';
 
 const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=';
 const session = {
@@ -73,8 +73,12 @@ test('image import keeps its original upload and URL previews on a compact card 
         await nativeClick(app, '#import-card-url-preview', { count: 2 });
         await app.waitFor("document.querySelector('.fullscreen-overlay img')?.naturalWidth > 0");
         assert.equal(await app.evaluate("document.querySelector('.fullscreen-overlay img').currentSrc"), url);
+        await checkNodePreviewActions(app);
+        await nativeClick(app, '.fullscreen-paint-btn');
+        await app.waitFor("document.querySelector('#painter-canvas')?.style.transform");
+        assert.equal(await app.evaluate("document.querySelector('.painter-source').naturalWidth"), 1024);
         await key(app, 'Escape');
-        await app.waitFor("!document.querySelector('.fullscreen-overlay')");
+        await app.waitFor("!document.querySelector('.painter-overlay')");
         await app.evaluate("document.querySelector('#image-parameter-panel .image-import-mode-btn[data-mode=upload]').click()");
         await app.waitFor("!document.getElementById('import-card-upload-section').classList.contains('hidden') && document.querySelector('#image-parameter-panel .image-import-url-fields').hidden");
         await upload(app);

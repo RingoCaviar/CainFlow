@@ -63,7 +63,7 @@ export function cropImageDataUrl(source, cropRect, {
 } = {}) {
     return new Promise((resolve, reject) => {
         if (typeof isInlineImageData === 'function' && !isInlineImageData(source)) {
-            reject(new Error('仅支持裁剪本地导入图片'));
+            reject(new Error('无法读取原图，请重新打开图片'));
             return;
         }
         const ImageCtor = imageCtor || documentRef.defaultView?.Image;
@@ -115,6 +115,7 @@ export function createFullscreenImageCropper({
     wrapperElement,
     enabled = false,
     getSource = () => '',
+    resolveSource = source => source,
     onApply = async () => false,
     onApplied = () => {},
     resetTransform = () => {},
@@ -189,7 +190,7 @@ export function createFullscreenImageCropper({
     const setMode = (nextActive) => {
         let enabledMode = Boolean(nextActive && enabled && cropLayer);
         if (enabledMode && !getSource()) {
-            showToast('当前图片暂不支持裁剪，请重新选择本地图片', 'warning');
+            showToast('当前原图不可用', 'warning');
             enabledMode = false;
         }
         active = enabledMode;
@@ -469,7 +470,7 @@ export function createFullscreenImageCropper({
 
         const sourceImage = getSource();
         if (!sourceImage) {
-            showToast('未找到可裁剪的本地原图', 'warning');
+            showToast('当前原图不可用', 'warning');
             return;
         }
         const cropRect = {
@@ -483,22 +484,23 @@ export function createFullscreenImageCropper({
 
         try {
             if (cropApplyButton) cropApplyButton.disabled = true;
-            const croppedData = await cropImageDataUrl(sourceImage, cropRect, {
+            const original = await resolveSource(sourceImage);
+            const croppedData = await cropImageDataUrl(original, cropRect, {
                 detectOutputFormat,
                 isInlineImageData,
                 documentRef,
                 imageCtor: windowRef.Image || documentRef.defaultView?.Image
             });
+            if (!active || !overlay.isConnected || sourceImage !== getSource()) return;
             const saved = await onApply(croppedData);
             if (!saved) {
                 showToast('裁剪结果保存失败', 'error');
                 return;
             }
-            imageElement.src = croppedData;
+            if (!overlay.isConnected || sourceImage !== getSource()) return;
             resetTransform();
             setMode(false);
             onApplied(croppedData);
-            showToast('图片已裁剪', 'success');
         } catch (error) {
             console.error('Crop image failed:', error);
             showToast('裁剪失败: ' + (error?.message || String(error)), 'error');

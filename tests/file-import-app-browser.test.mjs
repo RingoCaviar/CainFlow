@@ -4,7 +4,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withAppBrowser } from './helpers/model-browser.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
-import { checkReadOnlyCardPreview, openParameters, runNode } from './helpers/image-first-integrated-fixture.mjs';
+import { checkNodeImagePreview, checkNodePreviewActions, cropCenterHalf, nativeClick, openParameters, runNode } from './helpers/image-first-integrated-fixture.mjs';
 import { commerceImageSetSourceKey, normalizeCommerceImageSetPlan } from '../js/features/ecommerce-image-set/commerce-image-set-plan.js';
 
 test('one Import card switches between file drops, URL and managed images', { timeout: 45000 }, async () => {
@@ -257,6 +257,64 @@ test('dragging a TXT preview moves its node until text selection is activated', 
             if (String(url).startsWith('/api/storage/file-imports/text?')) return Promise.resolve(Response.json({ text: ${JSON.stringify(text)} }));
             return originalFetch(url, options);
         };
+    })()` });
+});
+
+test('double-clicking a linked image offers paint and crop on the original', async () => {
+    const image = await readFile(new URL('./fixtures/reference-red.png', import.meta.url));
+    const fileImport = { id: 'b'.repeat(32), kind: 'image', name: 'cover.png' };
+    await withAppBrowser({
+        autoCheckUpdatesOnLoad: false, connections: [],
+        nodes: [{ id: 'file', type: 'ImageImport', x: 90, y: 90, fileImport }]
+    }, async app => {
+        await app.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/storage/file-imports/content?*' }] });
+        const unregister = app.onProtocolEvent(({ method, params }) => {
+            if (method === 'Fetch.requestPaused') void app.send('Fetch.fulfillRequest', {
+                requestId: params.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'image/png' }],
+                body: image.toString('base64')
+            });
+        });
+        await app.evaluate("window.referenceVersion = 'v1'");
+        const selector = '#file [data-file-import-image]';
+        await app.waitFor(`document.querySelector('${selector}')?.naturalWidth > 0`);
+        await nativeClick(app, '#file .original-file-preview', { count: 2 });
+        await app.waitFor("document.querySelector('.fullscreen-overlay.active img')?.naturalWidth > 0");
+        await checkNodePreviewActions(app);
+        await nativeClick(app, '.fullscreen-paint-btn');
+        await app.waitFor("document.querySelector('#painter-canvas')?.style.transform");
+        await nativeClick(app, '#painter-save');
+        await app.waitFor("!document.querySelector('.painter-overlay') && document.querySelectorAll('.node-import').length === 2");
+
+        await nativeClick(app, '#file .original-file-preview', { count: 2 });
+        await app.waitFor("document.querySelector('.fullscreen-overlay.active img')?.naturalWidth === 1024");
+        await checkNodePreviewActions(app);
+        await cropCenterHalf(app);
+        await app.waitFor("!document.querySelector('.fullscreen-overlay') && document.querySelectorAll('.node-import').length === 3");
+        const [painted, [width, height]] = await app.evaluate(`import('/js/app/bootstrap.js').then(m => m.bootstrapCainFlowApp())
+            .then(({ state, mediaControllerApi }) => Promise.all([...state.nodes.values()].filter(node => node.id !== 'file').map(async node => {
+                const image = new Image();
+                image.src = (await mediaControllerApi.getNodeFullscreenImageContext(node.id)).images[0];
+                await image.decode();
+                return [image.naturalWidth, image.naturalHeight];
+            })))`);
+        assert.deepEqual(painted, [1024, 768]);
+        assert.ok(Math.abs(width - 512) <= 2 && Math.abs(height - 384) <= 2, 'the crop uses original pixels');
+        assert.ok(await app.evaluate(`(() => {
+            const [a, b] = [...document.querySelectorAll('.node-import:not(#file)')].map(node => node.getBoundingClientRect());
+            return a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+        })()`), 'the two edited copies are both accessible');
+        assert.equal(await app.evaluate(`document.querySelector('${selector}').naturalWidth`), 1024);
+        assert.equal(await app.evaluate(`import('/js/app/bootstrap.js').then(m => m.bootstrapCainFlowApp())
+            .then(app => app.state.nodes.get('file').fileImport.id)`), fileImport.id);
+        await app.send('Fetch.disable', {});
+        unregister();
+    }, { initScript: `(() => {
+        const nativeFetch = window.fetch.bind(window);
+        window.fetch = (url, options) => String(url).startsWith('/api/storage/file-imports/info?')
+            ? Promise.resolve(window.referenceVersion
+                ? Response.json({ kind: 'image', mime: 'image/png', version: window.referenceVersion })
+                : Response.json({ code: 'missing' }, { status: 404 }))
+            : nativeFetch(url, options);
     })()` });
 });
 
@@ -848,10 +906,10 @@ test('a portrait original keeps its preview inside the Import card and opens fil
             assert.deepEqual(sizing, [264, 360, 'contain', true]);
             await app.evaluate("document.querySelector('#portrait .image-import-view-full').click()");
             await app.waitFor("document.querySelector('.fullscreen-overlay img')?.naturalHeight === 480");
-            assert.equal(await app.evaluate("Boolean(document.querySelector('.fullscreen-overlay .fullscreen-paint-btn'))"), false);
+            await checkNodePreviewActions(app);
             await app.evaluate("document.querySelector('.fullscreen-overlay .fullscreen-close').click()");
         };
-        await checkReadOnlyCardPreview(app, '#portrait .original-file-preview');
+        await checkNodeImagePreview(app, '#portrait .original-file-preview');
         await verifyTallPreview();
         const panel = '#image-parameter-panel';
         await app.waitFor(`document.querySelector('${panel}[data-node-id=portrait] [data-file-import-replace]')?.checkVisibility()`);
@@ -966,7 +1024,7 @@ test('original image and video reach existing downstream previews without saved 
         await app.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/storage/file-imports/content?*' }] });
         await app.evaluate('window.originalMediaAvailable = true');
         await app.waitFor("document.querySelector('#file-image [data-file-import-image]').naturalWidth > 0");
-        await checkReadOnlyCardPreview(app, '#file-image .original-file-preview');
+        await checkNodeImagePreview(app, '#file-image .original-file-preview');
         await app.evaluate(runWorkflowShortcut);
         await app.waitFor(`document.querySelector('#image-out img[src*="file-imports/content"]')?.naturalWidth > 0`);
         await app.waitFor(`document.querySelector('#video-out video[src*="file-imports/content"]')?.readyState > 0`);

@@ -124,6 +124,8 @@ export function createMediaControllerApi({
     syncCameraControlNodePreview = () => {},
     syncClonesFromSource = () => {},
     openImagePainter,
+    resolveEditSource = source => source,
+    saveEditedCopy,
     getHistory = async () => [],
     getHistoryMetadata = null,
     getHistoryEntry = null,
@@ -2628,7 +2630,7 @@ export function createMediaControllerApi({
             const image = el.querySelector('.is-tall-import-preview img');
             if (!node || !image?.naturalWidth) return;
             if (node.importMode === 'upload') void openStoredImageNodeFullscreen(id);
-            else void openFullscreenPreview(image.currentSrc);
+            else void openFullscreenPreview(image.currentSrc, null, { previewNode: node });
         });
 
         const uploadCopy = queryNodeControl(el, '[data-image-import-copy]');
@@ -2775,7 +2777,7 @@ export function createMediaControllerApi({
             if (state.justDragged || node?.imageFirstMediaDragged) return;
             if (node?.parameterRoot && e.detail === 1) { node.onImageFirstSelect?.(); return; }
             if (node?.importMode === 'url' && node.imageUrl) {
-                openFullscreenPreview(node.imageUrl, id);
+                openFullscreenPreview(node.imageUrl, null, { previewNode: node });
             }
         });
     }
@@ -4003,8 +4005,8 @@ export function createMediaControllerApi({
 
     async function openFullscreenPreview(src, nodeId = null, options = {}) {
         const independentImages = Array.isArray(options.images) ? normalizeImageList(options.images) : null;
-        // A retained Agent batch is immutable and may outlive its source node.
-        // Supplying a batch must not resolve or edit that node's current output.
+        // Explicit batches keep their own originals and paging. Only canvas previews
+        // supply a previewNode for descriptions and saving edits as new inputs.
         if (independentImages) nodeId = null;
         displayImageMemoryManager.beginFullscreenPreview(nodeId);
         const overlay = documentRef.createElement('div');
@@ -4012,7 +4014,7 @@ export function createMediaControllerApi({
         overlay.tabIndex = -1;
         documentRef.body?.classList.add('preview-active');
         const context = nodeId ? await getNodeFullscreenImageContext(nodeId, src) : {
-            node: null,
+            node: options.previewNode || null,
             images: independentImages || normalizeImageList(src),
             index: 0
         };
@@ -4027,14 +4029,12 @@ export function createMediaControllerApi({
             : images.findIndex((image) => image === src);
         if (currentIndex < 0) currentIndex = context.index;
         if (currentIndex < 0) currentIndex = 0;
-        const canCropImageImport = Boolean(
-            context.node?.type === 'ImageImport'
-            && context.node.importMode !== 'url'
-        );
-        const canDescribe = Boolean(context.node || typeof options.onDescriptionChange === 'function');
+        const canEdit = Boolean(context.node);
+        const editInPlace = nodeId && context.node?.type === 'ImageImport' && context.node.importMode === 'upload';
+        const canDescribe = canEdit || typeof options.onDescriptionChange === 'function';
         const canAnnotate = typeof options.onAnnotate === 'function';
-        overlay.classList.toggle('has-paint-action', Boolean(nodeId) || canAnnotate);
-        overlay.classList.toggle('has-crop-action', canCropImageImport);
+        overlay.classList.toggle('has-paint-action', canEdit || canAnnotate);
+        overlay.classList.toggle('has-crop-action', canEdit);
         overlay.innerHTML = `
             <div class="preview-action-dock fullscreen-action-dock">
                 <div class="preview-action-list" role="toolbar" aria-label="预览操作">
@@ -4048,7 +4048,7 @@ export function createMediaControllerApi({
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M5 16v5h14v-5"/></svg>
             </button>
             ${canDescribe ? '<button type="button" class="fullscreen-description-btn" title="添加图片介绍" aria-label="添加图片介绍">介绍</button>' : ''}
-            ${nodeId || canAnnotate ? `<button type="button" class="fullscreen-paint-btn" title="${canAnnotate ? '标记参考图副本' : '绘制/编辑'}" aria-label="${canAnnotate ? '标记参考图副本' : '绘制或编辑图片'}">
+            ${canEdit || canAnnotate ? `<button type="button" class="fullscreen-paint-btn" title="${canAnnotate ? '标记参考图副本' : '绘制/编辑'}" aria-label="${canAnnotate ? '标记参考图副本' : '绘制或编辑图片'}">
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
             </button>` : ''}
                 </div>
@@ -4065,11 +4065,11 @@ export function createMediaControllerApi({
             <div class="fullscreen-image-context-menu hidden">
                 <button type="button" class="fullscreen-image-copy-menu-item context-menu-item">复制图片</button>
             </div>
-            ${renderFullscreenCropControls(canCropImageImport)}
+            ${renderFullscreenCropControls(canEdit)}
             <div class="fullscreen-stage">
                 <div class="fullscreen-img-wrapper">
                     <img src="${images[currentIndex] || src}" alt="全屏预览" draggable="false" />
-                    ${renderFullscreenCropLayer(canCropImageImport)}
+                    ${renderFullscreenCropLayer(canEdit)}
                 </div>
                 <div class="preview-zoom-controls" role="toolbar" aria-label="预览缩放">
                     <button type="button" class="preview-zoom-out" title="缩小" aria-label="缩小"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
@@ -4140,27 +4140,30 @@ export function createMediaControllerApi({
             scheduleSave();
             previewIndexDirty = false;
         };
-        const getCurrentCropSource = () => {
-            if (!context.node || context.node.type !== 'ImageImport' || context.node.importMode === 'url') return '';
-            const currentImage = images[currentIndex] || src || '';
-            const candidates = normalizeImageList([
-                currentImage,
-                context.node.imageData,
-                context.node.data?.image,
-                context.node.imageDataList,
-                context.node.data?.images
-            ]);
-            return candidates.find((candidate) => isInlineImageData(candidate)) || '';
+        const currentSource = () => images[currentIndex] || src;
+        const saveEdit = async dataUrl => {
+            const node = context.node;
+            if (getNodeById(node.id) !== node) return false;
+            if (editInPlace) return node.importMode === 'upload' && loadImageData(node.id, dataUrl);
+            return saveEditedCopy(node, dataUrl);
         };
         cropper = createFullscreenImageCropper({
             overlay,
             imageElement: img,
             wrapperElement: iw,
-            enabled: canCropImageImport,
-            getSource: getCurrentCropSource,
-            onApply: async (croppedData) => loadImageData(nodeId, croppedData),
+            enabled: canEdit,
+            getSource: currentSource,
+            resolveSource: resolveEditSource,
+            onApply: saveEdit,
             onApplied: (croppedData) => {
-                images[currentIndex] = croppedData;
+                if (editInPlace) {
+                    images[currentIndex] = croppedData;
+                    img.src = croppedData;
+                    showToast('图片已裁剪', 'success');
+                } else {
+                    cleanup();
+                    showToast('已创建裁剪后的图片导入节点', 'success');
+                }
             },
             resetTransform,
             showToast,
@@ -4390,12 +4393,32 @@ export function createMediaControllerApi({
             imageContextMenu.style.top = `${event.clientY}px`;
             imageContextMenu.classList.remove('hidden');
         });
-        if (nodeId || canAnnotate) {
-            overlay.querySelector('.fullscreen-paint-btn').addEventListener('click', (e) => {
+        if (canEdit || canAnnotate) {
+            overlay.querySelector('.fullscreen-paint-btn').addEventListener('click', async (e) => {
                 e.stopPropagation();
-                cleanup();
-                if (canAnnotate) void options.onAnnotate(images[currentIndex] || src).catch(error => showToast(error.message, 'warning'));
-                else openImagePainter(images[currentIndex] || src, nodeId);
+                const source = currentSource();
+                if (canAnnotate) {
+                    cleanup();
+                    return options.onAnnotate(source).catch(error => showToast(error.message, 'warning'));
+                }
+                const button = e.currentTarget;
+                button.disabled = true;
+                try {
+                    const original = await resolveEditSource(source);
+                    if (!overlay.isConnected || source !== currentSource()) return;
+                    cleanup();
+                    openImagePainter(original, {
+                        saveLabel: editInPlace ? '确认编辑' : '保存为新图片导入节点',
+                        async onSave(dataUrl) {
+                            if (!await saveEdit(dataUrl)) throw new Error('保存编辑结果失败');
+                            showToast(editInPlace ? '图片已更新' : '已创建图片导入节点', 'success');
+                        }
+                    });
+                } catch (error) {
+                    showToast(error.message, 'warning');
+                } finally {
+                    button.disabled = false;
+                }
             });
         }
         overlay.addEventListener('click', (e) => {

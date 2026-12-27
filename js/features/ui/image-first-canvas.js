@@ -897,7 +897,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             if (event.target.closest('.color-reset-preview.is-picking,.image-compare-divider')) return;
             if (node.type === 'TextChat' && (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey
                 || event.target.closest('.chat-response-area a[href]'))) return;
-            // These cards display the full image directly. Keep the viewer independent of editable node outputs.
+            // Keep the displayed original even when the node has a different cached output.
             if (event.detail === 2 && !state.justDragged && !node.imageFirstMediaDragged) {
                 const surface = event.target.closest('.original-file-preview, .camera-control-node-preview, .commerce-image-set-card');
                 const image = surface?.querySelector('img:not([hidden])');
@@ -905,7 +905,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                     event.stopPropagation();
                     void openResultPreview([image.currentSrc], 0, () => {
                         if (node.el.isConnected) node.el.focus({ preventScroll: true });
-                    });
+                    }, node);
                     return;
                 }
             }
@@ -1088,7 +1088,8 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         references.append(referenceDetails);
         const commerce = createCommerceImageSetView({
             onDisclosureChange: savePresentation,
-            node, state, documentRef, openResultPreview, openShotError, bindReferencePrompt, readReferenceAsset, referenceImageCatalog, pickCommerceStyleReference,
+            node, state, documentRef, openResultPreview: (images, index, onClose) => openResultPreview(images, index, onClose, node),
+            openShotError, bindReferencePrompt, readReferenceAsset, referenceImageCatalog, pickCommerceStyleReference,
             openModelSettings, focusReferenceSource, productReferences: references,
             connectReference: () => node.el.querySelector('.universal-input')?.click(),
             showReferenceDetails: () => {
@@ -1317,7 +1318,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const batch = createImageGenerationBatchView({
             node, documentRef,
             retryImage: (imageRetryIndex, imageRetryBatchId) => runCurrentNode(node.id, { imageRetryIndex, imageRetryBatchId }),
-            openPreview: openResultPreview,
+            openPreview: (images, index, onClose) => openResultPreview(images, index, onClose, node),
             openError: openShotError,
             openRunError: () => openNodeFailureLog(node.id)
         });
