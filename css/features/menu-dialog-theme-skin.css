@@ -126,7 +126,7 @@ html:root .theme-menu-panel .theme-menu-item.is-active {
 }
 
 html:root .context-menu-divider {
-    background: var(--menu-divider);
+    background: color-mix(in srgb, var(--menu-text) 28%, transparent);
 }
 
 html:root :is(.context-menu-item, .theme-menu-item):is(:hover, :focus-visible, .is-hovered, .is-focused) {

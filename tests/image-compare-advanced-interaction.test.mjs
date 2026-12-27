@@ -14,8 +14,8 @@ const nodeStyles = await readFile(
 test('advanced compare thumbnails expose right-click A and B actions', () => {
     assert.match(mediaController, /button\.addEventListener\('contextmenu'/);
     assert.match(mediaController, /image-compare-thumb-context-menu/);
-    assert.match(mediaController, /data-role="A">设置为 A/);
-    assert.match(mediaController, /data-role="B">设置为 B/);
+    assert.match(mediaController, /data-role="A">\s*<svg[^]*?<\/svg>\s*设置为 A/);
+    assert.match(mediaController, /data-role="B">\s*<svg[^]*?<\/svg>\s*设置为 B/);
     assert.match(mediaController, /setSelectedImage\(menuItem\.dataset\.role\)/);
 });
 

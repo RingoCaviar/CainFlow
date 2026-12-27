@@ -56,6 +56,7 @@ test('copying a generated original from fullscreen shows the actual clipboard re
         await nativeClick(app, '#picture-preview', { count: 2 });
         await app.waitFor("document.querySelector('.fullscreen-overlay.active img')?.naturalWidth === 802");
         await rightClickImage(app, '.fullscreen-img-wrapper img');
+        assert.equal(await app.evaluate("!!document.querySelector('.fullscreen-image-copy-menu-item svg')"), true);
         await nativeClick(app, '.fullscreen-image-copy-menu-item');
         await app.waitFor("typeof window.finishClipboardWrite === 'function'");
         const previewText = "document.querySelector('.fullscreen-overlay').innerText";

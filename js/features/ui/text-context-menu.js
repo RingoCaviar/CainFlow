@@ -1,3 +1,4 @@
+import { prependMenuIcon } from './context-menu-icons.js';
 import { getSurfaceCoordinator } from './surface-coordinator.js';
 
 const textControls = 'input, textarea';
@@ -94,6 +95,7 @@ export function installTextContextMenu({ documentRef = document, windowRef = win
             button.tabIndex = -1;
             button.setAttribute('role', 'menuitem');
             button.textContent = label;
+            prependMenuIcon(button, command);
             button.disabled = disabled;
             button.addEventListener('click', () => void run(command, editor, text));
             menu.append(button);

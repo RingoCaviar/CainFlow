@@ -1,3 +1,4 @@
+import { prependMenuIcon } from '../ui/context-menu-icons.js';
 import { getMimeFromDataUri, resolveSaveFilename } from '../../core/save-filename.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 import { downloadPreviewImage } from './preview-image-download.js';
@@ -3494,8 +3495,18 @@ export function createMediaControllerApi({
                 </div>
             </div>
             <div class="image-compare-thumb-context-menu" role="menu" aria-hidden="true">
-                <button type="button" role="menuitem" data-role="A">设置为 A</button>
-                <button type="button" role="menuitem" data-role="B">设置为 B</button>
+                <button class="context-menu-item" type="button" role="menuitem" data-role="A">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="3" y="4" width="18" height="16" rx="2"/><rect x="3" y="4" width="9" height="16" fill="currentColor"/>
+                    </svg>
+                    设置为 A
+                </button>
+                <button class="context-menu-item" type="button" role="menuitem" data-role="B">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="3" y="4" width="18" height="16" rx="2"/><rect x="12" y="4" width="9" height="16" fill="currentColor"/>
+                    </svg>
+                    设置为 B
+                </button>
             </div>
         `;
         documentRef.body.appendChild(overlay);
@@ -4039,7 +4050,7 @@ export function createMediaControllerApi({
                 </div>
             </div>` : ''}
             <div class="fullscreen-image-context-menu hidden">
-                <button type="button" class="fullscreen-image-copy-menu-item">复制图片</button>
+                <button type="button" class="fullscreen-image-copy-menu-item context-menu-item">复制图片</button>
             </div>
             ${renderFullscreenCropControls(canCropImageImport)}
             <div class="fullscreen-stage">
@@ -4355,7 +4366,9 @@ export function createMediaControllerApi({
             void copyImageToClipboard(getCurrentFullscreenImage(images, currentIndex, src), beginPreviewAction(stage));
         };
         overlay.querySelector('.fullscreen-copy-btn').addEventListener('click', copyCurrentImage);
-        imageContextMenu.querySelector('.fullscreen-image-copy-menu-item').addEventListener('click', copyCurrentImage);
+        const copyMenuItem = imageContextMenu.querySelector('.fullscreen-image-copy-menu-item');
+        prependMenuIcon(copyMenuItem, 'copy');
+        copyMenuItem.addEventListener('click', copyCurrentImage);
         overlay.addEventListener('contextmenu', (event) => {
             if (event.target !== img) return;
             event.preventDefault();

@@ -1051,7 +1051,6 @@
     <div id="context-menu" class="context-menu hidden">
         <div id="context-menu-org-actions" style="display:none;"></div>
         <div id="context-menu-node-actions" style="display:none;">
-            <div class="context-menu-header">节点操作</div>
             <div class="context-menu-item" id="context-menu-copy-nodes">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
@@ -1064,12 +1063,15 @@
                 </svg>
                 复制图片
             </div>
-            <div class="context-menu-item" id="context-menu-add-asset-kit">收入素材夹</div>
+            <div class="context-menu-item" id="context-menu-add-asset-kit">
+                <svg class="icon-sm" aria-hidden="true"><use href="#icon-folder-add" /></svg>
+                收入素材夹
+            </div>
             <div class="context-menu-item" id="context-menu-paste-nodes">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2Z"></path><path d="M14 3v5h5"></path><path d="M8 13h8M8 17h6"></path>
                 </svg>
-                粘贴节点
+                粘贴
             </div>
             <div class="context-menu-item delete" id="context-menu-delete-nodes">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1205,20 +1207,17 @@
             </div>
             <div class="context-menu-divider" id="context-menu-node-divider"></div>
         </div>
-        <div class="context-menu-header">添加节点</div>
         <button type="button" class="context-menu-item" id="context-menu-search-nodes">
             <svg class="icon-sm" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="10.5" cy="10.5" r="6.5"></circle>
                 <path d="m16 16 4.5 4.5"></path>
             </svg>
-            <span>搜索节点…</span>
+            <span>搜索</span>
         </button>
         <div class="context-menu-item context-menu-item-submenu" data-submenu-target="context-menu-image-nodes">
             <span class="context-menu-item-main">
-                <svg class="icon-sm">
-                    <use href="#icon-history" />
-                </svg>
-                图片节点
+                <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M16 8h.1"/></svg>
+                图片
             </span>
             <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
                 stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1231,7 +1230,7 @@
                     <polygon points="23 7 16 12 23 17 23 7"></polygon>
                     <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
                 </svg>
-                视频节点
+                视频
             </span>
             <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
                 stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1252,10 +1251,8 @@
         </div>
         <div class="context-menu-item context-menu-item-submenu" data-submenu-target="context-menu-text-nodes">
             <span class="context-menu-item-main">
-                <svg class="icon-sm">
-                    <use href="#icon-logs" />
-                </svg>
-                文本节点
+                <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V4h16v4M12 4v16M8 20h8"/></svg>
+                文本
             </span>
             <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
                 stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1264,10 +1261,8 @@
         </div>
         <div class="context-menu-item context-menu-item-submenu" data-submenu-target="context-menu-control-nodes">
             <span class="context-menu-item-main">
-                <svg class="icon-sm">
-                    <use href="#icon-eye" />
-                </svg>
-                控制节点
+                <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z"/></svg>
+                控制
             </span>
             <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
                 stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1277,23 +1272,16 @@
     </div>
 
     <div id="context-menu-image-nodes" class="context-menu hidden context-menu-submenu" data-context-submenu>
-        <div class="context-menu-header">图片节点</div>
         <div class="context-menu-item" data-type="ImageImport">
-            <svg class="icon-sm">
-                <use href="#icon-history" />
-            </svg>
+            <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M3 14v6h18v-6"/></svg>
             导入
         </div>
         <div class="context-menu-item" data-type="ImageGenerate">
-            <svg class="icon-sm">
-                <use href="#icon-save" />
-            </svg>
+            <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H3v16h18v-9M3 17l6-6 4 4 3-3 5 5M18 2l1.5 3.5L23 7l-3.5 1.5L18 12l-1.5-3.5L13 7l3.5-1.5Z"/></svg>
             图片生成
         </div>
         <div class="context-menu-item" data-type="ECommerceImageSet">
-            <svg class="icon-sm">
-                <use href="#icon-save" />
-            </svg>
+            <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h16l1 13H3zM8 10V7a4 4 0 0 1 8 0v3"/></svg>
             电商套图
         </div>
         <div class="context-menu-item" data-type="ProductRetouch">
@@ -1304,20 +1292,16 @@
         </div>
         <div class="context-menu-item" data-type="ImagePreview">
             <svg class="icon-sm">
-                <use href="#icon-history" />
+                <use href="#icon-eye" />
             </svg>
             图片预览
         </div>
         <div class="context-menu-item" data-type="ImageMerge">
-            <svg class="icon-sm">
-                <use href="#icon-history" />
-            </svg>
+            <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h12v12H3zM9 18v3h12V9h-3M3 13l5-5 7 7"/></svg>
             多图合一
         </div>
         <div class="context-menu-item" data-type="ImageCompare">
-            <svg class="icon-sm">
-                <use href="#icon-zoom-in" />
-            </svg>
+            <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3zM12 2v20M3 16l5-5 4 4M12 12l4-4 5 5"/></svg>
             图片对比
         </div>
         <div class="context-menu-item" data-type="ImageResize">
@@ -1329,7 +1313,6 @@
     </div>
 
     <div id="context-menu-video-nodes" class="context-menu hidden context-menu-submenu" data-context-submenu>
-        <div class="context-menu-header">视频节点</div>
         <div class="context-menu-item" data-type="VideoGenerate">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polygon points="23 7 16 12 23 17 23 7"></polygon>
@@ -1340,7 +1323,6 @@
     </div>
 
     <div id="context-menu-color-nodes" class="context-menu hidden context-menu-submenu" data-context-submenu>
-        <div class="context-menu-header">调色</div>
         <div class="context-menu-item" data-type="ColorReset">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="12" cy="12" r="9"></circle><path d="M12 3v18"></path><path d="M12 12 19 7"></path><path d="M12 12 5 17"></path>
@@ -1350,7 +1332,6 @@
     </div>
 
     <div id="context-menu-text-nodes" class="context-menu hidden context-menu-submenu" data-context-submenu>
-        <div class="context-menu-header">文本节点</div>
         <div class="context-menu-item" data-type="Text">
             <svg class="icon-sm">
                 <use href="#icon-logs" />
@@ -1358,31 +1339,24 @@
             文本
         </div>
         <div class="context-menu-item" data-type="TextChat">
-            <svg class="icon-sm">
-                <use href="#icon-logs" />
-            </svg>
+            <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v13H9l-6 4zM7 9h10M7 13h6"/></svg>
             智能对话
         </div>
         <div class="context-menu-item" data-type="ArkInference">
-            <svg class="icon-sm"><use href="#icon-logs" /></svg>
+            <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3"/></svg>
             方舟推理
         </div>
         <div class="context-menu-item" data-type="TextMerge">
-            <svg class="icon-sm">
-                <use href="#icon-logs" />
-            </svg>
+            <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4v3l8 7 8-7V4M12 14v7m-4-4 4 4 4-4"/></svg>
             多文本合一
         </div>
         <div class="context-menu-item" data-type="TextSplit">
-            <svg class="icon-sm">
-                <use href="#icon-logs" />
-            </svg>
+            <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21v-9L4 4m0 6V4h6M12 12l8-8m-6 0h6v6"/></svg>
             多行文本分割
         </div>
     </div>
 
     <div id="context-menu-control-nodes" class="context-menu hidden context-menu-submenu" data-context-submenu>
-        <div class="context-menu-header">控制节点</div>
         <div class="context-menu-item" data-type="VisualStyle"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg>画面风格</div>
         <div class="context-menu-item" data-type="CameraControl">
             <svg class="icon-sm">
@@ -1759,7 +1733,6 @@
             </svg>
             另存为
         </div>
-        <div class="context-menu-divider"></div>
         <div class="context-menu-item" id="menu-rename-workflow">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />

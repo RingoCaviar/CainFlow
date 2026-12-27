@@ -1,4 +1,5 @@
 /** The image action menu shown inside the history preview modal. */
+import { prependMenuIcon } from '../ui/context-menu-icons.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 import { leaveMenu, positionMenuAt } from '../ui/menu-motion.js';
 export function createHistoryImageContextMenu({ documentRef = document, windowRef = window } = {}) {
@@ -28,6 +29,7 @@ export function createHistoryImageContextMenu({ documentRef = document, windowRe
         action.type = 'button';
         action.className = 'context-menu-item';
         action.textContent = '复制图片';
+        prependMenuIcon(action, 'copy');
         action.setAttribute('role', 'menuitem');
         let handledByPointer = false;
         const runCopy = (copyEvent) => {
@@ -52,6 +54,7 @@ export function createHistoryImageContextMenu({ documentRef = document, windowRe
         if (typeof addToAssetKit === 'function') {
             const add = documentRef.createElement('button');
             add.type = 'button'; add.className = 'context-menu-item'; add.textContent = '收入素材夹';
+            prependMenuIcon(add, 'folder');
             add.setAttribute('role', 'menuitem');
             add.addEventListener('click', event => { event.stopPropagation(); close(); void addToAssetKit(); });
             menu.appendChild(add);

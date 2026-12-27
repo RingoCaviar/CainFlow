@@ -9,7 +9,11 @@
     border: 1px solid transparent;
     border-radius: var(--radius-sm);
     z-index: var(--layer-menu);
-    padding: 4px;
+    padding: 3px;
+}
+
+#context-menu {
+    min-width: 156px;
 }
 
 .context-menu.hidden {
@@ -32,7 +36,7 @@
 }
 
 .context-menu-header {
-    padding: 8px 12px 6px;
+    padding: 4px 9px 3px;
     font-size: 11px;
     font-weight: 600;
     text-transform: uppercase;
@@ -42,9 +46,11 @@
 .context-menu-item {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 8px 12px;
-    font-size: 13px;
+    gap: 8px;
+    position: relative;
+    padding: 5px 9px;
+    font-size: 12px;
+    line-height: 17px;
     cursor: pointer;
     border-radius: var(--radius-xs);
     transition: background var(--transition);
@@ -57,7 +63,7 @@
 
 .context-menu-batch-connection-summary {
     margin-inline-start: auto;
-    padding: 2px 6px;
+    padding: 0 5px;
     border-radius: var(--radius-xs);
     font-size: 12px;
     font-weight: 600;
@@ -73,7 +79,7 @@
 .context-menu-item-main {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     min-width: 0;
 }
 
@@ -95,13 +101,26 @@
 }
 
 .context-menu-item svg {
+    width: 15px;
+    height: 15px;
     flex-shrink: 0;
+    pointer-events: none;
 }
 
 /* ===== Context Menu Divider ===== */
 .context-menu-divider {
     height: 1px;
-    margin: 4px 8px;
+    margin: 0 6px;
+}
+
+/* Hidden actions must not leave a rule above the first visible row. */
+.context-menu-item:not([hidden], .hidden, [style*="display: none"]) ~ .context-menu-item::before {
+    content: "";
+    position: absolute;
+    inset: 0 6px auto;
+    height: 1px;
+    background: color-mix(in srgb, var(--menu-text) 22%, transparent);
+    pointer-events: none;
 }
 
 /* Native menu buttons share the same flat row geometry as other menu items. */
@@ -113,7 +132,6 @@ button.context-menu-item {
     border: 0;
     font-family: inherit;
     font-weight: inherit;
-    line-height: inherit;
     text-align: left;
     box-shadow: none;
 }

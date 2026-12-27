@@ -1,3 +1,4 @@
+import { prependMenuIcon } from '../ui/context-menu-icons.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 import { leaveMenu, positionMenuAt } from '../ui/menu-motion.js';
 
@@ -77,7 +78,8 @@ export function createImageResultActions({ documentRef, source, getWorkflowId, o
             menu = documentRef.createElement('div'); menu.className = 'context-menu image-result-menu'; menu.setAttribute('role', 'menu');
             for (const [action, label] of [...(copyImage ? [['copy', '复制图片']] : []), ...(canReview ? [['review', 'Agent 审图']] : [])]) {
                 const item = documentRef.createElement('button'); item.type = 'button'; item.className = 'context-menu-item';
-                item.textContent = label; item.setAttribute('role', 'menuitem'); item.dataset.resultAction = action;
+                item.textContent = label;
+                prependMenuIcon(item, action); item.setAttribute('role', 'menuitem'); item.dataset.resultAction = action;
                 item.addEventListener('click', event => { event.stopPropagation(); close(); void execute(action); }); menu.append(item);
             }
             menu.dataset.menuPositioning = '';

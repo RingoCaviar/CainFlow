@@ -36,3 +36,11 @@ test('video history context menu exposes thumbnail regeneration', () => {
     assert.match(historyVideoMenu, /createElement\('div'\)/);
     assert.doesNotMatch(historyVideoMenu, /createElement\('button'\)/);
 });
+
+test('each static context menu action has a vector icon', () => {
+    const rows = [...html.matchAll(/<(?:div|button) [^>]*class="context-menu-item[ "][^>]*>(.*?)<\/(?:div|button)>/gs)];
+    assert.ok(rows.length > 0);
+    for (const [row, content] of rows) {
+        assert.match(content, /<svg\b/, row);
+    }
+});

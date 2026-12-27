@@ -45,6 +45,11 @@ test('canvas menu only activates an action after a completed primary click', { t
     const nodes = [{ id: 'delete-target', type: 'ImageImport', x: 100, y: 180 }];
     await withCanvasMenu({ nodes }, async app => {
         await openMenu(app, await center(app, '#delete-target'));
+        assert.deepEqual(await app.evaluate(`(() => {
+            const rows = [...document.querySelectorAll('#context-menu .context-menu-item')].filter(row => row.checkVisibility());
+            return rows.filter(row => !row.querySelector('svg') || getComputedStyle(row).fontSize !== '12px'
+                || row.offsetHeight > 28).map(row => row.textContent.trim());
+        })()`), []);
         const action = await center(app, '#context-menu-delete-nodes');
         const nodeExists = () => app.evaluate("!!document.getElementById('delete-target')");
 
@@ -321,6 +326,11 @@ test('hovering across canvas context menu categories switches submenus without c
         const canvasPoint = { x: 240, y: 180 };
         assert.ok(await app.evaluate("document.elementFromPoint(240, 180).closest('#canvas-container')"));
         await openMenu(app, canvasPoint);
+
+        assert.deepEqual(await app.evaluate(`[...document.querySelectorAll('#context-menu .context-menu-item')]
+            .filter(row => row.checkVisibility()).map(row => row.textContent.trim())`),
+            ['注释便签', '新建分组', '片段库', '粘贴', '搜索', '图片', '视频', '调色', '文本', '控制']);
+        assert.equal(await app.evaluate("document.getElementById('context-menu').offsetWidth"), 156);
 
         for (const category of ['image', 'video', 'color', 'text', 'control']) {
             const id = `context-menu-${category}-nodes`;

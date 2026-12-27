@@ -13,15 +13,22 @@ const CROP_RATIO_PRESETS = [
     { id: '2:3', label: '2:3 竖照', ratio: 2 / 3 }
 ];
 
+function cropRatioIcon({ ratio }) {
+    const width = typeof ratio === 'number' ? Math.min(18, 18 * ratio) : 18;
+    const height = typeof ratio === 'number' ? Math.min(18, 18 / ratio) : 14;
+    return `<svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none">
+        <rect x="${12 - width / 2}" y="${12 - height / 2}" width="${width}" height="${height}" rx="2" stroke-dasharray="${ratio ? 'none' : '4 2'}"/>
+    </svg>`;
+}
+
 function renderCropRatioMenu() {
     const items = CROP_RATIO_PRESETS.map((preset) => `
         <div class="context-menu-item fullscreen-crop-ratio-item" data-crop-ratio="${preset.id}" role="menuitemradio" aria-checked="false">
-            <span class="fullscreen-crop-ratio-check" aria-hidden="true"></span>
+            ${cropRatioIcon(preset)}
             <span class="fullscreen-crop-ratio-label">${preset.label}</span>
         </div>`).join('');
     return `
             <div class="context-menu fullscreen-crop-ratio-menu hidden" role="menu" aria-label="裁剪比例">
-                <div class="context-menu-header">裁剪比例</div>
                 ${items}
             </div>`;
 }

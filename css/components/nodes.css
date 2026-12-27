@@ -1403,7 +1403,9 @@ body.image-compare-advanced-active #floating-notices-container {
     z-index: 5;
     display: none;
     width: 148px;
-    padding: 6px;
+    --menu-text: rgba(255, 255, 255, 0.9);
+    --menu-hover-bg: rgba(102, 212, 189, 0.22);
+    padding: 3px;
     border: 1px solid rgba(255, 255, 255, 0.2);
     border-radius: var(--radius-sm);
     background: rgba(16, 19, 24, 0.98);
@@ -1412,27 +1414,6 @@ body.image-compare-advanced-active #floating-notices-container {
 
 .image-compare-thumb-context-menu.active {
     display: grid;
-    gap: 4px;
-}
-
-.image-compare-thumb-context-menu button {
-    width: 100%;
-    height: 34px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: var(--radius-xs);
-    background: transparent;
-    color: rgba(255, 255, 255, 0.9);
-    font-size: 13px;
-    text-align: left;
-    cursor: pointer;
-}
-
-.image-compare-thumb-context-menu button:hover,
-.image-compare-thumb-context-menu button:focus-visible {
-    background: rgba(102, 212, 189, 0.22);
-    color: #fff;
-    outline: none;
 }
 
 .image-compare-thumb img {

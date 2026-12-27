@@ -1,6 +1,7 @@
 /**
  * 管理画布与节点右键菜单的展示、选择同步和菜单项触发行为。
  */
+import { prependMenuIcon } from './context-menu-icons.js';
 import { hasRunningEndpoint } from '../media/utils/ui-state-helpers.js';
 import { createNodePicker } from './node-picker.js';
 import { positionMenuAt } from './menu-motion.js';
@@ -745,7 +746,7 @@ export function createContextMenuControllerApi({
             header.textContent = text;
             container.appendChild(header);
         };
-        const addItem = ({ label, action, color = '', targetGroupId = '', blueprintId = '', danger = false }) => {
+        const addItem = ({ label, action, icon = action, color = '', targetGroupId = '', blueprintId = '', danger = false }) => {
             const item = documentRef.createElement('div');
             item.className = `context-menu-item${danger ? ' delete' : ''}`;
             item.setAttribute('role', 'menuitem');
@@ -755,10 +756,11 @@ export function createContextMenuControllerApi({
             if (targetGroupId) item.dataset.orgGroupId = targetGroupId;
             if (blueprintId) item.dataset.blueprintId = blueprintId;
             if (color) {
-                const swatch = documentRef.createElement('span');
-                swatch.className = 'context-org-color-swatch';
+                item.innerHTML = '<svg class="context-org-color-swatch" aria-hidden="true" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>';
+                const swatch = item.firstElementChild;
                 swatch.dataset.orgColor = color;
-                item.appendChild(swatch);
+            } else {
+                prependMenuIcon(item, icon);
             }
             const span = documentRef.createElement('span');
             span.textContent = label;
@@ -779,13 +781,12 @@ export function createContextMenuControllerApi({
             }
             addHeader(`节点分组：${group.title}`);
             addItem({ label: '只运行该分组', action: 'run-group', targetGroupId: group.id });
-            addItem({ label: group.collapsed ? '展开分组' : '折叠分组', action: 'toggle-collapse-group', targetGroupId: group.id });
+            addItem({ label: group.collapsed ? '展开分组' : '折叠分组', action: 'toggle-collapse-group', icon: group.collapsed ? 'expand' : 'collapse', targetGroupId: group.id });
             addItem({ label: '重命名分组', action: 'rename-group', targetGroupId: group.id });
             addItem({ label: '复制分组', action: 'copy-group', targetGroupId: group.id });
             if (getBlueprintApi?.()) {
                 addItem({ label: '保存为工作流片段...', action: 'save-group-blueprint', targetGroupId: group.id });
             }
-            addDivider();
             addHeader('分组颜色');
             for (const token of orgApi.COLORS) {
                 const suffix = group.color === token ? ' ✓' : '';
@@ -796,7 +797,6 @@ export function createContextMenuControllerApi({
                     targetGroupId: group.id
                 });
             }
-            addDivider();
             addItem({ label: '解散分组 (Ctrl+Shift+G)', action: 'ungroup', targetGroupId: group.id });
             addItem({ label: '删除分组及内部节点...', action: 'delete-group-with-members', targetGroupId: group.id, danger: true });
             container.style.display = 'block';
@@ -809,7 +809,6 @@ export function createContextMenuControllerApi({
                 container.style.display = 'none';
                 return;
             }
-            addHeader('注释便签');
             addItem({ label: `供 Agent 参考${note.shareWithAgent ? ' ✓' : ''}`, action: 'toggle-note-share-with-agent' });
             addItem({ label: '复制便签', action: 'copy-note' });
             const currentGroup = orgApi.getGroupForNote(note.id);
@@ -820,7 +819,6 @@ export function createContextMenuControllerApi({
                 if (group.collapsed || group.id === currentGroup?.id) continue;
                 addItem({ label: `加入分组「${group.title}」`, action: 'add-note-to-group', targetGroupId: group.id });
             }
-            addDivider();
             addHeader('便签颜色');
             for (const token of orgApi.COLORS) {
                 const suffix = note.color === token ? ' ✓' : '';
@@ -830,7 +828,6 @@ export function createContextMenuControllerApi({
                     color: token
                 });
             }
-            addDivider();
             addItem({ label: '删除便签', action: 'delete-note', danger: true });
             container.style.display = 'block';
             return;
@@ -841,7 +838,6 @@ export function createContextMenuControllerApi({
                 ? Array.from(state.selectedNodes)
                 : (state.contextMenuNodeId ? [state.contextMenuNodeId] : []);
             if (selectedIds.length > 0) {
-                addHeader('分组组织');
                 addItem({ label: '创建节点分组 (Ctrl+G)', action: 'create-group-from-selection' });
                 if (getBlueprintApi?.()) {
                     addItem({ label: '保存为工作流片段...', action: 'save-selection-blueprint' });
@@ -863,18 +859,15 @@ export function createContextMenuControllerApi({
         }
 
         // Blank canvas context menu
-        addHeader('画布组织');
-        addItem({ label: '新建注释便签', action: 'create-note' });
-        addItem({ label: '新建节点分组', action: 'create-empty-group' });
+        addItem({ label: '注释便签', action: 'create-note' });
+        addItem({ label: '新建分组', action: 'create-empty-group' });
         const blueprintApi = getBlueprintApi?.();
         if (blueprintApi) {
             const cachedBlueprints = blueprintApi.getCachedBlueprints?.() || [];
-            addDivider();
-            addHeader('工作流片段');
             for (const bp of cachedBlueprints.slice(0, 5)) {
                 addItem({ label: `插入片段：${bp.name}`, action: 'insert-blueprint', blueprintId: bp.id });
             }
-            addItem({ label: '打开工作流片段库...', action: 'open-blueprint-library' });
+            addItem({ label: '片段库', action: 'open-blueprint-library' });
         }
         addDivider();
         container.style.display = 'block';

@@ -494,20 +494,12 @@
 }
 
 /* 右键菜单内颜色圆点 */
-.context-org-color-swatch {
-    display: inline-block;
-    width: 10px;
-    height: 10px;
-    border-radius: 999px;
-    margin-right: 6px;
-    vertical-align: middle;
-}
-.context-org-color-swatch[data-org-color="neutral"] { background: var(--org-tone-neutral); }
-.context-org-color-swatch[data-org-color="blue"]    { background: var(--org-tone-blue); }
-.context-org-color-swatch[data-org-color="teal"]    { background: var(--org-tone-teal); }
-.context-org-color-swatch[data-org-color="amber"]   { background: var(--org-tone-amber); }
-.context-org-color-swatch[data-org-color="rose"]    { background: var(--org-tone-rose); }
-.context-org-color-swatch[data-org-color="violet"]  { background: var(--org-tone-violet); }
+.context-org-color-swatch[data-org-color="neutral"] { fill: var(--org-tone-neutral); }
+.context-org-color-swatch[data-org-color="blue"]    { fill: var(--org-tone-blue); }
+.context-org-color-swatch[data-org-color="teal"]    { fill: var(--org-tone-teal); }
+.context-org-color-swatch[data-org-color="amber"]   { fill: var(--org-tone-amber); }
+.context-org-color-swatch[data-org-color="rose"]    { fill: var(--org-tone-rose); }
+.context-org-color-swatch[data-org-color="violet"]  { fill: var(--org-tone-violet); }
 
 @media (prefers-reduced-motion: reduce) {
     .canvas-group,

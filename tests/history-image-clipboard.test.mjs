@@ -15,6 +15,7 @@ test('history image right click offers copy and invokes the current image source
     };
     const action = {
         className: '', style: {}, setAttribute() {},
+        insertAdjacentHTML(position, html) { this.icon = html; },
         addEventListener(type, handler) { listeners.set(type, handler); }
     };
     const documentRef = {
@@ -24,6 +25,7 @@ test('history image right click offers copy and invokes the current image source
     };
     const contextMenu = createHistoryImageContextMenu({ documentRef, windowRef: { innerWidth: 800, innerHeight: 600, setTimeout() {} } });
     contextMenu.open({ clientX: 20, clientY: 30 }, () => copied.push('full-image'));
+    assert.match(action.icon, /<svg.*<path/);
     assert.equal(action.textContent, '复制图片');
     listeners.get('pointerdown')({ preventDefault() {}, stopPropagation() {} });
     assert.deepEqual(copied, ['full-image']);

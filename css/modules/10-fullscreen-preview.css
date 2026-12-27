@@ -171,25 +171,13 @@
 .fullscreen-image-context-menu {
     position: fixed;
     z-index: 12;
-    padding: 4px;
+    --menu-text: white;
+    --menu-hover-bg: rgba(255, 255, 255, 0.12);
+    padding: 3px;
     border: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: 8px;
     background: rgba(20, 20, 24, 0.94);
     box-shadow: 0 12px 30px rgba(0, 0, 0, 0.38);
-}
-
-.fullscreen-image-copy-menu-item {
-    padding: 8px 12px;
-    border: 0;
-    border-radius: 5px;
-    background: transparent;
-    color: white;
-    font: inherit;
-    cursor: pointer;
-}
-
-.fullscreen-image-copy-menu-item:hover {
-    background: rgba(255, 255, 255, 0.12);
 }
 
 .fullscreen-img-wrapper {

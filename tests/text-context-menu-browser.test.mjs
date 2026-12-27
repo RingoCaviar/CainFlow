@@ -33,6 +33,9 @@ test('text context menu edits and copies text across modals and modeless editors
             field.setSelectionRange(6, 10);
         })()`);
         await open('#menu-field');
+        assert.equal(await app.evaluate(`[...${menu}.querySelectorAll('button')].every((row, index) =>
+            row.querySelector('svg') && row.offsetHeight <= 28 &&
+            (getComputedStyle(row, '::before').height === '1px') === (index > 0))`), true);
         assert.equal(await app.evaluate(`${menu}?.getAttribute('role')`), 'menu');
         assert.equal(await app.evaluate('document.activeElement.id'), 'menu-field');
         assert.equal(await app.evaluate(`(() => {

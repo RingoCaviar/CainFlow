@@ -1,6 +1,7 @@
 /**
  * Renders the video-only history-card action menu.
  */
+import { prependMenuIcon } from '../ui/context-menu-icons.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 import { leaveMenu, positionMenuAt } from '../ui/menu-motion.js';
 export function createHistoryVideoContextMenu({ documentRef = document, windowRef = window }) {
@@ -30,6 +31,7 @@ export function createHistoryVideoContextMenu({ documentRef = document, windowRe
         const action = documentRef.createElement('div');
         action.className = 'context-menu-item';
         action.textContent = '重新生成缩略图';
+        prependMenuIcon(action, 'refresh');
         action.setAttribute('role', 'menuitem');
         action.tabIndex = 0;
         const runRegeneration = async () => {
@@ -38,6 +40,7 @@ export function createHistoryVideoContextMenu({ documentRef = document, windowRe
             action.classList.add('is-disabled');
             action.setAttribute('aria-disabled', 'true');
             action.textContent = '正在生成缩略图…';
+            prependMenuIcon(action, 'refresh');
             await regenerate();
             close();
         };
