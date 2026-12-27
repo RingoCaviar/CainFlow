@@ -493,6 +493,7 @@
     "tests/image-preview-retained-media.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
     "tests/image-preview-retention-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "sources": ["js/features/ui/image-first-canvas.js", "js/features/media/image-display-input-state.js"]},
     "tests/image-processing-parameter-state.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
+    "tests/image-resize-pipeline-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "sources": ["js/app/create-app-context.js", "js/features/media/media-utils.js", "js/features/media/image-resize-cache.js"]},
     "tests/image-processing-settings.test.mjs": {"tier": "fast", "groups": ["settings", "media", "nodes"]},
     "tests/image-reference-projection.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
     "tests/image-result-batch-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "sources": ["js/nodes/image-node-results.js", "js/nodes/node-media-aspect.js"]},

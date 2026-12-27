@@ -1533,7 +1533,9 @@ export function createMediaControllerApi({
             }
             markNodeImageAssetPending(node, workflowId ? null : nodeId, 1);
             renderColorResetResult(nodeId, result);
-            if (options.cascade !== false) await refreshDependentImageResizePreviews(nodeId, options);
+            if (options.cascade !== false) {
+                await refreshDependentImageResizePreviews(nodeId, { ...options, sourceImage: result.dataUrl });
+            }
             const previousWrite = node.colorResetAssetWrite || Promise.resolve();
             node.colorResetAssetWrite = previousWrite
                 .catch(() => false)
@@ -2248,7 +2250,7 @@ export function createMediaControllerApi({
         }
     }
 
-    async function refreshDependentImageResizePreviews(sourceNodeId, options = {}, visited = new Set()) {
+    async function refreshDependentImageResizePreviews(sourceNodeId, options = {}, visited = options.visited ?? new Set()) {
         if (visited.has(sourceNodeId)) return;
         visited.add(sourceNodeId);
 
@@ -2281,14 +2283,16 @@ export function createMediaControllerApi({
                 continue;
             }
 
-            if (node.type === 'ImageResize') {
-                await refreshImageResizePreview(nodeId, { ...options, sourceImage: processingSourceImage, cascade: false });
-                await refreshDependentImageResizePreviews(nodeId, options, visited);
-                continue;
-            }
-            if (node.type === 'ColorReset') {
-                await refreshColorResetPreview(nodeId, { ...options, sourceImage: processingSourceImage, cascade: false });
-                await refreshDependentImageResizePreviews(nodeId, options, visited);
+            if (node.type === 'ImageResize' || node.type === 'ColorReset') {
+                if (visited.has(nodeId)) continue;
+                const refresh = node.type === 'ImageResize' ? refreshImageResizePreview : refreshColorResetPreview;
+                const result = await refresh(nodeId, { ...options, sourceImage: processingSourceImage, cascade: false });
+                // An explicit source belongs to this edge only. Never send it
+                // past a transform, or revive an obsolete preview downstream.
+                if (getNodeById(nodeId) !== node || (!result && processingSourceImage)) continue;
+                await refreshDependentImageResizePreviews(nodeId, {
+                    ...options, sourceImage: result?.dataUrl ?? null
+                }, visited);
                 continue;
             }
 
@@ -2320,7 +2324,9 @@ export function createMediaControllerApi({
             }
             if (node.type === 'ImageMerge') {
                 await syncImageMergeNode(nodeId);
-                await refreshDependentImageResizePreviews(nodeId, options, visited);
+                const merged = { ...options };
+                delete merged.sourceImage;
+                await refreshDependentImageResizePreviews(nodeId, merged, visited);
                 continue;
             }
 
@@ -2330,36 +2336,40 @@ export function createMediaControllerApi({
         }
     }
 
+    async function refreshImageChains(nodeIds, refresh) {
+        const candidates = new Set(nodeIds);
+        const downstream = new Set();
+        for (const { from, to } of state.connections) {
+            if (candidates.has(from.nodeId) && (['image', 'imageA', 'imageB'].includes(to.port) || /^image_\d+$/.test(to.port))) {
+                downstream.add(to.nodeId);
+            }
+        }
+        // Start upstream regardless of creation order. Separate traversals
+        // let a compare/merge update again when another input becomes ready.
+        const refreshed = new Set();
+        const roots = nodeIds.filter(id => !downstream.has(id));
+        for (const nodeId of [...roots, ...nodeIds]) {
+            if (refreshed.has(nodeId)) continue;
+            const visited = new Set();
+            await refresh(nodeId, visited);
+            refreshed.add(nodeId);
+            for (const id of visited) refreshed.add(id);
+        }
+    }
+
     async function refreshAllImageResizePreviews(options = {}) {
         const processingTypes = ['ImageResize', 'ColorReset', 'ImageCompare', 'ImageMerge'];
-        const imageResizeNodes = Array.from(state.nodes.values()).filter(node => processingTypes.includes(node.type));
-        const refresh = async nodeId => {
+        const nodeIds = Array.from(state.nodes.values()).filter(node => processingTypes.includes(node.type)).map(node => node.id);
+        await refreshImageChains(nodeIds, async (nodeId, visited) => {
+            const pass = { ...options, visited };
             const type = getNodeById(nodeId)?.type;
             if (type === 'ImageCompare' || type === 'ImageMerge') {
                 if (type === 'ImageMerge') await syncImageMergeNode(nodeId);
                 else await syncImageCompareNode(nodeId);
-                await refreshDependentImageResizePreviews(nodeId, options);
-            } else if (type === 'ColorReset') await refreshColorResetPreview(nodeId, options);
-            else await refreshImageResizePreview(nodeId, options);
-        };
-        const roots = [];
-        const rest = [];
-
-        imageResizeNodes.forEach((node) => {
-            const incoming = state.connections.find((conn) => conn.to.nodeId === node.id && (['image', 'imageA', 'imageB'].includes(conn.to.port) || /^image_\d+$/.test(conn.to.port)));
-            const upstream = incoming ? getNodeById(incoming.from.nodeId) : null;
-            if (!incoming || !upstream || !processingTypes.includes(upstream.type)) roots.push(node.id);
-            else rest.push(node.id);
+                await refreshDependentImageResizePreviews(nodeId, pass);
+            } else if (type === 'ColorReset') await refreshColorResetPreview(nodeId, pass);
+            else await refreshImageResizePreview(nodeId, pass);
         });
-
-        const refreshed = new Set();
-        for (const nodeId of roots) {
-            await refresh(nodeId);
-            refreshed.add(nodeId);
-        }
-        for (const nodeId of rest) {
-            if (!refreshed.has(nodeId)) await refresh(nodeId);
-        }
         for (const node of state.nodes.values()) {
             if (node.type !== 'ImagePreview') continue;
             const incoming = state.connections.find(connection => connection.to?.nodeId === node.id && connection.to.port === 'image');
@@ -2390,15 +2400,18 @@ export function createMediaControllerApi({
             ))
             .map((node) => node.id);
 
-        for (const nodeId of sourceNodeIds) {
-            await refreshDependentImageResizePreviews(nodeId, options);
-        }
+        await refreshImageChains(sourceNodeIds, (nodeId, visited) =>
+            refreshDependentImageResizePreviews(nodeId, options, visited));
         scheduleDisplayImageMemorySweep({ restoreLimit: displayImageMemoryManager.maxRestorePerSweep });
     }
 
     async function refreshImageResizePreview(nodeId, options = {}) {
         const node = getNodeById(nodeId);
         if (!node || node.type !== 'ImageResize') return null;
+        if (node.resizePreviewTimer != null) {
+            windowRef.clearTimeout(node.resizePreviewTimer);
+            node.resizePreviewTimer = null;
+        }
         node.data = node.data || {};
         const workflowId = getActiveWorkflowId();
         const token = (node.resizePreviewToken || 0) + 1;
@@ -2469,7 +2482,7 @@ export function createMediaControllerApi({
             scheduleDisplayImageMemorySweep({ delayMs: displayImageMemoryManager.releaseGraceMs });
 
             if (options.cascade !== false) {
-                await refreshDependentImageResizePreviews(nodeId, options);
+                await refreshDependentImageResizePreviews(nodeId, { ...options, sourceImage: result.dataUrl });
             }
             return result;
         } catch (error) {
@@ -2913,6 +2926,7 @@ export function createMediaControllerApi({
             if (!canEditProcessingNode(node)) return;
             if (node.resizePreviewTimer) windowRef.clearTimeout(node.resizePreviewTimer);
             node.resizePreviewTimer = windowRef.setTimeout(() => {
+                node.resizePreviewTimer = null;
                 if (canEditProcessingNode(node)) void refreshImageResizePreview(id);
             }, delay);
         };
@@ -2938,9 +2952,10 @@ export function createMediaControllerApi({
             persistControls();
             queuePreviewRefresh();
         });
-        scaleInput?.addEventListener('change', () => {
-            if (canEditProcessingNode(node)) void refreshImageResizePreview(id);
-        });
+        const flushSliderPreview = () => {
+            if (node.resizePreviewTimer != null && canEditProcessingNode(node)) void refreshImageResizePreview(id);
+        };
+        scaleInput?.addEventListener('change', flushSliderPreview);
 
         qualityInput?.addEventListener('input', () => {
             if (!canEditProcessingNode(node)) return;
@@ -2949,9 +2964,7 @@ export function createMediaControllerApi({
             persistControls();
             queuePreviewRefresh();
         });
-        qualityInput?.addEventListener('change', () => {
-            if (canEditProcessingNode(node)) void refreshImageResizePreview(id);
-        });
+        qualityInput?.addEventListener('change', flushSliderPreview);
 
         updateRangeProgress(scaleInput);
         updateRangeProgress(qualityInput);

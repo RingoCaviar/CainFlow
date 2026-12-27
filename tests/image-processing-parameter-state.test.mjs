@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readColorResetConfig } from '../js/features/media/color-reset-config.js';
 import { createMediaControllerApi } from '../js/features/media/media-controller.js';
+import { createMediaUtils } from '../js/features/media/media-utils.js';
 
 function element(value = '') {
     const listeners = new Map();
@@ -157,5 +158,99 @@ test('dependent processing previews consume the first source image while preserv
         await api.refreshDependentImageResizePreviews(source.id);
         assert.equal(received.length, 1, 'a known missing original never falls back to its displayed batch item');
     }
+});
+
+function resizeChain() {
+    const calls = [];
+    const input = 'data:image/png;base64,initial';
+    const transform = suffix => async source => {
+        calls.push(source);
+        return { dataUrl: source + suffix, outputFormat: 'image/png', outputWidth: 50, outputHeight: 30 };
+    };
+    const context = harness('ImageResize', {}, { 'resize-mode': 'scale', 'scale-percent': '80', quality: '90' }, {
+        resizeImageData: transform('R'), processColorResetImage: transform('C')
+    });
+    const { state } = context;
+    state.nodes.set('source', { id: 'source', type: 'ImageGenerate', data: { imageList: [input] } });
+    state.nodes.set('color', { id: 'color', type: 'ColorReset', data: {} });
+    state.nodes.set('last', { id: 'last', type: 'ImageResize', data: {} });
+    for (const [from, to] of [['source', 'process'], ['process', 'color'], ['color', 'last']]) {
+        state.connections.push({ from: { nodeId: from, port: 'image' }, to: { nodeId: to, port: 'image' } });
+    }
+    return { ...context, calls, input };
+}
+
+test('resize and color cascades forward each actual output once, including runtime and restore passes', async () => {
+    const { api, calls, input, state } = resizeChain();
+    const runtime = input + 'new';
+    await api.refreshDependentImageResizePreviews('source', { sourceImage: runtime });
+    assert.deepEqual(calls, [runtime, runtime + 'R', runtime + 'RC']);
+    assert.equal(state.nodes.get('last').data.image, runtime + 'RCR');
+    for (const run of [api.refreshAllImageResizePreviews, api.refreshAllRecoverableMediaNodes]) {
+        calls.length = 0;
+        await run();
+        assert.deepEqual(calls, [input, input + 'R', input + 'RC']);
+    }
+});
+
+test('releasing a resize slider consumes the pending refresh and never replays a completed debounce', async () => {
+    for (const field of ['scale-percent', 'quality']) {
+        const { api, node, root, timers, controls, calls } = resizeChain();
+        api.setupImageResize(node.id, root);
+        const slider = controls.get('#process-' + field);
+        slider.value = '48';
+        await slider.fire('input');
+        await slider.fire('change');
+        assert.equal(node.resizePreviewTimer, null);
+        assert.equal(timers.size, 0);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(calls.length, 3);
+        slider.value = '45';
+        await slider.fire('input');
+        timers.get(node.resizePreviewTimer)();
+        await slider.fire('change');
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(calls.length, 6);
+    }
+});
+
+test('a late resize cannot start another cascade or replace the latest node output', async () => {
+    let finish;
+    const { api, node } = harness('ImageResize', {}, {}, {
+        resizeImageData: source => source.endsWith('old')
+            ? new Promise(resolve => { finish = resolve; })
+            : Promise.resolve({ dataUrl: source })
+    });
+    const current = 'data:image/png;base64,new';
+    const old = api.refreshImageResizePreview(node.id, { sourceImage: 'data:image/png;base64,old' });
+    await api.refreshImageResizePreview(node.id, { sourceImage: current });
+    finish({ dataUrl: 'data:image/png;base64,late' });
+    assert.equal(await old, null);
+    assert.equal(node.data.image, current);
+});
+
+test('resize retries failed reads and bounds retained images without caching mutable URLs', async () => {
+    let loads = 0;
+    class ImageStub {
+        set src(url) {
+            if (++loads === 1) return this.onerror();
+            this.naturalWidth = this.naturalHeight = url.endsWith('large') ? 8192 : 32;
+            this.onload();
+        }
+    }
+    const utils = createMediaUtils({ documentRef: {}, imageCtor: ImageStub, fileReaderCtor: class {} });
+    const source = 'data:image/png;base64,input';
+    assert.equal(await utils.getImageResolution(source), '');
+    assert.equal(await utils.getImageResolution(source), '32 × 32');
+    assert.equal((await utils.resizeImageData(source, { mode: 'scale', scalePercent: 100 })).dataUrl, source);
+    assert.equal(loads, 2);
+    for (const url of ['blob:temporary', source + 'large']) {
+        await utils.getImageResolution(url);
+        await utils.getImageResolution(url);
+    }
+    assert.equal(loads, 6);
+    for (let i = 0; i < 8; i++) await utils.getImageResolution(source + i);
+    await utils.getImageResolution(source);
+    assert.equal(loads, 15);
 });
 

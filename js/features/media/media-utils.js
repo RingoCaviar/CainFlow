@@ -2,6 +2,7 @@
  * 提供图片处理相关的基础工具，例如分辨率读取、自动缩放与 dataURL 转 Blob。
  */
 import { normalizeColorResetConfig } from './color-reset-config.js';
+import { createImageResizeCache } from './image-resize-cache.js';
 export { normalizeColorResetConfig } from './color-reset-config.js';
 
 function median(values) {
@@ -157,6 +158,7 @@ export function applyColorResetToPixels(pixelData, options = {}) {
 
 export function createMediaUtils({
     getImageMaxPixels,
+    useGpuCanvas = () => true,
     documentRef = document,
     imageCtor = Image,
     blobCtor = Blob,
@@ -165,8 +167,10 @@ export function createMediaUtils({
     atobRef = atob,
     mathRef = Math
 }) {
+    const resizeCache = createImageResizeCache();
+
     function loadImageInfo(dataUrl) {
-        return new Promise((resolve) => {
+        return resizeCache.reuse(dataUrl, '', () => new Promise((resolve) => {
             const img = new imageCtor();
             img.onload = () => resolve({
                 width: img.naturalWidth,
@@ -175,16 +179,12 @@ export function createMediaUtils({
             });
             img.onerror = () => resolve(null);
             img.src = dataUrl;
-        });
+        }));
     }
 
-    function getImageResolution(dataUrl) {
-        return new Promise((resolve) => {
-            const img = new imageCtor();
-            img.onload = () => resolve(`${img.naturalWidth} × ${img.naturalHeight}`);
-            img.onerror = () => resolve('');
-            img.src = dataUrl;
-        });
+    async function getImageResolution(dataUrl) {
+        const info = await loadImageInfo(dataUrl);
+        return info ? `${info.width} × ${info.height}` : '';
     }
 
     function detectImageMime(dataUrl) {
@@ -204,9 +204,9 @@ export function createMediaUtils({
         if (typeof dataUrl !== 'string') return 0;
         const commaIndex = dataUrl.indexOf(',');
         if (commaIndex === -1) return 0;
-        const base64 = dataUrl.slice(commaIndex + 1);
-        const padding = (base64.match(/=+$/) || [''])[0].length;
-        return mathRef.max(0, mathRef.floor((base64.length * 3) / 4) - padding);
+        const length = dataUrl.length - commaIndex - 1;
+        const padding = dataUrl.endsWith('==') ? 2 : dataUrl.endsWith('=') ? 1 : 0;
+        return mathRef.max(0, mathRef.floor((length * 3) / 4) - padding);
     }
 
     function normalizeDimension(value, fallback) {
@@ -240,7 +240,11 @@ export function createMediaUtils({
             };
         }
 
-        const { width: originalWidth, height: originalHeight, image } = info;
+        return resizeLoadedImage(dataUrl, info, options);
+    }
+
+    async function resizeLoadedImage(dataUrl, info, options) {
+        const { width: originalWidth, height: originalHeight } = info;
         const originalFormat = detectOutputFormat(dataUrl);
         const outputFormat = options.format || originalFormat;
         const isQualityFormat = outputFormat === 'image/jpeg' || outputFormat === 'image/webp';
@@ -299,27 +303,43 @@ export function createMediaUtils({
             };
         }
 
-        const canvas = documentRef.createElement('canvas');
-        canvas.width = outputWidth;
-        canvas.height = outputHeight;
-        const ctx = canvas.getContext('2d');
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(image, 0, 0, outputWidth, outputHeight);
+        const draw = () => {
+            const canvas = documentRef.createElement('canvas');
+            canvas.width = outputWidth;
+            canvas.height = outputHeight;
+            const ctx = canvas.getContext('2d');
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(info.image, 0, 0, outputWidth, outputHeight);
+            return canvas;
+        };
 
-        const resizedData = isQualityFormat
-            ? canvas.toDataURL(outputFormat, outputQuality)
-            : canvas.toDataURL(outputFormat);
+        const key = JSON.stringify([outputWidth, outputHeight, outputFormat, outputQuality]);
+        const encoded = await resizeCache.reuse(dataUrl, key, async () => {
+            // Quality changes only need a new encode. Keep this drawing surface
+            // read-only, and use the actual encoded image at node boundaries:
+            // GPU resampling of a canvas can differ from sampling an image.
+            const canvas = isQualityFormat && useGpuCanvas()
+                ? await resizeCache.reuse(dataUrl, `canvas:${outputWidth}x${outputHeight}`, draw)
+                : draw();
+            // On GPU-backed Chromium canvases, toBlob can change semi-transparent
+            // WebP colors compared with the established toDataURL encoder.
+            const blob = outputFormat !== 'image/webp' && canvas.toBlob
+                ? await new Promise(resolve => canvas.toBlob(resolve, outputFormat, outputQuality ?? undefined))
+                : null;
+            const url = blob ? await blobToDataUrl(blob) : canvas.toDataURL(outputFormat, outputQuality ?? undefined);
+            if (!url || url === 'data:,') throw new Error('缩放图片编码失败');
+            return { dataUrl: url, estimatedBytes: blob?.size ?? estimateDataUrlSize(url) };
+        });
 
         return {
-            dataUrl: resizedData,
+            ...encoded,
             originalWidth,
             originalHeight,
             outputWidth,
             outputHeight,
             outputFormat,
             outputQuality,
-            estimatedBytes: estimateDataUrlSize(resizedData),
             reusedSource: false
         };
     }
@@ -384,7 +404,7 @@ export function createMediaUtils({
             return { data: dataUrl, resized: false, originalRes: `${width}x${height}` };
         }
 
-        const result = await resizeImageData(dataUrl, { maxTotalPixels });
+        const result = await resizeLoadedImage(dataUrl, info, { maxTotalPixels });
         return {
             data: result.dataUrl,
             resized: true,

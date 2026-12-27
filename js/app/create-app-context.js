@@ -24,6 +24,7 @@ export function createAppContext({
     const indexedDbApi = createDiskStorageApi(() => state);
     const mediaUtils = createMediaUtils({
         getImageMaxPixels: () => state.imageMaxPixels,
+        useGpuCanvas: () => state.canvasGpuAccelerationEnabled !== false,
         documentRef
     });
     const uiUtils = createUiUtils({
