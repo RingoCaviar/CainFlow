@@ -274,7 +274,6 @@ export function createCanvasOrgControllerApi({
 
         const collapseBtn = el.querySelector('[data-group-action="toggle-collapse"]');
         if (collapseBtn) {
-            collapseBtn.textContent = group.collapsed ? '▸' : '▾';
             collapseBtn.title = group.collapsed ? '展开分组' : '折叠分组';
             collapseBtn.setAttribute('aria-label', group.collapsed ? '展开分组' : '折叠分组');
             collapseBtn.setAttribute('aria-expanded', String(!group.collapsed));
@@ -342,10 +341,11 @@ export function createCanvasOrgControllerApi({
                 <span class="canvas-group-color-dot" aria-hidden="true"></span>
                 <span class="canvas-group-title"></span>
                 <span class="canvas-group-meta"></span>
-                <div class="canvas-group-actions">
-                    <button type="button" class="canvas-group-btn" data-group-action="run" title="只运行该分组" aria-label="只运行该分组">▶</button>
-                    <button type="button" class="canvas-group-btn" data-group-action="toggle-collapse" title="折叠分组" aria-label="折叠分组">▾</button>
-                </div>
+                <button type="button" class="canvas-group-btn" data-group-action="toggle-collapse" title="折叠分组" aria-label="折叠分组">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                </button>
             </div>
             <div class="canvas-group-collapsed-summary">
                 <span class="canvas-group-collapsed-badges"></span>
@@ -358,16 +358,9 @@ export function createCanvasOrgControllerApi({
 
         const header = el.querySelector('.canvas-group-header');
         const titleEl = el.querySelector('.canvas-group-title');
-        const runBtn = el.querySelector('[data-group-action="run"]');
         const collapseBtn = el.querySelector('[data-group-action="toggle-collapse"]');
         const resizeHandle = el.querySelector('.canvas-group-resize-handle');
         resizeHandle.title = '调整边框越过节点或便签中心时，松开加入或移出分组';
-
-        runBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
-        runBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            runGroupOnly(group.id);
-        });
 
         collapseBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
         collapseBtn.addEventListener('click', (e) => {

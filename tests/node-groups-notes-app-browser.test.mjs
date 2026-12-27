@@ -331,6 +331,8 @@ test('collapse read-only boundary wires, copy semantics, ungroup vs confirm dele
         ]
     }, async app => {
         await app.waitFor("document.querySelectorAll('#groups-layer .canvas-group').length === 2");
+        assert.deepEqual(await app.evaluate(`[...document.querySelectorAll('#grp_main .canvas-group-header button')]
+            .map(button => button.dataset.groupAction)`), ['toggle-collapse']);
 
         // 1. Collapse grp_main -> hides internal nodes/notes/connections, routes boundary wire read-only
         await app.evaluate("document.querySelector('#grp_main [data-group-action=\"toggle-collapse\"]').click()");
@@ -365,7 +367,10 @@ test('collapse read-only boundary wires, copy semantics, ungroup vs confirm dele
         assert.equal(frozenCount, 1, 'copied frozen member must reset to active');
 
         // 3. Run grp_missing -> external upstream ext_empty_chat has no result -> explicit error on g_need_ext without running ext_empty_chat
-        await app.evaluate("document.querySelector('#grp_missing [data-group-action=\"run\"]').click()");
+        await app.evaluate(`
+            document.querySelector('#grp_missing .canvas-group-header').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 }));
+            document.querySelector('[data-org-action="run-group"][data-org-group-id="grp_missing"]').click();
+        `);
         await app.waitFor("document.getElementById('modal-error')?.classList.contains('active') && document.getElementById('error-modal-msg')?.textContent.includes('组外上游')", 15000);
         assert.equal(await app.evaluate("document.getElementById('ext_empty_chat').classList.contains('running')"), false);
         // Close error modal so canvas shortcuts are active again

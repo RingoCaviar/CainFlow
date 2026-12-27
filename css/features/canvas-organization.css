@@ -195,14 +195,8 @@
     background: color-mix(in srgb, var(--bg-card) 65%, transparent);
 }
 
-.canvas-group-actions {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    flex: 0 0 auto;
-}
-
 .canvas-group-btn {
+    flex: 0 0 auto;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -216,6 +210,10 @@
     cursor: pointer;
     font-size: 12px;
     line-height: 1;
+}
+
+.canvas-group-btn[aria-expanded="false"] svg {
+    transform: rotate(-90deg);
 }
 
 .canvas-group-btn:hover {

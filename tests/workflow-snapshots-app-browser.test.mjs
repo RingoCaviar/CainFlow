@@ -151,7 +151,10 @@ test('current workflow running blocks original recovery while allowing snapshot 
         await app.evaluate("document.getElementById('snapshot-name').value='Running milestone'; document.getElementById('btn-create-snapshot').click()");
         await app.waitFor("document.querySelectorAll('#workflow-snapshot-list article').length === 1");
         await app.evaluate("document.getElementById('btn-close-workflow-snapshots').click()");
-        await app.evaluate("document.querySelector('#group [data-group-action=run]').click()");
+        await app.evaluate(`
+            document.querySelector('#group .canvas-group-header').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 }));
+            document.querySelector('[data-org-action="run-group"][data-org-group-id="group"]').click();
+        `);
         await app.waitFor("window.snapshotRequestPending === true");
         assert.equal(await app.evaluate(`(() => {
             document.getElementById('btn-workflow-snapshots').click();
