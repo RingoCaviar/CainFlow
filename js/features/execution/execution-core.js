@@ -1,3 +1,4 @@
+import { canvasImageSaveError } from './image-recovery.js';
 import { isUncertainDelivery, linkModelDiagnostics, parseMediaResponse, requestAccess, requestMedia, saveMediaResponse, checkMediaRejection } from './provider-access.js';
 import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl } from '../workflow/file-import.js';
 import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileMime, modelFileRejection, prepareModelFileAttachments, previewFileAttachments } from './model-file-attachments.js';
@@ -388,22 +389,20 @@ export function createExecutionCoreApi({
             node.activeMediaOperationIds = node.activeMediaOperationIds || new Set();
             node.activeMediaOperationIds.add(operationId);
         }
-        const reportSaveFailure = () => {
+        const reportSaveFailure = cause => {
             if (node.data?.imageAssetSaveToken !== token || state.nodes.get(node.id) !== node) return;
             markNodeImageAssetFailed(node, token);
-            imageAssetSaveFailures.set(node, {
-                runOperationId,
-                error: new Error('图片已生成，但本地媒体保存失败，请重试。')
-            });
-            showToast('图片已生成，但本地保存失败；关闭应用后可能无法恢复', 'warning');
-            addLog('warning', '生成图片保存失败', '图片结果未能写入本地媒体存储，请检查存储空间并重新保存。', { nodeId: node.id });
+            const error = canvasImageSaveError(cause);
+            imageAssetSaveFailures.set(node, { runOperationId, error });
+            showToast(error.message + '请在关闭应用前恢复保存。', 'warning');
+            addLog('warning', '生成图片保存失败', error.message, { nodeId: node.id, code: error.code });
         };
         const saveTask = async () => {
             const mediaAssets = imageList.length > 1 && workflowId
-                ? await saveWorkflowNodeMediaAssets(imageList, workflowId, node.id, operationId)
+                ? await saveWorkflowNodeMediaAssets(imageList, workflowId, node.id, operationId, { requireReceipt: true })
                 : [];
             const mediaAsset = imageList.length === 1 && workflowId
-                ? await saveWorkflowNodeMediaAsset(imageList[0], workflowId, node.id, operationId)
+                ? await saveWorkflowNodeMediaAsset(imageList[0], workflowId, node.id, operationId, { requireReceipt: true })
                 : null;
             if (workflowId && !mediaAsset?.asset_key && (mediaAssets.length !== imageList.length
                 || mediaAssets.some(asset => !asset?.asset_key))) {
@@ -1094,30 +1093,28 @@ export function createExecutionCoreApi({
         throw new Error(`视频已生成，但下载失败。${reasons ? `原因：${reasons}` : ''}`);
     }
 
-    function getImageGenerationError(apiCfg, result, modelCfg) {
+    function missingImageCode(apiCfg, result, modelCfg) {
         if (getEffectiveProtocol(modelCfg, apiCfg) === 'google') {
             const candidate = result?.candidates?.[0];
             const parts = candidate?.content?.parts || [];
-            const hasTextOnlyResponse = parts.length > 0 && parts.every((part) => typeof part?.text === 'string' && !(part?.inlineData || part?.inline_data)?.data);
+            const hasTextOnlyResponse = Array.isArray(parts) && parts.length > 0 && parts.every((part) => typeof part?.text === 'string' && !(part?.inlineData || part?.inline_data)?.data);
             if (candidate?.finishReason) {
                 const finishReason = candidate.finishReason;
-                if (finishReason === 'STOP' && hasTextOnlyResponse) return '模型已正常结束，但这次只返回了文本，没有返回图片。通常是当前模型或中转线路不支持图片输出，或本次请求被当成了文本生成。';
-                if (finishReason === 'SAFETY') return '内容被安全过滤器拦截（可能包含违规提示词或敏感动作）';
-                if (finishReason === 'RECITATION') return '生成内容由于版权保护被拦截';
+                if (finishReason === 'STOP' && hasTextOnlyResponse) return 'image_text_only';
+                if (finishReason === 'SAFETY') return 'image_safety';
+                if (finishReason === 'RECITATION') return 'image_recitation';
             }
             const blockReason = result?.promptFeedback?.blockReason || result?.promptFeedback?.gemini_block_reason || result?.gemini_block_reason;
-            if (blockReason) {
-                return blockReason === 'SAFETY'
-                    ? '请求因违反安全策略被系统拦截（SAFETY）'
-                    : '请求已被屏蔽';
-            }
+            if (blockReason) return blockReason === 'SAFETY' ? 'image_safety' : 'image_blocked';
         }
 
-        return 'API 未返回图片数据';
+        return 'no_image_in_response';
     }
 
-    function missingImageResponse(apiCfg, result, modelCfg) {
-        return Object.assign(new Error(getImageGenerationError(apiCfg, result, modelCfg)), { delivery: 'response_received' });
+    function missingImageResponse(apiCfg, result, modelCfg, status) {
+        return Object.assign(new Error('API 未返回图片数据'), {
+            delivery: 'response_received', status, code: missingImageCode(apiCfg, result, modelCfg)
+        });
     }
 
     function normalizeRunOptions(runInput = null) {
@@ -2782,7 +2779,7 @@ export function createExecutionCoreApi({
                             } else {
                                 result = await parseJsonResponseOrThrow(response, { apiCfg, modelCfg, url, requestBody: loggedRequestBody });
                             }
-                            if (!result) throw missingImageResponse(apiCfg, result, modelCfg);
+                            if (!result) throw missingImageResponse(apiCfg, result, modelCfg, response.status);
 
                                 const imageResult = extractImageResult(apiCfg, result, modelCfg, requestBody.output_format);
                                 if (imageResult?.recovered) {
@@ -2794,7 +2791,7 @@ export function createExecutionCoreApi({
                                     });
                                 }
                                 if (!imageResult?.dataUrl && !imageResult?.url) {
-                                    throw missingImageResponse(apiCfg, result, modelCfg);
+                                    throw missingImageResponse(apiCfg, result, modelCfg, response.status);
                                 }
 
                             if (protocol === 'seedream') seedreamMetadata[nextGenerationIndex - 1] = seedreamResultMetadata(result, response.headers);
@@ -2967,7 +2964,7 @@ export function createExecutionCoreApi({
                             url,
                             requestBody: loggedRequestBody
                         });
-                        if (!result) throw missingImageResponse(apiCfg, result, modelCfg);
+                        if (!result) throw missingImageResponse(apiCfg, result, modelCfg, response.status);
 
                         const imageResult = extractImageResult(apiCfg, result, modelCfg, requestBody.output_format);
                         if (imageResult?.recovered) {
@@ -2979,7 +2976,7 @@ export function createExecutionCoreApi({
                                 });
                         }
                         if (!imageResult?.dataUrl && !imageResult?.url) {
-                            throw missingImageResponse(apiCfg, result, modelCfg);
+                            throw missingImageResponse(apiCfg, result, modelCfg, response.status);
                         }
 
                         return linkModelDiagnostics({ imageResult,

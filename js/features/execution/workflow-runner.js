@@ -1,6 +1,6 @@
 import { interruptTask, publishTask, submittedTasks } from './media-task-runtime.js';
 import { isUncertainDelivery } from './provider-access.js';
-import { describeImageFailure, generationRisk, imageFailureReceipt, imageRecoveryMessage, imageTarget, needsNewGeneration } from './image-recovery.js';
+import { canvasImageSaveError, describeImageFailure, generationRisk, imageFailureReceipt, imageRecoveryMessage, imageTarget, needsNewGeneration } from './image-recovery.js';
 import { aggregateMediaResult, protocolCatalog } from '../model-api/index.js';
 import { recordModelDelivery } from './model-runtime.js';
 import { resetImageDeliveries, retainImageSave, resumeImageDelivery } from './image-delivery.js';
@@ -1598,9 +1598,9 @@ export function createWorkflowRunnerApi({
             || getNodeImageResultPersistence(node.type) !== IMAGE_RESULT_PERSISTENCE.PERSISTENT) return false;
         let assets;
         try {
-            assets = await saveWorkflowNodeMediaAssets(images, workflowId, node.id, node.activeMediaOperationId);
+            assets = await saveWorkflowNodeMediaAssets(images, workflowId, node.id, node.activeMediaOperationId, { requireReceipt: true });
         } catch (cause) {
-            throw Object.assign(new Error('图片已生成，但本地媒体保存失败。', { cause }), { deliveryStage: 'save' });
+            throw canvasImageSaveError(cause);
         }
         const keys = assets.map((asset) => asset?.asset_key).filter(Boolean);
         if (keys.length !== images.length || state.nodes.get(node.id) !== node || signal?.aborted) {

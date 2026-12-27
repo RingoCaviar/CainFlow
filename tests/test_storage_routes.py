@@ -184,6 +184,23 @@ class StorageRouteSecurityTests(unittest.TestCase):
         put.assert_called_once_with(request['values'], 'workflow-operation', 'workflow:node:operation')
         write_json.assert_called_once_with(handler, {'success': True, 'assets': assets})
 
+    def test_canvas_storage_failures_return_categories_without_local_paths(self):
+        handler = make_handler()
+        handler.path = '/api/storage/media-assets'
+        request = {'action': 'materialize-owner-list'}
+        for error, code in [
+            (PermissionError('private/path'), 'storage_permission'),
+            (OSError(28, 'private/path'), 'storage_full'),
+            (storage_routes.StorageError('Media cache limit reached; no unreferenced media asset could be reclaimed'), 'cache_limit'),
+            (storage_routes.StorageError('Invalid Media asset data URL'), 'invalid_media'),
+            (storage_routes.StorageError('private/path'), 'storage_failed')
+        ]:
+            with self.subTest(code=code), mock.patch.object(storage_routes, 'read_json_body', return_value=request), \
+                    mock.patch.object(storage_routes.storage_service, 'put_media_asset_list', side_effect=error), \
+                    mock.patch.object(storage_routes, 'write_error') as write:
+                self.assertTrue(storage_routes.handle_post(handler))
+                write.assert_called_once_with(handler, 400, code)
+
     def test_accepts_local_origin_and_local_cli_without_origin(self):
         self.assertTrue(_is_authorized_local_request(make_handler()))
         self.assertTrue(_is_authorized_local_request(make_handler(origin='')))

@@ -249,6 +249,26 @@ for (const concurrent of [false, true]) {
     }
 }
 
+test('a canvas write failure reports a local cause and recovery only saves the generated image', async () => {
+    for (const [code, reason] of [['cache_limit', /缓存.*上限/], ['storage_permission', /写入权限/],
+        ['storage_connection', /本地存储服务.*中断/], ['invalid_media', /图片编码/]]) {
+        const f = providerBatch({ count: 1, autoRetry: true, saveMedia: serial => {
+            if (serial === 1) throw Object.assign(Error('private/path'), { code });
+            return { asset_key: 'media:retried' };
+        } });
+        await f.run();
+        const batch = f.node.data.concurrentRequestStatus;
+        assert.match(f.node.executionFailure.message, reason);
+        assert.match(batch.requests[0].error, reason);
+        assert.doesNotMatch(JSON.stringify(batch), /private|可能计费/);
+        assert.equal(batch.requests[0].recovery, 'save');
+        await f.runner.runWorkflow({ mode: 'selected-only', selectedNodeIds: [f.node.id],
+            imageRetryNodeId: f.node.id, imageRetryIndex: 0, imageRetryBatchId: batch.batchId });
+        assert.equal(f.attempts.length, 1);
+        assert.equal(f.node.isSucceeded, true);
+    }
+});
+
 test('retry clears a settled local asset failure without paying for another generation', async () => {
     const f = providerBatch({ count: 1, autoRetry: true, saveMedia: serial => serial === 1 ? null : { asset_key: 'media:retried' } });
     await f.run();
@@ -334,7 +354,7 @@ test('a user-approved attempt enters waiting with old partial outputs, failure a
     assert.equal(f.node.generationDirty, false);
 });
 
-function providerBatch({ timeout, rejected, faults = [], remoteImage, reply, grouped = false, ...options }) {
+function providerBatch({ timeout, rejected, faults = [], remoteImage, reply, rawReply, grouped = false, ...options }) {
     const attempts = [], chunks = new Map();
     const setup = grouped ? promptBatches : fixture;
     const f = setup({ count: 2, ...options, gateway: async (_url, init) => {
@@ -351,7 +371,7 @@ function providerBatch({ timeout, rejected, faults = [], remoteImage, reply, gro
             if (attempts.length === timeout) return Response.json({ error: { code: 'first_byte_timeout', delivery: 'possibly_sent' } });
             const failed = attempts.length === rejected;
             const success = reply === undefined ? { data: [remoteImage ? { url: remoteImage } : { b64_json: png }] } : reply;
-            chunks.set(data.attemptId, btoa(JSON.stringify(failed ? { error: { message: 'member rejected' } } : success)));
+            chunks.set(data.attemptId, btoa(rawReply ?? JSON.stringify(failed ? { error: { message: 'member rejected' } } : success)));
             return Response.json({ result: { status: failed ? 400 : 200, headers: { 'content-type': 'application/json' } } });
         }
         const chunk = chunks.get(data.attemptId);
@@ -377,6 +397,25 @@ test('an uncertain image submission names the original site, survives serializat
     assert.deepEqual(f.node.data.concurrentRequestStatus, batch);
 });
 
+test('image recovery distinguishes response failures without exposing raw provider data', async () => {
+    for (const [options, reason] of [
+        [{ rawReply: '' }, /响应正文为空/],
+        [{ rawReply: '<html>private</html>' }, /网页/],
+        [{ rawReply: '{"private":' }, /JSON.*不完整|无法解析.*JSON/],
+        [{ faults: [{ code: 'disconnected', delivery: 'response_received', status: 200 }] }, /连接中断/],
+        [{ faults: [{ code: 'idle_timeout', delivery: 'response_received' }] }, /接收.*超时/]
+    ]) {
+        const f = providerBatch({ count: 1, autoRetry: true, ...options });
+        await f.run();
+        const request = f.node.data.concurrentRequestStatus.requests[0];
+        assert.match(request.error, reason);
+        assert.match(request.error, /可能计费/);
+        assert.equal(request.error, f.node.executionFailure.message);
+        assert.doesNotMatch(request.error, /private/);
+        assert.equal(f.attempts.length, 1);
+    }
+});
+
 const emptyImageReply = { data: [], error: { message: 'https://example.invalid/img?sig=fixture' } };
 const resultlessReplies = [['provider details', emptyImageReply], ['null', null], ['false', false]];
 for (const [label, reply] of resultlessReplies) test(`a result-less HTTP 200 (${label}) cannot be replayed by an agent`, async () => {
@@ -386,6 +425,8 @@ for (const [label, reply] of resultlessReplies) test(`a result-less HTTP 200 (${
     const { message } = f.node.executionFailure;
     assert.doesNotMatch(JSON.stringify([message, f.node.data.concurrentRequestStatus]), /example\.invalid|sig=fixture/);
     assert.match(message, /收到响应.*结果未知/);
+    assert.match(message, /没有.*图片/);
+    assert.match(message, /HTTP 200/);
     assert.equal(f.node.data.concurrentRequestStatus.requests[0].recovery, 'response');
     const blocked = await f.runner.runWorkflow({ mode: 'selected-only', selectedNodeIds: [f.node.id], requestSource: 'agent' });
     assert.equal(blocked.reason, 'image-recovery-required');
@@ -456,6 +497,7 @@ for (const [label, reply, status = 200] of savedReplies) test(`a saved canvas re
     const node = first.document.nodes[0];
     assert.deepEqual(node.mediaAssetKeys, ['media:prior']);
     assert.equal(node.concurrentRequestStatus?.requests[0].recovery, 'response');
+    assert.match(node.concurrentRequestStatus.requests[0].error, status === 504 ? /网关超时/ : /没有.*图片/);
     assert.doesNotMatch(JSON.stringify(first), /example\.invalid|sig=fixture/);
     const replay = await f.execute(structuredClone(first.document));
     assert.equal(replay.nodeResults[0].failureCategory, 'image_recovery_required');

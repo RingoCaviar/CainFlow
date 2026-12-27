@@ -1,4 +1,6 @@
+import errno
 import ipaddress
+import sqlite3
 import json
 import re
 
@@ -276,6 +278,27 @@ def handle_put(handler):
     return False
 
 
+def _media_write_error(error):
+    # Never publish filesystem paths, SQL or media contents in a node receipt.
+    if isinstance(error, PermissionError):
+        return 'storage_permission'
+    if getattr(error, 'errno', None) == errno.ENOSPC or getattr(error, 'sqlite_errorcode', None) == sqlite3.SQLITE_FULL:
+        return 'storage_full'
+    if isinstance(error, sqlite3.Error):
+        return 'storage_database'
+    if isinstance(error, OSError):
+        return 'storage_io'
+    return {
+        'Media cache limit reached; no unreferenced media asset could be reclaimed': 'cache_limit',
+        'Invalid Media asset data URL': 'invalid_media',
+        'Asset body is empty': 'invalid_media',
+        'Media operation was cancelled': 'storage_cancelled',
+        'Deleted Workflow identity cannot receive media references': 'storage_cancelled',
+        'Media operation owner is already bound to a different ordered list': 'storage_conflict',
+        'Media operation owner requires reconciliation': 'storage_conflict',
+    }.get(str(error), 'storage_failed')
+
+
 def handle_post(handler):
     path = urlparse(handler.path).path
     if not _authorize_storage_path(handler, path):
@@ -331,8 +354,12 @@ def handle_post(handler):
             elif action == 'transition-owner':
                 result = storage_service.transition_media_owner(data)
             elif action == 'materialize-owner-list':
-                result = {'assets': storage_service.put_media_asset_list(
-                    data.get('values'), data.get('ownerType'), data.get('ownerId'))}
+                try:
+                    result = {'assets': storage_service.put_media_asset_list(
+                        data.get('values'), data.get('ownerType'), data.get('ownerId'))}
+                except (StorageError, ValueError, OSError, sqlite3.Error) as error:
+                    write_error(handler, 400, _media_write_error(error))
+                    return True
             elif action == 'cancel-operation-owner':
                 result = storage_service.cancel_media_operation_owner(data.get('ownerId'))
             elif action == 'record-workflow-revision':

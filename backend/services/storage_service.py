@@ -3331,7 +3331,15 @@ class StorageService(UndoMediaMixin):
             header, payload = source.split(',', 1)
             mime_type = header[5:].split(';', 1)[0] or 'application/octet-stream'
             try:
-                body = base64.b64decode(payload, validate=True) if ';base64' in header else unquote_to_bytes(payload)
+                if ';base64' in header.lower():
+                    # Match browser atob for folded and unpadded data URLs. Never
+                    # discard invalid alphabet characters or repair broken padding.
+                    encoded = payload.encode('ascii').translate(None, b' \t\r\n\f')
+                    if b'=' not in encoded and len(encoded) % 4 in (2, 3):
+                        encoded += b'=' * (-len(encoded) % 4)
+                    body = base64.b64decode(encoded, validate=True)
+                else:
+                    body = unquote_to_bytes(payload)
             except (ValueError, TypeError) as error:
                 raise StorageError('Invalid Media asset data URL') from error
             if not body:

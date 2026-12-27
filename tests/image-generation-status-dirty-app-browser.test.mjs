@@ -222,6 +222,7 @@ test('waiting and running clear this attempt output and failure while preserving
         await app.evaluate("(()=>{const full=document.getElementById('btn-show-full-log');if(!full.classList.contains('hidden'))full.click()})()");
         const errorDetail = await app.evaluate("document.getElementById('error-modal-msg').textContent+'\\n'+document.getElementById('error-modal-detail').textContent");
         assert.match(errorDetail, /HTTP 500/);
+        assert.match(errorDetail, /供应商服务或网关处理请求失败/);
         assert.match(errorDetail, /结果未知/);
         assert.doesNotMatch(errorDetail, /ProviderUnbrokenFailureToken/, 'public details retain the staged failure without copying the raw provider cause');
         assert.doesNotMatch(errorDetail, /key=test|Bearer test|"apikey"\s*:\s*"test"/i, 'complete diagnostics still redact provider secrets');

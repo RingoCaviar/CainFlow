@@ -226,6 +226,64 @@ test('directory thumbnail updates bind the file version and report failed writes
     } finally {globalThis.fetch=originalFetch;}
 });
 
+test('a lost local canvas acknowledgement reuses the same large image and owner without re-exporting', { timeout: 15000 }, async () => {
+    const nativeFetch = globalThis.fetch;
+    const server = await startCainflowServer();
+    const bodies = [];
+    globalThis.fetch = async (url, options) => {
+        assert.equal(url, '/api/storage/media-assets');
+        bodies.push(options.body);
+        const response = await nativeFetch(new URL(url, server.baseUrl), options);
+        assert.equal(response.status, 200);
+        if (bodies.length === 1) {
+            await response.json();
+            throw new TypeError('connection dropped after commit');
+        }
+        return response;
+    };
+    try {
+        const storage = createDiskStorageApi(() => ({}));
+        const bytes = Buffer.alloc(2775604, 91);
+        const image = 'data:image/png;base64,' + bytes.toString('base64').replace(/=+$/, '');
+        const asset = await storage.saveWorkflowNodeMediaAsset(image, 'wf', 'image', 'attempt', { requireReceipt: true });
+        assert.equal(bodies.length, 2);
+        assert.ok(bodies[0] instanceof Blob);
+        assert.equal(bodies[1], bodies[0]);
+        const saved = await nativeFetch(new URL('/api/storage/assets/' + encodeURIComponent(asset.asset_key), server.baseUrl));
+        assert.ok(bytes.equals(Buffer.from(await saved.arrayBuffer())));
+    } finally { globalThis.fetch = nativeFetch; await server.stop(); }
+});
+
+test('an unreadable canvas receipt is retried once and never treated as an upstream failure', async () => {
+    const nativeFetch = globalThis.fetch;
+    let writes = 0;
+    globalThis.fetch = async () => {
+        writes++;
+        return new Response('{"assets":[');
+    };
+    try {
+        const storage = createDiskStorageApi(() => ({}));
+        await assert.rejects(storage.saveWorkflowNodeMediaAsset('data:image/png;base64,YQ==',
+            'wf', 'image', 'attempt', { requireReceipt: true }), { code: 'storage_receipt' });
+        assert.equal(writes, 2);
+    } finally { globalThis.fetch = nativeFetch; }
+});
+
+test('a refused canvas write reports only its safe category and never retries', async () => {
+    const nativeFetch = globalThis.fetch;
+    let writes = 0;
+    globalThis.fetch = async () => {
+        writes++;
+        return Response.json({ error: 'cache_limit', detail: 'private/path' }, { status: 400 });
+    };
+    try {
+        const storage = createDiskStorageApi(() => ({}));
+        await assert.rejects(storage.saveWorkflowNodeMediaAssets(['data:image/png;base64,YQ=='],
+            'wf', 'image', 'attempt', { requireReceipt: true }), { code: 'cache_limit', message: 'cache_limit' });
+        assert.equal(writes, 1);
+    } finally { globalThis.fetch = nativeFetch; }
+});
+
 test('saving generated node images scopes one temporary owner to the operation', async () => {
     const originalFetch = globalThis.fetch;
     const requests = [];

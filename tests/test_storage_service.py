@@ -942,6 +942,19 @@ else:
             with self.assertRaises(StorageError):
                 self.record_manifest(service, 'workflow-a', 1, epoch, 'node-a', [assets[1]['asset_key']])
 
+    def test_canvas_accepts_browser_decodable_image_base64_without_relaxing_invalid_input(self):
+        with tempfile.TemporaryDirectory() as root:
+            service = self.make_service(root)
+            owner = json.dumps(['workflow-a', 'image', 'save'])
+            prefix = 'data:image/png;base64,'
+            for invalid in ('Y', 'YQ=', 'Y@Q=', 'Y=Q=', 'YQ===', 'YQ==YQ=='):
+                with self.assertRaises(StorageError):
+                    service.put_media_asset_list([prefix + invalid], 'workflow-operation', owner)
+            values = [prefix + text for text in ('YQ', 'YWI', ' YW\r\nJj\tZA==')]
+            assets = service.put_media_asset_list(values, 'workflow-operation', owner)
+            self.assertEqual([service.get_asset(asset['asset_key'])[1] for asset in assets],
+                             [b'a', b'ab', b'abcd'])
+
     def test_interrupted_media_materialization_never_publishes_an_unowned_asset(self):
         with tempfile.TemporaryDirectory() as root:
             service = self.make_service(root)

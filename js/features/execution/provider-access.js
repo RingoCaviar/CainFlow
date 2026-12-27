@@ -8,11 +8,23 @@ export async function parseMediaResponse(response, parse, model) {
     try {
         const text = await response.text();
         return await measureModelStage(response, 'parse', async () => {
-            const result = await parse(text);
+            let result;
+            try {
+                result = await parse(text);
+            } catch (error) {
+                if (error instanceof Error && model?.providerModelId) {
+                    const html = response.headers?.get('content-type')?.includes('text/html') || /^\s*<(?:!doctype html|html)/i.test(text);
+                    error.code = !text.trim() ? 'empty_response' : html ? 'html_response' : 'invalid_json';
+                }
+                throw error;
+            }
             return model?.providerModelId ? protocolCatalog.decodeMedia(model, result) : result;
         });
     } catch (error) {
-        if (model?.providerModelId && error instanceof Error) error.delivery = 'response_received';
+        if (model?.providerModelId && error instanceof Error) {
+            error.delivery = 'response_received';
+            error.status ??= response.status;
+        }
         throw error;
     }
 }

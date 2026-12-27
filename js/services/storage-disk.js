@@ -1,3 +1,5 @@
+import { createLargeJsonBody } from './large-json-body.js';
+
 const HISTORY_ASSET_KEY_PREFIX = 'history:';
 const IMAGE_IMPORT_ASSET_KEY_PREFIX = 'image-import:';
 const IMAGE_LIST_MIME = 'application/x-cainflow-image-list+json';
@@ -94,16 +96,38 @@ async function removeMediaReference(ownerType, ownerId, assetKey, workflowGuard)
     return response.ok;
 }
 
-async function postMediaAssetAction(action, extra = {}) {
-    const response = await fetch('/api/storage/media-assets', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, ...extra })
-    });
-    if (!response.ok) return null;
-    const payload = await response.json();
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
-    delete payload.success;
-    return payload;
+const mediaWriteCodes = new Set(['cache_limit', 'invalid_media', 'storage_cancelled', 'storage_conflict',
+    'storage_full', 'storage_permission', 'storage_database', 'storage_io']);
+
+function mediaWriteError(code) {
+    return Object.assign(new Error(code), { code });
+}
+
+async function postMediaAssetAction(action, extra = {}, requireReceipt = false) {
+    const json = JSON.stringify({ action, ...extra });
+    const body = requireReceipt && json.length > 65536 ? await createLargeJsonBody(json) : json;
+    const options = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body };
+    // Only this local write is idempotent by operation owner and ordered keys.
+    const canReplay = requireReceipt && action === 'materialize-owner-list';
+    for (let attempt = 0; ; attempt++) {
+        try {
+            const response = await fetch('/api/storage/media-assets', options);
+            if (!response.ok) {
+                if (!requireReceipt) return null;
+                const result = await response.json().catch(() => null);
+                throw mediaWriteError(mediaWriteCodes.has(result?.error) ? result.error : 'storage_failed');
+            }
+            const payload = await response.json();
+            if (requireReceipt && (!Array.isArray(payload?.assets) || payload.assets.length !== extra.values.length
+                || payload.assets.some(asset => !asset?.asset_key))) throw mediaWriteError('storage_receipt');
+            if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+            delete payload.success;
+            return payload;
+        } catch (error) {
+            if (!canReplay || !(error instanceof TypeError || error instanceof SyntaxError)) throw error;
+            if (attempt > 0) throw mediaWriteError(error instanceof TypeError ? 'storage_connection' : 'storage_receipt');
+        }
+    }
 }
 
 async function getAssetBlob(key) {
@@ -329,7 +353,7 @@ export function createDiskStorageApi(getState) {
         return response.ok;
     }
     async function deleteHandle(key) { return key === 'GLOBAL_SAVE_DIR' ? saveHandle(key, '') : true; }
-    async function saveWorkflowNodeMediaAsset(value, workflowId, nodeId, requestedOperationId = '', { isCurrent = () => true } = {}) {
+    async function saveWorkflowNodeMediaAsset(value, workflowId, nodeId, requestedOperationId = '', { isCurrent = () => true, requireReceipt = false } = {}) {
         const operationId = normalizeOrCreateWorkflowMediaOperationId(requestedOperationId);
         const ownerId = workflowOperationOwnerId(workflowId || '', nodeId || '', operationId);
         if (!workflowId || !nodeId) return null;
@@ -337,11 +361,11 @@ export function createDiskStorageApi(getState) {
         if (!encoded || !isCurrent()) return null;
         const result = await postMediaAssetAction('materialize-owner-list', {
             ownerType: 'workflow-operation', ownerId, values: [encoded]
-        });
+        }, requireReceipt);
         const asset = Array.isArray(result?.assets) && result.assets.length === 1 ? result.assets[0] : null;
         return asset ? { ...asset, mediaOperationId: operationId, mediaTemporaryOwnerId: ownerId } : null;
     }
-    async function saveWorkflowNodeMediaAssets(values, workflowId, nodeId, operationId = '') {
+    async function saveWorkflowNodeMediaAssets(values, workflowId, nodeId, operationId = '', { requireReceipt = false } = {}) {
         const items = Array.isArray(values) ? values.filter(Boolean) : [];
         const stableOperationId = normalizeOrCreateWorkflowMediaOperationId(operationId);
         if (!workflowId || !nodeId || items.length === 0) return [];
@@ -350,7 +374,7 @@ export function createDiskStorageApi(getState) {
         if (encoded.some(value => !value)) return [];
         const result = await postMediaAssetAction('materialize-owner-list', {
             ownerType: 'workflow-operation', ownerId, values: encoded
-        });
+        }, requireReceipt);
         return Array.isArray(result?.assets) && result.assets.length === items.length
             ? result.assets.map((asset) => ({ ...asset, mediaOperationId: stableOperationId, mediaTemporaryOwnerId: ownerId }))
             : [];
