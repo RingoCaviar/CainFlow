@@ -132,8 +132,12 @@ test('replacing an import and then clearing the canvas automatically removes bot
         const first = await uploadImage(app, 'reference-red.png');
         const second = await uploadImage(app, 'reference-blue.png');
         await click(app, '#btn-clear');
+        await click(app, '#app-action-dialog button[data-dialog-style-1-action=cancel]');
+        assert.equal(await app.evaluate("!!document.getElementById('photo')"), true);
+        await click(app, '#btn-clear');
+        await click(app, '#app-action-dialog button[data-dialog-style-1-action=confirm]');
         await app.waitFor("!document.getElementById('photo')");
         await waitForAutosave(app);
         await app.waitFor(() => !existsSync(first.path) && !existsSync(second.path));
-    }, { initScript: 'window.confirm = () => true' });
+    });
 });

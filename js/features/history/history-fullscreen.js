@@ -1,5 +1,5 @@
 import { startHistoryImageDrag } from './history-reference.js';
-import { deleteHistoryWithProgress, historyDeleteConfirmation } from './history-delete-progress.js';
+import { confirmHistoryDeletion, deleteHistoryWithProgress } from './history-delete-progress.js';
 import {
     buildHistoryCardMarkup,
     escapeHistoryHtml,
@@ -32,8 +32,7 @@ export function createHistoryFullscreenApi({
     regenerateHistoryVideoThumbnail = null,
     showToast,
     documentRef = document,
-    windowRef = window,
-    confirmRef = confirm
+    windowRef = window
 }) {
     const viewState = {
         items: [],
@@ -385,8 +384,10 @@ export function createHistoryFullscreenApi({
             if (deleteButton) {
                 event.stopPropagation();
                 const id = Number(deleteButton.dataset.id);
-                if (!confirmRef(historyDeleteConfirmation('这项媒体'))) return;
-                try { await deleteHistoryEntry(id, viewState.itemMap.get(id)); } catch { await refresh(); return; }
+                const item = viewState.itemMap.get(id);
+                if (!item || !await confirmHistoryDeletion(documentRef, '这项媒体')) return;
+                try { await deleteHistoryEntry(id, item); } catch { await refresh(); return; }
+                showToast('已从历史记录中删除', 'success');
                 await refresh();
                 return;
             }
@@ -571,8 +572,10 @@ export function createHistoryFullscreenApi({
             showToast('请先选择要删除的历史记录', 'warn');
             return;
         }
-        if (!confirmRef(historyDeleteConfirmation(`选中的 ${state.selectedHistoryIds.size} 项媒体`))) return;
-        if (await deleteHistoryItems(viewState.items.filter(item => state.selectedHistoryIds.has(item.id))) === false) { await refresh(); return; }
+        const items = viewState.items.filter(item => state.selectedHistoryIds.has(item.id));
+        if (items.length !== state.selectedHistoryIds.size) { await refresh(); return; }
+        if (!await confirmHistoryDeletion(documentRef, `选中的 ${items.length} 项媒体`)) return;
+        if (await deleteHistoryItems(items) === false) { await refresh(); return; }
         state.selectedHistoryIds.clear();
         await refresh();
         exitBatchMode();
@@ -585,7 +588,7 @@ export function createHistoryFullscreenApi({
 
     async function handleClearHistory() {
         const entries = await getHistoryMetadata({ throwOnError: true });
-        if (!confirmRef(historyDeleteConfirmation('当前保存目录及子文件夹中的全部图片和视频'))) return;
+        if (!await confirmHistoryDeletion(documentRef, '当前保存目录及子文件夹中的全部图片和视频')) return;
         try { await deleteHistoryWithProgress(entries, entry => clearHistory([entry]), documentRef); } catch { await refresh(); return; }
         await refresh();
         showToast('历史记录已清空', 'info');

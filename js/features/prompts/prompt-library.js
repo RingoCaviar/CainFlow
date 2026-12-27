@@ -1,4 +1,6 @@
 import { readPromptLibrary, updatePromptLibrary } from './prompt-library-store.js';
+import { confirmAction } from '../ui/app-dialogs.js';
+import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 
 // Keep a page comfortably below the MCP bridge limit, including Unicode JSON escaping.
 const PROMPT_PAGE_CHARACTERS = 100_000;
@@ -16,8 +18,7 @@ export function createPromptLibraryApi({
     showToast,
     copyToClipboard,
     documentRef = document,
-    localStorageRef = localStorage,
-    confirmRef = confirm
+    localStorageRef = localStorage
 }) {
     let prompts = [];
     let editingPrompt = null;
@@ -346,9 +347,12 @@ export function createPromptLibraryApi({
             showToast('请先选择要删除的提示词', 'warning');
             return;
         }
-        const count = selectedPromptIds.size;
-        if (!confirmRef(`确定要删除选中的 ${count} 条提示词吗？此操作无法撤销。`)) return;
         const ids = new Set(selectedPromptIds);
+        const count = ids.size;
+        if (!await confirmAction({
+            documentRef, title: '删除提示词', message: `确定要删除选中的 ${count} 条提示词吗？此操作无法撤销。`,
+            confirmLabel: '删除', danger: true
+        })) return;
         try {
             await commitPrompts(current => current.filter(item => !ids.has(item.id)));
             exitSelectionMode();
@@ -561,7 +565,10 @@ export function createPromptLibraryApi({
         } else if (action === 'edit') {
             openEditor(prompt);
         } else if (action === 'delete') {
-            if (!confirmRef(`确定要删除「${prompt.name}」吗？`)) return;
+            if (!await confirmAction({
+                documentRef, title: '删除提示词', message: `确定要删除「${prompt.name}」吗？此操作无法撤销。`,
+                confirmLabel: '删除', danger: true
+            })) return;
             try {
                 await commitPrompts(current => current.filter(item => item.id !== prompt.id));
                 if (editingPrompt?.id === prompt.id) closeEditor();
@@ -598,14 +605,12 @@ export function createPromptLibraryApi({
             applySearch();
             search?.focus();
         });
-        search?.addEventListener('keydown', (event) => {
-            event.stopPropagation();
-            if (event.isComposing || event.keyCode === 229) return;
-            if (event.key === 'Escape') {
-                event.preventDefault();
-                if (search.value) { search.value = ''; applySearch(); }
-                else closeLibrary();
-            }
+        search?.addEventListener('keydown', event => event.stopPropagation());
+        getSurfaceCoordinator(documentRef)?.registerEscape(modal, event => {
+            if (event.target === search && search?.value) {
+                search.value = '';
+                applySearch();
+            } else closeLibrary();
         });
         closeButton?.addEventListener('click', closeLibrary);
         newButton?.addEventListener('click', () => openEditor());
@@ -620,12 +625,6 @@ export function createPromptLibraryApi({
 
         modal.addEventListener('click', (event) => {
             if (event.target === modal) closeLibrary();
-        });
-
-        documentRef.addEventListener('keydown', (event) => {
-            if (event.key === 'Escape' && !modal.classList.contains('hidden')) {
-                closeLibrary();
-            }
         });
     }
 

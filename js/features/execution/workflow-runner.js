@@ -234,7 +234,7 @@ export function createWorkflowRunnerApi({
     state,
     nodeConfigs,
     documentRef = document,
-    confirmRef = confirm,
+    confirmRef = confirmAction,
     // Use the app dialog's visible document, not the detached workflow document.
     confirmImageGeneration = confirmAction,
     notificationRef = typeof Notification !== 'undefined' ? Notification : null,
@@ -3001,8 +3001,10 @@ export function createWorkflowRunnerApi({
 
             if (missingKeysProviders.size > 0) {
                 const names = Array.from(missingKeysProviders).join(', ');
-                const msg = `场景中存在未配置 API 密钥的模型（涉及供应商: ${names}），可能会导致执行报错。\n\n您确定要强制继续运行吗？`;
-                if (!confirmRef(msg)) {
+                if (!await confirmRef({
+                    title: '缺少 API 密钥', message: `以下供应商未配置 API 密钥：${names}。继续运行可能会报错。`,
+                    confirmLabel: '继续运行', signal
+                })) {
                     return { started: false, executed: false, reason: 'missing-api-key-confirm-cancelled' };
                 }
             }

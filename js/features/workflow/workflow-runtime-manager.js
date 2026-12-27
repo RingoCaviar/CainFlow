@@ -681,8 +681,7 @@ export function createWorkflowRuntimeManager({
     createRunContext = null,
     documentRef = document,
     windowRef = window,
-    fetchRef = fetch,
-    confirmRef = confirm
+    fetchRef = fetch
 }) {
     const workflowRunContexts = new Map();
     const workflowRunViewTimers = new Map();
@@ -2211,7 +2210,6 @@ export function createWorkflowRuntimeManager({
             state: runtimeState,
             nodeConfigs,
             documentRef: runtimeDocument,
-            confirmRef,
             resolveExecutionPlan: (runInput) => runtimeExecutionCoreApi.resolveExecutionPlan(runInput),
             normalizeRunOptions: (runInput) => runtimeExecutionCoreApi.normalizeRunOptions(runInput),
             getCachedOutputValue: (...args) => runtimeExecutionCoreApi.getCachedOutputValue(...args),

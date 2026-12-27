@@ -63,6 +63,7 @@ export function createHistoryFeature({
                 updateHistoryThumb,
                 regenerateHistoryVideoThumbnail,
                 addToAssetKit,
+                showToast,
                 openHistoryPreview: (item) => historyPreviewApi.openHistoryPreview(item),
                 deleteHistoryEntry
             });

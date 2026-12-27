@@ -1864,6 +1864,7 @@ function getToolbarControllerApi() {
     if (!registry.toolbarControllerApi) {
         registry.toolbarControllerApi = createToolbarControllerApi({
             state,
+            getActiveWorkflowId: () => workflowManagerApi.getActiveWorkflowId(),
             selectionApi,
             canvasContainer,
             viewportApi,
@@ -2430,8 +2431,7 @@ function getWorkflowRuntimeManagerApi() {
             visibleConnectionProjectionMaintenance: registry.connectionProjectionApi.maintenance,
             documentRef: document,
             windowRef: window,
-            fetchRef: fetch,
-            confirmRef: confirm
+            fetchRef: fetch
         });
     }
     return registry.workflowRuntimeManagerApi;

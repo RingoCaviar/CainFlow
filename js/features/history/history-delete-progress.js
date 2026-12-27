@@ -1,7 +1,12 @@
+import { confirmAction } from '../ui/app-dialogs.js';
+
 export const historyDeleteEffect = 'Windows 会删除本地文件。macOS 和 Linux 会将文件移入原目录旁以 .cainflow-delete- 开头的隐藏文件夹。可将文件移回原目录恢复，或手动清理以释放空间。';
 
-export function historyDeleteConfirmation(scope) {
-    return `确定从历史记录中移除${scope}吗？${historyDeleteEffect}`;
+export function confirmHistoryDeletion(documentRef, scope) {
+    return confirmAction({
+        documentRef, title: '删除媒体', confirmLabel: '删除文件', danger: true,
+        message: `确定从历史记录中移除${scope}吗？`, note: historyDeleteEffect
+    });
 }
 
 let deleting = false;

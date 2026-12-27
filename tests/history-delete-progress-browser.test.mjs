@@ -36,9 +36,12 @@ test('clear history reports completed and failed file deletions while requests a
  await withAppBrowser(session,async app=>{
   const image=await readFile(new URL('./fixtures/reference-red.png',import.meta.url));
   for(let i=0;i<3;i++)await writeFile(join(app.server.dataDir,'exports',`${i}.png`),image);
-  await app.evaluate(`window.confirm=()=>true;window.deleteCalls=0;window.releaseDelete=null;const realFetch=fetch;window.fetch=async(url,options={})=>{if(String(url).startsWith('/api/storage/library/')&&options.method==='DELETE'){const call=++window.deleteCalls;await new Promise(r=>window.releaseDelete=r);if(call===2)return new Response(JSON.stringify({error:'controlled failure'}),{status:400})}return realFetch(url,options)};document.getElementById('btn-history').click()`);
+  await app.evaluate(`window.deleteCalls=0;window.releaseDelete=null;const realFetch=fetch;window.fetch=async(url,options={})=>{if(String(url).startsWith('/api/storage/library/')&&options.method==='DELETE'){const call=++window.deleteCalls;await new Promise(r=>window.releaseDelete=r);if(call===2)return new Response(JSON.stringify({error:'controlled failure'}),{status:400})}return realFetch(url,options)};document.getElementById('btn-history').click()`);
   await app.waitFor("document.querySelectorAll('#history-list .history-card').length===3");
   await app.evaluate("document.getElementById('btn-clear-history').click()");
+  await app.waitFor("!!document.querySelector('#app-action-dialog:not(.hidden) .btn-danger')");
+  assert.equal(await app.evaluate('window.deleteCalls'),0);
+  await app.evaluate("document.querySelector('#app-action-dialog .btn-danger').click()");
   await app.waitFor('window.deleteCalls===1');
   assert.equal(await app.evaluate("!!document.querySelector('.history-delete-progress[open]')"),true);
   assert.equal(await app.evaluate("document.querySelector('.history-delete-progress progress').value"),0);
@@ -60,5 +63,5 @@ test('clear history reports completed and failed file deletions while requests a
       assert.ok(Math.abs(offset.x) <= 1 && Math.abs(offset.y) <= 1, `${width}×${height}: dialog is centered`);
   }
   assert.equal((await readdir(join(app.server.dataDir,'exports'))).length,1);
- },{initScript:'window.confirm=()=>true;'});
+ });
 });

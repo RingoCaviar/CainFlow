@@ -1,4 +1,5 @@
-import { deleteHistoryWithProgress, historyDeleteConfirmation } from '../history/history-delete-progress.js';
+import { confirmHistoryDeletion, deleteHistoryWithProgress } from '../history/history-delete-progress.js';
+import { confirmAction } from './app-dialogs.js';
 /**
  * 负责主界面各类面板与按钮的事件装配，是通用 UI 行为的集中控制器。
  */
@@ -60,9 +61,7 @@ export function createUiControllerApi({
     localStorageRef = localStorage,
     indexedDbRef = indexedDB,
     desktopRef = typeof globalThis !== 'undefined' ? globalThis.__cainflowDesktop : null,
-    locationRef = location,
-    confirmRef = confirm,
-    alertRef = alert
+    locationRef = location
 }) {
     const CONFIG_SECTION_KEYS = ['providers', 'models', 'settings', 'prompts', 'workflows'];
     const CONFIG_IMPORT_MODES = {
@@ -909,7 +908,7 @@ export function createUiControllerApi({
 
         documentRef.getElementById('btn-clear-history')?.addEventListener('click', async () => {
             const entries = await getHistoryMetadata({ throwOnError: true });
-            if (confirmRef(historyDeleteConfirmation('当前保存目录及子文件夹中的全部图片和视频'))) {
+            if (await confirmHistoryDeletion(documentRef, '当前保存目录及子文件夹中的全部图片和视频')) {
                 try { await deleteHistoryWithProgress(entries, entry => clearHistory([entry]), documentRef); } catch (error) { showToast(error.message, 'error'); renderHistoryList(); return; }
                 renderHistoryList();
                 historyFullscreenApi?.refresh();
@@ -1014,14 +1013,13 @@ export function createUiControllerApi({
                 return;
             }
 
-            if (!confirmRef(historyDeleteConfirmation(`选中的 ${state.selectedHistoryIds.size} 项媒体`))) return;
-
-            const idsToDelete = Array.from(state.selectedHistoryIds);
             const items = (state.historyVisibleItems || []).filter(item => state.selectedHistoryIds.has(item.id));
-            if (items.length !== idsToDelete.length || await historyPreviewApi.deleteHistoryItems(items) === false) { renderHistoryList(); return; }
+            if (items.length !== state.selectedHistoryIds.size) { renderHistoryList(); return; }
+            if (!await confirmHistoryDeletion(documentRef, `选中的 ${items.length} 项媒体`)) return;
+            if (await historyPreviewApi.deleteHistoryItems(items) === false) { renderHistoryList(); return; }
 
             setHistorySelectionMode(false);
-            showToast(`已成功删除 ${idsToDelete.length} 条记录`, 'success');
+            showToast(`已成功删除 ${items.length} 条记录`, 'success');
         });
 
         documentRef.getElementById('btn-close-config-modal')?.addEventListener('click', closeConfigModal);
@@ -1066,20 +1064,28 @@ export function createUiControllerApi({
         });
 
         documentRef.getElementById('btn-factory-reset')?.addEventListener('click', async () => {
-            const confirmed = confirmRef('确定要恢复出厂设置吗？\n这将清空硬盘中的画布、API 配置和历史媒体，并清理当前浏览器站点数据；workflows、exports 和 log 会保留。此操作无法撤销。');
+            const confirmed = await confirmAction({
+                documentRef, title: '恢复出厂设置', confirmLabel: '恢复出厂设置', danger: true,
+                message: '这将清空硬盘中的画布、API 配置和历史媒体，并清理当前浏览器站点数据。',
+                note: 'workflows、exports 和 log 会保留。此操作无法撤销。'
+            });
             if (!confirmed) return;
 
+            let notice;
             try {
                 const ok = await clearOriginStorageForFactoryReset();
                 if (!ok) {
-                    alertRef('已尽力清理本页面数据，但浏览器可能阻止了部分缓存清理。页面刷新后如仍异常，请在浏览器设置中手动清除此站点数据。');
+                    notice = { title: '部分缓存可能未清理', message: '浏览器可能阻止了部分缓存清理。页面刷新后如仍异常，请在浏览器设置中手动清除此站点数据。' };
                 }
             } catch (error) {
                 console.error('Factory reset failed:', error);
-                alertRef('恢复出厂设置过程中出现错误，请检查 data 目录权限后重试。');
-            } finally {
-                locationRef.reload();
+                notice = { title: '恢复出厂设置失败', message: '请检查 data 目录权限后重试。' };
             }
+            if (notice) await openDialogStyle1({
+                documentRef, id: 'factory-reset-notice', ...notice,
+                actions: [{ id: 'confirm', label: '刷新页面', variant: 'primary', autofocus: true }]
+            });
+            locationRef.reload();
         });
 
         initFeatureModules();
@@ -1159,8 +1165,11 @@ export function createUiControllerApi({
                         if (!result.error) await refreshCachePanel({ recheck: true });
                     },
                     onBatchRecover: async () => {
-                        if (!confirmRef(`重新下载这 ${integrityState.model.recoverableCount} 个文件？`)) return;
-                        for (const item of integrityState.model.items.filter((candidate) => candidate.recoverable)) {
+                        const files = integrityState.model.items.filter(candidate => candidate.recoverable);
+                        if (!files.length || !await confirmAction({
+                            documentRef, title: '恢复缺失媒体', message: `重新下载这 ${files.length} 个文件？`, confirmLabel: '重新下载'
+                        })) return;
+                        for (const item of files) {
                             await integrityController.runMissingAction('remote-recover', item, state.nodes.get(item.nodeId));
                         }
                         await refreshRecoverableMediaNodes();

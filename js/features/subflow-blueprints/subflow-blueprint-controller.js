@@ -12,6 +12,7 @@ import { createNodeSerializer } from '../../nodes/node-serializer.js';
 import { createSelectionApi } from '../../canvas/selection.js';
 import { serializeGroupRecord, serializeNoteRecord } from '../canvas-organization/group-note-model.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
+import { confirmAction } from '../ui/app-dialogs.js';
 import { getNodeModelConfigurationIssue } from '../execution/model-configuration-readiness.js';
 
 const API_BASE = '/api/subflow-blueprints';
@@ -58,8 +59,7 @@ export function createSubflowBlueprintController({
     getCanvasOrgApi = () => null,
     documentRef = document,
     windowRef = window,
-    fetchRef = fetch,
-    confirmRef = confirm
+    fetchRef = fetch
 } = {}) {
     const nodeSerializer = createNodeSerializer({ state, documentRef });
     let blueprints = [];
@@ -232,10 +232,10 @@ export function createSubflowBlueprintController({
 
     async function deleteBlueprint(id) {
         const target = blueprints.find(bp => bp.id === id);
-        if (target && typeof confirmRef === 'function') {
-            const ok = confirmRef(`确定删除工作流片段「${target.name}」吗？\n\n已插入到画布中的节点不会受影响。`);
-            if (!ok) return false;
-        }
+        if (!target || !await confirmAction({
+            documentRef, title: '删除工作流片段', message: `确定删除工作流片段「${target.name}」吗？`,
+            note: '已插入到画布中的节点不会受影响。', confirmLabel: '删除', danger: true
+        })) return false;
         await apiJson(`${API_BASE}/${encodeURIComponent(id)}`, { method: 'DELETE' });
         await loadBlueprints();
         showToast('已删除工作流片段', 'info');

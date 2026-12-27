@@ -2,6 +2,7 @@
  * 管理画布与节点右键菜单的展示、选择同步和菜单项触发行为。
  */
 import { prependMenuIcon } from './context-menu-icons.js';
+import { confirmAction } from './app-dialogs.js';
 import { hasRunningEndpoint } from '../media/utils/ui-state-helpers.js';
 import { downloadPreviewImage } from '../media/preview-image-download.js';
 import { createNodePicker } from './node-picker.js';
@@ -42,10 +43,18 @@ export function isImageContextTarget(target, { clientX, clientY } = {}) {
     return clientX >= left && clientX <= left + width && clientY >= top && clientY <= top + height;
 }
 
-export function disconnectReferenceImageConnections({ state, nodeId, pushHistory = () => {} }) {
-    const referenceConnections = state.connections.filter((connection) => (
+function getReferenceConnections(state, nodeId) {
+    return state.connections.filter((connection) => (
         connection.to.nodeId === nodeId && connection.to.port === 'referenceImages'
     ));
+}
+
+export function disconnectReferenceImageConnections({ state, nodeId, pushHistory = () => {}, expectedConnections }) {
+    const referenceConnections = getReferenceConnections(state, nodeId);
+    if (expectedConnections && (referenceConnections.length !== expectedConnections.length
+        || referenceConnections.some((connection, i) => connection !== expectedConnections[i]))) {
+        return { disconnected: 0, changed: true };
+    }
     if (referenceConnections.length === 0) return { disconnected: 0, blocked: false };
     const getNodeById = (candidateNodeId) => state.nodes.get(candidateNodeId);
     if (referenceConnections.some((connection) => hasRunningEndpoint(connection, state, getNodeById))) {
@@ -94,6 +103,7 @@ export function createContextMenuControllerApi({
     showToast = null,
     getCanvasOrgApi = () => null,
     getBlueprintApi = () => null,
+    confirmDisconnect = confirmAction,
     documentRef = document
 }) {
     const surfaces = getSurfaceCoordinator(documentRef);
@@ -904,7 +914,7 @@ export function createContextMenuControllerApi({
         }
     }
 
-    function handleContextMenuItemSelection(item) {
+    async function handleContextMenuItemSelection(item) {
         if (!item) return;
         if (item.dataset.orgAction) {
             const orgApi = getCanvasOrgApi?.();
@@ -1133,13 +1143,19 @@ export function createContextMenuControllerApi({
 
             if (item.id === 'context-menu-disconnect-reference-images') {
                 const nodeId = state.contextMenuNodeId;
-                const referenceConnections = state.connections.filter((connection) => (
-                    connection.to.nodeId === nodeId && connection.to.port === 'referenceImages'
-                ));
+                const referenceConnections = getReferenceConnections(state, nodeId);
                 if (referenceConnections.length === 0) return;
-                const confirmed = documentRef.defaultView?.confirm?.(`确认断开 ${referenceConnections.length} 条参考图连接？`) === true;
+                closeContextMenu();
+                const confirmed = await confirmDisconnect({
+                    documentRef, title: '断开参考图连接', message: `确认断开 ${referenceConnections.length} 条参考图连接？`,
+                    confirmLabel: '断开连接', danger: true
+                });
                 if (!confirmed) return;
-                const result = disconnectReferenceImageConnections({ state, nodeId, pushHistory });
+                const result = disconnectReferenceImageConnections({ state, nodeId, pushHistory, expectedConnections: referenceConnections });
+                if (result.changed) {
+                    showToast?.('参考图连接已变化，请重新确认', 'warning');
+                    return;
+                }
                 if (result.blocked) {
                     showToast?.('节点正在运行，暂不能修改连线', 'warning');
                     return;
@@ -1593,7 +1609,7 @@ export function createContextMenuControllerApi({
                 if (e.button !== 0 || !item || !menu.contains(item)) return;
                 e.preventDefault();
                 e.stopPropagation();
-                handleContextMenuItemSelection(item);
+                return handleContextMenuItemSelection(item);
             });
         }
     }

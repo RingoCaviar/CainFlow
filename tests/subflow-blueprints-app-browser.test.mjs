@@ -136,7 +136,15 @@ test('subflow blueprints: save group (stripped), copy-on-insert with model degra
         assert.equal(merged.added[0].name, '电商精修片段 (导入)');
 
         // Deleting the blueprint from library does NOT affect already-inserted canvas nodes
-        await app.evaluate(`fetch('/api/subflow-blueprints/' + encodeURIComponent(${JSON.stringify(bpId)}), { method: 'DELETE' })`);
+        await app.evaluate("document.getElementById('btn-blueprint-library').click()");
+        await app.waitFor("document.querySelectorAll('#blueprint-library-grid .blueprint-card').length === 2");
+        const remove = `document.querySelector('[data-blueprint-id="${bpId}"] [data-blueprint-action="delete"]')`;
+        await app.evaluate(`${remove}.click()`);
+        assert.match(await app.evaluate("document.querySelector('#app-action-dialog:not(.hidden)').textContent"), /电商精修片段.*不会受影响/s);
+        await app.evaluate("document.querySelector('#app-action-dialog .btn-secondary').click()");
+        await app.evaluate(`${remove}.click()`);
+        await app.evaluate("document.querySelector('#app-action-dialog .btn-danger').click()");
+        await app.waitFor(`!${remove}`);
         assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer .node').length"), 7);
         assert.equal(await app.evaluate("document.querySelectorAll('#groups-layer .canvas-group').length"), 2);
     });

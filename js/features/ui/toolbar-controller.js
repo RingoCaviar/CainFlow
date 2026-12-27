@@ -1,4 +1,5 @@
 import { initCanvasNavigation } from './canvas-navigation.js';
+import { confirmAction } from './app-dialogs.js';
 import { getSurfaceCoordinator } from './surface-coordinator.js';
 import { createSelectionApi } from '../../canvas/selection.js';
 
@@ -11,7 +12,7 @@ export function createToolbarControllerApi({
     canvasContainer,
     viewportApi,
     documentRef = document,
-    confirmRef = confirm,
+    getActiveWorkflowId = () => '',
     stopCurrentWorkflow = () => {},
     saveState,
     undo,
@@ -153,7 +154,12 @@ export function createToolbarControllerApi({
         documentRef.getElementById('btn-clear')?.addEventListener('click', async () => {
             if (workflowMore) workflowMore.open = false;
             if (state.nodes.size === 0) return showToast('画布已经是空的', 'info');
-            if (confirmRef('确定要清除所有节点和连接吗？')) {
+            const workflowId = getActiveWorkflowId();
+            if (await confirmAction({
+                documentRef, title: '清空画布', message: '确定要清除所有节点和连接吗？',
+                note: '撤销记录也会清空。此操作无法撤销。', confirmLabel: '清空画布', danger: true
+            })) {
+                if (workflowId !== getActiveWorkflowId() || state.historyTransitionInProgress) return;
                 if (state.runningNodeIds?.size > 0) {
                     showToast('有节点正在运行，暂不能清空画布', 'warning');
                     return;

@@ -67,16 +67,24 @@ test('history deletion explains file recovery for single, selected and all entri
             assert.match(message, /Windows 会删除本地文件/);
             assert.match(message, /macOS 和 Linux.*原目录旁.*cainflow-delete-.*隐藏文件夹.*恢复.*手动清理.*释放空间/);
         };
-        const checkAction = async (button, scope, native = false) => {
+        const themes = ['paper', 'light', 'pink', 'glass-light', 'dark', 'pro', 'glass-dark'];
+        const checkAction = async (button, scope) => {
+            const theme = themes.shift();
+            await app.evaluate(`document.documentElement.dataset.appTheme = '${theme}'`);
             await click(button);
-            if (native) {
-                await app.waitFor('window.deletePrompts.length > 0');
-                verify(await app.evaluate('window.deletePrompts.shift()'), scope);
-            } else {
-                await app.waitFor("!!document.querySelector('#app-action-dialog:not(.hidden)')");
-                verify(await app.evaluate("document.getElementById('app-action-dialog').textContent"), scope);
-                await click('#app-action-dialog [data-dialog-style-1-action=cancel]');
-            }
+            assert.deepEqual(await app.evaluate('window.deletePrompts'), [], button);
+            await app.waitFor("!!document.querySelector('#app-action-dialog:not(.hidden)')");
+            verify(await app.evaluate("document.getElementById('app-action-dialog').textContent"), scope);
+            assert.equal(await app.evaluate("document.activeElement.matches('#app-action-dialog .btn-secondary')"), true, button);
+            assert.equal(await app.evaluate(`(() => {
+                const panel = document.querySelector('#app-action-dialog [role=dialog]');
+                const { left, right, top, bottom } = panel.getBoundingClientRect();
+                const action = panel.querySelector('.btn-danger');
+                const rect = action.getBoundingClientRect();
+                return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight &&
+                    document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === action;
+            })()`), true, `${theme} ${button} dialog fits and is on top`);
+            await click('#app-action-dialog .btn-secondary');
         };
         await click('#btn-history');
         await app.waitFor("!!document.querySelector('#history-list .history-card')");
@@ -88,16 +96,17 @@ test('history deletion explains file recovery for single, selected and all entri
         await click('#btn-history-batch');
         await click('#btn-batch-select-all');
         await app.waitFor("document.getElementById('selected-count').textContent === '1'");
-        await checkAction('#btn-batch-delete', /选中的 1 项/, true);
+        await checkAction('#btn-batch-delete', /选中的 1 项/);
         await click('#btn-batch-cancel');
-        await checkAction('#btn-clear-history', /全部图片和视频/, true);
+        await app.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 580, deviceScaleFactor: 1, mobile: false });
+        await checkAction('#btn-clear-history', /全部图片和视频/);
         await click('#btn-expand-history');
         await app.waitFor("!!document.querySelector('#history-fullscreen-list .history-card')");
-        await checkAction('#history-fullscreen-list .delete-btn', /这项媒体/, true);
+        await checkAction('#history-fullscreen-list .delete-btn', /这项媒体/);
         await click('#btn-history-fullscreen-batch');
         await click('#btn-history-fullscreen-select-all');
-        await checkAction('#btn-history-fullscreen-delete', /选中的 1 项/, true);
-        await checkAction('#btn-history-fullscreen-clear', /全部图片和视频/, true);
+        await checkAction('#btn-history-fullscreen-delete', /选中的 1 项/);
+        await checkAction('#btn-history-fullscreen-clear', /全部图片和视频/);
     }, { initScript: 'window.deletePrompts = []; window.confirm = message => { deletePrompts.push(message); return false; };' });
 });
 
@@ -122,6 +131,7 @@ test('history deletion preserves the file on cancel and deletes it once after co
         await app.waitFor("!!document.querySelector('#app-action-dialog:not(.hidden)')");
         await app.evaluate("const button = document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]'); button.click(); button.click()");
         await app.waitFor("document.querySelectorAll('#history-list .history-card').length === 0");
+        assert.match(await app.evaluate("document.getElementById('toast-container').textContent"), /已从历史记录中删除/);
         assert.equal(await app.evaluate('deletions'), 1);
         const remaining = await readdir(directory);
         if (process.platform === 'win32') assert.deepEqual(remaining, []);

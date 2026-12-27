@@ -402,7 +402,7 @@ test('running endpoint detection covers state and rendered node status', () => {
     assert.equal(hasRunningEndpoint(connection, state, (nodeId) => nodes.get(nodeId)), false);
 });
 
-test('disconnect-all reports removed topology without requesting a full connection refresh', () => {
+test('disconnect-all reports removed topology without requesting a full connection refresh', async () => {
     const menuHandlers = {};
     const contextMenu = {
         addEventListener: (type, handler) => { menuHandlers[type] = handler; },
@@ -440,9 +440,13 @@ test('disconnect-all reports removed topology without requesting a full connecti
             topologyChanged: (change) => topologyChanges.push(change),
             nodeGeometryChanged: () => {}
         },
+        confirmDisconnect: async options => {
+            assert.equal(options.danger, true);
+            assert.match(options.message, /断开 1 条参考图连接/);
+            return true;
+        },
         documentRef: {
             addEventListener: () => {},
-            defaultView: { confirm: () => true },
             getElementById: () => null,
             querySelectorAll: () => []
         }
@@ -455,13 +459,19 @@ test('disconnect-all reports removed topology without requesting a full connecti
         getAttribute: () => null
     };
 
-    menuHandlers.click({
+    const disconnect = () => menuHandlers.click({
         target: { closest: () => item },
         button: 0,
         preventDefault: () => {},
         stopPropagation: () => {}
     });
 
+    const pending = disconnect();
+    state.connections[0] = { ...state.connections[0] };
+    await pending;
+    assert.equal(state.connections.length, 1);
+    assert.deepEqual(topologyChanges, []);
+    await disconnect();
     assert.deepEqual(state.connections, []);
     assert.deepEqual(topologyChanges, [{ nodeIds: ['source', 'target'], connectionIds: ['ref'] }]);
     assert.equal(fullRefreshes, 0);

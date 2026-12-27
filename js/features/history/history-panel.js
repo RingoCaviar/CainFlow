@@ -1,6 +1,5 @@
-import { historyDeleteConfirmation } from './history-delete-progress.js';
+import { confirmHistoryDeletion } from './history-delete-progress.js';
 import { startHistoryImageDrag } from './history-reference.js';
-import { confirmAction } from '../ui/app-dialogs.js';
 import { buildHistoryCardMarkup, needsHistoryVideoThumbnail } from './history-utils.js';
 import { createHistoryVideoContextMenu } from './history-video-context-menu.js';
 import { createHistoryImageContextMenu } from './history-image-context-menu.js';
@@ -22,6 +21,7 @@ export function createHistoryPanelApi({
     addToAssetKit = null,
     openHistoryPreview,
     deleteHistoryEntry,
+    showToast = () => {},
     documentRef = document,
     windowRef = window
 }) {
@@ -159,9 +159,13 @@ export function createHistoryPanelApi({
             const deleteButton = event.target.closest('.delete-btn');
             if (deleteButton) {
                 event.stopPropagation();
-                if (!await confirmAction({ documentRef, title: '删除媒体', message: historyDeleteConfirmation('这项媒体'), confirmLabel: '删除文件', danger: true })) return;
-                try { await deleteHistoryEntry(Number(deleteButton.dataset.id), itemsById.get(Number(deleteButton.dataset.id))); }
-                catch { /* Storage adapter reports the failed deletion. */ }
+                const id = Number(deleteButton.dataset.id);
+                const item = itemsById.get(id);
+                if (!item || !await confirmHistoryDeletion(documentRef, '这项媒体')) return;
+                try {
+                    await deleteHistoryEntry(id, item);
+                    showToast('已从历史记录中删除', 'success');
+                } catch { /* Storage adapter reports the failed deletion. */ }
                 renderHistoryList();
                 return;
             }

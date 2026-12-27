@@ -1,3 +1,5 @@
+import { confirmAction, promptInput } from '../ui/app-dialogs.js';
+
 function escapeHtml(value) {
     return String(value || '')
         .replace(/&/g, '&amp;')
@@ -82,8 +84,6 @@ export function createConversationWorkbenchController({
     recoverMissingMedia = null,
     removeMissingMedia = null,
     materializeMessage = async () => null,
-    promptRef = globalThis.prompt,
-    confirmRef = globalThis.confirm,
     getActiveWorkflow = () => null,
     onToolbarStateChange = () => {}
 } = {}) {
@@ -557,17 +557,28 @@ export function createConversationWorkbenchController({
                 showToast(error.message, 'error');
             }
         });
-        element('conversation-rename')?.addEventListener('click', () => {
-            const title = promptRef?.('重命名对话', activeConversation?.title || '');
-            if (title?.trim()) void updateLifecycle({ title: title.trim() }).catch((error) => showToast(error.message, 'error'));
+        element('conversation-rename')?.addEventListener('click', async () => {
+            if (!activeConversation) return;
+            const { id, title } = activeConversation;
+            const name = await promptInput({ documentRef, title: '重命名对话', message: '对话名称', value: title || '', confirmLabel: '保存' });
+            if (name?.trim() && activeConversation?.id === id) {
+                void updateLifecycle({ title: name.trim() }).catch((error) => showToast(error.message, 'error'));
+            }
         });
         element('conversation-lifecycle-action')?.addEventListener('click', () => {
             const status = ['archived', 'trashed'].includes(activeConversation?.status) ? 'active' : 'archived';
             void updateLifecycle({ status }).catch((error) => showToast(error.message, 'error'));
         });
-        element('conversation-trash')?.addEventListener('click', () => {
+        element('conversation-trash')?.addEventListener('click', async () => {
             if (activeConversation?.status === 'trashed') {
-                if (confirmRef?.('永久删除此对话及其消息？此操作不可恢复。')) void permanentlyDeleteCurrent().catch((error) => showToast(error.message, 'error'));
+                const { id, title } = activeConversation;
+                const confirmed = await confirmAction({
+                    documentRef, title: '永久删除对话', message: `永久删除「${title || '未命名对话'}」及其消息？此操作不可恢复。`,
+                    confirmLabel: '永久删除', danger: true
+                });
+                if (confirmed && activeConversation?.id === id && activeConversation.status === 'trashed') {
+                    void permanentlyDeleteCurrent().catch((error) => showToast(error.message, 'error'));
+                }
                 return;
             }
             void updateLifecycle({ status: 'trashed' }).catch((error) => showToast(error.message, 'error'));
