@@ -39,7 +39,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
     uploadRetouchReference, referenceImageCatalog, pickCommerceStyleReference, onNativeClipboardWrite, readReferenceAsset }) {
     const views = new Map();
     const geometryClasses = new Set(['selected', 'is-interacting', 'connection-insert-candidate', 'connection-shake-armed',
-        'is-virtualized', 'render-refresh']);
+        'is-virtualized', 'render-refresh', 'is-editing-image']);
     const presentationClasses = value => (value || '').split(/\s+/).filter(name => name && !geometryClasses.has(name)).sort().join(' ');
     const surfaces = getSurfaceCoordinator(documentRef);
     const panel = documentRef.createElement('section');
@@ -615,15 +615,18 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         (firstControl?.checkVisibility() ? firstControl : panel).focus({ preventScroll: true });
     }
 
-    function open(node, group) {
+    function open(node, group, { preview = false } = {}) {
         if (!views.has(node) || state.nodes.get(node.id) !== node) return;
+        // Explicit opening already renders the new selection.
+        cancelSelectionFrame();
         const wasHidden = panel.hidden;
         const opening = current !== node || wasHidden;
         if (opening) entrance.settle();
         cancelDeferredRetouchDock();
         sweep();
         if (current !== node) { layout.cancelGesture(); setReturnFocus(node); park(); }
-        panelManager?.beforeOpen?.('parameters');
+        // A press can still turn into a drag. Leave other drawers intact until release.
+        if (!preview) panelManager?.beforeOpen?.('parameters');
         current = node; closed = null;
         updateMode();
         if (node.parameterRoot.parentNode !== scroll) scroll.insertBefore(node.parameterRoot, configuration);
@@ -706,6 +709,33 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
     }
     let selectionFrame = null;
     let selectionAllowsOpen = true;
+    function cancelSelectionFrame() {
+        if (selectionFrame !== null) windowRef.cancelAnimationFrame(selectionFrame);
+        selectionFrame = null;
+    }
+    function openOnPress(node, dragging) {
+        // Coalesce with selection and skip a drag that already moved before paint.
+        cancelSelectionFrame();
+        const frame = windowRef.requestAnimationFrame(() => {
+            selectionFrame = null;
+            if (state.dragging !== dragging || dragging.hasMoved || state.nodes.get(node.id) !== node
+                || !node.el.isConnected || current === node) return;
+            selectOnly(node);
+            open(node, undefined, { preview: true });
+            dragging.onDragStart = () => {
+                if (current === node) close({ remember: false });
+            };
+        });
+        selectionFrame = frame;
+        // Moving the card to the front can suppress the browser's click. A fast
+        // release still commits the tap even when it precedes the first frame.
+        const onTap = dragging.onTap;
+        dragging.onTap = () => {
+            onTap?.();
+            if (selectionFrame === frame) select(node);
+            else if (current === node) panelManager?.beforeOpen?.('parameters');
+        };
+    }
     function selectionChanged() {
         // Capture the selection's intent before coalescing: a marquee may
         // already have ended by the time this frame runs.
@@ -725,8 +755,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
     }
     documentRef.addEventListener('cainflow:node-drag-ended', () => {
         cancelDeferredRetouchDock();
-        if (selectionFrame !== null) windowRef.cancelAnimationFrame(selectionFrame);
-        selectionFrame = null;
+        cancelSelectionFrame();
         refreshSelection({ allowOpen: false });
     });
     function refreshSelection({ allowOpen = true } = {}) {
@@ -838,11 +867,18 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                 focusImportParameters(node);
             });
         }
+        // Track native textarea resizing locally. A :has() selector on [style]
+        // makes even unrelated canvas position changes costly on large workflows.
+        const prompt = form.querySelector('.image-generate-prompt');
+        const syncPromptHeight = () => prompt.closest('.image-node-prompt-field').classList.toggle('has-fixed-height', !!prompt.style.height);
         const observer = new MutationObserver(records => {
             if (state.nodes.get(node.id) !== node) return;
             let presentationChanged = false, geometryChanged = false;
             for (const record of records) {
-                if (record.target === node.el && record.type === 'attributes') {
+                if (record.target === prompt) {
+                    syncPromptHeight();
+                    geometryChanged = true;
+                } else if (record.target === node.el && record.type === 'attributes') {
                     if (record.oldValue === node.el.getAttribute(record.attributeName)) continue;
                     if (record.attributeName === 'class' && presentationClasses(record.oldValue) === presentationClasses(node.el.className)) {
                         geometryChanged = true;
@@ -862,10 +898,20 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             ...(node.type === 'ImageCompare' ? { attributeFilter: ['src', 'data-compare-state', 'data-compare-message'] } : {})
         });
         if (view.balanceStatus) observer.observe(view.balanceStatus, { childList: true, characterData: true, subtree: true });
+        if (prompt) {
+            syncPromptHeight();
+            observer.observe(prompt, { attributeFilter: ['style'] });
+        }
         observer.observe(node.el, { attributes: true, attributeOldValue: true, attributeFilter: ['style','class','data-node-title'] });
         view.observer = observer;
         views.set(node, view); store.append(form);
-        node.onImageFirstSelect = group => select(node, group);
+        node.onImageFirstSelect = group => {
+            // The click following a press must not rebuild or reposition the same editor.
+            if (!group && current === node && !panel.hidden) {
+                selectOnly(node);
+                surfaces?.bringToFront?.(panel);
+            } else select(node, group);
+        };
         form.addEventListener('mousedown', event => event.stopPropagation());
         const updateFromForm = event => {
             // The commerce editor handles these fields together with its draft and results.
@@ -887,6 +933,15 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const retouchPreview = node.type === 'ProductRetouch' ? node.el.querySelector('.product-retouch-card-preview') : null;
         const isRetouchPreviewPointer = event => retouchPreview?.contains(event.target) && event.detail > 0 && event.button === 0
             && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+        node.el.addEventListener('mousedown', event => {
+            // Node bindings start a gesture only for draggable card surfaces, not controls.
+            const dragging = state.dragging;
+            if (current === node || event.button !== 0 || event.detail !== 1 || event.shiftKey || event.altKey
+                || event.ctrlKey || event.metaKey || dragging?.nodes.length !== 1 || dragging.nodes[0] !== node.id
+                || event.target.closest('.color-reset-preview.is-picking,.image-compare-divider')) return;
+            if (isRetouchPreviewPointer(event) && event.clientX >= layout.dockLeft(node.type)) return;
+            openOnPress(node, dragging);
+        });
         if (retouchPreview) node.el.addEventListener('dblclick', event => {
             if (isRetouchPreviewPointer(event)) openDeferredRetouchDock(node);
         }, true);
@@ -914,7 +969,10 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                     if (event.clientX >= boundary) { deferRetouchDock(node); return; }
                 }
             }
-            if (!event.target.closest('button,input,textarea,select,video,.node-port,.node-select')) select(node);
+            if (!event.target.closest('button,input,textarea,select,video,.node-port,.node-select')) {
+                if (event.detail === 0) select(node);
+                else node.onImageFirstSelect();
+            }
         });
         if (!Array.isArray(node.el._cleanupFns)) node.el._cleanupFns = [];
         node.el._cleanupFns.push(() => remove(node));

@@ -270,6 +270,11 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         if (!url && colorPreview.hasAttribute('src')) colorPreview.removeAttribute('src');
     }
     function position() {
+        // A synchronous placement already includes any changes queued for the next frame.
+        if (positionFrame !== null) {
+            windowRef.cancelAnimationFrame(positionFrame);
+            positionFrame = null;
+        }
         ordinary.measurementsChanged();
         // Keep the action under the pointer until the native button press ends.
         if (generate.matches(':active')) {
@@ -354,9 +359,10 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         for (const edge of state.connections) {
             if (edge.to.nodeId !== editor.current.id || edge.type !== 'image') continue;
             const source = state.nodes.get(edge.from.nodeId)?.el;
-            if (source) rectangles.push(source.getBoundingClientRect());
+            if (source && !source.classList.contains('is-virtualized')) rectangles.push(source.getBoundingClientRect());
         }
-        for (const dot of canvasContainer.querySelectorAll('.node-port .port-dot')) {
+        // Measuring a port inside a content-visibility:hidden shell forces its subtree to lay out.
+        for (const dot of canvasContainer.querySelectorAll('.node:not(.is-virtualized) .node-port .port-dot')) {
             if (editor.current.el.contains(dot)) continue;
             const rect = dot.getBoundingClientRect();
             if (rect.width && rect.height) rectangles.push(rect);
@@ -476,14 +482,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         const canReuseLayout = editor.current.type !== 'ColorReset' && !workflowSidebarMoving
             && !views.get(editor.current)?.settingsPopup?.matches(':popover-open');
         const placement = canReuseLayout && ordinary.panTo(editor.current, state.canvas);
-        if (!placement) {
-            if (positionFrame !== null) {
-                windowRef.cancelAnimationFrame(positionFrame);
-                positionFrame = null;
-            }
-            position();
-            return;
-        }
+        if (!placement) return position();
         applyOrdinaryPlacement(placement);
     }
     expandButton.addEventListener('click', () => {

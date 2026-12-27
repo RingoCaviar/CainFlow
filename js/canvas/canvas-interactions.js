@@ -254,7 +254,10 @@ export function createCanvasInteractionsApi({
         const dx = Math.abs(pos.x - dragging.startX);
         const dy = Math.abs(pos.y - dragging.startY);
         if (dx > 0.5 || dy > 0.5) dragging.hasMotion = true;
-        if (dx > 2 || dy > 2) dragging.hasMoved = true;
+        if (!dragging.hasMoved && (dx > 2 || dy > 2)) {
+            dragging.hasMoved = true;
+            dragging.onDragStart?.();
+        }
         if (dragging.hasMoved && dragging.prepareHistory) {
             dragging.prepareHistory();
             dragging.prepareHistory = null;

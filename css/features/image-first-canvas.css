@@ -2359,7 +2359,7 @@ html:root #canvas-container .node.node-text .text-node-editor:not(:focus) { scro
     flex-shrink: 1;
     overflow-y: auto;
 }
-.image-parameter-panel[data-node-type="ImageGenerate"][data-mode="normal"] .image-node-prompt-field:has(.image-generate-prompt[style*="height:"]) { flex-shrink: 0; }
+.image-parameter-panel[data-node-type="ImageGenerate"][data-mode="normal"] .image-node-prompt-field.has-fixed-height { flex-shrink: 0; }
 .image-parameter-panel[data-node-type="ImageGenerate"] .image-node-prompt-field textarea { padding-inline: 12px; font-size: 15px; line-height: 1.55; }
 .image-parameter-panel .image-parameter-more-entry {
     display: flex; align-items: center; justify-content: center; box-sizing: border-box;

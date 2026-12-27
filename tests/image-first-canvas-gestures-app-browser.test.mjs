@@ -110,21 +110,72 @@ test('opening an image node by double click keeps its saved workflow revision', 
     });
 });
 
+test('pressing a card shows its usable parameters on the first frame, before release', { timeout: 30000 }, async () => {
+    await withAppBrowser({ ...session, nodes: [
+        session.nodes[0],
+        { id: 'gesture-import', type: 'ImageImport', x: 700, y: 120 },
+        { id: 'gesture-retouch', type: 'ProductRetouch', x: 180, y: 550 }
+    ] }, async app => {
+        await app.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+        const press = async (id, target, control, mode = 'normal') => {
+            const point = await app.evaluate(`(() => {
+                const card = document.getElementById('${id}');
+                const rect = card.querySelector('${target}').getBoundingClientRect();
+                window.firstPressFrame = new Promise(resolve => card.addEventListener('mousedown', () => {
+                    requestAnimationFrame(() => {
+                        const panel = document.getElementById('image-parameter-panel');
+                        const field = panel.querySelector('${control}');
+                        resolve({ id: panel.dataset.nodeId, mode: panel.dataset.mode,
+                            ready: !panel.inert && !!field?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) });
+                    });
+                }, { once: true }));
+                return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            })()`);
+            await pointer(app, 'mousePressed', point);
+            assert.deepEqual(await app.evaluate('firstPressFrame'), { id, mode, ready: true });
+            await pointer(app, 'mouseReleased', point);
+        };
+        await press('gesture-image', '.image-first-placeholder', '#gesture-image-prompt');
+        await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]').click()");
+        await press('gesture-image', '.image-first-placeholder', '#gesture-image-prompt');
+        await press('gesture-import', '.file-drop-zone', '.image-import-mode-btn');
+        await press('gesture-retouch', '.node-body', '[data-retouch-action=run]', 'docked');
+        // Bringing the node to the front can suppress click. Release in the same
+        // task so the pending frame cannot have rendered the new editor yet.
+        assert.equal(await app.evaluate(`(() => {
+            const target = document.querySelector('#gesture-image .image-first-placeholder');
+            const rect = target.getBoundingClientRect();
+            for (const type of ['mousedown', 'mouseup']) target.dispatchEvent(new MouseEvent(type, {
+                bubbles: true, cancelable: true, button: 0, detail: 1, buttons: type === 'mousedown' ? 1 : 0,
+                clientX: rect.left + 20, clientY: rect.top + 20
+            }));
+            return document.querySelector('#image-parameter-panel #gesture-image-prompt')?.checkVisibility();
+        })()`), true, 'a quick tap commits without a subsequent click');
+    });
+});
+
 test('node drag release does not open parameters and the next genuine click still works', { timeout: 30000 }, async () => {
     await withAppBrowser(session, async app => {
         await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]')?.click()");
+        await app.evaluate("document.getElementById('btn-history').click()");
+        await app.waitFor("document.querySelector('#history-sidebar.active')");
         const start = await app.evaluate(`(()=>{const r=document.querySelector('#gesture-image .image-first-placeholder').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
         await pointer(app, 'mousePressed', start);
+        await app.waitFor("!document.getElementById('image-parameter-panel').hidden");
         await pointer(app, 'mouseMoved', { x: start.x + 80, y: start.y + 50 });
+        assert.equal(await app.evaluate("document.getElementById('image-parameter-panel').hidden"), true,
+            'crossing the drag threshold withdraws the newly opened editor before release');
         await pointer(app, 'mouseReleased', { x: start.x + 80, y: start.y + 50 });
         await delay(100);
         assert.equal(await app.evaluate("document.getElementById('image-parameter-panel').hidden"), true,
             'releasing a moved node must not be treated as a click opening its parameters');
+        assert.ok(await app.evaluate("!!document.querySelector('#history-sidebar.active')"), 'dragging leaves the history drawer open');
         const moved = await app.evaluate(`(()=>{const r=document.querySelector('#gesture-image .image-first-placeholder').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
         assert.ok(moved.x > start.x + 40, 'the gesture really moved the node');
         await pointer(app, 'mousePressed', moved);
         await pointer(app, 'mouseReleased', moved);
         await app.waitFor("!document.getElementById('image-parameter-panel').hidden");
+        assert.equal(await app.evaluate("!!document.querySelector('#history-sidebar.active')"), false, 'a click still dismisses history');
     });
 });
 

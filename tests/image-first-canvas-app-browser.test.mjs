@@ -65,6 +65,33 @@ async function clickParameterRun(app, { whilePressed } = {}) {
     await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
 }
 
+test('opening parameters measures nearby inputs without forcing layout of virtualized ports', { timeout: 30000 }, async () => {
+    await withAppBrowser({ ...session, canvas: { x: 0, y: 0, zoom: 1 }, nodes: [
+        session.nodes[0],
+        { id: 'nearby-preview', type: 'ImagePreview', x: 560, y: 210 },
+        { id: 'distant-preview', type: 'ImagePreview', x: 9000, y: 210 }
+    ] }, async app => {
+        await app.waitFor("document.querySelector('#distant-preview.is-virtualized .port-dot')");
+        const reads = await app.evaluate(`(() => {
+            const reads = { nearby: 0, distant: 0 };
+            const ports = Object.keys(reads).map(name => {
+                const dot = document.querySelector('#' + name + '-preview .node-port.input .port-dot');
+                const measure = dot.getBoundingClientRect.bind(dot);
+                dot.getBoundingClientRect = () => { reads[name]++; return measure(); };
+                return dot;
+            });
+            try {
+                document.querySelector('#editor-first .image-first-placeholder').click();
+                return reads;
+            } finally {
+                for (const port of ports) delete port.getBoundingClientRect;
+            }
+        })()`);
+        assert.ok(reads.nearby > 0, 'visible ports participate in the initial placement');
+        assert.equal(reads.distant, 0, 'offscreen shells stay unmeasured');
+    });
+});
+
 test('the ordinary parameter popover keeps the adjacent preview input available for reverse wiring', { timeout: 30000 }, async () => {
     await withAppBrowser({ ...session, canvas: { x: 0, y: 0, zoom: 1 }, nodes: [
         { ...session.nodes[0], x: 415, y: 190, width: 412 },
@@ -680,6 +707,10 @@ test('prompt grows up to six lines, yields lines in a tight editor, then scrolls
         await changeField(app, 'editor-first-prompt', 'short prompt after the drag');
         await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
         assert.equal(await app.evaluate(height), manualHeight, 'continuing to edit keeps the dragged height');
+        await app.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
+        assert.equal((await measure()).h, manualHeight, 'a tight editor preserves the manual height');
+        await app.evaluate("document.getElementById('editor-first-prompt').style.removeProperty('height')");
+        assert.equal((await measure()).h, measures[0].h, 'clearing the height restores automatic sizing');
         assert.equal(await app.evaluate("document.querySelector('#image-parameter-panel [data-image-generation-dirty]')"), null);
     });
 });

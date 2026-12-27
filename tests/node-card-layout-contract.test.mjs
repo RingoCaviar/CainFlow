@@ -18,6 +18,11 @@ const textChat = await readFile(new URL('../js/nodes/types/text-chat.js', import
 const protocolRenderer = await readFile(new URL('../js/nodes/protocol-ui-renderer.js', import.meta.url), 'utf8');
 const viewFactory = await readFile(new URL('../js/nodes/node-view-factory.js', import.meta.url), 'utf8');
 
+test('positioning the editor does not invalidate :has() selectors on every inline style change', async () => {
+    const styles = await readFile(new URL('../css/features/image-first-canvas.css', import.meta.url), 'utf8');
+    assert.doesNotMatch(styles, /:has\([^)]*\[style\b/, 'track prompt height locally instead of matching style changes across the canvas');
+});
+
 test('node cards grow around their content instead of scrolling their body', () => {
     assert.match(core, /\.node-body\s*\{[\s\S]*?overflow:\s*visible;[\s\S]*?flex:\s*0 0 auto;[\s\S]*?min-height:\s*auto;/);
     assert.doesNotMatch(core, /\.node-body\s*\{[^}]*overflow-y:\s*auto;/);
