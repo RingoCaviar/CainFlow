@@ -493,9 +493,17 @@ test('bottom alerts only reserve space over the notification, independently of n
             await app.evaluate("window.warning = showPanelAlert('warning'); window.failure = showPanelAlert('error')");
             const clear = await edges();
             assert.ok(clear.right < clear.toastLeft && Math.abs(clear.bottom - clear.limit) < 2, JSON.stringify(clear));
-            await app.evaluate('failure.dismiss()');
+            // Move in the same frame as the removal, after it queues a panel remeasurement.
+            await app.evaluate(`(() => {
+                const observer = new MutationObserver(() => {
+                    if (failure.element.isConnected) return;
+                    observer.disconnect();
+                    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 870, clientY: 720, buttons: 4 }));
+                });
+                observer.observe(document.getElementById('toast-container'), { childList: true });
+                failure.dismiss();
+            })()`);
             await app.waitFor('!failure.element.isConnected');
-            await pan('mouseMoved', 870, 720);
             const navigation = await edges();
             assert.ok(navigation.right > navigation.navLeft && navigation.right < navigation.toastLeft
                 && Math.abs(navigation.bottom - navigation.navTop + 8) < 2, JSON.stringify(navigation));

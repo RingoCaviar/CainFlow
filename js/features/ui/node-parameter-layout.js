@@ -269,7 +269,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         if (url && colorPreview.getAttribute('src') !== url) colorPreview.src = url;
         if (!url && colorPreview.hasAttribute('src')) colorPreview.removeAttribute('src');
     }
-    function position() {
+    function position({ viewportFrame = false } = {}) {
         // A synchronous placement already includes any changes queued for the next frame.
         if (positionFrame !== null) {
             windowRef.cancelAnimationFrame(positionFrame);
@@ -282,6 +282,9 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             return;
         }
         positionPanel();
+        // A toast or resize can queue this measurement before the pan transform
+        // reaches the DOM. Only a viewport frame can seed the next pan delta.
+        if (!viewportFrame && state.canvas?.isPanning) ordinary.measurementsChanged();
         if (editor.current?.type === 'TextChat' && !panel.hidden) {
             // Match the prompt's usable right edge when the body has a vertical scrollbar.
             footer.style.setProperty('--chat-scrollbar-width', `${scroll.offsetWidth - scroll.clientWidth}px`);
@@ -482,7 +485,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         const canReuseLayout = editor.current.type !== 'ColorReset' && !workflowSidebarMoving
             && !views.get(editor.current)?.settingsPopup?.matches(':popover-open');
         const placement = canReuseLayout && ordinary.panTo(editor.current, state.canvas);
-        if (!placement) return position();
+        if (!placement) return position({ viewportFrame: true });
         applyOrdinaryPlacement(placement);
     }
     expandButton.addEventListener('click', () => {
