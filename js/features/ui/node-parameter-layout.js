@@ -1,4 +1,5 @@
 import { createOrdinaryPanelPlacement, solvePlacement } from './ordinary-panel-placement.js';
+import { CANVAS_GEOMETRY_SETTLED_EVENT } from '../../canvas/canvas-geometry-settled.js';
 
 const dockWidthKeys = new Map([
     ['VideoGenerate', 'cainflow_video_dock_width'],
@@ -17,7 +18,7 @@ const dockWidthProperty = '--node-parameter-dock-width';
 const compactBatchHeight = 280;
 
 export function createNodeParameterLayout({ state, documentRef, windowRef, storage, panel, views, editor, nodeLabels, toolIcon,
-    setText, surfaces, cancelDeferredRetouchDock }) {
+    setText, surfaces, cancelDeferredRetouchDock, entrance }) {
     const dock = documentRef.getElementById('main-layout') || documentRef.body;
     const agent = documentRef.getElementById('prompt-agent-panel');
     const canvasContainer = documentRef.getElementById('canvas-container');
@@ -69,7 +70,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
     const currentWidthPreference = () => widths[widthGroup()];
     const persistWidthPreference = group => storage?.setItem(widthKeys[group], String(Math.round(widths[group])));
     let positionFrame = null, gesture = null, expanded = false, expandedRect = null;
-    const ordinary = createOrdinaryPanelPlacement();
+    const ordinary = createOrdinaryPanelPlacement(entrance.relocate);
     let workflowSidebarMoving = false;
     const expandButton = panel.querySelector('[data-parameter-action="expand"]');
     const dragHandle = panel.querySelector('.image-parameter-drag-handle');
@@ -113,7 +114,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         widthHandle.setAttribute('aria-disabled', String(min === max));
     }
     const toastContainer = documentRef.getElementById('toast-container');
-    const available = ({ reserveAlerts = true } = {}) => {
+    const available = ({ reserveAlerts = true, localObstacles = false } = {}) => {
         const toolbar = documentRef.getElementById('toolbar');
         // Reserve the toolbar only while it is exposed; a collapsed, wrapping
         // toolbar must not consume the editor's usable height in small windows.
@@ -150,6 +151,15 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         }
         right = Math.max(left + 1, right);
         let bottom = windowRef.innerHeight - 12;
+        // Keep the stack and navigation separate. A short warning may occupy
+        // only the rightmost part of the much wider navigation bar.
+        const bottomObstacles = [];
+        function reserveBottom(area) {
+            if (localObstacles) bottomObstacles.push({
+                left: area.left - 8, right: area.right + 8, top: Math.max(top + 1, area.top - 8)
+            });
+            else bottom = Math.min(bottom, area.top - 8);
+        }
         if (toastContainer?.childElementCount) {
             const reserveTop = windowRef.getComputedStyle(toastContainer).getPropertyValue('--reserve-parameter-toast-space').trim() === '1';
             const feedback = toastContainer.getBoundingClientRect();
@@ -157,22 +167,17 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
                 if (reserveTop) top = Math.max(top, feedback.bottom + 4);
                 else if (reserveAlerts && toastContainer.querySelector('[role="alert"]')) {
                     if (feedback.top < windowRef.innerHeight - feedback.bottom) top = Math.max(top, feedback.bottom + 4);
-                    else bottom = Math.min(bottom, feedback.top - 8);
+                    else reserveBottom(feedback);
                 }
             }
         }
-        // Canvas navigation must not cover the
-        // parameter footer, especially in short/narrow viewports.
-        let navLimit = bottom, navOverlap = false;
-        for (const control of [documentRef.getElementById('canvas-navigation')]) {
-            if (!control?.getClientRects().length) continue;
-            const area = control.getBoundingClientRect();
-            if (area.right > left && area.left < right) navLimit = Math.min(navLimit, area.top - 8);
+        let navOverlap = false;
+        const nav = documentRef.getElementById('canvas-navigation')?.getBoundingClientRect();
+        if (nav?.width && nav.height && nav.right > left && nav.left < right && nav.top - 8 < bottom) {
+            const limit = nav.top - 8;
+            if (limit - top < 120) navOverlap = true;
+            else reserveBottom(nav);
         }
-        // Reserve navigation only when it still leaves a usable editing area;
-        // in very short windows the editor overlays it and stays reachable.
-        if (navLimit - top >= 120) bottom = navLimit;
-        else if (navLimit < bottom) navOverlap = true;
         // In narrow windows the horizontal navigation docks below Agent.
         // Keep its raised composer reachable when parameters are in front.
         if (agentPanel?.classList.contains('active') && agentPanel.classList.contains('needs-navigation-space') && !agentPanel.hidden) {
@@ -181,9 +186,12 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         }
         bottom = Math.max(top + 1, bottom);
         const maxPanelLeft = clamp(agentEdge ?? right, left, right);
-        return { left, right, bottom, width: right - left, height: Math.max(1, bottom - top), top, maxPanelLeft, navOverlap };
+        bottomObstacles.sort((a, b) => b.top - a.top);
+        return { left, right, bottom, width: right - left, height: Math.max(1, bottom - top), top, maxPanelLeft, navOverlap, bottomObstacles,
+            canvasLeft: canvas?.left, canvasTop: canvas?.top };
     };
     function updateMode() {
+        entrance.stopRelocation();
         const docked = isDocked();
         const canExpand = !docked && !['ImageImport', 'ImageSave', 'CameraControl'].includes(editor.current?.type);
         if (!canExpand) { expanded = false; expandedRect = null; }
@@ -261,14 +269,14 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         if (url && colorPreview.getAttribute('src') !== url) colorPreview.src = url;
         if (!url && colorPreview.hasAttribute('src')) colorPreview.removeAttribute('src');
     }
-    function position({ rememberPanLayout = false } = {}) {
+    function position() {
         ordinary.measurementsChanged();
         // Keep the action under the pointer until the native button press ends.
         if (generate.matches(':active')) {
             schedulePosition();
             return;
         }
-        positionPanel(rememberPanLayout);
+        positionPanel();
         if (editor.current?.type === 'TextChat' && !panel.hidden) {
             // Match the prompt's usable right edge when the body has a vertical scrollbar.
             footer.style.setProperty('--chat-scrollbar-width', `${scroll.offsetWidth - scroll.clientWidth}px`);
@@ -364,7 +372,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         const widthValue = String(Math.round(width));
         if (widthHandle.getAttribute('aria-valuenow') !== widthValue) widthHandle.setAttribute('aria-valuenow', widthValue);
     }
-    function positionPanel(rememberPanLayout) {
+    function positionPanel() {
         if (panel.hidden || !editor.current?.el?.isConnected) return;
         const name = editor.current.customTitle || editor.current.el.dataset.nodeTitle || nodeLabels[editor.current.type] || editor.current.type;
         const panelTitle = panel.querySelector('.image-parameter-title');
@@ -385,10 +393,11 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         setText(targetLabel, `当前编辑：${name}`);
         const scrollTop = scroll.scrollTop;
         const rect = editor.current.el.getBoundingClientRect();
-        const bounds = available();
+        const bounds = available({ localObstacles: !expanded });
         const batch = views.get(editor.current)?.batch?.element;
         if (batch) {
-            const batchParent = bounds.height < compactBatchHeight ? scroll : panel;
+            const batchHeight = Math.min(bounds.bottom, ...bounds.bottomObstacles.map(area => area.top)) - bounds.top;
+            const batchParent = batchHeight < compactBatchHeight ? scroll : panel;
             if (batch.parentNode !== batchParent) {
                 const active = documentRef.activeElement;
                 batchParent.insertBefore(batch, batchParent === panel ? footer : null);
@@ -438,8 +447,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             frame.belowEdge = Math.max(footprint.bottom, rect.top + Math.max(rect.height, resultHeight) + actionsHeight * zoom);
         }
         const requiredHeight = editor.current.type === 'ImageImport' && panel.dataset.importMode === 'url' ? panel.offsetHeight : 0;
-        // Native viewport scrolling can clamp as the canvas transform changes.
-        const canvas = rememberPanLayout && !canvasContainer?.scrollLeft && !canvasContainer?.scrollTop ? state.canvas : null;
+        const moving = state.canvas?.isPanning || canvasContainer?.classList.contains('is-zooming');
         const placement = ordinary.position(editor.current, frame, requiredHeight, () => {
             sizePrompt();
             const height = panel.offsetHeight;
@@ -447,8 +455,10 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             // Keep a field and footer usable. URL replacement needs its apply action inside the scroll area.
             const minHeight = Math.min(height, fixedHeight + 64);
             const fallbackHeight = panel.dataset.importMode === 'url' ? height : Math.min(height, fixedHeight + 140);
-            return { height, promptShrink: measurePromptShrink(), minHeight, fallbackHeight, ports: readNeighborObstacles() };
-        }, canvas);
+            return { height, promptShrink: measurePromptShrink(), minHeight, fallbackHeight, ports: moving ? [] : readNeighborObstacles() };
+        }, state.canvas, moving);
+        // Native scrolling can clamp when the transform changes.
+        if (moving && (canvasContainer?.scrollLeft || canvasContainer?.scrollTop)) ordinary.measurementsChanged();
         applyOrdinaryPlacement(placement);
         sizePrompt();
         // Measuring at the viewport limit can temporarily remove overflow and
@@ -460,23 +470,25 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         if (positionFrame !== null || panel.hidden) return;
         positionFrame = windowRef.requestAnimationFrame(() => {
             positionFrame = null;
-            position({ rememberPanLayout: state.canvas?.isPanning });
+            position();
         });
     }
-    function positionDuringCanvasPan() {
+    function positionDuringViewportMove() {
         if (panel.hidden || isDocked() || !editor.current?.el?.isConnected) return;
         if (expanded) {
             if (!expandedRect?.manual) schedulePosition();
             return;
         }
-        const canReuseLayout = editor.current.type !== 'ColorReset' && !workflowSidebarMoving && !views.get(editor.current)?.settingsPopup?.matches(':popover-open');
+        entrance.stopRelocation();
+        const canReuseLayout = editor.current.type !== 'ColorReset' && !workflowSidebarMoving
+            && !views.get(editor.current)?.settingsPopup?.matches(':popover-open');
         const placement = canReuseLayout && ordinary.panTo(editor.current, state.canvas);
         if (!placement) {
             if (positionFrame !== null) {
                 windowRef.cancelAnimationFrame(positionFrame);
                 positionFrame = null;
             }
-            position({ rememberPanLayout: canReuseLayout });
+            position();
             return;
         }
         applyOrdinaryPlacement(placement);
@@ -512,6 +524,16 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         workflowSidebar?.addEventListener(type, trackWorkflowSidebar);
     }
     canvasContainer?.addEventListener('scroll', schedulePosition, { passive: true });
+    if (toastContainer) {
+        // Invalidate the gesture cache on insertion/removal and when a
+        // progress handle becomes an alert without changing size.
+        new windowRef.MutationObserver(schedulePosition).observe(toastContainer, {
+            childList: true, subtree: true, attributeFilter: ['role']
+        });
+        toastContainer.addEventListener('transitionend', event => {
+            if (event.target === toastContainer) schedulePosition();
+        });
+    }
     if (windowRef.ResizeObserver) {
         if (toastContainer) new windowRef.ResizeObserver(schedulePosition).observe(toastContainer);
         const observePanelBounds = new windowRef.ResizeObserver(() => {
@@ -647,7 +669,14 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         if (!isDocked()) schedulePosition();
     });
     // The canvas transform has already been applied in this animation frame.
-    documentRef.addEventListener('cainflow:canvas-pan-frame', positionDuringCanvasPan);
+    documentRef.addEventListener('cainflow:canvas-pan-frame', positionDuringViewportMove);
+    documentRef.addEventListener('cainflow:canvas-zoom-frame', () => {
+        if (!expanded) positionDuringViewportMove();
+    });
+    // Focused form controls can defer the usual transform event after wheel zoom.
+    documentRef.addEventListener(CANVAS_GEOMETRY_SETTLED_EVENT, () => {
+        if (!isDocked() && !expanded) schedulePosition();
+    });
     windowRef.addEventListener('resize', () => { schedulePosition(); });
 
     return {

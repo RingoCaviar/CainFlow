@@ -64,16 +64,162 @@ test('a run holds through preview resizing and toolbar feedback, then follows de
     }
 });
 
-test('cached pan and a full measurement agree as the node and neighboring ports translate together', () => {
+const viewport = (x = 0, y = 0, zoom = 1) => ({ x, y, zoom });
+
+test('opening favors a small scroll below, but never sacrifices the minimum editor height', () => {
+    const open = (y, minHeight = 100) => createOrdinaryPanelPlacement().position({}, frameAt(510, y), 0,
+        () => ({ ...content(), minHeight }));
+    const below = open(262);
+    assert.equal(below.top, 414);
+    assert.equal(below.maxHeight, 176);
+    assert.equal(open(262, 180).side, 'left');
+    assert.equal(open(263).side, 'left');
+});
+
+test('side and upper editors return below on release only after there is room to spare', () => {
+    for (const [x, side] of [[510, 'left'], [300, 'above']]) {
+        const layout = createOrdinaryPanelPlacement(), node = {};
+        const place = (y, moving = false) => layout.position(node, frameAt(x, y), 0, content, viewport(0, y), moving);
+        assert.equal(place(320).side, side);
+        assert.equal(place(227).side, side, '11 spare pixels stay inside the dead band');
+        assert.equal(place(226, true).side, side);
+        assert.equal(place(226).side, 'below');
+        assert.equal(place(227).side, 'below');
+        assert.equal(place(262).side, 'below');
+    }
+});
+
+test('only an editor over the navigation needs to leave room for it', () => {
+    const layout = createOrdinaryPanelPlacement(), node = {};
+    const place = (x, moving = false) => {
+        const frame = frameAt(x, 238);
+        frame.bounds.bottomObstacles = [{ left: 580, right: 880, top: 530 }];
+        return layout.position(node, frame, 0, content, viewport(x), moving);
+    };
+    const clear = place(80);
+    assert.equal(clear.side, 'below');
+    assert.equal(clear.top + clear.maxHeight, 590);
+    place(81, true);
+    let last = clear;
+    for (let x = 82; x <= 400; x++) {
+        const box = layout.panTo(node, viewport(x));
+        assert.ok(Math.abs(box.top - last.top) <= 1, 'crossing the run button edge must not jump a toolbar height');
+        assert.ok(box.left + box.width <= 580 || box.top + box.maxHeight <= 530);
+        last = box;
+    }
+    const crossing = layout.panTo(node, viewport(510));
+    assert.equal(crossing.side, 'below');
+    assert.equal(crossing.top + crossing.maxHeight, 530);
+    assert.equal(place(510).side, 'left');
+});
+
+test('a move from below to the right of the card rechecks the narrower alert above navigation', () => {
+    const frame = frameAt(80, 238);
+    frame.bounds.bottomObstacles = [
+        { left: 400, right: 880, top: 530 },
+        { left: 650, right: 880, top: 405 }
+    ];
+    const box = createOrdinaryPanelPlacement().position({}, frame, 0, content);
+    assert.equal(box.side, 'right');
+    assert.ok(box.top + box.maxHeight <= 405);
+});
+
+test('an editor already above the run controls slides off their top edge without jumping', () => {
+    const layout = createOrdinaryPanelPlacement(), node = {};
+    const place = (dx, moving) => {
+        const frame = frameAt(20 + dx, 495);
+        frame.bounds.bottomObstacles = [{ left: 580, right: 880, top: 530 }];
+        frame.preferredWidth = 290;
+        return layout.position(node, frame, 0, content, viewport(dx), moving);
+    };
+    let last = place(0, false);
+    for (let x = -1; x >= -115; x--) {
+        const box = x === -1 ? place(x, true) : layout.panTo(node, viewport(x));
+        assert.ok(Math.abs(box.top - last.top) <= 1 && Math.abs(box.left - last.left) <= 1);
+        last = box;
+    }
+    assert.equal(last.top + last.maxHeight, 590);
+});
+
+test('one pixel of overflow scrolls in place, large overflow changes sides only on release', () => {
+    const layout = createOrdinaryPanelPlacement(), node = {};
+    const place = (dy, moving = false) => layout.position(node, frameAt(510, 238 + dy), 0, content, viewport(0, dy), moving);
+    const opened = place(0);
+    assert.equal(opened.top, 390);
+    assert.equal(place(1, true).left, opened.left);
+    const settled = place(1);
+    assert.equal(settled.left, opened.left);
+    assert.equal(settled.maxHeight, 199);
+    assert.deepEqual(place(1), settled, 'a resize observer must not undo the decision');
+    const edge = place(100, true);
+    assert.equal(edge.left, opened.left);
+    assert.ok(edge.top + edge.maxHeight <= 590);
+    const switched = place(100);
+    assert.equal(switched.left, 138);
+    assert.equal(place(0, true).left, switched.left);
+    assert.equal(place(0).left, switched.left, 'restoring just enough space does not flip back');
+    layout.editorChanged();
+    assert.deepEqual(place(0), opened);
+});
+
+test('a tie between left and right does not cause a flip, including on the first frame', () => {
+    const layout = createOrdinaryPanelPlacement(), node = {};
+    function place(dx, moving) {
+        const frame = frameAt(300 + dx, 290);
+        frame.bounds = { ...frame.bounds, left: 0, right: 900, width: 900 };
+        frame.preferredWidth = 280;
+        return layout.position(node, frame, 0, content, viewport(dx), moving);
+    }
+    assert.equal(place(0).left, 612);
+    assert.equal(place(1, true).left, 613);
+    assert.equal(place(1).left, 613);
+    assert.equal(place(-1).left, 611);
+});
+
+test('starting a gesture preserves a compact side editor and a height-limited lower editor', () => {
+    for (const [x, y, height] of [[265, 220, 400], [300, 161, 350]]) {
+        const layout = createOrdinaryPanelPlacement(), node = {};
+        const place = (dx, moving) => layout.position(node, frameAt(x + dx, y), 0,
+            () => ({ ...content(), height }), viewport(dx), moving);
+        const opened = place(0, false);
+        for (const next of [place(1, true), place(1, false)]) {
+            assert.equal(next.top, opened.top);
+            assert.ok(Math.abs(next.left - opened.left) <= 1);
+            assert.ok(Math.abs(next.width - opened.width) <= 1);
+        }
+    }
+});
+
+test('small changes in relative space do not swap two clipped positions or two fallback corners', () => {
+    for (const minHeight of [100, 245]) {
+        const layout = createOrdinaryPanelPlacement(), node = {};
+        const place = (dy, moving) => layout.position(node, frameAt(300, 230 + dy), 0,
+            () => ({ ...content(), height: 350, minHeight }), viewport(0, dy), moving);
+        const opened = place(0, false);
+        for (const dy of [1, -1, 1]) {
+            place(dy, true);
+            const settled = place(dy, false);
+            assert.ok(Math.abs(settled.top - opened.top) <= 1, JSON.stringify({ opened, settled }));
+        }
+    }
+});
+
+test('cached movement follows the card across pan and zoom, including a port avoidance offset', () => {
     const layout = createOrdinaryPanelPlacement();
     const node = {};
     const at = (dx, dy) => ({ ...content(), ports: [{ left: 340 + dx, right: 350 + dx, top: 315 + dy, bottom: 325 + dy }] });
-    layout.position(node, frameAt(300, 150), 0, () => at(0, 0), { x: 0, y: 0, zoom: 1 });
-    for (const [x, y] of [[0, 0], [28.5, 13.75], [200, 300], [-280, -140]]) {
-        const expected = createOrdinaryPanelPlacement().position(node, frameAt(300 + x, 150 + y), 0, () => at(x, y));
-        assert.deepEqual(layout.panTo(node, { x, y, zoom: 1 }), expected);
-    }
-    assert.equal(layout.panTo(node, { x: 0, y: 0, zoom: 2 }), null);
+    const opened = layout.position(node, frameAt(300, 150), 0, () => at(0, 0), viewport(), true);
+    assert.equal(opened.left, 354);
+    const shifted = layout.panTo(node, viewport(28.5, 13.75));
+    assert.equal(shifted.left, opened.left + 28.5);
+    assert.equal(shifted.top, opened.top + 13.75);
+    const edge = layout.panTo(node, viewport(600, 300));
+    assert.equal(edge.left, 530);
+    assert.equal(edge.top, 390);
+    const zoomed = layout.panTo(node, viewport(0, 0, 1.2));
+    assert.equal(zoomed.top, 360);
+    assert.equal(zoomed.width, opened.width);
+    assert.deepEqual(layout.panTo(node, viewport()), opened);
     layout.measurementsChanged();
     assert.equal(layout.panTo(node, { x: 0, y: 0, zoom: 1 }), null);
 });

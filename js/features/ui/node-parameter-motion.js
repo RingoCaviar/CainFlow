@@ -7,6 +7,10 @@ export function bindParameterEntrance(panel, windowRef, state) {
         entrance?.cancel();
         entrance = null;
     }
+    function motionDisabled() {
+        return (preference?.matches && state.panelMotionFollowsSystem !== false)
+            || panel.ownerDocument.documentElement.classList.contains('animations-disabled');
+    }
     for (const event of ['pointerdown', 'keydown', 'wheel']) {
         panel.addEventListener(event, settle, { capture: true, passive: true });
     }
@@ -16,11 +20,29 @@ export function bindParameterEntrance(panel, windowRef, state) {
     });
     return {
         settle,
+        relocate(from, to) {
+            if (motionDisabled() || panel.dataset.mode !== 'normal' || !panel.animate || panel.querySelector(':popover-open')) return;
+            settle();
+            // Switch at zero opacity. The editor and its focus stay intact.
+            const old = `translate(${from.left - to.left}px, ${from.top - to.top}px)`;
+            entrance = panel.animate([
+                { transform: old, opacity: 1 },
+                { transform: old, opacity: 0, offset: .5 },
+                { transform: 'none', opacity: 0, offset: .5 },
+                { transform: 'none', opacity: 1 }
+            ], { duration: 150, easing: 'ease-in-out' });
+            entrance.id = 'node-parameter-relocate';
+            entrance.onfinish = event => {
+                if (event.target === entrance) entrance = null;
+            };
+        },
+        stopRelocation() {
+            if (entrance?.id === 'node-parameter-relocate') settle();
+        },
         play(surface = panel, placement = 'below', { keepFocusVisible = false } = {}) {
             settle();
             const menu = surface !== panel;
-            if ((preference?.matches && state.panelMotionFollowsSystem !== false) || panel.ownerDocument.documentElement.classList.contains('animations-disabled')
-                || (!menu && panel.dataset.mode !== 'normal') || !surface.animate) return;
+            if (motionDisabled() || (!menu && panel.dataset.mode !== 'normal') || !surface.animate) return;
             // Reopening during the CSS exit (for example, switching groups quickly)
             // must not keep the old display/overlay transitions alongside the entrance.
             for (const animation of surface.getAnimations()) {

@@ -286,6 +286,7 @@ test('marquee-selected nodes stay selected after dragging and an already open ed
 
 test('parameter overlay follows a held canvas pan and clamps before release without replacing controls', { timeout: 45000 }, async () => {
     await withAppBrowser(session, async app => {
+        await app.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
         await app.evaluate("document.getElementById('gesture-image').click()");
         await app.waitFor("!document.getElementById('image-parameter-panel').hidden");
         const snapshot = () => app.evaluate(`(()=>{
@@ -293,10 +294,19 @@ test('parameter overlay follows a held canvas pan and clamps before release with
             const node=document.getElementById('gesture-image').getBoundingClientRect();
             const navigation=document.getElementById('canvas-navigation').getBoundingClientRect();
             return {left:rect.left,top:rect.top,right:rect.right,bottom:rect.bottom,panelHeight:rect.height,
-                nodeLeft:node.left,nodeTop:node.top,width:innerWidth,height:innerHeight,navigationTop:navigation.top};
+                nodeLeft:node.left,nodeTop:node.top,width:innerWidth,height:innerHeight,navigationTop:navigation.top,navigationLeft:navigation.left};
         })()`);
         await app.evaluate(`window.panPrompt=document.getElementById('gesture-image-prompt');
-            panPrompt.value='retained draft';panPrompt.focus();panPrompt.setSelectionRange(2,5);`);
+            panPrompt.value='retained draft';panPrompt.focus();panPrompt.setSelectionRange(2,5);
+            window.moves=[];
+            const overlay=document.getElementById('image-parameter-panel');
+            const animate=overlay.animate.bind(overlay);
+            overlay.animate=(frames,options)=>{
+                const animation=animate(frames,options);
+                queueMicrotask(()=>{if(animation.id==='node-parameter-relocate')moves.push(options.duration)});
+                return animation;
+            };
+            Promise.all(overlay.getAnimations().map(animation=>animation.finished.catch(()=>{})))`);
         const before = await snapshot();
         await app.evaluate(`(() => {
             const layoutElements = '.node-port .port-dot, #gesture-image, #gesture-image .image-result-actions, #gesture-image .node-run-cancel-btn,' +
@@ -317,7 +327,7 @@ test('parameter overlay follows a held canvas pan and clamps before release with
                 };
             }
         })()`);
-        const start = { x: 850, y: 180 };
+        const start = { x: 650, y: 180 };
         const edgePoint = { x: before.width - 80, y: before.height - 100 };
         const pan = async (type, x, y) => app.send('Input.dispatchMouseEvent', {
             type, x, y, button: type === 'mouseMoved' ? 'none' : 'middle',
@@ -339,15 +349,21 @@ test('parameter overlay follows a held canvas pan and clamps before release with
             }
             assert.deepEqual(stableReads, [0, 0, 0],
                 'each warm pan frame reuses the measured node, viewport and overlay rectangles');
+            const framesBeforeBottom = await app.evaluate('panFrameLayoutReads.length');
+            await pan('mouseMoved', start.x, edgePoint.y);
+            await app.waitFor(`panFrameLayoutReads.length > ${framesBeforeBottom}`);
+            const bottom = await snapshot();
+            assert.ok(bottom.right < bottom.navigationLeft && Math.abs(bottom.bottom - bottom.height + 12) < 2,
+                `the empty space beside the run controls stays available: ${JSON.stringify(bottom)}`);
             const framesBeforeEdge = await app.evaluate('panFrameLayoutReads.length');
             await pan('mouseMoved', edgePoint.x, edgePoint.y);
             await app.waitFor(`panFrameLayoutReads.length > ${framesBeforeEdge}`);
             const edge = await snapshot();
             assert.ok(Math.abs(edge.nodeTop - before.nodeTop - (edgePoint.y - start.y)) < 2,
                 'the final held input moved the node by the expected distance');
-            assert.ok(edge.left >= 0 && edge.right <= edge.width && edge.bottom <= edge.navigationTop - 7
-                && edge.bottom <= edge.nodeTop - 11,
-                `held pan keeps both the selected card and the canvas navigation clear: ${JSON.stringify(edge)}`);
+            assert.ok(edge.left >= 0 && edge.right <= edge.width && edge.right > edge.navigationLeft && Math.abs(edge.bottom - edge.navigationTop + 8) < 2
+                && Math.abs(edge.left - before.left - (edgePoint.x - start.x)) < 2,
+                `held pan keeps the original alignment and stops at the navigation: ${JSON.stringify(edge)}`);
             await app.evaluate("document.querySelector('#image-parameter-panel .image-parameter-footer').style.paddingBottom='56px'");
             await app.waitFor(`(() => {
                 const rect = document.getElementById('image-parameter-panel').getBoundingClientRect();
@@ -356,20 +372,127 @@ test('parameter overlay follows a held canvas pan and clamps before release with
             held = await snapshot();
             assert.ok(Math.abs(held.bottom - edge.bottom) < 2,
                 'a taller overlay recomputes its clamp while the middle button remains held');
+            assert.deepEqual(await app.evaluate('moves'), []);
             assert.deepEqual(await app.evaluate(`({same:panPrompt===document.getElementById('gesture-image-prompt'),
                 value:panPrompt.value,start:panPrompt.selectionStart,end:panPrompt.selectionEnd})`),
                 { same: true, value: 'retained draft', start: 2, end: 5 });
         } finally {
             await pan('mouseReleased', edgePoint.x, edgePoint.y);
         }
+        await app.waitFor('moves.length > 0');
+        await app.evaluate("Promise.all(document.getElementById('image-parameter-panel').getAnimations().map(a=>a.finished.catch(()=>{})))");
+        assert.deepEqual(await app.evaluate('moves'), [150]);
+        const released = await snapshot();
+        assert.ok(released.bottom <= released.nodeTop - 11, 'only release moves the editor above the card');
         await app.evaluate(`new Promise(resolve => {
             window.dispatchEvent(new Event('resize'));
             requestAnimationFrame(() => requestAnimationFrame(resolve));
         })`);
         const settled = await snapshot();
         for (const side of ['left', 'right', 'top', 'bottom']) {
-            assert.ok(Math.abs(settled[side] - held[side]) < 1, `remeasuring after release moved the ${side} edge`);
+            assert.ok(Math.abs(settled[side] - released[side]) < 1, `remeasuring after release moved the ${side} edge`);
         }
+        await pan('mousePressed', 420, 730);
+        try {
+            await pan('mouseMoved', 50, 130);
+            await app.waitFor("document.getElementById('gesture-image').getBoundingClientRect().top < 80");
+            assert.deepEqual(await app.evaluate('moves'), [150], 'do not switch back while held');
+        } finally {
+            await pan('mouseReleased', 50, 130);
+        }
+        await app.waitFor(`document.getElementById('image-parameter-panel').getBoundingClientRect().top >
+            document.getElementById('gesture-image').getBoundingClientRect().bottom`);
+        assert.deepEqual(await app.evaluate('moves'), [150, 150], 'return below once after release');
+    });
+});
+
+test('bottom alerts only reserve space over the notification, independently of navigation', { timeout: 30000 }, async () => {
+    await withAppBrowser(session, async app => {
+        await app.evaluate(`(async () => {
+            const { registry } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
+            window.showPanelAlert = type => registry.toastControllerApi.showToast('保存失败，请稍后重试', type, 0);
+            window.warning = showPanelAlert('warning');
+            window.failure = showPanelAlert('error');
+            document.getElementById('gesture-image').click();
+            window.panelEdges = () => {
+                const box = document.getElementById('image-parameter-panel').getBoundingClientRect();
+                const toast = document.getElementById('toast-container').getBoundingClientRect();
+                const nav = document.getElementById('canvas-navigation').getBoundingClientRect();
+                return { right: box.right, bottom: box.bottom, limit: innerHeight - 12,
+                    toastLeft: toast.left, toastTop: toast.top, navLeft: nav.left, navTop: nav.top };
+            };
+            window.panelFrames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        })()`);
+        await app.waitFor("!document.getElementById('image-parameter-panel').hidden");
+        const pan = (type, x, y) => app.send('Input.dispatchMouseEvent', {
+            type, x, y, button: type === 'mouseMoved' ? 'none' : 'middle',
+            buttons: type === 'mouseReleased' ? 0 : 4, clickCount: 1
+        });
+        const edges = () => app.evaluate('panelFrames().then(panelEdges)');
+        const opened = await edges();
+        assert.ok(opened.right < opened.toastLeft && opened.bottom > opened.toastTop, JSON.stringify(opened));
+        await app.evaluate('failure.dismiss(); warning.dismiss()');
+        await app.waitFor('!failure.element.isConnected && !warning.element.isConnected');
+        await pan('mousePressed', 650, 180);
+        try {
+            await pan('mouseMoved', 650, 720);
+            await app.waitFor('Math.abs(panelEdges().bottom - panelEdges().limit) < 2');
+            await app.evaluate("window.warning = showPanelAlert('warning'); window.failure = showPanelAlert('error')");
+            const clear = await edges();
+            assert.ok(clear.right < clear.toastLeft && Math.abs(clear.bottom - clear.limit) < 2, JSON.stringify(clear));
+            await app.evaluate('failure.dismiss()');
+            await app.waitFor('!failure.element.isConnected');
+            await pan('mouseMoved', 870, 720);
+            const navigation = await edges();
+            assert.ok(navigation.right > navigation.navLeft && navigation.right < navigation.toastLeft
+                && Math.abs(navigation.bottom - navigation.navTop + 8) < 2, JSON.stringify(navigation));
+            await pan('mouseMoved', 1080, 720);
+            const covered = await edges();
+            assert.ok(covered.right > covered.toastLeft && Math.abs(covered.bottom - covered.toastTop + 8) < 2,
+                JSON.stringify(covered));
+            await app.evaluate('warning.dismiss()');
+            await app.waitFor('!warning.element.isConnected');
+            const restored = await edges();
+            assert.ok(Math.abs(restored.bottom - restored.navTop + 8) < 2, JSON.stringify(restored));
+        } finally {
+            await pan('mouseReleased', 1080, 720);
+        }
+    });
+});
+
+test('wheel zoom follows the card until settle and respects reduced motion when changing sides', { timeout: 30000 }, async () => {
+    await withAppBrowser(session, async app => {
+        await app.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+        await app.evaluate(`(() => {
+            const node=document.getElementById('gesture-image'), panel=document.getElementById('image-parameter-panel');
+            node.click();
+            window.zoomFrames=[];
+            window.zoomMoves=0;
+            const animate=panel.animate.bind(panel);
+            panel.animate=(...args)=>{zoomMoves++;return animate(...args)};
+            document.addEventListener('cainflow:canvas-zoom-frame', () => {
+                const card=node.getBoundingClientRect(), box=panel.getBoundingClientRect();
+                const nav=document.getElementById('canvas-navigation').getBoundingClientRect();
+                zoomFrames.push({left:box.left, expected:Math.max(12,card.left+(card.width-box.width)/2), bottom:box.bottom,
+                    limit:box.right > nav.left ? nav.top-8 : innerHeight-12});
+            });
+        })()`);
+        await app.waitFor("!document.getElementById('image-parameter-panel').hidden");
+        for (let i = 0; i < 5; i++) {
+            await app.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 900, y: 100, deltaX: 0, deltaY: -100 });
+        }
+        await app.waitFor("zoomFrames.length >= 2 && !document.getElementById('canvas-container').classList.contains('is-zooming')");
+        const frames = await app.evaluate('zoomFrames');
+        assert.ok(frames.at(-1).left < frames[0].left - 20);
+        for (const frame of frames) {
+            assert.ok(Math.abs(frame.left - frame.expected) < 2 && frame.bottom <= frame.limit + 1, JSON.stringify(frame));
+        }
+        await app.waitFor(`(() => {
+            const card=document.getElementById('gesture-image').getBoundingClientRect();
+            const box=document.getElementById('image-parameter-panel').getBoundingClientRect();
+            return box.left >= card.right || box.right <= card.left || box.bottom <= card.top;
+        })()`);
+        assert.equal(await app.evaluate('zoomMoves'), 0);
     });
 });
 

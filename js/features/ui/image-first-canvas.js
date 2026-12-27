@@ -107,10 +107,10 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
 
     let current = null, closed = null, returnFocusElement = null, deferredRetouchDock = null;
     const closeButton = panel.querySelector('[data-parameter-action="close"]');
-    const layout = createNodeParameterLayout({ state, documentRef, windowRef, storage, panel, views, editor: { get current() { return current; } },
-        nodeLabels, toolIcon, setText, surfaces, cancelDeferredRetouchDock });
-    const { position, schedulePosition, positionSettingsPopup, updateMode, isDocked } = layout;
     const entrance = bindParameterEntrance(panel, windowRef, state);
+    const layout = createNodeParameterLayout({ state, documentRef, windowRef, storage, panel, views, editor: { get current() { return current; } },
+        nodeLabels, toolIcon, setText, surfaces, cancelDeferredRetouchDock, entrance });
+    const { position, schedulePosition, positionSettingsPopup, updateMode, isDocked } = layout;
     function setReturnFocus(node, candidate = documentRef.activeElement) {
         if (node.type === 'ImageImport') returnFocusElement = node.el;
         else if (candidate?.isConnected && !panel.contains(candidate) && !candidate.closest?.('.image-parameter-store')

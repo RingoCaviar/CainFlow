@@ -628,6 +628,7 @@ test('parameter run reuses an unfixed upstream text reply as its effective promp
 
 test('prompt grows up to six lines, yields lines in a tight editor, then scrolls until manually resized', { timeout: 30000 }, async () => {
     await withAppBrowser({ ...session, nodes: [{...session.nodes[0], textareaHeights: {prompt: 400}}] }, async app => {
+        await app.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
         await openNode(app, 'editor-first');
         const measures = [];
         const measure = async () => {
@@ -648,12 +649,18 @@ test('prompt grows up to six lines, yields lines in a tight editor, then scrolls
         assert.ok(measures[3].scroll>measures[3].client);
         assert.equal(measures[4].h, measures[0].h);
 
-        await app.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 1200, deviceScaleFactor: 1, mobile: false });
+        await app.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
         await changeField(app, 'editor-first-prompt', Array(12).fill('short line').join('\n'));
         const roomy = await measure();
         assert.ok(Math.abs(roomy.h-maximum)<=2, `a roomy editor caps the auto-sized prompt at six lines: ${JSON.stringify(roomy)}`);
         assert.ok(roomy.scroll>roomy.client, 'long text scrolls at the six-line ceiling');
+        assert.ok(await app.evaluate(`(() => {
+            const box = document.getElementById('image-parameter-panel').getBoundingClientRect();
+            const nav = document.getElementById('canvas-navigation').getBoundingClientRect();
+            return box.right < nav.left && box.bottom > nav.top - 8 && box.bottom <= innerHeight - 11;
+        })()`), 'the prompt can use the free space to the left of the canvas controls');
 
+        await app.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 1200, deviceScaleFactor: 1, mobile: false });
         const grip = await app.evaluate(`(async () => {
             const input = document.getElementById('editor-first-prompt');
             input.scrollIntoView({ block: 'center' });

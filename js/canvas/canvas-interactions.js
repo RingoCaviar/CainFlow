@@ -1588,6 +1588,7 @@ export function createCanvasInteractionsApi({
                         updateConnections: false,
                         dispatchTransformEvent: false
                     });
+                    documentRef.dispatchEvent?.(new CustomEvent('cainflow:canvas-zoom-frame'));
                     state._zoomRaf = null;
                 });
             }
