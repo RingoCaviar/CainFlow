@@ -46,8 +46,18 @@ function retire(dir, own = false) {
         for (const entry of readdirSync(dir)) {
             if (entry !== '.owner') rmSync(join(dir, entry), { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
         }
-        rmSync(join(dir, '.owner'));
-        rmdirSync(dir);
+        const marker = join(dir, '.owner');
+        rmSync(marker);
+        try {
+            rmdirSync(dir);
+        } catch (error) {
+            // Windows can keep the directory itself locked after all files are gone.
+            // Preserve the proof of ownership without overwriting a competing marker.
+            if (error.code !== 'ENOENT' && lstatSync(dir).isDirectory() &&
+                realpathSync(dir) === join(realpathSync(root), basename(dir))) {
+                writeFileSync(marker, basename(dir), { flag: 'wx' });
+            }
+        }
     } catch { /* An open handle or a competing collector can defer cleanup. */ }
 }
 

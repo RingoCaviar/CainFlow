@@ -43,6 +43,42 @@ test('test workspaces isolate children and reclaim an interrupted run without to
     }
 });
 
+test('an interrupted final directory removal keeps ownership for a later retry', () => {
+    const moduleUrl = new URL('../scripts/test-workspace.mjs', import.meta.url).href;
+    const env = { ...process.env };
+    delete env.CAINFLOW_TEST_RUN;
+    const launch = setup => execFileSync(process.execPath, ['--input-type=module', '-e', `
+        import fs from 'node:fs';
+        import { syncBuiltinESMExports } from 'node:module';
+        import { testWorkspace } from ${JSON.stringify(moduleUrl)};
+        const dir = testWorkspace();
+        ${setup}
+        process.stdout.write(dir);
+    `], { env, encoding: 'utf8' });
+    const dir = launch(`
+        const remove = fs.rmdirSync;
+        fs.rmdirSync = (path, ...args) => {
+            if (path === dir) throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+            return remove(path, ...args);
+        };
+        syncBuiltinESMExports();
+    `);
+    assert.equal(resolve(dir, '..'), fileURLToPath(new URL('../.scratch/test-runs', import.meta.url)));
+    assert.match(dir.split(sep).pop(), /^run-\d+-[A-Za-z0-9]{6}$/);
+    try {
+        assert.ok(existsSync(join(dir, '.owner')));
+        const marker = join(dir, 'pid-' + process.pid);
+        writeFileSync(marker, '');
+        launch('');
+        assert.ok(existsSync(dir), 'live worker still owns the workspace');
+        rmSync(marker);
+        launch('');
+        assert.equal(existsSync(dir), false);
+    } finally {
+        if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 test('isolated Chromium launches use the upstream Windows loopback workaround only on Windows', () => {
     assert.deepEqual(chromiumNetworkArgs('win32'), ['--test-type', '--disable-features=TcpPortRandomizationWin']);
     assert.deepEqual(chromiumNetworkArgs('linux'), []);

@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { spawn } from 'node:child_process';
 import { createServer as createHttpServer } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { testWorkspace as tmpdir } from '../scripts/test-workspace.mjs';
-
-import { chromePath, startCainflowServer, chromiumNetworkArgs } from './helpers/browser-theme-fixture.mjs';
+import { startCainflowServer, startChromium } from './helpers/browser-theme-fixture.mjs';
 
 const enabled = process.env.CAINFLOW_BROWSER_SMOKE === '1';
 const liveSendEnabled = process.env.CAINFLOW_BROWSER_LIVE_SEND === '1';
@@ -30,7 +25,12 @@ async function startDelayedProvider() {
     return {
         endpoint: `http://127.0.0.1:${address.port}/v1`,
         release,
-        async stop() { release(); await new Promise((resolve) => server.close(resolve)); }
+        async stop() {
+            release();
+            const closed = new Promise(resolve => server.close(resolve));
+            server.closeAllConnections();
+            await closed;
+        }
     };
 }
 
@@ -43,56 +43,28 @@ async function sendAgentMessage(evaluate, text) {
     })()`);
 }
 
+function pageEvaluator({ send }) {
+    return async expression => {
+        const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+        assert.equal(result.exceptionDetails, undefined, result.exceptionDetails?.exception?.description);
+        return result.result.value;
+    };
+}
+
 test('browser: sending without configuration gives a visible setup next step', { skip: !enabled }, async () => {
-    assert.ok(chromePath, 'Chrome or Chromium is required');
     const serverFixture = process.env.CAINFLOW_BROWSER_SMOKE_URL ? null : await startCainflowServer();
-    const targetUrl = process.env.CAINFLOW_BROWSER_SMOKE_URL || `${serverFixture.baseUrl}/`;
-    const port = 34000 + Math.floor(Math.random() * 1000);
-    const profile = mkdtempSync(join(tmpdir(), 'cainflow-send-smoke-'));
-    const browser = spawn(chromePath, [
-        '--headless=new', ...chromiumNetworkArgs(), '--disable-gpu', '--no-sandbox', '--disable-extensions',
-        `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, targetUrl
-    ], { stdio: 'ignore' });
-    let socket;
+    let client;
     try {
-        let endpoint = '';
-        for (let attempt = 0; attempt < 120; attempt += 1) {
-            try {
-                const pages = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json());
-                endpoint = pages.find((page) => page.type === 'page')?.webSocketDebuggerUrl || '';
-                if (endpoint) break;
-            } catch {}
-            await delay(50);
-        }
-        assert.ok(endpoint, 'browser did not expose a debugging page');
-        socket = new WebSocket(endpoint);
-        await new Promise((resolve, reject) => {
-            socket.addEventListener('open', resolve, { once: true });
-            socket.addEventListener('error', reject, { once: true });
-        });
-        let sequence = 0;
-        const replies = new Map();
+        const url = process.env.CAINFLOW_BROWSER_SMOKE_URL || `${serverFixture.baseUrl}/`;
+        client = await startChromium('cainflow-send-smoke-', url);
+        const evaluate = pageEvaluator(client);
         const browserErrors = [];
-        socket.addEventListener('message', ({ data }) => {
+        client.socket.addEventListener('message', ({ data }) => {
             const message = JSON.parse(data);
             if (message.method === 'Network.loadingFailed') browserErrors.push(message.params.errorText);
             if (message.method === 'Runtime.exceptionThrown') browserErrors.push(message.params.exceptionDetails.text);
-            const resolve = replies.get(message.id);
-            if (resolve) { replies.delete(message.id); resolve(message); }
         });
-        const evaluate = async (expression) => {
-            const id = ++sequence;
-            const reply = new Promise((resolve) => replies.set(id, resolve));
-            socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }));
-            const message = await reply;
-            assert.equal(message.result.exceptionDetails, undefined, message.result.exceptionDetails?.exception?.description);
-            return message.result.result.value;
-        };
-        await new Promise((resolve) => {
-            const id = ++sequence;
-            replies.set(id, resolve);
-            socket.send(JSON.stringify({ id, method: 'Network.enable' }));
-        });
+        await client.send('Network.enable');
         for (let attempt = 0; attempt < 160; attempt += 1) {
             if (await evaluate('window.__cainflowAppReady === true')) break;
             await delay(50);
@@ -113,59 +85,24 @@ test('browser: sending without configuration gives a visible setup next step', {
         assert.equal(result.setupVisible, true);
         assert.equal(result.label, '配置对话模型');
     } finally {
-        socket?.close();
-        browser.kill();
-        await new Promise((resolve) => browser.once('exit', resolve));
-        rmSync(profile, { recursive: true, force: true });
-        await serverFixture?.stop();
+        try { await client?.stop(); }
+        finally { await serverFixture?.stop(); }
     }
 });
 
 test('browser: configured chat model completes a real conversation request', { skip: !liveSendEnabled }, async () => {
-    assert.ok(chromePath, 'Chrome or Chromium is required');
     const providerFixture = process.env.CAINFLOW_BROWSER_SMOKE_URL ? null : await startDelayedProvider();
-    const serverFixture = process.env.CAINFLOW_BROWSER_SMOKE_URL ? null : await startCainflowServer({
-        session: {
-            providers: [{ id: 'browser-provider', name: 'Browser Provider', type: 'openai', endpoint: providerFixture.endpoint, apikey: 'browser-test-key' }],
-            models: [{ id: 'browser-model', name: 'Browser model', modelId: 'browser-model', taskType: 'chat', protocol: 'openai', providerIds: ['browser-provider'] }]
-        }
-    });
-    const targetUrl = process.env.CAINFLOW_BROWSER_SMOKE_URL || `${serverFixture.baseUrl}/`;
-    const port = 38000 + Math.floor(Math.random() * 1000);
-    const profile = mkdtempSync(join(tmpdir(), 'cainflow-live-send-'));
-    const browser = spawn(chromePath, [
-        '--headless=new', ...chromiumNetworkArgs(), '--disable-gpu', '--no-sandbox', '--disable-extensions',
-        `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, targetUrl
-    ], { stdio: 'ignore' });
-    let socket;
+    let serverFixture, client;
     try {
-        let endpoint = '';
-        for (let attempt = 0; attempt < 120; attempt += 1) {
-            try {
-                const pages = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json());
-                endpoint = pages.find((page) => page.type === 'page')?.webSocketDebuggerUrl || '';
-                if (endpoint) break;
-            } catch {}
-            await delay(50);
-        }
-        assert.ok(endpoint, 'browser did not expose a debugging page');
-        socket = new WebSocket(endpoint);
-        await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
-        let sequence = 0;
-        const replies = new Map();
-        socket.onmessage = ({ data }) => {
-            const message = JSON.parse(data);
-            const resolve = replies.get(message.id);
-            if (resolve) { replies.delete(message.id); resolve(message); }
-        };
-        const evaluate = async (expression) => {
-            const id = ++sequence;
-            const reply = new Promise((resolve) => replies.set(id, resolve));
-            socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }));
-            const message = await reply;
-            assert.equal(message.result.exceptionDetails, undefined, message.result.exceptionDetails?.exception?.description);
-            return message.result.result.value;
-        };
+        serverFixture = process.env.CAINFLOW_BROWSER_SMOKE_URL ? null : await startCainflowServer({
+            session: {
+                providers: [{ id: 'browser-provider', name: 'Browser Provider', type: 'openai', endpoint: providerFixture.endpoint, apikey: 'browser-test-key' }],
+                models: [{ id: 'browser-model', name: 'Browser model', modelId: 'browser-model', taskType: 'chat', protocol: 'openai', providerIds: ['browser-provider'] }]
+            }
+        });
+        const url = process.env.CAINFLOW_BROWSER_SMOKE_URL || `${serverFixture.baseUrl}/`;
+        client = await startChromium('cainflow-live-send-', url);
+        const evaluate = pageEvaluator(client);
         for (let attempt = 0; attempt < 160; attempt += 1) {
             if (await evaluate('window.__cainflowAppReady === true')) break;
             await delay(50);
@@ -220,11 +157,10 @@ test('browser: configured chat model completes a real conversation request', { s
         }
         assert.equal(completed, true, 'configured chat send must render a completed assistant response');
     } finally {
-        socket?.close();
-        browser.kill();
-        await new Promise((resolve) => browser.once('exit', resolve));
-        rmSync(profile, { recursive: true, force: true });
-        await serverFixture?.stop();
-        await providerFixture?.stop();
+        try { await client?.stop(); }
+        finally {
+            try { await serverFixture?.stop(); }
+            finally { await providerFixture?.stop(); }
+        }
     }
 });

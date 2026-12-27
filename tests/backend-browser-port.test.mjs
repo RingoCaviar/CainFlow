@@ -1,3 +1,4 @@
+import { stopChild } from './helpers/test-process.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawn } from 'node:child_process';
@@ -41,14 +42,13 @@ async function verifyLauncher(mode) {
         assert.ok(announced, `the ${mode} launcher announces its address: ${output}`);
         assert.ok(Number(announced[1]) > 0, 'port zero requests a kernel allocation and must not be advertised as the listening address');
         if (headless) assert.ok(!output.includes('http://0.0.0.0:'), 'headless mode binds only to loopback');
-        const response = await fetch(announced[0]);
+        const response = await fetch(announced[0], { signal: AbortSignal.timeout(4000) });
         assert.equal(response.status, 200);
         assert.match(await response.text(), /CainFlow/);
     } finally {
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
-        await closed;
+        await stopChild(child, closed);
         assert.ok(resolve(directory).startsWith(resolve(tmpdir()) + sep));
-        await rm(directory, { recursive: true, force: true });
+        await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
 }
 

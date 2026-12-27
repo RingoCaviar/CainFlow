@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { testWorkspace as tmpdir } from '../scripts/test-workspace.mjs';
 import { join } from 'node:path';
 import {
     RELEASE_STEPS,
@@ -96,7 +96,7 @@ test('local release progress server serves the page and builds live JSON from st
         assert.equal((await fetch(`${base}/health`)).status, 200);
     } finally {
         await new Promise(resolve => server.close(resolve));
-        await rm(directory, { recursive: true, force: true });
+        await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
 });
 

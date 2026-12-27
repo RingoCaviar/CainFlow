@@ -1,10 +1,11 @@
+import { stopChild } from './helpers/test-process.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { tmpdir } from 'node:os';
+import { testWorkspace as tmpdir } from '../scripts/test-workspace.mjs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withAppBrowser } from './helpers/app-browser.mjs';
@@ -15,9 +16,11 @@ test('local bug board supports scoped handoff, agent updates, rejection, another
     const script = fileURLToPath(new URL('../.agents/skills/bug-board/scripts/board.py', import.meta.url));
     const args = ['-X', 'utf8', script, '--root', root];
     const server = spawn(python, [...args, 'serve'], { windowsHide: true });
+    const closed = new Promise(resolve => server.once('close', resolve));
+    const startup = new Promise((_, reject) => server.once('error', reject));
     const run = (...extra) => execFileSync(python, [...args, ...extra], { encoding:'utf8', windowsHide:true, timeout:5000 });
     try {
-        const [line] = await once(server.stdout, 'data', { signal: AbortSignal.timeout(5000) });
+        const [line] = await Promise.race([startup, once(server.stdout, 'data', { signal: AbortSignal.timeout(5000) })]);
         const url = line.toString().trim().split(' ')[1];
         assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
         assert.equal(run('serve').trim(), 'READY ' + url);
@@ -77,11 +80,7 @@ test('local bug board supports scoped handoff, agent updates, rejection, another
             assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true);
         });
     } finally {
-        if (server.exitCode === null && server.signalCode === null) {
-            const exited = once(server,'exit');
-            server.kill();
-            await exited;
-        }
+        await stopChild(server, closed);
         await rm(root,{recursive:true,force:true,maxRetries:3});
     }
 });

@@ -1,3 +1,4 @@
+import { stopChild, within } from './test-process.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { testWorkspace as tmpdir } from '../../scripts/test-workspace.mjs';
@@ -11,6 +12,12 @@ import { fileURLToPath } from 'node:url';
 // Chromium's random port binding can fail on loopback despite available ports.
 export function chromiumNetworkArgs(platform = process.platform) {
     return platform === 'win32' ? ['--test-type', '--disable-features=TcpPortRandomizationWin'] : [];
+}
+
+// Windows Chrome derives a global atom from the user data directory's leaf.
+// Keep randomness in its parent so even a killed browser leaves a bounded name.
+export function chromiumProfile(root) {
+    return join(root, 'CainFlowTest');
 }
 
 export const chromePath = [
@@ -35,7 +42,7 @@ with main.create_server(host="127.0.0.1", port=int(sys.argv[1])) as server:
 
 export async function startCainflowServer({ session = null, repoDirectory = repoRoot } = {}) {
     const dataDir = mkdtempSync(join(tmpdir(), 'cainflow-browser-data-'));
-    const workflowsDir = mkdtempSync(join(tmpdir(), 'cainflow-browser-workflows-'));
+    let workflowsDir;
     let port = 0;
     const python = process.env.CAINFLOW_PYTHON || 'python';
     let baseUrl;
@@ -67,7 +74,8 @@ export async function startCainflowServer({ session = null, repoDirectory = repo
             if (backendProcess.exitCode !== null || backendProcess.signalCode !== null) throw new Error(`CainFlow server exited with code ${backendProcess.exitCode}: ${startupLog}`);
             try {
                 if (baseUrl) {
-                    const response = await fetch(`${baseUrl}/`);
+                    const response = await fetch(`${baseUrl}/`, { signal: AbortSignal.timeout(1000) });
+                    await response.body?.cancel();
                     if (response.ok) return;
                 }
             } catch {}
@@ -76,26 +84,30 @@ export async function startCainflowServer({ session = null, repoDirectory = repo
         }
     }
     async function stopProcess() {
-        if (child?.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
-        await childClosed;
+        await stopChild(child, childClosed);
     }
     async function stop() {
         await stopProcess();
         if (cleaned) return;
-        cleaned = true;
-        for (const directory of [dataDir, workflowsDir]) {
+        const failures = [];
+        for (const directory of [dataDir, workflowsDir].filter(Boolean)) {
             assert.ok(resolve(directory).startsWith(resolve(tmpdir()) + sep), 'only the isolated temporary directories may be removed');
-            rmSync(directory, { recursive: true, force: true });
+            try { rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+            catch (error) { failures.push(error); }
         }
+        if (failures.length) throw new AggregateError(failures, 'Failed to remove backend directories');
+        cleaned = true;
     }
     try {
+        workflowsDir = mkdtempSync(join(tmpdir(), 'cainflow-browser-workflows-'));
         await startProcess();
         if (session) {
             const value = typeof session === 'function' ? await session(baseUrl) : session;
             const response = await fetch(`${baseUrl}/api/storage/documents/session`, {
-                method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                signal: AbortSignal.timeout(15000), method: 'PUT', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ value })
             });
+            await response.body?.cancel();
             if (!response.ok) throw new Error(`CainFlow session seed failed: HTTP ${response.status}`);
         }
         return {
@@ -209,10 +221,10 @@ export function verifyScreenshotMatrix({ fixtureUrl, baselineDirectoryUrl, profi
             url.searchParams.set('theme', themeId);
             const result = spawnSync(chromePath, [
                 '--headless=new', ...chromiumNetworkArgs(), '--no-proxy-server', '--disable-gpu', '--no-sandbox', '--disable-extensions',
-                `--user-data-dir=${join(outputDir, `profile-${themeId}`)}`,
+                `--user-data-dir=${chromiumProfile(join(outputDir, `profile-${themeId}`))}`,
                 `--window-size=${windowSize}`, '--virtual-time-budget=1000',
                 `--screenshot=${screenshotPath}`, url.href,
-            ], { encoding: 'utf8', timeout: 15000 });
+            ], { encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL' });
             assert.equal(result.status, 0, result.stderr);
             const screenshot = readFileSync(screenshotPath);
             assert.ok(screenshot.length > 10_000, `${themeId} screenshot must contain the rendered state matrix`);
@@ -223,7 +235,7 @@ export function verifyScreenshotMatrix({ fixtureUrl, baselineDirectoryUrl, profi
         }
         assert.equal(new Set(screenshots).size, themeIds.length, 'each theme screenshot must retain a distinct visual identity');
     } finally {
-        rmSync(outputDir, { recursive: true, force: true });
+        rmSync(outputDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
 }
 
@@ -232,7 +244,7 @@ export function renderComputedFixture(fixtureUrl, profilePrefix, windowSize = ''
     const profile = mkdtempSync(join(tmpdir(), profilePrefix));
     try {
         const sizeArg = windowSize ? [`--window-size=${windowSize}`] : [];
-        const result = spawnSync(chromePath, ['--headless=new', ...chromiumNetworkArgs(), '--no-proxy-server', '--disable-gpu', '--no-sandbox', '--disable-extensions', ...sizeArg, `--user-data-dir=${profile}`, '--virtual-time-budget=1000', '--dump-dom', fixtureUrl.href], { encoding: 'utf8', timeout: 15000 });
+        const result = spawnSync(chromePath, ['--headless=new', ...chromiumNetworkArgs(), '--no-proxy-server', '--disable-gpu', '--no-sandbox', '--disable-extensions', ...sizeArg, `--user-data-dir=${chromiumProfile(profile)}`, '--virtual-time-budget=1000', '--dump-dom', fixtureUrl.href], { encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL' });
         assert.equal(result.status, 0, result.stderr);
         const match = result.stdout.match(/<pre id="surface-result">([^<]+)<\/pre>/);
         assert.ok(match, 'fixture must publish computed styles');
@@ -245,7 +257,7 @@ export function renderComputedFixture(fixtureUrl, profilePrefix, windowSize = ''
 
 const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-async function removeClosedBrowserProfile(profile) {
+export async function removeClosedBrowserProfile(profile) {
     assert.ok(resolve(profile).startsWith(resolve(tmpdir()) + sep), 'only an isolated temporary browser profile may be removed');
     // Chrome subprocesses can release profile handles after the main process
     // exits on Windows. Retry only transient filesystem locks, then fail loudly.
@@ -259,62 +271,88 @@ async function removeClosedBrowserProfile(profile) {
 }
 
 
-async function connectToPage(port, expectedUrl) {
-    for (let attempt = 0; attempt < 80; attempt += 1) {
-        try {
-            const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json());
-            const page = targets.find((target) => target.type === 'page' && target.url === expectedUrl.href);
-            if (page) return page.webSocketDebuggerUrl;
-        } catch {}
-        await delay(25);
-    }
-    throw new Error('Chrome did not expose a debugging page');
-}
-
-async function createCdpClient(webSocketUrl) {
-    const socket = new WebSocket(webSocketUrl);
-    await new Promise((resolve, reject) => {
-        socket.addEventListener('open', resolve, { once: true });
-        socket.addEventListener('error', reject, { once: true });
-    });
+function createCdpClient(socket, commandTimeoutMs) {
     let sequence = 0;
     const pending = new Map();
     socket.addEventListener('message', ({ data }) => {
         const message = JSON.parse(data);
-        const resolve = pending.get(message.id);
-        if (resolve) {
-            pending.delete(message.id);
-            resolve(message);
-        }
+        pending.get(message.id)?.resolve(message);
     });
-    return {
-        async send(method, params = {}) {
-            const id = ++sequence;
-            const response = await new Promise((resolve, reject) => {
-                pending.set(id, resolve);
+    const disconnect = () => {
+        for (const { reject } of pending.values()) reject(new Error('Browser connection closed'));
+        pending.clear();
+    };
+    socket.addEventListener('error', disconnect);
+    socket.addEventListener('close', disconnect);
+    return async (method, params = {}, timeout = commandTimeoutMs) => {
+        if (socket.readyState !== WebSocket.OPEN) throw new Error('Browser connection closed');
+        const id = ++sequence;
+        try {
+            const reply = new Promise((resolve, reject) => {
+                pending.set(id, { resolve, reject });
                 socket.send(JSON.stringify({ id, method, params }));
-                setTimeout(() => {
-                    if (pending.delete(id)) reject(new Error(`CDP command timed out: ${method}`));
-                }, 5000);
             });
+            const response = await within(reply, timeout, `Browser command timed out: ${method}`);
             if (response.error) throw new Error(response.error.message);
             return response.result;
-        },
-        close() { socket.close(); },
+        } finally {
+            pending.delete(id);
+        }
     };
 }
 
-export async function renderComputedFixtureAtViewport(fixtureUrl, profilePrefix, width, height) {
-    assert.ok(chromePath, 'Chrome or Chromium is required for browser surface tests');
-    const profile = mkdtempSync(join(tmpdir(), profilePrefix));
-    const port = 20000 + Math.floor(Math.random() * 20000);
-    const browser = spawn(chromePath, [
-        '--headless=new', ...chromiumNetworkArgs(), '--no-proxy-server', '--disable-gpu', '--no-sandbox', '--disable-extensions',
-        `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, fixtureUrl.href,
-    ], { stdio: 'ignore' });
-    let client;
+export async function startChromium(prefix, url, { args = [], commandTimeoutMs = 5000 } = {}) {
+    assert.ok(chromePath, 'Chrome or Chromium is required');
+    const root = mkdtempSync(join(tmpdir(), prefix));
+    const profile = chromiumProfile(root);
+    let browser, closed, socket, startupError;
+    async function stop() {
+        await stopChild(browser, closed, socket);
+        await removeClosedBrowserProfile(root);
+    }
     try {
-        client = await createCdpClient(await connectToPage(port, fixtureUrl));
+        browser = spawn(chromePath, [
+            '--headless=new', ...chromiumNetworkArgs(), '--disable-gpu', '--no-sandbox', '--disable-extensions',
+            `--user-data-dir=${profile}`, '--remote-debugging-port=0', ...args, url,
+        ], { stdio: 'ignore' });
+        closed = new Promise(resolve => browser.once('close', resolve));
+        browser.once('error', error => { startupError = error; });
+        // The file is private to this launch. Never close a browser found by guessing a port.
+        let endpoint;
+        for (const deadline = Date.now() + 6000; Date.now() < deadline; await delay(50)) {
+            if (startupError) throw startupError;
+            if (browser.exitCode !== null || browser.signalCode !== null) throw new Error('Chrome exited before DevTools was ready');
+            try {
+                const port = Number(readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]);
+                if (!port) continue;
+                const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1000) });
+                const page = (await response.json()).find(target => target.type === 'page' && target.url === new URL(url).href);
+                if (page?.webSocketDebuggerUrl?.startsWith(`ws://127.0.0.1:${port}/devtools/page/`)) {
+                    endpoint = page.webSocketDebuggerUrl;
+                    break;
+                }
+            } catch (error) {
+                if (error.code && error.code !== 'ENOENT') throw error;
+            }
+        }
+        assert.ok(endpoint, 'Chrome did not expose a debugging page');
+        socket = new WebSocket(endpoint);
+        await within(new Promise((resolve, reject) => {
+            socket.addEventListener('open', resolve, { once: true });
+            const failed = () => reject(new Error('Chrome debugging connection failed'));
+            socket.addEventListener('error', failed, { once: true });
+            socket.addEventListener('close', failed, { once: true });
+        }), 5000, 'Chrome debugging connection timed out');
+        return { socket, send: createCdpClient(socket, commandTimeoutMs), stop };
+    } catch (error) {
+        await stop();
+        throw error;
+    }
+}
+
+export async function renderComputedFixtureAtViewport(fixtureUrl, profilePrefix, width, height) {
+    const client = await startChromium(profilePrefix, fixtureUrl.href, { args: ['--no-proxy-server'] });
+    try {
         await client.send('Emulation.setDeviceMetricsOverride', {
             width, height, deviceScaleFactor: 1, mobile: false
         });
@@ -332,25 +370,13 @@ export async function renderComputedFixtureAtViewport(fixtureUrl, profilePrefix,
         }
         throw new Error('computed fixture did not publish results');
     } finally {
-        try { await client?.send('Browser.close'); } catch {}
-        client?.close();
-        if (browser.exitCode === null && browser.signalCode === null) browser.kill();
-        await new Promise((resolve) => browser.exitCode !== null || browser.signalCode !== null ? resolve() : browser.once('exit', resolve));
-        await removeClosedBrowserProfile(profile);
+        await client.stop();
     }
 }
 
 export async function renderHoveredFixture(fixtureUrl, profilePrefix) {
-    assert.ok(chromePath, 'Chrome or Chromium is required for browser surface tests');
-    const profile = mkdtempSync(join(tmpdir(), profilePrefix));
-    const port = 20000 + Math.floor(Math.random() * 20000);
-    const browser = spawn(chromePath, [
-        '--headless=new', ...chromiumNetworkArgs(), '--no-proxy-server', '--disable-gpu', '--no-sandbox', '--disable-extensions',
-        `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, '--window-size=1280,960', fixtureUrl.href,
-    ], { stdio: 'ignore' });
-    let client;
+    const client = await startChromium(profilePrefix, fixtureUrl.href, { args: ['--no-proxy-server', '--window-size=1280,960'] });
     try {
-        client = await createCdpClient(await connectToPage(port, fixtureUrl));
         let fixtureReady = false;
         for (let attempt = 0; attempt < 200; attempt += 1) {
             const ready = await client.send('Runtime.evaluate', { expression: 'document.readyState === "complete" && Boolean(document.getElementById("hovered"))' });
@@ -370,10 +396,6 @@ export async function renderHoveredFixture(fixtureUrl, profilePrefix) {
         const hovered = await client.send('Runtime.evaluate', { expression: 'JSON.stringify({ matchesHover: document.getElementById("hovered").matches(":hover"), border: getComputedStyle(document.querySelector("#hovered .node-glass-bg")).borderTopColor, shadow: getComputedStyle(document.querySelector("#hovered .node-glass-bg")).boxShadow })', returnByValue: true });
         return { ...JSON.parse(hovered.result.value), normal: JSON.parse(normal.result.value) };
     } finally {
-        try { await client?.send('Browser.close'); } catch {}
-        client?.close();
-        if (browser.exitCode === null && browser.signalCode === null) browser.kill();
-        await new Promise((resolve) => browser.exitCode !== null || browser.signalCode !== null ? resolve() : browser.once('exit', resolve));
-        await removeClosedBrowserProfile(profile);
+        await client.stop();
     }
 }

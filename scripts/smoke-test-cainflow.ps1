@@ -35,7 +35,15 @@ function Remove-PathIfExists {
         $targetName -notmatch '^cainflow-(?:source-)?smoke-[0-9a-f]{32}$') {
       throw "Refusing to remove a path outside this smoke test's temporary directories: $resolvedTarget"
     }
-    Remove-Item -LiteralPath $resolvedTarget -Recurse -Force
+    for ($attempt = 0; $attempt -lt 6; $attempt++) {
+      try {
+        Remove-Item -LiteralPath $resolvedTarget -Recurse -Force
+        break
+      } catch {
+        if ($attempt -eq 5) { throw }
+        Start-Sleep -Milliseconds 200
+      }
+    }
   }
 }
 
@@ -119,38 +127,27 @@ function Get-SmokeFailureDetails {
 function Stop-CainFlowProcessTree {
   param([System.Diagnostics.Process]$Process)
 
-  if ($Process) {
-    try {
-      $pending = @($Process.Id)
-      $allIds = @()
-      while ($pending.Count -gt 0) {
-        $parentId = $pending[0]
-        $pending = @($pending | Select-Object -Skip 1)
-        if ($parentId -in $allIds) { continue }
-        $allIds += $parentId
-        $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $parentId" -ErrorAction SilentlyContinue)
-        $pending += @($children | ForEach-Object { [int]$_.ProcessId })
-      }
-      @($allIds | Sort-Object -Descending) | ForEach-Object {
-        Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue
-      }
-    } catch {}
-  }
-
-  if ($Process -and !$Process.HasExited) {
-    try {
-      Stop-Process -Id $Process.Id -Force -ErrorAction SilentlyContinue
-    } catch {}
-  }
-
+  if (!$Process -or $Process.HasExited) { return }
+  # Windows PowerShell 5 has no Kill(true). Keep process handles, never kill by port.
   try {
-    $listeners = Get-NetTCPConnection -LocalPort 8767 -State Listen -ErrorAction SilentlyContinue
-    foreach ($listener in $listeners) {
-      if ($listener.OwningProcess) {
-        Stop-Process -Id $listener.OwningProcess -Force -ErrorAction SilentlyContinue
+    $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($Process.Id)" -ErrorAction Stop
+    foreach ($child in $children) {
+      $candidate = Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
+      if (!$candidate) { continue }
+      try {
+        $null = $candidate.Handle
+        if (!$Process.HasExited -and $candidate.StartTime -ge $Process.StartTime -and
+            [Math]::Abs(($candidate.StartTime - $child.CreationDate).TotalMilliseconds) -lt 5) {
+          Stop-CainFlowProcessTree -Process $candidate
+        }
+      } finally {
+        $candidate.Dispose()
       }
     }
-  } catch {}
+  } finally {
+    if (!$Process.HasExited) { $Process.Kill() }
+    if (!$Process.WaitForExit(5000)) { throw "Smoke process did not exit: $($Process.Id)" }
+  }
 }
 
 function Start-BackgroundProcess {
@@ -159,52 +156,48 @@ function Start-BackgroundProcess {
     [string]$CommandPath,
     [string[]]$CommandArguments,
     [string]$StdoutPath,
-    [string]$StderrPath,
-    [string]$DesktopSmokeMarker = ""
+    [string]$StderrPath
   )
 
-  $workingDirectoryLiteral = $WorkingDirectory.Replace("'", "''")
-  $commandPathLiteral = $CommandPath.Replace("'", "''")
-  $argumentLiteral = if ($CommandArguments.Count -gt 0) {
-    ($CommandArguments | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }) -join ", "
-  } else {
-    ""
+  $runDirectory = Split-Path -Parent $StdoutPath
+  $environment = @{
+    CAINFLOW_DATA_DIR = Join-Path $runDirectory 'data'
+    CAINFLOW_WORKFLOWS_DIR = Join-Path $runDirectory 'workflows'
+    CAINFLOW_EXPORTS_DIR = Join-Path $runDirectory 'exports'
+    CAINFLOW_LOG_DIR = Join-Path $runDirectory 'log'
+    TEMP = $runDirectory
+    TMP = $runDirectory
+    PYTHONDONTWRITEBYTECODE = '1'
+    CAINFLOW_SKIP_BROWSER_AUTO_OPEN = '1'
+    CAINFLOW_SKIP_FATAL_PAUSE = '1'
+    CAINFLOW_DESKTOP_SMOKE_MARKER = $null
   }
-
-  $runPathLiteral = (Split-Path -Parent $StdoutPath).Replace("'", "''")
-$bootstrap = @"
-`$runDirectory = '$runPathLiteral'
-`$env:CAINFLOW_DATA_DIR = Join-Path `$runDirectory 'data'
-`$env:CAINFLOW_WORKFLOWS_DIR = Join-Path `$runDirectory 'workflows'
-`$env:CAINFLOW_EXPORTS_DIR = Join-Path `$runDirectory 'exports'
-`$env:CAINFLOW_LOG_DIR = Join-Path `$runDirectory 'log'
-`$env:TEMP = `$runDirectory
-`$env:TMP = `$runDirectory
-`$env:PYTHONDONTWRITEBYTECODE = '1'
-`$env:CAINFLOW_SKIP_BROWSER_AUTO_OPEN = '1'
-`$env:CAINFLOW_SKIP_FATAL_PAUSE = '1'
-`$env:CAINFLOW_DESKTOP_SMOKE_MARKER = '$($DesktopSmokeMarker.Replace("'", "''"))'
-Set-Location -LiteralPath '$workingDirectoryLiteral'
-`$commandPath = '$commandPathLiteral'
-`$argsList = @($argumentLiteral)
-& `$commandPath @argsList
-"@
-
-  $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($bootstrap))
-
-  return Start-Process `
-    -FilePath "powershell" `
-    -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", $encoded) `
-    -WorkingDirectory $WorkingDirectory `
-    -RedirectStandardOutput $StdoutPath `
-    -RedirectStandardError $StderrPath `
-    -WindowStyle Hidden `
-    -PassThru
+  $previous = @{}
+  try {
+    foreach ($name in $environment.Keys) {
+      $previous[$name] = [Environment]::GetEnvironmentVariable($name)
+      [Environment]::SetEnvironmentVariable($name, $environment[$name])
+    }
+    return Start-Process `
+      -FilePath $CommandPath `
+      -ArgumentList $CommandArguments `
+      -WorkingDirectory $WorkingDirectory `
+      -RedirectStandardOutput $StdoutPath `
+      -RedirectStandardError $StderrPath `
+      -WindowStyle Hidden `
+      -PassThru
+  } finally {
+    foreach ($name in $previous.Keys) {
+      [Environment]::SetEnvironmentVariable($name, $previous[$name])
+    }
+  }
 }
 
 function Wait-ForCainFlowHealthy {
   param(
-    [string]$BaseUrl,
+    [System.Diagnostics.Process]$Process,
+    [string]$StdoutPath,
+    [string]$StderrPath,
     [int]$TimeoutSeconds
   )
 
@@ -212,6 +205,13 @@ function Wait-ForCainFlowHealthy {
   $lastError = $null
 
   while ((Get-Date) -lt $deadline) {
+    if ($Process.HasExited) { throw "Smoke server exited before readiness." }
+    $output = (Read-LogTail -Path $StdoutPath) + "`n" + (Read-LogTail -Path $StderrPath)
+    if ($output -notmatch 'http://127\.0\.0\.1:([1-9]\d{0,4})\b') {
+      Start-Sleep -Milliseconds 100
+      continue
+    }
+    $BaseUrl = "http://127.0.0.1:$($Matches[1])/"
     try {
       $response = Invoke-WebRequest -Uri $BaseUrl -UseBasicParsing -TimeoutSec 3
       $content = [string]$response.Content
@@ -324,8 +324,11 @@ function Invoke-ReleaseMode {
     }
     throw
   } finally {
-    Stop-CainFlowProcessTree -Process $process
-    Remove-PathIfExists -Path $tempRoot
+    try { Stop-CainFlowProcessTree -Process $process }
+    finally {
+      if ($process) { $process.Dispose() }
+      Remove-PathIfExists -Path $tempRoot
+    }
   }
 }
 
@@ -347,11 +350,11 @@ function Invoke-SourceMode {
     $process = Start-BackgroundProcess `
       -WorkingDirectory $RepoRoot `
       -CommandPath $PythonCommand `
-      -CommandArguments @("server.py", "--browser", "--port", "8767") `
+      -CommandArguments @("-u", "server.py", "--browser", "--port", "0") `
       -StdoutPath $stdoutPath `
       -StderrPath $stderrPath
 
-    $null = Wait-ForCainFlowHealthy -BaseUrl "http://127.0.0.1:8767/" -TimeoutSeconds $TimeoutSeconds
+    $null = Wait-ForCainFlowHealthy -Process $process -StdoutPath $stdoutPath -StderrPath $stderrPath -TimeoutSeconds $TimeoutSeconds
   } catch {
     $details = Get-SmokeFailureDetails -Process $process -StdoutPath $stdoutPath -StderrPath $stderrPath
     if ($details) {
@@ -359,8 +362,11 @@ function Invoke-SourceMode {
     }
     throw
   } finally {
-    Stop-CainFlowProcessTree -Process $process
-    Remove-PathIfExists -Path $tempRoot
+    try { Stop-CainFlowProcessTree -Process $process }
+    finally {
+      if ($process) { $process.Dispose() }
+      Remove-PathIfExists -Path $tempRoot
+    }
   }
 }
 

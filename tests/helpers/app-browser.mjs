@@ -1,9 +1,6 @@
-import { startCainflowServer, chromePath, chromiumNetworkArgs } from './browser-theme-fixture.mjs';
-import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
-import { testWorkspace as tmpdir } from '../../scripts/test-workspace.mjs';
-import { join, resolve, sep, basename } from 'node:path';
-import assert from 'node:assert/strict';
+import { startCainflowServer, startChromium } from './browser-theme-fixture.mjs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join, resolve, basename } from 'node:path';
 import { sanitizeDetails } from '../../js/services/api-client.js';
 
 export const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -91,23 +88,13 @@ export async function withAppBrowser(session, task, { repoDirectory, initScript,
     testMetrics.serverStartMs += performance.now() - serverStart;
     testMetrics.browserStarts++;
     const browserStart = performance.now();
-    let profile, browser, browserClosed, startupError;
-    let socket, getDiagnostics = () => ({ backend: server.getDiagnostics() });
+    let client, getDiagnostics = () => ({ backend: server.getDiagnostics() });
     try {
-        profile = await mkdtemp(join(tmpdir(), 'cainflow-canvas-browser-'));
-        browser = spawn(chromePath, ['--headless=new', ...chromiumNetworkArgs(), '--no-proxy-server', '--disable-gpu', '--no-sandbox', '--disable-extensions', `--user-data-dir=${profile}`, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
-        browserClosed = new Promise(resolve => browser.once('close', resolve));
-        browser.once('error', error => { startupError = error; });
-        let port;
-        for (let i = 0; i < 100; i++) { try { port = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]; break; } catch { await delay(50); } }
-        if (startupError) throw startupError;
-        assert.ok(port, 'Chrome debugging port ready');
-        const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then(response => response.json());
-        socket = new WebSocket(targets.find(target => target.type === 'page').webSocketDebuggerUrl);
-        await new Promise(resolve => socket.addEventListener('open', resolve, { once: true }));
-        let sequence = 0, requestSequence = 0, currentStep = null;
+        client = await startChromium('cainflow-canvas-browser-', 'about:blank', { args: ['--no-proxy-server'], commandTimeoutMs });
+        const { socket, send } = client;
+        let requestSequence = 0, currentStep = null;
         const protocolListeners = new Set();
-        const pending = new Map(), errors = [], networkFailures = [], httpFailures = [], requests = new Map(), completedRequests = [], workflowWrites = [];
+        const errors = [], networkFailures = [], httpFailures = [], requests = new Map(), completedRequests = [], workflowWrites = [];
         const publicUrl = raw => {
             try {
                 const url = new URL(raw);
@@ -169,16 +156,7 @@ export async function withAppBrowser(session, task, { repoDirectory, initScript,
             for (const listener of protocolListeners) listener(value);
             if (value.method === 'Runtime.exceptionThrown') errors.push(value.params.exceptionDetails.exception?.description || value.params.exceptionDetails.text);
             if (value.method === 'Runtime.consoleAPICalled' && value.params.type === 'error') errors.push(value.params.args.map(arg => arg.description || arg.value).join(' '));
-            if (pending.has(value.id)) { pending.get(value.id)(value); pending.delete(value.id); } });
-        const send = async (method, params = {}, timeout = commandTimeoutMs) => {
-            const id = ++sequence;
-            const response = await new Promise((resolve, reject) => {
-                const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Browser command timed out: ${method}`)); }, timeout);
-                pending.set(id, value => { clearTimeout(timer); resolve(value); });
-                socket.send(JSON.stringify({ id, method, params }));
-            });
-            if (response.error) throw new Error(response.error.message); return response.result;
-        };
+        });
         const evaluate = async expression => {
             const response = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
             if (response.exceptionDetails) throw new Error(JSON.stringify(response.exceptionDetails)); return response.result.value;
@@ -260,13 +238,7 @@ export async function withAppBrowser(session, task, { repoDirectory, initScript,
     } finally {
         const cleanupStart = performance.now();
         try {
-            socket?.close();
-            if (browser?.pid && browser.exitCode === null && browser.signalCode === null) browser.kill();
-            await browserClosed;
-            if (profile) {
-                assert.ok(resolve(profile).startsWith(resolve(tmpdir()) + sep));
-                await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-            }
+            await client?.stop();
         } finally {
             await server.stop();
             testMetrics.cleanupMs += performance.now() - cleanupStart;

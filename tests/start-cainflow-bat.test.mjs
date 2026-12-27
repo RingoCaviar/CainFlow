@@ -19,3 +19,10 @@ test('source smoke runs isolate backend state and logs under the smoke workspace
     assert.ok(script.includes('.scratch\\smoke-runs'));
     assert.match(launcher, /set "?PYTHONDONTWRITEBYTECODE=1/i);
 });
+
+test('smoke checks use the announced ephemeral port and never kill by listener', async () => {
+    const script = await readFile(new URL('../scripts/smoke-test-cainflow.ps1', import.meta.url), 'utf8');
+    assert.doesNotMatch(script, /8767|Get-NetTCPConnection|OwningProcess/);
+    assert.ok(script.includes('"--port", "0"'));
+    assert.ok(script.includes('WaitForExit'));
+});
