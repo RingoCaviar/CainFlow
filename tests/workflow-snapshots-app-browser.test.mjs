@@ -205,11 +205,14 @@ test('a retired experiment snapshot restores its images as a locked preview', { 
         await app.waitFor("document.querySelectorAll('#workflow-snapshot-list article').length === 1");
         await app.evaluate("[...document.querySelectorAll('#workflow-snapshot-list button')].find(button=>button.textContent==='原地恢复').click()");
         await app.waitFor("document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]')");
-        await app.evaluate("document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]').click()");
+        await expectToastDuring(app, '已恢复工作流快照', () =>
+            app.evaluate("document.querySelector('#app-action-dialog [data-dialog-style-1-action=confirm]').click()"));
         await app.waitFor("document.querySelector('#old-images.node-preview')?.dataset.executionMode === 'freeze'");
         await app.waitFor("document.querySelector('#old-images img')?.naturalWidth > 0");
         await waitForAutosave(app);
-        const saved = await fetch(app.server.baseUrl + '/api/workflows/' + encodeURIComponent(name)).then(res => res.json());
+        const response = await fetch(app.server.baseUrl + '/api/workflows/' + encodeURIComponent(name));
+        assert.equal(response.status, 200);
+        const saved = await response.json();
         assert.deepEqual(saved.nodes[0].mediaAssetKeys, keys);
         assert.equal(saved.nodes[0].type, 'ImagePreview');
     });
