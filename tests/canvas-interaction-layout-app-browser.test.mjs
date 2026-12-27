@@ -196,6 +196,58 @@ test('a small canvas batches drag layout while keeping all wires aligned and the
     });
 });
 
+test('multi-node drag batches text tool placement and translates connected cards together', { timeout: 30000 }, async t => {
+    await withAppBrowser({ ...session, canvas: { x: 0, y: 0, zoom: 0.75 } }, async app => {
+        await app.evaluate(`(async () => {
+            const { state } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
+            const canvas = document.getElementById('canvas-container');
+            const shortcut = key => {
+                canvas.focus();
+                canvas.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true }));
+            };
+            shortcut('a');
+            const frame = () => new Promise(requestAnimationFrame);
+            await frame(); await frame();
+            const nodes = [...state.nodes.values()];
+            const header = nodes[0].el.querySelector('.node-header');
+            const rect = header.getBoundingClientRect();
+            const pointer = (type, d) => (type === 'mousedown' ? header : document).dispatchEvent(
+                new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === 'mouseup' ? 0 : 1,
+                    clientX: rect.left + 20 + d, clientY: rect.top + 10 + d }));
+            const positions = () => nodes.map(node => node.el.getBoundingClientRect());
+            const original = positions();
+            const aligned = d => positions().every((rect, i) =>
+                Math.abs(rect.left - original[i].left - d) < 1 && Math.abs(rect.top - original[i].top - d) < 1);
+            window.multi = { state, frame, shortcut, pointer, aligned };
+            pointer('mousedown', 0); pointer('mousemove', 6);
+            await frame(); await frame(); await frame();
+        })()`);
+        assert.equal(await app.evaluate('multi.state.dragging?.nodes.length'), session.nodes.length);
+        await app.send('Performance.enable');
+        const before = layoutCount(await app.send('Performance.getMetrics'));
+        await app.evaluate(`(async () => {
+            for (let i = 1; i <= 12; i++) {
+                multi.pointer('mousemove', 6 + i * 3);
+                await multi.frame(); await multi.frame();
+            }
+        })()`);
+        const layouts = layoutCount(await app.send('Performance.getMetrics')) - before;
+        t.diagnostic(`12 multi-node movements, 6 text toolbars: ${layouts} layouts`);
+        assert.ok(layouts <= 30, 'toolbar layout should be bounded by frames, not selected card count');
+        assert.equal(await app.evaluate('multi.aligned(42)'), true);
+        assert.equal(await app.evaluate(`[...document.querySelectorAll('path[data-conn-id]')].every(path => {
+            const to = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM());
+            const id = path.dataset.connId.slice('edge-'.length);
+            const rect = document.querySelector('#' + id + ' .node-port[data-direction="input"] .port-dot').getBoundingClientRect();
+            return Math.hypot(to.x - rect.left - rect.width / 2, to.y - rect.top - rect.height / 2) < 2;
+        })`), true);
+        await app.evaluate("multi.pointer('mouseup', 42)");
+        await app.waitFor('!multi.state.dragging && multi.aligned(42)');
+        await app.evaluate("multi.shortcut('z')");
+        await app.waitFor('multi.aligned(0)');
+    });
+});
+
 test('pan and zoom keep interaction styling local while focused text retains native wheel scrolling', { timeout: 30000 }, async () => {
     const text = Array.from({ length: 100 }, (_, index) => `Scrollable line ${index + 1}`).join('\n');
     await withAppBrowser({

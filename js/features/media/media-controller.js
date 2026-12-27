@@ -4099,6 +4099,24 @@ export function createMediaControllerApi({
         const descriptionInput = overlay.querySelector('#fullscreen-description-input');
         const thumbTrack = overlay.querySelector('.fullscreen-thumb-track');
         const thumbButtons = [];
+        let activeThumb = null;
+        let centerFrame = null;
+        // Keep every button available to keyboard navigation, but only prepare
+        // the visible strip and a couple of neighbours on either side.
+        const mountThumbnail = (button, index) => {
+            if (!images[index] || button.querySelector('img')) return;
+            const thumb = documentRef.createElement('img');
+            button.prepend(thumb);
+            setImageElementSource(thumb, images[index], `缩略图 ${index + 1}`, { thumbnailMaxEdge: 160 });
+        };
+        const thumbObserver = thumbTrack && windowRef.IntersectionObserver
+            ? new windowRef.IntersectionObserver(entries => {
+                if (!overlay.isConnected) return;
+                for (const { target, isIntersecting } of entries) {
+                    if (isIntersecting) mountThumbnail(target, Number(target.dataset.thumbIndex));
+                    else target.querySelector('img')?.remove();
+                }
+            }, { root: thumbTrack, rootMargin: '0px 160px' }) : null;
         let fsZoom = 1;
         let fsX = 0;
         let fsY = 0;
@@ -4174,11 +4192,10 @@ export function createMediaControllerApi({
         });
         cropper.updateAvailability();
         const centerActiveThumbnail = () => {
-            if (!thumbTrack) return;
-            const active = thumbTrack.querySelector('.fullscreen-thumb-item.is-active');
-            if (!active) return;
+            centerFrame = null;
+            if (!activeThumb || !overlay.isConnected) return;
             const trackRect = thumbTrack.getBoundingClientRect();
-            const activeRect = active.getBoundingClientRect();
+            const activeRect = activeThumb.getBoundingClientRect();
             const delta = activeRect.left - trackRect.left - (trackRect.width / 2) + (activeRect.width / 2);
             thumbTrack.scrollLeft += delta;
         };
@@ -4189,7 +4206,7 @@ export function createMediaControllerApi({
                 images.forEach((imageSrc, index) => {
                     const button = documentRef.createElement('button');
                     button.type = 'button';
-                    button.className = `fullscreen-thumb-item${index === currentIndex ? ' is-active' : ''}`;
+                    button.className = 'fullscreen-thumb-item';
                     button.title = `第 ${index + 1} 张`;
                     button.setAttribute('aria-label', `查看第 ${index + 1} 张图片`);
                     if (isSlottedPreviewNode(context.node) && !imageSrc) {
@@ -4202,10 +4219,12 @@ export function createMediaControllerApi({
                         renderCurrentImage();
                     });
 
-                    const thumbImage = documentRef.createElement('img');
-                    setImageElementSource(thumbImage, imageSrc, `缩略图 ${index + 1}`, { thumbnailMaxEdge: 160 });
-                    thumbImage.alt = `缩略图 ${index + 1}`;
-                    button.appendChild(thumbImage);
+                    if (thumbObserver) {
+                        button.dataset.thumbIndex = index;
+                        thumbObserver.observe(button);
+                    } else {
+                        mountThumbnail(button, index);
+                    }
 
                     const label = documentRef.createElement('span');
                     label.className = 'fullscreen-thumb-label';
@@ -4216,10 +4235,10 @@ export function createMediaControllerApi({
                 });
             }
 
-            thumbButtons.forEach((button, index) => {
-                button.classList.toggle('is-active', index === currentIndex);
-            });
-            windowRef.requestAnimationFrame(centerActiveThumbnail);
+            activeThumb?.classList.remove('is-active');
+            activeThumb = thumbButtons[currentIndex];
+            activeThumb?.classList.add('is-active');
+            centerFrame ??= windowRef.requestAnimationFrame(centerActiveThumbnail);
         };
         const renderCurrentImage = () => {
             overlay.querySelector('.preview-action-status')?.remove();
@@ -4317,6 +4336,9 @@ export function createMediaControllerApi({
         windowRef.addEventListener('mouseup', onUp);
         windowRef.addEventListener('blur', onBlur);
         const cleanup = () => {
+            thumbObserver?.disconnect();
+            if (centerFrame !== null) windowRef.cancelAnimationFrame(centerFrame);
+            thumbTrack?.querySelectorAll('img').forEach(image => image.remove());
             if (nodeId) {
                 displayImageMemoryManager.endFullscreenPreview(nodeId);
             }

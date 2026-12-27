@@ -320,6 +320,7 @@ export function createCanvasInteractionsApi({
 
         const visualDx = alignCanvasDeltaToDevicePixel(pos.x - dragging.startX);
         const visualDy = alignCanvasDeltaToDevicePixel(pos.y - dragging.startY);
+        const transform = `translate(${visualDx}px, ${visualDy}px)`;
         let moved = false;
         for (const nodeId of dragging.nodes) {
             const node = state.nodes.get(nodeId);
@@ -327,16 +328,11 @@ export function createCanvasInteractionsApi({
             if (!node || !start) continue;
             const nextX = start.x + visualDx;
             const nextY = start.y + visualDy;
-            if (node.x !== nextX) {
-                node.x = nextX;
-                moved = true;
-                if (!settling) node.el.style.setProperty('--node-drag-x', `${visualDx}px`);
-            }
-            if (node.y !== nextY) {
-                node.y = nextY;
-                moved = true;
-                if (!settling) node.el.style.setProperty('--node-drag-y', `${visualDy}px`);
-            }
+            if (node.x === nextX && node.y === nextY) continue;
+            node.x = nextX;
+            node.y = nextY;
+            moved = true;
+            if (!settling) node.el.style.transform = transform;
         }
         if (cloned) {
             if (!settling) publishClonedConnections(dragging);
@@ -382,8 +378,6 @@ export function createCanvasInteractionsApi({
                 node.el.style.left = node.x + 'px';
                 node.el.style.top = node.y + 'px';
             }
-            node.el.style.setProperty('--node-drag-x', '0px');
-            node.el.style.setProperty('--node-drag-y', '0px');
             node.el.style.removeProperty('transform');
             node.el.classList.remove('is-interacting', 'connection-shake-armed');
             node.el.style.removeProperty('--connection-shake-progress');

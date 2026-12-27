@@ -26,13 +26,15 @@ export function createMediaPreviewCache({
     getImageResolution,
     documentRef = document,
     windowRef = window,
-    resolutionCacheLimit = 120,
-    dataUrlResolutionCacheLimit = 24,
+    resolutionCacheLimit = 320,
+    dataUrlResolutionCacheLimit = 192,
     previewThumbnailMaxEdge = 480,
-    previewThumbnailCacheLimit = 24
+    previewThumbnailCacheLimit = 192,
+    previewThumbnailByteLimit = 8 * 1024 * 1024
 }) {
     const resolutionCache = new Map();
     const previewThumbnailCache = new Map();
+    let thumbnailBytes = 0;
     const pendingImages = new Map();
     const queuedImages = new Set();
     const visibleImages = new Set();
@@ -69,7 +71,27 @@ export function createMediaPreviewCache({
     function getCompletedImage(cache, key, source) {
         const record = cache.get(key);
         if (!record || (source.length > 256 && record.fingerprint !== hashString(source))) return null;
+        // Browsing back and forth should keep the current working set hot.
+        cache.delete(key);
+        cache.set(key, record);
         return record;
+    }
+
+    function rememberThumbnail(key, fingerprint, thumbnail) {
+        // Budget for two bytes per character even on engines storing ASCII compactly.
+        const bytes = thumbnail.length * 2;
+        if (bytes > previewThumbnailByteLimit || previewThumbnailCacheLimit <= 0) return;
+        const remove = id => {
+            thumbnailBytes -= previewThumbnailCache.get(id).bytes;
+            previewThumbnailCache.delete(id);
+        };
+        if (previewThumbnailCache.has(key)) remove(key);
+        while (previewThumbnailCache.size && (thumbnailBytes + bytes > previewThumbnailByteLimit ||
+            previewThumbnailCache.size >= previewThumbnailCacheLimit)) {
+            remove(previewThumbnailCache.keys().next().value);
+        }
+        previewThumbnailCache.set(key, { fingerprint, thumbnail, bytes });
+        thumbnailBytes += bytes;
     }
 
     function normalizeMaxEdge(maxEdge) {
@@ -295,13 +317,8 @@ export function createMediaPreviewCache({
                     continue;
                 }
                 const thumbnail = longestEdge > edge ? await drawThumbnail(img, width, height, longestEdge, edge) : '';
-                if (thumbnail && pendingImages.get(source) === job && previewThumbnailCacheLimit > 0) {
-                    const key = `${imageKey}@${edge}`;
-                    previewThumbnailCache.delete(key);
-                    previewThumbnailCache.set(key, { fingerprint, thumbnail });
-                    while (previewThumbnailCache.size > previewThumbnailCacheLimit) {
-                        previewThumbnailCache.delete(previewThumbnailCache.keys().next().value);
-                    }
+                if (thumbnail && pendingImages.get(source) === job) {
+                    rememberThumbnail(`${imageKey}@${edge}`, fingerprint, thumbnail);
                 }
                 request.resolve(thumbnail || source);
             }
@@ -321,6 +338,7 @@ export function createMediaPreviewCache({
 
     function clearPreviewThumbnailCache() {
         previewThumbnailCache.clear();
+        thumbnailBytes = 0;
         pendingImages.clear();
         scheduled = null;
         visibleStarts = 0;

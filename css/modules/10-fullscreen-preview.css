@@ -263,6 +263,11 @@
     outline-offset: -3px;
 }
 
+.fullscreen-thumb-item:not(:has(img))::before {
+    content: "";
+}
+
+.fullscreen-thumb-item:not(:has(img))::before,
 .fullscreen-thumb-item img {
     width: 100%;
     aspect-ratio: 1 / 1;

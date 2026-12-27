@@ -1,17 +1,4 @@
 /* ===== Nodes ===== */
-/* Drag offsets belong to the card, not every control in its subtree. */
-@property --node-drag-x {
-    syntax: '<length>';
-    inherits: false;
-    initial-value: 0px;
-}
-
-@property --node-drag-y {
-    syntax: '<length>';
-    inherits: false;
-    initial-value: 0px;
-}
-
 .node {
     position: absolute;
     min-width: 80px;
@@ -31,11 +18,9 @@
     display: flex;
     flex-direction: column;
     container-type: inline-size;
-    --node-drag-x: 0px;
-    --node-drag-y: 0px;
     /* Keep idle cards out of permanent 3D layers. Active cards are promoted
        below; the browser can raster text at its final scale after settling. */
-    transform: translate(var(--node-drag-x), var(--node-drag-y));
+    transform: translate(0, 0);
     -webkit-font-smoothing: none;
     font-smooth: never;
 }

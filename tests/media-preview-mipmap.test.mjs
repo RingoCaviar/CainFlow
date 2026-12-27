@@ -176,6 +176,49 @@ test('a completed entry limit does not evict pending requests', async () => {
     assert.equal(decodes.length, 2);
 });
 
+test('a large preview batch reuses all cards and small thumbnails on the return trip', async () => {
+    const { cache, decodes, frame } = createPreviewHarness();
+    const inputs = Array.from({ length: 64 }, (_, index) => source('batch-' + index));
+    const previews = inputs.map(input => [cache.createPreviewThumbnail(input), cache.createDisplayMipmap(input, 96)]);
+    for (let i = 0; i < inputs.length; i += 2) {
+        frame();
+        decodes[i].load();
+        decodes[i + 1].load();
+        await Promise.all([...previews[i], ...previews[i + 1]]);
+    }
+    for (const [index, original] of inputs.entries()) {
+        assert.equal(cache.getCachedPreviewThumbnail(original), await previews[index][0]);
+        assert.equal(cache.getCachedPreviewThumbnail(original, 96), await previews[index][1]);
+    }
+    assert.equal(decodes.length, inputs.length);
+});
+
+test('thumbnail byte and entry limits evict the least recently viewed preview and skip oversized results', async () => {
+    const bytes = source('thumbnail-1').length * 2;
+    for (const options of [{ previewThumbnailByteLimit: bytes * 2 }, { previewThumbnailCacheLimit: 2 }]) {
+        const { cache, decodes, frame } = createPreviewHarness(options);
+        const add = async id => {
+            const pending = cache.createPreviewThumbnail(source(id));
+            frame();
+            decodes.at(-1).load();
+            return pending;
+        };
+        const first = await add('a');
+        await add('b');
+        assert.equal(cache.getCachedPreviewThumbnail(source('a')), first);
+        const third = await add('c');
+        assert.equal(cache.getCachedPreviewThumbnail(source('b')), '');
+        assert.equal(cache.getCachedPreviewThumbnail(source('a')), first);
+        assert.equal(cache.getCachedPreviewThumbnail(source('c')), third);
+    }
+    const { cache, decodes, frame } = createPreviewHarness({ previewThumbnailByteLimit: bytes - 1 });
+    const pending = cache.createPreviewThumbnail(source('large'));
+    frame();
+    decodes[0].load();
+    assert.equal(await pending, source('thumbnail-1'));
+    assert.equal(cache.getCachedPreviewThumbnail(source('large')), '');
+});
+
 test('clearing a preview cache does not let an older encode poison a newer request', async () => {
     const { cache, decodes, encodes, frame } = createPreviewHarness({ asyncEncoding: true });
     const original = source('stale');

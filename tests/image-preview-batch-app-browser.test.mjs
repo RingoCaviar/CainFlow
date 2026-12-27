@@ -71,6 +71,40 @@ async function removeStoredOriginal(app, index) {
     await unlink(join(app.server.dataDir, 'assets', digest.slice(0, 2), digest + '.png'));
 }
 
+test('a large fullscreen batch prepares only nearby thumbnails and preserves originals across jumps', { timeout: 30000 }, async () => {
+    await withAppBrowser(configuration, async app => {
+        await app.evaluate(`(async () => {
+            const { mediaControllerApi } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
+            const canvas = document.createElement('canvas');
+            canvas.width = 640; canvas.height = 320;
+            const ctx = canvas.getContext('2d');
+            const images = Array.from({ length: 96 }, (_, index) => {
+                ctx.fillStyle = 'rgb(' + index + ',20,40)';
+                ctx.fillRect(0, 0, 640, 320);
+                return canvas.toDataURL();
+            });
+            await mediaControllerApi.openFullscreenPreview(images[48], null, { images, index: 48 });
+            const track = document.querySelector('.fullscreen-thumb-track');
+            const buttons = [...track.querySelectorAll('button')];
+            const ready = i => buttons[i].querySelector('img')?.naturalWidth === 160;
+            const selected = i => buttons[i].classList.contains('is-active') &&
+                document.querySelector('.fullscreen-img-wrapper img').src === images[i];
+            window.largeBatch = { track, buttons, ready, selected };
+        })()`);
+        await app.waitFor('largeBatch.ready(48) && largeBatch.selected(48)');
+        assert.equal(await app.evaluate('largeBatch.buttons.length'), 96);
+        assert.equal(await app.evaluate('largeBatch.buttons[0].querySelector("img") === null && largeBatch.buttons[95].querySelector("img") === null'), true);
+        await app.evaluate('largeBatch.track.scrollLeft = largeBatch.track.scrollWidth');
+        await app.waitFor('largeBatch.ready(95) && !largeBatch.buttons[48].querySelector("img")');
+        await app.evaluate('largeBatch.buttons[95].click()');
+        await app.waitFor('largeBatch.selected(95)');
+        await app.evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))");
+        await app.waitFor('largeBatch.selected(0) && largeBatch.ready(0) && !largeBatch.buttons[95].querySelector("img")');
+        await app.evaluate("document.querySelector('.fullscreen-close').click()");
+        assert.equal(await app.evaluate('largeBatch.track.querySelectorAll("img").length'), 0);
+    });
+});
+
 test('a preview can browse its complete batch with thumbnails and original aspect ratios while preserving the whole output and saved position', { timeout: 45000 }, async () => {
     await withAppBrowser(configuration, async app => {
         await controlled(app); await run(app);

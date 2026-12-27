@@ -2627,14 +2627,21 @@ ${escapeHtml(part)}</pre>
             const {
                 internalConnections,
                 externalConnections
-            } = collectConnectionSnapshotsForNodes(state, nodeIds);
+            } = isCloneDrag ? collectConnectionSnapshotsForNodes(state, nodeIds)
+                : { internalConnections: [], externalConnections: [] };
 
             for (const conn of state.connections) {
                 const isFromDragged = draggedNodeIds.has(conn.from.nodeId);
                 const isToDragged = draggedNodeIds.has(conn.to.nodeId);
                 if (isFromDragged || isToDragged) {
-                    const pathEl = connectionsGroup.querySelector(`path[data-conn-id="${conn.id}"]`);
-                    connectionsToUpdate.push({ conn, pathEl });
+                    // The projection already indexes paths and translates internal wires
+                    // from their published geometry. Only boundary wires need offsets.
+                    if (connectionProjection?.beginInteraction) {
+                        if (isFromDragged && isToDragged) continue;
+                    } else {
+                        const pathEl = connectionsGroup.querySelector(`path[data-conn-id="${conn.id}"]`);
+                        connectionsToUpdate.push({ conn, pathEl });
+                    }
                     [{ p: conn.from, d: 'output' }, { p: conn.to, d: 'input' }].forEach((item) => {
                         const key = `${item.p.nodeId}-${item.p.port}-${item.d}`;
                         if (!portOffsets.has(key)) {
