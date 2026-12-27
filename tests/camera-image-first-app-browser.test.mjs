@@ -1,5 +1,6 @@
 import test from 'node:test';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
+import { confirmGeneration } from './helpers/confirm-image-generation.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { withAppBrowser, reloadAppBrowser, delay, waitForAutosave } from './helpers/model-browser.mjs';
@@ -333,14 +334,30 @@ test('media write failure blocks camera downstream and retries without corruptin
         const keeperKey = before.nodes.find(n => n.id === 'keeper').mediaAssetKeys[0];
         assert.equal(originalKeys.length, 3);
         assert.equal(keeperKey, originalKeys[0], 'the independent import shares an actual generated asset');
-        await app.evaluate(`(()=>{const nativeFetch=fetch;window.failedMediaWrites=0;window.fetch=async(url,options={})=>{if(String(url)==='/api/storage/media-assets'&&options.method==='POST'&&typeof options.body==='string'){const body=JSON.parse(options.body);if(body.action==='materialize-owner-list'&&JSON.parse(body.ownerId)[1]==='source'&&!failedMediaWrites){failedMediaWrites++;throw new TypeError('controlled media write failure');}}return nativeFetch(url,options)}})()`);
+        // A lost local write receipt is retried once. Keep the fault active until reload.
+        await app.evaluate(`(() => {
+            const nativeFetch = window.fetch;
+            window.failedMediaWrites = [];
+            window.fetch = async (url, options = {}) => {
+                if (url === '/api/storage/media-assets' && options.method === 'POST' && typeof options.body === 'string') {
+                    const body = JSON.parse(options.body);
+                    if (body.action === 'materialize-owner-list' && JSON.parse(body.ownerId)[1] === 'source') {
+                        failedMediaWrites.push(body.ownerId);
+                        throw new TypeError('controlled media write failure');
+                    }
+                }
+                return nativeFetch(url, options);
+            };
+        })()`);
         await action(app, 'target', 'context-menu-run-to-here');
         await app.waitFor("document.getElementById('source').classList.contains('error') && document.getElementById('btn-stop').disabled");
-        assert.equal(await app.evaluate('failedMediaWrites'), 1);
+        const writes = await app.evaluate('failedMediaWrites');
+        assert.equal(writes.length, 2);
+        assert.equal(writes[0], writes[1], 'the local retry must reuse the same operation owner');
         assert.equal(await app.evaluate('cameraRequests.length'), 6, 'failed persistence must not run the downstream target');
         const failure = await app.evaluate("import('/js/app/bootstrap.js').then(m=>m.bootstrapCainFlowApp()).then(app=>{const n=app.state.nodes.get('source');return {succeeded:n.isSucceeded,message:n.executionFailure?.message,persistence:n.data.imageResultPersistence}})");
         assert.equal(failure.succeeded, false);
-        assert.match(failure.message, /媒体保存失败/);
+        assert.match(failure.message, /本地存储服务的连接中断[\s\S]*本地保存失败，图片已生成/);
         assert.equal(failure.persistence, 'transient');
         await waitForAutosave(app);
         const failed = await saved(app);
@@ -350,6 +367,7 @@ test('media write failure blocks camera downstream and retries without corruptin
         await reloadAppBrowser(app);
         assert.equal((await saved(app)).nodes.find(n => n.id === 'source').mediaAssetKeys, undefined);
         await action(app, 'target', 'context-menu-run-to-here');
+        await confirmGeneration(app, '重新生成 3 张');
         await app.waitFor("cameraRequests.length===4 && document.getElementById('target').classList.contains('completed') && document.getElementById('btn-stop').disabled");
         await waitForAutosave(app);
         const retried = await saved(app), source = retried.nodes.find(n => n.id === 'source');

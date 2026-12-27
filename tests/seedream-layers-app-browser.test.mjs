@@ -1,62 +1,48 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
-import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
-import { bindFixtureModels } from './fixtures/model-api/consumer.mjs';
+import { reloadAppBrowser } from './helpers/app-browser.mjs';
+import { archivedMembers, editAndReopen, runWithoutProtocol, savedSession, withArchivedImages } from './helpers/archived-image-browser.mjs';
+import { archivedSeedreamBody, seedreamDelivery } from './fixtures/model-api/seedream.mjs';
 
-test('canvas decomposes a poster, reopens positioned layers, copies and exports OCR, and retains all layers on failure', { timeout: 90000 }, async t => {
+test('archived poster layers retain positioning, OCR, exports and source links when regeneration is unavailable', { timeout: 90000 }, async () => {
     const modelId = 'doubao-seedream-5-5-261028';
     const text_recognition = { text: '春日\n花展', lines: [
         { bounding_box: { absolute: [64, 32, 120, 64] }, runs: [{ text: '春', style: { similar_font_family: 'Arial', foreground_color: '#333333', bold: true } },
             { text: '日', style: { bold: false } }] },
         { bounding_box: { normalized: [125, 125, 250, 187] }, runs: [{ text: '花展', style: { italic: true } }] }
     ] };
-    let source, layer, fail = false;
-    const bodies = [];
-    const server = createServer(async (req, res) => {
-        const chunks = [];
-        for await (const chunk of req) chunks.push(chunk);
-        const body = JSON.parse(Buffer.concat(chunks)); bodies.push(body);
-        const data = body.layer_decomposition ? [
-            { z_index: 2, name: '标题', description: '两行标题', bounding_box: { absolute: [64, 32, 320, 128] }, text_recognition, b64_json: layer },
-            { z_index: 0, name: '底图', b64_json: source, size: '512x512' },
-            fail ? { z_index: 1, error: { message: '单层生成失败' } } :
-                { z_index: 1, name: '花瓣', bounding_box: { normalized: [200, 100, 800, 700] }, b64_json: layer }
-        ] : [{ b64_json: source }];
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ model: modelId, data: data.map(x => ({ output_format: 'png', ...x })) }));
-    });
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    t.after(() => new Promise(resolve => server.close(resolve)));
-    await withAppBrowser(bindFixtureModels({ models: [{ id: 'm', name: 'Seedream 5.5', modelId, protocol: 'seedream', taskType: 'image', providerIds: ['p'] }],
-        providers: [{ id: 'p', name: '方舟替身', endpoint: 'http://127.0.0.1:' + server.address().port, apikey: 'test' }],
-        nodes: [{ id: 'source', type: 'ImageGenerate', apiConfigId: 'm', providerId: 'p', prompt: '海报', x: 0, y: 0 },
-            { id: 'layers', type: 'ImageGenerate', apiConfigId: 'm', providerId: 'p', prompt: '', x: 420, y: 0 }],
-        connections: [{ id: 'art', from: { nodeId: 'source', port: 'image' }, to: { nodeId: 'layers', port: 'referenceImages' }, type: 'image', order: 0 }]
-    }), async app => {
-        [source, layer] = await app.evaluate(`['white', 'rgba(255,0,0,.5)'].map(fill => {
-            const el=document.createElement('canvas');el.width=el.height=512;const ctx=el.getContext('2d');
-            ctx.fillStyle=fill;ctx.fillRect(0,0,512,512);return el.toDataURL().split(',')[1];
-        })`);
-        const change = (id, value) => app.evaluate(`(() => { const e=document.getElementById('layers-' + ${JSON.stringify(id)});
-            e.value=${JSON.stringify(value)}; e.dispatchEvent(new Event('change',{bubbles:true})); })()`);
-        await change('param-layer_decomposition', 'true');
-        await change('param-text_recognition', 'true');
-        await change('param-layer_max_images', '3');
-        await change('resolution', 'auto');
-        await app.evaluate(runWorkflowShortcut);
-        const saved = "fetch('/api/storage/documents/session').then(r=>r.json()).then(doc=>doc.value.nodes.find(n=>n.id==='layers'))";
-        await app.waitFor(`${saved}.then(n=>n?.mediaAssetKeys?.length===3)`, 15000);
-        assert.equal(bodies.filter(body => body.layer_decomposition).length, 1);
-        const split = bodies.find(body => body.layer_decomposition);
-        assert.deepEqual(split.layer_decomposition_options, { max_images: 3, text_recognition: true });
-        assert.ok(!('prompt' in split));
-        assert.equal(split.size, 'auto');
-        const keys = (await app.evaluate(saved)).mediaAssetKeys;
-        await reloadAppBrowser(app);
+    const source = (await readFile(new URL('./fixtures/seedream-poster.png', import.meta.url))).toString('base64');
+    const layer = (await readFile(new URL('./fixtures/seedream-alpha.png', import.meta.url))).toString('base64');
+    const petals = (await readFile(new URL('./fixtures/reference-red.png', import.meta.url))).toString('base64');
+    const model = { id: 'm', name: 'Seedream 5.5', modelId, protocol: 'seedream', taskType: 'image', providerIds: ['p'] };
+    const params = { layer_decomposition: 'true', text_recognition: 'true', layer_max_images: '3' };
+    const split = archivedSeedreamBody(model, params, ['data:image/png;base64,' + source], 'auto');
+    assert.deepEqual(split.layer_decomposition_options, { max_images: 3, text_recognition: true });
+    assert.ok(!('prompt' in split));
+    assert.equal(split.size, 'auto');
+    const data = [
+        { z_index: 2, name: '标题', description: '两行标题', bounding_box: { absolute: [64, 32, 320, 128] }, text_recognition, b64_json: layer },
+        { z_index: 0, name: '底图', b64_json: source, size: '512x512' },
+        { z_index: 1, name: '花瓣', bounding_box: { normalized: [200, 100, 800, 700] }, b64_json: petals }
+    ];
+    const delivery = seedreamDelivery(model);
+    await delivery.consume(Response.json({ model: modelId, data: data.map(x => ({ output_format: 'png', ...x })) }), split);
+    await withArchivedImages(async baseUrl => {
+        const result = await archivedMembers(baseUrl, delivery.members);
+        return { models: [model], providers: [{ id: 'p', name: '方舟', endpoint: 'https://ark.invalid', apikey: 'test' }],
+            nodes: [{ id: 'source', type: 'ImageGenerate', apiConfigId: 'm', providerId: 'p', prompt: '海报', x: 0, y: 0,
+                imageCount: 1, mediaAssetKeys: [result.mediaAssetKeys[0]] },
+                { id: 'layers', type: 'ImageGenerate', apiConfigId: 'm', providerId: 'p', prompt: '', x: 420, y: 0,
+                    protocolParams: params, resolution: 'auto', ...result }],
+            connections: [{ id: 'art', from: { nodeId: 'source', port: 'image' }, to: { nodeId: 'layers', port: 'referenceImages' }, type: 'image', order: 0 }]
+        };
+    }, async app => {
+        const saved = savedSession + ".then(doc=>doc.nodes.find(n=>n.id==='layers'))";
+        const before = (await editAndReopen(app, 'source')).nodes.find(n => n.id === 'layers');
+        const keys = before.mediaAssetKeys;
+        assert.equal(keys.length, 3);
         const open = () => app.evaluate("document.querySelector('#layers-image-results .seedream-layer-open').click()");
         await open();
         await app.waitFor("document.querySelectorAll('.seedream-layer-composite img').length === 3");
@@ -81,10 +67,11 @@ test('canvas decomposes a poster, reopens positioned layers, copies and exports 
         await click('作为独立素材');
         const material = "fetch('/api/storage/documents/session').then(r=>r.json()).then(doc=>doc.value.nodes.find(n=>n.type==='ImageImport' && n.customTitle?.includes('标题')))";
         await app.waitFor(`${material}.then(n=>n?.mediaAssetKeys?.[0] === ${JSON.stringify(keys[2])})`);
-        fail = true;
-        await app.evaluate(runWorkflowShortcut);
-        await app.waitFor("document.body.innerText.includes('执行失败')", 15000);
         await reloadAppBrowser(app);
-        assert.deepEqual((await app.evaluate(saved)).mediaAssetKeys, keys);
+        await runWithoutProtocol(app);
+        const after = await app.evaluate(saved);
+        assert.deepEqual(after.mediaAssetKeys, keys);
+        assert.deepEqual(after.seedreamResults, before.seedreamResults);
+        assert.equal((await app.evaluate(material)).mediaAssetKeys[0], keys[2]);
     });
 });

@@ -32,7 +32,7 @@
 1. 在「设置 → 供应商与模型」添加两家供应商。分别添加相同原始 ID 的模型，启用对话并选择协议。检查显示名、站点、所选能力和原始 ID。
 2. [浏览器用例](../../../tests/model-provider-onboarding-app-browser.test.mjs)从空配置开始，验证失焦保存、手填、目录选择、重启和单次调用。验证查看密钥的桌面权限和临时显示，不在日志中输出密钥。
 3. [跨入口用例](../../../tests/model-provider-onboarding.test.mjs)重启隔离后端，分别用完整 JSON 与 SSE 执行文本、Agent 和已保存画布。每种模式各 3 次请求。文本和 MCP 请求体与预览一致，正文及用量相同。Agent 返回经过解析的相同消息。MCP 从桌面已保存的文本节点读取绑定，`edit_canvas` 的显式模型选择仅适用于生图步骤。
-4. 预览后撤销新供应商的授权，三个入口都应失败，两台上游均无新增请求。手动选择原供应商仍能成功。[异步图片恢复](../../../tests/image-async-resume-app-browser.test.mjs)另行验证切换后只查原任务，不重新创建。
+4. 预览后撤销新供应商的授权，三个入口都应失败，两台上游均无新增请求。手动选择原供应商仍能成功。[旧异步图片任务](../../../tests/image-async-resume-app-browser.test.mjs)另行验证协议下架后，切换供应商仍保留原任务和图片，既不查询也不重新提交。
 
 使用下列命令单独复验新增用例。需要 Windows 本机凭据保护、项目 Python 环境和 Chromium。测试不读取个人会话，不调用真实供应商。
 
@@ -48,7 +48,7 @@ node scripts/run-tests.mjs --mode daily --python .venv/Scripts/python.exe --chan
 |---|---|
 | 输入、尺寸和上传 | [媒体计划](../../../tests/model-media-plan.test.mjs)验证角色、限额、版本和转换许可。[桥接](../../../tests/model-media-bridges.test.mjs)比对画布与已保存工作流的上传内容。[供应商切换](../../../tests/model-media-app-browser.test.mjs)检查端口、连线和草稿 |
 | 结果交付 | [交付恢复](../../../tests/model-media-results.test.mjs)覆盖缺失索引、最低成功数、保存和发布失败。[组图重开](../../../tests/seedream-group-app-browser.test.mjs)验证中断后仍可查看正式结果和历史 |
-| 任务恢复 | [任务与预算](../../../tests/model-media-tasks.test.mjs)覆盖失效授权、排队取消、429、过期地址和交付重试。[恢复入口](../../../tests/image-async-resume-app-browser.test.mjs)切换供应商后从原任务恢复。[后台执行](../../../tests/test_canvas_mcp_bridge.py)在第一次轮询时检查已落盘的任务，并核对交付后的资产 |
+| 任务恢复 | [任务与预算](../../../tests/model-media-tasks.test.mjs)覆盖失效授权、排队取消、429、过期地址和交付重试。[旧异步图片任务](../../../tests/image-async-resume-app-browser.test.mjs)验证协议下架后无法继续轮询，任务记录和已保存的原图仍可读取。[后台执行](../../../tests/test_canvas_mcp_bridge.py)在第一次轮询时检查已落盘的任务，并核对交付后的资产 |
 
 定向合并复测使用 `node --test` 运行 35 个 fast 和 integration 文件，通过 299 项，耗时 3.80 秒。浏览器以 `node --test --test-concurrency=1` 运行 model-media、seedream-group、image-async-resume 和 agent-typed-media-plans 四个 app-browser 文件，通过 6 项，耗时 62.69 秒。Python 使用 `-m unittest -q` 运行 tests.test_model_gateway、tests.test_model_bridges、tests.test_canvas_mcp_app_data 和 tests.test_canvas_mcp_bridge，通过 51 项，耗时 26.72 秒。测试清单 dry-run 无未登记文件。
 
