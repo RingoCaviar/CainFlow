@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createConnectionsApi } from '../js/canvas/connections.js';
 import { createConnectionProjection } from '../js/canvas/connection-projection.js';
 import { createCanvasPerformanceMonitor } from '../js/app/dev/canvas-performance-monitor.js';
-import { createBezierLengthSampler, createOrthogonalLengthSampler, getConnectionSamplePoints } from '../js/canvas/geometry.js';
+import { createBezierLengthSampler, createBezierPath, createOrthogonalLengthSampler, getConnectionSamplePoints } from '../js/canvas/geometry.js';
 
 function createClassList() {
     const values = new Set();
@@ -1238,6 +1238,27 @@ test('running Bézier paths reuse a distance sampler and replace it when the pat
     frames.shift()(300);
     assert.match(transforms[14], /^translate\([^ ]+ 30\) rotate\(0\)$/);
     assert.deepEqual(nativeReads, []);
+});
+
+test('changing GPU routes retain every distance sample of the SVG sampler at full precision', () => {
+    const packed = new Float32Array(1024);
+    for (const type of ['bezier', 'orthogonal']) {
+        const createSampler = type === 'bezier' ? createBezierLengthSampler : createOrthogonalLengthSampler;
+        for (const [x, y] of [[3000, 50], [210, 50], [210, 400], [-320, -140], [105, 725]]) {
+            const path = createBezierPath(100, 50, x, y, { type });
+            const sampler = createSampler(path);
+            const steps = Math.min(510, Math.ceil(sampler.length / 3));
+            packed.fill(NaN);
+            sampler.writeUniformPoints(packed, 2, steps);
+            const expected = new Float32Array(packed.length).fill(NaN);
+            for (let i = 0; i <= steps; i++) {
+                const point = sampler.pointAtLength(i * sampler.length / steps);
+                expected[2 * i + 2] = point.x;
+                expected[2 * i + 3] = point.y;
+            }
+            assert.deepEqual(packed, expected, path);
+        }
+    }
 });
 
 test('rounded orthogonal wires sample straight runs and quadratic bends without SVG layout reads', () => {

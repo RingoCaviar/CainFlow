@@ -139,11 +139,14 @@ export function createConnectionFlowGpu(container) {
             const steps = Math.min(ROW_WIDTH - 2, Math.ceil(totalLength / 3));
             packed[0] = totalLength;
             packed[1] = steps;
-            for (let i = 0; i <= steps; i++) {
-                const at = i * totalLength / steps;
-                const point = sampler ? sampler.pointAtLength(at) : path.getPointAtLength(at);
-                packed[2 * i + 2] = point.x;
-                packed[2 * i + 3] = point.y;
+            if (sampler) {
+                sampler.writeUniformPoints(packed, 2, steps);
+            } else {
+                for (let i = 0; i <= steps; i++) {
+                    const point = path.getPointAtLength(i * totalLength / steps);
+                    packed[2 * i + 2] = point.x;
+                    packed[2 * i + 3] = point.y;
+                }
             }
             gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, row, steps + 2, 1, gl.RG, gl.FLOAT, packed);
             rows[row] = pathData;

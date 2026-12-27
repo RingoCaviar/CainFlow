@@ -275,39 +275,42 @@ export function createBezierLengthSampler(pathData) {
     const coordinates = [tokens[1], tokens[2], ...tokens.slice(4)].map(Number);
     if (!coordinates.every(Number.isFinite)) return null;
 
-    const [start, first, second, end] = [0, 2, 4, 6].map(index => ({ x: coordinates[index], y: coordinates[index + 1] }));
     const tolerance = 0.08; // World pixels, below one screen pixel even at 500% zoom.
-    const samples = [{ ...start, distance: 0 }];
+    const samples = [{ x: coordinates[0], y: coordinates[1], distance: 0 }];
     let length = 0;
 
-    const distance = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
-    const midpoint = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-    function flatten(a, b, c, d, lengthError, depth) {
-        const chord = distance(a, d);
-        const polygon = distance(a, b) + distance(b, c) + distance(c, d);
-        const dx = d.x - a.x, dy = d.y - a.y;
+    // Keep subdivision midpoints in scalars. Only accepted segment endpoints
+    // need to survive a drag frame as part of the distance table.
+    function flatten(ax, ay, bx, by, cx, cy, dx, dy, lengthError, depth) {
+        const spanX = dx - ax, spanY = dy - ay;
+        const chord = Math.hypot(spanX, spanY);
         const deviation = Math.max(
-            Math.abs(dx * (b.y - a.y) - dy * (b.x - a.x)),
-            Math.abs(dx * (c.y - a.y) - dy * (c.x - a.x))
+            Math.abs(spanX * (by - ay) - spanY * (bx - ax)),
+            Math.abs(spanX * (cy - ay) - spanY * (cx - ax))
         );
-        if (polygon - chord <= lengthError && deviation <= tolerance * chord) {
+        // Skip measuring the control polygon if curvature already requires a split.
+        if (deviation <= tolerance * chord &&
+            Math.hypot(bx - ax, by - ay) + Math.hypot(cx - bx, cy - by) + Math.hypot(dx - cx, dy - cy) - chord <= lengthError) {
             if (chord > 0) {
                 if (samples.length >= 512) return false;
                 length += chord;
-                samples.push({ ...d, distance: length });
+                samples.push({ x: dx, y: dy, distance: length });
             }
             return true;
         }
         if (depth === 16) return false;
-        const ab = midpoint(a, b), bc = midpoint(b, c), cd = midpoint(c, d);
-        const abc = midpoint(ab, bc), bcd = midpoint(bc, cd);
-        const center = midpoint(abc, bcd);
+        const abX = (ax + bx) / 2, abY = (ay + by) / 2;
+        const bcX = (bx + cx) / 2, bcY = (by + cy) / 2;
+        const cdX = (cx + dx) / 2, cdY = (cy + dy) / 2;
+        const abcX = (abX + bcX) / 2, abcY = (abY + bcY) / 2;
+        const bcdX = (bcX + cdX) / 2, bcdY = (bcY + cdY) / 2;
+        const midX = (abcX + bcdX) / 2, midY = (abcY + bcdY) / 2;
         // Divide the length-error budget across both halves of the curve.
-        return flatten(a, ab, abc, center, lengthError / 2, depth + 1) &&
-            flatten(center, bcd, cd, d, lengthError / 2, depth + 1);
+        return flatten(ax, ay, abX, abY, abcX, abcY, midX, midY, lengthError / 2, depth + 1) &&
+            flatten(midX, midY, bcdX, bcdY, cdX, cdY, dx, dy, lengthError / 2, depth + 1);
     }
 
-    if (!flatten(start, first, second, end, tolerance, 0) || !Number.isFinite(length)) return null;
+    if (!flatten(...coordinates, tolerance, 0) || !Number.isFinite(length)) return null;
     return createDistanceSampler(samples, length);
 }
 
@@ -326,5 +329,25 @@ function createDistanceSampler(samples, length) {
         return { x: a.x + fraction * (b.x - a.x), y: a.y + fraction * (b.y - a.y) };
     }
 
-    return { length, pointAtLength };
+    // The GPU consumes distances in order. Walk the polyline once, writing
+    // directly into the reusable texture row without allocating per point.
+    function writeUniformPoints(target, offset, steps) {
+        let high = 0;
+        for (let i = 0; i <= steps; i++) {
+            const position = i * length / steps;
+            if (position <= 0 || position >= length) {
+                const end = position <= 0 ? samples[0] : samples.at(-1);
+                target[offset++] = end.x;
+                target[offset++] = end.y;
+                continue;
+            }
+            while (samples[high].distance < position) high++;
+            const a = samples[high - 1], b = samples[high];
+            const fraction = (position - a.distance) / (b.distance - a.distance);
+            target[offset++] = a.x + fraction * (b.x - a.x);
+            target[offset++] = a.y + fraction * (b.y - a.y);
+        }
+    }
+
+    return { length, pointAtLength, writeUniformPoints };
 }

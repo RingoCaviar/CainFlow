@@ -113,6 +113,12 @@ for (const connectionLineType of ['bezier', 'orthogonal']) {
                 };
                 const { state, registry } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
                 window.flowState = state;
+                window.moveFlowTarget = y => {
+                    const node = state.nodes.get('dst');
+                    node.y = y;
+                    node.el.style.top = y + 'px';
+                    registry.connectionProjectionApi.interactions.nodeGeometryChanged('dst');
+                };
                 window.setRunning = running => {
                     if (running) state.runningNodeIds.add('dst');
                     else state.runningNodeIds.delete('dst');
@@ -149,6 +155,12 @@ for (const connectionLineType of ['bezier', 'orthogonal']) {
             const second = await sample();
             assert.equal(second.uploads, first.uploads);
             assert.notEqual(second.sum, first.sum);
+            for (const y of [80, 290]) {
+                const uploads = await app.evaluate(`moveFlowTarget(${y}); window.uploads`);
+                await app.waitFor(`window.uploads > ${uploads}`);
+                const moved = await sample();
+                assert.ok(moved.count > 30 && moved.aligned && !moved.error, JSON.stringify(moved));
+            }
             await app.evaluate('flowState.canvas.zoom = .1');
             await app.waitFor("document.querySelector('#connections-group.is-flow-overview') && flowGl.canvas.hidden");
             await app.evaluate('flowState.canvas.zoom = .9');
