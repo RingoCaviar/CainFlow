@@ -1069,7 +1069,6 @@ test('the commerce node generates selected shots, accepts a retry during generat
         await app.waitFor(`(()=>{const node=document.querySelector('#commerce:not(.selected)');
             return !!node&&getComputedStyle(node).boxShadow==='none';})()`);
         await checkNodeImagePreview(app, '#commerce .commerce-image-set-card');
-        await app.waitFor("!!document.querySelector('#image-parameter-panel[data-node-id=commerce]:not([hidden])')");
         const selectedStyle = await app.evaluate(`(()=>{const node=document.querySelector('#commerce.selected');
             const style=getComputedStyle(node);
             return {ring:style.boxShadow,border:style.borderTopWidth,width:node.offsetWidth,height:node.offsetHeight};})()`);

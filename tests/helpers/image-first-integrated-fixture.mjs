@@ -122,8 +122,10 @@ export async function cropCenterHalf(app) {
 export async function checkNodeImagePreview(app, surface) {
     const selector = JSON.stringify(surface);
     await nativeClick(app, surface);
-    assert.ok(await app.evaluate(`document.querySelector('#image-parameter-panel:not([hidden])')?.dataset.nodeId ===
-        document.querySelector(${selector}).closest('.node').id`), `single click selects ${surface}`);
+    const nodeId = await app.evaluate(`document.querySelector(${selector}).closest('.node.selected')?.id`);
+    assert.ok(nodeId, `single click selects ${surface}`);
+    // Bringing a card to the front on mousedown can leave the panel switch to the next frame.
+    await app.waitFor(`document.querySelector('#image-parameter-panel:not([hidden])')?.dataset.nodeId === ${JSON.stringify(nodeId)}`);
     assert.equal(await app.evaluate("!!document.querySelector('.fullscreen-overlay')"), false);
     await nativeClick(app, surface, { count: 2 });
     assert.ok(await app.evaluate("!!document.querySelector('.fullscreen-overlay img')"), `double click previews ${surface}`);
