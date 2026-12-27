@@ -56,7 +56,11 @@ async function clickParameterRun(app, { whilePressed } = {}) {
         await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
         return app.evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
             const target = ${button};
-            resolve(!target.disabled && target.contains(document.elementFromPoint(${point.x}, ${point.y})));
+            const rect = target.getBoundingClientRect();
+            const centered = Math.abs(rect.left + rect.width / 2 - ${point.x}) < 1
+                && Math.abs(rect.top + rect.height / 2 - ${point.y}) < 1;
+            resolve(centered && !target.disabled && !document.getElementById('image-parameter-panel').getAnimations().length
+                && target.contains(document.elementFromPoint(${point.x}, ${point.y})));
         })))`);
     });
     await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
@@ -585,6 +589,8 @@ test('parameter run executes only its current node and reuses cached upstream im
         assert.deepEqual(await app.evaluate('currentNodeRequests.map(request=>request.prompt)'), ['second local draft'], 'the parameter action must not send another provider request for its cached upstream node');
         assert.deepEqual(await app.evaluate('currentNodeRequests[0].references'), cachedReferenceImages, 'the request reopens every cached upstream original in order');
 
+        // Completion can precede the preview's final layout and panel relocation.
+        await app.waitFor("document.querySelector('#editor-second .image-node-result-preview img')?.naturalWidth > 0");
         await changeField(app, 'editor-second-generation-count', '2');
         await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
         await app.evaluate('window.currentNodeRequests=[]');
