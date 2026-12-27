@@ -15,6 +15,7 @@ test('starting an image run keeps the editor below the result if the prompt can 
     const card = {};
     const before = frameAt(510, 180);
     const opened = editor.position(card, before, 0, content);
+    editor.holdForRun(card);
     const live = { ...before, footprint: { ...before.footprint, bottom: before.rect.bottom + 50 } };
     const typing = () => ({ ...content(), height: 236, promptShrink: 64 });
     const running = editor.position(card, live, 0, typing);
@@ -43,13 +44,14 @@ test('editing retains the placement until disclosure, geometry change or editor 
     assert.deepEqual(layout.position(node, moved, 0, tall), createOrdinaryPanelPlacement().position(node, moved, 0, tall));
 });
 
-test('a run holds through preview resizing and toolbar feedback, then follows deliberate canvas changes', () => {
+test('a side editor holds through preview resizing and toolbar feedback, then follows deliberate canvas changes', () => {
     const layout = createOrdinaryPanelPlacement();
     const node = {};
-    const frame = { ...frameAt(280, 140), zoom: 1 };
+    const frame = { ...frameAt(510, 270), zoom: 1 };
     const opened = layout.position(node, frame, 0, content);
-    const grown = { ...frame, rect: { ...frame.rect, height: 300, bottom: 440 },
-        footprint: { ...frame.footprint, bottom: 490 }, bounds: { ...frame.bounds, top: 60 } };
+    assert.equal(opened.side, 'left');
+    const grown = { ...frame, rect: { ...frame.rect, height: 240, bottom: 510 },
+        footprint: { ...frame.footprint, bottom: 560 }, bounds: { ...frame.bounds, top: 60 } };
     for (const next of [frameAt(270, 145), { ...grown, zoom: 0.7 }, { ...grown, resizing: true }]) {
         layout.position(node, frame, 0, content);
         layout.holdForRun(node);
@@ -201,6 +203,26 @@ test('small changes in relative space do not swap two clipped positions or two f
             const settled = place(dy, false);
             assert.ok(Math.abs(settled.top - opened.top) <= 1, JSON.stringify({ opened, settled }));
         }
+    }
+});
+
+test('a row of ports cannot push the editor away from its card, even with distant free space', () => {
+    const frame = frameAt(800, 250);
+    frame.bounds = { ...frame.bounds, right: 1910, width: 1900, maxPanelLeft: 1910 };
+    const port = (left, top) => ({ left, right: left + 12, top, bottom: top + 12 });
+    const open = (xs, sides = []) => createOrdinaryPanelPlacement().position({}, frame, 0, () => ({
+        ...content(), ports: [...xs.map(x => port(x, 460)), ...sides.map(x => port(x, 300))]
+    }));
+    const centered = open([]);
+    assert.equal(open([800]).left, 816, 'a small shift still clears a nearby port');
+    const beside = open([800, 1100], [600]);
+    assert.equal(beside.side, 'right', 'use a free adjacent side before covering the row below');
+    assert.equal(beside.left, frame.rect.right + 12);
+    for (const xs of [[800, 1100], [500, 650, 800, 950, 1100, 1250, 1400]]) {
+        const crowded = open(xs, [600, 1200]);
+        assert.equal(crowded.left, centered.left);
+        assert.equal(crowded.top, centered.top);
+        assert.equal(crowded.shift, 0);
     }
 });
 

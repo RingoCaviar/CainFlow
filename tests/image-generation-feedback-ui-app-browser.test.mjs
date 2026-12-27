@@ -224,8 +224,33 @@ test('regenerating an image changes the card size only when a new aspect ratio a
     }, { initScript: feedbackScript(true) });
 });
 
-test('generating an image keeps the open parameter panel in place from press through completion', { timeout: 30000 }, async () => {
-    const node = generate('stable-panel', 110, 190, 300);
+test('the editor follows the visible card, cancel button and result actions without reserving an empty row', { timeout: 30000 }, async () => {
+    const node = generate('close-panel', 110, 190, 300);
+    await withAppBrowser({ ...configuration, nodes: [node], connections: [], canvas: { x: 0, y: 0, zoom: 1 } }, async app => {
+        await controlled(app, true);
+        await open(app, node.id);
+        const checkGap = async selector => {
+            const gap = await app.evaluate(`(async () => {
+                const editor = document.querySelector('${panel}');
+                await Promise.all(editor.getAnimations().map(a => a.finished));
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                const edge = document.querySelector('${selector}').getBoundingClientRect();
+                return editor.getBoundingClientRect().top - edge.bottom;
+            })()`);
+            assert.ok(Math.abs(gap - 12) <= 1, `${selector} to editor: ${gap}px`);
+        };
+        await checkGap('#close-panel');
+        await press(app, submit);
+        await app.waitFor("typeof window.releaseFeedback === 'function' && document.querySelector('#close-panel.running .node-run-cancel-btn')");
+        await checkGap('#close-panel .node-run-cancel-btn');
+        await app.evaluate('releaseFeedback()');
+        await app.waitFor("document.getElementById('close-panel-run-status').dataset.status === 'completed' && document.querySelector('#close-panel .image-node-result-preview img')?.naturalWidth > 0");
+        await checkGap('#close-panel .image-result-actions');
+    });
+});
+
+test('generating an image keeps a side panel in place from press through completion', { timeout: 30000 }, async () => {
+    const node = generate('stable-panel', 110, 460, 300);
     await withAppBrowser({ ...configuration, nodes: [node], connections: [], canvas: { x: 0, y: 0, zoom: 1 } }, async app => {
         await controlled(app, true);
         await open(app, node.id);

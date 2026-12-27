@@ -439,13 +439,6 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         const footprint = readCardFootprint(editor.current.el, rect);
         const zoom = state.canvas?.zoom || 1;
         const frame = { rect, footprint, bounds, preferredWidth: width, zoom, resizing: state.resizing?.node === editor.current };
-        if (editor.current.type === 'ImageGenerate') {
-            // Leave room for the output and its actions before a below-card editor opens.
-            const aspect = views.get(editor.current).requestedAspect;
-            const resultHeight = aspect ? rect.width / aspect : url ? rect.height : rect.width;
-            const actionsHeight = parseFloat(windowRef.getComputedStyle(editor.current.el).getPropertyValue('--image-running-actions-bottom')) || 0;
-            frame.belowEdge = Math.max(footprint.bottom, rect.top + Math.max(rect.height, resultHeight) + actionsHeight * zoom);
-        }
         const requiredHeight = editor.current.type === 'ImageImport' && panel.dataset.importMode === 'url' ? panel.offsetHeight : 0;
         const moving = state.canvas?.isPanning || canvasContainer?.classList.contains('is-zooming');
         const placement = ordinary.position(editor.current, frame, requiredHeight, () => {

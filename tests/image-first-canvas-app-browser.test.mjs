@@ -627,7 +627,8 @@ test('parameter run reuses an unfixed upstream text reply as its effective promp
 });
 
 test('prompt grows up to six lines, yields lines in a tight editor, then scrolls until manually resized', { timeout: 30000 }, async () => {
-    await withAppBrowser({ ...session, nodes: [{...session.nodes[0], textareaHeights: {prompt: 400}}] }, async app => {
+    const tallCard = { ...session.nodes[0], height: 510, userResized: true, textareaHeights: { prompt: 400 } };
+    await withAppBrowser({ ...session, nodes: [tallCard] }, async app => {
         await app.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
         await openNode(app, 'editor-first');
         const measures = [];
@@ -863,6 +864,24 @@ test('generation keeps prompt above one footer row and reuses settings through a
 async function editorMeasurements(app, id) {
     return app.evaluate(`(()=>{const panel=document.getElementById('image-parameter-panel');return {panels:document.querySelectorAll('.image-parameter-panel:not([hidden])').length,width:panel.getBoundingClientRect().width,font:getComputedStyle(document.getElementById('${id}-prompt')).fontSize,ownsPrompt:panel.contains(document.getElementById('${id}-prompt'))}})()`);
 }
+
+test('selecting a card surrounded by neighbors keeps its editor directly below it', async () => {
+    const anchor = { id: 'anchor', type: 'ImageResize', x: 820, y: 100, width: 280, height: 220, userResized: true };
+    const neighbors = Array.from({ length: 5 }, (_, i) => ({
+        id: 'neighbor-' + i, type: 'ImageImport', x: 460 + i * 200, y: 350, width: 180, height: 180, userResized: true
+    }));
+    neighbors.push({ ...neighbors[0], id: 'left', x: 590, y: 100 }, { ...neighbors[0], id: 'right', x: 1150, y: 100 });
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false, toolbarPinned: true, canvas: { x: 0, y: 0, zoom: 1 },
+        nodes: [anchor, ...neighbors], connections: [] }, async app => {
+        await app.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 900, deviceScaleFactor: 1, mobile: false });
+        await nativeClick(app, '#anchor .image-resize-preview');
+        await app.waitFor("document.getElementById('image-parameter-panel').dataset.nodeId === 'anchor'");
+        await app.evaluate("Promise.all(document.getElementById('image-parameter-panel').getAnimations().map(a => a.finished))");
+        const [card, panel] = await app.evaluate("['anchor', 'image-parameter-panel'].map(id => document.getElementById(id).getBoundingClientRect().toJSON())");
+        assert.ok(panel.top >= card.bottom && panel.top <= card.bottom + 24, JSON.stringify({ card, panel }));
+        assert.ok(Math.abs(panel.left + panel.width / 2 - card.left - card.width / 2) <= 1, JSON.stringify({ card, panel }));
+    });
+});
 
 test('corner placement keeps neighboring output ports reachable when the selected card fills the canvas', async () => {
     const anchor = { id: 'anchor', type: 'ImageResize', x: 60, y: 65, width: 740, height: 500, userResized: true };

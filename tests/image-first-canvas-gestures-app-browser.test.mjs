@@ -406,8 +406,10 @@ test('parameter overlay follows a held canvas pan and clamps before release with
     });
 });
 
+const tallCardSession = { ...session, nodes: [{ ...session.nodes[0], height: 350, userResized: true }] };
+
 test('bottom alerts only reserve space over the notification, independently of navigation', { timeout: 30000 }, async () => {
-    await withAppBrowser(session, async app => {
+    await withAppBrowser(tallCardSession, async app => {
         await app.evaluate(`(async () => {
             const { registry } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
             window.showPanelAlert = type => registry.toastControllerApi.showToast('保存失败，请稍后重试', type, 0);
@@ -461,7 +463,7 @@ test('bottom alerts only reserve space over the notification, independently of n
 });
 
 test('wheel zoom follows the card until settle and respects reduced motion when changing sides', { timeout: 30000 }, async () => {
-    await withAppBrowser(session, async app => {
+    await withAppBrowser(tallCardSession, async app => {
         await app.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
         await app.evaluate(`(() => {
             const node=document.getElementById('gesture-image'), panel=document.getElementById('image-parameter-panel');
@@ -473,7 +475,7 @@ test('wheel zoom follows the card until settle and respects reduced motion when 
             document.addEventListener('cainflow:canvas-zoom-frame', () => {
                 const card=node.getBoundingClientRect(), box=panel.getBoundingClientRect();
                 const nav=document.getElementById('canvas-navigation').getBoundingClientRect();
-                zoomFrames.push({left:box.left, expected:Math.max(12,card.left+(card.width-box.width)/2), bottom:box.bottom,
+                zoomFrames.push({left:box.left, expected:Math.max(12,card.left+(card.width-box.width)/2), bottom:box.bottom, gap:box.top-card.bottom,
                     limit:box.right > nav.left ? nav.top-8 : innerHeight-12});
             });
         })()`);
@@ -483,6 +485,7 @@ test('wheel zoom follows the card until settle and respects reduced motion when 
         }
         await app.waitFor("zoomFrames.length >= 2 && !document.getElementById('canvas-container').classList.contains('is-zooming')");
         const frames = await app.evaluate('zoomFrames');
+        assert.ok(Math.abs(frames[0].gap - 12) < 2, JSON.stringify(frames[0]));
         assert.ok(frames.at(-1).left < frames[0].left - 20);
         for (const frame of frames) {
             assert.ok(Math.abs(frame.left - frame.expected) < 2 && frame.bottom <= frame.limit + 1, JSON.stringify(frame));
