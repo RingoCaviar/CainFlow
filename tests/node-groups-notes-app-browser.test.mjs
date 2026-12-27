@@ -10,6 +10,33 @@ const baseSession = {
     providers: [{ id: 'p', name: '受控供应商', endpoint: 'https://controlled.test/v1', apikey: 'test' }]
 };
 
+test('sticky note body fills the available height', async () => {
+    await withAppBrowser({
+        ...baseSession,
+        nodes: [{ id: 't1', type: 'Text', x: 500, y: 100 }],
+        connections: [],
+        notes: [{ id: 'note_height', x: 100, y: 100, width: 260, height: 400, content: '一行文字\n'.repeat(40) }]
+    }, async app => {
+        await app.waitFor("Boolean(document.querySelector('#note_height .canvas-note-body'))");
+        const measurements = await app.evaluate(`(() => {
+            const note = document.querySelector('#note_height');
+            const body = note.querySelector('.canvas-note-body');
+            return [400, 110, 280].map(height => {
+                note.style.height = height + 'px';
+                body.scrollTop = body.scrollHeight;
+                return {
+                    gap: note.clientHeight - body.offsetTop - body.offsetHeight,
+                    scrollable: body.scrollTop > 0
+                };
+            });
+        })()`);
+        for (const { gap, scrollable } of measurements) {
+            assert.ok(Math.abs(gap) <= 1, `Unused height: ${gap}px`);
+            assert.ok(scrollable);
+        }
+    });
+});
+
 test('group resize previews center crossings and commits membership in one undo step', { timeout: 45000 }, async () => {
     await withAppBrowser({
         ...baseSession,
