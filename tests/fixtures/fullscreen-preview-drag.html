@@ -74,7 +74,7 @@ try {
     window.__cainflowDesktop.saveFile = async () => { throw new Error('disk full'); };
     download.click();
     while (download.disabled) await new Promise(resolve => setTimeout(resolve, 10));
-    const status = overlay.querySelector('.fullscreen-download-status');
+    const status = overlay.querySelector('.preview-action-status');
     check(!status.hidden && status.textContent.includes('disk full'), 'downloadFailureVisible');
     check(Boolean(overlay.querySelector('.fullscreen-paint-btn')) === (source !== 'Agent'), 'paintEntry');
     overlay.querySelector('.fullscreen-description-btn').click();

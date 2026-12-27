@@ -35,82 +35,70 @@ export function createUiUtils({
         });
     }
 
-    async function copyImageToClipboard(source) {
+    async function readClipboardPng(source) {
+        const response = await fetchRef(source);
+        if (!response.ok) throw new Error('无法读取图片');
+        const blob = await response.blob();
+        // A generated JPEG can have a PNG MIME label. Both clipboard APIs require actual PNG bytes.
+        const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+        const header = new Uint8Array(await blob.slice(0, signature.length).arrayBuffer());
+        if (signature.every((byte, index) => header[index] === byte)) {
+            return blob.type === 'image/png' ? blob : blob.slice(0, blob.size, 'image/png');
+        }
+        return convertImageToPng(blob);
+    }
+
+    async function copyImageToClipboard(source, notify = showToast) {
         const nativeCopy = desktopRef?.copyImage;
         if (!source || (typeof nativeCopy !== 'function' &&
             (typeof navigatorRef.clipboard?.write !== 'function' || typeof clipboardItemCtor !== 'function'))) {
-            showToast('当前环境不支持复制图片', 'error');
+            notify('当前环境不支持复制图片', 'error');
             return false;
         }
-        const progress = showToast('正在复制图片…', 'info', 15000);
+        const progress = notify('正在复制图片…', 'info', 15000);
         try {
+            const png = readClipboardPng(source);
             if (typeof nativeCopy === 'function') {
-                const response = await fetchRef(source);
-                if (!response?.ok) throw new Error('无法读取图片');
-                const blob = await response.blob();
-                if (!blob?.type?.startsWith('image/')) throw new Error('不是可复制的图片');
-                const png = blob.type === 'image/png' ? blob : await convertImageToPng(blob);
-                if (!await nativeCopy(png)) throw new Error('系统剪贴板写入失败');
-                onNativeClipboardWrite?.();
-                progress?.dismiss?.();
-                showToast('图片已复制到剪贴板', 'success');
-                return true;
+                if (!await nativeCopy(await png)) throw new Error('系统剪贴板写入失败');
+            } else {
+                // Start the write in the click gesture. Construction or write can throw before consuming the promise.
+                void png.catch(() => {});
+                const item = new clipboardItemCtor({ 'image/png': png });
+                await Promise.all([navigatorRef.clipboard.write([item]), png]);
             }
-            const clipboardBlob = (async () => {
-                const response = await fetchRef(source);
-                if (!response?.ok) throw new Error('无法读取图片');
-                const blob = await response.blob();
-                if (!blob?.type?.startsWith('image/')) throw new Error('不是可复制的图片');
-                return blob.type === 'image/png' ? blob : convertImageToPng(blob);
-            })();
-            // ClipboardItem construction can fail synchronously; keep the image read observed.
-            void clipboardBlob.catch(() => {});
-            const item = new clipboardItemCtor({ 'image/png': clipboardBlob });
-            await Promise.all([navigatorRef.clipboard.write([item]), clipboardBlob]);
             onNativeClipboardWrite?.();
-            progress?.dismiss?.();
-            showToast('图片已复制到剪贴板', 'success');
+            notify('图片已复制到剪贴板', 'success');
             return true;
         } catch (error) {
             console.error('Copy image failed:', error);
-            progress?.dismiss?.();
-            showToast('复制图片失败', 'error');
+            notify('复制图片失败', 'error');
             return false;
+        } finally {
+            progress?.dismiss?.();
         }
     }
 
-    function convertImageToPng(blob) {
-        return new Promise((resolve, reject) => {
-            const image = documentRef.createElement?.('img');
-            const objectUrl = urlApi?.createObjectURL?.(blob);
-            if (!image || !objectUrl) {
-                reject(new Error('当前环境无法转换图片'));
-                return;
-            }
-            const release = () => urlApi.revokeObjectURL?.(objectUrl);
-            image.onload = () => {
-                const canvas = documentRef.createElement('canvas');
-                canvas.width = image.naturalWidth || image.width;
-                canvas.height = image.naturalHeight || image.height;
-                const context = canvas.getContext?.('2d');
-                if (!canvas.width || !canvas.height || !context) {
-                    release();
-                    reject(new Error('图片转换失败'));
-                    return;
-                }
-                context.drawImage(image, 0, 0);
-                canvas.toBlob((pngBlob) => {
-                    release();
-                    if (pngBlob) resolve(pngBlob);
-                    else reject(new Error('图片转换失败'));
-                }, 'image/png');
-            };
-            image.onerror = () => {
-                release();
-                reject(new Error('图片转换失败'));
-            };
-            image.src = objectUrl;
-        });
+    async function convertImageToPng(blob) {
+        const image = documentRef.createElement('img');
+        const objectUrl = urlApi.createObjectURL(blob);
+        try {
+            await new Promise((resolve, reject) => {
+                image.onload = resolve;
+                image.onerror = () => reject(new Error('图片转换失败'));
+                image.src = objectUrl;
+            });
+            const canvas = documentRef.createElement('canvas');
+            canvas.width = image.naturalWidth;
+            canvas.height = image.naturalHeight;
+            const context = canvas.getContext('2d');
+            if (!canvas.width || !canvas.height || !context) throw new Error('图片转换失败');
+            context.drawImage(image, 0, 0);
+            const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+            if (!png) throw new Error('图片转换失败');
+            return png;
+        } finally {
+            urlApi.revokeObjectURL(objectUrl);
+        }
     }
 
     return {

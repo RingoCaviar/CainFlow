@@ -1,6 +1,7 @@
 import { getMimeFromDataUri, resolveSaveFilename } from '../../core/save-filename.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 import { downloadPreviewImage } from './preview-image-download.js';
+import { beginPreviewAction } from './preview-action-status.js';
 import { isOriginalFileUrl } from '../workflow/file-import.js';
 import { createImagePreviewBatchNavigation } from '../../nodes/image-preview-batch-navigation.js';
 import { readImageResizeSettings } from '../../nodes/image-resize-settings.js';
@@ -4046,7 +4047,6 @@ export function createMediaControllerApi({
                     <img src="${images[currentIndex] || src}" alt="全屏预览" draggable="false" />
                     ${renderFullscreenCropLayer(canCropImageImport)}
                 </div>
-                <div class="fullscreen-download-status" role="status" aria-live="polite" hidden></div>
                 <div class="preview-zoom-controls" role="toolbar" aria-label="预览缩放">
                     <button type="button" class="preview-zoom-out" title="缩小" aria-label="缩小"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
                     <button type="button" class="preview-zoom-in" title="放大" aria-label="放大"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
@@ -4068,6 +4068,7 @@ export function createMediaControllerApi({
         if (cropButton) overlay.querySelector('.preview-action-list').appendChild(cropButton);
         const img = overlay.querySelector('img');
         const iw = overlay.querySelector('.fullscreen-img-wrapper');
+        const stage = overlay.querySelector('.fullscreen-stage');
         const imageContextMenu = overlay.querySelector('.fullscreen-image-context-menu');
         const descriptionButton = overlay.querySelector('.fullscreen-description-btn');
         const descriptionDialog = overlay.querySelector('.fullscreen-description-dialog');
@@ -4194,6 +4195,7 @@ export function createMediaControllerApi({
             windowRef.requestAnimationFrame(centerActiveThumbnail);
         };
         const renderCurrentImage = () => {
+            overlay.querySelector('.preview-action-status')?.remove();
             const nextSrc = images[currentIndex] || src;
             if (img.getAttribute('src') !== nextSrc) {
                 img.src = nextSrc;
@@ -4339,29 +4341,21 @@ export function createMediaControllerApi({
             const button = event.currentTarget;
             if (button.disabled) return;
             button.disabled = true;
-            const status = overlay.querySelector('.fullscreen-download-status');
-            status.hidden = true;
             try {
                 await downloadPreviewImage(images[currentIndex] || '', {
-                    windowRef, documentRef, fetchRef,
-                    showToast: (message) => {
-                        status.textContent = message;
-                        status.hidden = false;
-                    }
+                    windowRef, documentRef, fetchRef, showToast: beginPreviewAction(stage, { successDuration: 0 })
                 });
             } finally {
                 button.disabled = false;
             }
         });
-        overlay.querySelector('.fullscreen-copy-btn').addEventListener('click', (event) => {
-            event.stopPropagation();
-            void copyImageToClipboard(getCurrentFullscreenImage(images, currentIndex, src));
-        });
-        imageContextMenu.querySelector('.fullscreen-image-copy-menu-item').addEventListener('click', (event) => {
+        const copyCurrentImage = (event) => {
             event.stopPropagation();
             imageContextMenu.classList.add('hidden');
-            void copyImageToClipboard(getCurrentFullscreenImage(images, currentIndex, src));
-        });
+            void copyImageToClipboard(getCurrentFullscreenImage(images, currentIndex, src), beginPreviewAction(stage));
+        };
+        overlay.querySelector('.fullscreen-copy-btn').addEventListener('click', copyCurrentImage);
+        imageContextMenu.querySelector('.fullscreen-image-copy-menu-item').addEventListener('click', copyCurrentImage);
         overlay.addEventListener('contextmenu', (event) => {
             if (event.target !== img) return;
             event.preventDefault();

@@ -6,6 +6,7 @@ import { deleteHistoryWithProgress, historyDeleteConfirmation } from './history-
 import { escapeHistoryHtml, formatHistoryGenerationDuration, formatHistoryVideoSize } from './history-utils.js';
 import { startHistoryDownload } from './history-download.js';
 import { downloadPreviewImage } from '../media/preview-image-download.js';
+import { beginPreviewAction } from '../media/preview-action-status.js';
 import { createHistoryImageContextMenu } from './history-image-context-menu.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 
@@ -52,6 +53,8 @@ export function createHistoryPreviewApi({
         videoObjectUrl: ''
     };
     const imageContextMenu = createHistoryImageContextMenu({ documentRef, windowRef });
+    const previewModal = documentRef.getElementById('history-preview-modal');
+    const copyPreviewImage = source => copyImageToClipboard(source, beginPreviewAction(previewModal));
     const infoContent = documentRef.getElementById('history-preview-info-content');
     const infoToggle = documentRef.getElementById('btn-toggle-history-preview-info');
     const noteForm = annotateHistoryImage && infoContent ? documentRef.createElement('form') : null;
@@ -325,6 +328,7 @@ export function createHistoryPreviewApi({
     async function updatePreviewContent(item) {
         if (!item) return;
         const token = ++previewState.loadToken;
+        previewModal?.querySelector('.preview-action-status')?.remove();
         const img = documentRef.getElementById('history-preview-img');
         const video = getPreviewVideoElement();
         const promptText = documentRef.getElementById('preview-prompt');
@@ -367,7 +371,7 @@ export function createHistoryPreviewApi({
                 isCurrent: () => token === previewState.loadToken && previewState.currentItem?.id === item.id,
                 beforeHandoff: () => { closeHistoryPreview(); onImageHandoff(); },
                 restoreFocus: () => actionHost.querySelector('[data-result-action=preview]')?.focus({ preventScroll: true })
-            });
+            }, { copyImage: copyPreviewImage });
             actionHost.append(actions.element);
         }
 
@@ -638,7 +642,7 @@ export function createHistoryPreviewApi({
                 event.stopPropagation();
                 const source = previewState.currentImageSource;
                 const item = previewState.currentItem;
-                imageContextMenu.open(event, () => copyImageToClipboard(source),
+                imageContextMenu.open(event, () => copyPreviewImage(source),
                     (item?.imageAssetKey || item?.fileVersion) && addToAssetKit ? () => addToAssetKit(item) : null);
             });
             previewViewport.addEventListener('wheel', (e) => {

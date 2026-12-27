@@ -350,6 +350,15 @@
         ],
         "createdAt": "2026-12-25T13:29:06.762Z",
         "reason": "Codex: settings-theme-surface-browser measures theme colors and contrast with an offscreen h3 at left -9999px. These probes do not form a visible heading hierarchy."
+      },
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "tests/fixtures/fullscreen-preview-drag.html"
+        ],
+        "createdAt": "2026-12-27T06:43:20.064Z",
+        "reason": "此 HTML 是鼠标交互测试夹具，文件本身没有任何阴影声明。"
       }
     ]
   }

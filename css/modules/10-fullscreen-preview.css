@@ -28,7 +28,7 @@
     grid-template-rows: minmax(0, 1fr) auto;
 }
 
-.fullscreen-stage > :is(.preview-zoom-controls, .fullscreen-download-status) {
+.fullscreen-stage > :is(.preview-zoom-controls, .preview-action-status) {
     grid-area: 1 / 1 / 2 / 2;
 }
 
@@ -304,7 +304,7 @@
 }
 
 @media (max-width: 520px) {
-    .fullscreen-stage > .fullscreen-download-status:not([hidden]) { bottom: 72px; }
+    .fullscreen-stage > .preview-action-status:not([hidden]) { bottom: 72px; }
 }
 
 .fullscreen-overlay.fullscreen-ignore-chrome {

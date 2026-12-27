@@ -7,7 +7,7 @@
     --preview-control-text: #ffffff;
 }
 
-.fullscreen-download-status:not([hidden]) {
+.preview-action-status:not([hidden]) {
     position: absolute;
     bottom: 24px;
     left: 50%;
@@ -18,7 +18,13 @@
     border-radius: 8px;
     background: rgba(0, 0, 0, 0.85);
     color: white;
+    pointer-events: none;
     overflow-wrap: anywhere;
+}
+
+#history-preview-modal > .preview-action-status:not([hidden]) {
+    top: 16px;
+    bottom: auto;
 }
 
 .fullscreen-overlay .fullscreen-action-dock,

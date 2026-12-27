@@ -5,6 +5,10 @@ import { createUiUtils } from '../js/features/ui/ui-utils.js';
 import { getCurrentFullscreenImage } from '../js/features/media/media-controller.js';
 import { createDisplayImageRenderer } from '../js/features/media/display-image-renderer.js';
 
+const pngBytes = await readFile(new URL('./fixtures/reference-red.png', import.meta.url));
+const originalPng = new Blob([pngBytes], { type: 'image/png' });
+const originalSource = 'data:image/png;base64,' + pngBytes.toString('base64');
+
 test('copies image pixels through the native clipboard image API', async () => {
     const writes = [];
     const notices = [];
@@ -15,11 +19,11 @@ test('copies image pixels through the native clipboard image API', async () => {
         showToast: (...args) => notices.push(args),
         documentRef: {},
         navigatorRef: { clipboard: { write: async (items) => writes.push(items) } },
-        fetchRef: async () => ({ ok: true, blob: async () => new Blob(['pixels'], { type: 'image/png' }) }),
+        fetchRef: async () => ({ ok: true, blob: async () => originalPng }),
         clipboardItemCtor: ClipboardItemMock
     });
 
-    assert.equal(await api.copyImageToClipboard('data:image/png;base64,cGl4ZWxz'), true);
+    assert.equal(await api.copyImageToClipboard(originalSource), true);
     assert.equal(writes.length, 1);
     assert.equal((await writes[0][0].data['image/png']).type, 'image/png');
     assert.deepEqual(notices.at(-1), ['图片已复制到剪贴板', 'success']);
@@ -32,12 +36,12 @@ test('desktop copy writes pixels through the system clipboard bridge when WebVie
         showToast: (...args) => notices.push(args),
         documentRef: {},
         navigatorRef: { clipboard: {} },
-        fetchRef: async () => ({ ok: true, blob: async () => new Blob(['pixels'], { type: 'image/png' }) }),
+        fetchRef: async () => ({ ok: true, blob: async () => originalPng }),
         clipboardItemCtor: undefined,
         desktopRef: { copyImage: async (blob) => { copied.push(blob); return true; } }
     });
 
-    assert.equal(await api.copyImageToClipboard('data:image/png;base64,cGl4ZWxz'), true);
+    assert.equal(await api.copyImageToClipboard(originalSource), true);
     assert.equal(copied.length, 1);
     assert.equal(copied[0].type, 'image/png');
     assert.deepEqual(notices.at(-1), ['图片已复制到剪贴板', 'success']);
@@ -48,7 +52,7 @@ test('desktop copy reports a native clipboard failure', async () => {
     const api = createUiUtils({
         showToast: (...args) => notices.push(args),
         documentRef: {}, navigatorRef: { clipboard: {} }, clipboardItemCtor: undefined,
-        fetchRef: async () => ({ ok: true, blob: async () => new Blob(['pixels'], { type: 'image/png' }) }),
+        fetchRef: async () => ({ ok: true, blob: async () => originalPng }),
         desktopRef: { copyImage: async () => { throw new Error('clipboard busy'); } }
     });
     const originalConsoleError = console.error;
@@ -78,9 +82,9 @@ test('starts the image clipboard write in the click gesture before image loading
         clipboardItemCtor: ClipboardItemMock
     });
 
-    const copying = api.copyImageToClipboard('data:image/png;base64,cGl4ZWxz');
+    const copying = api.copyImageToClipboard(originalSource);
     assert.equal(writes, 1);
-    finishRead({ ok: true, blob: async () => new Blob(['pixels'], { type: 'image/png' }) });
+    finishRead({ ok: true, blob: async () => originalPng });
     assert.equal(await copying, true);
 });
 
@@ -96,7 +100,7 @@ test('image copy shows immediate progress while the image is loading', async () 
     });
     const copying = api.copyImageToClipboard('image.png');
     assert.deepEqual(notices[0], ['正在复制图片…', 'info', 15000]);
-    finishRead({ ok: true, blob: async () => new Blob(['pixels'], { type: 'image/png' }) });
+    finishRead({ ok: true, blob: async () => originalPng });
     assert.equal(await copying, true);
     assert.deepEqual(notices.at(-1), ['图片已复制到剪贴板', 'success']);
 });
@@ -158,14 +162,14 @@ test('reports a clipboard write failure', async () => {
         showToast: (...args) => notices.push(args),
         documentRef: {},
         navigatorRef: { clipboard: { write: async () => { throw new Error('blocked'); } } },
-        fetchRef: async () => ({ ok: true, blob: async () => new Blob(['pixels'], { type: 'image/png' }) }),
+        fetchRef: async () => ({ ok: true, blob: async () => originalPng }),
         clipboardItemCtor: ClipboardItemMock
     });
 
     const originalConsoleError = console.error;
     console.error = () => {};
     try {
-        assert.equal(await api.copyImageToClipboard('data:image/png;base64,cGl4ZWxz'), false);
+        assert.equal(await api.copyImageToClipboard(originalSource), false);
         assert.deepEqual(notices.at(-1), ['复制图片失败', 'error']);
     } finally {
         console.error = originalConsoleError;
@@ -207,7 +211,6 @@ test('fullscreen preview and node context menu expose image copy actions', async
 
     assert.match(html, /id="context-menu-copy-image"/);
     assert.match(media, /fullscreen-copy-btn/);
-    assert.match(media, /copyImageToClipboard\(getCurrentFullscreenImage\(images, currentIndex, src\)\)/);
     assert.match(contextMenu, /copyNodeImageToClipboard/);
     assert.match(contextMenu, /state\.contextMenuHasImageTarget === true/);
     assert.match(contextMenu, /state\.contextMenuHasImageTarget = isImageContextTarget\(target, \{ clientX, clientY \}\)/);
