@@ -2,6 +2,7 @@
 import json
 import os
 import threading
+import time
 from functools import lru_cache
 from urllib.parse import urlsplit
 
@@ -97,8 +98,35 @@ class ModelChannel:
 desktop_channel = ModelChannel()
 
 
+def _discard_rejected_body(handler):
+    """Avoid resetting the connection on Windows when a small POST is already in flight."""
+    lengths = handler.headers.get_all('Content-Length', [])
+    if len(lengths) != 1 or 'Transfer-Encoding' in handler.headers:
+        return
+    size = lengths[0]
+    if len(size) > 5 or not size.isascii() or not size.isdecimal():
+        return
+    remaining = int(size)
+    if remaining > 64 * 1024:
+        return
+    deadline = time.monotonic() + 0.25
+    try:
+        while remaining:
+            timeout = deadline - time.monotonic()
+            if timeout <= 0:
+                return
+            handler.connection.settimeout(timeout)
+            chunk = handler.rfile.read1(remaining)
+            if not chunk:
+                return
+            remaining -= len(chunk)
+    except OSError:
+        pass  # The rejection has already been sent and this connection is closing.
+
+
 def handle_model_post(handler):
     # Never pass model packets or credential edits through body-capturing helpers.
+    read_started = False
     try:
         origin = urlsplit(handler.headers.get('Origin', ''))
         host = handler.headers.get('Host')
@@ -108,6 +136,7 @@ def handle_model_post(handler):
                 not handler.headers.get('Transfer-Encoding'))
         length = int(handler.headers.get('Content-Length', '0'))
         require(0 < length <= MAX_BODY + 8192, 'body_limit')
+        read_started = True
         answer = desktop_channel(json.loads(handler.rfile.read(length)))
     except (ValueError, TypeError, GatewayError, RecursionError):
         answer = {'error': GatewayError('invalid_request').facts}
@@ -120,3 +149,5 @@ def handle_model_post(handler):
     handler.end_headers()
     handler.close_connection = True
     handler.wfile.write(body)
+    if not read_started:
+        _discard_rejected_body(handler)

@@ -5,12 +5,43 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
-from unittest.mock import patch
+from io import BytesIO
+from unittest.mock import Mock, patch
 
 from backend.handler import ProxyHTTPRequestHandler
-from backend.routes.model_routes import ModelChannel
+from backend.routes.model_routes import ModelChannel, handle_model_post
 from backend.services.model_gateway import CHUNK
 from tests import test_model_gateway as fixture
+
+
+class RejectedPostTests(unittest.TestCase):
+    def rejected_post(self, payload, *, origin='https://wrong.invalid', extra_headers=()):
+        headers = http.client.HTTPMessage()
+        headers['Origin'] = origin
+        headers['Host'] = '127.0.0.1'
+        headers['Content-Type'] = 'application/json'
+        headers['Content-Length'] = str(len(payload))
+        for name, value in extra_headers:
+            headers[name] = value
+        handler = Mock(headers=headers, rfile=BytesIO(payload + b'tail'), wfile=BytesIO())
+        with patch('backend.routes.model_routes.desktop_channel') as channel:
+            handle_model_post(handler)
+            channel.assert_not_called()
+        self.assertEqual(json.loads(handler.wfile.getvalue())['error']['code'], 'invalid_request')
+        self.assertTrue(handler.close_connection)
+        return handler.rfile.tell()
+
+    def test_bad_origin_discards_only_the_rejected_frame(self):
+        payload = b'{"action":"prepare"}'
+        self.assertEqual(self.rejected_post(payload), len(payload))
+
+    def test_rejection_skips_unbounded_or_ambiguous_frames(self):
+        self.assertEqual(self.rejected_post(b' ' * 65537), 0)
+        for header in [('Content-Length', '2'), ('Transfer-Encoding', 'chunked')]:
+            self.assertEqual(self.rejected_post(b'{}', extra_headers=[header]), 0)
+
+    def test_malformed_json_is_not_read_twice(self):
+        self.assertEqual(self.rejected_post(b'{', origin='http://127.0.0.1'), 1)
 
 
 class BridgeTests(unittest.TestCase):
