@@ -23,6 +23,10 @@
 
 内容应对应本次标签包含的实际改动。发布前运行 `scripts/validate-release-notes.ps1 -TagName <tag>`，确认文件和结构有效。占位内容不能用于发布。
 
+## 发布进度页面
+
+每次发布运行 `scripts/validate-release-readiness.ps1 -TagName <tag> -NoPause` 时，脚本会自动在本机启动发布进度服务并打开浏览器页面。服务只监听本机 `127.0.0.1` 上由系统临时分配的空闲端口，不使用固定端口，因此不会占用本机其他应用（例如 designlog）的端口。页面随检查实时更新，展示“检查版本和说明 → 跑全部自动测试 → 检查素材和发布文件 → 确认能否发布”这条主线。检查期间保持命令运行；命令结束或被中断时进度服务会自动关闭，不需要手动启动或清理后台服务。页面与脚本文件位于 `release-progress/index.html`、`scripts/release-progress.mjs` 和 `scripts/release-progress.ps1`。
+
 ## 发布步骤
 
 日常修改按 [测试分层](testing.md) 执行 `scripts/check-daily.ps1`。发布前使用 `scripts/validate-release-readiness.ps1 -TagName <tag> -NoPause`。涉及更新器时，在保留上一个发布标签的检出中运行 `tests.test_update_restart`。Windows 将 `CAINFLOW_TEST_UPGRADE_ZIP` 指向本次构建的 ZIP 后，该测试会运行 v4.3.4 替换助手并等待新版桌面就绪。用上个版本的更新器读取本次实际 ZIP，在独立安装目录完成退出替换和重启，核对旧工作流、数据库和导出原图。上个版本无法自动更新的安装位置，应在该标签的升级说明中给出手动替换步骤。该入口复用 `scripts/check-full.ps1` 执行清单中的发布回归，并检查更新说明、回归工作流与 Media asset 安全门禁。涉及专项场景的发布补跑相关专项测试。

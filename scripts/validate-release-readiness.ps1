@@ -11,6 +11,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 . (Join-Path (Split-Path -Parent $PSCommandPath) "script-ui.ps1")
+. (Join-Path (Split-Path -Parent $PSCommandPath) "release-progress.ps1")
 
 function Write-Step {
   param([string]$Message)
@@ -102,9 +103,23 @@ function Invoke-WorkflowFixtureChecks {
 
 $repoRoot = $null
 $appVersion = $null
+$progressContext = $null
 $succeeded = $false
 $failure = $null
 $summaryLines = @()
+
+function Get-ReleaseProgressFailureText {
+  param([string]$Step, [string]$Message)
+  $prefix = switch ($Step) {
+    "notes" { "版本号或更新说明需要修改。" }
+    "tests" { "自动检查没有全部通过。" }
+    "safety" { "图片素材或发布文件检查没通过。" }
+    "finish" { "发布检查没有通过。" }
+    default { "发布检查没有通过。" }
+  }
+  if ([string]::IsNullOrWhiteSpace($Message)) { return $prefix }
+  return "$prefix $Message"
+}
 
 try {
   $repoRoot = Resolve-RepoRoot
@@ -119,8 +134,6 @@ try {
   Assert-ReleaseTagMatchesVersion -ResolvedTagName $TagName -VersionNumber $appVersion
 
   $notesTag = if ([string]::IsNullOrWhiteSpace($TagName)) { "v$appVersion" } else { $TagName }
-  Write-Step "Validating release notes"
-  & (Join-Path $repoRoot "scripts\validate-release-notes.ps1") -TagName $notesTag
 
   Write-Step "Checking required toolchain"
   Assert-CommandAvailable -CommandName $Node
@@ -128,15 +141,27 @@ try {
   Write-Host "Node command: $Node"
   Write-Host "Python command: $Python"
 
+  $progressContext = Start-ReleaseProgress -RepoRoot $repoRoot -TagName $notesTag -Node $Node
+  Write-Step "Started release progress page"
+  Write-Host "Release progress page: $($progressContext.Url)"
+  Update-ReleaseProgress -Context $progressContext -Step "notes" -Status "running"
+
+  Write-Step "Validating release notes"
+  & (Join-Path $repoRoot "scripts\validate-release-notes.ps1") -TagName $notesTag
+  Update-ReleaseProgress -Context $progressContext -Step "tests" -Status "running"
+
   Write-Step "Running complete regression (all tiers)"
-  & (Join-Path $repoRoot "scripts\check-full.ps1") -Python $Python -Node $Node -BrowserConcurrency $BrowserConcurrency
+  & (Join-Path $repoRoot "scripts\check-full.ps1") -Python $Python -Node $Node -BrowserConcurrency $BrowserConcurrency -ReportPath $progressContext.ReportPath
   if ($LASTEXITCODE -ne 0) { throw "Complete regression failed." }
+  Update-ReleaseProgress -Context $progressContext -Step "safety" -Status "running"
 
   Write-Step "Validating regression workflow fixtures"
   Invoke-WorkflowFixtureChecks -RepoRoot $repoRoot
 
   Write-Step "Generating Media asset safety report"
   Invoke-MediaAssetSafetyGate -RepoRoot $repoRoot -PythonCommand $Python
+  Update-ReleaseProgress -Context $progressContext -Step "finish" -Status "running"
+  Update-ReleaseProgress -Context $progressContext -Step "finish" -Status "passed"
 
   $succeeded = $true
   $summaryLines = @(
@@ -152,6 +177,11 @@ try {
   )
 } catch {
   $failure = $_.Exception
+  if ($null -ne $progressContext) {
+    try {
+      Update-ReleaseProgress -Context $progressContext -Step $progressContext.Step -Status "failed" -ErrorMessage (Get-ReleaseProgressFailureText -Step $progressContext.Step -Message $failure.Message)
+    } catch { }
+  }
   $summaryLines = @(
     "Repository root: $repoRoot",
     "APP_VERSION_NUMBER: $appVersion",
@@ -159,13 +189,17 @@ try {
   )
 }
 
-Show-ScriptResult `
-  -Title "Release readiness validation" `
-  -Succeeded:$succeeded `
-  -SummaryLines $summaryLines `
-  -PauseOnExit:$PauseOnExit `
-  -PauseOnFailure:$PauseOnFailure `
-  -NoPause:$NoPause
+try {
+  Show-ScriptResult `
+    -Title "Release readiness validation" `
+    -Succeeded:$succeeded `
+    -SummaryLines $summaryLines `
+    -PauseOnExit:$PauseOnExit `
+    -PauseOnFailure:$PauseOnFailure `
+    -NoPause:$NoPause
+} finally {
+  Stop-ReleaseProgress -Context $progressContext -WaitForBrowserMs 2000
+}
 
 if (!$succeeded) {
   exit 1

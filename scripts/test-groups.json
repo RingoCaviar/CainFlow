@@ -39,6 +39,10 @@
       "tests": ["tests/test-plan.test.mjs"]
     },
     {
+      "pattern": "^(scripts/release-progress\\.(?:mjs|ps1)|release-progress/)",
+      "tests": ["tests/release-progress.test.mjs", "tests/release-readiness-script.test.mjs"]
+    },
+    {
       "pattern": "^(scripts/(build-release-local|run-local-regression|validate-release-[^/]+)\\.ps1|\\.github/workflows/release\\.yml)$",
       "tests": ["tests/release-readiness-script.test.mjs", "tests/release-version-rule.test.mjs"]
     },
@@ -748,6 +752,7 @@
     "tests/reference-image-multi-connection.test.mjs": {"tier": "fast", "groups": ["media", "nodes", "canvas"]},
     "tests/refresh-notice-removal.test.mjs": {"tier": "fast", "groups": ["ui"]},
     "tests/release-readiness-script.test.mjs": {"tier": "fast", "groups": ["tooling"]},
+    "tests/release-progress.test.mjs": {"tier": "fast", "groups": ["tooling"]},
     "tests/release-version-rule.test.mjs": {"tier": "integration", "groups": ["tooling"]},
     "tests/removed-partnership-content.test.mjs": {"tier": "integration", "groups": ["ui"]},
     "tests/render-projection-manager.test.mjs": {"tier": "fast", "groups": ["ui"]},

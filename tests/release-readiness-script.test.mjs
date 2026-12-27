@@ -30,3 +30,11 @@ test('release workflow requires committed update notes and publishes their conte
     assert.match(releaseWorkflow, /gh release edit[^\n]+--notes-file \$notesPath/);
     assert.doesNotMatch(releaseWorkflow, /Automated CainFlow build for/);
 });
+
+test('release readiness starts and cleans up the local progress page and passes live test progress', () => {
+    assert.match(validationScript, /release-progress\.ps1/);
+    assert.match(validationScript, /Start-ReleaseProgress[\s\S]*?-TagName \$notesTag/);
+    assert.match(validationScript, /Update-ReleaseProgress[\s\S]*?-Step "tests"/);
+    assert.match(validationScript, /check-full\.ps1[\s\S]*?ReportPath \$progressContext\.ReportPath/);
+    assert.match(validationScript, /Stop-ReleaseProgress -Context \$progressContext/);
+});

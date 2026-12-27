@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,">
+<title>发布进度 · CainFlow</title>
+<style>
+  :root {
+    --bg: #f4f5f7;
+    --surface: #ffffff;
+    --text: #17202a;
+    --muted: #667085;
+    --line: #e4e7ec;
+    --accent: #2563eb;
+    --accent-soft: #eff5ff;
+    --ok: #16794a;
+    --ok-soft: #edf8f2;
+    --bad: #b42318;
+    --bad-soft: #fff3f1;
+    --bad-line: #f4c7c2;
+    --track: #e9edf2;
+    --shadow: 0 14px 36px rgba(22, 32, 44, .07);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #101419;
+      --surface: #171d24;
+      --text: #e8edf3;
+      --muted: #98a4b3;
+      --line: #2a333e;
+      --accent: #7aa7ff;
+      --accent-soft: #172640;
+      --ok: #6fd39c;
+      --ok-soft: #142a20;
+      --bad: #ff9b90;
+      --bad-soft: #341b1b;
+      --bad-line: #60302d;
+      --track: #252e39;
+      --shadow: 0 14px 36px rgba(0, 0, 0, .25);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { min-height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { width: min(100% - 32px, 760px); margin: 0 auto; padding: 32px 0 48px; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; padding: 0 4px; }
+  .brand { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+  .brand strong { font-size: 15px; letter-spacing: .01em; }
+  .brand span { color: var(--muted); font-size: 13px; }
+  .updated { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); overflow: hidden; }
+  .hero { padding: 34px 34px 28px; }
+  .eyebrow { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 10px; color: var(--accent); font-size: 13px; font-weight: 650; }
+  .eyebrow::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .eyebrow[data-status="passed"] { color: var(--ok); }
+  .eyebrow[data-status="failed"] { color: var(--bad); }
+  h1 { margin: 0; font-size: clamp(25px, 4vw, 34px); line-height: 1.3; letter-spacing: -.02em; font-weight: 720; text-wrap: balance; }
+  .message { margin: 10px 0 0; max-width: 56ch; color: var(--muted); font-size: 15px; }
+  .progress-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-top: 28px; }
+  .step-position { color: var(--muted); font-size: 13px; }
+  .percent { font-size: 22px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .progress { height: 10px; margin-top: 10px; border-radius: 999px; background: var(--track); overflow: hidden; }
+  .progress > div { height: 100%; width: 0; border-radius: inherit; background: var(--accent); transition: width .35s ease; }
+  .progress[data-status="passed"] > div { background: var(--ok); }
+  .progress[data-status="failed"] > div { background: var(--bad); }
+  .error-box { display: none; margin: 20px 34px 0; padding: 14px 16px; border: 1px solid var(--bad-line); border-radius: 12px; background: var(--bad-soft); color: var(--bad); }
+  .error-box[data-visible="true"] { display: block; }
+  .error-title { margin: 0 0 4px; font-weight: 650; }
+  .error-text { margin: 0; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .steps { margin: 0; padding: 8px 34px 22px; list-style: none; border-top: 1px solid var(--line); }
+  .step { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 13px; padding: 18px 0; border-bottom: 1px solid var(--line); }
+  .step:last-child { border-bottom: 0; padding-bottom: 4px; }
+  .step-mark { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin-top: 1px; border: 1.5px solid var(--line); border-radius: 50%; color: var(--muted); font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .step[data-state="done"] .step-mark { border-color: transparent; background: var(--ok-soft); color: var(--ok); }
+  .step[data-state="active"] .step-mark { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  .step[data-state="failed"] .step-mark { border-color: var(--bad); background: var(--bad-soft); color: var(--bad); }
+  .step-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .step-title { font-size: 15px; font-weight: 650; line-height: 1.5; }
+  .step-state { flex: none; color: var(--muted); font-size: 12px; }
+  .step[data-state="active"] .step-state { color: var(--accent); }
+  .step[data-state="done"] .step-state { color: var(--ok); }
+  .step[data-state="failed"] .step-state { color: var(--bad); }
+  .step-plain { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+  .step-detail { margin: 5px 0 0; color: var(--muted); font-size: 13px; }
+  .step[data-state="active"] .step-detail { color: var(--text); font-weight: 550; }
+  .step[data-state="failed"] .step-detail { color: var(--bad); }
+  .step[data-state="pending"] .step-detail { display: none; }
+  .footer { margin: 18px 4px 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
+  .offline { display: none; margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--muted); font-size: 13px; }
+  .offline[data-visible="true"] { display: block; }
+  .skeleton .progress > div { width: 0; }
+  @media (prefers-reduced-motion: reduce) { .progress > div { transition: none; } }
+  @media (max-width: 560px) {
+    .page { width: min(100% - 20px, 760px); padding-top: 18px; }
+    .hero { padding: 26px 22px 22px; }
+    .steps { padding: 4px 22px 18px; }
+    .error-box { margin: 18px 22px 0; }
+    .topbar { align-items: flex-start; flex-direction: column; gap: 4px; }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+  <div class="topbar">
+    <div class="brand"><strong>CainFlow</strong><span id="version">发布进度</span></div>
+    <div class="updated">最后更新：<span id="updated">--:--:--</span></div>
+  </div>
+
+  <div id="offline" class="offline" role="status"></div>
+
+  <section class="panel skeleton" id="panel" aria-live="polite">
+    <div class="hero">
+      <p class="eyebrow" id="eyebrow" data-status="running">正在打开发布进度</p>
+      <h1 id="headline">正在连接发布进度…</h1>
+      <p class="message" id="message">请稍等，页面会自动更新。</p>
+      <div class="progress-head">
+        <span class="step-position" id="position">准备中</span>
+        <span class="percent" id="percent">0%</span>
+      </div>
+      <div class="progress" id="progress" role="progressbar" aria-label="发布进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-status="running"><div id="bar"></div></div>
+    </div>
+    <div class="error-box" id="error-box">
+      <p class="error-title">需要先处理这个问题</p>
+      <p class="error-text" id="error-text"></p>
+    </div>
+    <ol class="steps" id="steps"></ol>
+  </section>
+
+  <p class="footer" id="footer">页面会自动更新，不需要手动刷新。关闭发布检查命令后，进度服务也会自动关闭。</p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[char]));
+let loaded = false;
+let stopped = false;
+
+function updateText(id, text) {
+  const node = $(id);
+  if (node && node.textContent !== text) node.textContent = text;
+}
+
+function timeText(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '--:--:--';
+  return date.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function stepMark(step, index) {
+  if (step.state === 'done') return '✓';
+  if (step.state === 'failed') return '!';
+  return String(index + 1);
+}
+
+function render(data) {
+  loaded = true;
+  stopped = false;
+  $('offline').dataset.visible = 'false';
+  $('panel').classList.remove('skeleton');
+  const version = data.version || '当前版本';
+  document.title = `${version} 发布进度 · CainFlow`;
+  updateText('version', `${version} 发布进度`);
+  updateText('updated', timeText(data.updatedAt));
+  updateText('eyebrow', data.status === 'passed' ? '检查通过' : data.status === 'failed' ? '需要处理' : '正在检查');
+  $('eyebrow').dataset.status = data.status || 'running';
+  updateText('headline', data.headline || '正在检查这个版本');
+  updateText('message', data.message || '');
+  updateText('position', `第 ${Math.min((data.currentStep || 0) + 1, data.totalSteps || 4)} 步，共 ${data.totalSteps || 4} 步`);
+  const percent = Math.max(0, Math.min(100, Math.round(Number(data.percent) || 0)));
+  updateText('percent', `${percent}%`);
+  $('bar').style.width = `${percent}%`;
+  $('progress').dataset.status = data.status || 'running';
+  $('progress').setAttribute('aria-valuenow', String(percent));
+
+  const failed = data.status === 'failed' && Boolean(data.error);
+  $('error-box').dataset.visible = failed ? 'true' : 'false';
+  updateText('error-text', failed ? data.error : '');
+
+  const steps = Array.isArray(data.steps) ? data.steps : [];
+  $('steps').innerHTML = steps.map((step, index) => `
+    <li class="step" data-state="${esc(step.state || 'pending')}">
+      <span class="step-mark" aria-hidden="true">${esc(stepMark(step, index))}</span>
+      <div>
+        <div class="step-head">
+          <span class="step-title">${esc(step.title)}</span>
+          <span class="step-state">${esc(step.status || '')}</span>
+        </div>
+        <p class="step-plain">${esc(step.plain)}</p>
+        <p class="step-detail">${esc(step.detail || '')}</p>
+      </div>
+    </li>`).join('');
+}
+
+function showDisconnected() {
+  stopped = true;
+  const offline = $('offline');
+  offline.dataset.visible = 'true';
+  if (loaded) {
+    offline.textContent = '发布检查已经结束，进度服务已关闭。上面是最后一次更新的结果。';
+    $('footer').textContent = '可以关闭这个页面了。';
+  } else {
+    offline.textContent = '暂时连不上发布进度。请确认发布检查命令还在运行，然后刷新本页。';
+    updateText('headline', '打不开发布进度');
+    updateText('message', '请确认发布检查命令还在运行，然后刷新本页。');
+    $('panel').classList.remove('skeleton');
+  }
+}
+
+async function load() {
+  if (stopped) return;
+  try {
+    const response = await fetch(`progress.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    render(await response.json());
+  } catch {
+    showDisconnected();
+  }
+}
+
+load();
+const timer = setInterval(load, 1000);
+window.addEventListener('pagehide', () => clearInterval(timer), { once: true });
+</script>
+</body>
+</html>
