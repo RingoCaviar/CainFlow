@@ -46,6 +46,16 @@ async function controlImages(app, { distinctSourceImages = false } = {}) {
     await reloadAppBrowser(app);
 }
 
+test('a connected mask without an original stops before the target can submit text-to-image', async () => {
+    await withAppBrowser({ ...session, connections: session.connections.filter(edge => edge.to.port === 'mask') }, async app => {
+        await controlImages(app);
+        await app.evaluate(runWorkflowShortcut);
+        await app.waitFor("imageRequests.some(r=>r.prompt==='mask source') && document.getElementById('btn-stop').disabled");
+        assert.deepEqual(await app.evaluate("imageRequests.map(r=>r.prompt)"), ['mask source']);
+        assert.match(await app.evaluate("document.querySelector('.image-first-parameter-content[data-node-id=mask-target] .node-failure-summary').textContent"), /遮罩.*参考图/);
+    });
+});
+
 test('a new single-image mask cannot silently consume a later multi-image batch, including after reopen', { timeout: 45000 }, async () => {
     await withAppBrowser(session, async app => {
         const { evaluate, waitFor } = app;

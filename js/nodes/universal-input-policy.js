@@ -52,8 +52,9 @@ export function isUniversalInputNode(node) {
 }
 
 export function hasDedicatedInputPort(node, portName) {
+    // Image wires dropped on "auto" are references. A mask must be an explicit choice.
     return node?.type === 'ECommerceImageSet' && portName === 'styleReferenceImages'
-        || node?.type === 'ImageGenerate' && portName === FILE_ATTACHMENTS_PORT;
+        || node?.type === 'ImageGenerate' && (portName === FILE_ATTACHMENTS_PORT || portName === 'mask');
 }
 
 const referencePort = port => port === 'referenceImages' || port === 'image' || /^image_\d+$/.test(port || '');
@@ -303,6 +304,11 @@ export function validateUniversalImageInputs({ state, node, inputs }) {
         const sourceCount = Math.max(output.count, actualCount);
         if (output.missingPositions.length) return `${guideLabel}来源原图存在缺失，请恢复原图后重试。`;
         if (sourceCount !== 1 || actualCount !== 1) return `该${guideLabel}连接要求单图来源，当前完整批次有 ${sourceCount} 张；请恢复单图或明确更改用途。`;
+        // A mask alone would select text-to-image and silently drop the guide.
+        // Graph editing has no resolved inputs yet, so allow wiring it first.
+        if (edge.maskConsumption === 'single' && inputs && !inputReferenceCount) {
+            return `${guideLabel}需要参考图。请将原图连接到图片生成节点的「输入」端口，并确认原图已启用且可用。`;
+        }
     }
     return '';
 }

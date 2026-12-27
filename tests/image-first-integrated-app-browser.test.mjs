@@ -11,7 +11,7 @@ const themes = ['dark', 'pro', 'paper', 'light', 'glass-light', 'glass-dark', 'p
 const screenshotDirectory = process.env.CAINFLOW_QA_SCREENSHOT_DIR || 'D:/mygithub/CainFlow/.scratch/image-first-canvas/verification/themes';
 const panel = '#image-parameter-panel';
 const failureReason = `${panel}[data-node-id=failure] .image-generation-batch [data-image-batch-error]:not([hidden])`;
-const imageInputsByType = { ImageImport: [], ImageGenerate: ['auto', 'fileAttachments'] };
+const imageInputsByType = { ImageImport: [], ImageGenerate: ['auto', 'fileAttachments', 'mask'] };
 const geometry = app => app.evaluate("({canvas:document.getElementById('nodes-layer').style.transform,nodes:[...document.querySelectorAll('#nodes-layer>.image-first-card')].map(node=>({id:node.id,x:node.style.left,y:node.style.top,width:node.offsetWidth,height:node.offsetHeight})),ports:[...document.querySelectorAll('#nodes-layer .image-first-card .node-port')].filter(port=>port.checkVisibility()).map(port=>({nodeId:port.closest('.node').id,port:port.dataset.port,direction:port.dataset.direction,rect:port.querySelector('.port-dot').getBoundingClientRect().toJSON()}))})");
 const getKeys = (graph, id) => graph.nodes.find(node => node.id === id)?.mediaAssetKeys || [];
 

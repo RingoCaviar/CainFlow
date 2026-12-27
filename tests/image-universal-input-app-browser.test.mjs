@@ -53,14 +53,14 @@ async function generateSources(app, sources) {
     }
 }
 
-test('generation shows universal and file inputs while preserving legacy roles and connection orders', { timeout: 45000 }, async () => {
+test('generation shows universal, mask and file inputs while preserving legacy roles and connection orders', { timeout: 45000 }, async () => {
     await withAppBrowser(session, async app => {
         await app.waitFor("!!document.querySelector('#target .universal-input')");
         assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#target .node-port[data-direction=input]')].filter(port=>port.getClientRects().length).map(port=>({port:port.dataset.port,type:port.dataset.type,label:port.querySelector('.port-label')?.textContent}))"),
-            [{ port: 'auto', type: 'any', label: '输入' }, { port: 'fileAttachments', type: 'file', label: '文件附件' }],
+            [{ port: 'auto', type: 'any', label: '输入' }, { port: 'fileAttachments', type: 'file', label: '文件附件' }, { port: 'mask', type: 'image', label: '遮罩' }],
             await app.evaluate("document.querySelector('#target .node-ports-row').outerHTML"));
         assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#target .node-port[data-direction=input][hidden]')].map(port => port.dataset.port).sort()"),
-            ['camera_prompt', 'mask', 'params', 'prompt', 'referenceImages', 'style'],
+            ['camera_prompt', 'params', 'prompt', 'referenceImages', 'style'],
             'canonical inputs stay available for existing logical endpoint adapters');
         assert.ok(await app.evaluate("[...document.querySelectorAll('.image-first-card .node-port')].filter(p=>p.getClientRects().length).every(p=>getComputedStyle(p.querySelector('.port-label')).display==='none'&&p.title&&p.getAttribute('aria-label')&&p.querySelector('.port-dot').getClientRects().length)"), 'image ports keep their dots and accessible hover names without visible labels');
         assert.equal(await app.evaluate("getComputedStyle(document.querySelector('#words .port-label')).display"), 'none', 'text ports hide labels under the shared node style');
@@ -89,5 +89,26 @@ test('generation shows universal and file inputs while preserving legacy roles a
         await openInputs(app);
         const restored = await app.evaluate("fetch('/api/storage/documents/session').then(response=>response.json()).then(document=>document.value.connections.map(({id,from,to,type,order})=>({id,from,to,type,...(order===undefined?{}:{order})})))");
         assert.deepEqual(restored, session.connections, 'all legacy canonical roles and connection orders survive reopening without the retired list');
+    });
+});
+
+test('the dedicated mask port follows model support and keeps a connected wire reachable', async () => {
+    const models = [...session.models, {
+        id: 'other', modelId: 'gemini-image', name: '仅参考图', protocol: 'google', taskType: 'image', providerIds: ['p']
+    }];
+    const connections = session.connections.filter(c => c.id === 'legacy-mask');
+    await withAppBrowser({ ...session, models, connections }, async app => {
+        const check = (id, model) => app.evaluate(`(() => {
+            const control = document.getElementById('${id}-apiconfig');
+            control.value = '${model}';
+            control.dispatchEvent(new Event('change', { bubbles: true }));
+            const port = document.querySelector('#${id} .node-port[data-port=mask]');
+            return [control.value, port.getClientRects().length > 0];
+        })()`);
+        assert.deepEqual(await check('mask', 'other'), ['other', false]);
+        assert.deepEqual(await check('mask', 'image'), ['image', true]);
+        assert.deepEqual(await check('target', 'other'), ['other', true]);
+        await app.waitFor("document.querySelector('path[data-conn-id=legacy-mask]')?.getAttribute('d')");
+        assert.equal(await app.evaluate("document.querySelector('#target [data-port=mask] .port-dot').classList.contains('connected')"), true);
     });
 });

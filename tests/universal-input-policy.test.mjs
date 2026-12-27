@@ -169,6 +169,27 @@ test('new mask connections require one original and persist their consumption ru
     assert.equal(edge.maskConsumption, undefined, 'saving does not mutate the loaded legacy graph');
 });
 
+test('a new mask requires a resolved reference at execution, even when an empty or disabled node is wired', () => {
+    const { state, targetNode: node } = setup();
+    const mask = { id: 'mask', type: 'ImageImport', data: { image: 'mask.png' } };
+    const original = { id: 'original', type: 'ImageImport', data: {} };
+    state.nodes.set(mask.id, mask);
+    state.nodes.set(original.id, original);
+    state.connections = [{ from: { nodeId: mask.id, port: 'image' }, to: { nodeId: node.id, port: 'mask' },
+        type: 'image', maskConsumption: 'single' }];
+    const validate = referenceImages => validateUniversalImageInputs({ state, node, inputs: { mask: 'mask.png', referenceImages } });
+    assert.equal(validateUniversalImageInputs({ state, node }), '', 'the mask can be wired before selecting a reference');
+    assert.match(validate(), /遮罩.*参考图.*输入/);
+    state.connections.push({ from: { nodeId: original.id, port: 'image' }, to: { nodeId: node.id, port: 'referenceImages' }, type: 'image' });
+    assert.match(validate(['', ' ']), /遮罩.*参考图/);
+    original.data.image = 'source.png';
+    original.enabled = false;
+    assert.match(validate([]), /遮罩.*参考图/);
+    original.enabled = true;
+    assert.match(validate([]), /原图.*缺失/);
+    assert.equal(validate(['source.png']), '');
+});
+
 test('OpenAI aliases share the selected protocol’s reference and mask capabilities', () => {
     const context = setup();
     const { state, targetNode } = context;

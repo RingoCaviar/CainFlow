@@ -125,6 +125,7 @@ export function createMediaControllerApi({
     syncCameraControlNodePreview = () => {},
     syncClonesFromSource = () => {},
     openImagePainter,
+    savePainterCopy,
     resolveEditSource = source => source,
     getHistory = async () => [],
     getHistoryMetadata = null,
@@ -4032,11 +4033,12 @@ export function createMediaControllerApi({
             return getNodeMediaAssetKeys(node).join('|') || getCanonicalImageList(node)[0];
         };
         let version = sourceVersion();
-        return async (index, dataUrl, isSelected = () => true) => {
+        const sourceCurrent = expected => getNodeById(id) === node && getActiveWorkflowId() === workflowId
+            && sourceVersion() === expected;
+        const saveEdit = async (index, dataUrl, isSelected = () => true) => {
             const expectedVersion = version;
-            const isCurrent = () => getNodeById(id) === node && getActiveWorkflowId() === workflowId
-                && !isNodeRunning(id) && !node.isClone && node.enabled !== false
-                && sourceVersion() === expectedVersion && isSelected();
+            const isCurrent = () => sourceCurrent(expectedVersion) && !isNodeRunning(id)
+                && !node.isClone && node.enabled !== false && isSelected();
             if (!isCurrent() || !isInlineImageData(dataUrl)) return false;
             if (type === 'ImageImport') {
                 const saved = await persistImageImportData(id, node, dataUrl, async () => {
@@ -4092,6 +4094,9 @@ export function createMediaControllerApi({
             }
             return true;
         };
+        const onSaveCopy = savePainterCopy && ((dataUrl, { mask } = {}) =>
+            savePainterCopy(node, dataUrl, { mask, isCurrent: () => sourceCurrent(version) }));
+        return { saveEdit, onSaveCopy };
     }
 
     async function openFullscreenPreview(src, nodeId = null, options = {}) {
@@ -4248,7 +4253,7 @@ export function createMediaControllerApi({
             previewIndexDirty = false;
         };
         const currentSource = () => images[currentIndex] || src;
-        const saveEdit = canEdit && createPreviewImageEditor(context.node, images, options.positions);
+        const { saveEdit, onSaveCopy } = canEdit ? createPreviewImageEditor(context.node, images, options.positions) : {};
         cropper = createFullscreenImageCropper({
             overlay,
             imageElement: img,
@@ -4516,6 +4521,7 @@ export function createMediaControllerApi({
                     if (!overlay.isConnected || source !== currentSource()) return;
                     cleanup();
                     openImagePainter(original, {
+                        onSaveCopy,
                         async onSave(dataUrl) {
                             if (!await saveEdit(currentIndex, dataUrl)) throw new Error('保存编辑结果失败');
                             showToast('图片已更新', 'success');

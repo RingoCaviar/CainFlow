@@ -695,6 +695,7 @@ const mediaControllerApi = createMediaControllerApi({
         registry.imageFirstCanvasApi?.refreshSource(nodeId);
     },
     openImagePainter,
+    savePainterCopy,
     resolveEditSource: async source => {
         if (/^data:image\//i.test(source)) return source;
         const url = new URL(source, location.href);
@@ -1395,12 +1396,53 @@ const promptAgentNodeAdapter = createPromptAgentNodeAdapter({
     resolveImageSource: resolveSceneImageSource
 });
 
+async function savePainterCopy(source, dataUrl, { mask, isCurrent }) {
+    const workflowId = workflowManagerApi.getActiveWorkflowId();
+    if (!workflowId || !isCurrent()) throw new Error('图片来源已变化，请重新打开图片。');
+    const title = mask ? '重绘遮罩' : '编辑副本';
+    const id = generateId();
+    const operationId = generateId();
+    let edit;
+    let copy;
+    try {
+        // Stage pixels first. Never expose an empty node or invalidate redo on an unsuccessful write.
+        const asset = await saveWorkflowImportMediaAsset(dataUrl, workflowId, id, operationId);
+        if (!asset?.asset_key) throw new Error('图片保存失败，请重试。');
+        if (!isCurrent() || workflowId !== workflowManagerApi.getActiveWorkflowId() || state.nodes.has(id)) {
+            throw new Error('图片来源已变化，请重新打开图片。');
+        }
+        const zoom = state.canvas.zoom;
+        const anchor = nodeBounds(source, zoom);
+        const position = findNearbyNodePosition({
+            x: anchor.x, y: anchor.y + anchor.height + 72, width: NODE_CONFIGS.ImageImport.defaultWidth,
+            occupied: Array.from(state.nodes.values(), node => nodeBounds(node, zoom))
+        });
+        edit = getSessionManagerApi().prepareHistoryEdit();
+        const createdId = addNode('ImageImport', position.x, position.y, {
+            id, customTitle: title, imageAssetReady: true, mediaAssetKeys: [asset.asset_key], imageImportAssetKey: asset.asset_key
+        }, true);
+        copy = state.nodes.get(createdId);
+        if (!copy || !rememberWorkflowMediaOperation(copy, [asset])) throw new Error('无法创建图片节点。');
+        copy.imageImportFileName = title + '.png';
+        edit.commit();
+    } catch (error) {
+        edit?.cancel();
+        if (copy && state.nodes.get(id) === copy) await removeNode(id, { onlyId: true, skipHistory: true, showToast: false });
+        await cancelWorkflowNodeMediaOperation(workflowId, id, operationId).catch(() => {});
+        throw error;
+    }
+    selectNode(id);
+    scheduleSave();
+    showToast(mask ? '已创建重绘遮罩。将这张原图接到图片生成的「输入」作为首张参考图，重绘遮罩接到「遮罩」' : '已将编辑副本保存到新节点', 'success');
+}
+
 async function annotateSeedreamReference(image, reference) {
     const { source, target, connection, count, isCurrent } = reference;
     const original = /^https?:\/\//i.test(image) ? await resolveSceneImageSource(image) : image;
     if (!isCurrent()) throw new Error('参考来源已变化，请重新打开参考图。');
     const saveLabel = count === 1 ? '保存标记副本并用作参考图' : '将选中的标记图另存为图片输入';
-    imagePainterApi.openImagePainter(original, { saveLabel, async onSave(dataUrl) {
+    const onSaveCopy = (dataUrl, { mask } = {}) => savePainterCopy(source, dataUrl, { mask, isCurrent });
+    imagePainterApi.openImagePainter(original, { saveLabel, onSaveCopy, async onSave(dataUrl) {
         if (!isCurrent()) throw new Error('参考来源已变化，请重新打开参考图。');
         const id = addNode('ImageImport', source.x, source.y + (source.height || 240) + 80, { customTitle: '标记参考图' });
         if (!id) throw new Error('创建标记参考图失败。');

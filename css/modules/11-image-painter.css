@@ -34,16 +34,17 @@
     flex-direction: column;
     align-items: center;
     gap: 8px;
+    overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
-    padding: 10px 5px;
+    padding: 10px 2px;
     border-inline-end: 1px solid var(--panel-border-strong);
 }
 
 .painter-tools {
     display: grid;
-    gap: 4px;
+    gap: 2px;
 }
 
 .painter-tool-btn,
@@ -61,8 +62,12 @@
 }
 
 .painter-tool-btn {
-    inline-size: 36px;
-    block-size: 34px;
+    inline-size: 48px;
+    block-size: 46px;
+    align-content: center;
+    gap: 3px;
+    font: inherit;
+    font-size: 11px;
 }
 
 .painter-tool-btn:hover,
@@ -78,66 +83,179 @@
     color: var(--text-link);
 }
 
-.painter-size-control {
-    display: grid;
-    justify-items: center;
-    gap: 4px;
-    padding: 6px 0;
-    border-block: 1px solid var(--panel-border);
-    inline-size: 42px;
+.painter-overlay [hidden] { display: none; }
+.painter-overlay[aria-busy="true"] .painter-body { pointer-events: none; }
+.painter-overlay[aria-busy="true"] { cursor: progress; }
+
+.painter-tool-btn:is([data-tool="line"], [data-tool="mask"]) { margin-block-start: 6px; }
+.painter-colors { border-block-start: 1px solid var(--panel-border); }
+
+.painter-workspace {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
 }
 
-.painter-size-preview {
-    display: grid;
-    place-items: center;
-    inline-size: 24px;
-    block-size: 24px;
+.painter-top,
+.painter-settings,
+.painter-width,
+.painter-settings label,
+.painter-actions,
+.painter-save-group,
+.painter-segment,
+.painter-type-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
 }
 
-.painter-size-preview::before {
-    content: "";
-    inline-size: 4px;
-    block-size: 4px;
-    border-radius: 50%;
-    background: var(--text-link);
-    transform: scale(var(--painter-size-preview-scale, 1));
+.painter-top {
+    padding: 8px 12px;
+    gap: 12px;
+    border-block-end: 1px solid var(--panel-border-strong);
+    white-space: nowrap;
+    font-size: 13px;
 }
 
-.painter-size-slider,
+#painter-active-name { font-weight: 600; }
+
+.painter-settings {
+    flex: 1;
+    min-width: 0;
+    gap: 12px;
+    overflow-x: auto;
+    padding: 4px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-secondary);
+    scrollbar-width: thin;
+}
+
+.painter-settings > * { flex: none; }
+
+.painter-settings :is(input[type="number"], input[type="color"], select) {
+    box-sizing: border-box;
+    height: 30px;
+    padding: 0 5px;
+    font: inherit;
+    color: var(--text-primary);
+    background-color: var(--panel-input-bg);
+    border: 1px solid var(--panel-input-border);
+    border-radius: 6px;
+}
+
+.painter-settings select { cursor: pointer; }
+.painter-settings input[type="number"] { width: 64px; }
+.painter-settings input[type="color"] { width: 34px; padding: 1px; cursor: pointer; }
+.painter-settings input[type="color"]::-webkit-color-swatch-wrapper { padding: 2px; }
+.painter-settings input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 4px; }
+.painter-settings input[type="range"] { width: clamp(62px, 7vw, 114px); }
+.painter-settings input[type="range"],
 .hsb-slider {
     margin: 0;
     accent-color: var(--panel-primary-action-bg);
     cursor: pointer;
 }
 
-.painter-size-slider {
-    writing-mode: vertical-lr;
-    direction: rtl;
-    inline-size: 62px;
-    block-size: 20px;
+.painter-range output { min-width: 36px; text-align: right; color: var(--text-primary); }
+.painter-hint { font-size: 12px; }
+
+.painter-segment {
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
 }
 
-.painter-size-value {
-    color: var(--text-secondary);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
+.painter-segment button,
+#painter-save-options button {
+    font: inherit;
+    text-align: start;
+    padding: 5px 10px;
+    color: var(--text-primary);
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    cursor: pointer;
+}
+
+.painter-segment button:hover,
+#painter-save-options button:hover { background: var(--panel-control-hover-bg); }
+.painter-segment button { height: 24px; padding-block: 0; }
+.painter-segment [aria-pressed="true"] { background: var(--panel-active-bg); color: var(--text-link); }
+
+.painter-actions { margin-inline-start: auto; gap: 3px; }
+.painter-save-group { position: relative; gap: 0; margin-inline: 4px; }
+.painter-save-group:has(#painter-save-more:not([hidden])) #painter-save { border-radius: 8px 0 0 8px; }
+#painter-save-more {
+    width: 28px;
+    border-radius: 0 8px 8px 0;
+    border-inline-start-color: color-mix(in srgb, var(--panel-primary-action-text) 36%, transparent);
+}
+#painter-save,
+#painter-save-mask {
+    inline-size: auto;
+    padding: 0 12px;
+    font: inherit;
+    font-weight: 600;
+}
+
+#painter-save-options,
+.painter-type-actions {
+    position: absolute;
+    padding: 4px;
+    border-radius: 10px;
+    background: var(--painter-surface);
+    box-shadow: 0 4px 16px color-mix(in srgb, var(--text-primary) 16%, transparent);
+    border: 1px solid var(--panel-border);
+    z-index: 4;
+}
+
+#painter-save-options:not([hidden]) {
+    display: grid;
+    inset: calc(100% + 6px) 0 auto auto;
+    min-width: 144px;
+    max-width: calc(100vw - 90px);
+    white-space: normal;
+}
+
+#painter-save-options button { padding-block: 9px; }
+
+@media (max-width: 1300px) {
+    .painter-settings:has([data-for="fill"]:not([hidden])) { gap: 8px; }
+    .painter-settings:has([data-for="fill"]:not([hidden])) .painter-size-slider { display: none; }
+}
+
+@media (max-width: 1170px) {
+    .painter-top { flex-wrap: wrap; gap: 4px; padding: 5px 8px; }
+    .painter-settings { order: 1; flex-basis: 100%; }
+    .painter-actions .painter-btn { width: 30px; height: 32px; }
+    #painter-save, #painter-save-mask { width: auto; padding: 0 8px; }
+}
+
+@media (max-height: 600px) {
+    .painter-tool-btn { block-size: 41px; }
+}
+
+@media (max-width: 420px) {
+    .painter-settings { gap: 8px; }
+    .painter-settings input[type="range"] { width: 56px; }
+    .painter-settings input[type="number"] { width: 54px; }
+    .painter-hint { white-space: normal; max-inline-size: 170px; }
+    #painter-active-name { display: none; }
+    .painter-actions { justify-content: space-between; width: 100%; }
 }
 
 .painter-canvas-container {
     position: relative;
     flex: 1;
+    min-height: 0;
     min-width: 0;
     overflow: hidden;
     background-color: var(--painter-board-bg);
-    background-image:
-        radial-gradient(circle at 50% 42%, var(--painter-board-glow), transparent 42%),
-        linear-gradient(180deg, var(--painter-board-sheen), transparent 38%),
-        conic-gradient(from 45deg,
-            var(--painter-board-check-a) 0 25%,
-            var(--painter-board-check-b) 0 50%,
-            var(--painter-board-check-a) 0 75%,
-            var(--painter-board-check-b) 0);
-    background-size: 100% 100%, 100% 100%, var(--painter-board-check-size) var(--painter-board-check-size);
+    background-image: radial-gradient(circle at 50% 42%, var(--painter-board-glow), transparent 42%),
+        linear-gradient(180deg, var(--painter-board-sheen), transparent 38%);
+    cursor: crosshair;
 }
 
 .painter-layer {
@@ -147,14 +265,18 @@
     max-width: none;
     max-height: none;
     transform-origin: 0 0;
-    cursor: crosshair;
+    cursor: inherit;
 }
 
 .painter-composited > .painter-layer {
     will-change: transform;
 }
 
-.painter-source {
+.painter-source, .painter-alpha {
+    background: conic-gradient(from 45deg,
+        var(--painter-board-check-a) 0 25%, var(--painter-board-check-b) 0 50%,
+        var(--painter-board-check-a) 0 75%, var(--painter-board-check-b) 0);
+    background-size: var(--check-size) var(--check-size);
     box-shadow: 0 18px 48px rgba(0, 0, 0, 0.24);
 }
 
@@ -162,17 +284,51 @@
     display: none;
 }
 
-.painter-floating-actions {
+.painter-canvas-container[data-mode="text"] { cursor: text; }
+.painter-canvas-container.panning { cursor: grabbing; }
+
+.painter-cursor {
     position: absolute;
-    inset: 12px 12px auto auto;
-    display: flex;
-    gap: 4px;
-    padding: 4px;
-    border: 1px solid var(--panel-border-strong);
-    border-radius: 12px;
-    background: var(--painter-surface);
-    z-index: 3;
+    pointer-events: none;
+    z-index: 1;
+    top: 0;
+    left: 0;
+    box-sizing: border-box;
+    border-radius: 50%;
+    border: 1px solid white;
+    box-shadow: 0 0 0 1px black;
 }
+
+.painter-type {
+    position: absolute;
+    inset: 0 auto auto 0;
+    z-index: 1;
+    outline: 1px dashed var(--text-link);
+}
+
+/* Match the image-space text bounds instead of the app's auto-growing form fields. */
+#painter-text {
+    display: block;
+    --textarea-resize: none;
+    field-sizing: fixed;
+    overflow: hidden !important;
+    padding: 0 !important;
+    min-width: 0;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    outline: none;
+    font: 16px/1.2 sans-serif;
+    caret-color: currentColor;
+    white-space: pre;
+}
+
+.painter-type-actions { gap: 2px; padding: 2px; }
+.painter-type-actions .painter-btn { width: 32px; height: 32px; }
+#painter-text-move { cursor: move; }
 
 .painter-btn {
     inline-size: 36px;
@@ -193,7 +349,7 @@
     cursor: default;
 }
 
-.painter-overlay :is(button, input, canvas[tabindex]):focus-visible {
+.painter-overlay :is(button, input, select, canvas[tabindex]):focus-visible {
     outline: 2px solid var(--text-link);
     outline-offset: 2px;
 }
@@ -202,7 +358,7 @@
     display: grid;
     grid-template-columns: repeat(2, 22px);
     gap: 5px;
-    padding: 4px 0;
+    padding: 8px 0;
 }
 
 .painter-color-swatch {

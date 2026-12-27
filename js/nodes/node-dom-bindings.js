@@ -59,7 +59,7 @@ import {
 import { activateProtocolVariantDraft, getProtocolVariantDraftKey, saveProtocolVariantDraft } from './protocol-variant-drafts.js';
 import { getPrimaryImageImportMediaAssetReference } from '../features/execution/execution-data-utils.js';
 import { getSurfaceCoordinator } from '../features/ui/surface-coordinator.js';
-import { getImageEditGuideLabel, isUniversalInputNode } from './universal-input-policy.js';
+import { getImageEditGuideLabel, isUniversalInputNode, resolveImageGenerationInputContract } from './universal-input-policy.js';
 import { readImageSaveFilename } from './image-save-settings.js';
 import { bindImageMentionPicker } from '../features/ui/image-mention-picker.js';
 import {
@@ -379,6 +379,7 @@ export function createNodeDomBindingsApi({
         let changed = false;
         if (REFERENCE_IMAGE_NODE_TYPES.has(node.type)) referenceOverview.render(nodeId);
         if (node.type === 'ImageGenerate') {
+            updateImageGenerateMaskPortVisibility(nodeId);
             changed = syncImagePromptSource(nodeId) || changed;
             nodeResults.render(nodeId);
             renderImageNodeRunState(node);
@@ -2055,7 +2056,10 @@ ${escapeHtml(part)}</pre>
 
         const { model, providerId: selectedProviderId } = syncNodeProviderOptions(id, 'ImageGenerate');
         const provider = getResolvedProviderForModel(model, state.providers, selectedProviderId);
-        if ((!model || !provider) && resolutionSelect.dataset.boundDraft) return;
+        if ((!model || !provider) && resolutionSelect.dataset.boundDraft) {
+            updateImageGenerateMaskPortVisibility(id, model?.id || '', selectedProviderId);
+            return;
+        }
         const protocol = getImageDraftProtocol(model, provider);
         const variantId = imageVariantId(model, protocol);
         const draft = switchImageGenerationDraft(state.nodes.get(id), documentRef, {
@@ -2075,9 +2079,6 @@ ${escapeHtml(part)}</pre>
         }
         const search = documentRef.getElementById(`${id}-search`);
         if (search) search.checked = draft.search === true;
-        const isOpenAiModel = protocol === 'openai';
-        const isTtapiOpenAiModel = protocol === 'ttapi-openai';
-        const usesOpenAiImageControls = isOpenAiModel || isTtapiOpenAiModel;
         const isNewApiAsyncImage = protocol === 'newapi-image-async';
         updateImageGenerateAspectAvailability(id, protocol, controls.aspect, variantId);
         if (conflicts.aspect) {
@@ -2085,7 +2086,7 @@ ${escapeHtml(part)}</pre>
             aspectSelect.disabled = false;
         }
         syncImageParameterControls(documentRef, id, protocol, variantId, model, draft, provider);
-        updateImageGenerateMaskPortVisibility(id, usesOpenAiImageControls && (protocol !== 'openai' || getOpenAiImageCapabilities(imageVariantId(model))?.maxReferences !== 0));
+        updateImageGenerateMaskPortVisibility(id, model?.id || '', selectedProviderId);
         updateImageGenerateAsyncFieldsVisibility(id, isNewApiAsyncImage);
         documentRef.getElementById(`${id}-search-field`)?.classList.toggle('hidden', !supportsImageWebSearch(protocol, variantId));
         updateImageGenerateCustomResolutionVisibility(id);
@@ -2127,6 +2128,7 @@ ${escapeHtml(part)}</pre>
             editGuidePortLabel.textContent = editGuide;
             editGuidePort.title = editGuide;
             editGuidePort.setAttribute('aria-label', `连接输入端口：${editGuide}`);
+            updateImageGenerateMaskPortVisibility(id, model.id, provider.id);
         }
         for (const [key, parameter] of Object.entries(extra?.parameters || {})) {
             const control = documentRef.getElementById(`${id}-param-${parameter.id || key}`);
@@ -2158,9 +2160,15 @@ ${escapeHtml(part)}</pre>
         aspectSelect.title = control.title;
     }
 
-    function updateImageGenerateMaskPortVisibility(id, shouldShow) {
-        const maskPort = documentRef.querySelector(`.node-port[data-node-id="${id}"][data-port="mask"][data-direction="input"]`);
+    function updateImageGenerateMaskPortVisibility(id, apiConfigId, providerId) {
+        const node = state.nodes.get(id);
+        const maskPort = node?.el?.querySelector('.node-port.input[data-port="mask"]');
         if (!maskPort) return;
+        // Model controls can change before their selection is copied back into the node.
+        const contract = resolveImageGenerationInputContract(state, apiConfigId == null ? node : { apiConfigId, providerId });
+        const supported = node.data?.protocolParams?.edit_guide === 'markup' ? contract.supportsMarkup : contract.supportsMask;
+        // Keep an existing wire reachable after a model switch so the user can disconnect it.
+        const shouldShow = supported || state.connections.some(edge => edge.to.nodeId === id && edge.to.port === 'mask');
         const wasHidden = maskPort.classList.contains('hidden');
         maskPort.classList.toggle('hidden', !shouldShow);
         maskPort.setAttribute('aria-hidden', shouldShow ? 'false' : 'true');
