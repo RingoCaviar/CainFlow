@@ -6,7 +6,6 @@ import { confirmAction } from '../ui/app-dialogs.js';
 import { AUTO_UPDATE_CHECK_DISABLED } from '../../core/constants.js';
 import { createSystemNotificationService } from '../../services/system-notification-service.js';
 import { videoTimeoutMinutesToSeconds } from '../execution/async-media-execution.js';
-import { getPromptAgentCacheUsage } from '../prompt-agent/prompt-agent-cache-usage.js';
 import { getAvailablePromptAgentModels } from '../prompt-agent/prompt-agent-model.js';
 import { getModelProviders } from '../execution/provider-request-utils.js';
 import { createPromptAgentModelMenus } from '../prompt-agent/prompt-agent-model-menu.js';
@@ -21,6 +20,15 @@ import {
     migrateLegacyBrowserStorage,
     scanLegacyBrowserStorage
 } from '../../services/browser-storage-migration.js';
+
+const cacheMegabytes = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
+
+function formatCacheSize(bytes) {
+    if (!Number.isFinite(bytes) || bytes < 0) return '暂时读不到';
+    const megabytes = bytes / (1024 * 1024);
+    if (megabytes > 0 && megabytes < 0.01) return '< 0.01 MB';
+    return `${cacheMegabytes.format(megabytes)} MB`;
+}
 
 export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = createSystemNotificationService() }) {
     const {
@@ -44,7 +52,6 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
         applyCanvasUiSetting,
         fitNodeToContent,
         getActiveWorkflowId = () => '',
-        getPromptAgentCacheState = () => null,
         documentRef,
         windowRef,
         localStorageRef,
@@ -1185,57 +1192,15 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
         }
     }
 
-    function formatMB(bytes) {
-        return `${(Math.max(0, bytes) / (1024 * 1024)).toFixed(2)} MB`;
-    }
-
-    function updateAgentCacheUsage(force = false) {
-        const sidebar = documentRef.getElementById('cache-sidebar');
-        if (!force && sidebar && !sidebar.classList?.contains('active')) return;
-        const display = documentRef.getElementById('usage-agent');
-        if (!display) return;
-        const current = documentRef.getElementById('usage-agent-current');
-        const detail = documentRef.getElementById('usage-agent-detail');
-        const context = documentRef.getElementById('usage-agent-context');
-        const formatBytes = (bytes) => bytes < 1024 ? `${bytes} B`
-            : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : formatMB(bytes);
-        try {
-            const { total, current: active } = getPromptAgentCacheUsage(getPromptAgentCacheState() || {});
-            display.textContent = formatBytes(total.bytes);
-            if (current) current.textContent = formatBytes(active.bytes);
-            if (detail) detail.textContent = `${total.workflowCount} 个场景 · ${total.messageCount} 条消息 · ${total.referenceCount} 张参考图 · ${total.resultCount} 张生成图`;
-            if (context) context.textContent = `上下文 ${active.activeMessageCount} 条 · 归档 ${active.archivedMessageCount} 条 · 摘要 ${active.summaryCount} 份`;
-        } catch {
-            display.textContent = '暂时无法统计';
-            if (current) current.textContent = '—';
-            if (detail) detail.textContent = '重新打开缓存面板可重试。';
-            if (context) context.textContent = '';
-        }
-    }
-
     let pendingCacheUsage = null;
     let pendingCacheUsageWorkflowId = '';
     let cacheUsageRevision = 0;
     async function updateCacheUsage(force = false) {
         const cacheSidebar = documentRef.getElementById('cache-sidebar');
         if (!force && cacheSidebar && !cacheSidebar.classList?.contains('active')) return;
-        // Local Agent state is current even while the separate disk audit is
-        // pending or unavailable. Updating it never triggers a storage write.
-        updateAgentCacheUsage(force);
         const workflowId = getActiveWorkflowId();
         if (pendingCacheUsage && !force && pendingCacheUsageWorkflowId === workflowId) return pendingCacheUsage;
         const display = documentRef.getElementById('cache-size-display');
-        const historyEl = documentRef.getElementById('usage-history');
-        const workflowMediaEl = documentRef.getElementById('usage-workflow-media');
-        const importMediaEl = documentRef.getElementById('usage-import-media');
-        const allWorkflowsEl = documentRef.getElementById('usage-all-workflows');
-        const undoMediaEl = documentRef.getElementById('usage-undo-media');
-        const undoMediaRow = documentRef.getElementById('usage-undo-row');
-        const unreferencedMediaEl = documentRef.getElementById('usage-unreferenced-media');
-        const otherMediaEl = documentRef.getElementById('usage-other-media');
-        const thumbnailMediaEl = documentRef.getElementById('usage-thumbnail-media');
-        const operationMediaEl = documentRef.getElementById('usage-operation-media');
-        const localEl = documentRef.getElementById('usage-local');
         if (!display) return;
 
         const revision = ++cacheUsageRevision;
@@ -1251,40 +1216,10 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const stats = await response.json();
                 if (revision !== cacheUsageRevision || workflowId !== getActiveWorkflowId()) return;
-                const localBytes = Number(stats.documentBytes || 0);
-                const totalBytes = Number(stats.actualMediaBytes || 0);
-                const distribution = stats.mediaReferenceDistribution || {};
-                const physical = stats.mediaPhysicalBreakdown || {};
-                const formatReference = (ownerType) => {
-                    const item = distribution[ownerType] || {};
-                    return `${Number(item.assets || 0)} 项 · ${formatMB(Number(item.bytes || 0))}`;
-                };
-                const formatPhysical = (reason) => {
-                    const item = physical[reason] || {};
-                    return `${Number(item.assets || 0)} 项 · ${formatMB(Number(item.bytes || 0))}`;
-                };
-
-                display.textContent = formatMB(totalBytes);
-                if (workflowMediaEl) workflowMediaEl.textContent = formatReference('workflow-node');
-                if (importMediaEl) importMediaEl.textContent = formatReference('workflow-import');
-                if (allWorkflowsEl) allWorkflowsEl.textContent = formatPhysical('workflows');
-                if (undoMediaEl) undoMediaEl.textContent = formatPhysical('undo');
-                const undoPending = documentRef.getElementById('usage-undo-pending');
-                if (undoPending) {
-                    undoPending.textContent = stats.undoSession?.pendingCount ? `已释放引用 · ${stats.undoSession.pendingCount} 项待清理` : '无待清理';
-                    undoPending.title = stats.undoSession?.pendingReasons?.includes('cleanup-failed-retry') ? '文件删除失败，将在后续维护或启动时重试' : '仍须通过完整性及安全回收检查，释放引用不等于文件已删除';
-                }
-                if (undoMediaRow) undoMediaRow.style.display = Number(physical.undo?.assets || 0) > 0 ? '' : 'none';
-                if (unreferencedMediaEl) unreferencedMediaEl.textContent = formatPhysical('unreferenced');
-                if (otherMediaEl) otherMediaEl.textContent = formatPhysical('other');
-                if (historyEl) historyEl.textContent = formatReference('history');
-                if (thumbnailMediaEl) thumbnailMediaEl.textContent = formatReference('history-thumbnail');
-                if (operationMediaEl) operationMediaEl.textContent = physical.operations
-                    ? formatPhysical('operations') : formatReference('workflow-operation');
-                if (localEl) localEl.textContent = formatMB(localBytes);
+                display.textContent = formatCacheSize(stats.actualMediaBytes);
             } catch (error) {
                 if (revision !== cacheUsageRevision || workflowId !== getActiveWorkflowId()) return;
-                display.textContent = '获取失败';
+                display.textContent = '暂时读不到';
                 console.error('Cache audit failed:', error);
             }
         })();
@@ -1298,7 +1233,6 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
         playNotificationSound,
         renderGeneralSettings,
         updateImageSaveWarnings,
-        updateAgentCacheUsage,
         updateCacheUsage
     };
 }

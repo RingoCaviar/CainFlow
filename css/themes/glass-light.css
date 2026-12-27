@@ -461,64 +461,6 @@ html[data-app-theme="glass-light"] .image-resize-mode-btn.active {
     box-shadow: none;
 }
 
-html[data-app-theme="glass-light"] #cache-sidebar .cache-drawer-content {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-}
-
-html[data-app-theme="glass-light"] #cache-sidebar .cache-info-card,
-html[data-app-theme="glass-light"] #cache-sidebar .cache-item,
-html[data-app-theme="glass-light"] #cache-sidebar .cache-action-note {
-    border: 1px solid var(--cache-card-border);
-    border-radius: var(--cache-card-radius);
-    background:
-        linear-gradient(145deg, rgba(255, 255, 255, 0.68), rgba(255, 255, 255, 0.36)),
-        var(--cache-card-bg);
-    box-shadow: var(--cache-card-shadow);
-    backdrop-filter: blur(20px) saturate(1.24);
-    -webkit-backdrop-filter: blur(20px) saturate(1.24);
-}
-
-html[data-app-theme="glass-light"] #cache-sidebar .cache-info-card {
-    padding: 24px;
-}
-
-html[data-app-theme="glass-light"] #cache-sidebar .cache-breakdown {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin-top: 0;
-    background: transparent !important;
-    box-shadow: none;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-}
-
-html[data-app-theme="glass-light"] #cache-sidebar .cache-item {
-    padding: 12px 14px;
-    border-bottom: 1px solid var(--cache-card-border);
-}
-
-html[data-app-theme="glass-light"] #cache-sidebar .cache-item:last-child {
-    border-bottom: 1px solid var(--cache-card-border);
-}
-
-html[data-app-theme="glass-light"] #cache-sidebar .cache-section-actions {
-    margin-top: 0;
-    padding-top: 14px;
-    border-top-color: var(--cache-row-border);
-}
-
-html[data-app-theme="glass-light"] #cache-sidebar .cache-action-note {
-    padding: 12px 14px;
-    margin-top: 14px;
-}
-
-html[data-app-theme="glass-light"] #cache-sidebar .cache-action-btn {
-    border-radius: var(--cache-card-radius);
-}
-
 html[data-app-theme="glass-light"] .prompt-library-panel,
 html[data-app-theme="glass-light"] .prompt-import-panel,
 html[data-app-theme="glass-light"] .history-fullscreen-panel {

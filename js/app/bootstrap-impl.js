@@ -327,7 +327,6 @@ const {
     mediaAssetExists,
     deleteImageAsset,
     deleteImageImportAsset,
-    clearImageImportAssets,
     clearImageAssets,
     clearOrphanedNodeAssets,
     referenceMediaAsset,
@@ -347,7 +346,6 @@ const {
     getHistoryImageBlob,
     updateHistoryThumb,
     clearHistory,
-    clearOrphanedHistoryAssets,
     trimHistoryCache,
     deleteHistoryEntry
 } = indexedDbApi;
@@ -1608,7 +1606,6 @@ const promptAgentController = createPromptAgentController({
     onStateChange: () => {
         workflowManagerApi.markActiveWorkflowDirty();
         scheduleSave({ dirty: false });
-        settingsControllerApi?.updateAgentCacheUsage();
     }
 });
 registry.promptAgentController = promptAgentController;
@@ -2534,7 +2531,6 @@ const workflowManagerApi = createWorkflowManagerApi({
         registry.imageGenerationRevisionApi?.observeAll({ initialize: true });
         const tab = (state.workflowTabs || []).find((candidate) => candidate.workflowId === workflow?.workflowId);
         promptAgentController.restoreWorkflow(tab?.data?.promptAgent || null);
-        settingsControllerApi?.updateAgentCacheUsage();
         setTimeout(() => offerRetiredSaveNodeCleanup({ reset: true }), 0);
     },
     getPromptAgentState: () => promptAgentController.snapshotWorkflow(),
@@ -2631,11 +2627,6 @@ settingsFeature = createSettingsFeature({
     applyCanvasUiSetting,
     fitNodeToContent,
     getActiveWorkflowId: () => workflowManagerApi.getActiveWorkflowId(),
-    getPromptAgentCacheState: () => ({
-        workflows: state.workflowTabs || [],
-        activeWorkflowId: workflowManagerApi.getActiveWorkflowId(),
-        activeConversation: promptAgentController.snapshotWorkflow()
-    }),
     floatingNoticesApi: getFloatingNoticesApi(),
     refreshImageGenerateNodes,
     refreshVideoGenerateNodes,
@@ -2715,20 +2706,9 @@ uiFeature = createUiFeature({
     panelManager,
     settingsModal,
     dbName: DB_NAME,
-    openDB,
-    storeHistoryName: STORE_HISTORY,
-    storeAssetsName: STORE_ASSETS,
     clearHistory,
-    clearImageAssets,
-    clearImageImportAssets,
-    clearOrphanedHistoryAssets,
-    clearOrphanedNodeAssets,
-    collectRetainedNodeAssetIds,
+    clearUndoStack: () => getSessionManagerApi().clearUndoStack(),
     refreshRecoverableMediaNodes: () => mediaControllerApi?.refreshAllRecoverableMediaNodes?.({ cascade: true }),
-    getIntegrityWorkflows: () => {
-        const workflow = workflowManagerApi.getActiveWorkflowSnapshot?.();
-        return workflow ? [workflow] : [];
-    },
     getActiveWorkflowId: () => workflowManagerApi.getActiveWorkflowId?.() || '',
     getActiveWorkflowName: () => workflowManagerApi.getActiveWorkflowName?.() || '',
     handleMissingMediaAction: (request) => handleMissingMediaAction(request),
@@ -2777,25 +2757,6 @@ function initFeatureModules() {
     });
     promptAgentController.init();
     uiFeature.initCache();
-    if (globalThis.__cainflowDesktop?.canvasJumpLists) {
-        const noticeId = 'windows-canvas-jumplists';
-        const dismissKey = 'windows-canvas-jumplists-notice-dismissed';
-        getFloatingNoticesApi().upsertNotice({
-            id: noticeId,
-            title: '检查旧版 Canvas 的任务栏残留',
-            meta: '如果 Windows 任务栏出现卡顿，可以检查旧版测试留下的菜单文件，再选择是否备份并清理。',
-            dismissible: true,
-            dismissStorageKey: dismissKey,
-            actions: [{ label: '检查残留', onClick: () => {
-                if (!document.getElementById('cache-sidebar').classList.contains('active')) {
-                    document.getElementById('btn-toggle-cache').click();
-                }
-                document.querySelector('#canvas-jumplists [data-scan]').click();
-                diskStorage.setItem(dismissKey, 'true');
-                getFloatingNoticesApi().hideNotice(noticeId);
-            } }]
-        });
-    }
 }
 
 // ===== 通用工具 =====

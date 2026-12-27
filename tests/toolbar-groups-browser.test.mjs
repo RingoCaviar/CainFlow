@@ -255,6 +255,24 @@ test('canvas toolbar keeps action groups together across themes and wrapped widt
                 assert.ok(layout.every((group, index) => index === 0 || group.top >= layout[index - 1].top), `${theme} at ${width}px reordered groups`);
                 if (width === 1100) assert.ok(layout.every(group => group.top === layout[0].top), `${theme} should fit the unified toolbar on one row`);
             }
+            await evaluate("document.querySelector('#toolbar-workflow-more summary').click()");
+            await waitFor("getComputedStyle(document.querySelector('.toolbar-more-menu')).opacity === '1'");
+            const icons = await evaluate(`[...document.querySelectorAll('.toolbar-more-menu button')].map(button => {
+                const svg = button.querySelector(':scope > svg');
+                const ref = svg?.querySelector('use')?.getAttribute('href');
+                const rect = svg?.getBoundingClientRect();
+                return { ref, drawn: ref && document.querySelector(ref)?.childElementCount > 0,
+                    width: rect?.width, inset: rect?.left - button.getBoundingClientRect().left,
+                    decorative: svg?.getAttribute('aria-hidden'), label: button.textContent.trim() };
+            })`);
+            assert.equal(icons.length, 10);
+            assert.equal(new Set(icons.map(icon => icon.ref)).size, icons.length);
+            for (const icon of icons) {
+                assert.ok(icon.drawn && icon.label && icon.decorative === 'true', `${theme}: ${JSON.stringify(icon)}`);
+                assert.equal(icon.width, 18, `${theme}: ${icon.label}`);
+                assert.equal(icon.inset, icons[0].inset, `${theme}: ${icon.label}`);
+            }
+            await evaluate("document.querySelector('#toolbar-workflow-more summary').click()");
         }
 
         assert.equal(await evaluate("document.querySelector('#side-bar, #btn-undo, #btn-redo') === null"), true);

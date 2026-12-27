@@ -47,7 +47,7 @@ test('an import without a durable remote source requires a local file', () => {
     assert.equal(model.items[0].recoverable, false);
 });
 
-test('compact drawer omits scan controls and keeps recovery and safety notices visible', () => {
+test('drawer only shows actionable missing files and check failures', () => {
     class Element {
         constructor(tag, ownerDocument) { this.tag = tag; this.ownerDocument = ownerDocument; this.children = []; this.className = ''; this.textContent = ''; this.listeners = {}; this.classList = { add: (name) => { this.className += ` ${name}`; } }; }
         appendChild(child) { this.children.push(child); return child; }
@@ -66,14 +66,17 @@ test('compact drawer omits scan controls and keeps recovery and safety notices v
     const labels = all.map((item) => item.textContent).join('|');
     assert.doesNotMatch(labels, /刷新|暂停扫描|扫描一步|导出脱敏诊断|物理回收正常/);
     assert.equal(all.some((item) => item.className.includes('integrity-status-card')), false);
-    assert.match(all.map((item) => item.textContent).join('|'), /第 1 项/);
-    assert.match(all.map((item) => item.textContent).join('|'), /第 2 项/);
-    assert.ok(all.some((item) => item.textContent === '确认批量恢复'));
-    assert.ok(all.some((item) => item.textContent === '确认移除'));
+    assert.match(labels, /图片生成/);
+    assert.match(labels, /第 1 张图片/);
+    assert.match(labels, /第 2 张图片/);
+    assert.ok(all.some((item) => item.textContent === '恢复 2 个文件'));
+    assert.ok(all.some((item) => item.textContent === '移除这项'));
     renderMediaIntegrityDrawer(root, { model: { ...model, state: 'gc_suspended', paused: true }, error: '连接失败' });
     const compactMessages = root.children.map((item) => item.textContent).join('|');
-    assert.match(compactMessages, /媒体回收已暂停/);
-    assert.match(compactMessages, /连接失败/);
+    assert.doesNotMatch(compactMessages, /媒体回收/);
+    assert.match(compactMessages, /重新打开面板/);
+    renderMediaIntegrityDrawer(root, { model: buildIntegrityDrawerModel({ safety }), error: '' });
+    assert.equal(root.children.length, 0);
 });
 
 test('monitor refreshes backend state and can be stopped with no save lock', async () => {
@@ -299,7 +302,7 @@ test('controller pauses, resumes and retries through bounded backend scans', asy
             if (url.endsWith('safety-status')) return { ok: true, json: async () => ({ safety }) };
             if (url.endsWith('integrity-report')) return { ok: true, json: async () => ({ report: null }) };
             return { ok: true, json: async () => ({ success: true, complete: false, checkpoint: { cutoffRevision: 3 } }) };
-        }, getWorkflows: () => [{ workflowId: 'workflow-a' }]
+        }
     });
     await controller.load();
     controller.pause();
@@ -322,4 +325,19 @@ test('action failure and version conflict remain visible while save stays unbloc
     await controller.runMissingAction('remove', {}, {});
     assert.match(controller.getState().error, /版本已变化/);
     assert.equal(controller.getState().model.editingBlocked, false);
+});
+
+test('manual cleanup waits for the startup check to finish without a second click', async () => {
+    let polls = 0;
+    const controller = createMediaIntegrityDrawerController({
+        fetchRef: async url => {
+            if (url.endsWith('integrity-report')) return new Response('', { status: 404 });
+            assert.ok(url.endsWith('safety-status'));
+            const pending = ++polls === 1;
+            return Response.json({ safety: { state: pending ? 'scanning' : 'healthy', backgroundScanPending: pending } });
+        }
+    });
+    const result = await controller.refresh({ recheck: true });
+    assert.equal(result.safety.state, 'healthy');
+    assert.equal(polls, 2);
 });

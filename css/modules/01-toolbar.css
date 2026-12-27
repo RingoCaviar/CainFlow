@@ -215,10 +215,25 @@ body.workspace-mode-conversation #toolbar .toolbar-action-group {
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
 }
 
+.menu-action-icon {
+    display: block;
+    width: 18px;
+    height: 18px;
+    flex: 0 0 18px;
+    pointer-events: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
 #toolbar .toolbar-more-menu .btn {
+    gap: 9px;
     justify-content: flex-start;
     width: 100%;
     color: var(--text-primary);
+}
+
+#toolbar .toolbar-more-menu .btn:not(:focus-visible) {
+    box-shadow: none;
 }
 
 #toolbar .toolbar-global-group {

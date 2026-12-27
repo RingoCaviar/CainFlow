@@ -178,8 +178,8 @@ export function createSessionManagerApi({
         const snapshots = [...state.undoStack.splice(0), ...getRedoStack().splice(0)].flatMap((raw) => {
             try { return [JSON.parse(raw)]; } catch { return []; }
         });
-        void releaseLegacySnapshotMediaOwners(snapshots);
         updateHistoryButtons();
+        return releaseLegacySnapshotMediaOwners(snapshots);
     }
 
     function getStringStorageBytes(value) {
@@ -510,6 +510,7 @@ export function createSessionManagerApi({
         const redoButton = documentRef.getElementById('btn-redo');
         if (undoButton) undoButton.disabled = Boolean(historyTransition) || state.undoStack.length === 0;
         if (redoButton) redoButton.disabled = Boolean(historyTransition) || getRedoStack().length === 0;
+        documentRef.dispatchEvent?.(new Event('cainflow:undo-records-changed'));
     }
 
     function collectActiveNodeAssetIds() {

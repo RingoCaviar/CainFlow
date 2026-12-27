@@ -684,7 +684,7 @@
     "tests/project-io-large-session.test.mjs": {"tier": "fast", "groups": ["workflow"]},
     "tests/prompt-agent-body.test.mjs": {"tier": "fast", "groups": ["agent"]},
     "tests/prompt-agent-browser.test.mjs": {"tier": "browser", "groups": ["agent"]},
-    "tests/prompt-agent-cache-browser.test.mjs": {"tier": "browser", "groups": ["agent", "media"]},
+    "tests/cache-cleanup-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "canvas"], "sources": ["index.html", "backend/routes/storage_routes.py", "css/modules/01-toolbar.css", "js/features/persistence/session-manager.js", "js/app/bootstrap/ui-bootstrap.js", "js/features/ui/ui-controller.js", "js/features/settings/general-settings.js", "css/features/panels.css", "css/modules/13-drawers-history-log.css", "css/themes/glass-light.css", "css/themes/glass-dark.css"]},
     "tests/prompt-agent-cache-usage.test.mjs": {"tier": "fast", "groups": ["agent", "media"]},
     "tests/prompt-agent-canvas-app-browser.test.mjs": {"tier": "browser", "groups": ["agent", "canvas"], "sources": ["js/features/prompt-agent/prompt-agent-canvas-ui.js", "js/features/prompt-agent/prompt-agent-canvas-adapter.js"]},
     "tests/prompt-agent-canvas-batch.test.mjs": {"tier": "fast", "groups": ["agent", "canvas"]},

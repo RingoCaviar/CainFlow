@@ -99,6 +99,43 @@
 <body>
     <!-- SVG Sprite for efficient icons -->
     <svg style="display: none;">
+        <symbol id="icon-arrange-nodes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2.5" y="9" width="6" height="6" rx="1.2"/>
+            <rect x="15.5" y="3" width="6" height="6" rx="1.2"/>
+            <rect x="15.5" y="15" width="6" height="6" rx="1.2"/>
+            <path d="M8.5 12H12m3.5-6H12v12h3.5"/>
+        </symbol>
+        <symbol id="icon-workflow-fragment" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 5h5a2.5 2.5 0 1 1 5 0h5v5a2.5 2.5 0 1 1 0 5v5h-5a2.5 2.5 0 1 0-5 0H4v-5a2.5 2.5 0 1 0 0-5z"/>
+        </symbol>
+        <symbol id="icon-snapshot-camera" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 8a1.5 1.5 0 0 1 1.5-1.5H8l1.8-3h4.4l1.8 3h3.5A1.5 1.5 0 0 1 21 8v10.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>
+            <circle cx="12" cy="13" r="3.5"/>
+        </symbol>
+        <symbol id="icon-broom" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m20.5 3.5-7.4 7.4M10.5 8.5l5 5-2.4 2.4-5-5zM8.1 10.9c-2.5 1.3-3.9 3.6-5.1 6.3 2.6 2.2 5.9 3.3 9.3 3.3l.8-4.6M7 19.3l1.8-3.1"/>
+        </symbol>
+        <symbol id="icon-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 7.5A8.5 8.5 0 1 0 20.3 16M20 3v5h-5"/>
+        </symbol>
+        <symbol id="icon-folder-add" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 7V5.5A1.5 1.5 0 0 1 4.5 4h5l2 3h8A1.5 1.5 0 0 1 21 8.5v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5zM12 10v7m-3.5-3.5h7"/>
+        </symbol>
+        <symbol id="icon-close-other-tabs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 4h10.5A1.5 1.5 0 0 1 21 5.5V16"/>
+            <rect x="3" y="8" width="14" height="12" rx="1.5"/>
+            <path d="m8 12 4 4m0-4-4 4"/>
+        </symbol>
+        <symbol id="icon-cached-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="2"/>
+            <circle cx="8" cy="9" r="1.3"/>
+            <path d="m4 18 5.5-5.5 3.5 3.5 3.5-4 4 4"/>
+        </symbol>
+        <symbol id="icon-temporary-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13 3H5.5A1.5 1.5 0 0 0 4 4.5v15A1.5 1.5 0 0 0 5.5 21H11m2-18 5 5h-5zM8 11h3"/>
+            <circle cx="17" cy="16" r="4.5"/>
+            <path d="M17 13.8v2.6l1.6 1"/>
+        </symbol>
         <symbol id="icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round">
             <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -274,24 +311,18 @@
                     <summary class="btn btn-ghost" aria-label="更多工具">更多 <span aria-hidden="true">▾</span></summary>
                     <div class="toolbar-more-menu">
                         <span class="toolbar-menu-heading">画布工具</span>
-                        <button id="btn-auto-arrange" class="btn btn-ghost" type="button" title="自动整理节点">整理节点</button>
-                        <button id="btn-prompt-library" class="btn btn-ghost" type="button" title="打开提示词库"><svg class="icon-sm"><use href="#icon-prompt-library" /></svg>提示词库</button>
-                        <button id="btn-blueprint-library" class="btn btn-ghost" type="button" title="打开工作流片段库">工作流片段</button>
-                        <button id="btn-workflow-snapshots" class="btn btn-ghost" type="button">工作流快照</button>
+                        <button id="btn-auto-arrange" class="btn btn-ghost" type="button" title="自动整理节点"><svg class="menu-action-icon" aria-hidden="true" focusable="false"><use href="#icon-arrange-nodes"/></svg>整理节点</button>
+                        <button id="btn-prompt-library" class="btn btn-ghost" type="button" title="打开提示词库"><svg class="menu-action-icon" aria-hidden="true" focusable="false"><use href="#icon-prompt-library"/></svg>提示词库</button>
+                        <button id="btn-blueprint-library" class="btn btn-ghost" type="button" title="打开工作流片段库"><svg class="menu-action-icon" aria-hidden="true" focusable="false"><use href="#icon-workflow-fragment"/></svg>工作流片段</button>
+                        <button id="btn-workflow-snapshots" class="btn btn-ghost" type="button"><svg class="menu-action-icon" aria-hidden="true" focusable="false"><use href="#icon-snapshot-camera"/></svg>工作流快照</button>
                         <span class="toolbar-menu-heading">资源与记录</span>
-                        <button id="btn-toggle-cache" class="btn btn-ghost" type="button" title="缓存管理">缓存管理</button>
-                        <button id="btn-toggle-statistics" class="btn btn-ghost" type="button" title="今日请求统计"><svg class="icon-sm"><use href="#icon-statistics" /></svg>请求统计</button>
-                        <button id="btn-logs" class="btn btn-ghost" type="button" title="执行日志"><svg class="icon-sm"><use href="#icon-logs" /></svg>执行日志</button>
+                        <button id="btn-toggle-cache" class="btn btn-ghost" type="button" title="清理缓存"><svg class="menu-action-icon" aria-hidden="true" focusable="false"><use href="#icon-broom"/></svg>清理缓存</button>
+                        <button id="btn-toggle-statistics" class="btn btn-ghost" type="button" title="今日请求统计"><svg class="menu-action-icon" aria-hidden="true" focusable="false"><use href="#icon-statistics"/></svg>请求统计</button>
+                        <button id="btn-logs" class="btn btn-ghost" type="button" title="执行日志"><svg class="menu-action-icon" aria-hidden="true" focusable="false"><use href="#icon-logs"/></svg>执行日志</button>
                         <span class="toolbar-menu-heading">帮助与维护</span>
-                        <button id="btn-help" class="btn btn-ghost" type="button" title="操作帮助与快捷键"><svg class="icon-sm"><use href="#icon-help" /></svg>帮助与快捷键</button>
-                <button id="btn-hard-reload" class="btn btn-ghost" type="button" title="强制刷新 (Ctrl+F5)" aria-label="强制刷新">
-                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                        <path d="M21 3v6h-6" />
-                    </svg>
-                    强制刷新
-                </button>
-                        <button id="btn-clear" class="btn btn-ghost toolbar-menu-danger" type="button" title="清除画布"><svg class="icon-sm"><use href="#icon-trash" /></svg>清除画布</button>
+                        <button id="btn-help" class="btn btn-ghost" type="button" title="操作帮助与快捷键"><svg class="menu-action-icon" aria-hidden="true" focusable="false"><use href="#icon-help"/></svg>帮助与快捷键</button>
+                        <button id="btn-hard-reload" class="btn btn-ghost" type="button" aria-label="强制刷新" title="强制刷新 (Ctrl+F5)"><svg class="menu-action-icon" aria-hidden="true" focusable="false"><use href="#icon-refresh"/></svg>强制刷新</button>
+                        <button id="btn-clear" class="btn btn-ghost toolbar-menu-danger" type="button" title="清除画布"><svg class="menu-action-icon" aria-hidden="true" focusable="false"><use href="#icon-trash"/></svg>清除画布</button>
                     </div>
                 </details>
                 <div class="theme-menu-shell">
@@ -945,9 +976,9 @@
                 <details id="workflow-header-more" class="workflow-header-more">
                     <summary class="icon-btn" title="更多工作流操作" aria-label="更多工作流操作">⋯</summary>
                     <div class="workflow-header-menu">
-                        <button id="btn-new-workflow-folder" type="button">新建文件夹</button>
-                        <button id="btn-close-other-workflows" type="button">关闭其他工作流</button>
-                        <button id="btn-workflow-batch" type="button">批量管理</button>
+                        <button id="btn-new-workflow-folder" type="button"><svg class="menu-action-icon" aria-hidden="true" focusable="false"><use href="#icon-folder-add"/></svg>新建文件夹</button>
+                        <button id="btn-close-other-workflows" type="button"><svg class="menu-action-icon" aria-hidden="true" focusable="false"><use href="#icon-close-other-tabs"/></svg>关闭其他工作流</button>
+                        <button id="btn-workflow-batch" type="button"><svg class="menu-action-icon" aria-hidden="true" focusable="false"><use href="#icon-check-square"/></svg><span id="workflow-batch-label">批量管理</span></button>
                     </div>
                 </details>
                 <button id="btn-close-workflow" class="icon-btn" title="关闭">
@@ -974,148 +1005,43 @@
     </div>
 
     <!-- Cache Sidebar -->
-    <div id="cache-sidebar" class="drawer drawer-left">
+    <div id="cache-sidebar" class="drawer drawer-left" role="region" aria-labelledby="cache-panel-title">
         <div class="drawer-header">
             <div class="header-left">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M21 8v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8" />
-                    <path d="M21 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v2" />
-                    <path d="M3 12h18" />
-                </svg>
-                <h3>缓存管理</h3>
+                <svg class="cache-title-icon" aria-hidden="true" focusable="false"><use href="#icon-broom"/></svg>
+                <h3 id="cache-panel-title">清理缓存</h3>
             </div>
-            <div class="header-right">
-                <button id="btn-close-cache" class="icon-btn" title="关闭">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                        stroke-linecap="round" stroke-linejoin="round">
-                        <line x1="18" y1="6" x2="6" y2="18"></line>
-                        <line x1="6" y1="6" x2="18" y2="18"></line>
-                    </svg>
-                </button>
-            </div>
+            <button type="button" id="btn-close-cache" class="icon-btn" aria-label="关闭清理缓存" title="关闭">
+                <svg class="icon-sm" aria-hidden="true" focusable="false"><use href="#icon-close"/></svg>
+            </button>
         </div>
         <div class="drawer-content cache-drawer-content">
-            <section id="canvas-jumplists" hidden>
-                <div class="cache-info-card">
-                    <h4>Windows 任务栏跳转列表</h4>
-                    <p class="cache-metric-hint">旧版 Canvas 测试可能留下任务栏菜单文件。检查当前账户，查看可移入备份的条目。</p>
-                    <button type="button" class="btn btn-ghost" data-scan>检查残留</button>
-                    <button type="button" class="btn btn-ghost" data-clean disabled>备份并清理</button>
-                    <p role="status" class="cache-metric-hint" data-result></p>
-                </div>
+            <p class="cache-usage-line"><span>本地素材用了</span><strong id="cache-size-display">—</strong></p>
+            <section class="cache-cleanup-row" aria-labelledby="cache-assets-label">
+                <svg class="cache-type-icon" aria-hidden="true" focusable="false"><use href="#icon-cached-image"/></svg>
+                <h4 id="cache-assets-label">素材文件</h4>
+                <button type="button" id="btn-clear-unused-assets" class="btn btn-primary" aria-describedby="cache-assets-hint">清理没用到的素材</button>
+                <p id="cache-assets-hint" class="cache-help">原文件和还在用的素材都会保留。</p>
+                <p id="cache-assets-result" class="cache-result" role="status"></p>
+            </section>
+            <section class="cache-cleanup-row" aria-labelledby="cache-temp-label">
+                <svg class="cache-type-icon" aria-hidden="true" focusable="false"><use href="#icon-temporary-file"/></svg>
+                <h4 id="cache-temp-label">临时文件</h4>
+                <button type="button" id="btn-clear-temporary-cache" class="btn btn-secondary" aria-describedby="cache-temp-hint">清理临时文件</button>
+                <p id="cache-temp-hint" class="cache-help">也会清掉浏览器缓存。</p>
+                <p id="cache-temp-result" class="cache-result" role="status"></p>
+            </section>
+            <section class="cache-cleanup-row" aria-labelledby="cache-undo-label">
+                <svg class="cache-type-icon" aria-hidden="true" focusable="false"><use href="#icon-undo"/></svg>
+                <h4 id="cache-undo-label">撤销和重做</h4>
+                <button type="button" id="btn-clear-cache-undo" class="btn btn-secondary" aria-describedby="cache-undo-hint" disabled>清空撤销记录</button>
+                <p id="cache-undo-hint" class="cache-help">这张画布还没有撤销记录。</p>
+                <p id="cache-undo-result" class="cache-result" role="status"></p>
             </section>
             <div id="media-integrity-panel" class="media-integrity-panel" aria-live="polite"></div>
-            <div class="cache-info-card">
-                <div class="cache-metric-label">
-                    已登记媒体占用（去重估算）</div>
-                <div id="cache-size-display" class="cache-metric-value">
-                    0.00 MB</div>
-                <div class="cache-metric-hint">总量包含工作流、历史记录和待回收媒体。撤销／重做记录及当前剪贴板会临时保护原图和视频；记录移除、剪贴板替换或退出后释放。其他工作流及 Agent 历史仍使用的媒体保留，清理仅回收无引用文件。</div>
-            </div>
-
-            <div class="cache-breakdown">
-                <div class="cache-item">
-                    <div class="cache-item-label">引用分布（可重叠，不相加）</div>
-                </div>
-                <div class="cache-item">
-                    <div class="cache-item-label">当前工作流</div>
-                    <div id="usage-workflow-media" class="cache-item-value">0 项 · 0.00 MB</div>
-                </div>
-                <div class="cache-item">
-                    <div class="cache-item-label">图片导入</div>
-                    <div id="usage-import-media" class="cache-item-value">0 项 · 0.00 MB</div>
-                </div>
-                <div class="cache-item">
-                    <div class="cache-item-label">所有工作流（含当前）</div>
-                    <div id="usage-all-workflows" class="cache-item-value">0 项 · 0.00 MB</div>
-                </div>
-                <div class="cache-item" id="usage-undo-row" style="display: none">
-                    <div class="cache-item-label">撤销／重做与剪贴板保护</div>
-                    <div id="usage-undo-media" class="cache-item-value">0 项 · 0.00 MB</div>
-                </div>
-                <div class="cache-item">
-                    <div class="cache-item-label">撤销缓存释放状态</div>
-                    <div id="usage-undo-pending" class="cache-item-value">无待清理</div>
-                </div>
-                <div class="cache-item">
-                    <div class="cache-item-label">历史记录</div>
-                    <div id="usage-history" class="cache-item-value">0.00 MB
-                    </div>
-                </div>
-                <div class="cache-item">
-                    <div class="cache-item-label">缩略图</div>
-                    <div id="usage-thumbnail-media" class="cache-item-value">0 项 · 0.00 MB
-                    </div>
-                </div>
-                <div class="cache-item">
-                    <div class="cache-item-label">临时写入 / 待恢复</div>
-                    <div id="usage-operation-media" class="cache-item-value">0 项 · 0.00 MB</div>
-                </div>
-                <div class="cache-item">
-                    <div class="cache-item-label">其他登记引用</div>
-                    <div id="usage-other-media" class="cache-item-value">0 项 · 0.00 MB</div>
-                </div>
-                <div class="cache-item">
-                    <div class="cache-item-label">无引用待回收</div>
-                    <div id="usage-unreferenced-media" class="cache-item-value">0 项 · 0.00 MB</div>
-                </div>
-                <div class="cache-item">
-                    <div class="cache-item-label">基础数据（存档与配置）</div>
-                    <div id="usage-local" class="cache-item-value">0.00 MB
-                    </div>
-                </div>
-            </div>
-
-            <section class="cache-info-card cache-agent-card" aria-label="Agent 缓存">
-                <div class="cache-agent-heading">
-                    <span class="cache-item-label">Agent 缓存</span>
-                    <span class="cache-agent-scope">已打开场景</span>
-                </div>
-                <div id="usage-agent" class="cache-metric-value">0 B</div>
-                <div id="usage-agent-detail" class="cache-metric-hint">0 个场景 · 0 条消息 · 0 张参考图</div>
-                <div class="cache-agent-current">
-                    <span class="cache-item-label">当前场景</span>
-                    <span id="usage-agent-current" class="cache-item-value">0 B</span>
-                </div>
-                <div id="usage-agent-context" class="cache-metric-hint">上下文 0 条 · 归档 0 条 · 摘要 0 份</div>
-                <p class="cache-metric-hint">含聊天、摘要和参考图，按场景数据大小估算，包含未保存修改。保存后属于基础数据，不计入上方媒体占用。</p>
-                <p class="cache-metric-hint">使用 /clear 清空当前场景；/compact 压缩上下文并保留历史记录。</p>
-            </section>
-
-            <div class="cache-section-actions">
-                <button id="btn-clear-temporary-cache" class="btn btn-secondary cache-action-btn">
-                    清理临时缓存与孤儿文件
-                </button>
-                <button id="btn-clear-assets" class="btn btn-secondary cache-action-btn cache-action-btn-warning">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                        style="margin-right: 8px;">
-                        <path d="M21 8v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8M21 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v2" />
-                        <path d="M3 12h18" />
-                    </svg>
-                    清理节点资产缓存（当前工作）
-                </button>
-                <button id="btn-clear-cache" class="btn btn-secondary cache-action-btn cache-action-btn-danger">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                        style="margin-right: 8px;">
-                        <polyline points="3 6 5 6 21 6" />
-                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                    </svg>
-                    清理历史记录 (清除历史库)
-                </button>
-                <button id="btn-clear-image-import-assets" class="btn btn-secondary cache-action-btn cache-action-btn-danger">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                        style="margin-right: 8px;">
-                        <polyline points="3 6 5 6 21 6" />
-                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                    </svg>
-                    清理图片导入遗留缓存
-                </button>
-                <p class="cache-action-note">
-                    当前节点中的源图片和生成结果会保留并计入媒体文件占用；删除对应节点或结果后才能释放这些文件。
-                </p>
-            </div>
         </div>
-            </div>
+    </div>
+
     </main>
     </div>
 

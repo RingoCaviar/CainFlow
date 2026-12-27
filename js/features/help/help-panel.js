@@ -14,7 +14,7 @@ export function createHelpPanelApi({
         <h4>顶部工具栏</h4>
         <div class="help-grid">
             <div class="help-item"><span class="help-desc">工作流列表</span><span class="help-key">工作流</span></div>
-            <div class="help-item"><span class="help-desc">缓存占用与清理</span><span class="help-key">更多 → 缓存管理</span></div>
+            <div class="help-item"><span class="help-desc">缓存占用与清理</span><span class="help-key">更多 → 清理缓存</span></div>
             <div class="help-item"><span class="help-desc">今日请求统计</span><span class="help-key">更多 → 请求统计</span></div>
             <div class="help-item"><span class="help-desc">提示词管理</span><span class="help-key">更多 → 提示词库</span></div>
             <div class="help-item"><span class="help-desc">整理当前画布</span><span class="help-key">更多 → 整理节点</span></div>

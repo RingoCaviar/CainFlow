@@ -27,17 +27,9 @@ export function createUiControllerApi({
     panelManager,
     settingsModal,
     dbName = 'NodeFlowDB',
-    openDB,
-    storeHistoryName,
-    storeAssetsName,
     clearHistory,
-    clearImageAssets = null,
-    clearImageImportAssets = null,
-    clearOrphanedHistoryAssets = null,
-    clearOrphanedNodeAssets = null,
-    collectRetainedNodeAssetIds = () => new Set(),
+    clearUndoStack = () => {},
     refreshRecoverableMediaNodes = async () => {},
-    getIntegrityWorkflows = () => [],
     getActiveWorkflowId = () => '',
     getActiveWorkflowName = () => '',
     handleMissingMediaAction = async () => {},
@@ -198,14 +190,15 @@ export function createUiControllerApi({
 
     async function clearCacheStorageForOrigin() {
         const cacheStorage = getWindowRef().caches;
-        if (!cacheStorage?.keys || !cacheStorage?.delete) return true;
+        if (!cacheStorage?.keys || !cacheStorage?.delete) return { deleted: 0, complete: true };
         try {
             const keys = await cacheStorage.keys();
-            const results = await Promise.all(keys.map((key) => cacheStorage.delete(key)));
-            return results.every(Boolean);
+            const results = await Promise.allSettled(keys.map(async key => cacheStorage.delete(key)));
+            const deleted = results.filter(result => result.status === 'fulfilled' && result.value).length;
+            return { deleted, complete: deleted === keys.length };
         } catch (error) {
             console.warn('Cache Storage cleanup failed:', error);
-            return false;
+            return { deleted: 0, complete: false };
         }
     }
 
@@ -265,7 +258,7 @@ export function createUiControllerApi({
         const win = getWindowRef();
         const results = [];
         results.push(await unregisterServiceWorkersForOrigin());
-        results.push(await clearCacheStorageForOrigin());
+        results.push((await clearCacheStorageForOrigin()).complete);
         try {
             win.sessionStorage?.clear?.();
         } catch (error) {
@@ -1092,114 +1085,59 @@ export function createUiControllerApi({
         initFeatureModules();
     }
 
-    function waitForTransaction(tx) {
-        return new Promise((resolve) => {
-            tx.oncomplete = () => resolve(true);
-            tx.onerror = () => resolve(false);
-            tx.onabort = () => resolve(false);
-        });
-    }
-
-    function isHistoryAssetKey(key) {
-        return typeof key === 'string' && key.startsWith('history:');
-    }
-
-    function isImageImportAssetKey(key) {
-        return typeof key === 'string' && key.startsWith('image-import:');
-    }
-
-    async function clearCurrentNodeAssetsOnly() {
-        const outcomes = [];
-        const recordOutcome = (value) => {
-            const outcome = typeof value === 'object' && value !== null ? value : { success: value === true };
-            outcomes.push(outcome);
-            return outcome.success !== false;
-        };
-        const summary = () => ({
-            success: outcomes.every((outcome) => outcome.success !== false),
-            assetsDeleted: outcomes.reduce((sum, outcome) => sum + Number(outcome.assetsDeleted || 0), 0),
-            orphanFilesDeleted: outcomes.reduce((sum, outcome) => sum + Number(outcome.orphanFilesDeleted || 0), 0),
-            orphanFilesFailed: Number(outcomes.at(-1)?.orphanFilesFailed || 0),
-            operationOwnersReleased: outcomes.reduce((sum, outcome) => sum + Number(outcome.operationOwnersReleased || 0), 0),
-            undoOwnersReleased: outcomes.reduce((sum, outcome) => sum + Number(outcome.undoOwnersReleased || 0), 0),
-            gcSuspended: Boolean(outcomes.at(-1)?.gcSuspended),
-            candidatesRetained: Number(outcomes.at(-1)?.candidatesRetained || 0)
-        });
-        if (clearOrphanedNodeAssets) {
-            await refreshRecoverableMediaNodes();
-            if (!recordOutcome(await clearOrphanedNodeAssets(collectRetainedNodeAssetIds(), { detailed: true }))) return summary();
-            if (clearOrphanedHistoryAssets) recordOutcome(await clearOrphanedHistoryAssets({ detailed: true }));
-            return summary();
-        }
-
-        if (clearImageAssets) {
-            if (!recordOutcome(await clearImageAssets({ preserveHistory: true, detailed: true }))) return summary();
-            if (clearOrphanedHistoryAssets) recordOutcome(await clearOrphanedHistoryAssets({ detailed: true }));
-            return summary();
-        }
-
-        const db = await openDB();
-        const tx = db.transaction(storeAssetsName, 'readwrite');
-        const store = tx.objectStore(storeAssetsName);
-        const req = store.openKeyCursor();
-        req.onsuccess = (event) => {
-            const cursor = event.target.result;
-            if (!cursor) return;
-            if (!isHistoryAssetKey(cursor.key) && !isImageImportAssetKey(cursor.key)) store.delete(cursor.key);
-            cursor.continue();
-        };
-        const cleared = await waitForTransaction(tx);
-        if (!cleared) return { success: false };
-        if (clearOrphanedHistoryAssets) {
-            recordOutcome(await clearOrphanedHistoryAssets({ detailed: true }));
-        }
-        return summary();
-    }
-
     function initCache() {
         const btnToggle = documentRef.getElementById('btn-toggle-cache');
         const cacheSidebar = documentRef.getElementById('cache-sidebar');
         const btnClose = documentRef.getElementById('btn-close-cache');
-        const btnClear = documentRef.getElementById('btn-clear-cache');
-        if (btnClear) btnClear.hidden = true; // Directory originals are only deleted from history, never cache maintenance.
-        const btnClearTemporary = documentRef.getElementById('btn-clear-temporary-cache');
+        const assetsButton = documentRef.getElementById('btn-clear-unused-assets');
+        const tempButton = documentRef.getElementById('btn-clear-temporary-cache');
+        const undoButton = documentRef.getElementById('btn-clear-cache-undo');
+        if (!btnToggle || !cacheSidebar || !assetsButton || !tempButton || !undoButton) return;
+        const assetsResult = documentRef.getElementById('cache-assets-result');
+        const tempResult = documentRef.getElementById('cache-temp-result');
+        const undoResult = documentRef.getElementById('cache-undo-result');
+        const undoHint = documentRef.getElementById('cache-undo-hint');
+        const tempHint = documentRef.getElementById('cache-temp-hint');
+        const defaultTempHint = tempHint.textContent;
+        let cleaning = false;
+        let hasOldMenus = false;
+        let menuScan = null;
 
-        if (!btnToggle || !cacheSidebar) return;
+        function undoCount() {
+            return (state.undoStack?.length || 0) + (state.redoStack?.length || 0);
+        }
 
-        const jumpLists = documentRef.getElementById('canvas-jumplists');
-        if (jumpLists) {
-            const scan = jumpLists.querySelector('[data-scan]');
-            const clean = jumpLists.querySelector('[data-clean]');
-            const status = jumpLists.querySelector('[data-result]');
-            const updateVisibility = () => { jumpLists.hidden = !globalThis.__cainflowDesktop?.canvasJumpLists; };
-            updateVisibility();
-            btnToggle.addEventListener('click', updateVisibility);
-            const run = async (apply) => {
-                scan.disabled = clean.disabled = true;
-                status.textContent = apply ? '正在检查并移动残留文件…' : '正在检查跳转列表…';
-                try {
-                    const api = globalThis.__cainflowDesktop.canvasJumpLists;
-                    const result = await (apply ? api.clean() : api.scan());
-                    status.textContent = apply
-                        ? `已检查 ${result.scanned} 项，已移入备份 ${result.moved} 项。`
-                        : `已检查 ${result.scanned} 项，发现 Canvas 残留 ${result.matched} 项。`;
-                    if (result.errors) status.textContent += ` 有 ${result.errors} 项处理失败，可重新检查。`;
-                    if (result.backup) status.textContent += ` 备份位置：${result.backup}`;
-                    clean.disabled = result.matched <= result.moved;
-                } catch (error) {
-                    status.textContent = `操作未完成，可重新检查。 ${error.message || error}`;
-                } finally {
-                    scan.disabled = false;
-                }
-            };
-            scan.addEventListener('click', () => run(false));
-            clean.addEventListener('click', () => run(true));
+        function syncUndoAction() {
+            const count = undoCount();
+            undoButton.disabled = cleaning || Boolean(state.historyTransitionInProgress) || !count;
+            undoHint.textContent = count ? `这张画布有 ${count} 条记录，清空后无法找回。`
+                : '这张画布还没有撤销记录。';
+        }
+        documentRef.addEventListener?.('cainflow:undo-records-changed', () => {
+            if (!cleaning) undoResult.textContent = '';
+            syncUndoAction();
+        });
+        syncUndoAction();
+
+        async function checkOldMenus() {
+            const api = globalThis.__cainflowDesktop?.canvasJumpLists;
+            if (!api || menuScan) return;
+            try {
+                menuScan = api.scan();
+                const result = await menuScan;
+                hasOldMenus = Boolean(result.matched || result.errors);
+            } catch {
+                hasOldMenus = false;
+            } finally {
+                menuScan = null;
+                tempHint.textContent = hasOldMenus
+                    ? defaultTempHint + ' 旧版任务栏菜单会先备份再清理。' : defaultTempHint;
+            }
         }
 
         const integrityRoot = documentRef.getElementById('media-integrity-panel');
         let lastIntegrityViewKey = '';
         const integrityController = createMediaIntegrityDrawerController({
-            getWorkflows: getIntegrityWorkflows,
             getNodes: () => [...state.nodes.values()],
             getWorkflowId: getActiveWorkflowId,
             getWorkflowName: getActiveWorkflowName,
@@ -1216,13 +1154,12 @@ export function createUiControllerApi({
                     onAction: async (action, item) => {
                         const node = state.nodes.get(item.nodeId);
                         if (action === 'locate') { node?.el?.scrollIntoView?.({ block: 'center' }); return; }
-                        if (action === 'details') { alertRef(`${item.workflowName} / ${item.nodeName}\n${item.mediaType} · ${item.positionLabel}\nidentity: ${item.identity}\n来源域: ${item.sourceDomain}`); return; }
                         const result = await integrityController.runMissingAction(action, item, node);
                         await refreshRecoverableMediaNodes();
                         if (!result.error) await refreshCachePanel({ recheck: true });
                     },
                     onBatchRecover: async () => {
-                        if (!confirmRef(`确认恢复 ${integrityState.model.recoverableCount} 项媒体？`)) return;
+                        if (!confirmRef(`重新下载这 ${integrityState.model.recoverableCount} 个文件？`)) return;
                         for (const item of integrityState.model.items.filter((candidate) => candidate.recoverable)) {
                             await integrityController.runMissingAction('remote-recover', item, state.nodes.get(item.nodeId));
                         }
@@ -1237,27 +1174,14 @@ export function createUiControllerApi({
             await integrityController.refresh({ recheck });
             await settingsControllerApi?.updateCacheUsage(true);
         };
-        const runCacheCleanup = async (action) => {
-            // A startup scan can lift the physical GC guard before the manual action.
-            await integrityController.refresh();
-            const normalize = (value) => typeof value === 'object' && value !== null
-                ? value : { success: value === true };
-            let result = normalize(await action());
-            if (result.success === false) return result;
-            const after = await integrityController.refresh();
-            if (result.gcSuspended && !after.error && after.safety?.state === 'healthy') {
-                // Deleting unregistered files can itself require a new scan. Finish
-                // the registered-media sweep in this click once that scan succeeds.
-                const retry = normalize(await action());
-                const totals = {};
-                for (const field of ['historyDeleted', 'temporaryDeleted', 'assetsDeleted',
-                    'orphanFilesDeleted', 'operationOwnersReleased', 'undoOwnersReleased']) {
-                    totals[field] = Number(result[field] || 0) + Number(retry[field] || 0);
-                }
-                result = { ...retry, ...totals };
-                await integrityController.refresh();
-            }
-            await settingsControllerApi?.updateCacheUsage(true);
+        const cleanFiles = async (request) => {
+            const response = await fetch('/api/storage/maintenance', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(request)
+            });
+            if (!response.ok) throw new Error('清理失败');
+            const result = await response.json();
+            if (!result.success) throw new Error('清理未完成');
             return result;
         };
         let usageMonitorId = null;
@@ -1267,8 +1191,14 @@ export function createUiControllerApi({
             usageMonitorId = null;
         };
         const startCacheMonitoring = () => {
-            settingsControllerApi?.updateAgentCacheUsage?.();
-            void integrityController.startMonitoring().then(() => settingsControllerApi?.updateCacheUsage(true));
+            if (!cleaning) {
+                for (const result of [assetsResult, tempResult, undoResult]) result.textContent = '';
+            }
+            syncUndoAction();
+            void checkOldMenus();
+            btnClose?.focus?.({ preventScroll: true });
+            void settingsControllerApi?.updateCacheUsage(true);
+            void integrityController.startMonitoring();
             if (usageMonitorId !== null) return;
             usageMonitorId = setInterval(() => {
                 if (!cacheSidebar.classList.contains('active')) { stopCacheMonitoring(); return; }
@@ -1283,117 +1213,102 @@ export function createUiControllerApi({
 
         btnClose?.addEventListener('click', () => {
             stopCacheMonitoring();
-            cacheSidebar.classList.remove('active');
-            btnToggle.classList.remove('active');
+            panelManager.close('cache');
+            documentRef.getElementById('toolbar-workflow-more')?.querySelector('summary')?.focus();
         });
 
-        btnClearTemporary?.addEventListener('click', async () => {
+        async function runCleanup(button, resultNote, operation) {
+            if (cleaning || button.disabled) return;
+            cleaning = true;
+            for (const action of [assetsButton, tempButton, undoButton]) action.disabled = true;
             try {
-                const result = await runCacheCleanup(async () => {
-                    const response = await fetch('/api/storage/maintenance', {
-                        method: 'POST', headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ action: 'clear-temporary' })
-                    });
-                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-                    return response.json();
-                });
-                if (result.success === false) throw new Error('硬盘缓存清理未完成');
-                const browserCacheCleared = await clearCacheStorageForOrigin();
-                const failed = Number(result.temporaryFailed || 0) + Number(result.orphanFilesFailed || 0);
-                if (failed > 0 || !browserCacheCleared) {
-                    const details = [];
-                    if (failed > 0) details.push(`${failed} 个文件或目录处理失败`);
-                    if (!browserCacheCleared) details.push('浏览器缓存删除失败');
-                    if (result.gcSuspended) details.push('媒体文件回收已暂停');
-                    showToast(`缓存仅部分清理：${details.join('，')}，请重试`, 'warning', 8000);
-                } else if (result.gcSuspended || Number(result.candidatesRetained || 0) > 0) {
-                    const retained = Number(result.candidatesRetained || 0);
-                    const removed = Number(result.orphanFilesDeleted || 0);
-                    const detail = retained > 0 ? `至少 ${retained} 项无引用资产仍保留`
-                        : removed > 0 ? `已删除 ${removed} 个未登记文件，正在重新核查`
-                            : '部分媒体文件可能保留';
-                    showToast(`媒体文件回收未完成，${detail}；请在缓存面板查看完整性状态`, 'warning', 8000);
-                } else {
-                    const removed = Number(result.temporaryDeleted || 0)
-                        + Number(result.assetsDeleted || 0) + Number(result.orphanFilesDeleted || 0);
-                    const operations = Number(result.operationOwnersReleased || 0);
-                    showToast(`缓存清理完成：删除 ${removed} 个文件，释放 ${operations} 项过期写入；当前节点图片仍会保留`, 'success');
-                }
-            } catch (error) {
-                showToast(`临时缓存清理失败：${error.message}`, 'error');
+                resultNote.textContent = await operation();
+            } catch {
+                resultNote.textContent = '清理未完成，请再试一次。';
+            } finally {
+                cleaning = false;
+                assetsButton.disabled = false;
+                tempButton.disabled = false;
+                syncUndoAction();
+                await settingsControllerApi?.updateCacheUsage(true);
             }
-        });
+        }
 
-        const confirmCacheCleanup = async ({ id, title, message, note, confirmLabel = '清理' }) => {
-            const actionId = await openDialogStyle1({
-                id,
-                title,
-                message,
-                note,
-                cancelActionId: 'cancel',
-                actions: [
-                    { id: 'cancel', label: '取消', variant: 'secondary' },
-                    { id: 'confirm', label: confirmLabel, variant: 'danger', autofocus: true }
-                ],
-                documentRef
-            });
-            return actionId === 'confirm';
-        };
+        async function cleanUnusedAssets() {
+            assetsResult.textContent = '正在检查哪些素材还在用…';
+            const request = { action: 'clear-assets', mode: 'unused' };
+            const count = value => Number(value.assetsDeleted || 0) + Number(value.orphanFilesDeleted || 0);
+            let result = await cleanFiles(request);
+            let removed = count(result);
+            if (result.gcSuspended) {
+                const checked = await integrityController.refresh({ recheck: true });
+                if (!checked.error && checked.safety?.state === 'healthy') {
+                    try {
+                        result = await cleanFiles(request);
+                        removed += count(result);
+                    } catch {
+                        return removed ? `已清理 ${removed} 项素材，其余文件请再试一次。` : '素材清理未完成，请再试一次。';
+                    }
+                }
+            }
+            const pending = Number(result.candidatesRetained || 0) + Number(result.orphanFilesFailed || 0);
+            const done = removed ? `已清理 ${removed} 项素材。` : '';
+            if (pending) return done + `还有 ${pending} 项未清理，请稍后再试。`;
+            if (result.gcSuspended) return done + '部分文件还需检查，请稍后再试。';
+            return done || '检查完了，没有闲置素材。';
+        }
 
-        documentRef.getElementById('btn-clear-assets')?.addEventListener('click', async () => {
-            const confirmed = await confirmCacheCleanup({
-                id: 'cache-clear-node-assets-dialog',
-                title: '清理节点资产缓存（当前工作）',
-                message: '确定要清理当前工作的节点资产缓存吗？',
-                note: '只清理无引用媒体。当前节点以及已保存工作流仍引用的图片会保留；撤销快照不会保留图片文件。'
-            });
-            if (!confirmed) return;
-
+        async function cleanTemporaryFiles() {
+            tempResult.textContent = '正在清理临时文件…';
+            const menus = hasOldMenus && globalThis.__cainflowDesktop?.canvasJumpLists;
+            const messages = [];
+            let removed = 0;
             try {
-                const result = await runCacheCleanup(clearCurrentNodeAssetsOnly);
-                if (!result.success) throw new Error('节点资产清理未完成');
-                if (result.gcSuspended || result.candidatesRetained > 0 || result.orphanFilesFailed > 0) {
-                    const retained = result.candidatesRetained > 0 ? `至少 ${result.candidatesRetained} 项无引用资产仍保留` : '媒体物理回收未执行';
-                    const detail = result.orphanFilesFailed > 0 ? `${result.orphanFilesFailed} 个孤儿文件删除失败` : retained;
-                    showToast(`节点缓存已检查，媒体回收未完成；${detail}，请在缓存面板查看完整性状态`, 'warning', 8000);
-                } else {
-                    showToast(`节点遗留缓存已清理：删除 ${result.assetsDeleted} 项资产，释放 ${result.operationOwnersReleased} 项过期写入、${result.undoOwnersReleased} 项旧撤销引用；当前节点图片已保留`, 'success');
-                }
-            } catch (e) {
-                showToast('资产清理失败: ' + e.message, 'error');
+                const files = await cleanFiles({ action: 'clear-temporary-files' });
+                removed += Number(files.temporaryDeleted || 0);
+                if (files.temporaryFailed) messages.push(`有 ${files.temporaryFailed} 个临时文件未能删除。`);
+            } catch {
+                messages.push('临时文件未能清理，请再试一次。');
             }
-        });
+            const browser = await clearCacheStorageForOrigin();
+            removed += browser.deleted;
+            if (!browser.complete) messages.push('浏览器缓存未清理完，请再试一次。');
+            if (menus) {
+                try {
+                    const result = await menus.clean();
+                    if (result.moved) {
+                        messages.push(`已清理 ${result.moved} 项旧菜单。`);
+                        if (result.backup) messages.push(`备份在 ${result.backup}`);
+                    }
+                    if (result.errors) messages.push(`有 ${result.errors} 项旧菜单未能清理。`);
+                    await checkOldMenus();
+                } catch {
+                    messages.push('旧菜单未能清理，请再试一次。');
+                }
+            }
+            if (removed) messages.unshift(`已清理 ${removed} 项。`);
+            return messages.join(' ') || '没有需要清理的临时文件。';
+        }
 
-        documentRef.getElementById('btn-clear-image-import-assets')?.addEventListener('click', async () => {
-            const confirmed = await confirmCacheCleanup({
-                id: 'cache-clear-image-import-assets-dialog',
-                title: '清理图片导入遗留缓存',
-                message: '确定要清理图片导入节点的遗留缓存吗？',
-                note: '当前工作流仍在使用的导入图片会保留；删除对应节点后才能释放。'
+        async function clearUndoRecords() {
+            const workflowId = getActiveWorkflowId();
+            const choice = await openDialogStyle1({
+                id: 'cache-clear-undo-dialog', documentRef,
+                title: '清空当前画布的撤销记录？',
+                message: '清空后，之前的编辑无法再撤销或重做。只为这些记录保留的文件也会清理。',
+                actions: [{ id: 'cancel', label: '取消', autofocus: true },
+                    { id: 'confirm', label: '清空撤销记录', variant: 'danger' }]
             });
-            if (!confirmed) return;
-            if (typeof clearImageImportAssets !== 'function') {
-                showToast('当前环境不支持清理图片导入节点缓存', 'warning');
-                return;
-            }
+            if (choice !== 'confirm' || workflowId !== getActiveWorkflowId()
+                    || state.historyTransitionInProgress || !undoCount()) return '';
+            undoResult.textContent = '正在清空撤销记录…';
+            await clearUndoStack();
+            return '已清空当前画布的撤销记录。';
+        }
 
-            try {
-                const result = await runCacheCleanup(() => clearImageImportAssets({ detailed: true }));
-                if (result.success === false) throw new Error('图片导入缓存清理未完成');
-                if (result.gcSuspended || Number(result.candidatesRetained || 0) > 0
-                        || Number(result.orphanFilesFailed || 0) > 0) {
-                    const count = Number(result.candidatesRetained || 0);
-                    const retained = count > 0 ? `至少 ${count} 项无引用资产仍保留` : '媒体物理回收未执行';
-                    const detail = Number(result.orphanFilesFailed || 0) > 0
-                        ? `${result.orphanFilesFailed} 个孤儿文件删除失败` : retained;
-                    showToast(`图片导入缓存已检查，媒体回收未完成；${detail}，请在缓存面板查看完整性状态`, 'warning', 8000);
-                } else {
-                    showToast('图片导入遗留缓存已清理；当前节点引用的图片已保留', 'success');
-                }
-            } catch (e) {
-                showToast('图片导入缓存清理失败: ' + e.message, 'error');
-            }
-        });
+        assetsButton.addEventListener('click', () => runCleanup(assetsButton, assetsResult, cleanUnusedAssets));
+        tempButton.addEventListener('click', () => runCleanup(tempButton, tempResult, cleanTemporaryFiles));
+        undoButton.addEventListener('click', () => runCleanup(undoButton, undoResult, clearUndoRecords));
     }
 
     return {

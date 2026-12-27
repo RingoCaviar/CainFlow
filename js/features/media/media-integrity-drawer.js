@@ -1,3 +1,5 @@
+import { NODE_CONFIGS } from '../../nodes/registry.js';
+
 const DAMAGE_FIELDS = ['damageClass', 'identity', 'stage'];
 
 function redactIdentity(value) {
@@ -22,7 +24,7 @@ function hasRecoverableSource(node, item) {
 export function buildIntegrityDrawerModel({ safety = null, scan = null, report = null, nodes = [], workflowId = '', workflowName = '' } = {}) {
     const items = nodes.flatMap((node) => (node?.data?.mediaIntegrity?.missingItems || []).map((item) => ({
         workflowId: String(workflowId), workflowName: String(workflowName || workflowId || '当前工作流'),
-        nodeId: String(node.id || ''), nodeName: String(node.data?.label || node.title || node.type || node.id || '节点'),
+        nodeId: String(node.id || ''), nodeName: String(node.customTitle || node.data?.label || node.title || NODE_CONFIGS[node.type]?.title || '节点'),
         mediaType: node.data?.mediaIntegrity?.mediaType === 'video' ? 'video' : 'image',
         position: Number(item.position || 0), positionLabel: `第 ${Number(item.position || 0) + 1} 项`,
         identity: redactIdentity(item.redactedSource || item.identity || item.assetKey),
@@ -52,7 +54,7 @@ export function createDiagnosticExport({ safety = {}, report = {} } = {}) {
 }
 
 export function createMediaIntegrityDrawerController({
-    fetchRef = fetch, getWorkflows = () => [], getNodes = () => [], getWorkflowId = () => '',
+    fetchRef = fetch, getNodes = () => [], getWorkflowId = () => '',
     getWorkflowName = () => '', onMissingAction = async () => {}, onChange = () => {},
     isActive = () => true, shouldPoll = () => true,
     setIntervalRef = setInterval, clearIntervalRef = clearInterval
@@ -107,7 +109,7 @@ export function createMediaIntegrityDrawerController({
         update({ loading: true, error: '' });
         try {
             const scan = await requestJson('/api/storage/maintenance', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'scan-media-integrity', workflows: getWorkflows(), batchSize: 100 }) });
+                body: JSON.stringify({ action: 'scan-media-integrity', batchSize: 100 }) });
             update({ scan, report: scan.report || state.report, loading: false });
             if (scan.complete) await load();
         } catch (error) { update({ loading: false, error: error.message }); }
@@ -131,10 +133,19 @@ export function createMediaIntegrityDrawerController({
         const request = (async () => {
             update({ paused: false, error: '' });
             if (!preloaded) await load();
+            if (recheck && state.safety?.backgroundScanPending) {
+                // Let the startup check finish before retrying the user's cleanup.
+                const deadline = Date.now() + 15000;
+                while (!state.error && state.safety?.backgroundScanPending && Date.now() < deadline) {
+                    await new Promise(resolve => setTimeout(resolve, 250));
+                    await load({ poll: true });
+                }
+                if (state.safety?.state === 'healthy') return state;
+            }
             if (state.error || state.safety?.backgroundScanPending || (!recheck && !needsScan())) return state;
             do {
                 await step();
-            } while (!state.error && state.scan?.complete === false && isActive() && shouldPoll());
+            } while (!state.paused && !state.error && state.scan?.complete === false && (recheck || (isActive() && shouldPoll())));
             return state;
         })();
         refreshPromise = request;
@@ -187,23 +198,27 @@ export function renderMediaIntegrityDrawer(root, state, {
         return element;
     };
     const model = state.model;
-    const button = (label, handler, parent) => { const value = add('button', 'btn btn-secondary btn-xs', label, parent); value.type = 'button'; value.addEventListener('click', handler); return value; };
-    const summary = add('section', 'integrity-summary', '');
-    add('strong', '', `待处理 ${model.pendingCount} 项 · 可恢复 ${model.recoverableCount} 项`, summary);
-    if (model.recoverableCount) button('确认批量恢复', onBatchRecover, summary).classList.add('integrity-batch-recover');
-    if (model.paused && model.state !== 'unknown') add('p', 'integrity-notice', '媒体回收已暂停，清理可能保留文件');
-    if (state.error) add('p', 'integrity-error', `操作失败：${state.error}`);
+    const button = (label, handler, parent) => {
+        const value = add('button', 'btn btn-secondary btn-xs', label, parent);
+        value.type = 'button';
+        value.addEventListener('click', handler);
+        return value;
+    };
+    if (state.error) add('p', 'integrity-error', '文件检查未完成，请重新打开面板再试。');
+    if (!model.pendingCount) return;
+    const summary = add('div', 'integrity-summary', '');
+    add('strong', '', `找不到的文件（${model.pendingCount}）`, summary);
+    if (model.recoverableCount > 1) button(`恢复 ${model.recoverableCount} 个文件`, onBatchRecover, summary);
     const list = add('div', 'integrity-missing-list', '');
     model.items.forEach((item) => {
-        const card = add('article', 'integrity-missing-item', '', list);
-        add('strong', '', `${item.workflowName} / ${item.nodeName}`, card);
-        add('p', '', `${item.mediaType} · ${item.positionLabel} · ${item.identity} · ${item.sourceDomain}`, card);
-        const actions = add('div', 'integrity-item-actions', '', card);
-        const action = (label, name) => { const value = add('button', 'btn btn-secondary btn-xs', label, actions); value.type = 'button'; value.addEventListener('click', () => onAction?.(name, item)); };
-        if (item.recoverable) action('确认恢复', 'remote-recover');
-        else action('选择本地文件', 'local-recover');
-        action('定位', 'locate');
-        action('详情', 'details');
-        action('确认移除', 'remove');
+        const row = add('article', 'integrity-missing-item', '', list);
+        add('strong', '', item.nodeName, row);
+        add('p', '', `第 ${item.position + 1} ${item.mediaType === 'video' ? '段视频' : '张图片'}`, row);
+        const actions = add('div', 'integrity-item-actions', '', row);
+        const action = (label, name) => button(label, () => onAction?.(name, item), actions);
+        if (item.recoverable) action('重新下载', 'remote-recover');
+        else action('选择替换文件', 'local-recover');
+        action('找到节点', 'locate');
+        action('移除这项', 'remove');
     });
 }

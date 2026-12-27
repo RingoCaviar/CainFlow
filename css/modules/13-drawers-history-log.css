@@ -1267,14 +1267,12 @@ body.toolbar-controls-active .help-panel {
 #selection-box.hidden {
     display: none;
 }
-.media-integrity-panel { display: grid; gap: 10px; margin-bottom: 14px; }
-.integrity-summary, .integrity-missing-item { padding: 12px; border: 1px solid var(--cache-card-border, rgba(148,163,184,.24)); border-radius: 10px; background: var(--cache-card-bg, rgba(255,255,255,.06)); }
-.integrity-missing-item p { margin: 6px 0 0; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
-.integrity-notice { margin: 0; font-size: 12px; color: var(--warning-color, #f59e0b); }
-.integrity-error { color: var(--danger-color, #ef4444) !important; }
-.integrity-item-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.integrity-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.integrity-missing-list { display: grid; gap: 8px; }
+.media-integrity-panel:empty { display: none; }
+.integrity-summary, .integrity-item-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.integrity-missing-item { padding-top: 12px; overflow-wrap: anywhere; }
+.integrity-missing-item + .integrity-missing-item { margin-top: 12px; border-top: 1px solid var(--cache-row-border); }
+.integrity-missing-item p, .integrity-error { margin: 4px 0; font-size: 12px; color: var(--text-secondary); }
+.integrity-item-actions { margin-top: 8px; }
 
 :is(.history-delete-progress, .history-download-progress) {
     width: min(380px, calc(100vw - 48px));

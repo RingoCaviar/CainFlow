@@ -77,17 +77,13 @@ node --test tests/prompt-agent-model.test.mjs tests/prompt-agent-panel.test.mjs 
 
 ## 缓存面板与入口
 
-缓存面板单独显示 Agent 缓存：已打开场景合计、当前场景占用、消息数、参考图数、生成图数，以及当前有效上下文、归档和摘要数量。占用是 Agent 快照的 UTF-8 JSON 大小估算，包含未保存修改和参考图文本；生成结果只保存有序媒体引用。它不等于去重媒体文件空间，也不扫描已关闭的工作流存档。实时当前快照覆盖同一 Workflow identity 的旧状态，清空后旧快照不会被重复统计。
+“更多”里的“清理缓存”用 MB 显示本地素材的大小。面板直接提供三个按钮，分别清理没用到的素材、清理临时文件和清空当前画布的撤销记录。工作流、历史记录和撤销还在用的素材会保留。对话和方案由 Agent 面板管理。
 
-打开面板、更新对话、压缩、清空和场景切换时刷新本地统计，不等待磁盘媒体审计。面板打开期间沿用定时刷新；关闭其他场景后，也可重开面板立即更新合计。压缩保留归档，不能把模型上下文缩短误报为清理历史存储。
-
-Agent 按钮使用共享主题调色盘的渐变描边和底色；悬停光晕、展开高光和键盘焦点区分状态，不加常驻动画。light / dark / pink 的按钮及 320px / 360px 缓存卡片已完成浏览器检查。
+浏览器回归覆盖七种主题、窄窗口、真实图片导入、删除节点、清理缓存和清空撤销记录。
 
 ```powershell
-node --test tests/prompt-agent-cache-usage.test.mjs tests/cache-usage-media-distribution.test.mjs tests/prompt-agent-cache-browser.test.mjs tests/prompt-agent-browser.test.mjs tests/prompt-agent-layout.test.mjs tests/settings-theme-surface-browser.test.mjs tests/node-asset-cache-cleanup.test.mjs tests/application-module-parse.test.mjs
+node --test tests/prompt-agent-cache-usage.test.mjs tests/cache-usage-media-distribution.test.mjs tests/cache-cleanup-app-browser.test.mjs tests/prompt-agent-browser.test.mjs tests/prompt-agent-layout.test.mjs tests/settings-theme-surface-browser.test.mjs tests/node-asset-cache-cleanup.test.mjs tests/application-module-parse.test.mjs
 ```
-
-以上 31 项测试通过，统计和浏览器夹具均不调用真实模型。
 
 ## 真实模型评估
 

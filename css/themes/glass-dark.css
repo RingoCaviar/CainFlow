@@ -439,62 +439,6 @@ html[data-app-theme="glass-dark"] .workflow-item:hover {
     border-color: var(--glass-border-strong) !important;
 }
 
-html[data-app-theme="glass-dark"] #cache-sidebar .cache-drawer-content {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-}
-
-html[data-app-theme="glass-dark"] #cache-sidebar .cache-info-card,
-html[data-app-theme="glass-dark"] #cache-sidebar .cache-item,
-html[data-app-theme="glass-dark"] #cache-sidebar .cache-action-note {
-    border: 1px solid var(--cache-card-border);
-    border-radius: var(--cache-card-radius);
-    background: var(--cache-card-bg);
-    box-shadow: none;
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
-}
-
-html[data-app-theme="glass-dark"] #cache-sidebar .cache-info-card {
-    padding: 24px;
-}
-
-html[data-app-theme="glass-dark"] #cache-sidebar .cache-breakdown {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin-top: 0;
-    background: transparent !important;
-    box-shadow: none;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-}
-
-html[data-app-theme="glass-dark"] #cache-sidebar .cache-item {
-    padding: 12px 14px;
-    border-bottom: 1px solid var(--cache-card-border);
-}
-
-html[data-app-theme="glass-dark"] #cache-sidebar .cache-item:last-child {
-    border-bottom: 1px solid var(--cache-card-border);
-}
-
-html[data-app-theme="glass-dark"] #cache-sidebar .cache-section-actions {
-    margin-top: 0;
-    padding-top: 14px;
-    border-top-color: var(--cache-row-border);
-}
-
-html[data-app-theme="glass-dark"] #cache-sidebar .cache-action-note {
-    padding: 12px 14px;
-    margin-top: 14px;
-}
-
-html[data-app-theme="glass-dark"] #cache-sidebar .cache-action-btn {
-    border-radius: var(--cache-card-radius);
-}
-
 html[data-app-theme="glass-dark"] .prompt-library-panel,
 html[data-app-theme="glass-dark"] .prompt-import-panel,
 html[data-app-theme="glass-dark"] .history-fullscreen-panel {

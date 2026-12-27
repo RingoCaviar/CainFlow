@@ -131,6 +131,10 @@ test('batch deletion retains the active file and its retry when only its delete 
             for (const name of ['Retained', 'Removed']) document.querySelector('.workflow-item[data-name="' + name + '"]').click();
             document.getElementById('btn-delete-active-workflow').click();
         })()`);
+        assert.deepEqual(await app.evaluate(`[...document.querySelectorAll('.workflow-header-menu button')].map(button =>
+            [button.textContent.trim(), button.querySelector('svg use')?.getAttribute('href')])`), [
+            ['新建文件夹', '#icon-folder-add'], ['关闭其他工作流', '#icon-close-other-tabs'], ['退出批量管理', '#icon-check-square']
+        ]);
         await choose(app, dialog, 'confirm');
         await app.waitFor("document.getElementById('toast-container').textContent.includes('1 个删除失败')");
         assert.deepEqual(await storedNames(app), ['Retained', 'Untouched']);

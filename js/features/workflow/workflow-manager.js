@@ -1636,8 +1636,8 @@ export function createWorkflowManagerApi({
             item.classList.toggle('is-selected', selectedWorkflowNames.has(item.dataset.name));
         });
 
-        const batchToggle = documentRef.getElementById('btn-workflow-batch');
-        if (batchToggle) batchToggle.textContent = workflowSelectionMode ? '退出批量管理' : '批量管理';
+        const batchLabel = documentRef.getElementById('workflow-batch-label');
+        if (batchLabel) batchLabel.textContent = workflowSelectionMode ? '退出批量管理' : '批量管理';
     }
 
     function setWorkflowSelectionMode(enabled) {
