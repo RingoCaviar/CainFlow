@@ -676,6 +676,7 @@ export function createWorkflowRuntimeManager({
     visibleNodesLayer = null,
     bindVisibleNodeInteractions = () => {},
     onVisibleNodeChanged = () => {},
+    scheduleExecutionVisualRefresh = () => {},
     visibleConnectionProjectionMaintenance = null,
     createRunContext = null,
     documentRef = document,
@@ -1364,6 +1365,10 @@ export function createWorkflowRuntimeManager({
             setNodeRunningLock(node, false);
             removeConcurrentRequestStatusPanel(node);
         });
+        if (workflowRunViewNodeIds.size) {
+            connectionProjection?.nodeAppearanceChanged([...workflowRunViewNodeIds]);
+            scheduleExecutionVisualRefresh();
+        }
         workflowRunViewNodeIds.clear();
         if (!keepLock) {
             state.nodes.forEach((node) => {
@@ -1438,6 +1443,7 @@ export function createWorkflowRuntimeManager({
         }
 
         node.runStatus = payload.status || 'idle';
+        scheduleExecutionVisualRefresh();
         if (node.type === 'TextChat' && node.runStatus !== 'running') delete node.apiGenerationProgress;
         if (node.type === 'ECommerceImageSet') node.commerceRunPartial = payload.commerceRunPartial;
         if (payload.status === 'waiting' || payload.status === 'running' || payload.running === true) {

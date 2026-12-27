@@ -236,8 +236,40 @@ export function createBezierPath(x1, y1, x2, y2, options = {}) {
     return `M ${start.x} ${start.y} C ${control1.x} ${control1.y}, ${control2.x} ${control2.y}, ${end.x} ${end.y}`;
 }
 
+// Match the absolute L and Q commands emitted by createRoundedPolylinePath.
+// Sampling a long straight run costs two points regardless of its length.
+export function createOrthogonalLengthSampler(pathData) {
+    const tokens = pathData.trim().split(/[\s,]+/);
+    if (tokens[0] !== 'M' || tokens[3] !== 'L') return null;
+    const samples = [{ x: Number(tokens[1]), y: Number(tokens[2]), distance: 0 }];
+    let length = 0;
+    function append(x, y) {
+        const last = samples.at(-1);
+        const segment = Math.hypot(x - last.x, y - last.y);
+        if (segment === 0) return;
+        length += segment;
+        samples.push({ x, y, distance: length });
+    }
+    for (let i = 3; i < tokens.length;) {
+        const command = tokens[i++];
+        const x = Number(tokens[i++]), y = Number(tokens[i++]);
+        if (command === 'L') {
+            append(x, y);
+        } else if (command === 'Q') {
+            const start = samples.at(-1);
+            const endX = Number(tokens[i++]), endY = Number(tokens[i++]);
+            // Eight segments keep the 8px quadratic corner within 0.05 world pixels.
+            for (let step = 1; step <= 8; step++) {
+                const t = step / 8, u = 1 - t;
+                append(u*u*start.x + 2*u*t*x + t*t*endX, u*u*start.y + 2*u*t*y + t*t*endY);
+            }
+        } else return null;
+    }
+    return Number.isFinite(length) ? createDistanceSampler(samples, length) : null;
+}
+
 export function createBezierLengthSampler(pathData) {
-    // The renderer emits a single absolute cubic. Other SVG routes use native metrics.
+    // The renderer emits a single absolute cubic.
     const tokens = pathData.trim().split(/[\s,]+/);
     if (tokens.length !== 10 || tokens[0] !== 'M' || tokens[3] !== 'C') return null;
     const coordinates = [tokens[1], tokens[2], ...tokens.slice(4)].map(Number);
@@ -276,9 +308,13 @@ export function createBezierLengthSampler(pathData) {
     }
 
     if (!flatten(start, first, second, end, tolerance, 0) || !Number.isFinite(length)) return null;
+    return createDistanceSampler(samples, length);
+}
+
+function createDistanceSampler(samples, length) {
     function pointAtLength(position) {
-        if (position <= 0 || length === 0) return start;
-        if (position >= length) return end;
+        if (position <= 0 || length === 0) return { x: samples[0].x, y: samples[0].y };
+        if (position >= length) return { x: samples.at(-1).x, y: samples.at(-1).y };
         let low = 0, high = samples.length - 1;
         while (high - low > 1) {
             const mid = (low + high) >>> 1;

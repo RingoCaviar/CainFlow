@@ -18,9 +18,11 @@ const section = `${panel} .image-generation-batch`;
 const toggle = `${section} [data-image-batch-toggle]`;
 const submit = `${panel} [data-parameter-action=generate]`;
 
-test('a generating node keeps one frame after a canvas pan', { timeout: 30000 }, async () => {
-    const node = generate('edge-card', 180, 180, 320);
-    await withAppBrowser({ ...configuration, nodes: [node], connections: [], canvas: { x: 0, y: 0, zoom: 0.72 } }, async app => {
+test('a generating node keeps one frame after a canvas pan and clears its running wire on completion', { timeout: 30000 }, async () => {
+    const node = generate('edge-card', 500, 180, 320);
+    const source = { id: 'input', type: 'Text', x: 20, y: 140, text: 'test prompt' };
+    const wire = { id: 'wire', from: { nodeId: source.id, port: 'text' }, to: { nodeId: node.id, port: 'prompt' }, type: 'text' };
+    await withAppBrowser({ ...configuration, nodes: [source, node], connections: [wire], canvas: { x: 0, y: 0, zoom: 0.72 } }, async app => {
         await controlled(app, true);
         await open(app, node.id);
         await press(app, submit);
@@ -53,8 +55,11 @@ test('a generating node keeps one frame after a canvas pan', { timeout: 30000 },
             assert.match(surface.status, /运行中/);
             assert.deepEqual(surface.stripes, [], 'the bottom edge has no extra full-width stripe');
         }
+        await app.waitFor("document.querySelector('[data-pulse-for=wire]')");
         await app.evaluate('releaseFeedback()');
         await app.waitFor("document.getElementById('edge-card-run-status').dataset.status === 'completed'");
+        await app.waitFor(`document.querySelector('path[data-conn-id=wire]').dataset.edgeVisualState !== 'running'
+            && !document.querySelector('[data-pulse-for=wire], [data-conn-flow-id=wire].active')`);
     });
 });
 

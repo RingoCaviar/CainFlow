@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createConnectionsApi } from '../js/canvas/connections.js';
 import { createConnectionProjection } from '../js/canvas/connection-projection.js';
 import { createCanvasPerformanceMonitor } from '../js/app/dev/canvas-performance-monitor.js';
-import { createBezierLengthSampler, getConnectionSamplePoints } from '../js/canvas/geometry.js';
+import { createBezierLengthSampler, createOrthogonalLengthSampler, getConnectionSamplePoints } from '../js/canvas/geometry.js';
 
 function createClassList() {
     const values = new Set();
@@ -1240,7 +1240,25 @@ test('running Bézier paths reuse a distance sampler and replace it when the pat
     assert.deepEqual(nativeReads, []);
 });
 
-test('Bézier distance sampling follows a curved route and leaves rounded orthogonal paths to SVG', () => {
+test('rounded orthogonal wires sample straight runs and quadratic bends without SVG layout reads', () => {
+    const d = 'M 0 0 L 92 0 Q 100 0 100 8 L 100 100';
+    const sampler = createOrthogonalLengthSampler(d);
+    assert.deepEqual(sampler.pointAtLength(20), { x: 20, y: 0 });
+    const mid = sampler.pointAtLength(sampler.length / 2);
+    assert.ok(Math.hypot(mid.x - 98, mid.y - 2) < 0.01);
+    assert.deepEqual(sampler.pointAtLength(sampler.length), { x: 100, y: 100 });
+    assert.equal(createOrthogonalLengthSampler('M 1 2 Q 3'), null);
+    const reads = [];
+    const { api, frames, state } = createHarness(1, {
+        running: true, createBezierPathImpl: () => d, onFlowRead: read => reads.push(read)
+    });
+    state.connectionLineType = 'orthogonal';
+    api.updateAllConnections();
+    frames.shift()(100);
+    assert.deepEqual(reads, []);
+});
+
+test('Bézier distance sampling follows a curved route and rejects other path types', () => {
     const sampler = createBezierLengthSampler('M 0 0 C 0 100, 200 100, 200 0');
     const halfway = sampler.pointAtLength(sampler.length / 2);
     assert.ok(Math.hypot(halfway.x - 100, halfway.y - 75) < 0.08);

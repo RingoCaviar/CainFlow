@@ -234,9 +234,6 @@
     font-weight: 600;
 }
 
-.edge-badge--running rect { stroke: var(--accent-blue); }
-.edge-badge--running text { fill: var(--text-link, var(--accent-blue)); }
-
 .edge-badge--blocked rect { stroke: var(--accent-red); }
 .edge-badge--blocked text { fill: var(--text-danger, var(--accent-red)); }
 

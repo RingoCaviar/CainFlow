@@ -2430,6 +2430,7 @@ function getWorkflowRuntimeManagerApi() {
                 nodeDomBindingsApi.bindNodeInteractions({ id, type, el });
                 getNodeLifecycleApi().bindVisibleFileImportNode(state.nodes.get(id));
             },
+            scheduleExecutionVisualRefresh: () => registry.executionVisualsController?.scheduleRefresh(),
             onVisibleNodeChanged: nodeId => {
                 nodeDomBindingsApi.syncDependentPromptSources(nodeId);
                 nodeDomBindingsApi.refreshDependentReferenceSources(nodeId);

@@ -4,7 +4,8 @@ import { connectionTopologyChange } from './connection-projection.js';
  */
 import { getFirstCompatibleDefinitionPort, getNodeDefinition, getNodeDefinitionPorts, listNodeDefinitions } from '../nodes/registry.js';
 import { createCanvasConnectionRenderer } from './canvas-connection-renderer.js';
-import { checkLineIntersection, createBezierLengthSampler, getBezierCurveGeometry } from './geometry.js';
+import { createConnectionFlowGpu } from './connection-flow-gpu.js';
+import { checkLineIntersection, createBezierLengthSampler, createOrthogonalLengthSampler, getBezierCurveGeometry } from './geometry.js';
 import { screenPointToCanvasWorld } from './viewport.js';
 import { orderImageReferenceConnections } from '../nodes/image-reference-projection.js';
 import {
@@ -86,6 +87,7 @@ export function createConnectionsApi({
     const dirtyNodeIds = new Set();
     const translatedNodeIds = new Set();
     const flowDecorationById = new Map();
+    let flowGpu;
     const curveGeometryById = new Map();
     const connectionHitSamples = new Map();
     const insertionPreviewPaths = [];
@@ -339,10 +341,6 @@ export function createConnectionsApi({
         ensureConnectionIndex();
         connectionById.forEach((_, connId) => dirtyConnectionIds.add(connId));
         invalidateConnectionLaneCache();
-    }
-
-    function isGlobalAnimationEnabled() {
-        return state.globalAnimationEnabled !== false && state.performanceProtection?.active !== true;
     }
 
     function isNodeRunning(nodeId) {
@@ -627,17 +625,10 @@ export function createConnectionsApi({
         group.classList.add('connection-flow-decoration');
         group.setAttribute('data-conn-flow-id', connId);
 
-        const arrows = [];
-        for (let i = 0; i < 7; i++) {
-            const arrow = createFlowArrowElement();
-            group.appendChild(arrow);
-            arrows.push(arrow);
-        }
-
         connectionsGroup.appendChild(group);
         decoration = {
             group,
-            arrows,
+            arrows: [],
             active: false,
             pathData: '',
             totalLength: 0,
@@ -658,7 +649,7 @@ export function createConnectionsApi({
     }
 
     function updateFlowDecoration(path, connId, isActive) {
-        const shouldShow = isGlobalAnimationEnabled() && isActive && !!path.getAttribute('d');
+        const shouldShow = state.globalAnimationEnabled !== false && isActive && !!path.getAttribute('d');
         if (!shouldShow) {
             removeFlowDecoration(connId);
             return;
@@ -677,7 +668,8 @@ export function createConnectionsApi({
 
     function measureFlowPath(decoration, path, pathData) {
         if (decoration.pathData === pathData) return true;
-        const sampler = createBezierLengthSampler(pathData);
+        const sampler = state.connectionLineType === 'orthogonal'
+            ? createOrthogonalLengthSampler(pathData) : createBezierLengthSampler(pathData);
         let totalLength;
         try {
             totalLength = sampler?.length ?? path.getTotalLength();
@@ -693,11 +685,12 @@ export function createConnectionsApi({
         decoration.totalLength = totalLength;
         decoration.edgePadding = edgePadding;
         decoration.usableLength = usableLength;
-        decoration.spacing = Math.max(26, usableLength / Math.max(decoration.arrows.length - 1, 1));
+        decoration.spacing = Math.max(26, usableLength / 6);
         return true;
     }
 
     function stopFlowAnimation() {
+        flowGpu?.release();
         if (flowAnimationFrame !== null) {
             view.cancelAnimationFrame(flowAnimationFrame);
             flowAnimationFrame = null;
@@ -706,20 +699,50 @@ export function createConnectionsApi({
         connectionsGroup.classList?.remove('is-flow-overview');
     }
 
-    function scheduleFlowAnimation({ trackOverview = false } = {}) {
-        if (flowAnimationFrame !== null) return;
-        if (state.globalAnimationEnabled === false || (!trackOverview && state.performanceProtection?.active === true)) return;
+    function scheduleFlowAnimation() {
+        if (flowAnimationFrame !== null || state.globalAnimationEnabled === false) return;
         flowAnimationFrame = view.requestAnimationFrame(animateFlowDecorations);
     }
 
     function animateFlowDecorations(now) {
         flowAnimationFrame = null;
-        const showingOverview = connectionsGroup.classList?.contains('is-flow-overview');
-        if (state.canvas.zoom < FLOW_ARROW_MIN_ZOOM || (showingOverview && state.performanceProtection?.active)) {
-            if (!showingOverview) connectionsGroup.classList?.add('is-flow-overview');
-            scheduleFlowAnimation({ trackOverview: true });
+        if (state.globalAnimationEnabled === false) {
+            stopFlowAnimation();
             return;
         }
+        const showingOverview = connectionsGroup.classList?.contains('is-flow-overview');
+        if (state.canvas.zoom < FLOW_ARROW_MIN_ZOOM || state.performanceProtection?.active) {
+            flowGpu?.hide();
+            if (!showingOverview) connectionsGroup.classList?.add('is-flow-overview');
+            scheduleFlowAnimation();
+            return;
+        }
+        const wires = [];
+        const obsolete = [];
+        flowDecorationById.forEach((decoration, connId) => {
+            if (!decoration.active) return;
+            const path = pathById.get(connId);
+            const pathData = path?.getAttribute('d');
+            if (!pathData || !measureFlowPath(decoration, path, pathData)) obsolete.push(connId);
+            else {
+                decoration.path = path;
+                wires.push(decoration);
+            }
+        });
+        if (showingOverview) connectionsGroup.classList.remove('is-flow-overview');
+        for (const connId of obsolete) removeFlowDecoration(connId);
+        if (!wires.length) {
+            stopFlowAnimation();
+            return;
+        }
+        if (state.canvasGpuAccelerationEnabled !== false) {
+            if (flowGpu === undefined) flowGpu = createConnectionFlowGpu(canvasContainer);
+            if (flowGpu?.draw(wires, state.canvas, now)) {
+                scheduleFlowAnimation();
+                return;
+            }
+        }
+        flowGpu?.hide();
         const movingViewport = state.canvas.isPanning || canvasContainer.classList?.contains('is-zooming');
         const frameInterval = movingViewport && canvasContainer.classList?.contains('canvas-dense-mode')
             ? FLOW_ANIMATION_VIEWPORT_FRAME_MS
@@ -730,25 +753,13 @@ export function createConnectionsApi({
         }
         lastFlowAnimationTime = now;
         const updates = [];
-        const obsolete = [];
-
-        // SVG metric reads can flush style after an arrow transform or path
-        // write. Measure every path before touching any decorations this frame.
-        flowDecorationById.forEach((decoration, connId) => {
-            if (!decoration.active) return;
-
-            const path = pathById.get(connId);
-            const pathData = path?.getAttribute('d');
-            if (!pathData || !measureFlowPath(decoration, path, pathData)) {
-                obsolete.push(connId);
-                return;
-            }
-
-            const { totalLength, edgePadding, usableLength, spacing, sampler } = decoration;
+        // Batch SVG metric reads before changing any arrow transforms.
+        for (const decoration of wires) {
+            const { totalLength, edgePadding, usableLength, spacing, sampler, path } = decoration;
             const speed = 0.045;
             const phase = (now * speed) % spacing;
 
-            const poses = decoration.arrows.map((_, index) => {
+            const poses = Array.from({ length: 7 }, (_, index) => {
                 const rawLength = edgePadding + phase + index * spacing;
                 const loopedLength = edgePadding + ((rawLength - edgePadding) % usableLength + usableLength) % usableLength;
                 const tangentLength = Math.min(loopedLength + 1.5, totalLength);
@@ -761,11 +772,13 @@ export function createConnectionsApi({
                 return { transform: `translate(${currentPoint.x} ${currentPoint.y}) rotate(${angle})`, opacity: opacity.toFixed(3) };
             });
             updates.push({ decoration, poses });
-        });
-
-        if (showingOverview) connectionsGroup.classList.remove('is-flow-overview');
-        for (const connId of obsolete) removeFlowDecoration(connId);
+        }
         for (const { decoration, poses } of updates) {
+            while (decoration.arrows.length < poses.length) {
+                const arrow = createFlowArrowElement();
+                decoration.group.appendChild(arrow);
+                decoration.arrows.push(arrow);
+            }
             decoration.arrows.forEach((arrow, index) => {
                 arrow.setAttribute('transform', poses[index].transform);
                 arrow.style.opacity = poses[index].opacity;
@@ -776,7 +789,7 @@ export function createConnectionsApi({
     }
 
     function ensureFlowAnimation() {
-        if (!isGlobalAnimationEnabled()) {
+        if (state.globalAnimationEnabled === false) {
             flowDecorationById.forEach((decoration) => {
                 decoration.active = false;
                 decoration.group.classList.remove('active');
@@ -799,6 +812,7 @@ export function createConnectionsApi({
         clearConnectionTargetFeedback();
         clearConnectionInspection();
         stopFlowAnimation();
+        flowGpu?.destroy();
         flowDecorationById.forEach((decoration) => decoration.group?.remove?.());
         flowDecorationById.clear();
         pathById.forEach((path) => path.remove?.());

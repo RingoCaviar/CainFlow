@@ -24,7 +24,6 @@ const RIBBON_META = Object.freeze({
 });
 
 const EDGE_BADGE_META = Object.freeze({
-    [EDGE_VISUAL_STATES.RUNNING]: { text: '▶', className: 'edge-badge--running' },
     [EDGE_VISUAL_STATES.BLOCKED]: { text: '✕ 阻塞', className: 'edge-badge--blocked' }
 });
 
@@ -138,6 +137,7 @@ function syncEdgeGeometry(path, decoration) {
     if (d === decoration.d) return;
     decoration.d = d;
     pulse?.setAttribute('d', d);
+    if (!badge) return;
     const mid = getBadgeMidpoint(path, d);
     if (mid) {
         badge.setAttribute('transform', `translate(${mid.x}, ${mid.y})`);
@@ -222,10 +222,11 @@ export function createExecutionVisualsController({
             const edgeState = edgeVisualStates.get(connId) || EDGE_VISUAL_STATES.IDLE;
             if (path.dataset.edgeVisualState !== edgeState) path.dataset.edgeVisualState = edgeState;
             const badgeMeta = EDGE_BADGE_META[edgeState];
-            if (!badgeMeta) continue;
+            const isRunning = edgeState === EDGE_VISUAL_STATES.RUNNING;
+            if (!badgeMeta && !isRunning) continue;
             const group = createSvgElement(documentRef, 'g', { 'data-edge-decoration-for': connId });
-            const badge = renderBadgeGroup(documentRef, badgeMeta);
-            const pulse = edgeState === EDGE_VISUAL_STATES.RUNNING
+            const badge = badgeMeta ? renderBadgeGroup(documentRef, badgeMeta) : null;
+            const pulse = isRunning
                 ? createSvgElement(documentRef, 'path', { class: 'edge-pulse-overlay', 'data-pulse-for': connId })
                 : null;
             if (pulse) group.appendChild(pulse);

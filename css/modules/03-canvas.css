@@ -285,6 +285,21 @@
     display: block;
 }
 
+#canvas-container > .connection-flow-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 1;
+    pointer-events: none;
+    color: var(--canvas-connection-flow, var(--connection-flow-color));
+}
+
+#canvas-container.has-gpu-flow :is(.connection-flow-decoration, .edge-pulse-overlay),
+#connections-group.is-flow-overview .edge-pulse-overlay,
+#connections-group.is-performance-protected .edge-pulse-overlay,
+html.animations-disabled .connection-flow-canvas,
+.canvas-performance-protected > .connection-flow-canvas,
 #connections-group.is-flow-overview .connection-flow-decoration {
     display: none;
 }

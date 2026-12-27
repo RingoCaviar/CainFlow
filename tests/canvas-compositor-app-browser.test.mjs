@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {withAppBrowser, waitForAutosave, reloadAppBrowser} from './helpers/app-browser.mjs';
 
-test('running connections switch between animated arrows and static overview color', { timeout: 30000 }, async () => {
+test('SVG fallback switches between animated arrows and static overview color', { timeout: 30000 }, async () => {
     await withAppBrowser({
-        autoCheckUpdatesOnLoad: false,
+        autoCheckUpdatesOnLoad: false, canvasGpuAccelerationEnabled: false,
         nodes: [{ id: 'flow-source', type: 'Text', x: 80, y: 130 }, { id: 'flow-target', type: 'Text', x: 640, y: 220 }],
         connections: [{ id: 'flow-wire', from: { nodeId: 'flow-source', port: 'text' },
             to: { nodeId: 'flow-target', port: 'text' }, type: 'text' }]
@@ -46,6 +46,84 @@ test('running connections switch between animated arrows and static overview col
         await app.waitFor('getComputedStyle(flowPath).stroke === idleFlowStroke');
     });
 });
+
+for (const connectionLineType of ['bezier', 'orthogonal']) {
+    test(`GPU ${connectionLineType} arrows follow the wire, reuse samples and fall back when disabled`, { timeout: 30000 }, async () => {
+        await withAppBrowser({
+            autoCheckUpdatesOnLoad: false, connectionLineType,
+            canvas: { x: 42, y: 38, zoom: .9 },
+            nodes: [{ id: 'src', type: 'Text', x: 30, y: 80 }, { id: 'dst', type: 'Text', x: 790, y: 380 }],
+            connections: [{ id: 'wire', type: 'text', from: { nodeId: 'src', port: 'text' }, to: { nodeId: 'dst', port: 'text' } }]
+        }, async app => {
+            await app.evaluate(`(async () => {
+                // Headless CI has hardware acceleration disabled. Exercise the same shaders with software WebGL.
+                const getContext = HTMLCanvasElement.prototype.getContext;
+                HTMLCanvasElement.prototype.getContext = function(type, options) {
+                    if (type !== 'webgl2') return getContext.call(this, type, options);
+                    const gl = getContext.call(this, type, { ...options, failIfMajorPerformanceCaveat: false, preserveDrawingBuffer: true });
+                    const upload = gl.texSubImage2D.bind(gl);
+                    window.uploads = 0;
+                    gl.texSubImage2D = (...args) => { uploads++; upload(...args); };
+                    window.flowGl = gl;
+                    return gl;
+                };
+                const { state, registry } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
+                window.flowState = state;
+                window.setRunning = running => {
+                    if (running) state.runningNodeIds.add('dst');
+                    else state.runningNodeIds.delete('dst');
+                    registry.connectionProjectionApi.interactions.nodeAppearanceChanged('dst');
+                    registry.executionVisualsController.refreshNow();
+                };
+                setRunning(true);
+            })()`);
+            const active = "document.querySelector('#canvas-container.has-gpu-flow > .connection-flow-canvas:not([hidden])')";
+            await app.waitFor(active);
+            assert.equal(await app.evaluate("document.querySelectorAll('.connection-flow-arrow').length"), 0);
+            assert.equal(await app.evaluate("getComputedStyle(document.querySelector('.edge-pulse-overlay')).display"), 'none');
+            const sample = () => app.evaluate(`(() => {
+                const gl = flowGl, {width, height} = gl.canvas;
+                const pixels = new Uint8Array(width * height * 4);
+                gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+                const line = document.querySelector('path[data-conn-id=wire]');
+                const box = gl.canvas.getBoundingClientRect();
+                const matrix = line.getScreenCTM().inverse();
+                const points = [];
+                for (let i = 0; i < pixels.length; i += 4) {
+                    if (pixels[i+3] < 64) continue;
+                    const x = box.left + (i/4 % width + .5) * box.width/width;
+                    const y = box.bottom - (Math.floor(i/4/width) + .5) * box.height/height;
+                    points.push(new DOMPoint(x, y).matrixTransform(matrix));
+                }
+                const route = Array.from({length: 201}, (_, i) => line.getPointAtLength(line.getTotalLength()*i/200));
+                const aligned = points.every(p => route.some(q => Math.hypot(p.x-q.x, p.y-q.y) < 7));
+                return { count: points.length, aligned, sum: points.reduce((s,p) => s + p.x + p.y, 0), uploads, error: gl.getError() };
+            })()`);
+            const first = await sample();
+            assert.ok(first.count > 30 && first.aligned && !first.error, JSON.stringify(first));
+            await app.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+            const second = await sample();
+            assert.equal(second.uploads, first.uploads);
+            assert.notEqual(second.sum, first.sum);
+            await app.evaluate('flowState.canvas.zoom = .1');
+            await app.waitFor("document.querySelector('#connections-group.is-flow-overview') && flowGl.canvas.hidden");
+            await app.evaluate('flowState.canvas.zoom = .9');
+            await app.waitFor(active);
+            await app.evaluate('flowState.canvasGpuAccelerationEnabled = false');
+            await app.waitFor("document.querySelector('.connection-flow-decoration.active .connection-flow-arrow')");
+            assert.equal(await app.evaluate(`!!${active}`), false);
+            await app.evaluate('flowState.canvasGpuAccelerationEnabled = true');
+            await app.waitFor(active);
+            await app.evaluate("window.flowLoss = flowGl.getExtension('WEBGL_lose_context'); flowLoss.loseContext()");
+            await app.waitFor("flowGl.isContextLost() && flowGl.canvas.hidden");
+            await app.evaluate("flowLoss.restoreContext()");
+            await app.waitFor(active);
+            assert.ok((await sample()).count > 30);
+            await app.evaluate('setRunning(false)');
+            await app.waitFor("document.querySelector('.connection-flow-canvas').hidden && !document.querySelector('[data-conn-flow-id=wire]')");
+        });
+    });
+}
 
 test('temporary wire animation runs only while a path is drawn', { timeout: 30000 }, async () => {
     await withAppBrowser({ autoCheckUpdatesOnLoad: false,

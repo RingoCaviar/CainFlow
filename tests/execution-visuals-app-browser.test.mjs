@@ -46,10 +46,23 @@ async function checkExecutionBadgesDuringDrag(connectionLineType) {
         await app.evaluate(toggleLock);
         await app.waitFor("document.getElementById('source').dataset.executionMode === 'active'");
         await app.evaluate(`(async () => {
-            const { state, registry } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
-            state.nodes.get('source').isFailed = true;
-            registry.executionVisualsController.refreshNow();
+            const { registry, workflowManagerApi } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
+            const workflow = workflowManagerApi.getActiveWorkflow();
+            window.setRunState = (nodeId, status) =>
+                registry.workflowRuntimeManagerApi.applyVisibleNodeRunState(workflow, { nodeId, status });
+            window.refreshRunView = () => registry.workflowRuntimeManagerApi.refreshVisibleWorkflowRunState(workflow);
         })()`);
+        for (const finish of ["setRunState('n_idle', 'aborted')", 'refreshRunView()', "setRunState('n_idle', 'error')"]) {
+            await app.evaluate("setRunState('n_idle', 'running')");
+            await app.waitFor("document.querySelector('path[data-conn-id=wire]').dataset.edgeVisualState === 'running'");
+            assert.equal(await app.evaluate(`document.querySelector('.edge-pulse-overlay[data-pulse-for=wire]')?.getAttribute('d')
+                === document.querySelector('path[data-conn-id=wire]').getAttribute('d')`), true);
+            assert.equal(await app.evaluate("document.querySelectorAll('#execution-visuals-overlay .edge-status-badge').length"), 0);
+            await app.evaluate(finish);
+            await app.waitFor(`document.querySelector('path[data-conn-id=wire]').dataset.edgeVisualState === 'idle'
+                && !document.querySelector('[data-pulse-for=wire], [data-conn-flow-id=wire]')`);
+        }
+        await app.evaluate("setRunState('source', 'error')");
         await app.waitFor("Boolean(document.querySelector('.edge-badge--blocked'))");
         const pathData = await app.evaluate("document.querySelector('path[data-conn-id=wire]').getAttribute('d')");
         assert.match(pathData, connectionLineType === 'bezier' ? / C / : / L /);
@@ -102,7 +115,7 @@ async function checkExecutionBadgesDuringDrag(connectionLineType) {
 }
 
 for (const lineType of ['bezier', 'orthogonal']) {
-    test(`freeze omits canvas labels and blocked ${lineType} wires keep their badge aligned during drags`,
+    test(`${lineType} wires clear running pulses on abort or failure and keep only blocked badges during drags`,
         { timeout: 30000 }, () => checkExecutionBadgesDuringDrag(lineType));
 }
 
