@@ -10,11 +10,15 @@ async function choose(app, selector, action) {
     await app.evaluate(`document.querySelector(${button}).click()`);
 }
 
-async function deleteFromMenu(app, name) {
+async function openWorkflowMenu(app, name) {
     const more = JSON.stringify(`.workflow-item[data-name="${name}"] .workflow-item-more`);
     await app.waitFor(`document.querySelector(${more})`);
     await app.evaluate(`document.querySelector(${more}).click()`);
     await app.waitFor("document.querySelector('#workflow-context-menu:not(.hidden)')");
+}
+
+async function deleteFromMenu(app, name) {
+    await openWorkflowMenu(app, name);
     await app.evaluate("document.getElementById('menu-delete-workflow').click()");
     await choose(app, dialog, 'confirm');
 }
@@ -29,7 +33,7 @@ function seedWorkflows(names, { oldEpoch = [], closed = [], nodes = [] } = {}) {
         const tabs = [];
         for (const [index, name] of names.entries()) {
             const workflowId = 'delete-test-' + index;
-            const data = { workflowId, nodes, connections: [], mediaOwnershipRevision: 1 };
+            const data = { workflowId, nodes: typeof nodes === 'function' ? nodes(name) : nodes, connections: [], mediaOwnershipRevision: 1 };
             if (oldEpoch.includes(name)) data.mediaOwnershipStorageEpoch = 'previous-storage-epoch';
             const saved = await fetch(baseUrl + '/api/workflows/' + encodeURIComponent(name), {
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
@@ -40,6 +44,39 @@ function seedWorkflows(names, { oldEpoch = [], closed = [], nodes = [] } = {}) {
         return { ...tabs[0].data, activeWorkflowName: tabs[0].name, activeWorkflowId: tabs[0].workflowId,
             workflowTabs: tabs, autoCheckUpdatesOnLoad: false };
     };
+}
+
+for (const [operation, action] of [['delete', 'save'], ['delete', 'cancel'], ['close', 'save']]) {
+    test(`model warning after ${operation} accepts mouse click on ${action}`, async () => {
+        const nodes = name => name === 'Next'
+            ? [{ id: 'image', type: 'ImageGenerate', apiConfigId: 'missing-model', x: 100, y: 100 }] : [];
+        await withAppBrowser(seedWorkflows(['Current', 'Next'], { nodes }), async app => {
+            await app.evaluate("document.getElementById('btn-toggle-workflow').click()");
+            if (operation === 'delete') await deleteFromMenu(app, 'Current');
+            else {
+                await openWorkflowMenu(app, 'Current');
+                await app.evaluate("document.getElementById('menu-close-workflow').click()");
+            }
+            const button = `document.querySelector('#workflow-confirm-dialog:not(.hidden) .dialog-style-1-footer button[data-dialog-style-1-action=${action}]')`;
+            await app.waitFor(`${button}?.checkVisibility()`);
+            const point = await app.evaluate(`(async () => {
+                const button = ${button};
+                await Promise.all(button.closest('#workflow-confirm-dialog').getAnimations({ subtree: true }).map(a => a.finished));
+                const { left, top, width, height } = button.getBoundingClientRect();
+                const x = left + width / 2, y = top + height / 2;
+                return { x, y, clickable: button.contains(document.elementFromPoint(x, y)) };
+            })()`);
+            assert.ok(point.clickable, action + ' must receive pointer input');
+            assert.ok(await app.evaluate("!!document.getElementById('canvas-container').closest('[inert]')"));
+            for (const type of ['mousePressed', 'mouseReleased']) {
+                await app.send('Input.dispatchMouseEvent', { type, x: point.x, y: point.y, button: 'left', clickCount: 1 });
+            }
+            const expected = action === 'cancel' ? 'Current' : 'Next';
+            await app.waitFor(`!${button} && !document.getElementById('canvas-container').closest('[inert]')
+                && document.querySelector('.workflow-item.is-active')?.dataset.name === '${expected}'`);
+            assert.deepEqual(await storedNames(app), operation === 'delete' && action === 'save' ? ['Next'] : ['Current', 'Next']);
+        });
+    });
 }
 
 test('confirmed deletion removes a workflow whose media references are pending', async () => {

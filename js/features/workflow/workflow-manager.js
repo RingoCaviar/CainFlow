@@ -2469,12 +2469,28 @@ export function createWorkflowManagerApi({
         return result || { complete: false, removedNames: [] };
     }
 
-    async function removeWorkflowTabs(names, options = {}) {
+    // Closing a tab can enter the lock again while preparing its replacement.
+    let inputLocks = 0;
+    let loadWarnings = 0;
+    async function withWorkflowInputLock(action) {
         const body = documentRef.body;
-        const previousInert = body?.inert;
-        if (body) body.inert = true;
-        try { return await removeWorkflowTabsNow(names, options); }
-        finally { if (body) body.inert = previousInert; }
+        if (!body || (!inputLocks && body.inert)) return action();
+        inputLocks++;
+        if (!loadWarnings) body.inert = true;
+        try { return await action(); }
+        finally {
+            if (--inputLocks === 0) body.inert = false;
+        }
+    }
+
+    async function showWorkflowLoadWarning(options) {
+        // The modal masks its own background. An inert body would also block the modal itself.
+        loadWarnings++;
+        if (inputLocks) documentRef.body.inert = false;
+        try { return await openDialogStyle1(options); }
+        finally {
+            if (--loadWarnings === 0 && inputLocks) documentRef.body.inert = true;
+        }
     }
 
     async function removeWorkflowTabsNow(names, { persistRemoval, closeToken = null } = {}) {
@@ -2562,7 +2578,7 @@ export function createWorkflowManagerApi({
     }
 
     async function removeWorkflowTab(name, options = {}) {
-        return (await removeWorkflowTabs([name], options)).complete;
+        return (await withWorkflowInputLock(() => removeWorkflowTabsNow([name], options))).complete;
     }
 
     async function promptRenameWorkflow(oldName) {
@@ -3132,7 +3148,7 @@ export function createWorkflowManagerApi({
         const warnings = [buildWorkflowModelWarningMessage(modelResolution)];
         if (remapped.length) warnings.push(`建议匹配以下模型引用：\n${remapped.join('\n')}`);
         if (warnings.some(Boolean)) {
-            const decision = await openDialogStyle1({
+            const decision = await showWorkflowLoadWarning({
                 id: 'workflow-confirm-dialog', documentRef, signal,
                 title: `加载工作流「${target}」`,
                 message: warnings.filter(Boolean).join('\n\n'),
@@ -3358,11 +3374,8 @@ export function createWorkflowManagerApi({
             return false;
         }
         closingWorkflows = true;
-        const body = documentRef.body;
-        const previousInert = body?.inert;
-        if (body) body.inert = true;
-        try { return await action(); }
-        finally { if (body) body.inert = previousInert; closingWorkflows = false; }
+        try { return await withWorkflowInputLock(action); }
+        finally { closingWorkflows = false; }
     }
 
     function closeWorkflow(name) { return withWorkflowClose(() => closeWorkflowNow(name)); }
