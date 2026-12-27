@@ -1,4 +1,4 @@
-import { needsNewGeneration } from '../execution/image-recovery.js';
+import { imageRecoverySummary, imageRetryLabel, needsNewGeneration } from '../execution/image-recovery.js';
 import { getCanonicalImageList } from '../execution/execution-data-utils.js';
 
 const statusLabels = {
@@ -178,11 +178,12 @@ export function createImageGenerationBatchView({ node, documentRef, retryImage, 
                 else slot.image.removeAttribute('src');
             }
             setHidden(slot.preview, !source);
-            const summary = request.recovery && retryableStatuses.has(status) ? request.error?.split('\n', 2).join(' ') : '';
+            const summary = request.recovery && retryableStatuses.has(status)
+                ? imageRecoverySummary(request) + (needsNewGeneration(request) ? '供应商可能已扣费。' : '') : '';
             setText(slot.recovery, summary);
             setHidden(slot.recovery, !summary);
             const retryable = retryableStatuses.has(status) && !needsNewGeneration(request);
-            const action = request.deliveryStage ? '恢复交付' : '重试';
+            const action = imageRetryLabel(request.deliveryStage);
             setText(slot.retry, action);
             slot.retry.setAttribute('aria-label', action + `第 ${index + 1} 张图片`);
             hasRetryableSlot ||= retryable;

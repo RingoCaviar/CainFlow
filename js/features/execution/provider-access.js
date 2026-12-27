@@ -154,9 +154,20 @@ export async function requestAccess(provider, url, operation, { body, signal, at
     return linkModelDiagnostics(new Response(stream, { status, headers }), response);
 }
 
+// A node attempt has its own signal. Count only creation, after local validation and encoding.
+// Sending to the bridge does not guarantee that the provider accepted the request.
+const generationDispatches = new WeakSet();
+export const wasGenerationSent = signal => generationDispatches.has(signal);
+
 export function requestMedia(fetchRef, provider, url, operation, options) {
     if (!provider?.modelAccess) throw new Error('请在设置中检查供应商连接和协议。');
-    return requestAccess(provider, url, operation, options, fetchRef);
+    const signal = options?.signal;
+    if (operation !== 'create' || !signal) return requestAccess(provider, url, operation, options, fetchRef);
+    return requestAccess(provider, url, operation, options, (...args) => {
+        const response = (fetchRef ?? globalThis.fetch)(...args);
+        if (!signal.aborted) generationDispatches.add(signal);
+        return response;
+    });
 }
 
 export function savedMediaRequester(provider, requestProvider, transport, model, executionId = crypto.randomUUID()) {

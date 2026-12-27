@@ -1,6 +1,10 @@
 import { interruptTask, publishTask, submittedTasks } from './media-task-runtime.js';
-import { isUncertainDelivery } from './provider-access.js';
-import { canvasImageSaveError, describeImageFailure, generationRisk, imageFailureReceipt, imageRecoveryMessage, imageTarget, needsNewGeneration } from './image-recovery.js';
+import { isUncertainDelivery, wasGenerationSent } from './provider-access.js';
+import {
+    canvasImageSaveError, describeImageFailure, generationRisk, imageFailureReceipt, imageGenerationDecision,
+    imageRecoveryMessage, imageTarget, imageTargetLabel, isImageReasonCode, needsNewGeneration
+} from './image-recovery.js';
+import { confirmAction } from '../ui/app-dialogs.js';
 import { aggregateMediaResult, protocolCatalog } from '../model-api/index.js';
 import { recordModelDelivery } from './model-runtime.js';
 import { resetImageDeliveries, retainImageSave, resumeImageDelivery } from './image-delivery.js';
@@ -221,6 +225,8 @@ export function getVideoInputDiagnosticMessage(diagnostic = {}) {
     return '当前视频输入无效。';
 }
 
+const stoppedGenerationMessage = '已停止等待。请求已经发出，供应商仍可能继续生成并扣费。';
+
 /**
  * 负责整条工作流的运行编排，包括前置校验、逐节点执行、重试与状态收尾。
  */
@@ -229,6 +235,8 @@ export function createWorkflowRunnerApi({
     nodeConfigs,
     documentRef = document,
     confirmRef = confirm,
+    // Use the app dialog's visible document, not the detached workflow document.
+    confirmImageGeneration = confirmAction,
     notificationRef = typeof Notification !== 'undefined' ? Notification : null,
     systemNotificationApi = null,
     audioFactory = () => new Audio(),
@@ -1810,7 +1818,7 @@ export function createWorkflowRunnerApi({
         });
     }
 
-    function createConcurrentRequestStatusTracker(node, total, { recipeFingerprint, previous, retained = [], origin } = {}) {
+    function createConcurrentRequestStatusTracker(node, total, { recipeFingerprint, previous, retained = [], origin, signal } = {}) {
         const safeTotal = Math.max(1, parseInt(total, 10) || 1);
         removeConcurrentRequestStatusPanel(node);
         const isImage = node.type === 'ImageGenerate';
@@ -1889,14 +1897,19 @@ export function createWorkflowRunnerApi({
             if (!request || !current()) return;
             if (isImage && (value === 'failed' || value === 'canceled')) {
                 if (value === 'canceled' && request.status === 'running' && !request.deliveryStage) {
-                    error = Object.assign(new Error('cancelled'), { delivery: error?.delivery || 'possibly_sent' });
+                    const beforeSend = signal?.aborted && !wasGenerationSent(signal);
+                    error = Object.assign(new Error('cancelled'), { delivery: error?.delivery || (beforeSend ? 'not_sent' : 'possibly_sent') });
                 }
                 const task = submittedTasks(node).find(item => item.executionId === node.activeMediaOperationId &&
                     item.index === index && item.remoteTaskId);
                 describeImageFailure(error, target, task);
                 if (error?.recovery) request.recovery = error.recovery;
+                if (isImageReasonCode(error?.reasonCode)) request.reasonCode = error.reasonCode;
+                else delete request.reasonCode;
+            } else if (value === 'success') {
+                delete request.recovery;
+                delete request.reasonCode;
             }
-            if (value === 'success') delete request.recovery;
             request.status = value;
             if (isUncertainDelivery(error)) request.uncertain = true;
             else delete request.uncertain;
@@ -2017,7 +2030,7 @@ export function createWorkflowRunnerApi({
         resetImageDeliveries(node);
         node.deliveryBatchId = node.activeMediaOperationId;
         const tracker = createConcurrentRequestStatusTracker(node, getApiNodeRunCount(node, batches.length), {
-            recipeFingerprint: recipe?.ready ? recipe.fingerprint : '', origin
+            recipeFingerprint: recipe?.ready ? recipe.fingerprint : '', origin, signal
         });
         const completed = [];
         const concurrentBatches = isConcurrentRequestModeEnabled() && batches.length > 1;
@@ -2109,7 +2122,7 @@ export function createWorkflowRunnerApi({
         const { status: priorStatus, error: priorError } = request;
         if (request.recovery && priorError) request.priorFailure ??= priorError;
         node.apiGenerationProgress = { completed: successful.length, total: status.total };
-        const tracker = createConcurrentRequestStatusTracker(node, status.total, { previous: status, retained, origin });
+        const tracker = createConcurrentRequestStatusTracker(node, status.total, { previous: status, retained, origin, signal });
         tracker.mark(index, 'running');
         try {
             node.deliveryBatchId = status.batchId;
@@ -2434,6 +2447,7 @@ export function createWorkflowRunnerApi({
                         if (!image) continue;
                         retainImageSave(node, member.index, { image, prompt: node.data.imagePromptList?.[member.resultIndex] });
                         Object.assign(member, { status: 'failed', deliveryStage: 'save', recovery: 'save', error: error.message });
+                        if (isImageReasonCode(error.reasonCode)) member.reasonCode = error.reasonCode;
                         delete member.resultIndex;
                     }
                     emitConcurrentRequestStatus(node, batch, node.imageGenerationRequestImages);
@@ -2698,8 +2712,9 @@ export function createWorkflowRunnerApi({
             } catch (caughtError) {
                 const err = normalizeNodeRunError(caughtError, nodeTimeout, currentNode);
                 if (isAbortLikeError(err)) {
-                        const warning = interruptTask(currentNode);
-                        if (warning) showToast(warning, 'warning', 5000);
+                    const warning = interruptTask(currentNode);
+                    if (warning) showToast(warning, 'warning', 5000);
+                    else if (wasGenerationSent(linkedAbort.signal)) showToast(stoppedGenerationMessage, 'warning', 6000);
                     currentNode.runStartedAt = null;
                     clearNodeRunning(nid, currentNode, { status: 'aborted' });
                     clearAbortedNodeFeedback(nid);
@@ -2953,11 +2968,16 @@ export function createWorkflowRunnerApi({
                 const batchCount = retry ? 1 : buildInputBatches(node, await collectInputsForNode(plan, id)).length;
                 const count = getApiNodeRunCount(node, batchCount);
                 const grouped = getGenerationInputProtocolId(model, provider) === 'seedream' && isSeedreamMultiResult(settings.protocolParams);
-                const action = retry ? '重试原配置 1 张' : `按当前配置生成 ${count} ${grouped ? '组' : '张'}`;
-                const options = [settings.aspect, settings.resolution, settings.quality].filter(Boolean);
-                const configuration = imageTarget(model, provider, options);
-                const warning = `${imageRecoveryMessage(request)}\n\n${action}\n${configuration}\n新提交可能重复计费。确定继续吗？`;
-                if (!confirmRef(warning)) return stoppedBeforeStart;
+                const origin = [node.data.interruptedMediaResult, node.data.mediaResult]
+                    .find(result => batch.batchId && result?.requestId === batch.batchId)?.origin;
+                const previousTarget = origin && imageTargetLabel(state.models.find(item => item.id === origin.modelId),
+                    state.providers.find(item => item.id === origin.providerId));
+                const decision = imageGenerationDecision(request, {
+                    retry, quantity: `${count} ${grouped ? '组' : '张'}`, previousTarget,
+                    target: imageTargetLabel(model, provider), completed: batch.requests.filter(item => item.status === 'success').length,
+                    canRestore: Boolean(batch.batchId && batch.recipeFingerprint && request.deliveryStage)
+                });
+                if (!await confirmImageGeneration({ ...decision, signal }) || signal?.aborted) return stoppedBeforeStart;
             }
 
             const missingKeysProviders = new Set();
@@ -3151,7 +3171,8 @@ export function createWorkflowRunnerApi({
         let terminatedByError = false;
         const isRunActive = () => !session.stopped && !session.controller.signal.aborted;
 
-        const markNodeBranchCanceled = (nodeId) => {
+        let stoppedAfterDispatch = false;
+        const markNodeBranchCanceled = (nodeId, nodeSignal) => {
             const nodeController = session.nodeAbortControllers.get(nodeId);
             const isNodeMarkedRunning = runningNodes.has(nodeId) || getRunningNodeIds().has(nodeId);
             if (!isNodeMarkedRunning && !nodeController) return false;
@@ -3187,9 +3208,10 @@ export function createWorkflowRunnerApi({
             addLog('warning', `节点已取消: ${nodeTitle}`, downstreamCount > 0
                 ? `已取消当前节点，并跳过 ${downstreamCount} 个下游节点`
                 : '已取消当前节点');
-            showToast(downstreamCount > 0
-                ? `已取消当前节点，下游 ${downstreamCount} 个节点不会继续运行`
-                : '已取消当前节点运行', 'info', 4000);
+            const sent = wasGenerationSent(nodeSignal);
+            const message = sent ? stoppedGenerationMessage : '已取消当前节点运行。';
+            const downstream = downstreamCount > 0 ? `下游 ${downstreamCount} 个节点不会继续运行。` : '';
+            if (newlyCanceledCount) showToast(message + downstream, sent ? 'warning' : 'info', sent ? 6000 : 4000);
             return newlyCanceledCount > 0;
         };
 
@@ -3246,7 +3268,7 @@ export function createWorkflowRunnerApi({
                         ]);
                         const nodeTimeout = startNodeRunTimeout(node, nodeController);
                         session.nodeAbortControllers.set(nid, nodeController);
-                        getRunningNodeCancelHandlers().set(nid, () => markNodeBranchCanceled(nid));
+                        getRunningNodeCancelHandlers().set(nid, () => markNodeBranchCanceled(nid, linkedAbort.signal));
 
                         markNodeRunning(nid, node);
                         const timeBadge = documentRef.getElementById(`${nid}-time`);
@@ -3305,8 +3327,8 @@ export function createWorkflowRunnerApi({
                                 clearAbortedNodeFeedback(nid);
                                 if (session.abortReason) state.abortReason = session.abortReason;
                                 if (!session.canceledBranchNodeIds.has(nid)) {
-                        const warning = interruptTask(node);
-                        if (warning) showToast(warning, 'warning', 5000);
+                                    const warning = interruptTask(node);
+                                    if (warning && !wasGenerationSent(linkedAbort.signal)) showToast(warning, 'warning', 5000);
                                     addLog('warning', `节点已中止: ${nodeTitle}`, getAbortMessage(state));
                                 }
                                 return;
@@ -3336,6 +3358,9 @@ export function createWorkflowRunnerApi({
                                 if (!plan.imageBatch && !err.fileImportFailure) session.stopped = true;
                             }
                         } finally {
+                            if (session.controller.signal.aborted && !session.canceledBranchNodeIds.has(nid)) {
+                                stoppedAfterDispatch ||= wasGenerationSent(linkedAbort.signal);
+                            }
                             if (timerId) clearInterval(timerId);
                             nodeTimeout.clear();
                             linkedAbort.cleanup();
@@ -3469,10 +3494,10 @@ export function createWorkflowRunnerApi({
                 });
             } else if (wasManuallyStopped) {
                 dispatchWorkflowCompletionNotice({
-                    toastMessage: '已手动停止运行',
-                    toastType: 'info',
+                    toastMessage: stoppedAfterDispatch ? stoppedGenerationMessage : '已手动停止运行',
+                    toastType: stoppedAfterDispatch ? 'warning' : 'info',
                     notificationTitle: 'CainFlow 已停止',
-                    notificationBody: `工作流已手动停止，耗时 ${totalDuration}s`
+                    notificationBody: stoppedAfterDispatch ? stoppedGenerationMessage : `工作流已手动停止，耗时 ${totalDuration}s`
                 });
             }
             return {

@@ -11,6 +11,11 @@ export function imageTarget(model, provider, options = []) {
     return [name, ...options.filter(Boolean).map(value => publicImageText(value))].join(' · ');
 }
 
+export function imageTargetLabel(model, provider) {
+    const site = publicImageText(provider?.name || provider?.id, '原供应商');
+    return `${site} · ${publicImageText(model?.modelId || model?.name, '未知模型')}`;
+}
+
 const guidance = {
     unknown: '提交生图，送达未知。可能计费，请先核对原供应商的任务和账单。再次生成可能重复计费。',
     notSent: '提交生图，确定未发送。检查连接后可重试原配置。',
@@ -84,6 +89,82 @@ export function imageRecoveryMessage(request) {
     return publicImageText(request?.error, guidance[stage], 560);
 }
 
+// Only use known reasons from the saved receipt. Never repeat a raw error in a payment decision.
+const retryReasons = {
+    unauthorized: '供应商没能验证你的身份。请检查 API 密钥。',
+    forbidden: '供应商不允许这次请求。请检查账号和模型的使用权限。',
+    rate_limited: '供应商限制了请求次数。请稍后再试，或检查剩余额度。',
+    service_error: '上次供应商的服务出了问题，没能确认图片是否生成。',
+    gateway_timeout: '上次等供应商回复时超时了，没能确认图片是否生成。',
+    empty_response: '上次收到的回复是空的，没拿到图片。',
+    html_response: '上次收到的是网页，没拿到图片。请检查供应商的接口地址。',
+    invalid_json: '上次收到的回复无法读取，没能取出图片。',
+    no_image_in_response: '上次的回复里没有图片或下载链接。',
+    image_text_only: '上次模型只返回了文字，没有图片。',
+    image_safety: '上次的图片被供应商的安全检查拦截了。',
+    image_recitation: '上次的图片被供应商的版权检查拦截了。',
+    image_blocked: '供应商拦截了上次生图请求。',
+    disconnected: '上次连接中断，没能拿到图片。',
+    bridge_lost: '上次与本地服务的连接中断了。',
+    first_byte_timeout: '上次等了太久，没收到供应商的回复。',
+    idle_timeout: '上次接收图片时超时了。',
+    total_timeout: '上次等待图片的时间太长，已停止等待。',
+    body_limit: '上次返回的数据太大，没能接收完整。',
+    invalid_chunk: '上次收到的数据不完整，没能读取图片。',
+    storage_full: '图片已生成，但磁盘空间不足，没能保存。',
+    cache_limit: '图片已生成，但缓存已满，没能保存。',
+    storage_permission: '图片已生成，但没有权限保存到当前文件夹。'
+};
+
+export const isImageReasonCode = code => typeof code === 'string' && Object.hasOwn(retryReasons, code);
+
+const retryMessages = {
+    unknown: '上次没收到回复，不确定供应商有没有收到请求。',
+    response: '上次没拿到图片，无法确认供应商是否已经生成。',
+    task: '供应商已收到上次的请求，图片可能还在生成。请先查看原任务的进度。',
+    notSent: '上次的请求没发出去。请检查网络连接后再试。',
+    rejected: '供应商拒绝了上次的请求。请检查模型设置后再试。',
+    acquire: '图片已经生成，但上次没能下载到本地。',
+    save: '图片已经生成，但上次没能保存到本地。',
+    publish: '图片已经保存，但上次没能显示在画布上。'
+};
+
+export function imageRecoverySummary(request) {
+    const stage = isImageRecoveryStage(request.recovery) ? request.recovery
+        : isImageDeliveryStage(request.deliveryStage) ? request.deliveryStage : null;
+    if (request.status === 'canceled' && stage === 'unknown') {
+        return '上次中途停止了生成，不确定供应商是否已经出图。';
+    }
+    if (request.status === 'canceled' && stage === 'notSent') return '上次在请求发出前就停止了。';
+    return isImageReasonCode(request.reasonCode) && ['response', 'unknown', 'save', 'rejected'].includes(stage)
+        ? retryReasons[request.reasonCode] : retryMessages[stage] || '这里还保留着上次生成失败的记录。';
+}
+
+export function imageRetryLabel(stage) {
+    if (stage === 'acquire') return '重新下载';
+    if (stage === 'save') return '重新保存';
+    if (stage === 'publish') return '恢复图片';
+    return '重试';
+}
+
+export function imageGenerationDecision(request, { retry, quantity, previousTarget, target, canRestore, completed = 0 }) {
+    const delivery = isImageDeliveryStage(request.recovery) || isImageDeliveryStage(request.deliveryStage);
+    const repeatBatch = !retry && completed > 0;
+    const risk = needsNewGeneration(request) || delivery || repeatBatch;
+    const action = retry ? '重试 1 张' : `重新生成 ${quantity}`;
+    const advice = delivery && canRestore ? `可以先点「${imageRetryLabel(request.deliveryStage)}」，不用重新生成。`
+        : repeatBatch ? `上次已有 ${completed} 张成功。继续会按当前设置重新生成整批图片。`
+        : risk && request.recovery !== 'task' ? '建议先查看供应商的任务和账单。' : '';
+    return {
+        title: risk ? '重新生成可能会再次扣费' : `要${action}吗？`,
+        message: [imageRecoverySummary(request), advice].filter(Boolean).join('\n'),
+        note: [previousTarget && previousTarget !== target && `上次使用 ${previousTarget}`,
+            `${retry ? '按原设置重试' : '这次使用'} ${target}`].filter(Boolean).join('\n'),
+        confirmLabel: action,
+        danger: risk
+    };
+}
+
 export function describeImageFailure(error, target, hasTask) {
     if (!target || !error || error.recovery || typeof error !== 'object') return;
     let stage;
@@ -99,6 +180,9 @@ export function describeImageFailure(error, target, hasTask) {
     // The public model API already projected the rejection, so the server's raw
     // error and arbitrary transport text do not enter the failure history.
     const reason = imageFailureReason(error, stage);
+    const code = { 401: 'unauthorized', 403: 'forbidden', 429: 'rate_limited', 504: 'gateway_timeout' }[error.status]
+        || (error.status >= 500 ? 'service_error' : error.code || error.failureCategory);
+    if (isImageReasonCode(code)) error.reasonCode = code;
     const status = error.status >= 200 && error.status <= 599 ? ` · HTTP ${Number(error.status)}` : '';
     error.recovery = stage;
     error.message = [reason, `${target} · 第 ${attempts} 次尝试${status}。`, guidance[stage]].filter(Boolean).join('\n');
@@ -111,6 +195,7 @@ export function describeImageFailure(error, target, hasTask) {
 export function imageFailureReceipt(error) {
     if (!isImageRecoveryStage(error?.recovery)) return;
     const request = { index: 0, status: 'failed', recovery: error.recovery, error: error.message };
+    if (isImageReasonCode(error.reasonCode)) request.reasonCode = error.reasonCode;
     if (isImageDeliveryStage(error.deliveryStage)) request.deliveryStage = error.deliveryStage;
     if (needsNewGeneration(request)) request.uncertain = true;
     return { total: 1, requests: [request] };

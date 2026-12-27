@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { confirmGeneration } from './helpers/confirm-image-generation.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -65,7 +66,6 @@ test('a generating node keeps one frame after a canvas pan and clears its runnin
 
 // Keep these upstream fixtures on the same public bridge as the application.
 const imageBridge = `
-    window.confirm = () => true;
     const upstream = window.fetch.bind(window);
     const chunks = new Map();
     const pending = new Map();
@@ -166,6 +166,7 @@ test('failure feedback appears once in parameters and preserves complete modal d
         await app.waitFor("!document.getElementById('modal-error').classList.contains('active')");
         await app.evaluate('feedbackSuccess=true');
         await press(app, retry);
+        await confirmGeneration(app, '重试 1 张');
         await app.waitFor("document.getElementById('failed-run-status').dataset.status==='completed'");
         await app.waitFor("document.querySelector('#failed > .node-card-run-status').hidden");
         assert.equal(await app.evaluate('feedbackRequests.length'), 2, 'the single-image retry sends exactly one more request');
@@ -308,6 +309,7 @@ test('a genuinely incomplete batch says partially completed with its real progre
         await app.waitFor(`document.querySelector('${toggle}')?.getAttribute('aria-expanded')==='true'`);
         assert.equal(await app.evaluate(`document.querySelector('${toggle}').getAttribute('aria-expanded')`), 'true');
         await app.evaluate("partialFail=false;document.querySelector('[data-parameter-action=generate]').click()");
+        await confirmGeneration(app, '重新生成 2 张');
         await app.waitFor("partialRequests===4&&document.getElementById('partial-run-status').textContent==='完成'&&document.getElementById('btn-stop').disabled");
         assert.equal(await app.evaluate("document.getElementById('partial-generation-progress') === null"), true);
         assert.equal(await app.evaluate(`document.querySelector('${toggle}').getAttribute('aria-expanded')`), 'false', 'a new batch starts with its details collapsed');
@@ -415,6 +417,7 @@ test('the parameter panel tracks individual images and retries just the failed s
         assert.equal(await app.evaluate(`(()=>{const section=document.querySelector('${section}');return section.scrollWidth<=section.clientWidth+1})()`), true, 'individual status rows fit the narrow panel');
         await app.waitFor(`document.getElementById('toast-container').getBoundingClientRect().bottom<=document.querySelector('${panel}').getBoundingClientRect().top`, 1000);
         await press(app, retry);
+        await confirmGeneration(app, '重试 1 张');
         await app.waitFor('releaseImageBatchRequest.length===4');
         await waitForStates(app, ['completed', 'running', 'completed']);
         assert.equal(await app.evaluate('imageBatchRequests.length'), 4, 'retrying the middle image sends only one more provider request');
@@ -540,6 +543,7 @@ test('waiting has no fabricated progress and the original reachable two-second c
         await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...cancelPoint, button: 'left', clickCount: 1 });
         await app.waitFor("feedbackAborted&&document.getElementById('upstream-run-status')?.dataset.status==='aborted'&&document.getElementById('btn-stop').disabled");
         assert.equal(await app.evaluate('feedbackRequests.length'), 1, 'cancellation never sends a replacement generation');
+        assert.match(await app.evaluate("document.body.innerText"), /请求已经发出.*仍可能继续生成并扣费/);
         await app.waitFor("document.querySelector('#image-parameter-panel .image-generation-batch [data-image-batch-slot=\"0\"][data-status=cancelled]')?.checkVisibility()");
         assert.match(await app.evaluate(`document.querySelector('${section}').innerText`), /已取消/);
         assert.equal(await app.evaluate("document.querySelector('#upstream .node-run-cancel-btn').checkVisibility()"), false);

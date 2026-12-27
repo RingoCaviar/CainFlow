@@ -1,4 +1,4 @@
-import { imageRecoveryMessage, isImageDeliveryStage, isImageRecoveryStage, publicImageText } from './image-recovery.js';
+import { imageRecoveryMessage, isImageDeliveryStage, isImageReasonCode, isImageRecoveryStage, publicImageText } from './image-recovery.js';
 
 export function normalizeConcurrentRequestStatusPayload(statusPayload = {}) {
     const requests = Array.isArray(statusPayload.requests) ? statusPayload.requests : [];
@@ -14,6 +14,7 @@ export function normalizeConcurrentRequestStatusPayload(statusPayload = {}) {
             ...(source.uncertain === true ? { uncertain: true } : {}),
             ...(typeof source.priorFailure === 'string' ? { priorFailure: publicImageText(source.priorFailure, '', 560) } : {}),
             ...(isImageRecoveryStage(source.recovery) ? { recovery: source.recovery } : {}),
+            ...(isImageReasonCode(source.reasonCode) ? { reasonCode: source.reasonCode } : {}),
             ...(isImageDeliveryStage(source.deliveryStage) ? { deliveryStage: source.deliveryStage } : {}),
             ...(status === 'success' && Number.isInteger(source.resultIndex) && source.resultIndex >= 0
                 ? { resultIndex: source.resultIndex } : {})

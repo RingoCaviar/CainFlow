@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { confirmGeneration } from './helpers/confirm-image-generation.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { withAppBrowser, reloadAppBrowser, delay, waitForAutosave } from './helpers/model-browser.mjs';
@@ -209,6 +210,7 @@ test('waiting and running clear this attempt output and failure while preserving
         assert.equal(await app.evaluate("document.getElementById('target-image-results').hidden"), true);
         await expectSavedOutputCleared(app, 'target', oldKeys);
         await app.evaluate(`statusHold=[];statusFailures.target=1;statusMessages.target=${JSON.stringify(fullFailure)}`); await start(app, 'target', true);
+        await confirmGeneration(app);
         await app.waitFor("document.getElementById('target-run-status').textContent==='失败'&&document.getElementById('btn-stop').disabled");
         await app.evaluate("document.querySelector('#modal-error .modal-close')?.click()");
         await expectSavedOutputCleared(app, 'target', oldKeys);
@@ -232,6 +234,7 @@ test('waiting and running clear this attempt output and failure while preserving
         assert.equal(await app.evaluate("document.querySelector('[data-node-id=target] .node-failure-summary').checkVisibility()"), false, 'the batch failure row is the only visible failure feedback in parameters');
         assert.equal(await app.evaluate(`document.querySelector(${JSON.stringify(failureReason)})?.checkVisibility()`), true);
         await app.evaluate("document.querySelector('#modal-error .modal-close')?.click();statusHold=['source']"); await start(app, 'target');
+        await confirmGeneration(app);
         await app.waitFor("statusPending.source===true&&document.getElementById('target-run-status').textContent==='待运行'");
         assert.equal(await app.evaluate("document.getElementById('target-error').textContent"), '');
         assert.equal(await app.evaluate("document.querySelector('[data-node-id=target] .node-failure-summary').classList.contains('hidden')"), true);
@@ -301,11 +304,13 @@ test('effective settings mark generation pending while browsing, layout, selecti
         await app.waitFor("fetch('/api/storage/documents/session').then(response=>response.json()).then(document=>document.value?.nodes.find(node=>node.id==='dirty-node')?.mediaAssetKeys?.length===1)");
         const partialKeys = (await saved(app)).nodes.find(node => node.id === 'dirty-node').mediaAssetKeys;
         await app.evaluate("document.querySelector('#modal-error .modal-close')?.click();statusStatus['dirty-node']=400;statusFailures['dirty-node']=2"); await start(app, 'dirty-node');
+        await confirmGeneration(app, '重新生成 2 张');
         await app.waitFor("document.getElementById('dirty-node-run-status').textContent==='失败'&&document.getElementById('btn-stop').disabled");
         await expectDirty(app, 'dirty-node', true);
         await app.evaluate("document.querySelector('#modal-error .modal-close')?.click()");
         await expectSavedOutputCleared(app, 'dirty-node', [...baseline.mediaAssetKeys, ...partialKeys]);
-        await runSuccess(app, 'dirty-node'); await expectDirty(app, 'dirty-node', false);
+        await start(app, 'dirty-node'); await confirmGeneration(app, '重新生成 2 张'); await completed(app, 'dirty-node');
+        await expectDirty(app, 'dirty-node', false);
         await app.waitFor("fetch('/api/storage/documents/session').then(response=>response.json()).then(document=>document.value?.nodes.find(node=>node.id==='dirty-node')?.generationRevision?.dirty===false)");
         record = (await saved(app)).nodes.find(node => node.id === 'dirty-node');
         const legacy = { ...record }; delete legacy.generationRevision;
@@ -335,6 +340,7 @@ test('automatic retry clears the failed attempt and stale result before its held
         assert.equal(await app.evaluate("document.getElementById('retry-node-image-results').hidden"), true);
         await expectSavedOutputCleared(app, 'retry-node', oldKeys);
         await app.evaluate("document.querySelector('#modal-error .modal-close')?.click();statusHold=['retry-node']"); await start(app, 'retry-node');
+        await confirmGeneration(app);
         await app.waitFor("statusPending['retry-node']===true&&document.getElementById('retry-node-run-status').textContent==='运行中'");
         assert.equal(await app.evaluate("document.getElementById('retry-node-error').textContent"), '');
         assert.equal(await app.evaluate("document.querySelector('[data-node-id=retry-node] .node-failure-summary').classList.contains('hidden')"), true);
@@ -345,6 +351,7 @@ test('automatic retry clears the failed attempt and stale result before its held
         await app.evaluate("document.querySelector('#modal-error .modal-close')?.click();document.getElementById('btn-stop').focus({preventScroll:true})");
         await click(app, '#btn-stop');
         await app.waitFor("document.getElementById('btn-stop').disabled&&document.getElementById('retry-node-run-status').textContent==='已取消'");
+        assert.match(await app.evaluate("document.body.innerText"), /请求已经发出.*仍可能继续生成并扣费/);
         await expectDirty(app, 'retry-node', true);
         assert.equal(await app.evaluate("document.getElementById('retry-node-image-results').hidden"), true);
         await expectSavedOutputCleared(app, 'retry-node', oldKeys);
@@ -352,7 +359,7 @@ test('automatic retry clears the failed attempt and stale result before its held
         await waitForAutosave(app);
         await reloadAppBrowser(app);
         await expectDirty(app, 'retry-node', true);
-        await start(app, 'retry-node'); await completed(app, 'retry-node');
+        await start(app, 'retry-node'); await confirmGeneration(app); await completed(app, 'retry-node');
         await expectDirty(app, 'retry-node', false);
     });
 });

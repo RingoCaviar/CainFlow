@@ -1,5 +1,6 @@
 import { readFile, mkdir, writeFile, unlink } from 'node:fs/promises';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
+import { confirmGeneration } from './helpers/confirm-image-generation.mjs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -624,6 +625,7 @@ test('node run-to-here limits the real scope and reports waiting, success, failu
         assert.match(await evaluate("document.getElementById('modal-error').textContent"), /受控失败/);
         await waitFor("document.getElementById('btn-stop').disabled");
         await evaluate("document.querySelector('#modal-error .modal-close').click();window.failImage=false;window.holdPrompt='scope-up';document.getElementById('scope-up').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:180,clientY:180}));document.getElementById('context-menu-run-to-here').click()");
+        await confirmGeneration(app);
         await waitFor("document.getElementById('scope-up-run-status').textContent==='运行中' && Boolean(window.releasePromptResponse)");
         assert.equal(await evaluate("document.querySelector('[data-node-id=scope-up] .node-failure-summary').classList.contains('hidden')"), true, 'a new run clears the previous failure immediately');
         assert.equal(await evaluate("document.querySelector('[data-node-id=scope-up] .node-failure-summary').textContent"), '');
@@ -637,6 +639,7 @@ test('node run-to-here limits the real scope and reports waiting, success, failu
         assert.equal(await evaluate("document.querySelector('[data-node-id=scope-up] .node-failure-summary').classList.contains('hidden')"), true, 'cancellation must not restore the old failure');
         await waitFor("document.getElementById('btn-stop').disabled");
         await evaluate("document.getElementById('scope-up').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:180,clientY:180}));document.getElementById('context-menu-run-to-here').click()");
+        await confirmGeneration(app);
         await waitFor("document.getElementById('scope-up-run-status').textContent==='完成'");
         assert.equal(await evaluate("document.querySelector('[data-node-id=scope-up] .node-failure-summary').classList.contains('hidden')"), true);
         await waitFor("document.getElementById('btn-stop').disabled");
@@ -664,6 +667,7 @@ test('a queued image node clears its old failure while errors outside the new ru
         await waitFor("document.getElementById('outside-error-run-status').textContent==='失败' && document.getElementById('btn-stop').disabled");
         await evaluate("window.failImage=false;window.holdPrompt='queued-source'");
         await runToHere('queued-target');
+        await confirmGeneration(app);
         await waitFor("document.getElementById('queued-source-run-status').textContent==='运行中' && Boolean(window.releasePromptResponse)");
         assert.equal(await evaluate("document.getElementById('queued-target-run-status').textContent"), '待运行');
         assert.equal(await evaluate("document.querySelector('[data-node-id=queued-target] .node-failure-summary').classList.contains('hidden')"), true);
@@ -694,6 +698,7 @@ test('provider-owned image failures wait for explicit retry and clear the failed
         await delay(1500);
         assert.equal(await evaluate('imageRequests.length'), 1, 'provider-owned requests are not replayed automatically');
         await evaluate(runWorkflowShortcut);
+        await confirmGeneration(app);
         await waitFor("imageRequests.length===2 && document.getElementById('auto-retry-image-run-status').textContent==='运行中' && Boolean(window.releasePromptResponse)");
         assert.equal(await evaluate("document.querySelector('[data-node-id=auto-retry-image] .node-failure-summary').classList.contains('hidden')"), true);
         assert.equal(await evaluate("document.querySelector('#auto-retry-image .node-failure-indicator').classList.contains('hidden')"), true);

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createExecutionCoreApi } from '../js/features/execution/execution-core.js';
 import { createWorkflowRunnerApi, showNodeExecutionFailure } from '../js/features/execution/workflow-runner.js';
+import { describeImageFailure, imageFailureReceipt, imageGenerationDecision, imageRecoverySummary } from '../js/features/execution/image-recovery.js';
 import { createImageGenerationRevisionApi } from '../js/nodes/image-generation-revision.js';
 import { registerProtocol } from '../js/features/execution/protocols/index.js';
 import { OpenaiProtocol } from '../js/features/execution/protocols/openai.js';
@@ -66,7 +67,7 @@ function imageBridge(upstream) {
     };
 }
 
-function fixture({ fetchRef, gateway, onState = noop, confirmRef = () => true, autoRetry = false, concurrent = false, count = 1, saveDelay = 0, saveMedia, executeNode,
+function fixture({ fetchRef, gateway, onState = noop, confirmImageGeneration = () => true, showToast = noop, autoRetry = false, concurrent = false, count = 1, saveDelay = 0, saveMedia, executeNode,
     saveHistoryEntry = async () => true } = {}) {
     registerProtocol(OpenaiProtocol);
     const node = { id: 'target', type: 'ImageGenerate', enabled: true, apiConfigId: 'image', providerId: 'provider',
@@ -98,12 +99,12 @@ function fixture({ fetchRef, gateway, onState = noop, confirmRef = () => true, a
     revision = createImageGenerationRevisionApi({ state, documentRef, getActiveWorkflowId: () => state.activeWorkflowId, getCachedOutputValue: core.getCachedOutputValue });
     revision.initializeNode(node.id);
     const runner = createWorkflowRunnerApi({ state, nodeConfigs: { ImageGenerate: { title: 'image', outputs: [{ name: 'image', type: 'image' }] } }, documentRef,
-        confirmRef, normalizeRunOptions: core.normalizeRunOptions, resolveExecutionPlan: core.resolveExecutionPlan,
+        confirmRef: () => assert.fail('unexpected native confirmation'), confirmImageGeneration, normalizeRunOptions: core.normalizeRunOptions, resolveExecutionPlan: core.resolveExecutionPlan,
         getCachedOutputValue: core.getCachedOutputValue, executeNode: executeNode || core.executeNode, generationRevisionApi: revision,
         waitForPendingImageAssetSaves: core.waitForPendingImageAssetSaves,
         getActiveWorkflowId: () => state.activeWorkflowId, saveWorkflowNodeMediaAssets: images => Promise.all(images.map(saveAsset)),
         getImageAsset: async () => `data:image/png;base64,${png}`,
-        onNodeRunStateChange: payload => onState(payload, node, state), showToast: noop, addLog: noop, scheduleSave: noop, updatePortStyles: noop, getAbortMessage: () => '', playNotificationSound: noop });
+        onNodeRunStateChange: payload => onState(payload, node, state), showToast, addLog: noop, scheduleSave: noop, updatePortStyles: noop, getAbortMessage: () => '', playNotificationSound: noop });
     return { node, state, revision, core, runner, run: () => runner.runWorkflow({ mode: 'selected-only', selectedNodeIds: [node.id] }) };
 }
 
@@ -504,14 +505,75 @@ for (const [label, reply, status = 200] of savedReplies) test(`a saved canvas re
     assert.equal(f.posts.length, 1);
 });
 
+test('image confirmations explain recovery and never display untrusted receipt text', () => {
+    for (const [recovery, reason, danger] of [
+        ['unknown', /有没有收到/, true], ['response', /没拿到图片/, true], ['task', /还在生成/, true],
+        ['notSent', /没发出去/, false], ['rejected', /拒绝/, false],
+        ['save', /保存到本地/, true], ['acquire', /下载到本地/, true], ['publish', /画布/, true]
+    ]) {
+        const delivery = ['save', 'acquire', 'publish'].includes(recovery);
+        const decision = imageGenerationDecision({ recovery, deliveryStage: delivery ? recovery : undefined, error: 'private', reasonCode: 'private' },
+            { quantity: '2 组', canRestore: delivery, target: '当前模型' });
+        assert.match(decision.message, reason);
+        assert.equal(decision.danger, danger);
+        assert.equal(/重新下载|重新保存|恢复图片/.test(decision.message), delivery);
+        assert.equal(decision.confirmLabel, '重新生成 2 组');
+        assert.doesNotMatch(JSON.stringify(decision), /private/);
+        if (!danger) assert.doesNotMatch(decision.title, /扣费/);
+    }
+    const options = { quantity: '3 张', target: '当前模型', completed: 2 };
+    const failed = { recovery: 'rejected' };
+    assert.match(imageGenerationDecision(failed, options).message, /已有 2 张成功.*整批/);
+    assert.equal(imageGenerationDecision(failed, { ...options, retry: true }).danger, false);
+    assert.match(imageRecoverySummary({ uncertain: true }), /上次生成失败的记录/);
+    for (const [status, reason] of [[401, /密钥/], [403, /权限/], [429, /次数/], [503, /服务出了问题/], [504, /超时/]]) {
+        const error = Object.assign(new Error('private'), { status, rejected: status < 500, delivery: 'response_received' });
+        describeImageFailure(error, 'test');
+        const receipt = imageFailureReceipt(error);
+        assert.match(imageRecoverySummary(receipt.requests[0]), reason);
+    }
+});
+
+for (const stop of ['node', 'workflow', 'before send']) {
+    test(`manual stop (${stop}) only warns once for a dispatched generation`, { timeout: 5000 }, async () => {
+        const notices = [];
+        const controller = new AbortController();
+        const { promise, resolve } = Promise.withResolvers();
+        const waitForStop = signal => new Promise((_, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+            resolve();
+        });
+        const f = fixture({ showToast: (message, type) => notices.push({ message, type }),
+            executeNode: stop === 'before send' ? (_, inputs, signal, context) => {
+                context.concurrentRequestStatus.markRequestStatus(0, 'running');
+                return waitForStop(signal);
+            } : undefined,
+            fetchRef: (_, { signal }) => waitForStop(signal) });
+        const run = f.runner.runWorkflow({ mode: 'selected-only', selectedNodeIds: [f.node.id] }, { signal: controller.signal });
+        await promise;
+        if (stop === 'node') f.runner.cancelRunningNode(f.node.id);
+        else controller.abort('manual');
+        await run;
+        const warnings = notices.filter(item => item.message.includes('扣费'));
+        assert.equal(warnings.length, stop === 'before send' ? 0 : 1, JSON.stringify(notices));
+        const request = f.node.data.concurrentRequestStatus.requests[0];
+        assert.equal(request.recovery, stop === 'before send' ? 'notSent' : 'unknown');
+        assert.match(imageRecoverySummary(request), stop === 'before send' ? /发出前就停止/ : /中途停止/);
+        if (warnings.length) {
+            assert.equal(warnings[0].type, 'warning');
+            assert.match(warnings[0].message, /请求已经发出.*仍可能/);
+        }
+    });
+}
+
 test('confirmation accounts for every connected prompt before a fresh image request', async () => {
     const confirmations = [];
     const f = providerBatch({ count: 1, grouped: true, timeout: 1,
-        confirmRef: text => (confirmations.push(text), false) });
+        confirmImageGeneration: async decision => (confirmations.push(decision), false) });
     await f.run();
     const sites = f.attempts.length;
     await f.run();
-    assert.match(confirmations[0], /当前配置生成 2 张/);
+    assert.equal(confirmations[0].confirmLabel, '重新生成 2 张');
     assert.equal(f.attempts.length, sites);
 });
 
@@ -606,8 +668,8 @@ test('failed local image delivery resumes the same output without a second gener
 
 test('an agent, cancellation and a stale retry cannot replace the old image or create another submission', async () => {
     const warnings = [];
-    const f = providerBatch({ count: 1, faults: [{ code: 'connection' }], confirmRef: text => {
-        warnings.push(text);
+    const f = providerBatch({ count: 1, faults: [{ code: 'connection' }], confirmImageGeneration: decision => {
+        warnings.push(decision);
         return false;
     } });
     await f.run();
@@ -618,8 +680,9 @@ test('an agent, cancellation and a stale retry cannot replace the old image or c
     assert.equal(warnings.length, 0);
     batch.requests[0].error += '\nhttps://archived.invalid/result?sig=fixture';
     await f.run();
-    assert.doesNotMatch(warnings[0], /archived\.invalid|sig=fixture/);
-    assert.match(warnings[0], /当前配置.*1 张.*重复计费/s);
+    assert.doesNotMatch(JSON.stringify(warnings[0]), /archived\.invalid|sig=fixture/);
+    assert.equal(warnings[0].confirmLabel, '重新生成 1 张');
+    assert.match(warnings[0].title, /可能会再次扣费/);
     assert.equal(f.attempts.length, 1);
     assert.equal(f.node.data.concurrentRequestStatus.batchId, batch.batchId);
     const other = providerBatch({ count: 1, rejected: 1 });

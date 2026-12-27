@@ -318,7 +318,7 @@ test('image choices follow the protocol and a partial provider batch keeps its o
     });
 });
 
-for (const [cause, stage] of [['disconnected', '送达未知'], ['empty', '结果未知']])
+for (const [cause, reason] of [['disconnected', '连接中断'], ['empty', '没有图片或下载链接']])
 test(`a lost generation receipt (${cause}) requires explicit approval of the current site and never replays the old batch`, {
     skip: process.platform !== 'win32', timeout: 60000
 }, async t => {
@@ -339,23 +339,49 @@ test(`a lost generation receipt (${cause}) requires explicit approval of the cur
         await app.waitFor(saved + '.then(s => s.nodes[0].mediaResult?.terminal === "interrupted")', 15000);
         await app.evaluate("document.querySelector('#modal-error.active [data-close]')?.click()");
         const detail = await app.evaluate(`document.querySelector('${row}').textContent`);
-        for (const fact of ['Site a', 'Editor', stage, '可能计费']) assert.ok(detail.includes(fact), detail);
+        for (const fact of [reason, '可能已扣费']) assert.ok(detail.includes(fact), detail);
         assert.equal(await app.evaluate(`document.querySelector('${row} [data-image-batch-retry]').hidden`), true);
         assert.deepEqual(calls.map(item => item.id), ['a']);
         await app.evaluate("document.querySelector('#target-model-picker [data-site=b]').click()");
         await app.evaluate("document.querySelector('#target-model-picker [data-choice=bimage]').click()");
         await app.evaluate(generate + '.click()');
-        await app.waitFor('recoveryPrompts.length === 1');
+        const dialog = "document.querySelector('#app-action-dialog:not(.hidden)')";
+        await app.waitFor(dialog);
         assert.deepEqual(calls.map(item => item.id), ['a']);
-        const question = await app.evaluate('recoveryPrompts[0]');
-        assert.match(question, /Site a.*当前配置.*1 张.*Site b.*重复计费/s);
+        const question = await app.evaluate(dialog + '.innerText');
+        assert.match(question, /可能会再次扣费.*Site a.*Site b.*重新生成 1 张/s);
+        for (const fact of [reason, 'Editor']) assert.ok(question.includes(fact), question);
+        assert.doesNotMatch(question, /第 1 次尝试|送达未知|结果未知|HTTP/);
+        assert.equal(await app.evaluate("document.activeElement.getAttribute('data-dialog-style-1-action')"), 'cancel');
+        const themes = await app.evaluate("[...document.querySelectorAll('#theme-menu [data-theme-id]')].map(item=>item.dataset.themeId)");
+        assert.ok(themes.length > 1);
+        for (const width of [1280, 360]) {
+            await app.send('Emulation.setDeviceMetricsOverride', { width, height: 640, deviceScaleFactor: 1, mobile: false });
+            for (const theme of themes) {
+                const fits = await app.evaluate(`(() => {
+                    document.querySelector('#theme-menu [data-theme-id="${theme}"]').click();
+                    const panel = ${dialog}.querySelector('.dialog-style-1-panel');
+                    const box = panel.getBoundingClientRect();
+                    return document.documentElement.dataset.appTheme === '${theme}'
+                        && box.left >= 0 && box.right <= innerWidth && panel.scrollWidth === panel.clientWidth
+                        && [...panel.querySelectorAll('button')].every(button => button.checkVisibility());
+                })()`);
+                assert.ok(fits, theme + ' ' + width);
+            }
+        }
+        await app.send('Emulation.clearDeviceMetricsOverride');
         const persisted = await app.evaluate(saved + '.then(s => JSON.stringify(s.nodes[0]))');
         assert.doesNotMatch(question + detail + persisted, /fixture-|127\.0\.0\.1|Bearer|data:image|example\.invalid|sig=fixture/i);
-        await app.evaluate(`allowGeneration=true;${generate}.click();${generate}.click()`);
+        await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+        await app.waitFor(`!${dialog} && !${generate}.disabled`);
+        assert.deepEqual(calls.map(item => item.id), ['a']);
+        await app.evaluate(`${generate}.click();${generate}.click()`);
+        await app.waitFor(dialog);
+        await app.evaluate(`${dialog}.querySelector('button[data-dialog-style-1-action=confirm]').click()`);
         await app.waitFor(saved + '.then(s => s.nodes[0].mediaResult?.origin.providerId === "b" && s.nodes[0].mediaAssetKeys?.length === 1)');
         assert.deepEqual(calls.map(item => item.id), ['a', 'b']);
         assert.deepEqual(calls.map(item => item.body.prompt), [prompt, prompt]);
-    }, { initScript: 'window.recoveryPrompts=[]; window.allowGeneration=false; window.confirm=message=>{recoveryPrompts.push(message);return allowGeneration;}' });
+    }, { initScript: "window.confirm=()=>{throw Error('unexpected native dialog')}" });
 });
 
 test('a disconnected replacement retains distinct delivered and interrupted receipts through a restart', {
