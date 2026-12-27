@@ -342,7 +342,9 @@ test('Enter creates a blank workflow during an interrupted four-input handoff an
         assert.equal(pending.pendingEdits, false);
         await enterName(app, 'Four inputs B');
         await pressEnter(app);
-        await app.waitFor("handoff.manager.getActiveWorkflowName() === 'Four inputs B'");
+        // The tab becomes active before the naming dialog finishes saving and releases the canvas.
+        await app.waitFor(`handoff.manager.getActiveWorkflowName() === 'Four inputs B'
+            && document.getElementById('workflow-name-dialog').classList.contains('hidden')`);
         const b = await app.evaluate("handoff.manager.getActiveWorkflow()");
         assert.notEqual(b.workflowId, sample.a.workflowId);
         const blank = await app.evaluate("handoff.manager.getActiveWorkflowSnapshot()");

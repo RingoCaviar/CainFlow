@@ -482,7 +482,7 @@ test('chat uses a compact canvas card and keeps its editable parameters and repl
         assert.equal(await text(`${panel} .node-chat-answer-state`), '已开启联网 · 已设置系统提示语');
         assert.equal(await app.evaluate(`${systemSettings}.checkVisibility()`), false);
         await nativeClick(app, answerSummary);
-        await app.waitFor(popupVisible);
+        await app.waitFor(`${popupVisible} && !document.querySelector('${panel} .image-parameter-settings-popup').getAnimations().length`);
         assert.equal((await panelBounds()).height, initialPanel.height);
         assert.ok(await app.evaluate(`${systemSettings}.checkVisibility() && !${systemSettings}.open`));
         await nativeClick(app, `label[for=${chatId}-fixed]`);

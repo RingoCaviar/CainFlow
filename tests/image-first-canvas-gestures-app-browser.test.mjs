@@ -482,6 +482,8 @@ test('bottom alerts only reserve space over the notification, independently of n
             buttons: type === 'mouseReleased' ? 0 : 4, clickCount: 1
         });
         const edges = () => app.evaluate('panelFrames().then(panelEdges)');
+        // Measure the resting edge, not the scaled bounds of the opening panel.
+        await app.waitFor("!document.getElementById('image-parameter-panel').getAnimations().length");
         const opened = await edges();
         assert.ok(opened.right < opened.toastLeft && opened.bottom > opened.toastTop, JSON.stringify(opened));
         await app.evaluate('failure.dismiss(); warning.dismiss()');
