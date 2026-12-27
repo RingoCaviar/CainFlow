@@ -13,9 +13,11 @@
 }
 
 #context-menu {
-    min-width: 156px;
+    min-width: 168px;
+    outline: none;
 }
 
+.context-menu [hidden],
 .context-menu.hidden {
     display: none;
 }
@@ -84,7 +86,7 @@
 }
 
 .context-menu-submenu-arrow {
-    margin-left: 16px;
+    margin-left: auto;
     opacity: 0.78;
     transition: transform var(--transition), opacity var(--transition);
 }
@@ -97,7 +99,7 @@
 
 .context-menu-submenu {
     z-index: calc(var(--layer-menu) + 1);
-    min-width: 210px;
+    min-width: 156px;
 }
 
 .context-menu-item svg {
@@ -114,12 +116,13 @@
 }
 
 /* Hidden actions must not leave a rule above the first visible row. */
-.context-menu-item:not([hidden], .hidden, [style*="display: none"]) ~ .context-menu-item::before {
+:is(.context-menu, .image-compare-thumb-context-menu) > .context-menu-item:not([hidden], .hidden, [style*="display: none"]) ~ .context-menu-item::before,
+.context-menu-section .context-menu-item.has-row-divider::before {
     content: "";
     position: absolute;
     inset: 0 6px auto;
     height: 1px;
-    background: color-mix(in srgb, var(--menu-text) 22%, transparent);
+    background: color-mix(in srgb, var(--menu-text) 10%, transparent);
     pointer-events: none;
 }
 
@@ -140,4 +143,55 @@ button.context-menu-item {
     width: max-content;
     min-width: 100%;
     white-space: nowrap;
+}
+
+.context-menu-section.has-divider {
+    margin-top: 3px;
+    padding-top: 3px;
+    border-top: 1px solid color-mix(in srgb, var(--menu-text) 28%, transparent);
+}
+
+.context-menu-item[data-shortcut]::after {
+    content: attr(data-shortcut);
+    margin-inline-start: auto;
+    padding-inline-start: 8px;
+    font-size: 11px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.context-menu-item:not(:hover, :focus-visible, .is-open, .delete) svg:not(.context-org-color-swatch) {
+    opacity: 0.8;
+}
+
+.context-menu-name {
+    max-width: min(220px, 55vw);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.context-menu-palette {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    padding: 4px 0;
+    border-top: 1px solid color-mix(in srgb, var(--menu-text) 28%, transparent);
+}
+
+.context-menu-palette .context-menu-item {
+    padding: 4px;
+    justify-content: center;
+}
+
+.context-menu-palette .context-org-color-swatch {
+    width: 18px;
+    height: 18px;
+}
+
+.context-menu-palette [aria-checked="false"] path {
+    display: none;
+}
+
+.context-menu-palette [aria-checked="true"] path {
+    filter: drop-shadow(0 1px 1px #0009);
 }

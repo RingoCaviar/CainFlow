@@ -280,7 +280,7 @@ export function createNodePicker({
 
     function open(point = null, {
         trigger = documentRef.activeElement, anchor = null, candidates = definitions, create = null,
-        canvasPoint = null, sourceInfo = null, onClose = null
+        canvasPoint = null, sourceInfo = null, onClose = null, query = ''
     } = {}) {
         close();
         if (!search) mount();
@@ -290,7 +290,7 @@ export function createNodePicker({
         const position = canvasPoint || viewportApi.screenToCanvas(point.x, point.y);
         source = { point, anchor, trigger, position, candidates, create, sourceInfo, onClose, compatible: Boolean(create) };
         heading.textContent = source.compatible ? '创建并连接节点' : '添加节点';
-        search.value = '';
+        search.value = query;
         search.setAttribute('aria-expanded', 'true');
         panel.classList.remove('hidden');
         if (trigger?.getAttribute('aria-controls') === panel.id) trigger.setAttribute('aria-expanded', 'true');

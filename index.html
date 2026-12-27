@@ -1049,225 +1049,295 @@
     <section id="connection-create-popup" class="node-picker-panel hidden"></section>
 
     <div id="context-menu" class="context-menu hidden">
-        <div id="context-menu-org-actions" style="display:none;"></div>
-        <div id="context-menu-node-actions" style="display:none;">
-            <div class="context-menu-item" id="context-menu-copy-nodes">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+        <div class="context-menu-section" id="context-menu-search">
+            <button type="button" class="context-menu-item" id="context-menu-search-nodes" data-shortcut="Alt+N" aria-keyshortcuts="Alt+N">
+                <svg class="icon-sm" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="10.5" cy="10.5" r="6.5"></circle>
+                    <path d="m16 16 4.5 4.5"></path>
                 </svg>
-                复制节点
-            </div>
-            <div class="context-menu-item" id="context-menu-copy-image">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                <span>搜索</span>
+            </button>
+        </div>
+        <div class="context-menu-section" id="context-menu-categories">
+            <div class="context-menu-item context-menu-item-submenu" data-submenu-target="context-menu-image-nodes">
+                <span class="context-menu-item-main">
+                    <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M16 8h.1"/></svg>
+                    图片
+                </span>
+                <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="m9 18 6-6-6-6"></path>
                 </svg>
-                复制图片
             </div>
-            <div class="context-menu-item" id="context-menu-add-asset-kit">
-                <svg class="icon-sm" aria-hidden="true"><use href="#icon-folder-add" /></svg>
-                收入素材夹
+            <div class="context-menu-item context-menu-item-submenu" data-submenu-target="context-menu-video-nodes">
+                <span class="context-menu-item-main">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polygon points="23 7 16 12 23 17 23 7"></polygon>
+                        <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
+                    </svg>
+                    视频
+                </span>
+                <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="m9 18 6-6-6-6"></path>
+                </svg>
             </div>
-            <div class="context-menu-item" id="context-menu-paste-nodes">
+            <div class="context-menu-item context-menu-item-submenu" data-submenu-target="context-menu-color-nodes">
+                <span class="context-menu-item-main">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="9"></circle><path d="M12 3v18"></path><path d="M12 12 19 7"></path><path d="M12 12 5 17"></path>
+                    </svg>
+                    调色
+                </span>
+                <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="m9 18 6-6-6-6"></path>
+                </svg>
+            </div>
+            <div class="context-menu-item context-menu-item-submenu" data-submenu-target="context-menu-text-nodes">
+                <span class="context-menu-item-main">
+                    <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V4h16v4M12 4v16M8 20h8"/></svg>
+                    文本
+                </span>
+                <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="m9 18 6-6-6-6"></path>
+                </svg>
+            </div>
+            <div class="context-menu-item context-menu-item-submenu" data-submenu-target="context-menu-control-nodes">
+                <span class="context-menu-item-main">
+                    <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z"/></svg>
+                    控制
+                </span>
+                <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="m9 18 6-6-6-6"></path>
+                </svg>
+            </div>
+        </div>
+        <div id="context-menu-node-actions">
+            <div class="context-menu-header" id="context-menu-selection-count" hidden></div>
+            <div class="context-menu-section">
+                <div class="context-menu-item" id="context-menu-copy-image">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                    </svg>
+                    复制图片
+                </div>
+                <div class="context-menu-item" id="context-menu-save-image">
+                    <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M3 15v6h18v-6"/></svg>
+                    保存图片
+                </div>
+                <div class="context-menu-item" id="context-menu-add-asset-kit">
+                    <svg class="icon-sm" aria-hidden="true"><use href="#icon-folder-add" /></svg>
+                    收入素材夹
+                </div>
+            </div>
+            <div class="context-menu-section">
+                <div class="context-menu-item" id="context-menu-run-to-here">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                    </svg>
+                    <span data-run-to-label>运行到此节点</span>
+                </div>
+                <div class="context-menu-item" id="context-menu-run-selected">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M4 7h16"></path>
+                        <path d="M4 12h16"></path>
+                        <path d="M4 17h10"></path>
+                        <polygon points="15 15 21 12 15 9 15 15"></polygon>
+                    </svg>
+                    仅运行选中
+                </div>
+                <div class="context-menu-item" id="context-menu-toggle-bypass" data-shortcut="B" aria-keyshortcuts="B">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M4 17c3-7 13-7 16 0"></path>
+                        <polyline points="17 13 20 17 16 18"></polyline>
+                    </svg>
+                    <span class="context-menu-item-label">跳过</span>
+                </div>
+                <div class="context-menu-item" id="context-menu-toggle-freeze" data-shortcut="L" aria-keyshortcuts="L">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="5" y="11" width="14" height="10" rx="2"></rect>
+                        <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
+                    </svg>
+                    <span class="context-menu-item-label">锁定结果</span>
+                </div>
+            </div>
+            <div class="context-menu-section" id="context-menu-edit">
+                <div class="context-menu-item" id="context-menu-copy-nodes" data-shortcut="Ctrl+C" aria-keyshortcuts="Control+C">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                    </svg>
+                    <span data-copy-label>复制</span>
+                </div>
+                <div class="context-menu-item" id="context-menu-clone-node">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="8" y="8" width="12" height="12" rx="2"></rect>
+                        <path d="M4 16V6a2 2 0 0 1 2-2h10"></path>
+                    </svg>
+                    <span>克隆</span>
+                </div>
+                <div class="context-menu-item" id="context-menu-detach-clone-node">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M18 8a3 3 0 0 0-4.24 0l-1.41 1.41"></path>
+                        <path d="M6 16a3 3 0 0 0 4.24 0l1.41-1.41"></path>
+                        <path d="M8 12h8"></path>
+                    </svg>
+                    <span>解除克隆</span>
+                </div>
+                <div class="context-menu-item" id="context-menu-rename-node">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 20h9"></path>
+                        <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
+                    </svg>
+                    <span>重命名</span>
+                </div>
+            </div>
+            <div class="context-menu-section">
+                <div class="context-menu-item" data-submenu-target="context-menu-styles">
+                    <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h15v6H3zM18 6h3v7H11v3M9 16h4v6H9z"/></svg>
+                    参数样式
+                    <svg class="icon-sm context-menu-submenu-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                </div>
+                <div class="context-menu-item" data-submenu-target="context-menu-links">
+                    <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h6v6H3zM15 14h6v6h-6zM9 7h3v10h3"/></svg>
+                    连线
+                    <svg class="icon-sm context-menu-submenu-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                </div>
+                <div id="context-menu-batch-slot"></div>
+                <div class="context-menu-item" data-submenu-target="context-menu-groups">
+                    <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h13v13H3zM8 19v2h13V8h-2"/></svg>
+                    分组
+                    <svg class="icon-sm context-menu-submenu-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                </div>
+                <div id="context-menu-selection-actions"></div>
+            </div>
+        </div>
+        <div class="context-menu-section" id="context-menu-organization">
+            <div id="context-menu-org-actions"></div>
+            <div class="context-menu-item" data-submenu-target="context-menu-fragments">
+                <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h5v16H3zM11 4v16M15 5l4-1 3 15-4 1z"/></svg>
+                片段库
+                <svg class="icon-sm context-menu-submenu-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+            </div>
+        </div>
+        <div class="context-menu-section" id="context-menu-utilities">
+            <div class="context-menu-item" id="context-menu-paste-nodes" data-shortcut="Ctrl+V" aria-keyshortcuts="Control+V">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2Z"></path><path d="M14 3v5h5"></path><path d="M8 13h8M8 17h6"></path>
                 </svg>
                 粘贴
             </div>
-            <div class="context-menu-item delete" id="context-menu-delete-nodes">
+            <div class="context-menu-item" id="context-menu-add-node">
+                <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h18v18H3zM12 7v10M7 12h10"/></svg>
+                添加节点
+            </div>
+            <div class="context-menu-item" data-submenu-target="context-menu-more">
+                <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path stroke-width="3.5" d="M5 12h.1M12 12h.1M19 12h.1"/></svg>
+                更多
+                <svg class="icon-sm context-menu-submenu-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+            </div>
+        </div>
+        <div class="context-menu-section" id="context-menu-danger">
+            <div class="context-menu-item delete" id="context-menu-delete-nodes" data-shortcut="Del" aria-keyshortcuts="Delete">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"></path>
                 </svg>
-                删除节点
+                <span data-delete-label>删除</span>
             </div>
-            <div class="context-menu-item" id="context-menu-run-to-here">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round">
-                    <polygon points="5 3 19 12 5 21 5 3"></polygon>
-                </svg>
-                <span data-run-to-label>运行到此节点</span>
-            </div>
-            <div class="context-menu-item" id="context-menu-run-selected">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M4 7h16"></path>
-                    <path d="M4 12h16"></path>
-                    <path d="M4 17h10"></path>
-                    <polygon points="15 15 21 12 15 9 15 15"></polygon>
-                </svg>
-                只运行选中的节点
-            </div>
-            <div class="context-menu-item" id="context-menu-toggle-bypass">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M4 17c3-7 13-7 16 0"></path>
-                    <polyline points="17 13 20 17 16 18"></polyline>
-                </svg>
-                <span class="context-menu-item-label">跳过节点 (B)</span>
-            </div>
-            <div class="context-menu-item" id="context-menu-toggle-freeze">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="5" y="11" width="14" height="10" rx="2"></rect>
-                    <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
-                </svg>
-                <span class="context-menu-item-label">锁定结果 (L)</span>
-            </div>
-            <div class="context-menu-item" id="context-menu-copy-param-style">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 20h9"></path>
-                    <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
-                </svg>
-                复制参数样式
-            </div>
-            <div class="context-menu-item" id="context-menu-paste-param-style">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2Z"></path>
-                    <path d="M9 14l2 2 4-4"></path>
-                </svg>
-                粘贴参数样式
-            </div>
-            <div class="context-menu-item" id="context-menu-start-param-brush">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M18.37 2.63 14 7l-1.59-1.59a2 2 0 0 0-2.82 0L8 7l9 9 1.59-1.59a2 2 0 0 0 0-2.82L17 10l4.37-4.37a2.12 2.12 0 1 0-3-3Z"></path>
-                    <path d="M9 8c-2 3-4 3.5-7 4l8 10c2-1 6-5 6-7"></path>
-                </svg>
-                参数样式刷
-            </div>
-            <div class="context-menu-item" id="context-menu-trace-upstream" data-connection-trace="upstream">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="m10 7-5 5 5 5m-5-5h14"></path>
-                </svg>
-                追踪上游连线
-            </div>
-            <div class="context-menu-item" id="context-menu-trace-downstream" data-connection-trace="downstream">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="m14 7 5 5-5 5m-9-5h14"></path>
-                </svg>
-                追踪下游连线
-            </div>
-            <div class="context-menu-item" id="context-menu-preview-request-body">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"></path>
-                    <path d="M14 2v6h6"></path>
-                    <path d="M8 13h8"></path>
-                    <path d="M8 17h5"></path>
-                </svg>
-                查看请求体
-            </div>
-            <div class="context-menu-item" id="context-menu-rename-node">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 20h9"></path>
-                    <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
-                </svg>
-                  重命名节点
-              </div>
-            <button type="button" class="context-menu-item" id="context-menu-batch-connection-mode">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <circle cx="5" cy="5" r="2"></circle>
-                    <circle cx="5" cy="19" r="2"></circle>
-                    <circle cx="19" cy="12" r="2"></circle>
-                    <path d="M7 5h2c4 0 4 7 8 7M7 19h2c4 0 4-7 8-7"></path>
-                </svg>
-                <span>批量连线模式</span>
-                <span id="context-menu-batch-connection-summary" class="context-menu-batch-connection-summary" hidden></span>
-            </button>
-            <div class="context-menu-item" id="context-menu-disconnect-reference-images">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="3" y="5" width="18" height="14" rx="2"></rect>
-                    <circle cx="8.5" cy="10.5" r="1.5"></circle>
-                    <path d="m21 15-5-5L5 21"></path>
-                </svg>
-                断开全部参考图
-            </div>
-            <div class="context-menu-item" id="context-menu-clone-node">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="8" y="8" width="12" height="12" rx="2"></rect>
-                    <path d="M4 16V6a2 2 0 0 1 2-2h10"></path>
-                </svg>
-                克隆节点
-            </div>
-            <div class="context-menu-item" id="context-menu-detach-clone-node">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M18 8a3 3 0 0 0-4.24 0l-1.41 1.41"></path>
-                    <path d="M6 16a3 3 0 0 0 4.24 0l1.41-1.41"></path>
-                    <path d="M8 12h8"></path>
-                </svg>
-                独立化克隆节点
-            </div>
-            <div class="context-menu-divider" id="context-menu-node-divider"></div>
         </div>
-        <button type="button" class="context-menu-item" id="context-menu-search-nodes">
-            <svg class="icon-sm" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="10.5" cy="10.5" r="6.5"></circle>
-                <path d="m16 16 4.5 4.5"></path>
+    </div>
+
+    <div id="context-menu-styles" class="context-menu hidden context-menu-submenu" data-context-submenu>
+        <div class="context-menu-item" id="context-menu-copy-param-style" data-shortcut="Ctrl+Alt+C" aria-keyshortcuts="Control+Alt+C">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 20h9"></path>
+                <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
             </svg>
-            <span>搜索</span>
+            复制样式
+        </div>
+        <div class="context-menu-item" id="context-menu-paste-param-style" data-shortcut="Ctrl+Alt+V" aria-keyshortcuts="Control+Alt+V">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2Z"></path>
+                <path d="M9 14l2 2 4-4"></path>
+            </svg>
+            粘贴样式
+        </div>
+        <div class="context-menu-item" id="context-menu-start-param-brush">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18.37 2.63 14 7l-1.59-1.59a2 2 0 0 0-2.82 0L8 7l9 9 1.59-1.59a2 2 0 0 0 0-2.82L17 10l4.37-4.37a2.12 2.12 0 1 0-3-3Z"></path>
+                <path d="M9 8c-2 3-4 3.5-7 4l8 10c2-1 6-5 6-7"></path>
+            </svg>
+            样式刷
+        </div>
+    </div>
+
+    <div id="context-menu-links" class="context-menu hidden context-menu-submenu" data-context-submenu>
+        <div class="context-menu-item" id="context-menu-trace-upstream" data-connection-trace="upstream">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m10 7-5 5 5 5m-5-5h14"></path>
+            </svg>
+            追踪上游连线
+        </div>
+        <div class="context-menu-item" id="context-menu-trace-downstream" data-connection-trace="downstream">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m14 7 5 5-5 5m-9-5h14"></path>
+            </svg>
+            追踪下游连线
+        </div>
+        <button type="button" class="context-menu-item" id="context-menu-batch-connection-mode">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="5" cy="5" r="2"></circle>
+                <circle cx="5" cy="19" r="2"></circle>
+                <circle cx="19" cy="12" r="2"></circle>
+                <path d="M7 5h2c4 0 4 7 8 7M7 19h2c4 0 4-7 8-7"></path>
+            </svg>
+            <span>批量连线</span>
+            <span id="context-menu-batch-connection-summary" class="context-menu-batch-connection-summary" hidden></span>
         </button>
-        <div class="context-menu-item context-menu-item-submenu" data-submenu-target="context-menu-image-nodes">
-            <span class="context-menu-item-main">
-                <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M16 8h.1"/></svg>
-                图片
-            </span>
-            <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
-                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="m9 18 6-6-6-6"></path>
+        <div class="context-menu-item" id="context-menu-disconnect-reference-images">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="5" width="18" height="14" rx="2"></rect>
+                <circle cx="8.5" cy="10.5" r="1.5"></circle>
+                <path d="m21 15-5-5L5 21"></path>
             </svg>
+            断开全部参考图
         </div>
-        <div class="context-menu-item context-menu-item-submenu" data-submenu-target="context-menu-video-nodes">
-            <span class="context-menu-item-main">
-                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <polygon points="23 7 16 12 23 17 23 7"></polygon>
-                    <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
-                </svg>
-                视频
-            </span>
-            <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
-                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="m9 18 6-6-6-6"></path>
+    </div>
+
+    <div id="context-menu-groups" class="context-menu hidden context-menu-submenu" data-context-submenu>
+
+    </div>
+
+    <div id="context-menu-fragments" class="context-menu hidden context-menu-submenu" data-context-submenu>
+
+    </div>
+
+    <div id="context-menu-more" class="context-menu hidden context-menu-submenu" data-context-submenu>
+        <div class="context-menu-item" id="context-menu-preview-request-body">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"></path>
+                <path d="M14 2v6h6"></path>
+                <path d="M8 13h8"></path>
+                <path d="M8 17h5"></path>
             </svg>
-        </div>
-        <div class="context-menu-item context-menu-item-submenu" data-submenu-target="context-menu-color-nodes">
-            <span class="context-menu-item-main">
-                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="12" cy="12" r="9"></circle><path d="M12 3v18"></path><path d="M12 12 19 7"></path><path d="M12 12 5 17"></path>
-                </svg>
-                调色
-            </span>
-            <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
-                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="m9 18 6-6-6-6"></path>
-            </svg>
-        </div>
-        <div class="context-menu-item context-menu-item-submenu" data-submenu-target="context-menu-text-nodes">
-            <span class="context-menu-item-main">
-                <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V4h16v4M12 4v16M8 20h8"/></svg>
-                文本
-            </span>
-            <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
-                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="m9 18 6-6-6-6"></path>
-            </svg>
-        </div>
-        <div class="context-menu-item context-menu-item-submenu" data-submenu-target="context-menu-control-nodes">
-            <span class="context-menu-item-main">
-                <svg class="icon-sm" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z"/></svg>
-                控制
-            </span>
-            <svg class="context-menu-submenu-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none"
-                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="m9 18 6-6-6-6"></path>
-            </svg>
+            查看请求体
         </div>
     </div>
 

@@ -3,6 +3,7 @@
  */
 import { prependMenuIcon } from './context-menu-icons.js';
 import { hasRunningEndpoint } from '../media/utils/ui-state-helpers.js';
+import { downloadPreviewImage } from '../media/preview-image-download.js';
 import { createNodePicker } from './node-picker.js';
 import { positionMenuAt } from './menu-motion.js';
 import {
@@ -158,11 +159,10 @@ export function createContextMenuControllerApi({
         const copyImageItem = documentRef.getElementById('context-menu-copy-image');
         const pasteItem = documentRef.getElementById('context-menu-paste-nodes');
         const deleteItem = documentRef.getElementById('context-menu-delete-nodes');
-        const divider = documentRef.getElementById('context-menu-node-divider');
         const targetNode = state.contextMenuNodeId ? state.nodes.get(state.contextMenuNodeId) : null;
         setElementVisible(documentRef.getElementById('context-menu-add-asset-kit'), Boolean(assetKitSource(targetNode)));
         const isCloneTarget = targetNode?.isClone === true;
-        const hasMultiSelection = state.selectedNodes.size > 1;
+        const hasMultiSelection = hasSelection && state.selectedNodes.size > 1;
         const runToInput = contextRunToInput();
         const showRunToHere = Boolean(runToInput);
         const showRunSelected = hasMultiSelection;
@@ -198,7 +198,7 @@ export function createContextMenuControllerApi({
                 toggleBypassItem.setAttribute('aria-disabled', disabled ? 'true' : 'false');
                 toggleBypassItem.title = disabled ? '该节点不支持跳过，请改用「停用」' : (isBypassed ? '取消跳过 (B)' : '跳过节点 (B)');
                 const label = toggleBypassItem.querySelector('.context-menu-item-label');
-                if (label) label.textContent = isBypassed ? '取消跳过 (B)' : '跳过节点 (B)';
+                if (label) label.textContent = isBypassed ? '取消跳过' : '跳过';
             }
         }
         if (toggleFreezeItem) {
@@ -215,7 +215,7 @@ export function createContextMenuControllerApi({
                 toggleFreezeItem.setAttribute('aria-disabled', disabled ? 'true' : 'false');
                 toggleFreezeItem.title = disabled ? '需先运行产出结果' : (isFrozen ? '解除结果锁定 (L)' : '锁定结果 (L)');
                 const label = toggleFreezeItem.querySelector('.context-menu-item-label');
-                if (label) label.textContent = isFrozen ? '解除结果锁定 (L)' : '锁定结果 (L)';
+                if (label) label.textContent = isFrozen ? '解除锁定' : '锁定结果';
             }
         }
         const traceNodeId = !hasMultiSelection && hasNodeTarget && inspectConnectionsFromNode && targetNode?.id;
@@ -225,7 +225,7 @@ export function createContextMenuControllerApi({
             && state.connections.some(edge => edge.from.nodeId === traceNodeId));
         const targetLabel = runToNodesLabel(state.selectedNodes.size);
         const labelElement = runToHereItem?.querySelector('[data-run-to-label]');
-        if (labelElement) labelElement.textContent = targetLabel;
+        if (labelElement) labelElement.textContent = hasMultiSelection ? targetLabel : '运行到此';
         applyRunActionState(runToHereItem, targetRunConflict, targetLabel);
         applyRunActionState(runSelectedItem, showRunSelected ? selectedRunConflict : null, '只运行选中的节点');
         setElementVisible(requestBodyItem, hasNodeTarget && requestPreviewNodeTypes.has(targetNode?.type));
@@ -254,17 +254,57 @@ export function createContextMenuControllerApi({
         setElementVisible(cloneNodeItem, hasNodeTarget && !isCloneTarget);
         setElementVisible(detachCloneNodeItem, hasNodeTarget && isCloneTarget);
         setElementVisible(copyItem, hasSelection);
-        setElementVisible(copyImageItem, hasNodeTarget && state.contextMenuHasImageTarget === true && imageCopyNodeTypes.has(targetNode?.type) && typeof copyNodeImageToClipboard === 'function');
+        const imageTarget = hasNodeTarget && state.contextMenuHasImageTarget === true && imageCopyNodeTypes.has(targetNode?.type);
+        setElementVisible(copyImageItem, imageTarget && typeof copyNodeImageToClipboard === 'function');
+        setElementVisible(documentRef.getElementById('context-menu-save-image'), imageTarget && state.contextMenuImageSource);
         setElementVisible(deleteItem, hasSelection);
         setElementVisible(pasteItem, typeof pasteNode === 'function');
 
-        // Paste is also available on canvas whitespace, at the context-menu pointer.
-        const hasAnyNodeAction = hasNodeTarget || hasSelection || typeof pasteNode === 'function';
-        if (nodeActions) {
-            nodeActions.style.display = hasAnyNodeAction ? 'block' : 'none';
+        if (!nodeActions) return;
+        const nodeMode = hasNodeTarget || hasSelection;
+        nodeActions.hidden = !nodeMode;
+        const count = documentRef.getElementById('context-menu-selection-count');
+        count.hidden = !hasMultiSelection;
+        count.textContent = hasMultiSelection ? `已选择 ${state.selectedNodes.size} 个节点` : '';
+        copyItem.querySelector('[data-copy-label]').textContent = imageTarget ? '复制节点' : '复制';
+        deleteItem.querySelector('[data-delete-label]').textContent = hasMultiSelection ? '删除选中' : imageTarget ? '删除节点' : '删除';
+
+        // Move the existing actions so pointer, keyboard and disabled state stay in sync.
+        const slot = documentRef.getElementById(hasMultiSelection ? 'context-menu-batch-slot' : 'context-menu-links');
+        slot.append(batchConnectionItem);
+        const edits = documentRef.getElementById(hasMultiSelection ? 'context-menu-more' : 'context-menu-edit');
+        edits.append(cloneNodeItem, detachCloneNodeItem, renameNodeItem);
+        cloneNodeItem.querySelector('span').textContent = hasMultiSelection ? '克隆此节点' : '克隆';
+        detachCloneNodeItem.querySelector('span').textContent = hasMultiSelection ? '解除此节点的克隆' : '解除克隆';
+        renameNodeItem.querySelector('span').textContent = hasMultiSelection ? '重命名此节点' : '重命名';
+    }
+
+    function layoutContextSections(dedicated, nodeMode) {
+        const section = name => documentRef.getElementById(`context-menu-${name}`);
+        if (!section('search')) return;
+        section('search').hidden = dedicated || nodeMode;
+        section('categories').hidden = dedicated || nodeMode;
+        section('organization').hidden = nodeMode;
+        section('utilities').hidden = dedicated;
+        section('danger').hidden = !nodeMode;
+        section('add-node').hidden = !nodeMode;
+        for (const trigger of contextMenu.querySelectorAll('[data-submenu-target]')) {
+            const child = documentRef.getElementById(trigger.dataset.submenuTarget);
+            trigger.hidden = !Array.from(child.querySelectorAll('.context-menu-item'))
+                .some(item => !item.hidden && item.style.display !== 'none');
         }
-        if (divider) {
-            divider.style.display = hasAnyNodeAction ? 'block' : 'none';
+        // Sections may lose all their actions when selection or node capabilities change.
+        let hasSection = false;
+        for (const block of contextMenu.querySelectorAll('.context-menu-section')) {
+            block.classList.remove('has-divider');
+            if (block.closest('[hidden]')) continue;
+            const items = [...block.querySelectorAll('.context-menu-item')].filter(item => !item.hidden && item.style.display !== 'none');
+            if (!items.length) continue;
+            if (hasSection) block.classList.add('has-divider');
+            hasSection = true;
+            for (const [index, item] of items.entries()) {
+                item.classList.toggle('has-row-divider', index > 0 && !item.closest('.context-menu-palette'));
+            }
         }
     }
 
@@ -737,78 +777,81 @@ export function createContextMenuControllerApi({
     function renderOrgContextActions({ groupId = null, noteId = null, hasNodeTarget = false, hasSelection = false }) {
         const container = documentRef.getElementById('context-menu-org-actions');
         const orgApi = getCanvasOrgApi?.();
-        if (!container || !orgApi) return;
-        container.innerHTML = '';
+        if (!container) return;
+        const groups = documentRef.getElementById('context-menu-groups');
+        const selection = documentRef.getElementById('context-menu-selection-actions');
+        const fragments = documentRef.getElementById('context-menu-fragments');
+        for (const section of [container, groups, selection, fragments]) section.replaceChildren();
+        if (!orgApi) return;
 
-        const addHeader = (text) => {
-            const header = documentRef.createElement('div');
-            header.className = 'context-menu-header';
-            header.textContent = text;
-            container.appendChild(header);
-        };
-        const addItem = ({ label, action, icon = action, color = '', targetGroupId = '', blueprintId = '', danger = false }) => {
+        const addItem = ({ label, action, icon = action, targetGroupId, blueprintId, danger, shortcut }, parent = container) => {
             const item = documentRef.createElement('div');
             item.className = `context-menu-item${danger ? ' delete' : ''}`;
             item.setAttribute('role', 'menuitem');
             item.tabIndex = -1;
             item.dataset.orgAction = action;
-            if (color) item.dataset.orgColor = color;
             if (targetGroupId) item.dataset.orgGroupId = targetGroupId;
             if (blueprintId) item.dataset.blueprintId = blueprintId;
-            if (color) {
-                item.innerHTML = '<svg class="context-org-color-swatch" aria-hidden="true" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>';
-                const swatch = item.firstElementChild;
-                swatch.dataset.orgColor = color;
-            } else {
-                prependMenuIcon(item, icon);
+            if (shortcut) {
+                item.dataset.shortcut = shortcut;
+                item.setAttribute('aria-keyshortcuts', shortcut.replace('Ctrl', 'Control'));
             }
+            prependMenuIcon(item, icon);
             const span = documentRef.createElement('span');
             span.textContent = label;
+            span.className = 'context-menu-name';
+            item.title = label;
             item.appendChild(span);
-            container.appendChild(item);
+            parent.appendChild(item);
         };
-        const addDivider = () => {
-            const divider = documentRef.createElement('div');
-            divider.className = 'context-menu-divider';
-            container.appendChild(divider);
+        const addPalette = (target, action, label) => {
+            const palette = documentRef.createElement('div');
+            palette.className = 'context-menu-palette';
+            palette.setAttribute('role', 'group');
+            palette.setAttribute('aria-label', label);
+            for (const color of orgApi.COLORS) {
+                const item = documentRef.createElement('button');
+                item.type = 'button';
+                item.tabIndex = -1;
+                item.className = 'context-menu-item';
+                item.dataset.orgAction = action;
+                item.dataset.orgColor = color;
+                if (groupId) item.dataset.orgGroupId = groupId;
+                item.title = orgApi.COLOR_LABELS[color] || color;
+                item.setAttribute('aria-label', item.title);
+                item.setAttribute('role', 'menuitemradio');
+                item.setAttribute('aria-checked', String(target.color === color));
+                item.innerHTML = '<svg class="context-org-color-swatch" aria-hidden="true" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9"/><path d="m5.5 10 3 3 6-6" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+                item.firstElementChild.dataset.orgColor = color;
+                palette.append(item);
+            }
+            container.append(palette);
         };
 
         if (groupId) {
             const group = orgApi.getGroupById(groupId);
-            if (!group) {
-                container.style.display = 'none';
-                return;
-            }
-            addHeader(`节点分组：${group.title}`);
-            addItem({ label: '只运行该分组', action: 'run-group', targetGroupId: group.id });
+            if (!group) return;
+            const title = documentRef.createElement('div');
+            title.className = 'context-menu-header context-menu-name';
+            title.textContent = group.title;
+            title.title = group.title;
+            container.append(title);
+            addItem({ label: '运行分组', action: 'run-group', targetGroupId: group.id });
             addItem({ label: group.collapsed ? '展开分组' : '折叠分组', action: 'toggle-collapse-group', icon: group.collapsed ? 'expand' : 'collapse', targetGroupId: group.id });
             addItem({ label: '重命名分组', action: 'rename-group', targetGroupId: group.id });
             addItem({ label: '复制分组', action: 'copy-group', targetGroupId: group.id });
             if (getBlueprintApi?.()) {
-                addItem({ label: '保存为工作流片段...', action: 'save-group-blueprint', targetGroupId: group.id });
+                addItem({ label: '保存为片段', action: 'save-group-blueprint', targetGroupId: group.id });
             }
-            addHeader('分组颜色');
-            for (const token of orgApi.COLORS) {
-                const suffix = group.color === token ? ' ✓' : '';
-                addItem({
-                    label: `${orgApi.COLOR_LABELS[token] || token}${suffix}`,
-                    action: 'set-group-color',
-                    color: token,
-                    targetGroupId: group.id
-                });
-            }
-            addItem({ label: '解散分组 (Ctrl+Shift+G)', action: 'ungroup', targetGroupId: group.id });
-            addItem({ label: '删除分组及内部节点...', action: 'delete-group-with-members', targetGroupId: group.id, danger: true });
-            container.style.display = 'block';
+            addPalette(group, 'set-group-color', '分组颜色');
+            addItem({ label: '解散分组', shortcut: 'Ctrl+Shift+G', action: 'ungroup', targetGroupId: group.id });
+            addItem({ label: '删除分组及节点', action: 'delete-group-with-members', targetGroupId: group.id, danger: true });
             return;
         }
 
         if (noteId) {
             const note = orgApi.getNoteById(noteId);
-            if (!note) {
-                container.style.display = 'none';
-                return;
-            }
+            if (!note) return;
             addItem({ label: `供 Agent 参考${note.shareWithAgent ? ' ✓' : ''}`, action: 'toggle-note-share-with-agent' });
             addItem({ label: '复制便签', action: 'copy-note' });
             const currentGroup = orgApi.getGroupForNote(note.id);
@@ -819,17 +862,8 @@ export function createContextMenuControllerApi({
                 if (group.collapsed || group.id === currentGroup?.id) continue;
                 addItem({ label: `加入分组「${group.title}」`, action: 'add-note-to-group', targetGroupId: group.id });
             }
-            addHeader('便签颜色');
-            for (const token of orgApi.COLORS) {
-                const suffix = note.color === token ? ' ✓' : '';
-                addItem({
-                    label: `${orgApi.COLOR_LABELS[token] || token}${suffix}`,
-                    action: 'set-note-color',
-                    color: token
-                });
-            }
+            addPalette(note, 'set-note-color', '便签颜色');
             addItem({ label: '删除便签', action: 'delete-note', danger: true });
-            container.style.display = 'block';
             return;
         }
 
@@ -838,22 +872,21 @@ export function createContextMenuControllerApi({
                 ? Array.from(state.selectedNodes)
                 : (state.contextMenuNodeId ? [state.contextMenuNodeId] : []);
             if (selectedIds.length > 0) {
-                addItem({ label: '创建节点分组 (Ctrl+G)', action: 'create-group-from-selection' });
+                addItem({ label: '创建分组', shortcut: 'Ctrl+G', action: 'create-group-from-selection' },
+                    selectedIds.length > 1 ? selection : groups);
                 if (getBlueprintApi?.()) {
-                    addItem({ label: '保存为工作流片段...', action: 'save-selection-blueprint' });
+                    addItem({ label: '保存为片段', action: 'save-selection-blueprint' }, selection);
                 }
                 const inGroups = selectedIds.some((id) => Boolean(orgApi.getGroupForNode(id)));
                 if (inGroups) {
-                    addItem({ label: '移出当前分组', action: 'remove-nodes-from-group' });
+                    addItem({ label: '移出当前分组', action: 'remove-nodes-from-group' }, groups);
                 }
                 for (const group of orgApi.getAllGroups()) {
                     if (group.collapsed) continue;
                     const alreadyAllIn = selectedIds.every((id) => group.nodeIds.includes(id));
                     if (alreadyAllIn) continue;
-                    addItem({ label: `加入分组「${group.title}」`, action: 'add-nodes-to-group', targetGroupId: group.id });
+                    addItem({ label: `加入分组「${group.title}」`, action: 'add-nodes-to-group', targetGroupId: group.id }, groups);
                 }
-                addDivider();
-                container.style.display = 'block';
                 return;
             }
         }
@@ -863,14 +896,12 @@ export function createContextMenuControllerApi({
         addItem({ label: '新建分组', action: 'create-empty-group' });
         const blueprintApi = getBlueprintApi?.();
         if (blueprintApi) {
-            const cachedBlueprints = blueprintApi.getCachedBlueprints?.() || [];
-            for (const bp of cachedBlueprints.slice(0, 5)) {
-                addItem({ label: `插入片段：${bp.name}`, action: 'insert-blueprint', blueprintId: bp.id });
+            addItem({ label: '打开片段库', action: 'open-blueprint-library' }, fragments);
+            const recent = blueprintApi.getRecentBlueprints?.() || blueprintApi.getCachedBlueprints?.() || [];
+            for (const bp of recent.slice(0, 5)) {
+                addItem({ label: bp.name, action: 'insert-blueprint', blueprintId: bp.id }, fragments);
             }
-            addItem({ label: '片段库', action: 'open-blueprint-library' });
         }
-        addDivider();
-        container.style.display = 'block';
     }
 
     function handleContextMenuItemSelection(item) {
@@ -933,6 +964,7 @@ export function createContextMenuControllerApi({
                     orgApi.createGroupFromSelection();
                     break;
                 case 'create-empty-group':
+                    clearSelection();
                     orgApi.createGroupFromSelection({ allowEmpty: true, position: canvasPos });
                     break;
                 case 'add-nodes-to-group': {
@@ -985,7 +1017,7 @@ export function createContextMenuControllerApi({
         }
 
         try {
-            if (item.id === 'context-menu-search-nodes') {
+            if (item.id === 'context-menu-search-nodes' || item.id === 'context-menu-add-node') {
                 closeContextMenu();
                 nodePicker.open(state.contextMenu, { trigger: canvasContainer });
                 return;
@@ -997,6 +1029,10 @@ export function createContextMenuControllerApi({
 
             if (item.id === 'context-menu-copy-image') {
                 if (state.contextMenuNodeId) void copyNodeImageToClipboard(state.contextMenuNodeId, state.contextMenuImageSource);
+                return;
+            }
+            if (item.id === 'context-menu-save-image') {
+                void downloadPreviewImage(state.contextMenuImageSource, { documentRef, windowRef: documentRef.defaultView, showToast });
                 return;
             }
             if (item.id === 'context-menu-add-asset-kit') {
@@ -1246,8 +1282,26 @@ export function createContextMenuControllerApi({
 
     function handleContextMenuKey(e, menu) {
         if (e.isComposing) return;
+        const key = e.key === 'Delete' ? 'Del' : e.key.length === 1 ? e.key.toUpperCase() : e.key;
+        const shortcut = [e.ctrlKey || e.metaKey ? 'Ctrl' : '', e.altKey ? 'Alt' : '', e.shiftKey ? 'Shift' : '', key]
+            .filter(Boolean).join('+');
+        const action = getVisibleContextItems(menu).find(row => row.dataset.shortcut === shortcut);
+        if (action) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!e.repeat) action.click();
+            return;
+        }
         const item = e.target.closest('.context-menu-item');
         const parentTrigger = menu === contextMenu ? null : contextMenu.querySelector('.is-open[data-submenu-target]');
+        if (item?.getAttribute('role') === 'menuitemradio' && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+            const colors = [...item.parentElement.children];
+            const step = e.key === 'ArrowLeft' ? -1 : 1;
+            focusContextItem(colors[(colors.indexOf(item) + step + colors.length) % colors.length]);
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+        }
         if (e.key === 'Tab') {
             closeContextMenu();
             return;
@@ -1284,8 +1338,16 @@ export function createContextMenuControllerApi({
                     closeContextMenu();
                 }
                 break;
-            default:
+            default: {
+                if (e.ctrlKey || e.metaKey || e.altKey || state.contextMenuGroupId || state.contextMenuNoteId) return;
+                const composing = e.key === 'Process' || e.keyCode === 229;
+                if (!composing && e.key.length !== 1) return;
+                closeContextMenu();
+                nodePicker.open(state.contextMenu, { trigger: canvasContainer, query: composing ? '' : e.key });
+                e.stopPropagation();
+                if (!composing) e.preventDefault();
                 return;
+            }
         }
         e.preventDefault();
         e.stopPropagation();
@@ -1374,34 +1436,26 @@ export function createContextMenuControllerApi({
         }
 
         const isDedicatedOrgTarget = Boolean(state.contextMenuGroupId || state.contextMenuNoteId);
-        updateNodeActionVisibility({
-            hasNodeTarget: Boolean(state.contextMenuNodeId),
-            hasSelection: !isDedicatedOrgTarget && state.selectedNodes.size > 0
-        });
+        // A pointer on whitespace always offers creation, even if a previous selection remains.
+        const hasNodeTarget = Boolean(state.contextMenuNodeId);
+        const hasSelection = !isDedicatedOrgTarget && state.selectedNodes.size > 0
+            && (hasNodeTarget || event.type === 'keydown');
+        updateNodeActionVisibility({ hasNodeTarget, hasSelection });
         renderOrgContextActions({
             groupId: state.contextMenuGroupId,
             noteId: state.contextMenuNoteId,
-            hasNodeTarget: Boolean(state.contextMenuNodeId),
-            hasSelection: !isDedicatedOrgTarget && state.selectedNodes.size > 0
+            hasNodeTarget,
+            hasSelection
         });
-        // Hide canvas node-creation sections when right-clicking a group or note directly.
-        const orgSection = documentRef.getElementById('context-menu-org-actions');
-        const nodeSection = documentRef.getElementById('context-menu-node-actions');
-        Array.from(contextMenu.children || []).forEach((child) => {
-            if (child === orgSection || child === nodeSection) return;
-            if (isDedicatedOrgTarget) {
-                child.dataset.orgPrevDisplay = child.style.display || '';
-                child.style.display = 'none';
-            } else if ('orgPrevDisplay' in child.dataset) {
-                child.style.display = child.dataset.orgPrevDisplay;
-                delete child.dataset.orgPrevDisplay;
-            }
-        });
+        layoutContextSections(isDedicatedOrgTarget, hasNodeTarget || hasSelection);
         closeContextSubmenus();
 
         positionFloatingMenu(contextMenu, clientX, clientY);
         surfaces?.openPopover('canvas-context', { element: contextMenu, trigger: contextMenuInvoker, close: closeContextMenu });
-        if (!contextMenu.classList.contains('hidden')) focusContextItem(getVisibleContextItems(contextMenu)[0]);
+        if (!contextMenu.classList.contains('hidden')) {
+            if (event.type === 'contextmenu') contextMenu.focus({ preventScroll: true });
+            else focusContextItem(getVisibleContextItems(contextMenu)[0]);
+        }
     }
 
     function initContextMenu() {
@@ -1518,6 +1572,7 @@ export function createContextMenuControllerApi({
             submenu.addEventListener('pointerleave', scheduleSubmenuClose);
         });
 
+        contextMenu.tabIndex = -1;
         contextMenu.setAttribute('aria-label', '画布右键菜单');
         for (const menu of [contextMenu, ...getContextSubmenus()]) {
             menu.setAttribute('role', 'menu');

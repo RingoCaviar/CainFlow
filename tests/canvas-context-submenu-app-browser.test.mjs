@@ -329,8 +329,8 @@ test('hovering across canvas context menu categories switches submenus without c
 
         assert.deepEqual(await app.evaluate(`[...document.querySelectorAll('#context-menu .context-menu-item')]
             .filter(row => row.checkVisibility()).map(row => row.textContent.trim())`),
-            ['注释便签', '新建分组', '片段库', '粘贴', '搜索', '图片', '视频', '调色', '文本', '控制']);
-        assert.equal(await app.evaluate("document.getElementById('context-menu').offsetWidth"), 156);
+            ['搜索', '图片', '视频', '调色', '文本', '控制', '注释便签', '新建分组', '片段库', '粘贴']);
+        assert.equal(await app.evaluate("document.getElementById('context-menu').offsetWidth"), 168);
 
         for (const category of ['image', 'video', 'color', 'text', 'control']) {
             const id = `context-menu-${category}-nodes`;
@@ -359,6 +359,8 @@ test('canvas menu supports keyboard actions and returns focus through nested men
         await press(app, 'F10', 121, 8);
         assert.equal(await app.evaluate("!!document.querySelector('#context-menu[role=menu]')?.checkVisibility()"), true);
         await press(app, 'End', 35);
+        assert.equal(await focus(), 'context-menu-paste-nodes');
+        for (let i = 0; i < 4; i++) await press(app, 'ArrowUp', 38);
         assert.equal(await control(), 'context-menu-control-nodes');
         await press(app, 'ArrowRight', 39);
         assert.equal(await app.evaluate("document.activeElement.dataset.type"), 'VisualStyle');
@@ -375,6 +377,8 @@ test('canvas menu supports keyboard actions and returns focus through nested men
 
         await openMenu(app, canvasPoint);
         await press(app, 'End', 35);
+        assert.equal(await focus(), 'context-menu-paste-nodes');
+        for (let i = 0; i < 4; i++) await press(app, 'ArrowUp', 38);
         assert.equal(await control(), 'context-menu-control-nodes');
         await press(app, 'Enter', 13);
         assert.equal(await app.evaluate("document.activeElement.dataset.type"), 'VisualStyle');
@@ -406,5 +410,66 @@ test('diagonal movement reaches the selected submenu on both sides of the canvas
             await press(app, 'Escape', 27);
             await press(app, 'Escape', 27);
         }
+    });
+});
+
+test('typing in the canvas menu searches at the pointer without losing the first character', async () => {
+    await withCanvasMenu({}, async app => {
+        await openMenu(app, { x: 240, y: 180 });
+        await press(app, 'i', 73);
+        await app.waitFor("document.activeElement.matches('.node-picker-panel input')");
+        assert.equal(await app.evaluate('document.activeElement.value'), 'i');
+        await app.waitFor("!document.getElementById('context-menu').checkVisibility()");
+        await app.send('Input.insertText', { text: 'mage' });
+        await app.waitFor("document.querySelector('.node-picker-result')?.checkVisibility()");
+        assert.equal(await app.evaluate('document.activeElement.value'), 'image');
+        await press(app, 'Escape', 27);
+        await app.waitFor("!document.querySelector('.node-picker-panel').checkVisibility()");
+    });
+});
+
+test('canvas, image and group menus follow the pointer and save the original image', async () => {
+    const nodes = [{ id: 'photo', type: 'ImageImport', x: 100, y: 180 }];
+    const groups = [{ id: 'photos', title: '海报', color: 'teal', x: 60, y: 90, width: 500, height: 460, nodeIds: ['photo'], noteIds: [] }];
+    await withCanvasMenu({ nodes, groups }, async app => {
+        const openAt = async selector => {
+            await app.evaluate(`(() => {
+                const target = document.querySelector('${selector}');
+                const rect = target.getBoundingClientRect();
+                target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true,
+                    clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }));
+            })()`);
+            await app.waitFor("document.getElementById('context-menu').checkVisibility()");
+        };
+        await app.evaluate(`(() => {
+            const image = document.createElement('img');
+            image.id = 'menu-photo';
+            image.style.cssText = 'width:64px;height:64px;display:block';
+            image.dataset.originalSrc = 'data:image/png;base64,AQID';
+            document.getElementById('photo').append(image);
+            window.showSaveFilePicker = async () => ({ createWritable: async () => ({
+                write: async blob => { window.savedMenuBytes = [...new Uint8Array(await blob.arrayBuffer())]; },
+                close: async () => {}
+            }) });
+        })()`);
+        await openAt('#menu-photo');
+        assert.deepEqual(await app.evaluate(`[...document.querySelectorAll('#context-menu .context-menu-item')]
+            .filter(row => row.checkVisibility()).slice(0, 2).map(row => row.id)`),
+            ['context-menu-copy-image', 'context-menu-save-image']);
+        await app.evaluate("document.getElementById('context-menu-save-image').click()");
+        await app.waitFor('!!window.savedMenuBytes');
+        assert.deepEqual(await app.evaluate('savedMenuBytes'), [1, 2, 3]);
+        await openAt('#canvas-container');
+        assert.equal(await app.evaluate("document.getElementById('context-menu-search-nodes').checkVisibility()"), true);
+        assert.equal(await app.evaluate("document.getElementById('context-menu-delete-nodes').checkVisibility()"), false);
+        await openAt('#photos');
+        const colors = "document.querySelectorAll('#context-menu [role=menuitemradio]')";
+        assert.equal(await app.evaluate(`${colors}.length`), 6);
+        assert.equal(await app.evaluate(`new Set([...${colors}].map(row => row.offsetTop)).size`), 1);
+        await app.evaluate(`${colors}[0].focus()`);
+        await press(app, 'ArrowRight', 39);
+        assert.equal(await app.evaluate(`document.activeElement === ${colors}[1]`), true);
+        await press(app, 'Enter', 13);
+        await app.waitFor("document.getElementById('photos').dataset.orgColor === 'blue'");
     });
 });

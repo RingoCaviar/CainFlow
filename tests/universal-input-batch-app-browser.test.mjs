@@ -254,6 +254,9 @@ test('the multi-selection context menu connects eligible sources when the user c
         await selectSources(app);
         const assertNoWarnings = await watchForConnectionWarnings(app);
         await clickAt(app, await elementCenter(app, '#no-output .node-header'), 'right');
+        assert.equal(await app.evaluate("document.getElementById('context-menu-selection-count').innerText"), '已选择 4 个节点');
+        assert.equal(await app.evaluate("document.querySelector('#context-menu-more #context-menu-rename-node span').textContent"), '重命名此节点');
+        assert.equal(await app.evaluate("document.getElementById('context-menu-delete-nodes').innerText.trim()"), '删除选中');
         const menuItem = '#context-menu-batch-connection-mode';
         assert.equal(await app.evaluate(`document.querySelector('${menuItem}').getClientRects().length > 0`), true,
             'right-clicking a selected node without an output exposes the action for the whole selection');

@@ -79,6 +79,7 @@ test('wire inspection widens picking without widening destructive double-click o
         })()`);
         assert.equal(await app.evaluate("document.getElementById('generate').classList.contains('selected')"), false);
         await sendClick(app, await measureElement('#generate'), 1, 'right');
+        await nativeClick(app, '[data-submenu-target="context-menu-links"]');
         await app.waitFor("document.getElementById('context-menu-trace-upstream').checkVisibility()");
         await app.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
         assert.equal(await app.evaluate("document.getElementById('context-menu-trace-upstream').checkVisibility()"), true);

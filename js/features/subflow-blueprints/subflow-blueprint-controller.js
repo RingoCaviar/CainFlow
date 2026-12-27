@@ -63,6 +63,11 @@ export function createSubflowBlueprintController({
 } = {}) {
     const nodeSerializer = createNodeSerializer({ state, documentRef });
     let blueprints = [];
+    const recentIds = [];
+    function getRecentBlueprints() {
+        const byId = new Map(blueprints.map(bp => [bp.id, bp]));
+        return [...new Set([...recentIds, ...byId.keys()])].map(id => byId.get(id)).filter(Boolean).slice(0, 5);
+    }
     let searchQuery = '';
     let activeTag = '';
     let editorMode = null; // null | 'create' | 'edit'
@@ -371,6 +376,10 @@ export function createSubflowBlueprintController({
             validateBlueprintGraph(blueprint.graph);
             expanded = expandBlueprint(blueprint, options);
             inserted = await applyBlueprint(expanded, isCurrent);
+            const index = recentIds.indexOf(blueprintId);
+            if (index >= 0) recentIds.splice(index, 1);
+            recentIds.unshift(blueprintId);
+            if (recentIds.length > 5) recentIds.pop();
         } catch (error) {
             showToast(error.message || '工作流片段插入失败', 'error');
             return null;
@@ -757,6 +766,7 @@ export function createSubflowBlueprintController({
         },
         loadBlueprints,
         getCachedBlueprints,
+        getRecentBlueprints,
         openLibrary,
         closeLibrary,
         openSaveDialog,

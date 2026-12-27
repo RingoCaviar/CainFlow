@@ -121,7 +121,8 @@ test('subflow blueprints: save group (stripped), copy-on-insert with model degra
         // 3. Insert again via empty canvas right-click, then export + safe-merge import + delete original blueprint (canvas nodes decoupled!)
         await app.evaluate(`(() => {
             document.getElementById('canvas-container').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 600, clientY: 500 }));
-            document.querySelector('#context-menu [data-org-action="insert-blueprint"]').click();
+            document.querySelector('[data-submenu-target="context-menu-fragments"]').click();
+            document.querySelector('#context-menu-fragments [data-org-action="insert-blueprint"]').click();
         })()`);
         await app.waitFor("document.querySelectorAll('#groups-layer .canvas-group').length === 2 && document.querySelectorAll('#nodes-layer .node').length === 7");
 
