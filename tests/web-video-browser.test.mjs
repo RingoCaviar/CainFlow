@@ -116,9 +116,46 @@ async function readState(app) {
     })()`);
 }
 
+async function reopen({ send, waitFor, evaluate, click }) {
+    await send('Page.reload');
+    await waitFor('typeof window.movie!=="function" && (window.__cainflowAppReady || document.body.innerText.includes("保存节点已弃用"))');
+    if (await evaluate('document.body.innerText.includes("保存节点已弃用")')) await click('#app-action-dialog [data-dialog-style-1-action=cancel]');
+    await waitFor('window.__cainflowAppReady && !!document.querySelector("#movie-resume-video")');
+}
+
+async function originalVideos({ evaluate }) {
+    return evaluate(`(async () => {
+        const root = await navigator.storage.getDirectory();
+        const site = await root.getDirectoryHandle('cainflow-' + window.__cainflowRuntime.siteId);
+        const originals = await site.getDirectoryHandle('originals');
+        const videos = [];
+        for await (const [name, handle] of originals.entries()) {
+            if (name.endsWith('.webm')) videos.push(Array.from(new Uint8Array(await (await handle.getFile()).arrayBuffer())));
+        }
+        return videos;
+    })()`);
+}
+
+test('Web retains the original and its task when reloading immediately on downstream metadata', async t => withSite('/preview/', async app => {
+    const { calls, mode, video } = await startSite(t, app);
+    mode.queued = false;
+    await readState(app);
+    await app.evaluate(runWorkflowShortcut);
+    await app.waitFor('document.querySelector("#save video")?.readyState>=1');
+    await reopen(app);
+    await readState(app);
+    const saved = await app.evaluate('movie()');
+    assert.equal(saved.mediaTaskBinding.remoteTaskId, 'job-15');
+    assert.equal(saved.mediaTaskBinding.publication, 'completed');
+    assert.equal(saved.mediaTaskBinding.assetId, saved.videoAssetKey);
+    assert.deepEqual(await originalVideos(app), [Array.from(video)]);
+    await app.waitFor('document.querySelector("#movie-response a")?.href.startsWith("blob:")');
+    assert.deepEqual(calls.filter(([method]) => method === 'POST'), [['POST', '/v1/videos']]);
+}));
+
 test('Web resumes the same video only after a fresh grant', async t => withSite('/preview/',async app => {
-    const {evaluate,waitFor, click,send}=app;
-    const {calls, mode,video} = await startSite(t, app);
+    const { evaluate, waitFor, click } = app;
+    const { calls, mode, video } = await startSite(t, app);
     await readState(app);
     await evaluate(runWorkflowShortcut);
 
@@ -128,11 +165,7 @@ test('Web resumes the same video only after a fresh grant', async t => withSite(
     const saved = await evaluate('movie()');
     assert.equal(saved.videoId,'job-15');
     assert.ok(!JSON.stringify(saved).includes(key));
-    await send('Page.reload');
-    await waitFor('typeof window.movie!=="function" && (window.__cainflowAppReady || document.body.innerText.includes("保存节点已弃用"))');
-    if (await evaluate('document.body.innerText.includes("保存节点已弃用")')) await click('#app-action-dialog [data-dialog-style-1-action=cancel]');
-
-    await waitFor('window.__cainflowAppReady && !!document.querySelector("#movie-resume-video")');
+    await reopen(app);
     await readState(app);
     await click('#movie-resume-video');
     await waitFor('document.body.innerText.includes("重新填写密钥")');
@@ -167,10 +200,9 @@ test('Web resumes the same video only after a fresh grant', async t => withSite(
     })()`);
 
     await waitFor('document.querySelector("#save video")?.readyState>=1');
-    await send('Page.reload');
-    await waitFor('typeof window.movie!=="function" && (window.__cainflowAppReady || document.body.innerText.includes("保存节点已弃用"))');
-    if (await evaluate('document.body.innerText.includes("保存节点已弃用")')) await click('#app-action-dialog [data-dialog-style-1-action=cancel]');
-    await waitFor('window.__cainflowAppReady && typeof window.movie!=="function" && !!document.querySelector("#movie-resume-video")');
+    // Preview metadata can arrive while the detached run is still committing the graph.
+    await waitFor('document.querySelector("#btn-stop").disabled');
+    await reopen(app);
     await waitFor('document.querySelector("#movie-response a")?.href.startsWith("blob:")');
     await waitFor('document.querySelector("#save video")?.readyState>=1');
     await evaluate(`(() => {
