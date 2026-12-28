@@ -1,3 +1,4 @@
+import { isWebPage } from '../features/workflow/web-original-files.js';
 import { imageVariantId } from '../features/execution/seedream.js';
 import { renderVisualStyleBody } from './visual-style-view.js';
 /**
@@ -403,7 +404,9 @@ function renderImageImportBody(id, restoreData) {
     const imageUrl = rd.imageUrl || '';
     const hasLocalImage = !!rd.imageData;
     const hasUrlImage = importMode === 'url' && !!imageUrl;
-    const originalFileHint = '随本地原件更新';
+    const originalFileHint = isWebPage()
+        ? (globalThis.showOpenFilePicker ? '随原件更新，刷新后请重选' : '文件更改或刷新后请重选')
+        : '随本地原件更新';
 
     return `
         <div class="image-resize-mode-shell image-import-mode-shell">

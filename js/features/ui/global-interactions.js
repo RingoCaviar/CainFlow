@@ -1,3 +1,4 @@
+import { isWebPage, registerWebDrop } from '../workflow/web-original-files.js';
 import { canUseCanvasShortcuts, isModalOrFullscreenOpen, isTextEditingTarget } from './shortcut-guard.js';
 import { AGENT_RESULT_DRAG_TYPE, takeAgentResultDrag } from '../prompt-agent/prompt-agent-result-drag.js';
 import { IMPORT_NODE_TYPE, isOriginalFileImport, registerNativeFileDrop } from '../workflow/file-import.js';
@@ -127,20 +128,23 @@ export function createGlobalInteractionsApi({
             }
 
             const droppedFiles = Array.from(e.dataTransfer?.files || []);
-            if (typeof native?.postMessageWithAdditionalObjects === 'function' && droppedFiles.length) {
+            const web = isWebPage(windowRef);
+            if ((web || typeof native?.postMessageWithAdditionalObjects === 'function') && droppedFiles.length) {
+                const items = web ? Array.from(e.dataTransfer.items || []).filter(item => item.kind === 'file') : [];
                 if (!e.target.closest?.('#canvas-container') || isModalOrFullscreenOpen({ documentRef, windowRef })) return;
                 if (documentRef.documentElement?.dataset.canvasLoadState === 'loading') return;
                 const workflowId = getActiveWorkflowId();
-                if (!workflowId) return;
+                if (!workflowId && !web) return;
                 const position = viewportApi.screenToCanvas(e.clientX, e.clientY);
                 const targetId = droppedFiles.length === 1 ? getImportDropTargetNodeId(e) : null;
                 const target = state.nodes.get(targetId);
                 if (target && (isNodeRunning(target.id) || target.enabled === false || target.isClone || !target.replaceOriginalFile)) return;
-                const results = await Promise.all(droppedFiles.map(async file => {
+                const results = await Promise.all(droppedFiles.map(async (file, index) => {
                     const nodeId = target?.id || 'file-' + windowRef.crypto.randomUUID();
                     if (pendingFileDrops.has(nodeId)) return { error: '正在读取此节点的原文件。' };
                     pendingFileDrops.add(nodeId);
                     try {
+                        if (web) return await registerWebDrop(items[index], file, workflowId, nodeId);
                         return await registerNativeFileDrop(native, file, { workflowId, nodeId, windowRef });
                     } finally { pendingFileDrops.delete(nodeId); }
                 }));

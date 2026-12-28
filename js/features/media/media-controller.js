@@ -1,3 +1,4 @@
+import { originalPicker } from '../workflow/web-original-files.js';
 import { prependMenuIcon } from '../ui/context-menu-icons.js';
 import { getMimeFromDataUri, resolveSaveFilename } from '../../core/save-filename.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
@@ -2581,7 +2582,7 @@ export function createMediaControllerApi({
         };
         const openImagePicker = () => {
             const node = getNodeById(id);
-            if (documentRef.defaultView?.__cainflowDesktop?.chooseFileImport && node?.chooseOriginalFile) {
+            if (originalPicker(documentRef.defaultView) && node?.chooseOriginalFile) {
                 void node.chooseOriginalFile();
                 return;
             }

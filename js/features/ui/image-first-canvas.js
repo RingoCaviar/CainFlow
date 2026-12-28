@@ -1,3 +1,4 @@
+import { originalPicker } from '../workflow/web-original-files.js';
 import { focusImagePromptSource, readImagePromptSource } from '../../nodes/image-prompt-source.js';
 import { setNodeMovableControlRoots } from '../../nodes/node-controls.js';
 import { createNodeParameterLayout } from './node-parameter-layout.js';
@@ -333,7 +334,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                     message = node.data?.mediaIntegrity?.state === 'missing'
                         ? '已保存的图片暂不可用，请从媒体管理恢复' : '等待已保存图片的预览';
                 } else {
-                    const canChooseOriginal = Boolean(documentRef.defaultView?.__cainflowDesktop?.chooseFileImport);
+                    const canChooseOriginal = Boolean(originalPicker(documentRef.defaultView));
                     message = byUrl ? '输入链接后预览图片' : canChooseOriginal ? '将文件拖到这里' : '将图片拖到这里';
                     action = byUrl ? 'url' : 'file';
                     label = byUrl ? '输入图片链接' : canChooseOriginal ? '选择本地原件' : '选择图片';
@@ -429,7 +430,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             if (view.urlFields.hidden !== (mode !== 'url')) view.urlFields.hidden = mode !== 'url';
             view.urlFields.classList.toggle('hidden', mode !== 'url');
             const original = node.importMode === 'original';
-            const canChooseOriginal = Boolean(node.chooseOriginalFile && documentRef.defaultView?.__cainflowDesktop?.chooseFileImport);
+            const canChooseOriginal = Boolean(node.chooseOriginalFile && originalPicker(documentRef.defaultView));
             if (view.originalFileActions) view.originalFileActions.hidden = !original || mode === 'url';
             if (view.uploadCopy) view.uploadCopy.hidden = mode === 'url' || !(original || canChooseOriginal);
             if (view.selectFile) {

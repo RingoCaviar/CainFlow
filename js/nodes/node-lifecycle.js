@@ -1,3 +1,4 @@
+import { isWebPage, originalPicker } from '../features/workflow/web-original-files.js';
 import { restoreTextDraft } from '../features/model-api/index.js';
 import { bindFileImportNode, fileImportOutputs, IMPORT_NODE_TYPE, isOriginalFileImport, normalizeFileImport, normalizeImportNodeType } from '../features/workflow/file-import.js';
 import { confirmAction } from '../features/ui/app-dialogs.js';
@@ -1379,10 +1380,10 @@ export function createNodeLifecycleApi({
                 return warnings.join('；');
             },
             async onReplace() {
-                const choose = windowRef.__cainflowDesktop?.chooseFileImport;
+                const choose = originalPicker(windowRef);
                 if (!choose) { showToast('请在 CainFlow 桌面选择原文件。', 'warning'); return; }
                 const workflowId = getActiveWorkflowId();
-                if (!workflowId || !canChange(workflowId) || replacing) return;
+                if ((!workflowId && !isWebPage(windowRef)) || !canChange(workflowId) || replacing) return;
                 replacing = true;
                 try {
                     const candidate = normalizeFileImport(await choose(workflowId, id));

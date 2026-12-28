@@ -1,3 +1,4 @@
+import { isWebPage } from '../workflow/web-original-files.js';
 import { historyReference, readSelectedHistoryImage } from '../history/history-reference.js';
 import { canReuseCommerceOutput, commerceOutputStatus, projectCommerceReferences } from '../ecommerce-image-set/commerce-reference-revision.js';
 import { getDerivedImagePreview } from '../../nodes/derived-image-preview.js';
@@ -21,10 +22,12 @@ const getNodeImages = (node, workflowId, connected = false) => {
             const query = new URLSearchParams(url.slice(url.indexOf('?') + 1));
             const workflow = workflowId ?? query.get('workflowId');
             const version = query.get('v');
-            return workflow && version && originalFileValue(workflow, node.id, reference, { version }).url === url ? [url] : [];
+            if (!version || (!workflow && !isWebPage())) return [];
+            try { return originalFileValue(workflow, node.id, reference, { version }).url === url ? [url] : []; }
+            catch { return []; }
         }
         // Background and saved runs have no preview watcher. Their connected input is read by the run reader.
-        if (connected && workflowId && !node.fileImportStatus) return [originalFileValue(workflowId, node.id, reference, {}).url];
+        if (!isWebPage() && connected && workflowId && !node.fileImportStatus) return [originalFileValue(workflowId, node.id, reference, {}).url];
         return [];
     }
     const images = getCanonicalImageList(node);

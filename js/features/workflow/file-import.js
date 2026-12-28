@@ -1,3 +1,5 @@
+import { isWebPage, originalPicker, webFileInfo, webFileText, webOriginalUrl } from './web-original-files.js';
+
 const FILE_OUTPUT_LABELS = { text: '文本输出', image: '图片输出', video: '视频输出', file: '原件输出' };
 const IMAGE_DISPLAY_TYPES = new Set(['ImagePreview', 'ImageSave', 'ImageCompare', 'ImageMerge']);
 const watchedFiles = new Set();
@@ -69,7 +71,8 @@ export function projectFileImportForShare(node) {
 }
 
 function fileImportUrl(action, workflowId, nodeId, fileImport, version) {
-    if (!workflowId || !fileImport?.id) throw new Error('请重新定位原文件。');
+    if ((!workflowId && !isWebPage()) || !fileImport?.id) throw new Error('请重新定位原文件。');
+    if (isWebPage()) return webOriginalUrl(workflowId, nodeId, fileImport, version);
     const query = new URLSearchParams({ workflowId, nodeId, referenceId: fileImport.id });
     if (version) query.set('v', version);
     return `/api/storage/file-imports/${action}?${query}`;
@@ -94,6 +97,7 @@ async function fileImportResponse(url, options) {
 }
 
 export async function readFileImportText(workflowId, nodeId, fileImport, version) {
+    if (isWebPage()) return webFileText(workflowId, nodeId, fileImport, version);
     const response = await fileImportResponse(fileImportUrl('text', workflowId, nodeId, fileImport, version));
     const result = await response.json();
     if (typeof result.text !== 'string') {
@@ -103,6 +107,7 @@ export async function readFileImportText(workflowId, nodeId, fileImport, version
 }
 
 export async function readFileImportInfo(workflowId, nodeId, fileImport, version) {
+    if (isWebPage()) return webFileInfo(workflowId, nodeId, fileImport, version);
     return (await fileImportResponse(fileImportUrl('info', workflowId, nodeId, fileImport, version))).json();
 }
 
@@ -147,6 +152,7 @@ export function createFileImportRunReader(workflowId, { readInfo = readFileImpor
             if (!snapshots.has(nodeId)) snapshots.set(nodeId, Promise.resolve().then(() => readInfo(workflowId, nodeId, reference)));
             const info = await snapshots.get(nodeId);
             if (!info?.version) throw new Error('无法确认原文件版本，请重新运行。');
+            if (isWebPage() && port !== 'text') await webFileInfo(workflowId, nodeId, reference, info.version);
             if (port === 'file') return originalFileValue(workflowId, nodeId, reference, info);
             if (info.kind !== port) throw new Error('原文件类型已变化，请检查连线。');
             return readOutput(workflowId, nodeId, reference, port, info, displayImage);
@@ -217,7 +223,8 @@ export function stripOriginalFileCopies(node, data) {
 }
 
 export function isOriginalFileUrl(value) {
-    return typeof value === 'string' && value.startsWith('/api/storage/file-imports/content?');
+    return typeof value === 'string' && (value.startsWith('/api/storage/file-imports/content?')
+        || (isWebPage() && value.startsWith('blob:') && value.includes('#cainflow-original?')));
 }
 
 export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, onReplace, onStatus, onPreviewChanged, onImageChanged }) {
@@ -248,7 +255,8 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
         if (status.textContent !== text) status.textContent = text;
         const appearance = state === 'ready' && ['image', 'video', 'text'].includes(previewKind) ? previewKind : 'summary';
         status.hidden = !text;
-        const canLocate = windowRef.__cainflowDesktop?.chooseFileImport && ['unbound', 'missing'].includes(state);
+        const canLocate = originalPicker(windowRef) && (['unbound', 'missing'].includes(state)
+            || (isWebPage(windowRef) && state === 'unavailable'));
         if (!canLocate && recover === recover.ownerDocument.activeElement) node.el.focus({ preventScroll: true });
         recover.hidden = !canLocate;
         name.hidden = appearance !== 'summary' || !node.fileImport?.name;
@@ -293,7 +301,8 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
         open.textContent = filename;
         open.classList.toggle('hidden', !fileImport?.name);
         open.title = fileImport?.name ? `打开原文件：${filename}` : '打开原文件';
-        open.disabled = !fileImport?.id;
+        open.disabled = isWebPage(windowRef) || !fileImport?.id;
+        if (isWebPage(windowRef)) open.title = filename;
         details.textContent = '';
         details.removeAttribute('title');
         details.hidden = true;
@@ -327,7 +336,7 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
             if (!watchedFiles.size) { clearInterval(watchTimer); watchTimer = undefined; }
         }, 1250);
         const workflowId = getWorkflowId();
-        if (!workflowId) return;
+        if (!workflowId && !isWebPage(windowRef)) return;
         const fileImport = node.fileImport;
         if (fileImport !== currentReference) {
             currentReference = fileImport;
@@ -335,7 +344,7 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
             if (fileImport?.id) report('loading', '正在读取原文件…');
         }
         if (!fileImport?.id) {
-            report('unbound', windowRef.__cainflowDesktop?.chooseFileImport
+            report('unbound', isWebPage(windowRef) ? '请重新选择本机原文件。' : originalPicker(windowRef)
                 ? '尚未关联本地原件。' : '请在 CainFlow 桌面定位原文件。');
             return;
         }
@@ -358,7 +367,8 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
                 if (!isCurrent() || node.fileImport !== fileImport || getWorkflowId() !== workflowId) return;
                 previewKind = textPreviewError ? 'file' : info.kind;
                 preview.value = text;
-                const url = fileImportUrl('content', workflowId, node.id, fileImport, info.version);
+                const url = ['image', 'video'].includes(info.kind)
+                    ? fileImportUrl('content', workflowId, node.id, fileImport, info.version) : '';
                 if (info.kind === 'image') image.src = url;
                 if (info.kind === 'video') video.src = url;
                 const size = Number.isSafeInteger(info.size) ? `${new Intl.NumberFormat().format(info.size)} B` : '';
