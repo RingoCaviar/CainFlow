@@ -108,22 +108,90 @@ test('canvas prompt mentions use the reference gallery numbers even when selecte
     });
 });
 
+async function prepareReferences(app) {
+    await app.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.referenceRequests=[];const originalFetch=fetch;
+        window.fetch=async(url, options={})=>{
+            if(String(url)==='/proxy'&&options.body){
+                const body=JSON.parse(options.body);
+                if(body.contents){
+                    referenceRequests.push(body.contents.at(-1).parts);
+                    return Response.json({candidates:[{content:{parts:[{inlineData:{mimeType:'image/png',data:${JSON.stringify(background)}}}]}}]});
+                }
+            }
+            return originalFetch(url, options);
+        };` });
+    await reloadAppBrowser(app);
+    await uploadImageOriginal(app, 'product', 'data:image/png;base64,' + product);
+    await uploadImageOriginal(app, 'detail', 'data:image/png;base64,' + detail);
+}
+
+test('two numbered references stay above fixed actions as a long mentioned prompt grows', { timeout: 45000 }, async () => {
+    const canvas = { x: 0, y: 0, zoom: 0.58 };
+    const connections = [...session.connections, { ...session.connections[0], id: 'detail-to-target', order: 1,
+        from: { nodeId: 'detail', port: 'image' } }];
+    const tab = session.workflowTabs[0];
+    await withAppBrowser({ ...session, canvas, connections, workflowTabs: [{ ...tab, data: { ...tab.data, canvas, connections } }] }, async app => {
+        await prepareReferences(app);
+        await openParameters(app, 'target');
+        // Constrain the available space independently of the card placement algorithm.
+        await app.evaluate(`const size = document.createElement('style');
+            size.textContent='#image-parameter-panel[data-mode=normal]{width:514px!important;height:var(--test-height,286px)!important;max-height:none!important;top:120px!important;left:450px!important}';
+            document.head.append(size);`);
+        for (const index of [0, 1]) {
+            await type(app, '@');
+            const choice = `document.querySelectorAll('${options}')[${index}]`;
+            await app.waitFor(`Boolean(${choice})`);
+            await app.evaluate(`${choice}.click()`);
+        }
+        await type(app, '保留脸部细节和光线。'.repeat(22));
+        await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+        await type(app, '结束');
+        assert.match(await app.evaluate("document.getElementById('target-prompt').value"), /^@图片1 @图片2 .*结束$/);
+        const measure = async () => {
+            await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+            return app.evaluate(`(()=>{
+                const panel=document.getElementById('image-parameter-panel'), p=document.getElementById('target-prompt');
+                const footer=panel.querySelector('.image-parameter-footer').getBoundingClientRect();
+                const run=panel.querySelector('[data-parameter-action=generate]'), r=run.getBoundingClientRect();
+                const strip=[...panel.querySelectorAll('.image-reference-thumbnail')];
+                const style=getComputedStyle(p);
+                const leading=(parseFloat(style.lineHeight)-parseFloat(style.fontSize))/2;
+                return { height:panel.offsetHeight, prompt:p.getBoundingClientRect().bottom,
+                    scroll:panel.querySelector('.image-parameter-scroll').scrollTop,
+                    caret:document.activeElement===p && p.selectionStart===p.value.length
+                        && p.scrollHeight-p.scrollTop-p.clientHeight<=parseFloat(style.paddingBottom)+leading,
+                    refs:strip.map(tile=>[tile.closest('[data-reference-connection]').dataset.referenceConnection,tile.dataset.referenceNumber]),
+                    first:strip[0].getBoundingClientRect().top, last:strip.at(-1).getBoundingClientRect().bottom,
+                    numbers:strip.map(tile=>tile.querySelector('.image-reference-number').getBoundingClientRect().bottom),
+                    footer:footer.top, run:run.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)) };
+            })()`);
+        };
+        const expected = [['product-to-target', '1'], ['detail-to-target', '2']];
+        const layout = await measure();
+        assert.equal(layout.height, 286);
+        assert.deepEqual(layout.refs, expected);
+        assert.ok(layout.prompt <= layout.first && layout.last <= layout.footer && layout.numbers.every(y => y <= layout.footer)
+            && layout.caret && layout.run, JSON.stringify(layout));
+        for (const mode of ['expanded', 'normal']) {
+            await app.evaluate("document.querySelector('[data-parameter-action=expand]').click()");
+            await app.waitFor(`document.getElementById('image-parameter-panel').dataset.mode==='${mode}'`);
+            assert.deepEqual((await measure()).refs, expected);
+        }
+        await app.evaluate(`document.documentElement.style.setProperty('--test-height','212px');
+            const scroll=document.querySelector('#image-parameter-panel .image-parameter-scroll');scroll.scrollTop=scroll.scrollHeight`);
+        const small = await measure();
+        assert.ok(small.scroll > 0 && small.last <= small.footer && small.run, JSON.stringify(small));
+        assert.equal(await app.evaluate('referenceRequests.length'), 0);
+        await app.evaluate("document.querySelector('[data-parameter-action=generate]').click()");
+        await app.waitFor("document.getElementById('target-run-status').dataset.status==='completed'");
+        assert.deepEqual((await measure()).refs, expected);
+        assert.equal(await app.evaluate('referenceRequests.length'), 1);
+    });
+});
+
 test('canvas @ mentions preview and replace one occurrence after reopening, preserving the other originals', { timeout: 55000 }, async () => {
     await withAppBrowser(session, async app => {
-        await app.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.referenceRequests=[];const originalFetch=fetch;
-            window.fetch=async(url, options={})=>{
-                if(String(url)==='/proxy'&&options.body){
-                    const body=JSON.parse(options.body);
-                    if(body.contents){
-                        referenceRequests.push(body.contents.at(-1).parts);
-                        return Response.json({candidates:[{content:{parts:[{inlineData:{mimeType:'image/png',data:${JSON.stringify(background)}}}]}}]});
-                    }
-                }
-                return originalFetch(url, options);
-            };` });
-        await reloadAppBrowser(app);
-        await uploadImageOriginal(app, 'product', 'data:image/png;base64,' + product);
-        await uploadImageOriginal(app, 'detail', 'data:image/png;base64,' + detail);
+        await prepareReferences(app);
         await openParameters(app, 'background');
         await app.evaluate("document.querySelector('[data-parameter-action=generate]').click()");
         await app.waitFor("document.getElementById('background-run-status').dataset.status==='completed' && fetch('/api/storage/library').then(r=>r.json()).then(l=>l.count===1)");
