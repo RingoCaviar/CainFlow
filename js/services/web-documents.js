@@ -1,6 +1,45 @@
 // Storage identity belongs to the site, never to an asset version or URL path.
 const appearanceKey = siteId => `cainflow:${siteId}:appearance`;
 
+// OPFS presence alone does not guarantee writable originals (private mode, quota).
+export async function openOriginalsDirectory(siteId) {
+    try {
+        const root = await navigator.storage.getDirectory();
+        const site = await root.getDirectoryHandle(`cainflow-${siteId}`, { create: true });
+        const directory = await site.getDirectoryHandle('originals', { create: true });
+        const probe = '.probe-' + crypto.randomUUID();
+        const file = await directory.getFileHandle(probe, { create: true });
+        try {
+            const writer = await file.createWritable();
+            try {
+                await writer.write(probe);
+                await writer.close();
+            } catch (error) {
+                await writer.abort().catch(() => {});
+                throw error;
+            }
+            return await (await file.getFile()).text() === probe ? directory : null;
+        } finally {
+            await directory.removeEntry(probe);
+        }
+    } catch {
+        return null;
+    }
+}
+
+function documentError(error) {
+    if (error.name === 'QuotaExceededError') {
+        return new Error('浏览器存储空间不足。请释放磁盘空间，保留此页面等待自动重试。', { cause: error });
+    }
+    if (error.name === 'SecurityError' || error.name === 'NotAllowedError') {
+        return new Error('浏览器拒绝访问站点存储，请允许此站点保存数据后重试。', { cause: error });
+    }
+    if (error.name === 'VersionError') {
+        return new Error('浏览器中的数据版本过新，请使用新版站点打开。', { cause: error });
+    }
+    return error;
+}
+
 export function applyWebAppearance(siteId) {
     try {
         const appearance = JSON.parse(localStorage.getItem(appearanceKey(siteId)));
@@ -30,7 +69,7 @@ export async function openWebDocuments(siteId) {
         request.onerror = () => reject(request.error);
         request.onblocked = () => reject(new Error('请关闭其他使用此站点的标签页后重试'));
         request.onsuccess = () => resolve(request.result);
-    });
+    }).catch(error => { throw documentError(error); });
     db.onversionchange = () => db.close();
 
     // Resolve only after commit, including when quota checks fail after put().
@@ -51,7 +90,7 @@ export async function openWebDocuments(siteId) {
                     reject(error);
                 }
             };
-        });
+        }).catch(error => { throw documentError(error); });
     }
 
     return {

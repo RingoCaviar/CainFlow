@@ -1274,7 +1274,9 @@ async function runWorkflow(runInput = null, {
     captureTextResults = false, commercePanelRun, validateExecutionPlan
 } = {}) {
     if (web) {
-        showToast('网页预览目前支持编辑草稿，暂未开放运行。', 'warning');
+        showToast(runtime.originalsDirectory
+            ? '网页预览目前支持编辑草稿，暂未开放运行。'
+            : '站点原件目录不可写，已停用生成。请检查浏览器存储权限和可用空间，保存草稿后重新打开。', 'warning');
         return false;
     }
     if (state.canvasPlanApplying || state.historyTransitionInProgress) {

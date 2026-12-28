@@ -65,11 +65,11 @@ function getLegacyDocuments(localStorageRef = localStorage) {
     const noticeState = {};
     for (let index = 0; index < localStorageRef.length; index += 1) {
         const key = localStorageRef.key(index);
-        if (!key || DOCUMENT_KEYS[key]) continue;
+        if (!key?.startsWith('cainflow_') || DOCUMENT_KEYS[key]) continue;
         const value = localStorageRef.getItem(key);
         if (key.startsWith('cainflow_update_')) updateState[key] = value;
         else if (key.startsWith('cainflow_network_')) networkDetection[key] = value;
-        else if (key.startsWith('cainflow_')) noticeState[key] = value;
+        else noticeState[key] = value;
     }
     if (Object.keys(updateState).length) documents.update_state = updateState;
     if (Object.keys(networkDetection).length) documents.network_detection = networkDetection;
@@ -150,7 +150,10 @@ export async function migrateLegacyBrowserStorage(scan, { replace = false } = {}
 }
 
 export async function clearLegacyBrowserStorage() {
-    localStorage.clear();
+    for (let index = localStorage.length - 1; index >= 0; index--) {
+        const key = localStorage.key(index);
+        if (key?.startsWith('cainflow_') || key?.startsWith('nodeflow_ai_')) localStorage.removeItem(key);
+    }
     await new Promise((resolve) => {
         const request = indexedDB.deleteDatabase(DB_NAME);
         request.onsuccess = request.onerror = request.onblocked = () => resolve();

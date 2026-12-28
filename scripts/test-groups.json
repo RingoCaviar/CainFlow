@@ -521,6 +521,7 @@
       ]
     },
     "tests/inline-node-parameter-layout-app-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "nodes"], "sources": ["css/components/node-parameter-controls.css", "css/features/image-first-canvas.css", "css/features/node-canvas-theme-skin.css", "css/modules/04-node-core.css", "css/modules/06-node-text.css", "css/modules/07-node-controls.css", "js/nodes/node-dom-bindings.js", "js/nodes/node-lifecycle.js", "js/nodes/node-view-factory.js"]},
+    "tests/browser-storage-migration.test.mjs": {"tier": "fast", "groups": ["workflow"], "sources": ["js/services/browser-storage-migration.js"]},
     "tests/legacy-media-migration.test.mjs": {"tier": "fast", "groups": ["media"]},
     "tests/light-theme-interaction-family.test.mjs": {"tier": "browser", "groups": ["theme"]},
     "tests/local-bootstrap-ignore.test.mjs": {"tier": "integration", "groups": ["tooling"]},

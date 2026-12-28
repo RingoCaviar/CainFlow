@@ -38,8 +38,19 @@ test('Python browser guards a pending legacy edit during write failure and resto
         assert.equal(guarded, true);
         await waitFor('window.failedWrites > 0');
         await evaluate('restoreWrites()');
+        await app.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+            window.webStorageRequests = [];
+            for (const [target, key] of [[navigator.storage, 'getDirectory'], [navigator.storage, 'persist'],
+                [window, 'showDirectoryPicker']]) {
+                target[key] = async () => {
+                    webStorageRequests.push(key);
+                    throw new DOMException('denied', 'NotAllowedError');
+                };
+            }
+        ` });
         await reloadAppBrowser(app);
         assert.equal(await evaluate("document.getElementById('legacy-text').value"), 'edited');
+        assert.deepEqual(await evaluate('window.webStorageRequests'), []);
         const session = await (await fetch(app.server.baseUrl + sessionPath)).json();
         assert.equal(session.value.nodes.find(node => node.id === 'legacy').text, 'edited');
         assert.equal(JSON.stringify(session).includes('P0dummy'), false);

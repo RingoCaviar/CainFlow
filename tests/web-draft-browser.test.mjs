@@ -146,3 +146,84 @@ test('unreadable IndexedDB blocks startup without replacing a saved draft', asyn
         assert.equal(await evaluate('document.querySelector(".node-text").id'), id);
     });
 });
+
+test('Web keeps edits through quota failure, retries, and never opens legacy storage', async () => {
+    await withSite('/', async ({ evaluate, waitFor, send, click }) => {
+        await evaluate(`localStorage.setItem('nodeflow_ai_state', 'legacy');
+            localStorage.setItem('cainflow_ui_bootstrap', '{"themeId":"pink"}');
+            window.firstPage = true;`);
+        await send('Page.addScriptToEvaluateOnNewDocument', {
+            source: `window.legacyAccess = [];
+                for (const [target, methods] of [[Storage.prototype, ['getItem','setItem','removeItem','clear']],
+                    [IDBFactory.prototype, ['open','deleteDatabase']]]) {
+                    for (const method of methods) {
+                        const original = target[method];
+                        target[method] = function(...args) {
+                            if (!String(args[0]).startsWith('cainflow:')) legacyAccess.push([method, args[0]]);
+                            return original.apply(this, args);
+                        };
+                    }
+                }
+                navigator.storage.getDirectory = async () => { throw new DOMException('denied', 'NotAllowedError'); };`
+        });
+        await send('Page.reload');
+        await waitFor('!window.firstPage && window.__cainflowAppReady');
+        await evaluate(`document.querySelector('#canvas-container').focus();
+            document.querySelector('#canvas-container').dispatchEvent(
+            new KeyboardEvent('keydown', {key:'Enter', ctrlKey:true, bubbles:true, cancelable:true}))`);
+        await waitFor('document.body.innerText.includes("原件目录不可写")');
+        await click('#canvas-add-first-node');
+        await click('.node-picker-result[data-type=Text]');
+        await evaluate(`window.readDraft = async () => {
+            const { openWebDocuments } = await import('./js/services/web-documents.js');
+            const backend = await openWebDocuments(__cainflowRuntime.siteId);
+            window.readDraft = async () => JSON.stringify((await backend.read('session')).value);
+            return window.readDraft();
+        }`);
+        await waitFor('readDraft().then(value => value.includes(document.querySelector(".node-text").id))');
+        await evaluate(`window.originalPut = IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put = function(value, key) {
+                if (key === 'session') throw new DOMException('full', 'QuotaExceededError');
+                return originalPut.apply(this, arguments);
+            };
+            const editor = document.querySelector('.text-node-editor');
+            editor.value = 'quota-recovery';
+            editor.dispatchEvent(new Event('input', { bubbles: true }));`);
+        await waitFor('document.body.innerText.includes("存储空间不足")');
+        assert.equal(await evaluate('document.querySelector(".text-node-editor").value'), 'quota-recovery');
+        assert.doesNotMatch(await evaluate('readDraft()'), /quota-recovery/);
+        await evaluate('IDBObjectStore.prototype.put = originalPut; void 0');
+        await waitFor('readDraft().then(value => value.includes("quota-recovery"))');
+        assert.deepEqual(await evaluate('legacyAccess'), []);
+        assert.equal(await evaluate('localStorage.nodeflow_ai_state'), 'legacy');
+    });
+});
+
+test('newer or broken records stop Web startup and remain intact on retry', async () => {
+    await withSite('/', async ({ evaluate, waitFor, send, click }) => {
+        const access = `async (next) => {
+            const db = await new Promise(resolve => {
+                const request = indexedDB.open('cainflow:' + __cainflowRuntime.siteId);
+                request.onsuccess = () => resolve(request.result);
+            });
+            const tx = db.transaction('documents', next ? 'readwrite' : 'readonly');
+            const store = tx.objectStore('documents');
+            const request = next ? store.put(next, 'session') : store.get('session');
+            await new Promise(resolve => tx.oncomplete = resolve);
+            db.close();
+            return request.result;
+        }`;
+        for (const [version, expected] of [[99, /版本过新/], [1, /草稿损坏/]]) {
+            const record = { version, value: { nodes: 'bad' }, updatedAt: 1 };
+            await evaluate(`(${access})(${JSON.stringify(record)})`);
+            await evaluate('window.oldPage = true');
+            await send('Page.reload');
+            await waitFor('!window.oldPage && window.__cainflowAppReady === false');
+            assert.match(await evaluate('document.querySelector("#startup-status").textContent'), expected);
+            await evaluate('window.oldPage = true');
+            await click('#web-startup button');
+            await waitFor('!window.oldPage && window.__cainflowAppReady === false');
+            assert.deepEqual(await evaluate(`(${access})()`), record);
+        }
+    });
+});

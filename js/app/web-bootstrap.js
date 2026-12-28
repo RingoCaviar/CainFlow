@@ -1,5 +1,5 @@
 import { DocumentStorage } from '../services/storage-documents.js';
-import { applyWebAppearance, openWebDocuments } from '../services/web-documents.js';
+import { applyWebAppearance, openOriginalsDirectory, openWebDocuments } from '../services/web-documents.js';
 import { APP_VERSION, APP_VERSION_NUMBER } from '../core/constants.js';
 
 async function mountCanvas(shellPath) {
@@ -41,7 +41,7 @@ export async function startWeb(runtime, shellPath) {
     await mountCanvas(shellPath);
     const { initializeCainFlowApp } = await import('./bootstrap-impl.js');
     await initializeCainFlowApp({
-        runtime,
+        runtime: Object.freeze({ ...runtime, originalsDirectory: await openOriginalsDirectory(runtime.siteId) }),
         diskStorage,
         createMediaStorage: () => ({
             getImageAsset: async () => null,
