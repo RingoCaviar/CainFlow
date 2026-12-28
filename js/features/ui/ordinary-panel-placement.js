@@ -308,6 +308,16 @@ export function createOrdinaryPanelPlacement(onSideChange) {
                 box = followCard(measurement, previous.box, viewport, viewport);
             } else {
                 box = solvePlacement(measurement, sticky ? previous.box : null);
+                // Check the running layout before opening below, without leaving
+                // a gap for an invisible cancel button or an empty status row.
+                const run = measurement.nextRun;
+                if (box.side === 'below' && run) {
+                    const projected = solvePlacement({
+                        ...measurement, footprint: { ...measurement.footprint, bottom: run.bottom },
+                        height: measurement.height + run.row, minHeight: measurement.minHeight + run.row
+                    });
+                    if (projected.side !== 'below' && projected.side !== 'corner') box = projected;
+                }
                 if (settling && previous.box.side !== box.side) onSideChange?.(previous.box, box);
             }
             anchor = { node, origin, geometry: editGeometry(frame, box), viewport, moving, sticky, box, height: measurement.height };

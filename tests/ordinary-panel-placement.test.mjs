@@ -10,6 +10,19 @@ function frameAt(x, y) {
 
 const content = () => ({ height: 200, minHeight: 100, fallbackHeight: 160, ports: [] });
 
+test('preflight chooses a side only if the forthcoming controls no longer fit below', () => {
+    const frame = frameAt(510, 195);
+    const card = {};
+    const place = (extent, row) => createOrdinaryPanelPlacement().position(card, frame, 0, () => ({
+        ...content(), nextRun: { bottom: frame.rect.bottom + extent, row }
+    }));
+    const halfZoom = place(25, 41);
+    assert.equal(halfZoom.side, 'below');
+    assert.equal(halfZoom.top, frame.rect.bottom + 12, 'no empty row before generation');
+    assert.equal(place(50, 0).side, 'below', 'a visible status row is not counted twice');
+    assert.equal(place(50, 41).side, 'left');
+});
+
 test('starting an image run keeps the editor below the result if the prompt can absorb the extra controls', () => {
     const editor = createOrdinaryPanelPlacement();
     const card = {};

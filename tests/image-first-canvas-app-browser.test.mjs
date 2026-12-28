@@ -660,7 +660,8 @@ test('parameter run reuses an unfixed upstream text reply as its effective promp
 });
 
 test('prompt grows up to six lines, yields lines in a tight editor, then scrolls until manually resized', { timeout: 30000 }, async () => {
-    const tallCard = { ...session.nodes[0], height: 510, userResized: true, textareaHeights: { prompt: 400 } };
+    // Leave room for the upcoming cancel control and status row, but not six prompt lines.
+    const tallCard = { ...session.nodes[0], height: 486, userResized: true, textareaHeights: { prompt: 400 } };
     await withAppBrowser({ ...session, nodes: [tallCard] }, async app => {
         await app.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
         await openNode(app, 'editor-first');

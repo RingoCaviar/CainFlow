@@ -355,6 +355,24 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         }
         return footprint;
     }
+    function measureNextRun(batch, rect, footprint, zoom) {
+        if (editor.current.type !== 'ImageGenerate' || !batch || editor.current.el.classList.contains('running')) return;
+        const cancel = editor.current.el.querySelector('.node-run-cancel-btn');
+        if (!cancel) return;
+        // The hidden absolute button still has its CSS inset. Its containing block
+        // ends at the padding edge, and only canvas distances scale with zoom.
+        const inset = parseFloat(windowRef.getComputedStyle(cancel).bottom);
+        const border = parseFloat(windowRef.getComputedStyle(editor.current.el).borderBottomWidth);
+        const bottom = Math.max(footprint.bottom, rect.bottom - (inset + border) * zoom);
+        let row = 0;
+        if (batch.hidden && batch.parentNode === panel) {
+            // A single status and the collapsed multi-image heading share a row height.
+            const heading = windowRef.getComputedStyle(batch.querySelector('.image-generation-batch-heading'));
+            const style = windowRef.getComputedStyle(batch);
+            row = parseFloat(heading.minHeight) + parseFloat(style.borderTopWidth) + parseFloat(style.marginBottom);
+        }
+        if (Number.isFinite(bottom + row)) return { bottom, row };
+    }
     function readNeighborObstacles() {
         const rectangles = [];
         if (!canvasContainer) return rectangles;
@@ -457,7 +475,8 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             // Keep a field and footer usable. URL replacement needs its apply action inside the scroll area.
             const minHeight = Math.min(height, fixedHeight + 64);
             const fallbackHeight = panel.dataset.importMode === 'url' ? height : Math.min(height, fixedHeight + 140);
-            return { height, promptShrink: measurePromptShrink(), minHeight, fallbackHeight, ports: moving ? [] : readNeighborObstacles() };
+            const nextRun = !moving && measureNextRun(batch, rect, footprint, zoom);
+            return { height, promptShrink: measurePromptShrink(), minHeight, fallbackHeight, nextRun, ports: moving ? [] : readNeighborObstacles() };
         }, state.canvas, moving);
         // Native scrolling can clamp when the transform changes.
         if (moving && (canvasContainer?.scrollLeft || canvasContainer?.scrollTop)) ordinary.measurementsChanged();

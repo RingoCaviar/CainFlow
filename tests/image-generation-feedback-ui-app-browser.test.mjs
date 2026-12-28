@@ -224,6 +224,30 @@ test('regenerating an image changes the card size only when a new aspect ratio a
     }, { initScript: feedbackScript(true) });
 });
 
+test('a tight image editor anticipates both the cancel control and the single-image status row', { timeout: 30000 }, async () => {
+    const node = { ...generate('tight', 740, 310, 300), prompt: '测试普通人像提示词。'.repeat(15) };
+    await withAppBrowser({ ...configuration, nodes: [node], connections: [], canvas: { x: 0, y: 0, zoom: 1 } }, async app => {
+        await open(app, node.id);
+        const position = () => app.evaluate(`(async () => {
+            const editor = document.querySelector('${panel}');
+            await Promise.all(editor.getAnimations().map(a => a.finished));
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const { left, top, right } = editor.getBoundingClientRect();
+            return { left, top, right };
+        })()`);
+        const before = await position();
+        assert.ok(before.right < node.x, 'start beside the card while there is still room for the idle editor below');
+        await press(app, submit);
+        await app.waitFor("typeof window.releaseFeedback === 'function'");
+        await app.waitFor(`document.querySelector('#tight.running') && !document.querySelector('${section}').hidden`);
+        assert.deepEqual(await position(), before);
+        const cancel = '#tight .node-run-cancel-btn';
+        const { x, y } = await point(app, cancel);
+        assert.ok(await app.evaluate(`document.querySelector('${cancel}').contains(document.elementFromPoint(${x},${y}))`));
+        await app.evaluate('releaseFeedback()');
+    }, { initScript: feedbackScript(true) });
+});
+
 test('the editor follows the visible card, cancel button and result actions without reserving an empty row', { timeout: 30000 }, async () => {
     const node = generate('close-panel', 110, 190, 300);
     await withAppBrowser({ ...configuration, nodes: [node], connections: [], canvas: { x: 0, y: 0, zoom: 1 } }, async app => {
