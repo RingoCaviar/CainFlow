@@ -2534,6 +2534,7 @@ function getWorkflowRuntimeManagerApi() {
             },
             visibleConnectionProjectionMaintenance: registry.connectionProjectionApi.maintenance,
             chatTransport: runtime?.execution?.chatTransport,
+            mediaTransport: runtime?.execution?.mediaTransport,
             documentRef: document,
             windowRef: window,
             fetchRef: fetch

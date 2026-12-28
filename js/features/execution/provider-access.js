@@ -120,7 +120,7 @@ export async function requestAccess(provider, url, operation, { body, signal, at
         generation: 1, authorizationVersion: version, method: methods[operation], responseMode: 'bytes',
         body: encoded.args, firstByteTimeoutMs, timeoutMs: operation === 'models' ? 30000 : attempt?.remainingMs ?? 1800000 };
     let response;
-    if (operation === 'create' && !attempt && retries > 0) {
+    if (!client.direct && operation === 'create' && !attempt && retries > 0) {
         const policy = createModelExecution({ executionId: executionId ?? crypto.randomUUID(),
             timeoutMs: plan.timeoutMs, signal, retries: Math.min(5, retries) });
         try {
@@ -159,9 +159,19 @@ export async function requestAccess(provider, url, operation, { body, signal, at
 const generationDispatches = new WeakSet();
 export const wasGenerationSent = signal => generationDispatches.has(signal);
 
-export function requestMedia(fetchRef, provider, url, operation, options) {
+export function requestMedia(fetchRef, provider, url, operation, options, transport) {
     if (!provider?.modelAccess) throw new Error('请在设置中检查供应商连接和协议。');
     const signal = options?.signal;
+    if (transport) {
+        const tracked = operation === 'create' && signal ? {
+            direct: transport.direct,
+            open(plan, attempt) {
+                if (!signal.aborted) generationDispatches.add(signal);
+                return transport.open(plan, attempt);
+            }
+        } : transport;
+        return requestAccess(provider, url, operation, options, fetchRef, tracked);
+    }
     if (operation !== 'create' || !signal) return requestAccess(provider, url, operation, options, fetchRef);
     return requestAccess(provider, url, operation, options, (...args) => {
         const response = (fetchRef ?? globalThis.fetch)(...args);

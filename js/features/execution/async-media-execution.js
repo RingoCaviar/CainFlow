@@ -92,6 +92,7 @@ export function createAsyncMediaExecutionApi({
     documentRef = document,
     windowRef = window,
     fetchRef = fetch,
+    mediaTransport,
     addLog,
     recordNodeRequest = () => {},
     classifyProviderError,

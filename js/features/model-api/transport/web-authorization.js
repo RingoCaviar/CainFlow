@@ -64,7 +64,11 @@ export async function sendAuthorizedChat(plan, signal) {
         grant.version !== plan.authorizationVersion) {
         throw new TransportError('web_authorization', { delivery: 'not_sent' });
     }
-    const headers = { 'Content-Type': 'application/json' };
+    return send(grant, target, target.url, 'POST', JSON.stringify(plan.body), 'application/json', signal);
+}
+
+function send(grant, target, url, method, body, contentType, signal) {
+    const headers = contentType ? { 'Content-Type': contentType } : {};
     switch (target.authMethod) {
         case 'bearer': headers.Authorization = 'Bearer ' + grant.secret; break;
         case 'google': headers['x-goog-api-key'] = grant.secret; break;
@@ -73,8 +77,31 @@ export async function sendAuthorizedChat(plan, signal) {
         // Never put a session secret into a URL.
         default: throw new TransportError('web_auth_method', { delivery: 'not_sent' });
     }
-    return fetch(target.url, {
-        method: 'POST', mode: 'cors', cache: 'no-store', credentials: 'omit', redirect: 'error',
-        referrerPolicy: 'no-referrer', headers, body: JSON.stringify(plan.body), signal
+    return fetch(url, {
+        method, mode: 'cors', cache: 'no-store', credentials: 'omit', redirect: 'error',
+        referrerPolicy: 'no-referrer', headers, body, signal
     });
+}
+
+export function sendAuthorizedMedia(plan, signal) {
+    const { operation, taskId, json, contentType, multipart } = plan.body;
+    const grant = grants.get(plan.providerId);
+    const target = grant?.targets.find(t => t.operation === operation &&
+        t.deploymentId === plan.deploymentId && t.endpointId === plan.endpointId && t.protocolId === plan.protocolId);
+    const method = operation === 'create' ? 'POST' : ['poll', 'download'].includes(operation) ? 'GET' : null;
+    if (!target || !method || method !== plan.method || grant.version !== plan.authorizationVersion ||
+        (target.url.includes('{taskId}') && (typeof taskId !== 'string' ||
+            !/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,255}$/.test(taskId)))) {
+        throw new TransportError('web_authorization', { delivery: 'not_sent' });
+    }
+    const url = target.url.replace('{taskId}', taskId);
+    if (method === 'GET') return send(grant, target, url, method, undefined, undefined, signal);
+    if (multipart !== undefined) {
+        if (!/^multipart\/form-data; boundary=[a-zA-Z0-9_-]{1,100}$/.test(contentType)) {
+            throw new TransportError('web_multipart', { delivery: 'not_sent' });
+        }
+        const bytes = Uint8Array.from(atob(multipart), char => char.charCodeAt(0));
+        return send(grant, target, url, method, bytes, contentType, signal);
+    }
+    return send(grant, target, url, method, JSON.stringify(json), 'application/json', signal);
 }
