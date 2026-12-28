@@ -683,6 +683,7 @@ export function createWorkflowRuntimeManager({
     documentRef = document,
     windowRef = window,
     chatTransport,
+    mediaTransport,
     fetchRef = fetch
 }) {
     const workflowRunContexts = new Map();
@@ -2028,6 +2029,7 @@ export function createWorkflowRuntimeManager({
         const publishedCommerceSettings = new Map();
         const runtimeExecutionCoreApi = createExecutionCoreApi({
             chatTransport,
+            mediaTransport,
             showTextDraft(id, text) {
                 if (!isActiveWorkflow({ workflowId, workflowName })) return;
                 const area = documentRef.getElementById(`${id}-response`);

@@ -1,3 +1,4 @@
+import { loadBuiltInProtocols } from '../features/execution/protocols/index.js';
 import { createWebOccupancy } from '../features/workflow/web-occupancy.js';
 import { webExecution } from './web-execution.js';
 import { createWebBlueprintStore } from '../services/web-blueprints.js';
@@ -64,7 +65,7 @@ async function openEditor(runtime, shellPath, documents) {
     await media.recover();
     const diskStorage = new DocumentStorage(access.sessionDocuments);
     await diskStorage.hydrate();
-    await mountCanvas(shellPath);
+    await Promise.all([mountCanvas(shellPath), loadBuiltInProtocols()]);
     const { initializeCainFlowApp } = await import('./bootstrap-impl.js');
     const originalsDirectory = await openOriginalsDirectory(runtime.siteId);
     // A full volume must not prevent downloading existing originals.
