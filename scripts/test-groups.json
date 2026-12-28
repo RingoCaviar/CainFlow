@@ -809,6 +809,7 @@
     },
     "tests/test_proxy_event_stream.py": {"tier": "python", "groups": ["backend", "protocol"], "sources": ["backend/services/proxy_service.py"]},
     "tests/test_canvas_mcp_adapter.py": {"tier": "python", "groups": ["canvas", "backend"], "sources": ["backend/services/canvas_mcp_settings.py", "canvas_mcp.py", "requirements-mcp.txt"]},
+    "tests/test_canvas_mcp_discovery.py": {"tier": "python", "groups": ["canvas", "backend"], "sources": ["backend/main.py", "backend/services/canvas_mcp_settings.py", "backend/routes/canvas_mcp_routes.py", "canvas_mcp.py"]},
     "tests/test_canvas_mcp_app_data.py": {"tier": "python", "groups": ["canvas", "backend"], "sources": ["backend/services/canvas_mcp_app_data.py", "backend/services/canvas_mcp_worker.py", "js/features/canvas-mcp/saved-canvas-worker.mjs", "tests/helpers/canvas_mcp_models.py"]},
     "tests/test_canvas_mcp_storage.py": {"tier": "python", "groups": ["canvas", "backend", "workflow"], "sources": ["backend/services/storage_service.py", "backend/services/workflow_service.py", "backend/services/undo_media.py", "backend/services/model_delivery.py", "backend/services/canvas_mcp_storage.py", "backend/services/canvas_mcp_bridge.py", "js/features/canvas-mcp/saved-canvas-worker.mjs", "js/features/canvas-mcp/saved-canvas-execution.js", "tests/helpers/canvas_mcp_models.py"]},
     "tests/test_desktop_runtime.py": {"tier": "python", "groups": ["desktop", "backend"], "sources": ["backend/services/canvas_jumplists.py", "scripts/recover-canvas-jumplists.py"]},

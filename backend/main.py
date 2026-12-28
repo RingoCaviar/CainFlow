@@ -35,6 +35,7 @@ class CainFlowHTTPServer(socketserver.ThreadingTCPServer):
     def __init__(self, address, handler, *, canvas_mcp_settings):
         self.canvas_mcp_settings = canvas_mcp_settings
         super().__init__(address, handler)
+        self.canvas_mcp_settings.publish(self.server_address[1])
 
     def server_close(self):
         self.canvas_mcp_settings.close()

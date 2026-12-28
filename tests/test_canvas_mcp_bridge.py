@@ -1152,7 +1152,8 @@ class CanvasMcpServiceTests(unittest.TestCase):
             token = client['env']['CAINFLOW_MCP_TOKEN']
             self.assertGreaterEqual(len(token), 32)
             self.assertNotIn(token, json.dumps(settings(port, 'status')[2]))
-            self.assertEqual(client['args'][-2:], ['--port', str(port)])
+            self.assertEqual(client['args'][-2], '--instance')
+            self.assertRegex(client['args'][-1], r'^[0-9a-f]{64}$')
             self.assertFalse(settings(port, 'set_enabled', enabled=False)[2]['enabled'])
             self.assertEqual(external(port, 'list_workflows', token=token)[0], 404)
             self.assertTrue(settings(port, 'set_enabled', enabled=True)[2]['enabled'])

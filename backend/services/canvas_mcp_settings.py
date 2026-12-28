@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -14,6 +16,23 @@ from backend.services.canvas_mcp_worker import resolve_node
 
 
 PRIVATE_DIRECTORY_NAME = '.canvas-mcp'
+
+
+def _lease(path):
+    # The OS releases the boot lease even when a desktop process crashes.
+    handle = path.open('a+b')
+    try:
+        handle.seek(0)
+        if os.name == 'nt':
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return handle
+    except OSError:
+        handle.close()
+        raise
 
 
 def _write_atomic(path, content):
@@ -71,6 +90,9 @@ def _update_managed_files(adapter, requirements, directory):
 class CanvasMcpSettings:
     def __init__(self, data_dir, startup_token=None):
         self.private_directory = (Path(data_dir) / PRIVATE_DIRECTORY_NAME).resolve()
+        self.instance = hashlib.sha256(os.path.normcase(str(self.private_directory)).encode()).hexdigest()
+        self.record = None
+        self._lease = None
         self._settings_path = self.private_directory / 'settings.state'
         self._lock = threading.Lock()
         self._closed = False
@@ -79,6 +101,49 @@ class CanvasMcpSettings:
         self._adapter_status = None
         if enabled:
             self._refresh_adapter(self._client_files())
+
+    def publish(self, port):
+        boot = secrets.token_hex(16)
+        self.record = dict(instance=self.instance, boot=boot, pid=os.getpid(), port=port, protocol=1)
+        try:
+            directory = Path.home() / PRIVATE_DIRECTORY_NAME / self.instance
+            directory.parent.mkdir(mode=0o700, exist_ok=True)
+            directory.mkdir(mode=0o700, exist_ok=True)
+            for old in directory.glob('*.json'):
+                if not re.fullmatch('[0-9a-f]{32}', old.stem):
+                    continue
+                try:
+                    with _lease(old.with_suffix('.lock')):
+                        old.unlink(missing_ok=True)
+                    old.with_suffix('.lock').unlink(missing_ok=True)
+                except OSError:
+                    continue  # Another server is using this data directory.
+            self._publication = directory / (boot + '.json')
+            self._lease = _lease(self._publication.with_suffix('.lock'))
+            _write_atomic(self._publication, json.dumps(self.record).encode('ascii'))
+        except (OSError, RuntimeError):
+            # Explicit ports can still use the in-memory connection proof.
+            self._unpublish()
+
+    def _unpublish(self):
+        if self._lease:
+            self._lease.close()
+            self._lease = None
+            try:
+                self._publication.unlink(missing_ok=True)
+                self._publication.with_suffix('.lock').unlink(missing_ok=True)
+                self._publication.parent.rmdir()
+            except OSError:
+                pass
+
+    def proof(self, nonce, peer_port):
+        with self._lock:
+            if not self._token or not self.record:
+                raise CanvasMcpError(404, 'Canvas MCP is disabled.')
+            # Bind to the TCP endpoints as observed here, never supplied by the caller.
+            data = {**self.record, 'peer': peer_port, 'nonce': nonce, 'enabled': self._service is not None}
+            message = b'CainFlow MCP handshake v1\n' + json.dumps(data, sort_keys=True).encode('ascii')
+            return {'data': data, 'proof': hmac.digest(self._token.encode('ascii'), message, 'sha256').hex()}
 
     def _load(self, startup_token):
         try:
@@ -191,7 +256,8 @@ class CanvasMcpSettings:
             return {
                 'config': {'mcpServers': {'cainflow-canvas': {
                     'command': python,
-                    'args': [str(directory / adapter.name), '--port', str(port)],
+                    'args': [str(directory / adapter.name), '--instance', self.instance,
+                             *([] if self._lease else ['--port', str(port)])],
                     'env': {'CAINFLOW_MCP_TOKEN': self._token},
                 }}},
                 'installCommand': _install_command(python, directory / requirements.name),
@@ -200,6 +266,7 @@ class CanvasMcpSettings:
     def close(self):
         with self._lock:
             self._closed = True
+            self._unpublish()
             if self._service is not None:
                 self._service.close()
                 self._service = None

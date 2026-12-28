@@ -1,6 +1,7 @@
 import ipaddress
 import json
 import math
+import re
 from urllib.parse import unquote, urlsplit
 
 from backend import desktop_security
@@ -9,6 +10,7 @@ from backend.services.canvas_mcp_bridge import CanvasMcpError, MAX_CALL_BYTES, M
 
 PREFIX = '/api/canvas-mcp'
 CALL_PATH = PREFIX + '/call'
+PROOF_PATH = PREFIX + '/proof'
 SETTINGS_PATH = PREFIX + '/settings'
 SETTINGS_HEADER = 'X-CainFlow-Canvas-MCP'
 BODY_TIMEOUT_SECONDS = 3
@@ -22,15 +24,15 @@ def is_canvas_mcp_path(target):
     return path == PREFIX or path.startswith(PREFIX + '/')
 
 
-def _write_response(handler, status, payload=None, extra_headers=None):
+def _write_response(handler, status, payload=None, extra_headers=None, *, keep_alive=False):
     # Do not use the standard diagnostic helpers for credentials or canvas data.
     body = json.dumps(payload, separators=(',', ':')).encode('ascii') if payload is not None else b''
-    handler.close_connection = True
+    handler.close_connection = not keep_alive
     try:
         handler.send_response(status)
         handler.send_header('Content-Length', str(len(body)))
         handler.send_header('Cache-Control', 'no-store')
-        handler.send_header('Connection', 'close')
+        handler.send_header('Connection', 'keep-alive' if keep_alive else 'close')
         if payload is not None:
             handler.send_header('Content-Type', 'application/json')
         for name, value in (extra_headers or {}).items():
@@ -64,6 +66,9 @@ def _authorize(handler, service, is_settings):
         if (authorization or origins != ['http://' + origin_host] or _header_values(handler, SETTINGS_HEADER) != ['settings']
                 or not desktop_security.is_api_request_authorized(handler)):
             raise CanvasMcpError(403, 'A same-origin CainFlow settings session is required.')
+    elif handler.path == PROOF_PATH:
+        if origins or authorization or handler.client_address[0] != '127.0.0.1':
+            raise CanvasMcpError(403, 'Expected a local handshake without credentials.')
     else:
         if origins:
             raise CanvasMcpError(403, 'Browser origins cannot call Canvas MCP.')
@@ -146,9 +151,9 @@ def handle(handler):
     is_settings = handler.path == SETTINGS_PATH
     settings = getattr(handler.server, 'canvas_mcp_settings', None)
     service = settings.service if settings is not None else None
-    if settings is None or (not is_settings and handler.path != CALL_PATH):
+    if settings is None or handler.path not in (SETTINGS_PATH, CALL_PATH, PROOF_PATH):
         _write_response(handler, 404, {'error': 'Canvas MCP route not found.'})
-    elif not is_settings and service is None:
+    elif handler.path == CALL_PATH and service is None:
         _write_response(handler, 404, {'error': 'CainFlow Canvas MCP is disabled.'})
     elif handler.command != 'POST':
         _write_response(handler, 405, {'error': 'Canvas MCP requires POST.'}, {'Allow': 'POST'})
@@ -160,6 +165,14 @@ def handle(handler):
             except CanvasMcpError:
                 _discard_rejected_body(handler)
                 raise
+            if handler.path == PROOF_PATH:
+                payload = _read_payload(handler, 128)
+                nonce = payload.get('nonce')
+                if not isinstance(nonce, str) or not re.fullmatch('[0-9a-f]{64}', nonce):
+                    raise CanvasMcpError(400, 'Invalid challenge.')
+                proof = settings.proof(nonce, handler.client_address[1])
+                _write_response(handler, 200, proof, keep_alive=True)
+                return True
             payload = _read_payload(handler, MAX_CALL_BYTES)
             if is_settings:
                 response = _handle_settings(settings, handler.server.server_address[1], payload)

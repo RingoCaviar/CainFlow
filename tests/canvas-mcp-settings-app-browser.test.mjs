@@ -96,7 +96,8 @@ test('canvas settings enable MCP, copy the local client configuration and turn a
             const token = entry.env.CAINFLOW_MCP_TOKEN;
             assert.ok(token.length >= 32);
             assert.ok(entry.command);
-            assert.ok(entry.args.includes(new URL(server.baseUrl).port));
+            assert.equal(entry.args.at(-2), '--instance');
+            assert.match(entry.args.at(-1), /^[0-9a-f]{64}$/);
             assert.equal(await evaluate(`document.getElementById('general-settings').innerHTML.includes(${JSON.stringify(token)})`), false);
 
             await evaluate("document.getElementById('setting-canvas-mcp-enabled').click()");

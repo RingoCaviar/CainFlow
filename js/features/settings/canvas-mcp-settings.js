@@ -38,7 +38,7 @@ export const canvasMcpSettingsCard = `
                             <li>在客户端发送“列出 CainFlow 已保存的工作流”，再指定要操作的工作流。</li>
                         </ol>
                         <p class="general-settings-mcp-note">配置包含连接令牌，请只交给信任的客户端。</p>
-                        <p class="general-settings-mcp-note" id="canvas-mcp-desktop-port-note" hidden>桌面版端口变更后，请重新复制配置。</p>
+                        <p class="general-settings-mcp-note" id="canvas-mcp-desktop-port-note" hidden>旧配置含 --port 时，重新复制配置并重载客户端，即可自动跟随本机端口变化。</p>
                     </div>
                 </div>
             </div>
@@ -74,7 +74,7 @@ export function createCanvasMcpSettings({ fetchImpl = globalThis.fetch, windowRe
         view.unavailable.hidden = stdioAvailable;
         view.install.hidden = !installCommand;
         view.installCommand.textContent = installCommand;
-        view.desktopPortNote.hidden = !windowRef?.__cainflowDesktop;
+        view.desktopPortNote.hidden = false;
         view.copy.disabled = !enabled || !stdioAvailable || runtimeMissing || Boolean(pending);
     }
 
