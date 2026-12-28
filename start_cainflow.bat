@@ -13,6 +13,12 @@ echo       CainFlow - Starting Environment
 echo ==========================================
 echo.
 
+if /i "%~1"=="--web" goto web_preview
+if not "%~1"=="" goto local
+choice /C DW /D D /T 3 /M "D: Desktop (default in 3s)   W: Web preview"
+if "!ERRORLEVEL!"=="2" goto web_preview
+
+:local
 if exist "%APP_DIR%.venv\Scripts\python.exe" (
     set "PYTHON_CMD=%APP_DIR%.venv\Scripts\python.exe"
 ) else if exist "%APP_DIR%python_runtime\python.exe" (
@@ -54,6 +60,18 @@ if !EXIT_CODE! NEQ 0 (
     pause >nul
 )
 
+exit /b !EXIT_CODE!
+
+:web_preview
+where node >nul 2>nul
+if errorlevel 1 (
+    echo Web preview requires Node.js 24 on PATH.
+    pause
+    exit /b 1
+)
+node --experimental-vm-modules "%APP_DIR%scripts\preview-web.mjs"
+set "EXIT_CODE=!ERRORLEVEL!"
+if !EXIT_CODE! NEQ 0 pause
 exit /b !EXIT_CODE!
 
 :python_missing

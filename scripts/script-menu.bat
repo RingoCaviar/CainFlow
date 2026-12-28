@@ -43,6 +43,7 @@ echo 6. 一键部署虚拟环境
 echo 7. 删除虚拟环境
 echo 8. 日常检查（按改动选择，必要时升级全量）
 echo 9. 全量回归（全部测试）
+echo W. 启动静态 Web 预览
 echo 0. 退出
 echo.
 
@@ -63,6 +64,7 @@ if "!ACTION!"=="6" goto setup_venv
 if "!ACTION!"=="7" goto delete_venv
 if "!ACTION!"=="8" goto daily_checks
 if "!ACTION!"=="9" goto full_checks
+if /i "!ACTION!"=="W" goto web_preview
 if "!ACTION!"=="0" goto end
 
 echo.
@@ -70,6 +72,12 @@ echo 无效选项: !ACTION!
 if defined RUN_ONCE exit /b 1
 call :maybe_pause
 goto menu
+
+:web_preview
+call "%REPO_ROOT%\start_cainflow.bat" --web
+set "LAST_CODE=%ERRORLEVEL%"
+chcp 936 >nul
+goto action_done
 
 :local_regression
 call :require_python

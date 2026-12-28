@@ -41,14 +41,20 @@ Windows 桌面版使用系统 WebView2 Runtime。Windows 11 已内置；少数�
 1. 安装 Python 3，并运行 `python -m pip install -r requirements.txt`。
 2. 克隆或下载本仓库源码。
 3. 在项目根目录运行 [start_cainflow.bat](D:/mygithub/CainFlow/start_cainflow.bat)。
-4. 默认打开独立桌面窗口；如需浏览器调试，运行 `python server.py --browser --port 8767`。
+4. 默认打开独立桌面窗口。调试带 Python 后端的浏览器模式可运行 `python server.py --browser --port 8767`。
 
 说明：
 
-- 启动脚本会优先使用 `python_runtime\python.exe`，否则回退到系统中的 `python` 或 `py`
+- 本地启动脚本依次查找 `.venv\Scripts\python.exe`、`python_runtime\python.exe`、系统 `python` 和 `py`
 - 当前 Python 运行时依赖记录在根目录 [requirements.txt](D:/mygithub/CainFlow/requirements.txt)，如果你新增了 Python 依赖，记得同步补充
 - 桌面模式使用随机回环端口并限制单实例运行，不受 `8767` 占用影响
 - Windows 数据保存在程序旁；macOS 数据保存在 `~/Library/Application Support/CainFlow/`
+
+### 本机预览静态 Web 版
+
+安装 Node.js 24 后，双击 `start_cainflow.bat`，在 3 秒内按 **W**。按 **D** 或等待 3 秒启动桌面版。也可以在 `scripts\script-menu.bat` 选择 **W**，或直接运行 `.\start_cainflow.bat --web`。
+
+预览使用与部署相同的构建逻辑，无需 Python。浏览器会自动打开 [本机预览](http://127.0.0.1:8768/)。保持启动窗口开启，按回车停止。修改源码后重启预览。草稿和媒体保存在当前浏览器中，请使用相同的浏览器配置和地址重开。
 
 ## 画布 MCP
 

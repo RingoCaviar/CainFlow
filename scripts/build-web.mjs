@@ -24,7 +24,7 @@ function dependency(parent, reference) {
     return posix.join(posix.dirname(parent), reference);
 }
 
-function build(output) {
+export function webResources() {
     const files = new Map();
     function read(name) {
         const path = join(root, name);
@@ -98,21 +98,30 @@ function build(output) {
     qualify('js/app/web-config.js', './canvas.html');
     qualify('js/features/settings/general-settings.js', 'sounds/Sweet_Resolution_notice.mp3');
     qualify('js/services/system-notification-service.js', './js/services/notification-sw.js');
+    const resources = new Map();
+    for (const [name, content] of files) resources.set(release + name, content);
+    resources.set('index.html', entryPoint);
+    return resources;
+}
+
+function build(output) {
+    const resources = webResources();
     mkdirSync(dirname(output), { recursive: true });
     mkdirSync(output); // Require a new directory. Never merge old releases or remove user files.
-    for (const [name, content] of files) {
-        const destination = join(output, release, name);
+    for (const [name, content] of resources) {
+        const destination = join(output, name);
         mkdirSync(dirname(destination), { recursive: true });
         writeFileSync(destination, content, { flag: 'wx' });
     }
-    writeFileSync(join(output, 'index.html'), entryPoint, { flag: 'wx' });
-    console.log('Created', files.size + 1, 'Web resources in', output);
+    console.log('Created', resources.size, 'Web resources in', output);
 }
 
-if (!process.argv[2]) throw new Error('Usage: node scripts/build-web.mjs <new-output-directory>');
-if (vm.SourceTextModule) {
-    build(resolve(process.argv[2]));
-} else {
-    // Parse imports without evaluating any application module.
-    execFileSync(process.execPath, ['--experimental-vm-modules', script, process.argv[2]], { stdio: 'inherit' });
+if (process.argv[1] === script) {
+    if (!process.argv[2]) throw new Error('Usage: node scripts/build-web.mjs <new-output-directory>');
+    if (vm.SourceTextModule) {
+        build(resolve(process.argv[2]));
+    } else {
+        // Parse imports without evaluating any application module.
+        execFileSync(process.execPath, ['--experimental-vm-modules', script, process.argv[2]], { stdio: 'inherit' });
+    }
 }
