@@ -85,6 +85,44 @@ test('both pagers use the photo edges and leave the center interactive across th
     });
 });
 
+test('renamed generation downloads retain the original slot on the card and while paging fullscreen', async () => {
+    await withAppBrowser(session, async app => {
+        await ready(app);
+        await app.evaluate(`(() => {
+            window.savedNames = [];
+            document.addEventListener('click', event => {
+                if (event.target.matches('a[download]')) {
+                    event.preventDefault();
+                    savedNames.push(event.target.download);
+                }
+            });
+            window.showSaveFilePicker = async ({ suggestedName }) => {
+                savedNames.push(suggestedName);
+                throw new DOMException('Cancelled', 'AbortError');
+            };
+            document.querySelector('#gen .image-batch-pager [data-direction="1"]').click();
+        })()`);
+        await app.waitFor(pageIs('gen', 2));
+        await app.evaluate(`(() => {
+            document.getElementById('gen').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 150 }));
+            document.getElementById('context-menu-rename-node').click();
+            document.getElementById('node-rename-input').value = '05 B 换男脸';
+            document.getElementById('btn-confirm-node-rename').click();
+        })()`);
+        await app.waitFor("document.getElementById('gen-card-name').textContent.includes('05 B 换男脸')");
+        await app.evaluate("document.querySelector('#gen [data-result-action=download]').click()");
+        await app.waitFor('savedNames.length === 1');
+        await app.evaluate("document.querySelector('#gen .image-node-result-preview').click()");
+        await app.waitFor("Boolean(document.querySelector('.fullscreen-download-btn'))");
+        await app.evaluate("document.querySelector('.fullscreen-download-btn').click()");
+        await app.waitFor("savedNames.length === 2 && !document.querySelector('.fullscreen-download-btn').disabled");
+        await app.evaluate("document.querySelectorAll('.fullscreen-thumb-item')[2].click()");
+        await app.waitFor(`document.querySelector('.fullscreen-img-wrapper > img').src === ${JSON.stringify(originals[2])}`);
+        await app.evaluate("document.querySelector('.fullscreen-download-btn').click()");
+        assert.deepEqual(await app.evaluate('savedNames'), [2, 2, 3].map(slot => `cainflow_05_B_换男脸_${slot}.png`));
+    });
+});
+
 test('hover reveals only that photo’s arrows and the corner button toggles its gallery at the same position', async () => {
     await withAppBrowser(session, async app => {
         await ready(app);

@@ -64,6 +64,7 @@ function fixture(data, { withObserver = true } = {}) {
         visibility: isIntersecting => notify([{ target: host, isIntersecting }]),
         readOriginal: () => latestActions.readOriginal(),
         resultName: () => latestActions.name,
+        downloadId: () => latestActions.downloadId,
         image: () => find(host, item => item.tag === 'img'),
         preview: () => find(host, item => item.className === 'image-node-result-preview')
     };
@@ -74,10 +75,19 @@ test('a generated result takes its current card title and original slot when dow
     view.node.imagePreviewIndex = 1;
     view.render();
     assert.equal(view.resultName(), '生成结果 2');
+    assert.equal(view.downloadId(), '生成结果_2');
     view.node.customTitle = '05 B 换男脸';
+    assert.equal(view.downloadId(), '05_B_换男脸_2');
     assert.equal(view.resultName(), '05 B 换男脸 2');
     view.node.customTitle = '红发 B';
     assert.equal(view.resultName(), '红发 B 2');
+    view.node.customTitle = '../照片\\\\CON:*?|<>"';
+    assert.doesNotMatch(view.downloadId(), /[\\/:*?"<>|]/);
+    view.node.customTitle = '𠮷'.repeat(300);
+    assert.ok(Buffer.byteLength(`cainflow_${view.downloadId()}.webp`) <= 255);
+    assert.match(view.downloadId(), /^𠮷+_2$/u);
+    view.node.customTitle = ':?*';
+    assert.equal(view.downloadId(), '生成结果_2');
     delete view.node.customTitle;
     assert.equal(view.resultName(), '生成结果 2');
 });

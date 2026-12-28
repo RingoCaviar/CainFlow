@@ -8,6 +8,13 @@ export function getImageExtension(source) {
     return getExtensionFromSource(source);
 }
 
+export function generatedImageDownloadId(node, slot) {
+    // Reserve room for the prefix, slot and extension even on UTF-8 filesystems.
+    const title = String(node.customTitle || '').trim().replace(/[^\p{L}\p{N}._-]/gu, '_');
+    const stem = Array.from(title).slice(0, 55).join('');
+    return `${/[\p{L}\p{N}]/u.test(stem) ? stem : '生成结果'}_${slot + 1}`;
+}
+
 /** Save original bytes; reserve the browser picker during the click's user activation. */
 export async function downloadPreviewImage(source, {
     windowRef = window, documentRef = document, fetchRef = fetch,

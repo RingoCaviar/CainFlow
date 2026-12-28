@@ -1374,7 +1374,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const batch = createImageGenerationBatchView({
             node, documentRef,
             retryImage: (imageRetryIndex, imageRetryBatchId) => runCurrentNode(node.id, { imageRetryIndex, imageRetryBatchId }),
-            openPreview: (images, index, onClose) => openResultPreview(images, index, onClose, node),
+            openPreview: (images, index, onClose, positions) => openResultPreview(images, index, onClose, node, positions),
             openError: openShotError,
             openRunError: () => openNodeFailureLog(node.id)
         });

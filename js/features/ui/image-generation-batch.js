@@ -79,14 +79,14 @@ export function createImageGenerationBatchView({ node, documentRef, retryImage, 
         retry.setAttribute('aria-label', `重试${name}图片`);
         const error = row.querySelector('[data-image-batch-error]');
         error.setAttribute('aria-label', `查看原因（${name}）`);
-        const slot = { row, nameLabel, preview, retry, error, recovery, image: preview.querySelector('img'), status: row.querySelector('.image-generation-batch-status'), source: '' };
+        const slot = { index, row, nameLabel, preview, retry, error, recovery, image: preview.querySelector('img'), status: row.querySelector('.image-generation-batch-status'), source: '' };
         preview.addEventListener('click', () => {
             const available = rows.filter(item => item.source);
             const activeIndex = available.indexOf(slot);
             if (activeIndex < 0) return;
             openPreview(available.map(item => item.source), activeIndex, () => {
                 if (!preview.disabled && preview.isConnected && preview.checkVisibility() && !preview.closest('[inert]')) preview.focus({ preventScroll: true });
-            });
+            }, available.map(item => item.index));
         });
         error.addEventListener('click', () => {
             if (error.hidden) return;

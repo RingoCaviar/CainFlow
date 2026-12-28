@@ -780,7 +780,9 @@ function buildImageResultActions(source, options = {}, previewNode = null) {
     return createImageResultActions({ documentRef: document, source, getWorkflowId: () => workflowManagerApi.getActiveWorkflowId?.() || '',
         openPreview: (image, onClose, batch = { images: [image], index: 0 }) => openFullscreenPreview(image, null, { ...batch, onClose, previewNode }),
         prepareReference: (reference, intent) => promptAgentController.prepareImageContext(reference, intent),
-        downloadImage: (image, item) => startHistoryDownload({ id: String(item.historyId || item.name || 'result').replace(/[^\p{L}\p{N}._-]/gu, '_'), image }, { downloadImage, documentRef: document, windowRef: window }),
+        downloadImage: (image, item) => startHistoryDownload({
+            id: item.downloadId ?? String(item.historyId || item.name || 'result').replace(/[^\p{L}\p{N}._-]/gu, '_'), image
+        }, { downloadImage, documentRef: document, windowRef: window }),
         copyImage: uiUtils.copyImageToClipboard, showToast, ...options });
 }
 registry.imageGenerationRevisionApi = createImageGenerationRevisionApi({
@@ -840,7 +842,7 @@ registry.imageFirstCanvasApi = createImageFirstCanvas({
             throw new Error('参考图保存失败，请重新上传');
         }
     },
-    openResultPreview: (images, index, onClose, previewNode) => openFullscreenPreview(images[index], null, { images, index, onClose, previewNode }),
+    openResultPreview: (images, index, onClose, previewNode, positions) => openFullscreenPreview(images[index], null, { images, index, onClose, previewNode, positions }),
     openShotError: (label, reason) => showErrorModal('', reason, null, `「${label}」生成失败`),
     openNodeRunError: (label, reason) => showErrorModal('', reason, null, `「${label}」执行失败`),
     openNodeFailureLog,

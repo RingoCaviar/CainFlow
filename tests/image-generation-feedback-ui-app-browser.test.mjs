@@ -437,6 +437,16 @@ test('the parameter panel tracks individual images and retries just the failed s
         await app.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
         assert.equal(await app.evaluate(`document.querySelector('${toggle}').getAttribute('aria-expanded')`), 'true');
         assert.equal(await app.evaluate(`(()=>{const preview=document.querySelector('${section} [data-image-batch-slot="2"] [data-image-batch-preview]');return preview.checkVisibility()&&!preview.disabled})()`), true, 'completed images can be previewed while other slots run');
+        await app.evaluate(`window.showSaveFilePicker = async ({ suggestedName }) => {
+            window.batchDownload = suggestedName;
+            throw new DOMException('Cancelled', 'AbortError');
+        };
+        document.querySelector('${section} [data-image-batch-slot="2"] [data-image-batch-preview]').click()`);
+        await app.waitFor("Boolean(document.querySelector('.fullscreen-download-btn'))");
+        await app.evaluate("document.querySelector('.fullscreen-download-btn').click()");
+        assert.equal(await app.evaluate('window.batchDownload'), 'cainflow_生成结果_3.png', 'the first ready image keeps its original slot');
+        await app.evaluate("document.querySelector('.fullscreen-close').click()");
+        await app.waitFor("!document.querySelector('.fullscreen-overlay')");
         assert.equal(await app.evaluate(`document.querySelector('${retry}')?.checkVisibility() === true && document.querySelector('${retry}').disabled`), true);
         assert.equal(await app.evaluate(`document.querySelector('${failedSlot}').innerText.includes('fixture failure for image 2')`), false);
         assert.equal(await app.evaluate(`document.querySelector('${errorDetails}')?.textContent`), '查看原因');

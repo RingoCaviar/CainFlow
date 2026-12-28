@@ -1,7 +1,7 @@
 import { prependMenuIcon } from '../ui/context-menu-icons.js';
 import { getMimeFromDataUri, resolveSaveFilename } from '../../core/save-filename.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
-import { downloadPreviewImage } from './preview-image-download.js';
+import { downloadPreviewImage, generatedImageDownloadId } from './preview-image-download.js';
 import { commercePreviewPositions, saveEditedImageOutput } from './image-painter-output.js';
 import { beginPreviewAction } from './preview-action-status.js';
 import { isOriginalFileUrl } from '../workflow/file-import.js';
@@ -4483,6 +4483,8 @@ export function createMediaControllerApi({
             button.disabled = true;
             try {
                 await downloadPreviewImage(images[currentIndex] || '', {
+                    filename: context.node?.type === 'ImageGenerate'
+                        ? `cainflow_${generatedImageDownloadId(context.node, options.positions?.[currentIndex] ?? currentIndex)}` : undefined,
                     windowRef, documentRef, fetchRef, showToast: beginPreviewAction(stage, { successDuration: 0 })
                 });
             } finally {

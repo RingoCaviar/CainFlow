@@ -1,4 +1,5 @@
 import { createSeedreamLayerView } from './seedream-layer-view.js';
+import { generatedImageDownloadId } from '../features/media/preview-image-download.js';
 import { getCanonicalImageList, getCanonicalImageIndex } from '../features/execution/execution-data-utils.js';
 import { getImageOutputAssets, projectImageOutput } from './image-output-projection.js';
 import { syncNodeMediaAspect } from './node-media-aspect.js';
@@ -158,6 +159,7 @@ export function createImageNodeResults({ state, documentRef, createActions = () 
         const actions = createActions({
             // The card can be renamed without recreating its result buttons.
             get name() { return `${node.customTitle || '生成结果'} ${index + 1}`; },
+            get downloadId() { return generatedImageDownloadId(node, index); },
             assetKey,
             sourceNodeId: nodeId, sourcePort: 'image', sourceImageIndex: index, isCurrent, readOriginal,
             readPreviewBatch: count > 1 ? readPreviewBatch : undefined,
