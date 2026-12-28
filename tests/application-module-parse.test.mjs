@@ -40,16 +40,17 @@ test('every application ES module can be instantiated', () => {
     const script = [
         "const { readFileSync } = require('node:fs');",
         "const vm = require('node:vm');",
-        "for (const file of process.argv.slice(1)) {",
+        "for (const file of JSON.parse(readFileSync(0, 'utf8'))) {",
         "  new vm.SourceTextModule(readFileSync(file, 'utf8'), { identifier: file });",
         "}"
     ].join('\n');
     const result = spawnSync(process.execPath, [
         '--experimental-vm-modules',
         '-e',
-        script,
-        ...files
-    ], { encoding: 'utf8' });
+        script
+    ], { encoding: 'utf8', input: JSON.stringify(files) });
+
+    assert.ifError(result.error);
 
     assert.equal(result.status, 0, result.stderr || result.stdout);
 });
