@@ -16,6 +16,13 @@ Use the five default canonical triage labels. See `docs/agents/triage-labels.md`
 
 This repository uses the single-context domain documentation layout. See `docs/agents/domain.md`.
 
+### 双端同步开发
+
+- 新增功能、修改功能和修复 Bug 时，默认同时检查 Local（桌面窗口和 Python 浏览器模式）与 Web（纯静态站点）的使用入口和行为。即使问题只在一端报告，也要检查另一端是否存在同类问题。
+- 能共用的代码只写一份。两端复用界面、业务规则和执行逻辑，文件访问、存储、网络和窗口等平台差异通过适配层处理。
+- 每次功能变更或修复都要按 [测试规范](docs/testing.md) 分别运行 Local 和 Web 的相关测试。共享功能在两端验证相同的用户操作和预期结果，修复 Bug 时覆盖原复现场景。平台专属功能也要在另一端验证入口、限制提示或降级行为，确认既有功能不受影响。
+- 缺少覆盖时补齐并登记用例。交付时分别说明两端的测试结果，未能执行的项目须注明原因，不得将单端通过视为双端验收通过。
+
 ### Agent 与 MCP 画布能力
 
 新增或修改画布读取、编辑与运行能力时，同步检查内置 Agent 和 Canvas MCP 的入口、公共字段投影、参数校验和定向测试。两端共用画布方案与执行逻辑。权限和交互以 [画布能力规范](docs/adr/0025-scoped-canvas-automation.md) 为准。
