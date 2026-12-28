@@ -1,5 +1,6 @@
 import base64
 import binascii
+import hashlib
 import hmac
 import re
 import sqlite3
@@ -7,6 +8,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
+from pathlib import Path
 
 from backend.services.canvas_mcp_worker import CanvasWorker, CanvasWorkerError
 from backend.services.svg_image import SVG_MIME, validate_static_svg
@@ -16,11 +18,13 @@ MAX_IMAGE_CHARS = 6_000_000
 MAX_RUNS = 32
 MAX_ACTIVE_RUNS = 4
 MAX_UNDO = 20
+PROTOCOL_VERSION = 1
 
 REVISION_SCOPE = {'workflowId', 'revision'}
 RUN_SCOPE = {'workflowId', 'runId'}
 RUN_TARGETS = {'nodeIds', 'targetNodeId', 'targetNodeIds', 'groupId'}
 METHOD_ARGUMENTS = {
+    'get_server_info': set(),
     'list_workflows': {'offset', 'limit'},
     'get_cache_usage': {'workflowId'},
     'clear_unused_assets': set(),
@@ -157,10 +161,11 @@ def _run_image(source, limit):
 class CanvasMcpService:
     """Authorize and operate on saved workspaces within the local CainFlow service."""
 
-    def __init__(self, token, private_directory=None):
+    def __init__(self, token, private_directory=None, *, instance=None):
         from backend.services.canvas_mcp_requests import RequestJournal
 
         self._token = validate_canvas_mcp_token(token).encode('ascii')
+        self._instance_hint = instance[:12] if instance else None
         self._requests = RequestJournal(private_directory, self._token) if private_directory else None
         self._closed = threading.Event()
         self._lock = threading.RLock()
@@ -230,6 +235,19 @@ class CanvasMcpService:
     def _dispatch(self, method, args):
         from backend.services import canvas_mcp_app_data as app, canvas_mcp_storage as storage
 
+        if method == 'get_server_info':
+            from backend import config
+            from backend.services.canvas_mcp_worker import resolve_node
+            from backend.services.version_service import get_app_version_tag
+
+            try:
+                adapter = (Path(config.STATIC_ROOT) / 'canvas_mcp.py').read_bytes()
+                version = hashlib.sha256(adapter).hexdigest()[:12]
+            except OSError:
+                version = None
+            return {'instance': self._instance_hint, 'serviceVersion': get_app_version_tag(),
+                    'adapterVersion': version, 'protocolVersion': PROTOCOL_VERSION,
+                    'capabilities': sorted(METHOD_ARGUMENTS), 'runtimeAvailable': resolve_node() is not None}
         if method == 'list_workflows':
             return storage.list_saved_workflows(args.get('offset', 0), args.get('limit', 20))
         if method == 'get_cache_usage':

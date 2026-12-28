@@ -11,7 +11,7 @@ import tempfile
 import threading
 
 from backend import config
-from backend.services.canvas_mcp_bridge import CanvasMcpService, CanvasMcpError, validate_canvas_mcp_token
+from backend.services.canvas_mcp_bridge import CanvasMcpService, CanvasMcpError, PROTOCOL_VERSION, validate_canvas_mcp_token
 from backend.services.canvas_mcp_worker import resolve_node
 
 
@@ -97,14 +97,14 @@ class CanvasMcpSettings:
         self._lock = threading.Lock()
         self._closed = False
         enabled, self._token = self._load(startup_token)
-        self._service = CanvasMcpService(self._token, self.private_directory) if enabled else None
+        self._service = CanvasMcpService(self._token, self.private_directory, instance=self.instance) if enabled else None
         self._adapter_status = None
         if enabled:
             self._refresh_adapter(self._client_files())
 
     def publish(self, port):
         boot = secrets.token_hex(16)
-        self.record = dict(instance=self.instance, boot=boot, pid=os.getpid(), port=port, protocol=1)
+        self.record = dict(instance=self.instance, boot=boot, pid=os.getpid(), port=port, protocol=PROTOCOL_VERSION)
         try:
             directory = Path.home() / PRIVATE_DIRECTORY_NAME / self.instance
             directory.parent.mkdir(mode=0o700, exist_ok=True)
@@ -186,7 +186,7 @@ class CanvasMcpSettings:
                 raise CanvasMcpError(500, 'Could not save the CainFlow Canvas MCP setting.') from error
             self._token = token
             if enabled:
-                self._service = CanvasMcpService(token, self.private_directory)
+                self._service = CanvasMcpService(token, self.private_directory, instance=self.instance)
                 self._refresh_adapter(self._client_files())
             else:
                 self._service.close()

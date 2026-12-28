@@ -7,6 +7,7 @@ if __name__ == '__main__':
 
 import argparse
 import asyncio
+import hashlib
 import hmac
 import json
 import os
@@ -23,6 +24,10 @@ from mcp.types import ImageContent, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictBool, StrictFloat, StrictInt, StrictStr
 
 MAX_RESPONSE_BYTES = 6_100_000
+# A running adapter may outlive an in-place update of its script.
+ADAPTER_VERSION = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
+PROTOCOL_VERSION = 1
+UPDATE_HINT = '[protocol] Update CainFlow and reload the MCP client.'
 CanvasNodeType = Annotated[str, Field(min_length=1, max_length=64)]
 Offset = Annotated[int, Field(ge=0)]
 NodeIds = Annotated[list[str], Field(max_length=100)]
@@ -201,8 +206,8 @@ class LocalTarget:
                     or record['pid'] <= 0
                     or type(record.get('port')) is not int or not 1 <= record['port'] <= 65535):
                 raise ValueError()
-            if record.get('protocol') != 1:
-                raise ToolError('[protocol] Update CainFlow and reload the MCP client.')
+            if record.get('protocol') != PROTOCOL_VERSION:
+                raise ToolError(UPDATE_HINT)
             return record['port'], record
         except (OSError, ValueError, RuntimeError, RecursionError) as error:
             raise ToolError('[stale] Reselect the local service and copy its configuration again.') from error
@@ -220,11 +225,19 @@ def _verify_connection(connection, token, record):
                        {'Content-Type': 'application/json'})
     response = connection.getresponse()
     try:
-        if response.status != 200 or response.will_close or response.length is None or response.length > 1024:
+        if response.length is None or not 0 <= response.length <= 1024:
             raise ValueError()
         payload = json.loads(response.read())
+        if response.status == 404:
+            if payload == {'error': 'Canvas MCP is disabled.'}:
+                raise ToolError('[disabled] Enable Canvas MCP in CainFlow settings.')
+            raise ToolError(UPDATE_HINT)
+        if response.status != 200 or response.will_close:
+            raise ValueError()
         data = payload['data']
-        expected = {**record, 'peer': peer, 'port': connection.port, 'nonce': nonce, 'protocol': 1}
+        if isinstance(data, dict) and data.get('protocol') != PROTOCOL_VERSION:
+            raise ToolError(UPDATE_HINT)
+        expected = {**record, 'peer': peer, 'port': connection.port, 'nonce': nonce}
         if (not isinstance(data, dict) or any(data.get(k) != v for k, v in expected.items())
                 or connection.sock is not sock):
             raise ValueError()
@@ -241,12 +254,19 @@ def _verify_connection(connection, token, record):
 def call_canvas(port: int | LocalTarget, token: str, method: str, args: dict[str, Any]) -> dict[str, Any]:
     # Connect directly to loopback. System proxies and redirects must not
     # receive the credential or tool arguments.
+    if len(token) < 32 or any(not '!' <= char <= '~' for char in token):
+        raise ToolError('[authentication] Copy the Canvas MCP configuration again and reload the client.')
     timeout = 120 if method in {'get_cache_usage', 'clear_unused_assets', 'clear_temporary_files', 'clear_canvas_undo'} else 15
     target = port if isinstance(port, LocalTarget) else LocalTarget(None, port)
     number, record = target.resolve()
     connection = HTTPConnection('127.0.0.1', number, timeout=timeout)
     try:
-        _verify_connection(connection, token, record)
+        try:
+            _verify_connection(connection, token, record)
+        except (OSError, HTTPException) as error:
+            if 'boot' in record:
+                raise ToolError('[stale] Restart the selected CainFlow instance and reselect the service.') from error
+            raise ToolError('[not_running] Start CainFlow and check the configured port.') from error
         connection.request('POST', '/api/canvas-mcp/call', json.dumps({'method': method, 'args': args}, allow_nan=False), {
             'Content-Type': 'application/json',
             'Authorization': f'Bearer {token}',
@@ -269,6 +289,14 @@ def call_canvas(port: int | LocalTarget, token: str, method: str, args: dict[str
         raise ToolError('The local service did not return a Canvas MCP response.') from error
     if not isinstance(payload, dict):
         raise ToolError('Invalid Canvas MCP response.')
+    if method == 'get_server_info' and (status != 200 or 'error' in payload):
+        if status == 401:
+            raise ToolError('[authentication] Copy the Canvas MCP configuration again and reload the client.')
+        if status == 404 or payload.get('errorCode') == 'service_closed':
+            raise ToolError('[disabled] Enable Canvas MCP in CainFlow settings.')
+        if status == 400:
+            raise ToolError(UPDATE_HINT)
+        raise ToolError('[unavailable] Restart CainFlow and check the Canvas MCP settings.')
     if status != 200 or 'error' in payload:
         message = str(payload.get('error') or f'Canvas MCP returned HTTP {status}.')
         code = payload.get('errorCode')
@@ -314,6 +342,14 @@ def create_mcp_server(port: int | LocalTarget, token: str) -> MCPServer:
         if args.get('requestId') is None:
             args.pop('requestId', None)
         return await asyncio.to_thread(call_canvas, port, token, method, args)
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_server_info() -> dict[str, Any]:
+        """Diagnose the local connection. Share only this report. Reload the MCP client if reloadRequired."""
+        info = await call('get_server_info')
+        bundled = info['adapterVersion']
+        return {**info, 'adapterVersion': ADAPTER_VERSION, 'bundledAdapterVersion': bundled,
+                'reloadRequired': bundled is not None and bundled != ADAPTER_VERSION}
 
     @mcp.tool(annotations=READ_ONLY)
     async def get_request_result(operation: Literal['create_workflow', 'create_snapshot', 'derive_snapshot'],
@@ -645,8 +681,6 @@ def main():
     if args.port is not None and not 1 <= args.port <= 65535:
         parser.error('--port must be between 1 and 65535')
     token = os.environ.get('CAINFLOW_MCP_TOKEN', '')
-    if len(token) < 32 or any(not '!' <= char <= '~' for char in token):
-        parser.error('CAINFLOW_MCP_TOKEN must have at least 32 visible ASCII characters')
     if args.instance is None:
         args.port = args.port or 8767
         print('Fixed port: copy the new Canvas MCP configuration from CainFlow settings and reload for automatic discovery.', file=sys.stderr)

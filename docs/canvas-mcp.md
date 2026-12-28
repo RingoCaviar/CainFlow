@@ -6,7 +6,7 @@ CainFlow 提供本机 stdio MCP 接入。本地服务运行时，外部客户端
 
 1. 在运行 CainFlow 服务的机器上安装 Node.js 22 或更高版本，再启动 CainFlow。如果服务进程的 `PATH` 中找不到 Node，可在启动前将 `CAINFLOW_NODE_PATH` 设为 Node 可执行文件的绝对路径。在桌面版或 `http://127.0.0.1:8767/` 进入 **设置 → 常规设置 → 外观与画布 → 画布 MCP**，打开开关。
 2. 点击 **复制客户端配置**。首次连接时，使用 Python 3.11 或更新版本，在终端运行设置里提供的依赖安装命令。
-3. 将复制的配置贴到支持本机 stdio 的 MCP 客户端，然后重载客户端。在客户端发「列出 CainFlow 已保存的工作流」验证连接，再指定想操作的工作流。
+3. 将复制的配置贴到支持本机 stdio 的 MCP 客户端，然后重载客户端。在客户端发「调用 get_server_info 检查 CainFlow 连接」验证连接，再指定想操作的工作流。
 
 关闭开关会停止接收外部调用。CainFlow 会记住开关状态。再次启用可继续使用原令牌。旧配置含 `--port` 时，重新复制配置并重载客户端一次。新版配置用 `--instance` 绑定数据目录，在同一用户的主目录下读取私有启动记录。后续换端口无需改配置。多个进程共用同一数据目录时，请退出多余进程后重试。移动数据目录后请从目标实例重新复制配置。
 
@@ -15,6 +15,18 @@ CainFlow 提供本机 stdio MCP 接入。本地服务运行时，外部客户端
 桌面版启动已开启的服务或打开开关时，会检查并更新受管的适配器脚本和依赖清单。更新后请重载正在运行的 MCP 客户端，刷新工具列表。如果设置提示依赖变化，请先在客户端使用的 Python 环境中重新运行安装命令。CainFlow 不会自动执行 pip。更新失败时请检查磁盘空间和数据目录写入权限，再点击 **复制客户端配置** 重试。自管安装请手动更新脚本与依赖并重载客户端。
 
 MCP 接口仅接受本机回环连接。持有配置令牌的客户端可以读取、编辑和运行已保存的工作流，也可以清理本地缓存。请只把配置粘贴到信任的本机客户端。
+
+## 检查连接
+
+可分享 `get_server_info` 的结果或错误提示。不要发送客户端配置或令牌。若 `reloadRequired` 为真，当前进程和随应用提供的脚本版本不同，请更新脚本并重载客户端。若 `runtimeAvailable` 为假，检查 Node.js 版本与服务进程能访问的路径，再重启 CainFlow。
+
+| 提示 | 恢复步骤 |
+| --- | --- |
+| `not_running` | 启动所选 CainFlow，固定端口用户同时核对端口。 |
+| `disabled` | 在 CainFlow 设置中启用画布 MCP。 |
+| `stale`、`identity`、`ambiguous` | 关闭同一数据目录的多余进程，重启目标实例并重新复制配置。 |
+| `authentication` | 从目标实例重新复制完整配置并重载客户端。 |
+| `protocol` | 更新 CainFlow 和适配器，重载客户端。 |
 
 ## 无窗口运行本地服务
 
@@ -61,6 +73,7 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 
 | 工具 | 用途 |
 | --- | --- |
+| `get_server_info` | 只读诊断。认证后返回实例短标识、服务版本、当前与随附适配器的版本指纹、协议版本、支持的工具和 Node.js 运行时可用性。 |
 | `list_workflows` | 分页列出已保存的工作流名称、`workflowId`、`revision` 和 `editorStatus`。用返回的 `nextOffset` 继续读取。 |
 | `get_canvas_capabilities` | 查询节点注册表，支持按 `nodeTypes` 筛选。返回默认端口、可编辑字段、执行模式，以及后台执行器支持的类型。空画布也可查询。 |
 | `read_canvas` | 按 `workflowId` 分页读取已保存的节点、参数、连线和端口。返回 `workflowId`、`revision` 和 `editorStatus`。 |
