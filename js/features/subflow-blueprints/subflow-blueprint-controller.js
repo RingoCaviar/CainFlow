@@ -17,6 +17,28 @@ import { getNodeModelConfigurationIssue } from '../execution/model-configuration
 
 const API_BASE = '/api/subflow-blueprints';
 
+function localBlueprintStore(fetchRef) {
+    const url = id => API_BASE + '/' + encodeURIComponent(id);
+    async function request(path, method = 'GET', payload) {
+        const response = await fetchRef(path, {
+            cache: 'no-store', method,
+            ...(payload ? { body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json' } } : {})
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data?.error || `请求失败 (${response.status})`);
+        return data;
+    }
+    return {
+        list: args => request(API_BASE + '?' + new URLSearchParams(args)),
+        get: async (id, publicIds) => (await request(url(id) + (publicIds ? '?publicIds=1' : ''))).blueprint,
+        create: async payload => (await request(API_BASE, 'POST', payload)).blueprint,
+        update: async (id, payload) => (await request(url(id), 'PUT', payload)).blueprint,
+        remove: id => request(url(id), 'DELETE'),
+        exportBundle: ids => request(API_BASE + '/export', 'POST', ids ? { ids } : {}),
+        importBundle: payload => request(API_BASE + '/import', 'POST', payload)
+    };
+}
+
 function parseTagsInput(raw) {
     return [...new Set(
         String(raw || '')
@@ -59,7 +81,8 @@ export function createSubflowBlueprintController({
     getCanvasOrgApi = () => null,
     documentRef = document,
     windowRef = window,
-    fetchRef = fetch
+    fetchRef = fetch,
+    store = localBlueprintStore(fetchRef)
 } = {}) {
     const nodeSerializer = createNodeSerializer({ state, documentRef });
     let blueprints = [];
@@ -100,30 +123,7 @@ export function createSubflowBlueprintController({
         };
     }
 
-    async function apiJson(url, options = {}) {
-        const response = await fetchRef(url, {
-            cache: 'no-store',
-            ...options,
-            headers: {
-                ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-                ...(options.headers || {})
-            }
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) {
-            throw new Error(data?.error || `请求失败 (${response.status})`);
-        }
-        return data;
-    }
-
-    function listBlueprints(args) {
-        return apiJson(`${API_BASE}?${new URLSearchParams(args)}`);
-    }
-
-    async function getBlueprint(blueprintId, publicIds = false) {
-        const url = `${API_BASE}/${encodeURIComponent(blueprintId)}`;
-        return (await apiJson(publicIds ? url + '?publicIds=1' : url)).blueprint;
-    }
+    const { list: listBlueprints, get: getBlueprint } = store;
 
     async function loadBlueprints() {
         const data = await listBlueprints({ limit: 100 });
@@ -189,45 +189,36 @@ export function createSubflowBlueprintController({
         const graph = extractGraphFromCanvas(source);
         const normalizedName = String(name || '').trim();
         if (!normalizedName) throw new Error('请输入工作流片段名称。');
-        const data = await apiJson(API_BASE, {
-            method: 'POST',
-            body: JSON.stringify({
-                name: normalizedName,
-                description: String(description || '').trim(),
-                tags: Array.isArray(tags) ? tags : parseTagsInput(tags),
-                graph
-            })
+        const blueprint = await store.create({
+            name: normalizedName,
+            description: String(description || '').trim(),
+            tags: Array.isArray(tags) ? tags : parseTagsInput(tags),
+            graph
         });
         await loadBlueprints();
-        showToast(`已保存工作流片段「${data.blueprint.name}」`, 'success');
-        return data.blueprint;
+        showToast(`已保存工作流片段「${blueprint.name}」`, 'success');
+        return blueprint;
     }
 
     async function updateBlueprintMeta(id, { name, description = '', tags = [] } = {}) {
         const normalizedName = String(name || '').trim();
         if (!normalizedName) throw new Error('请输入工作流片段名称。');
-        const data = await apiJson(`${API_BASE}/${encodeURIComponent(id)}`, {
-            method: 'PUT',
-            body: JSON.stringify({
-                name: normalizedName,
-                description: String(description || '').trim(),
-                tags: Array.isArray(tags) ? tags : parseTagsInput(tags)
-            })
+        const blueprint = await store.update(id, {
+            name: normalizedName,
+            description: String(description || '').trim(),
+            tags: Array.isArray(tags) ? tags : parseTagsInput(tags)
         });
         await loadBlueprints();
-        showToast(`已更新工作流片段「${data.blueprint.name}」`, 'success');
-        return data.blueprint;
+        showToast(`已更新工作流片段「${blueprint.name}」`, 'success');
+        return blueprint;
     }
 
     async function overwriteBlueprintFromSelection(id, source = null) {
         const graph = extractGraphFromCanvas(source);
-        const data = await apiJson(`${API_BASE}/${encodeURIComponent(id)}`, {
-            method: 'PUT',
-            body: JSON.stringify({ graph })
-        });
+        const blueprint = await store.update(id, { graph });
         await loadBlueprints();
-        showToast(`已用当前选区覆盖更新「${data.blueprint.name}」`, 'success');
-        return data.blueprint;
+        showToast(`已用当前选区覆盖更新「${blueprint.name}」`, 'success');
+        return blueprint;
     }
 
     async function deleteBlueprint(id) {
@@ -236,7 +227,7 @@ export function createSubflowBlueprintController({
             documentRef, title: '删除工作流片段', message: `确定删除工作流片段「${target.name}」吗？`,
             note: '已插入到画布中的节点不会受影响。', confirmLabel: '删除', danger: true
         })) return false;
-        await apiJson(`${API_BASE}/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        await store.remove(id);
         await loadBlueprints();
         showToast('已删除工作流片段', 'info');
         return true;
@@ -413,10 +404,7 @@ export function createSubflowBlueprintController({
     }
 
     async function exportBlueprints(ids = null) {
-        const bundle = await apiJson(`${API_BASE}/export`, {
-            method: 'POST',
-            body: JSON.stringify(ids ? { ids } : {})
-        });
+        const bundle = await store.exportBundle(ids);
         if (!bundle.blueprints?.length) {
             showToast('当前没有可导出的工作流片段', 'warning');
             return bundle;
@@ -441,10 +429,7 @@ export function createSubflowBlueprintController({
         // Validate client-side first for fast clear errors, then persist via backend safe-merge
         const parsed = parseBlueprintImportBundle(jsonText);
         const payload = typeof jsonText === 'string' ? JSON.parse(jsonText) : jsonText;
-        const result = await apiJson(`${API_BASE}/import`, {
-            method: 'POST',
-            body: JSON.stringify(payload)
-        });
+        const result = await store.importBundle(payload);
         await loadBlueprints();
         const extra = result.renamedCount > 0 ? `（${result.renamedCount} 项同名已安全后缀合并）` : '';
         showToast(`已导入 ${result.added?.length || parsed.length} 个工作流片段${extra}`, 'success');
@@ -691,7 +676,9 @@ export function createSubflowBlueprintController({
             });
         }
         els.saveSelectionButton?.addEventListener('click', () => openEditor('create'));
-        els.exportAllButton?.addEventListener('click', () => void exportBlueprints(null));
+        els.exportAllButton?.addEventListener('click', () => {
+            exportBlueprints(null).catch(error => showToast(error.message, 'error'));
+        });
         els.importButton?.addEventListener('click', () => els.importFileInput?.click());
         els.importFileInput?.addEventListener('change', async (event) => {
             const file = event.target?.files?.[0];

@@ -10,6 +10,7 @@ const NODE_MARGIN = 36;
 const GRID_SIZE = 20;
 
 export function createPromptLibraryApi({
+    requireUniqueNames = false,
     state,
     canvasContainer,
     viewportApi,
@@ -447,6 +448,10 @@ export function createPromptLibraryApi({
         if (saveButton) saveButton.disabled = true;
         try {
             await commitPrompts(current => {
+                if (requireUniqueNames && current.some(prompt => prompt.id !== expected?.id
+                    && prompt.name.toLowerCase() === nextPrompt.name.toLowerCase())) {
+                    throw new Error('已有同名提示词，请修改名称后重试');
+                }
                 if (!expected) return [nextPrompt, ...current.filter(prompt => prompt.id !== nextPrompt.id)];
                 const latest = current.find(prompt => prompt.id === expected.id);
                 if (latest?.updatedAt === nextPrompt.updatedAt && latest.name === nextPrompt.name && latest.content === nextPrompt.content) return current;

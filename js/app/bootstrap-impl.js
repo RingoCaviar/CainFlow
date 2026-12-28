@@ -148,7 +148,7 @@ import { registerGlobalBridges } from './register-global-bridges.js';
  * 包含画布、节点、连线、执行引擎与 localStorage 持久化
  */
 
-export async function initializeCainFlowApp({ runtime, diskStorage = localDocuments, createOccupancy, workflowServices, createMediaStorage } = {}) {
+export async function initializeCainFlowApp({ runtime, diskStorage = localDocuments, createOccupancy, workflowServices, createMediaStorage, blueprintStore } = {}) {
 const web = runtime?.target === 'web';
 if (web && diskStorage === localDocuments) throw new Error('网页端文档存储未就绪');
 let sessionRestorationComplete = false;
@@ -1725,11 +1725,21 @@ function getCanvasOrgApi() {
 function getBlueprintApi() {
     if (!registry.blueprintApi) {
         registry.blueprintApi = createSubflowBlueprintController({
+            store: blueprintStore,
             state,
             getWorkflowId: () => workflowManagerApi.getActiveWorkflowId(),
-            applyCanvasBatch: mutate => getSessionManagerApi().applyCanvasBatch(mutate,
-                () => workflowManagerApi.persistActiveHistoryTransition({ strictRevision: true }),
-                { persistCapturesWorkflow: true }),
+            applyCanvasBatch: async mutate => {
+                const session = getSessionManagerApi();
+                // Before naming the first Web workflow, only the recovery session owns this graph.
+                if (web && !workflowManagerApi.getActiveWorkflowId()) {
+                    const result = await session.applyCanvasBatch(mutate, () => true);
+                    session.flushSave();
+                    return result;
+                }
+                return session.applyCanvasBatch(mutate,
+                    () => workflowManagerApi.persistActiveHistoryTransition({ strictRevision: true }),
+                    { persistCapturesWorkflow: true });
+            },
             canvasContainer,
             viewportApi,
             selectionApi,
@@ -2104,6 +2114,7 @@ function getConversationImageGenerationServiceApi() {
 function getPromptLibraryApi() {
     if (!registry.promptLibraryApi) {
         registry.promptLibraryApi = createPromptLibraryApi({
+            requireUniqueNames: web,
             state,
             canvasContainer,
             viewportApi,
@@ -2818,6 +2829,7 @@ function initFeatureModules() {
         workflowManagerApi.initWorkflow();
         helpPanelApi.initHelpPanel();
         getPromptLibraryApi().initPromptLibrary();
+        getBlueprintApi().init();
         return;
     }
     settingsFeature.initSettingsFeature();

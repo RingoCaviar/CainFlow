@@ -1,4 +1,5 @@
 import { createWebOccupancy } from '../features/workflow/web-occupancy.js';
+import { createWebBlueprintStore } from '../services/web-blueprints.js';
 import { createWebWorkflows } from '../services/web-workflows.js';
 import { DocumentStorage } from '../services/storage-documents.js';
 import { applyWebAppearance, openOriginalsDirectory, openWebDocuments } from '../services/web-documents.js';
@@ -23,7 +24,7 @@ async function mountCanvas(shellPath) {
     document.documentElement.style.setProperty('--app-version', JSON.stringify(APP_VERSION_NUMBER));
     content.querySelectorAll('[data-app-version-text]').forEach(label => { label.textContent = APP_VERSION; });
     const unavailable = ['btn-history', 'btn-asset-kit', 'btn-prompt-agent',
-        'btn-blueprint-library', 'btn-workflow-snapshots', 'btn-toggle-cache', 'btn-settings',
+        'btn-workflow-snapshots', 'btn-toggle-cache', 'btn-settings',
         'btn-hard-reload', 'canvas-open-agent', 'canvas-configure-models'];
     for (const id of unavailable) {
         const button = content.getElementById(id);
@@ -47,6 +48,7 @@ export async function startWeb(runtime, shellPath) {
     await initializeCainFlowApp({
         runtime: Object.freeze({ ...runtime, originalsDirectory: await openOriginalsDirectory(runtime.siteId) }),
         diskStorage,
+        blueprintStore: createWebBlueprintStore(documents),
         workflowServices,
         createMediaStorage: () => ({
             ...media,
