@@ -15,6 +15,21 @@
 | B 入口与诊断 | [双站对照](../../../tests/model-provider-onboarding.test.mjs)从每个入口分别执行预设请求，核对桌面、Agent 和 Worker 的编码、用量和权限。[请求诊断](../../../tests/provider-request-diagnostics.test.mjs)用 5 次调用覆盖成功、限流、流中断、敏感回显和重定向，读取报告不增加请求 |
 | C 中断与回退 | [读取失败](../../../tests/storage-documents.test.mjs)阻止把无效会话当成新安装。[混合旧库](../../../tests/provider-import-recovery.test.mjs)核对中断重入、局部损坏、工作流和后台标签的在途任务。[批量删除](../../../tests/model-provider-onboarding-app-browser.test.mjs)在真实删除后模拟协议升级，阻断首次写入后用启动恢复入口重载，核对删除记录与剩余站点，整个过程零上游请求 |
 
+## OpenLux Seedream 5.0 Pro 协议核对
+
+2026-12-28 核对 [OpenLux 中文契约](https://doc.openlux.ai/reference/volc/api/v3/images/generations)和[英文契约](https://doc.openlux.ai/en/reference/volc/api/v3/images/generations)，仅适用于 `doubao-seedream-5-0-pro-260628` 的指定接口。下表对照[人工样本](../../../tests/fixtures/model-api/openlux-seedream.mjs)和选择 [OpenAI Images v1](../../../js/features/model-api/protocols/openai/images.json) 时的实际出站请求。不能据此断言用户原请求遭拒的具体原因。
+
+| 核对项 | OpenLux 文档 | CainFlow 已发布的 OpenAI Images v1 |
+|---|---|---|
+| 文生图 | POST `/api/v3/images/generations`，JSON，无图像字段 | POST `/v1/images/generations`，JSON，无图像字段 |
+| 单图、多图 | 同文生图路径和编码，`image` 为单个 URL 或 URL 数组。也可改用 `images` | POST `/v1/images/edits`，multipart 文件，分别用 `image` 和 `image[]` |
+| 数量、尺寸 | `n` 为整数，通常 1，支持 2048x2048 | 两种请求均发 1 和 2048x2048，表单中数字转为字符串 |
+| 质量、返回形态 | 未列出 `quality`。`response_format` 可选 `url` 或 `b64_json`，分别要求链接或 Base64 内容 | 设置 `quality=high` 时两种请求都保留质量、移除显式返回格式。文生图设为 `standard` 时保留 `b64_json` |
+
+结论是新增独立可选协议，保持已有选择不变。仅改路径无法使参考图按契约编码。使用明确授权的 URL 输入，省略未列出的质量字段，独立选择响应交付方式。文档没有说明 Base64 参考图、精确张数上限、未指定格式的默认响应、响应完整结构或未列字段的拒绝行为，这些均未实测。不能把本机图片自动上传到公共站点来获取 URL。
+
+在 Windows 执行 `node --test --test-name-pattern=OpenLux tests/model-provider-onboarding.test.mjs`。该用例从供应商配置经生图计划和本机网关发送四次请求，回环服务记录路径、格式和内容。凭据、读取的图片和服务响应均为测试数据，未向 OpenLux 发起生成请求。
+
 ## 供应商引导验收
 
 [协议目录](../../../js/features/model-api/protocols/README.md)内的副本可改变相对路径、认证方式、请求字段名和结果路径。使用 [模型运行时样本](../../../tests/model-runtime.test.mjs)验证独立副本、无效定义和错误脱敏。使用 [媒体计划样本](../../../tests/model-media-plan.test.mjs)核对不再支持的显式质量和原默认值。两台本地服务在重启前均不接收生成请求。重启后甲站拒绝 10 秒，改成 5 秒再提交，乙站接受 10 秒，两站各轮询一次并各生成一张模拟图片，共七次请求。浏览器另行在开启自动重试时核对一次拒绝只提交一次。模拟服务仅验证路由、参数和状态，不代表真实上游的可用性或计费行为。

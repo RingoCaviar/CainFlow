@@ -13,6 +13,7 @@ import { createChatRequestPlan, requestChatCompletion } from '../js/features/exe
 import { createPromptAgentModelReply } from '../js/features/prompt-agent/prompt-agent-model.js';
 import { startCainflowServer } from './helpers/browser-theme-fixture.mjs';
 import { startRelay, alias, prompt, answer, route } from './fixtures/model-api/relay.mjs';
+import * as seedream from './fixtures/model-api/openlux-seedream.mjs';
 
 async function runSaved(base, token, node = { id: 'chat', type: 'TextChat', apiConfigId: 'text-relay', providerId: 'relay', prompt }) {
     async function call(method, args) {
@@ -165,9 +166,7 @@ test('adding a compatible relay through settings routes desktop, Agent and saved
     assert.equal(calls.at(-1).path, '/v1/chat/completions');
     assert.ok(calls.at(-1).authorized);
 });
-test('the provider gateway delivers the image JSON and edit form exactly as configured', {
-    skip: process.platform !== 'win32', timeout: 45000
-}, async t => {
+async function prepareImageGateway(t, modelId, imagePrompt, settings) {
     const { calls, origin } = await startRelay(t);
     const app = await startCainflowServer();
     t.after(() => app.stop());
@@ -175,7 +174,7 @@ test('the provider gateway delivers the image JSON and edit form exactly as conf
         assert.equal(path, '/api/model/bridge');
         return fetch(app.baseUrl + path, { ...init, headers: { ...init.headers, Origin: app.baseUrl } });
     };
-    const model = { id: 'row', name: '测试生图', modelId: alias, taskType: 'image', providerId: 'relay',
+    const model = { id: 'row', name: '测试生图', modelId, taskType: 'image', providerId: 'relay',
         providerIds: ['relay'], providerModelId: 'local', protocol: 'openai', protocolId: 'openai' };
     const session = { providers: [{ id: 'relay', type: 'openai', endpoint: origin, name: 'Fixture' }], models: [model] };
     const save = async () => (await fetch(app.baseUrl + '/api/storage/documents/session', {
@@ -184,12 +183,10 @@ test('the provider gateway delivers the image JSON and edit form exactly as conf
     const plan = previewCutover(session, site => site.endpoint + '/v1/models', 'relay');
     await commitCutover(session, plan, createHttpBridge(fetchRef), save, 'fixture-relay', { guided: true, atomic: true });
     const [provider] = session.providers;
-    const settings = { resolution: '2K', aspect: '16:9', quality: 'xhigh', moderation: 'low', background: 'opaque',
-        protocolParams: { output_format: 'webp', output_compression: 80 } };
-    const send = async inputs => {
-        const options = { model: session.models[0], provider, prompt, inputs, settings: structuredClone(settings) };
+    const send = async (inputs, overrides = {}) => {
+        const options = { model: session.models[0], provider, prompt: imagePrompt, inputs, settings: structuredClone({ ...settings, ...overrides }) };
         const request = createImageRequestPlan(options);
-        const body = request.edit ? await buildOpenAiImageEditFormData(request.buildBody(), inputs, alias,
+        const body = request.edit ? await buildOpenAiImageEditFormData(request.buildBody(), inputs, modelId,
             async () => new Blob([png], { type: 'image/png' })) : JSON.stringify(request.buildBody());
         const response = await requestMedia(fetchRef, provider, request.url, 'create', {
             selectedProtocol: options.model.protocolId, method: 'POST', body });
@@ -198,6 +195,16 @@ test('the provider gateway delivers the image JSON and edit form exactly as conf
         return request.preview();
     };
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+    return { calls, send, png };
+}
+
+test('the provider gateway delivers the image JSON and edit form exactly as configured', {
+    skip: process.platform !== 'win32', timeout: 45000
+}, async t => {
+    const { calls, send, png } = await prepareImageGateway(t, alias, prompt, {
+        resolution: '2K', aspect: '16:9', quality: 'xhigh', moderation: 'low', background: 'opaque',
+        protocolParams: { output_format: 'webp', output_compression: 80 }
+    });
     const expected = { model: alias, prompt, n: 1, size: '2048x1152', quality: 'xhigh', moderation: 'low',
         background: 'opaque', output_format: 'webp', output_compression: 80 };
     const preview = await send({});
@@ -225,6 +232,37 @@ test('the provider gateway delivers the image JSON and edit form exactly as conf
     await assert.rejects(send({ image: Array(17).fill(ref) }), /16/);
     await assert.rejects(send({ params: { output_format: 'jpeg', background: 'transparent' } }), /透明背景/);
     assert.equal(calls.length, 3);
+});
+
+test('published OpenAI Images keeps its wire format for the OpenLux Seedream 5.0 Pro model ID', {
+    skip: process.platform !== 'win32', timeout: 45000
+}, async t => {
+    const { calls, send, png } = await prepareImageGateway(t, seedream.modelId, seedream.prompt,
+        { resolution: '2K', aspect: '1:1', quality: 'high' });
+    for (const sample of seedream.requests) {
+        const images = sample.image ? [sample.image].flat() : [];
+        await send({ image: images }, { protocolParams: { response_format: sample.response_format } });
+        const { method, path, authorized, contentType, body } = calls.at(-1);
+        assert.equal(authorized, true);
+        assert.equal(method, 'POST');
+        assert.notEqual(path, seedream.path);
+        const fields = { model: sample.model, prompt: sample.prompt, n: sample.n, size: sample.size, quality: 'high' };
+        if (!images.length) {
+            assert.equal(path, '/v1/images/generations');
+            assert.match(contentType, /^application\/json\b/i);
+            assert.deepEqual(body, fields);
+        } else {
+            assert.equal(path, '/v1/images/edits');
+            assert.match(contentType, /^multipart\/form-data;/i);
+            const form = Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, [String(value)]]));
+            form[images.length === 1 ? 'image' : 'image[]'] = images.map(() => ({ type: 'image/png', bytes: png.toString('base64') }));
+            assert.deepEqual(body, form);
+        }
+    }
+    assert.equal(calls.length, seedream.requests.length);
+    await send({}, { quality: 'standard', protocolParams: { response_format: 'b64_json' } });
+    assert.equal(calls.length, 4);
+    assert.deepEqual(calls[3].body, { ...seedream.requests[0], quality: 'standard', response_format: 'b64_json' });
 });
 
 test('same model on two origins keeps video refusals, polls and image submissions separate across restart', {
