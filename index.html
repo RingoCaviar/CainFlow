@@ -11,6 +11,10 @@
     <link rel="shortcut icon" type="image/x-icon" href="cainflow.ico">
     <script>
         (() => {
+            // This entry always uses Python storage, including in a regular browser.
+            Object.defineProperty(window, '__cainflowRuntime', {
+                value: Object.freeze({ target: 'local' })
+            });
             const themeAttribute = 'data-app-theme';
             const animationsDisabledClass = 'animations-disabled';
             const fallbackTheme = 'light';

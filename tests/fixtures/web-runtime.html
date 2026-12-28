@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<iframe id="shell" src="../../web.html?desktop=1&amp;runtime=local"></iframe>
+<pre id="surface-result"></pre>
+<script>
+    window.addEventListener('load', () => setTimeout(() => {
+        const shell = document.getElementById('shell').contentWindow;
+        shell.pywebview = { api: { get_runtime_info: () => ({ desktop: true }) } };
+        shell.dispatchEvent(new Event('pywebviewready'));
+        document.getElementById('surface-result').textContent = JSON.stringify({
+            runtime: shell.__cainflowRuntime,
+            ready: shell.__cainflowAppReady,
+            status: shell.document.getElementById('startup-status').textContent,
+            paths: shell.performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname)
+        });
+    }, 500));
+</script>

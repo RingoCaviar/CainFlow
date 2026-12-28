@@ -11,6 +11,7 @@ import { createUiUtils } from '../features/ui/ui-utils.js';
  * 这里只初始化无业务副作用、且可被多个域复用的基础对象。
  */
 export function createAppContext({
+    runtime,
     documentRef = document,
     localStorageRef = localStorage,
     showToast = () => {},
@@ -33,6 +34,7 @@ export function createAppContext({
     });
 
     return {
+        runtime,
         documentRef,
         elements,
         panelManager,

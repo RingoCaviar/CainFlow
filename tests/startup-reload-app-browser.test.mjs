@@ -145,7 +145,10 @@ test('opening a saved workflow keeps loading visible until its content is ready'
         const target = { workflowId: 'loading-target', nodes: [{ id: 'loaded-target', type: 'Text', text: 'saved content', x: 100, y: 100 }], connections: [] };
         await app.evaluate(`fetch('/api/workflows/LoadingTarget',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(${JSON.stringify(target)})})`);
         await app.evaluate(`const originalOpenFetch=window.fetch;window.fetch=async(url,options)=>{
-            if(String(url).includes('/api/workflows/LoadingTarget') && (!options?.method || options.method==='GET')) await new Promise(resolve=>window.releaseWorkflowLoad=resolve);
+            // Hold only the initial read. Subsequent validation reads must be able to finish.
+            if(!window.releaseWorkflowLoad && String(url).includes('/api/workflows/LoadingTarget') && (!options?.method || options.method==='GET')) {
+                await new Promise(resolve=>window.releaseWorkflowLoad=resolve);
+            }
             return originalOpenFetch(url,options);
         };import('/js/app/bootstrap.js').then(module=>module.bootstrapCainFlowApp()).then(app=>{
             const maintenance = app.registry.connectionProjectionApi.maintenance;

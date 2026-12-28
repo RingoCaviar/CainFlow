@@ -12,13 +12,15 @@ export async function bootstrapCainFlowApp({
 } = {}) {
     try {
         if (!appInstance) {
+            const runtime = globalRef.__cainflowRuntime ?? Object.freeze({ target: 'local' });
+            if (runtime.target !== 'local') throw new Error('当前运行目标无法启动本地服务。');
             await Promise.all([
                 hydrateDiskStorageRef(),
                 initializeDesktopBridgeRef(),
                 themeBootstrapPromise
             ]);
             const { initializeCainFlowApp } = await loadApplication();
-            appInstance = await initializeCainFlowApp();
+            appInstance = await initializeCainFlowApp({ runtime });
         }
         globalRef.__cainflowAppReady = true;
         delete globalRef.__cainflowBootstrapError;

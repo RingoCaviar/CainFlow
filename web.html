@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>CainFlow Web</title>
+    <link rel="icon" href="data:,">
+</head>
+<body>
+    <main>
+        <h1>CainFlow Web</h1>
+        <p id="startup-status" role="status">正在检查站点配置…</p>
+    </main>
+    <script type="module">
+        const status = document.getElementById('startup-status');
+        try {
+            const { target, siteId } = await import('./js/app/web-config.js');
+            if (target !== 'web' || typeof siteId !== 'string' || !/^[a-z0-9-]{1,64}$/.test(siteId)) {
+                throw new Error('Invalid Web configuration');
+            }
+            Object.defineProperty(window, '__cainflowRuntime', {
+                value: Object.freeze({ target, siteId })
+            });
+            status.textContent = 'Web 运行环境已就绪。';
+        } catch {
+            window.__cainflowAppReady = false;
+            status.textContent = '站点配置缺失或无效，已停止启动。请联系站点管理员检查部署文件。';
+        }
+    </script>
+</body>
+</html>

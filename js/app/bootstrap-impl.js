@@ -148,7 +148,7 @@ import { registerGlobalBridges } from './register-global-bridges.js';
  * 包含画布、节点、连线、执行引擎与 localStorage 持久化
  */
 
-export async function initializeCainFlowApp() {
+export async function initializeCainFlowApp({ runtime } = {}) {
 let sessionRestorationComplete = false;
 const registry = createAppRegistry();
 
@@ -246,6 +246,7 @@ function closeModal(id) {
 }
 
 const appContext = createAppContext({
+    runtime,
     documentRef: document,
     localStorageRef: diskStorage,
     showToast: (...args) => showToast(...args),

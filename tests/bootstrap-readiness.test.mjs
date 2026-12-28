@@ -3,6 +3,18 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createStartupControllerApi } from '../js/features/app/startup-controller.js';
 
+test('a Web target cannot start Local storage or bridge initialization', async () => {
+    const { bootstrapCainFlowApp } = await import('../js/app/bootstrap.js?web');
+    const calls = [];
+    await assert.rejects(bootstrapCainFlowApp({
+        globalRef: { __cainflowRuntime: { target: 'web' } },
+        hydrateDiskStorageRef: () => calls.push('storage'),
+        initializeDesktopBridgeRef: () => calls.push('bridge'),
+        loadApplication: () => calls.push('app')
+    }), /运行目标/);
+    assert.deepEqual(calls, []);
+});
+
 test('application bootstrap publishes readiness only after initialization completes', async () => {
     const globalRef = {};
     const events = [];

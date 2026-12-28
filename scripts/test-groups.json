@@ -331,6 +331,7 @@
     "tests/background-update-check-browser.test.mjs": {"tier": "browser", "groups": ["update"]},
     "tests/bug-board-browser.test.mjs": {"tier": "browser", "groups": ["ui"], "sources": [".agents/skills/bug-board/SKILL.md", ".agents/skills/bug-board/agents/openai.yaml", ".agents/skills/bug-board/assets/index.html", ".agents/skills/bug-board/assets/board.css", ".agents/skills/bug-board/assets/board.js", ".agents/skills/bug-board/scripts/board.py", ".agents/skills/bug-board/scripts/check_board.py"]},
     "tests/bootstrap-readiness.test.mjs": {"tier": "fast", "groups": ["ui"]},
+    "tests/web-runtime-browser.test.mjs": {"tier": "browser", "groups": ["ui"], "sources": ["web.html", "js/app/web-config.js", "tests/fixtures/web-runtime.html"]},
     "tests/cache-usage-media-distribution.test.mjs": {"tier": "browser", "groups": ["media"]},
     "tests/camera-control-state.test.mjs": {"tier": "fast", "groups": ["nodes"]},
     "tests/camera-image-card-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"]},
