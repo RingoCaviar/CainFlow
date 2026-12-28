@@ -1021,6 +1021,105 @@ class CanvasMcpServiceTests(unittest.TestCase):
                     self.assertEqual(base64.b64decode(image['data']), original)
                     self.assertEqual([path.read_bytes() for path in history_directory.glob(f'*.{name}')], [original])
 
+    def test_run_reservation_survives_window_close_and_excludes_concurrent_launch_and_edit(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from backend.services import canvas_mcp_app_data as app, canvas_mcp_storage as storage, workflow_service
+        from backend.services.canvas_mcp_bridge import CanvasMcpError, CanvasMcpService
+
+        requested, release = threading.Event(), threading.Event()
+        with running_server() as port, image_provider({'held': (requested, release)}) as (endpoint, requests):
+            app.storage_service.put_document('session', media_configuration(endpoint))
+            initial = storage.create_saved_workflow('Run')
+            key = initial['workflowId']
+            node = {'type': 'ImageGenerate', 'id': 'image', 'prompt': 'held', 'apiConfigId': 'model', 'providerId': 'provider'}
+            text = {'type': 'Text', 'id': 'text', 'text': 'independent'}
+            saved = storage.save_saved_workflow(key, initial['revision'], {**initial['document'], 'nodes': [node, text]})
+            scope = {'workflowId': key, 'revision': saved['revision']}
+
+            def register(sequence, dirty=None):
+                tabs = [] if dirty is None else [{'workflowId': key, 'dirty': dirty}]
+                self.assertEqual(200, request(port, '/api/workflow-occupancy',
+                                              {'windowId': 'w' * 24, 'sequence': sequence, 'tabs': tabs})[0])
+
+            register(1, True)
+            self.assertEqual('workflow_dirty', external(port, 'run_workflow', scope)[1]['errorCode'])
+            register(2, False)
+            batch = {**scope, 'sourceNodeIds': ['image'], 'run': True}
+            self.assertEqual('workflow_open', external(port, 'generate_image_batch', batch)[1]['errorCode'])
+            try:
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    launch = {**scope, 'nodeIds': ['image']}
+                    results = sorted(pool.map(lambda _: external(port, 'run_workflow', launch), range(2)), key=lambda r: r[0])
+                self.assertEqual([200, 409], [status for status, _ in results], results)
+                self.assertEqual('workflow_running', results[1][1]['errorCode'])
+                run_id = results[0][1]['result']['runId']
+                self.assertTrue(requested.wait(8))
+                register(3)
+                query = {'workflowId': key, 'runId': run_id}
+                self.assertEqual('running', self.call(port, 'get_workflow_run', query)['status'])
+                self.assertEqual({'image', 'text'}, set(self.call(port, 'preview_workflow_run', scope)['nodeIds']))
+                self.assertEqual('workflow_running', external(port, 'undo_canvas', scope)[1]['errorCode'])
+                other = CanvasMcpService(TOKEN)
+                try:
+                    with self.assertRaises(CanvasMcpError) as raised:
+                        other.call('run_workflow', scope)
+                    self.assertEqual('workflow_running', raised.exception.code)
+                finally:
+                    other.close()
+                with self.assertRaises(workflow_service.WorkflowIdentityConflict):
+                    workflow_service.save_workflow('Run', json.dumps(saved['document']).encode())
+                with self.assertRaises(workflow_service.WorkflowIdentityConflict):
+                    workflow_service.delete_workflow('Run')
+                self.assertEqual(scope['revision'], storage.read_saved_workflow(key)['revision'])
+                register(4, True)
+                self.assertEqual(1, self.call(port, 'stop_workflow', scope)['stopped'])
+            finally:
+                release.set()
+            stopped = self.wait_for_run(port, key, run_id)
+            self.assertEqual('stopped', stopped['status'])
+            scope['revision'] = stopped['revision']
+            self.assertEqual(1, len(requests))
+            self.assertEqual('workflow_dirty', external(port, 'run_workflow', scope)[1]['errorCode'])
+            register(5, False)
+            # Keep the stopped image's recovery receipt intact.
+            started = self.call(port, 'run_workflow', {**scope, 'nodeIds': ['text']})
+            self.assertEqual('completed', self.wait_for_run(port, key, started['runId'])['status'])
+            current = storage.read_saved_workflow(key)
+            self.assertEqual('open', current['editorStatus'])
+            self.assertEqual('workflow_open', external(port, 'undo_canvas', {**scope, 'revision': current['revision']})[1]['errorCode'])
+            register(6)
+            self.assertTrue(workflow_service.delete_workflow('Run'))
+
+    def test_launch_rechecks_editor_and_revision_after_validation(self):
+        from backend.services import canvas_mcp_storage as storage, workflow_occupancy
+        from backend.services.canvas_mcp_bridge import CanvasMcpError, CanvasMcpService
+
+        with running_server():
+            service = CanvasMcpService(TOKEN)
+            initial = storage.create_saved_workflow()
+            key = initial['workflowId']
+            scope = {'workflowId': key, 'revision': initial['revision']}
+
+            def validate(method, *_args, **_kwargs):
+                self.assertEqual('validate_run', method)
+                change()
+                return {'result': {'unsupportedNodeIds': [], 'nodeIds': ['a']}}
+
+            def mark_dirty():
+                workflow_occupancy.register({'windowId': 'w' * 24, 'sequence': 1, 'tabs': [{'workflowId': key, 'dirty': True}]})
+
+            def replace():
+                storage.save_saved_workflow(key, initial['revision'], {**initial['document'], 'name': 'other'})
+
+            with patch.object(service, '_worker', side_effect=validate):
+                for change, expected in [(mark_dirty, 'workflow_dirty'), (replace, 'stale_revision')]:
+                    with self.assertRaises(CanvasMcpError) as raised:
+                        service.call('run_workflow', scope)
+                    self.assertEqual(expected, raised.exception.code)
+                    self.assertFalse(service._runs)
+                    workflow_occupancy.register({'windowId': 'w' * 24, 'sequence': 2, 'tabs': []})
+            service.close()
+
     def test_committed_node_survives_a_stop_or_external_revision_change(self):
         from backend.services import canvas_mcp_app_data as app, canvas_mcp_storage as storage
         for external_edit in (False, True):
@@ -1040,7 +1139,13 @@ class CanvasMcpServiceTests(unittest.TestCase):
                         self.assertNotEqual(saved['revision'], current['revision'])
                         self.assertTrue(current['document']['nodes'][0]['mediaAssetKeys'])
                         if external_edit:
-                            storage.save_saved_workflow(identity, current['revision'], {**current['document'], 'name': 'external'})
+                            from backend.services.canvas_mcp_bridge import CanvasMcpError
+                            replacement = {**current['document'], 'name': 'external'}
+                            with self.assertRaises(CanvasMcpError) as conflict:
+                                storage.save_saved_workflow(identity, current['revision'], replacement)
+                            self.assertEqual('workflow_running', conflict.exception.code)
+                            # A writer outside CainFlow can still bypass advisory locks.
+                            Path(storage.get_safe_path(current['name'])).write_text(json.dumps(replacement), encoding='utf-8')
                         else:
                             self.assertEqual(1, self.call(port, 'stop_workflow', {**scope, 'nodeIds': ['B']})['stopped'])
                     finally:
@@ -1054,6 +1159,8 @@ class CanvasMcpServiceTests(unittest.TestCase):
                     image = self.call(port, 'get_run_image', {'workflowId': identity, 'runId': started['runId'], 'nodeId': 'A'})
                     self.assertEqual(PNG, image['data'])
                     self.assertEqual(1, len(list(Path(app.storage_service.get_export_directory()).glob('*.png'))))
+                    current = storage.read_saved_workflow(identity)
+                    storage.save_saved_workflow(identity, current['revision'], current['document'])
 
     def test_stops_held_provider_requests_by_node_and_by_run(self):
         from backend.services import canvas_mcp_app_data as app

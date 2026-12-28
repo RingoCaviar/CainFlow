@@ -104,6 +104,8 @@ def handle_post(handler):
         write_error(handler, 409, 'Workflow already exists', exc)
     except ValueError as exc:
         write_error(handler, 400, 'Invalid workflow payload', exc)
+    except WorkflowIdentityConflict as exc:
+        write_error(handler, 409, str(exc), exc)
     except RuntimeError as exc:
         write_error(handler, 409, 'Workflow changed in another application instance', exc)
     except StorageError as exc:
@@ -120,6 +122,8 @@ def handle_delete(handler):
         try:
             payload = {'deleted': clear_workflows(config.WORKFLOWS_DIR)}
             write_json(handler, payload)
+        except WorkflowIdentityConflict as exc:
+            write_error(handler, 409, str(exc), exc)
         except Exception as exc:
             write_error(handler, 500, 'Failed to clear workflows', exc)
         return True

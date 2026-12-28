@@ -1,3 +1,5 @@
+import errno
+import hashlib
 import os
 import shutil
 import json
@@ -18,7 +20,7 @@ class WorkflowIdentityConflict(RuntimeError):
 
 
 @contextmanager
-def lock_file(lock_path):
+def lock_file(lock_path, *, blocking=True):
     os.makedirs(os.path.dirname(os.path.abspath(lock_path)), exist_ok=True)
     with open(lock_path, 'a+b') as lock_file:
         lock_file.seek(0, os.SEEK_END)
@@ -26,12 +28,17 @@ def lock_file(lock_path):
             lock_file.write(b'0')
             lock_file.flush()
         lock_file.seek(0)
-        if os.name == 'nt':
-            import msvcrt
-            msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        except OSError as error:
+            if not blocking and error.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                raise WorkflowIdentityConflict('工作流正在后台运行，请等待结束或停止后再操作。') from error
+            raise
         try:
             yield
         finally:
@@ -47,6 +54,26 @@ def lock_workflow_files(workflows_dir=None):
     path = os.path.join(workflows_dir or config.WORKFLOWS_DIR, '.cainflow-workflow-write.lock')
     with _workflow_write_lock, lock_file(path):
         yield
+
+
+def _run_lock_path(workflow_id, workflows_dir=None):
+    key = hashlib.sha256(workflow_id.encode('utf-8')).hexdigest()
+    return os.path.join(workflows_dir or config.WORKFLOWS_DIR, '.cainflow-run-' + key + '.lock')
+
+
+def reserve_run_locked(workflow_id):
+    # Acquire under lock_workflow_files. Keep only this non-blocking, per-ID
+    # lock during execution. A process exit releases it even after a crash.
+    return lock_file(_run_lock_path(workflow_id), blocking=False)
+
+
+def require_idle_locked(workflow_id, workflows_dir=None):
+    if not isinstance(workflow_id, str) or not workflow_id:
+        return
+    path = _run_lock_path(workflow_id, workflows_dir)
+    if os.path.exists(path):
+        with lock_file(path, blocking=False):
+            pass
 
 
 def list_workflows(workflows_dir, *, onerror=None):
@@ -171,6 +198,7 @@ def save_workflow(name, body, expected_media_ownership_revision=None, *, create_
     with lock_workflow_files():
         if create_only and os.path.lexists(filepath):
             raise FileExistsError('Workflow name already exists')
+        require_idle_locked(identity)
         if _workflow_base_exists(_workflow_base_name(name), exclude_names={name}):
             raise FileExistsError('Workflow name already exists')
         current_revision = 0
@@ -178,6 +206,8 @@ def save_workflow(name, body, expected_media_ownership_revision=None, *, create_
         if os.path.exists(filepath):
             with open(filepath, 'rb') as file:
                 previous = _workflow_document(file.read())
+            if previous.get('workflowId') != identity:
+                require_idle_locked(previous.get('workflowId'))
             current_revision = _media_ownership_revision(previous)
             if strict_revision and previous.get('workflowId') != identity:
                 raise RuntimeError('Workflow identity conflict')
@@ -225,6 +255,7 @@ def delete_workflow(name, *, expected_workflow_id=None):
         if not os.path.exists(filepath):
             return False
         workflow_id = _read_deleted_workflow_id(filepath, expected_workflow_id)
+        require_idle_locked(workflow_id)
         os.remove(filepath)
     _clear_deleted_snapshots([workflow_id])
     return True
@@ -294,6 +325,8 @@ def delete_workflow_folder(name, delete_contents=False, *, expected_workflow_ids
             expected_ids = expected_workflow_ids or {}
             workflow_ids = [_read_deleted_workflow_id(filepath, expected_ids.get(workflow_name))
                             for filepath, workflow_name in zip(workflow_files, workflow_names)]
+            for workflow_id in workflow_ids:
+                require_idle_locked(workflow_id)
             shutil.rmtree(folderpath)
         else:
             moved = []
@@ -316,7 +349,7 @@ def delete_workflow_folder(name, delete_contents=False, *, expected_workflow_ids
 
 def clear_workflows(workflows_dir):
     with lock_workflow_files(workflows_dir):
-        deleted = 0
+        files = []
         workflow_ids = []
         for root, _, filenames in os.walk(workflows_dir):
             for filename in filenames:
@@ -325,11 +358,14 @@ def clear_workflows(workflows_dir):
                 filepath = os.path.join(root, filename)
                 if not os.path.isfile(filepath):
                     continue
-                workflow_ids.append(_read_deleted_workflow_id(filepath))
-                os.remove(filepath)
-                deleted += 1
+                workflow_id = _read_deleted_workflow_id(filepath)
+                require_idle_locked(workflow_id, workflows_dir)
+                workflow_ids.append(workflow_id)
+                files.append(filepath)
+        for filepath in files:
+            os.remove(filepath)
     _clear_deleted_snapshots(workflow_ids)
-    return deleted
+    return len(files)
 
 
 """封装工作流文件的保存、读取、重命名和删除操作。"""

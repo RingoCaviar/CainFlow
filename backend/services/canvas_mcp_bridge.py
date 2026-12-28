@@ -9,6 +9,7 @@ import time
 import uuid
 from collections import OrderedDict
 from pathlib import Path
+from contextlib import ExitStack
 
 from backend.services.canvas_mcp_worker import CanvasWorker, CanvasWorkerError
 from backend.services.svg_image import SVG_MIME, validate_static_svg
@@ -337,8 +338,8 @@ class CanvasMcpService:
                 for owner_id in imports.staged:
                     storage.cancel_workflow_media(owner_id)
             if method == 'generate_image_batch' and args.get('run'):
-                current = self._read(workflow_id, result['revision'])
                 try:
+                    current = self._read(workflow_id, result['revision'])
                     result['run'] = self._start_run(current, {
                         'workflowId': workflow_id, 'revision': current['revision'], 'nodeIds': result['nodeIds'],
                         'imageBatch': True
@@ -586,8 +587,11 @@ class CanvasMcpService:
 
     def _start_run(self, saved, args):
         from backend.services.canvas_mcp_app_data import get_runtime_configuration
+        from backend.services.canvas_mcp_storage import require_runnable, reserve_run
 
         workflow_id = saved['document']['workflowId']
+        batch = args.get('imageBatch', False)
+        require_runnable(saved['editorStatus'], batch=batch)
         input_args = {key: args[key] for key in ('nodeIds', 'targetNodeId', 'targetNodeIds', 'groupId') if key in args}
         validation = self._worker('validate_run', {**input_args, 'imageBatch': args.get('imageBatch', False)},
                                   saved, configuration={})
@@ -598,10 +602,11 @@ class CanvasMcpService:
         worker = CanvasWorker()
         run_id = uuid.uuid4().hex
         node_ids = validation['result']['nodeIds']
-        with self._lock:
+        with self._lock, ExitStack() as reservation:
             self._require_open()
             if sum(run['status'] == 'running' for run in self._runs.values()) >= MAX_ACTIVE_RUNS:
                 raise CanvasMcpError(429, '后台运行数量已达上限。', 'run_busy')
+            reserve_run(saved, reservation, batch=batch)
             if len(self._runs) >= MAX_RUNS:
                 old_id = next(key for key, run in self._runs.items() if run['status'] != 'running')
                 del self._runs[old_id]
@@ -610,7 +615,13 @@ class CanvasMcpService:
             run['thread'] = threading.Thread(target=self._execute_run, args=(run, saved, args, configuration), daemon=True)
             self._runs[run_id] = run
             started = _result_status(run)
-            run['thread'].start()
+            try:
+                run['thread'].start()
+            except RuntimeError as error:
+                del self._runs[run_id]
+                raise CanvasMcpError(503, '无法启动后台运行。', 'run_busy') from error
+            # The worker publishes its terminal status under this same lock.
+            run['reservation'] = reservation.pop_all()
         return started
 
     def _execute_run(self, run, saved, args, configuration=None):
@@ -668,6 +679,7 @@ class CanvasMcpService:
             image_count = len(result['mediaAssetKeys']) if node['type'] == 'ImageGenerate' else 0
             committed_results.append({**result, 'images': [None] * image_count})
 
+        terminal = {'status': 'failed', 'errorCode': 'run_failed'}
         try:
             response = self._worker('execute', args, saved, staged=staged, worker=run['worker'],
                                     commit_generation=commit_generation, configuration=configuration, execution_ids=run.get('nodeIds'))
@@ -693,23 +705,28 @@ class CanvasMcpService:
                 except (StorageError, OSError, sqlite3.Error, ValueError):
                     # Already delivered. A settings write failure must not invite a second paid submission.
                     pass
-            with self._lock:
-                run.update(status=result.get('outcome', 'completed'), nodeResults=rows, images=images,
-                           historySaved=history_saved, historySaveFailures=history_failures)
-                if history_failures:
-                    run.update(errorCode='history_save_failed', error='生成结果无法写入保存目录，请检查目录权限和剩余空间。')
+            terminal = dict(status=result.get('outcome', 'completed'), nodeResults=rows, images=images,
+                            historySaved=history_saved, historySaveFailures=history_failures)
+            if history_failures:
+                terminal.update(errorCode='history_save_failed', error='生成结果无法写入保存目录，请检查目录权限和剩余空间。')
         except Exception as error:
             code = getattr(error, 'code', None)
             message = str(error) if isinstance(error, CanvasMcpError) else '后台工作流运行失败，请检查模型配置与节点输入。'
             if code == 'stale_revision':
                 message = '已保存的工作流版本已变化，请重新读取画布。'
             rows, _ = self._project_results(committed_results, include_images=False)
-            with self._lock:
-                run.update(status='failed', errorCode=code if code and SAFE_CODE.fullmatch(code) else 'run_failed',
-                           error=message, nodeResults=rows, historySaved=history_saved, historySaveFailures=history_failures)
+            terminal = dict(status='failed', errorCode=code if code and SAFE_CODE.fullmatch(code) else 'run_failed',
+                            error=message, nodeResults=rows, historySaved=history_saved, historySaveFailures=history_failures)
         finally:
-            for owner_id in staged:
-                cancel_workflow_media(owner_id)
+            try:
+                for owner_id in staged:
+                    cancel_workflow_media(owner_id)
+            finally:
+                with self._lock:
+                    reservation = run.pop('reservation', None)
+                    if reservation:
+                        reservation.close()
+                    run.update(terminal)
 
     def _stop_run(self, workflow_id, node_ids):
         with self._lock:

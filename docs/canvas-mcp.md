@@ -112,6 +112,8 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 
 例如，选中了两个终点时，把同一组 `workflowId`、`revision` 和 `targetNodeIds` 传给 `preview_workflow_run` 和 `run_workflow`。预览的 `nodeIds` 按依赖顺序排列，包含两个终点共同需要的上游。若只希望运行选中的节点，改传 `nodeIds`。预览只读取已保存的图，供应商请求、资源读取及结果归档发生在实际运行时。
 
+单独启动 `run_workflow` 前请先保存所有窗口中的修改。没有未保存修改的标签可保持打开。建图并运行会改写画布，需要先关闭相关标签。运行期间会拒绝重复启动、保存、删除和修改同一工作流，仍可预览、查询与停止。关闭编辑器不会停止后台运行。遇到 `workflow_running` 时请等待完成或停止运行，再重新读取最新版本。
+
 `frozenNodeIds` 列出会复用锁定结果的节点，`bypassedNodeIds` 列出会沿主输入传递上游输出的节点。`prunedNodeIds` 列出规划器从候选范围中剪去的上游。`unsupportedNodeIds` 列出后台执行器无法运行的活动节点。有这类节点时，启动请求会在执行前返回 `unsupported_node`。版本过期时重新读取画布并预览。
 
 当前的模型目录发布了对话、生图和视频协议。旧工作流中的方舟推理节点仍可读取、编辑参数和复用已锁定的文本结果。主动执行这类节点时，预览会标出它的节点 ID。

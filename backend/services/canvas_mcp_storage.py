@@ -114,6 +114,26 @@ def require_closed(status):
         raise CanvasMcpError(409, '工作流已在编辑器中打开，请关闭所有相关标签后再修改。', 'workflow_open')
 
 
+def require_runnable(status, *, batch=False):
+    if batch or status != 'open':
+        require_closed(status)
+
+
+def reserve_run(saved, reservation, *, batch):
+    # Validation can take long enough for another window to save or become
+    # dirty. Recheck and reserve as one operation with editor registration.
+    key = saved['workflowId']
+    with workflow_service.lock_workflow_files():
+        _, _, body, _ = _find_workflow(key)
+        if saved['revision'] != _revision(body):
+            raise CanvasMcpError(409, '已保存的工作流版本已变化，请重新读取画布。', 'stale_revision')
+        require_runnable(workflow_occupancy.status_locked(key), batch=batch)
+        try:
+            reservation.enter_context(workflow_service.reserve_run_locked(key))
+        except workflow_service.WorkflowIdentityConflict as error:
+            raise CanvasMcpError(409, str(error), 'workflow_running') from error
+
+
 def _encode_document(document):
     try:
         return json.dumps(document, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode('utf-8')
@@ -414,6 +434,10 @@ def save_saved_workflow(workflow_id, expected_revision, document, *, owner_lists
         storage_service.assert_storage_writable()
         with workflow_service.lock_workflow_files():
             if not run_output:
+                try:
+                    workflow_service.require_idle_locked(workflow_id)
+                except workflow_service.WorkflowIdentityConflict as error:
+                    raise CanvasMcpError(409, str(error), 'workflow_running') from error
                 require_closed(workflow_occupancy.status_locked(workflow_id))
             name, path, body, current = _find_workflow(workflow_id)
             if expected_revision != _revision(body):

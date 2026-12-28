@@ -578,7 +578,11 @@ def create_mcp_server(port: int | LocalTarget, token: str) -> MCPServer:
     async def run_workflow(workflowId: str, revision: str, nodeIds: NodeIds | None = None,
                            targetNodeId: str | None = None, groupId: str | None = None,
                            targetNodeIds: NodeIds | None = None) -> dict[str, Any]:
-        """Run a saved workflow, only nodeIds or groupId, or up to targetNodeId or targetNodeIds including their upstream nodes. Poll get_workflow_run for the result."""
+        """Run a saved workflow, only nodeIds or groupId, or up to targetNodeId or targetNodeIds including their upstream nodes.
+
+        Save pending editor changes first. Clean tabs may stay open. While running, avoid edits and duplicate
+        launches. Poll get_workflow_run for the result or use stop_workflow to stop the run.
+        """
         return await call('run_workflow', workflowId=workflowId, revision=revision,
                           **run_scope(nodeIds, targetNodeId, groupId, targetNodeIds))
 
