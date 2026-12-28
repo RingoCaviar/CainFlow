@@ -148,7 +148,6 @@ test('Web edits a reference, saves its original and restores downstream pixels a
     await run(t, 'inline', async ({ evaluate, waitFor, send }, calls) => {
         await waitFor(complete);
         await waitFor(preview);
-        await waitFor(saved);
         await evaluate('window.before = true');
         await send('Page.reload');
         await waitFor('!window.before && window.__cainflowAppReady');
@@ -159,6 +158,22 @@ test('Web edits a reference, saves its original and restores downstream pixels a
         assert.deepEqual(await evaluate(`media.getImageAssetBlob('${key}').then(async blob=>Array.from(new Uint8Array(await blob.arrayBuffer())))`), [...blue]);
         assert.deepEqual(await evaluate('originals.getHistory().then(entries=>entries.map(e=>e.image))'), ['data:image/png;base64,' + blue.toString('base64')]);
         assert.deepEqual(calls, ['POST']);
+    });
+});
+
+test('Web preserves failed acquisition on immediate reload without persisting a signed link', async t => {
+    await run(t, 'acquire', async ({ evaluate, waitFor, send }, calls) => {
+        await waitFor(failed);
+        await evaluate('window.before = true');
+        await send('Page.reload');
+        await waitFor('!window.before && window.__cainflowAppReady');
+        await evaluate(state);
+        const graph = await evaluate('graph()');
+        const node = graph.nodes.find(n => n.id === 'gen');
+        assert.equal(node.concurrentRequestStatus.requests[0].recovery, 'acquire');
+        assert.equal(node.mediaResult.publish, false);
+        assert.doesNotMatch(JSON.stringify(graph), /image-example-test|sig=hidden/);
+        assert.deepEqual(calls, ['POST', 'GET']);
     });
 });
 

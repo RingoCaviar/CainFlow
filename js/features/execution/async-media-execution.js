@@ -827,7 +827,8 @@ export function createAsyncMediaExecutionApi({
                 taskNode = { ...node, data: { ...node.data, mediaTaskBinding: task } };
                 if (collectOnly) {
                     node.data.imageTaskId = imageTaskId;
-                    onNodeResultUpdated(id);
+                    if (mediaTransport?.direct) await onNodeResultUpdated(id, { commitMediaTask: true });
+                    else onNodeResultUpdated(id);
                     scheduleSave();
                 } else {
                     const createStatus = extractAsyncImageStatus(createResult) || 'submitted';
@@ -851,7 +852,8 @@ export function createAsyncMediaExecutionApi({
                         ${createProgress !== '' ? `<div>进度：${escapeHtml(String(createProgress))}</div>` : ''}
                         <div style="margin-top:6px;color:var(--text-dim);">创建完成后将继续自动轮询图片状态。</div>
                     `;
-                    onNodeResultUpdated(id);
+                    if (mediaTransport?.direct) await onNodeResultUpdated(id, { commitMediaTask: true });
+                    else onNodeResultUpdated(id);
                     scheduleSave();
                     updateAsyncImageGenerationStatus(
                         id,
@@ -1129,7 +1131,7 @@ export function createAsyncMediaExecutionApi({
             const task = node.data.mediaTaskBinding;
             const newlyDelivered = task?.localTaskId && task.publication !== 'completed';
             publishTask(node, safeFinalResult.videoAssetKey);
-            if (mediaTransport?.direct) await onNodeResultUpdated(node.id, { commitVideoTask: true });
+            if (mediaTransport?.direct) await onNodeResultUpdated(node.id, { commitMediaTask: true });
             if (newlyDelivered && task.assetId) recordModelDelivery(modelCfg, apiCfg);
             scheduleSave();
             return safeFinalResult;
@@ -1289,7 +1291,7 @@ export function createAsyncMediaExecutionApi({
                 // A previous output remains viewable, but its ID cannot identify this submission.
                 node.data.videoId = '';
                 const message = interruptTask(node);
-                if (mediaTransport?.direct) await onNodeResultUpdated(id, { commitVideoTask: true });
+                if (mediaTransport?.direct) await onNodeResultUpdated(id, { commitMediaTask: true });
                 throw Object.assign(new Error(message, { cause: error }), {
                     delivery, failureCategory: error.failureCategory, modelApiFailure: true
                 });
@@ -1322,7 +1324,7 @@ export function createAsyncMediaExecutionApi({
                 });
             }
             scheduleSave();
-            if (mediaTransport?.direct) await onNodeResultUpdated(id, { commitVideoTask: true });
+            if (mediaTransport?.direct) await onNodeResultUpdated(id, { commitMediaTask: true });
             else onNodeResultUpdated(id);
             updateVideoGenerationStatus(
                 id,
@@ -1384,7 +1386,7 @@ export function createAsyncMediaExecutionApi({
             publishTask(node, results[index]?.videoAssetKey, task);
         }
         node.isSucceeded = true;
-        if (mediaTransport?.direct) await onNodeResultUpdated(id, { commitVideoTask: true });
+        if (mediaTransport?.direct) await onNodeResultUpdated(id, { commitMediaTask: true });
         if (results.length === generationCount && results.every(result => result.videoAssetKey)) {
             recordModelDelivery(modelCfg, apiCfg);
         }

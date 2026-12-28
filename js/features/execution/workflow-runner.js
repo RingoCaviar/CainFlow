@@ -266,6 +266,7 @@ export function createWorkflowRunnerApi({
     onNodeRunStateChange = () => {},
     onRunStateChanged = () => {},
     generationRevisionApi = null,
+    commitImageAttempt,
     waitForPendingImageAssetSaves = async () => {},
     focusCanvasNode = () => {},
     onWorkflowFailures = () => {}
@@ -2469,6 +2470,8 @@ export function createWorkflowRunnerApi({
         } catch (error) {
             generationRevisionApi?.completeAttempt(token, { succeeded: false });
             throw error;
+        } finally {
+            if (commitImageAttempt && node.type === 'ImageGenerate') await commitImageAttempt(node.id);
         }
     }
 
