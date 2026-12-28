@@ -100,7 +100,7 @@ test('Agent and manual runs share scoped originals, history and delivery', async
         document.querySelector('#source .image-first-empty-action').click();
     })()`);
     const resultCount = 'originals.getHistoryCount()';
-    const complete = 'document.querySelector("#gen-run-status").textContent==="完成"';
+    const complete = 'document.querySelector("#gen-run-status").textContent==="完成" && document.querySelector("#btn-stop").disabled';
     await waitFor('document.querySelector("[data-file-import-name]").textContent==="selected.png"');
     await evaluate(runWorkflowShortcut);
     await waitFor(complete);
@@ -129,9 +129,13 @@ test('Agent and manual runs share scoped originals, history and delivery', async
     assert.deepEqual(projection, ['海报', false, false, 'data:image/png;base64,' + png, '']);
     await evaluate('window.denied=true');
     await waitFor('!document.querySelector("[data-file-import-recover]").hidden');
+    // Revocation replaces the preview with a summary. Let the queued card resize
+    // finish before Agent captures the canvas revision for this run.
+    await evaluate('new Promise(resolve => requestAnimationFrame(resolve))');
     await chat(app,'运行当前工作流');
     await waitFor('document.querySelector("#error-modal-msg").textContent.includes("重新定位")');
     await app.click('#modal-error .btn-primary');
+    await waitFor('document.querySelector("#btn-stop").disabled');
     assert.equal(await evaluate('[...document.querySelectorAll("#setting-canvas-mcp-enabled")].filter(e=>e.getClientRects().length).length'), 0);
     await switchToOther(app);
     await chat(app, '运行节点 @图片[gen]');
