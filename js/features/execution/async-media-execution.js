@@ -1129,6 +1129,7 @@ export function createAsyncMediaExecutionApi({
             const task = node.data.mediaTaskBinding;
             const newlyDelivered = task?.localTaskId && task.publication !== 'completed';
             publishTask(node, safeFinalResult.videoAssetKey);
+            if (mediaTransport?.direct) await onNodeResultUpdated(node.id, { commitVideoTask: true });
             if (newlyDelivered && task.assetId) recordModelDelivery(modelCfg, apiCfg);
             scheduleSave();
             return safeFinalResult;
@@ -1280,7 +1281,7 @@ export function createAsyncMediaExecutionApi({
                     videoId,
                     responseStatus: response.status
                 };
-            }, { nodeType: 'VideoGenerate' }).catch(error => {
+            }, { nodeType: 'VideoGenerate' }).catch(async error => {
                 if (!receivedSuccess && !isUncertainDelivery(error)) throw error;
                 // A broken bridge or unreadable acknowledgement may hide a billable job.
                 const delivery = receivedSuccess ? 'response_received' : error.delivery;
@@ -1288,6 +1289,7 @@ export function createAsyncMediaExecutionApi({
                 // A previous output remains viewable, but its ID cannot identify this submission.
                 node.data.videoId = '';
                 const message = interruptTask(node);
+                if (mediaTransport?.direct) await onNodeResultUpdated(id, { commitVideoTask: true });
                 throw Object.assign(new Error(message, { cause: error }), {
                     delivery, failureCategory: error.failureCategory, modelApiFailure: true
                 });
@@ -1320,7 +1322,8 @@ export function createAsyncMediaExecutionApi({
                 });
             }
             scheduleSave();
-            onNodeResultUpdated(id);
+            if (mediaTransport?.direct) await onNodeResultUpdated(id, { commitVideoTask: true });
+            else onNodeResultUpdated(id);
             updateVideoGenerationStatus(
                 id,
                 generationCount > 1
@@ -1381,6 +1384,7 @@ export function createAsyncMediaExecutionApi({
             publishTask(node, results[index]?.videoAssetKey, task);
         }
         node.isSucceeded = true;
+        if (mediaTransport?.direct) await onNodeResultUpdated(id, { commitVideoTask: true });
         if (results.length === generationCount && results.every(result => result.videoAssetKey)) {
             recordModelDelivery(modelCfg, apiCfg);
         }

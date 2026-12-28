@@ -2109,7 +2109,7 @@ export function createWorkflowRuntimeManager({
                     throw new Error('商品参考图已改变，或节点设置已更新，请根据当前画布重新执行。');
                 }
             },
-            onNodeResultUpdated: (nodeId, { progressOnly = false, downstreamImageResults = false } = {}) => {
+            onNodeResultUpdated: (nodeId, { progressOnly = false, downstreamImageResults = false, commitVideoTask = false } = {}) => {
                 const runtimeNode = runtimeState.nodes.get(nodeId);
                 if (progressOnly) {
                     const visibleNode = state.nodes.get(nodeId);
@@ -2124,7 +2124,17 @@ export function createWorkflowRuntimeManager({
                     publishedCommerceSettings.set(nodeId, clonePlainValue(runtimeNode.data?.commerceImageSet));
                 }
                 syncRuntimeNodeSnapshot(context, nodeId, { applyToCanvas: false });
-                void syncVisibleNodeResult({ workflowId, workflowName }, nodeId, context);
+                const projected = syncVisibleNodeResult({ workflowId, workflowName }, nodeId, context);
+                if (commitVideoTask && mediaTransport?.direct && runtimeNode?.type === 'VideoGenerate') {
+                    // A page may reload as soon as downstream media is visible. Do not
+                    // leave the task identity or its published asset in the debounce queue.
+                    return projected.then(async () => {
+                        const saved = await getWorkflowManagerApi().flushAutosave([workflowId]);
+                        if (saved.results.some(item => item.status !== 'committed')) {
+                            throw new Error('视频任务未能写入工作流。请保留当前页面并重试保存，避免重复提交。');
+                        }
+                    });
+                }
                 if (downstreamImageResults) {
                     const downstreamIds = new Set(runtimeState.connections
                         .filter(connection => connection.from.nodeId === nodeId && connection.from.port === 'image')

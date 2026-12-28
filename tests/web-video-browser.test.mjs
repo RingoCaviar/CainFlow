@@ -95,6 +95,9 @@ async function startSite(t, app) {
         if (req.url.endsWith('/content')) {
             return res.writeHead(200, {'Content-Type':'video/webm'}).end(video);
         }
+        if (mode.queued && req.method === 'GET') {
+            mode.firstPoll ??= app.evaluate('movie().then(n => n?.mediaTaskBinding?.remoteTaskId)');
+        }
         const status = req.method === 'POST' || mode.queued ? 'queued' : 'completed';
         const video_url = mode.expired ? 'http://127.0.0.1:' + server.address().port + '/temporary?token=expired' : undefined;
         res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(mode.missing ? {} : { id:'job-15', status, video_url }));
@@ -160,6 +163,7 @@ test('Web resumes the same video only after a fresh grant', async t => withSite(
     await evaluate(runWorkflowShortcut);
 
     await waitFor('movie().then(n => n?.mediaTaskBinding?.counts?.poll > 0)');
+    assert.equal(await mode.firstPoll, 'job-15');
     await click('#btn-stop');
     await waitFor('movie().then(n=>n?.mediaTaskBinding?.localStatus==="interrupted")');
     const saved = await evaluate('movie()');
@@ -187,6 +191,8 @@ test('Web resumes the same video only after a fresh grant', async t => withSite(
     await click('#movie-resume-video');
     await waitFor('movie().then(n=>n.mediaTaskBinding?.publication==="completed")');
     await waitFor('document.querySelector("#movie-response a")?.href.startsWith("blob:")');
+    // Publication now precedes the end of the resume run. The next command needs an idle canvas.
+    await waitFor('document.querySelector("#btn-stop").disabled');
     const asset = await evaluate('movie()');
     assert.equal(asset.mediaTaskBinding.remoteTaskId, 'job-15');
     assert.equal(asset.mediaTaskBinding.localTaskId, saved.mediaTaskBinding.localTaskId);
