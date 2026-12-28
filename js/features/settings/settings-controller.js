@@ -135,16 +135,17 @@ export function createSettingsControllerApi(options) {
     }
 
     return {
+        revokeProviderAccess: ctx.providerSession?.revoke,
         openModelSettings: target => navigateToModelSettings(target),
         importProviders: (storage, key) => importProviderSession(storage, key, modelSettingsApi.getProviderModelListUrl),
         initProxyPanel: proxyNetworkSettingsApi.initProxyPanel,
         checkNetworkConnectivity: proxyNetworkSettingsApi.checkNetworkConnectivity,
         checkNetworkProxyMismatch: proxyNetworkSettingsApi.checkNetworkProxyMismatch,
-        syncProxyToServer: proxyNetworkSettingsApi.syncProxyToServer,
+        syncProxyToServer: ctx.providerSession ? async () => false : proxyNetworkSettingsApi.syncProxyToServer,
         renderProviders: () => setup?.render(),
         renderModels: () => setup?.render(),
         playNotificationSound: generalSettingsApi.playNotificationSound,
-        renderGeneralSettings: generalSettingsApi.renderGeneralSettings,
+        renderGeneralSettings: ctx.providerSession ? () => {} : generalSettingsApi.renderGeneralSettings,
         updateImageSaveWarnings: generalSettingsApi.updateImageSaveWarnings,
         updateAllNodeModelDropdowns: modelSettingsApi.updateAllNodeModelDropdowns,
         updateCacheUsage: generalSettingsApi.updateCacheUsage,

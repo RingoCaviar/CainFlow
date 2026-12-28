@@ -32,7 +32,7 @@ function modelReferences(node, doc) {
     return refs;
 }
 
-export function createSettingsRemoval({ state, documentRef: doc, saveState, showToast }, store, refresh) {
+export function createSettingsRemoval({ state, documentRef: doc, saveState, showToast, providerSession, localStorageRef }, store, refresh) {
     const menu = doc.getElementById('provider-manage');
     const bar = doc.getElementById('provider-batch');
     const selected = new Set();
@@ -128,12 +128,13 @@ export function createSettingsRemoval({ state, documentRef: doc, saveState, show
                     owners.get(entry.to) === entry.providerId) };
             }
             try {
-                if (!await saveAuthorizedSettings(saveState)) throw new Error('save_failed');
+                if (!await saveAuthorizedSettings(saveState, providerSession ? localStorageRef : undefined)) throw new Error('save_failed');
             } catch {
                 Object.assign(state, old);
                 showToast('删除未能保存，已保留原配置。', 'error');
                 return;
             }
+            for (const id of removed) providerSession?.revoke(id);
             reset();
             refresh();
         } finally {

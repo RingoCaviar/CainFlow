@@ -246,9 +246,9 @@ export async function commitCutover(state, plan, bridge, save, replacement = '',
     return repairs;
 }
 
-export async function saveAuthorizedSettings(saveState) {
-    const rollbackTo = diskStorage.getItem('nodeflow_ai_state');
+export async function saveAuthorizedSettings(saveState, storage = diskStorage) {
+    const rollbackTo = storage.getItem('nodeflow_ai_state');
     if (!saveState()) return false;
-    await diskStorage.waitForKey('nodeflow_ai_state', { rollbackTo });
+    await storage.waitForKey('nodeflow_ai_state', { rollbackTo });
     return true;
 }

@@ -2686,6 +2686,7 @@ function refreshVideoGenerateNodes() {
 }
 
 settingsFeature = createSettingsFeature({
+    localServices: !web,
     appVersion: APP_VERSION,
     githubRepo: GITHUB_REPO,
     state,
@@ -2827,6 +2828,7 @@ uiFeature = createUiFeature({
 function initFeatureModules() {
     if (web) {
         workflowManagerApi.initWorkflow();
+        settingsFeature.initSettingsFeature();
         helpPanelApi.initHelpPanel();
         getPromptLibraryApi().initPromptLibrary();
         getBlueprintApi().init();

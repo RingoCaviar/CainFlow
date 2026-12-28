@@ -1,4 +1,5 @@
 import { createHttpBridge } from '../model-api/index.js';
+import { clearWebModelGrants } from './provider-import.js';
 import { onModelDelivery } from '../execution/model-runtime.js';
 import { addProviderModels, protocolControl, providerModels, renderProviderModels, updateProviderStatus } from './provider-models.js';
 import { revealSettingsContent } from './settings-navigation.js';
@@ -30,7 +31,10 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
     const { state, documentRef: doc, providersList, modelsList } = ctx;
     const panel = doc.getElementById('provider-connection');
     const detail = panel.closest('.provider-detail');
-    const bridge = createHttpBridge(ctx.fetchImpl);
+    const session = ctx.providerSession;
+    const bridge = session ? null : createHttpBridge(ctx.fetchImpl);
+    const storage = session ? ctx.localStorageRef : undefined;
+    const connected = provider => !!catalogOf(provider) && (!session || session.active(provider));
     onModelDelivery(({ id, providerId, success }) => {
         const row = state.models.find(m => m.id === id && m.providerId === providerId);
         const site = state.providers.find(p => p.id === providerId);
@@ -95,7 +99,7 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
     function queue(write) {
         writing++;
         pending = pending.then(write).catch(() => {
-            message('保存失败，请检查本机存储后重试。');
+            message(session ? '保存失败，请检查浏览器存储并重新填写密钥。' : '保存失败，请检查本机存储后重试。');
             return false;
         }).finally(() => writing--);
         return pending;
@@ -112,7 +116,7 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
             queue(async () => {
                 try {
                     state[field] = next;
-                    if (!await saveAuthorizedSettings(ctx.saveState)) throw new Error('storage');
+                    if (!await saveAuthorizedSettings(ctx.saveState, storage)) throw new Error('storage');
                 } catch {
                     if (state[field] === next) state[field] = previous;
                     ctx.showToast('排序未能保存，请重试。', 'error');
@@ -153,30 +157,35 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         if (!catalog || plan.batches[0].targets.some(t => new URL(t.url).origin !== new URL(provider.endpoint).origin)) {
             throw new Error('invalid_target');
         }
-        await commitCutover(next, plan, bridge, async () => {
+        const authorization = session?.prepare(provider, key ? key.value.trim() : '');
+        if (session && key) key.value = '';
+        await commitCutover(next, plan, authorization?.bridge ?? bridge, async () => {
             const previous = { providers: state.providers, models: state.models, modelMigration: state.modelMigration };
             Object.assign(state, next);
             try {
-                if (!await saveAuthorizedSettings(ctx.saveState)) throw new Error('storage');
+                if (!await saveAuthorizedSettings(ctx.saveState, storage)) throw new Error('storage');
                 return true;
             } catch (error) {
                 Object.assign(state, previous);
                 throw error;
             }
-        }, key, { guided: true, atomic: true });
+        }, session ? '' : key, { guided: true, atomic: true });
+        authorization?.commit();
         models.updateAllNodeModelDropdowns();
     }
 
     function saveConnection() {
         if (!editing) return pending;
         const id = store.activeProviderId;
-        const { endpoint, name, apikey } = draft;
+        const { endpoint, name } = draft;
+        const input = panel.querySelector('[data-field=apikey]');
+        const apikey = session ? (input.value.trim() ? input : null) : draft.apikey;
         if (!/^https?:\/\//i.test(endpoint) || !URL.canParse(endpoint) || /[?#\\\s]/.test(endpoint) ||
             new URL(endpoint).username || new URL(endpoint).password) {
             message('请填写完整的 HTTP 或 HTTPS 服务地址。');
             return Promise.resolve(false);
         }
-        if (!apikey && (!catalogOf(current()) || current().endpoint !== endpoint)) {
+        if (!apikey && (!connected(current()) || current().endpoint !== endpoint)) {
             message('请为此地址填写 API 密钥。');
             return Promise.resolve(false);
         }
@@ -220,7 +229,7 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
     }
 
     function renderConnection(provider) {
-        const ready = !!catalogOf(provider);
+        const ready = connected(provider);
         editing = editing || !ready;
         if (editing && !draft) draft = { endpoint: provider?.endpoint || '', name: provider?.name || '', apikey: '' };
         panel.innerHTML = `
@@ -242,6 +251,7 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
                     </div>
                 </div>
             </div>
+            ${session ? '<p>密钥只在当前页面有效。刷新或更换服务地址后，请重新填写。保存时不会发送请求。</p>' : ''}
             <output role="alert"></output>
             </section>
             <div class="provider-section-header provider-model-tools">
@@ -251,6 +261,10 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
                     <button class="btn btn-secondary btn-sm" id="btn-add-model">手动添加</button>
                 </div>
             </div>`;
+        if (session) {
+            panel.querySelector('.provider-key .provider-controls').remove();
+            panel.querySelector('.card-btn-fetch-models').remove();
+        }
         for (const input of panel.querySelectorAll('input')) {
             const field = input.dataset.field;
             input.dataset.id = store.activeProviderId;
@@ -261,10 +275,19 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
                 input.oninput = () => {
                     revision++;
                     if (field === 'endpoint' && draft.endpoint !== input.value.trim()) {
+                        if (session) {
+                            session.revoke(store.activeProviderId);
+                            if (catalogOf(provider)) {
+                                provider.modelAccess = { targets: [] };
+                                clearWebModelGrants(state.models, provider.id);
+                                updateProviderStatus(modelsList, state.models, provider);
+                                models.updateAllNodeModelDropdowns();
+                            }
+                        }
                         draft.apikey = '';
                         panel.querySelector('[data-field=apikey]').value = '';
                     }
-                    draft[field] = input.value.trim();
+                    if (!session || field !== 'apikey') draft[field] = input.value.trim();
                 };
                 input.onblur = saveConnection;
             }
@@ -274,14 +297,16 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
             renderConnection(provider);
             panel.querySelector('[data-field=apikey]').focus();
         };
+        panel.querySelector('#btn-add-model').onclick = () => manual(store.activeProviderId);
+        if (session) return;
         panel.querySelector('.key-reveal').onclick = () => panel.querySelector('[data-field=apikey]').type === 'text'
             ? renderConnection(provider) : reveal(provider, false).catch(() => message('密钥读取失败'));
         panel.querySelector('.key-copy').onclick = () => reveal(provider, true).catch(() => message('无法访问剪贴板'));
         panel.querySelector('.card-btn-fetch-models').onclick = () => fetchList(store.activeProviderId);
-        panel.querySelector('#btn-add-model').onclick = () => manual(store.activeProviderId);
     }
 
     async function fetchList(id) {
+        if (session) return;
         if (await saveConnection() && id === current()?.id && !editing) await models.fetchProviderModels(id);
     }
 
@@ -302,6 +327,11 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
                 focusModel(id);
             },
             change(group, replacement, task) {
+                if (session && !connected(current())) {
+                    message('请先为当前地址填写 API 密钥。');
+                    renderModels();
+                    return;
+                }
                 const ids = new Set(group.rows.map(row => row.id));
                 // Keep the edited card in place even when its capabilities were interleaved on import.
                 const rows = proposedRows || state.models;
@@ -426,7 +456,8 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         }
         modelsList.replaceChildren();
         if (!current() && !editing) {
-            panel.textContent = '添加供应商，填写服务地址和 API 密钥。';
+            panel.textContent = session ? '添加供应商，填写服务地址和 API 密钥。网页密钥只在本页有效，刷新后需重新填写。' :
+                '添加供应商，填写服务地址和 API 密钥。';
             return;
         }
         renderConnection(current());

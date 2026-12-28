@@ -39,7 +39,12 @@ export async function withSite(prefix, run) {
         };
         const waitFor = async expression => {
             for (let i = 0; i < 150; i++) {
-                if (await evaluate(expression)) return;
+                try {
+                    if (await evaluate(expression)) return;
+                } catch (error) {
+                    // A reload may invalidate the old execution context during this poll.
+                    if (!/Inspected target navigated|Execution context was destroyed|Cannot find context/.test(error.message)) throw error;
+                }
                 await pause(100);
             }
             assert.fail((await evaluate('window.__cainflowBootstrapError')) || expression);

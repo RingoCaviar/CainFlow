@@ -4,7 +4,7 @@ import { confirmAction } from './app-dialogs.js';
  * 负责主界面各类面板与按钮的事件装配，是通用 UI 行为的集中控制器。
  */
 import { normalizeModelConfig, normalizeProviderType } from '../execution/provider-request-utils.js';
-import { boundProviderModels, splitProviderModels } from '../settings/provider-import.js';
+import { boundProviderModels, splitProviderModels, webProviderConfiguration, clearWebModelGrants } from '../settings/provider-import.js';
 import {
     createConfigArchiveBlob,
     jsonEntry,
@@ -624,6 +624,7 @@ export function createUiControllerApi({
     function normalizeProviders(providers) {
         if (!Array.isArray(providers)) throw new Error('配置文件缺少 providers 数组');
 
+        if (windowRef?.__cainflowRuntime?.target === 'web') return providers.map(webProviderConfiguration);
         return providers.map((provider, index) => ({
             id: String(provider?.id || `prov_import_${index + 1}`),
             name: typeof provider?.name === 'string' && provider.name.trim() ? provider.name.trim() : `导入供应商 ${index + 1}`,
@@ -705,6 +706,13 @@ export function createUiControllerApi({
                 : importedPromptLibrary);
         }
         if (finalSelection.providers) {
+            if (windowRef?.__cainflowRuntime?.target === 'web') {
+                const replaced = importMode === CONFIG_IMPORT_MODES.append ? importedProviders : state.providers;
+                for (const provider of replaced) {
+                    settingsControllerApi.revokeProviderAccess(provider.id);
+                    clearWebModelGrants(nextModels, provider.id);
+                }
+            }
             state.providers = nextProviders;
         }
         if (finalSelection.providers || finalSelection.models) {

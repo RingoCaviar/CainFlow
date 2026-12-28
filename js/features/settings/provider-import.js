@@ -11,6 +11,24 @@ function validEndpoint(site) {
     return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
 }
 
+// A Web session never inherits a gateway credential or another page's grants.
+export function webProviderConfiguration(provider, index) {
+    const id = String(provider?.id || `prov_import_${index + 1}`);
+    const endpoint = typeof provider?.endpoint === 'string' && validEndpoint(provider) ? provider.endpoint : '';
+    const name = typeof provider?.name === 'string' && provider.name.trim() ? provider.name.trim() : `导入供应商 ${index + 1}`;
+    return { id, endpoint, name, type: normalizeProviderType(provider?.type, provider),
+        autoComplete: provider?.autoComplete !== false, modelAccess: { targets: [] },
+        connectionVersion: Number.isSafeInteger(provider?.connectionVersion) ? provider.connectionVersion : 0 };
+}
+
+export function clearWebModelGrants(models, providerId) {
+    for (const model of models) {
+        for (const [id, binding] of Object.entries(model.modelApi?.bindings ?? {})) {
+            if (!providerId || providerId === id) delete binding.authorization;
+        }
+    }
+}
+
 function equivalentProtocol(row, provider, binding) {
     if (row.protocolVariant || row.protocolOverrides || row.variant || row.profileId) return '';
     const protocolId = row.taskType === 'chat' ? chat.get(row.protocol) : row.protocol;

@@ -3,7 +3,7 @@ import { confirmAction } from '../ui/app-dialogs.js';
  * 负责工作流项目的导入导出与恢复加载，是前端项目 IO 的统一入口。
  */
 import { normalizeModelConfig, normalizeProviderType } from '../execution/provider-request-utils.js';
-import { boundProviderModels, splitProviderModels } from '../settings/provider-import.js';
+import { boundProviderModels, splitProviderModels, webProviderConfiguration, clearWebModelGrants } from '../settings/provider-import.js';
 import { normalizeNodeDefaults } from '../../core/state.js';
 import { readWorkflowJson } from '../workflow/workflow-json.js';
 import {
@@ -221,9 +221,10 @@ export function createProjectIoApi({
             }
             const data = migrateLegacyWorkflowData(JSON.parse(raw));
             if (data.providers) {
-                state.providers = data.providers.map(normalizeStoredProvider);
+                state.providers = data.providers.map(localServices ? normalizeStoredProvider : webProviderConfiguration);
             }
             state.models = normalizeStoredModels(data.models, state.providers);
+            if (!localServices) clearWebModelGrants(state.models);
             state.modelLibrary = data.modelLibrary;
             state.modelMigration = data.modelMigration;
             state.nodeDefaults = normalizeNodeDefaults(data.nodeDefaults);

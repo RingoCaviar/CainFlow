@@ -336,6 +336,10 @@
     "tests/workflow-json.test.mjs": {"tier": "fast", "groups": ["workflow"], "sources": ["js/features/workflow/workflow-json.js", "js/features/workflow/file-import.js"]},
     "tests/workflow-json-browser.test.mjs": {"tier": "browser", "groups": ["workflow"], "sources": ["js/features/workflow/workflow-json.js", "js/features/workflow/workflow-manager.js", "js/features/persistence/project-io.js", "js/app/bootstrap/project-io-bootstrap.js", "js/app/bootstrap-impl.js", "js/nodes/node-lifecycle.js", "js/nodes/node-serializer.js"]},
     "tests/web-runtime-browser.test.mjs": {"tier": "browser", "groups": ["ui"], "sources": ["web.html", "js/app/web-config.js", "tests/fixtures/web-runtime.html"]},
+    "tests/web-provider-browser.test.mjs": {
+      "tier": "browser", "groups": ["ui", "settings"],
+      "sources": ["js/app/web-bootstrap.js", "js/app/bootstrap/settings-bootstrap.js", "js/features/settings/settings-context.js", "js/features/settings/settings-controller.js", "js/features/settings/provider-workspace.js", "js/features/settings/model-cutover.js", "js/features/settings/provider-import.js", "js/features/settings/settings-removal.js", "js/features/persistence/project-io.js", "js/features/ui/ui-controller.js", "js/features/model-api/index.js", "js/features/model-api/transport/web-authorization.js"]
+    },
     "tests/web-draft-browser.test.mjs": {"tier": "browser", "groups": ["ui", "workflow"], "sources": ["web.html", "js/app/web-config.js", "js/app/web-bootstrap.js", "js/app/bootstrap-impl.js", "js/app/bootstrap/project-io-bootstrap.js", "js/app/create-app-context.js", "js/features/app/startup-controller.js", "js/features/persistence/project-io.js", "js/features/workflow/workflow-manager.js", "js/services/web-documents.js", "js/services/storage-documents.js", "js/features/ui/node-picker.js", "js/features/ui/context-menu-controller.js", "js/features/ui/command-palette.js"]},
     "tests/cache-usage-media-distribution.test.mjs": {"tier": "browser", "groups": ["media"]},
     "tests/camera-control-state.test.mjs": {"tier": "fast", "groups": ["nodes"]},

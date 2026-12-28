@@ -1,5 +1,6 @@
 import { createSettingsModalApi } from '../../features/settings/settings-modal.js';
 import { createSettingsControllerApi } from '../../features/settings/settings-controller.js';
+import { webProviderSession } from '../../features/model-api/index.js';
 import { loadProtocols } from '../../features/execution/protocols/index.js';
 
 export function createProtocolRegistryRefreshHandler({
@@ -18,6 +19,7 @@ export function createProtocolRegistryRefreshHandler({
  * Creates the settings feature bootstrap wiring without leaking setup details into the main app bootstrap.
  */
 export function createSettingsFeature({
+    localServices = true,
     appVersion,
     githubRepo,
     state,
@@ -53,6 +55,7 @@ export function createSettingsFeature({
     let protocolsLoadPromise = null;
 
     const settingsControllerApi = createSettingsControllerApi({
+        providerSession: localServices ? null : webProviderSession,
         appVersion,
         githubRepo,
         state,
@@ -119,6 +122,7 @@ export function createSettingsFeature({
         settingsModal,
         onOpen: () => {
             settingsControllerApi.renderProviders();
+            if (!localServices) return;
             settingsControllerApi.renderGeneralSettings();
             settingsControllerApi.initProxyPanel();
             refreshProtocolConsumersAfterLoad();
@@ -126,8 +130,12 @@ export function createSettingsFeature({
     });
 
     function initSettingsFeature() {
+        if (!localServices) {
+            for (const tab of settingsModal.querySelectorAll('.modal-tab-btn:not([data-tab=api])')) tab.remove();
+            documentRef.getElementById('btn-api-settings-help')?.remove();
+        }
         settingsControllerApi.initSettingsUI({ settingsModalApi });
-        refreshProtocolConsumersAfterLoad();
+        if (localServices) refreshProtocolConsumersAfterLoad();
     }
 
     return {

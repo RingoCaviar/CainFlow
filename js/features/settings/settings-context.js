@@ -2,6 +2,7 @@
  * Centralizes settings dependencies, DOM references, constants, and mutable UI state.
  */
 export function createSettingsContext({
+    providerSession = null,
     appVersion,
     githubRepo,
     state,
@@ -37,6 +38,7 @@ export function createSettingsContext({
     localStorageRef.removeItem('cainflow_network_proxy_mismatch_dismissed');
 
     const ctx = {
+        providerSession,
         appVersion,
         githubRepo,
         state,
