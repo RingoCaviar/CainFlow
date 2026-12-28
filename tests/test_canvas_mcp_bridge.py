@@ -410,10 +410,13 @@ class CanvasMcpServiceTests(unittest.TestCase):
             path = Path(config.DATA_DIR) / 'reference.txt'
             path.write_text('reference', encoding='utf-8')
             kit = asset_kit()
-            entry = kit.add(path=str(path), name='Reference', group='Group', tags=['tag', str(path)])['entry']
+            # Keep the absolute path tag under the metadata limit even in nested worktrees.
+            path_tag = '/private/fixture/reference.txt'
+            entry = kit.add(path=str(path), name='Reference', group='Group', tags=['tag', path_tag])['entry']
             page = self.call(port, 'list_asset_kit', {'query': 'tag', 'group': 'Group'})
             self.assertEqual(page['entries'][0]['id'], entry['id'])
             self.assertEqual(page['entries'][0]['tags'], ['tag'])
+            self.assertNotIn(path_tag, json.dumps(page))
             self.assertNotIn(str(path), json.dumps(page))
             created = self.call(port, 'create_workflow', {'name': 'Asset destination'})
             scope = {key: created[key] for key in ('workflowId', 'revision')}
