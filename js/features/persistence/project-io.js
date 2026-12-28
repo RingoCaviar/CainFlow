@@ -5,19 +5,18 @@ import { confirmAction } from '../ui/app-dialogs.js';
 import { normalizeModelConfig, normalizeProviderType } from '../execution/provider-request-utils.js';
 import { boundProviderModels, splitProviderModels } from '../settings/provider-import.js';
 import { normalizeNodeDefaults } from '../../core/state.js';
-import { cleanupElementResources } from '../../core/common-utils.js';
+import { readWorkflowJson } from '../workflow/workflow-json.js';
 import {
     buildWorkflowModelWarningMessage,
     resolveWorkflowModelReferences
 } from './workflow-model-resolver.js';
 import { migrateLegacyWorkflowData } from './legacy-node-migration.js';
 import { normalizeWorkspaceMode } from '../ui/workspace-mode-controller.js';
-import { createSelectionApi } from '../../canvas/selection.js';
 
 export function createProjectIoApi({
     state,
     localServices = true,
-    selectionApi = createSelectionApi({ state }),
+    replaceCanvas,
     storageKey,
     nodeSerializer,
     localStorageRef = localStorage,
@@ -37,12 +36,10 @@ export function createProjectIoApi({
     applyCanvasUiSetting = () => {},
     applyWorkflowSidebarWidth = () => {},
     applyWorkspaceMode = () => {},
-    clearImageAssets = null,
     clearOrphanedNodeAssets = async () => true,
     clearOrphanedImageImportAssets = async () => true,
     trimHistoryCache = async () => true,
     cleanupRecoverableNodeAssetCache = null,
-    clearUndoStack = () => {},
     updateCacheUsage = () => {},
     beginMediaRestoreBatch = () => {},
     endMediaRestoreBatch = () => {},
@@ -148,20 +145,25 @@ export function createProjectIoApi({
         return splitProviderModels(rows, providers).models;
     }
 
-    function exportWorkflow() {
+    async function exportWorkflow() {
         try {
             const data = nodeSerializer.buildWorkflowExport('1.3');
             const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const a = documentRef.createElement('a');
-            a.href = url;
             const time = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-            a.download = `CainFlow_Project_${time}.json`;
-            a.style.display = 'none';
-            documentRef.body?.appendChild(a);
-            a.click();
-            a.remove?.();
-            setTimeout(() => URL.revokeObjectURL(url), 0);
+            const filename = `CainFlow_Project_${time}.json`;
+            if (localServices && windowRef.__cainflowDesktop?.saveFile) {
+                if (!await windowRef.__cainflowDesktop.saveFile(filename, blob.type, blob)) return;
+            } else {
+                const url = URL.createObjectURL(blob);
+                const a = documentRef.createElement('a');
+                a.href = url;
+                a.download = filename;
+                a.style.display = 'none';
+                documentRef.body?.appendChild(a);
+                a.click();
+                a.remove?.();
+                setTimeout(() => URL.revokeObjectURL(url), 0);
+            }
             showToast('工作流已导出，API 供应商、模型配置与图片原始数据不会写入文件', 'success');
         } catch (e) {
             showToast('导出失败: ' + e.message, 'error');
@@ -172,91 +174,27 @@ export function createProjectIoApi({
         const reader = new FileReader();
         reader.onload = async (event) => {
             try {
-                const importedData = migrateLegacyWorkflowData(JSON.parse(event.target.result));
-                if (!importedData.nodes || !Array.isArray(importedData.nodes)) {
-                    throw new Error('无效的 CainFlow 项目文件格式');
-                }
-
+                const importedData = migrateLegacyWorkflowData(readWorkflowJson(event.target.result));
                 if (!await confirmAction({ documentRef, title: '导入工作流', message: '导入将覆盖当前画布节点和连线，当前 API 供应商与模型配置会保留。', confirmLabel: '覆盖画布', danger: true })) {
                     return;
                 }
 
-                const currentState = JSON.parse(localStorageRef.getItem(storageKey) || '{}');
                 const modelResolution = resolveWorkflowModelReferences(importedData, state);
                 const warningMessage = buildWorkflowModelWarningMessage(modelResolution);
                 if (warningMessage && !await confirmAction({ documentRef, title: '导入警告', message: warningMessage, confirmLabel: '继续导入' })) {
                     return;
                 }
 
-                const mergedData = {
-                    canvas: importedData.canvas || currentState.canvas || { x: 0, y: 0, zoom: 1 },
-                    nodes: modelResolution.nodes || [],
-                    connections: importedData.connections || [],
-                    groups: Array.isArray(importedData.groups) ? importedData.groups : [],
-                    notes: Array.isArray(importedData.notes) ? importedData.notes : [],
-                    providers: state.providers,
-                    models: boundProviderModels(state.models, state.providers),
-                    modelLibrary: state.modelLibrary,
-                    modelMigration: state.modelMigration,
-                    nodeDefaults: normalizeNodeDefaults(currentState.nodeDefaults || state.nodeDefaults),
-                    themeId: currentState.themeId !== undefined
-                        ? currentState.themeId
-                        : (currentState.themeMode !== undefined ? currentState.themeMode : state.themeId),
-                    notificationsEnabled: currentState.notificationsEnabled !== undefined ? currentState.notificationsEnabled : state.notificationsEnabled,
-                    notificationVolume: currentState.notificationVolume !== undefined ? currentState.notificationVolume : state.notificationVolume,
-                    autoRetry: currentState.autoRetry !== undefined ? currentState.autoRetry : state.autoRetry,
-                    maxRetries: currentState.maxRetries !== undefined ? currentState.maxRetries : state.maxRetries,
-                    concurrentRequestMode: currentState.concurrentRequestMode !== undefined ? currentState.concurrentRequestMode : state.concurrentRequestMode,
-                    imageAutoResizeEnabled: currentState.imageAutoResizeEnabled !== undefined ? currentState.imageAutoResizeEnabled : state.imageAutoResizeEnabled,
-                    imageSaveUsePromptFilename: currentState.imageSaveUsePromptFilename !== undefined ? currentState.imageSaveUsePromptFilename : state.imageSaveUsePromptFilename,
-                    imageMaxPixels: currentState.imageMaxPixels !== undefined ? currentState.imageMaxPixels : state.imageMaxPixels,
-                    connectionLineType: currentState.connectionLineType !== undefined ? currentState.connectionLineType : state.connectionLineType,
-                    toolbarPinned: currentState.toolbarPinned !== undefined ? currentState.toolbarPinned : state.toolbarPinned,
-                    canvasGpuAccelerationEnabled: currentState.canvasGpuAccelerationEnabled !== undefined
-                        ? currentState.canvasGpuAccelerationEnabled : state.canvasGpuAccelerationEnabled !== false,
-                    sidebarPinned: currentState.sidebarPinned !== undefined ? currentState.sidebarPinned : state.sidebarPinned,
-                    panelMotionFollowsSystem: currentState.panelMotionFollowsSystem ?? state.panelMotionFollowsSystem,
-                    globalAnimationEnabled: currentState.globalAnimationEnabled !== undefined
-                        ? currentState.globalAnimationEnabled
-                        : (currentState.connectionFlowAnimationEnabled !== undefined ? currentState.connectionFlowAnimationEnabled : state.globalAnimationEnabled),
-                    connectionFlowAnimationEnabled: currentState.globalAnimationEnabled !== undefined
-                        ? currentState.globalAnimationEnabled
-                        : (currentState.connectionFlowAnimationEnabled !== undefined ? currentState.connectionFlowAnimationEnabled : state.globalAnimationEnabled),
-                    canvasRender: currentState.canvasRender !== undefined ? currentState.canvasRender : state.canvasRender,
-                    proxy: currentState.proxy !== undefined ? currentState.proxy : state.proxy,
-                    requestTimeoutEnabled: currentState.requestTimeoutEnabled !== undefined ? currentState.requestTimeoutEnabled : state.requestTimeoutEnabled,
-                    requestTimeoutSeconds: currentState.requestTimeoutSeconds !== undefined ? currentState.requestTimeoutSeconds : state.requestTimeoutSeconds,
-                    videoRequestTimeoutEnabled: currentState.videoRequestTimeoutEnabled !== undefined ? currentState.videoRequestTimeoutEnabled : state.videoRequestTimeoutEnabled,
-                    videoRequestTimeoutSeconds: currentState.videoRequestTimeoutSeconds !== undefined ? currentState.videoRequestTimeoutSeconds : state.videoRequestTimeoutSeconds,
-                    autoCheckUpdatesOnLoad: currentState.autoCheckUpdatesOnLoad !== undefined ? currentState.autoCheckUpdatesOnLoad : state.autoCheckUpdatesOnLoad,
-                    historyGridCols: currentState.historyGridCols !== undefined ? currentState.historyGridCols : state.historyGridCols,
-                    workflowSidebarWidth: currentState.workflowSidebarWidth !== undefined ? currentState.workflowSidebarWidth : state.workflowSidebarWidth
-                };
-
-                localStorageRef.setItem(storageKey, JSON.stringify(mergedData));
-
-                clearUndoStack();
-                if (clearImageAssets) {
-                    await clearImageAssets({ preserveHistory: true });
-                    updateCacheUsage();
-                }
-                state.connections = [];
-                for (const [, node] of state.nodes) {
-                    cleanupElementResources(node.el);
-                    node.el.remove();
-                }
-                state.nodes.clear();
-                selectionApi.reset();
-
+                if (!await replaceCanvas(importedData, modelResolution)) throw new Error('无法切换画布');
                 const remapText = modelResolution.remappedModels.length > 0
                     ? `，已自动匹配 ${modelResolution.remappedModels.length} 个模型引用`
                     : '';
-                showToast(`导入成功，当前 API 设置已保留${remapText}，正在重新加载...`, 'success');
-                setTimeout(() => windowRef.location.reload(), 800);
+                showToast(`导入成功，当前 API 设置已保留${remapText}`, 'success');
             } catch (err) {
                 showToast('导入失败: ' + err.message, 'error');
             }
         };
+        reader.onerror = () => showToast('读取工作流失败，当前画布已保留', 'error');
         reader.readAsText(file);
     }
 

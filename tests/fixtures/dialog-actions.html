@@ -27,11 +27,11 @@ try {
     let imports = 0;
     const importState = { nodes: new Map(), providers: [], models: [], canvasGpuAccelerationEnabled: false };
     let savedSettings = {};
-    let mergedSettings;
     const api = createProjectIoApi({ state: importState,
         storageKey: 'test-import', nodeSerializer: {}, selectionApi: { reset: noop },
-        localStorageRef: { getItem: () => JSON.stringify(savedSettings), setItem: (_key, value) => { imports++; mergedSettings = JSON.parse(value); } }, windowRef: { location: { reload: noop } }, getHandle: noop, addLog: noop, addNode: noop,
+        localStorageRef: { getItem: () => JSON.stringify(savedSettings), setItem: () => { throw new Error("Import must not overwrite saved preferences"); } }, windowRef: { location: { reload: noop } }, getHandle: noop, addLog: noop, addNode: noop,
         applyHistoryGridCols: noop, connectionProjectionMaintenance: {}, updatePortStyles: noop,
+        replaceCanvas: async graph => { imports++; Object.assign(importState, graph); return true; },
         viewportApi: {}, showToast: noop, activateRestoredWorkflowState: async () => {} });
     const beginImport = data => {
         const body = JSON.stringify({ nodes: [], connections: [], ...data });
@@ -55,7 +55,7 @@ try {
         for (const imported of [undefined, true]) {
             const completed = beginImport({ canvasGpuAccelerationEnabled: imported });
             decide('confirm'); await completed;
-            result.gpuImportPreferences.push(mergedSettings.canvasGpuAccelerationEnabled);
+            result.gpuImportPreferences.push(savedSettings.canvasGpuAccelerationEnabled ?? importState.canvasGpuAccelerationEnabled);
         }
     }
 } catch (error) { result.error = error.stack || String(error); }

@@ -1112,8 +1112,8 @@ function fitNodeToContent(nodeId, options) {
 }
 
 // ===== 节点创建 =====
-function addNode(type, x, y, restoreData, silent = false) {
-    const id = getNodeLifecycleApi().addNode(type, x, y, restoreData, silent);
+function addNode(type, x, y, restoreData, silent = false, connections) {
+    const id = getNodeLifecycleApi().addNode(type, x, y, restoreData, silent, connections);
     if (id && !restoreData && !silent && state.nodes.get(id)?.parameterRoot) selectionApi.setSelection([id]);
     return id;
 }
@@ -1273,6 +1273,13 @@ async function runWorkflow(runInput = null, {
     waitForCompletion = false, retainResults, configurationSnapshot, validateBeforeRun, resumeNodeId = null,
     captureTextResults = false, commercePanelRun, validateExecutionPlan
 } = {}) {
+    const unsupported = Array.from(state.nodes.values()).find(node => node.unavailableRecord);
+    if (unsupported) {
+        const message = `当前版本无法运行节点「${unsupported.type}」，可编辑画布或导出工作流。`;
+        if (waitForCompletion || validateBeforeRun) throw new Error(message);
+        showToast(message, 'warning');
+        return false;
+    }
     if (web) {
         showToast(runtime.originalsDirectory
             ? '网页预览目前支持编辑草稿，暂未开放运行。'
@@ -2735,7 +2742,7 @@ projectIoFeature = createProjectIoFeature({
     localServices: !web,
     registry,
     state,
-    selectionApi,
+    replaceCanvas: (...args) => workflowManagerApi.replaceImportedCanvas(...args),
     storageKey: STORAGE_KEY,
     localStorageRef: diskStorage,
     nodeSerializer,
@@ -2758,14 +2765,10 @@ projectIoFeature = createProjectIoFeature({
         : workflowManagerApi.activateRestoredWorkflowState(restored, {
             loadSavedWorkflow: name => (web ? workflowServices.loadWorkflowFromFile : loadWorkflowFromFile)(name, { fresh: true })
         }),
-    clearImageAssets,
     clearOrphanedNodeAssets,
     clearOrphanedImageImportAssets,
     trimHistoryCache,
     cleanupRecoverableNodeAssetCache,
-    clearUndoStack: () => {
-        getSessionManagerApi().clearUndoStack();
-    },
     updateCacheUsage: () => settingsControllerApi?.updateCacheUsage(),
     beginMediaRestoreBatch,
     endMediaRestoreBatch,

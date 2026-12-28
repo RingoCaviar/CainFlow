@@ -2282,7 +2282,8 @@ export function createWorkflowRuntimeManager({
         runtimeState.canvas.y = data.canvas.y;
         runtimeState.canvas.zoom = data.canvas.zoom;
         for (const nodeData of data.nodes) {
-            const created = runtimeNodeLifecycleApi.addNode(nodeData.type, nodeData.x, nodeData.y, nodeData, true);
+            const created = runtimeNodeLifecycleApi.addNode(nodeData.type, nodeData.x, nodeData.y, nodeData, true,
+                editorPreparation ? data.connections : undefined);
             if (!created) throw new Error(`无法准备工作流节点：${nodeData.type}（${nodeData.id}）`);
         }
         data.connections.forEach((connection) => {

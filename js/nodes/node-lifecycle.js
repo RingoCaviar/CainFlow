@@ -1396,14 +1396,32 @@ export function createNodeLifecycleApi({
         });
     }
 
-    function addNode(type, x, y, restoreData, silent = false) {
+    function unavailableConfig(type, id, connections) {
+        function ports(side) {
+            const result = new Map();
+            for (const edge of connections) {
+                const endpoint = edge?.[side];
+                if (endpoint?.nodeId !== id || !/^[\p{L}\p{N}_:.-]+$/u.test(endpoint.port)) continue;
+                const portType = /^[a-z]+$/i.test(edge.type) ? edge.type : 'text';
+                result.set(endpoint.port, { name: endpoint.port, label: endpoint.port, type: portType });
+            }
+            return [...result.values()];
+        }
+        return { ...nodeConfigs.Text, cssClass: 'node-unavailable', title: type + '（不可运行）',
+            inputs: ports('to'), outputs: ports('from') };
+    }
+
+    function addNode(type, x, y, restoreData, silent = false, connections) {
         if (type === 'ImageSave' && !restoreData?.id) {
             showToast('保存节点已弃用，生成的图片和视频会自动保存', 'info');
             return null;
         }
         if (!silent) pushHistory();
         const normalizedType = normalizeNodeType(type);
-        const config = nodeConfigs[normalizedType];
+        // Only editor restores pass the graph. Execution and new-node creation still reject unknown types.
+        const registered = Object.hasOwn(nodeConfigs, normalizedType);
+        const config = registered ? nodeConfigs[normalizedType]
+            : restoreData?.id && Array.isArray(connections) ? unavailableConfig(normalizedType, restoreData.id, connections) : null;
         if (!config) {
             if (!silent) showToast(`未注册的节点类型：${normalizedType}`, 'error', 5000);
             return null;
@@ -1916,6 +1934,22 @@ export function createNodeLifecycleApi({
             nodeData.data.fixed = true;
         }
         syncNodeExecutionModeDom(nodeData);
+        if (!registered) {
+            nodeData.unavailableRecord = structuredClone(restoreData);
+            const body = el.querySelector('.node-body');
+            body.textContent = '当前版本不能运行此节点。原参数和连线会随工作流导出。';
+            const field = ['prompt', 'text'].find(key => typeof restoreData[key] === 'string');
+            if (field) {
+                const input = documentRef.createElement('textarea');
+                input.value = restoreData[field];
+                input.setAttribute('aria-label', field === 'prompt' ? '提示词' : '文本');
+                input.addEventListener('input', () => {
+                    nodeData.unavailableRecord[field] = input.value;
+                    scheduleSave();
+                });
+                body.append(input);
+            }
+        }
         state.nodes.set(id, nodeData);
         if (originalFile) {
             nodeData.importMode = 'original';

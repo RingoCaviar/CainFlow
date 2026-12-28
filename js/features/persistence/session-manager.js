@@ -725,7 +725,7 @@ export function createSessionManagerApi({
             state.connections = [];
 
             for (const nodeData of snapshot.nodes || []) {
-                addNode(nodeData.type, nodeData.x, nodeData.y, nodeData, true);
+                addNode(nodeData.type, nodeData.x, nodeData.y, nodeData, true, snapshot.connections || []);
             }
             if (snapshot.connections?.length) state.connections = snapshot.connections;
 

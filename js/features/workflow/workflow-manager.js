@@ -3,7 +3,7 @@ import { beginCanvasLoad } from '../ui/canvas-load-state.js';
 import { getNodeMediaOperationId } from '../media/workflow-media-operation.js';
 import { createWorkflowAutosave } from './workflow-autosave.js';
 import { createWorkflowOccupancy } from './workflow-occupancy.js';
-import { projectFileImportForShare } from './file-import.js';
+import { shareWorkflowJson } from './workflow-json.js';
 /**
  * 负责工作流文件管理，包括列表渲染、保存、加载、删除与校验提示。
  */
@@ -2434,9 +2434,9 @@ export function createWorkflowManagerApi({
     }
 
     function prepareWorkflowExport(workflowData) {
-        const exported = stripInlineImagesFromWorkflowData(workflowData);
-        if (Array.isArray(exported?.nodes)) exported.nodes = exported.nodes.map(projectFileImportForShare);
-        return exported;
+        // Save As has already allocated a new identity for retained media.
+        const { workflowId, mediaOwnershipRevision } = workflowData;
+        return { ...shareWorkflowJson(stripInlineImagesFromWorkflowData(workflowData)), workflowId, mediaOwnershipRevision };
     }
 
     function hasCurrentCanvasContent() {
@@ -3234,7 +3234,10 @@ export function createWorkflowManagerApi({
             }
 
             if (modelResolution.nodes?.length) {
-                for (const nodeData of modelResolution.nodes) addNode(nodeData.type, nodeData.x, nodeData.y, nodeData, true);
+                for (const nodeData of modelResolution.nodes) {
+                    const id = addNode(nodeData.type, nodeData.x, nodeData.y, nodeData, true, data.connections || []);
+                    if (!id && options.importing) throw new Error('无法恢复节点：' + nodeData.id);
+                }
             }
 
             if (data.connections?.length) {
@@ -3278,6 +3281,22 @@ export function createWorkflowManagerApi({
         if (!restoreMode) scheduleOpenWorkflowAssetCleanup({ includeCanvas: true });
         if (saveSession) scheduleSave();
         return true;
+    }
+
+    async function replaceImportedCanvas(data, modelResolution) {
+        if (state.isRunning || isWorkflowRunning(getActiveWorkflowTab())) throw new Error('请先停止工作流');
+        const previous = getWorkflowPayload();
+        try {
+            return await applyWorkflowData(data, {
+                preparedView: { data, modelResolution }, importing: true, restoreMode: true
+            });
+        } catch (error) {
+            await applyWorkflowData(previous, {
+                preparedView: { data: previous, modelResolution: { nodes: previous.nodes } },
+                saveSession: false, restoreMode: true
+            });
+            throw error;
+        }
     }
 
     async function openWorkflow(name, { reloadFromFile = false, isCurrent, expectedWorkflowId } = {}) {
@@ -3372,7 +3391,7 @@ export function createWorkflowManagerApi({
             }
             const persistExport = async ({ data }) => {
                 const exportBlob = new Blob([JSON.stringify(prepareWorkflowExport(data), null, 2)], { type: 'application/json' });
-                if (windowRef.__cainflowDesktop?.saveFile) {
+                if (windowRef.__cainflowRuntime?.target !== 'web' && windowRef.__cainflowDesktop?.saveFile) {
                     const destination = await windowRef.__cainflowDesktop.saveFile(fileName, exportBlob.type, exportBlob);
                     if (!destination) return false;
                 } else if (typeof windowRef.showSaveFilePicker === 'function') {
@@ -3905,6 +3924,7 @@ export function createWorkflowManagerApi({
 
     return {
         applyWorkflowSidebarWidth,
+        replaceImportedCanvas,
         restoreDraft: data => applyWorkflowData(data, { saveSession: false, restoreMode: true }),
         activateRestoredWorkflowState: async (...args) => {
             const result = await occupancy.duringOpen(async reserve => {

@@ -1,5 +1,6 @@
 import { normalizeVisualStyleDetailLevel } from '../features/visual-style/visual-style.js';
-import { isOriginalFileImport, projectFileImportForShare, stripOriginalFileCopies } from '../features/workflow/file-import.js';
+import { shareWorkflowJson } from '../features/workflow/workflow-json.js';
+import { isOriginalFileImport, stripOriginalFileCopies } from '../features/workflow/file-import.js';
 /**
  * 负责节点与连接的序列化和反序列化，为保存、导入、撤销和工作流复制提供数据结构转换。
  */
@@ -64,6 +65,10 @@ export function createNodeSerializer({ state, documentRef }) {
                 enabled: getNodeExecutionMode(node) !== 'disabled',
                 lastDuration: node.lastDuration || null
             };
+            if (node.unavailableRecord) {
+                nodes.push({ ...structuredClone(node.unavailableRecord), ...serialized, customTitle: node.customTitle || undefined });
+                continue;
+            }
             if (node.isSucceeded === true && hasNodeReusableResult(node)) serialized.isSucceeded = true;
             if (node.data?.thinking) serialized.thinking = JSON.parse(JSON.stringify(node.data.thinking));
             if (node.data?.modelDrafts) serialized.modelDrafts = structuredClone(node.data.modelDrafts);
@@ -402,14 +407,14 @@ export function createNodeSerializer({ state, documentRef }) {
     }
 
     function buildWorkflowExport(version = '1.3') {
-        return {
+        return shareWorkflowJson({
             canvas: { x: state.canvas.x, y: state.canvas.y, zoom: state.canvas.zoom },
-            nodes: serializeNodes().map(projectFileImportForShare),
+            nodes: serializeNodes(),
             connections: state.connections.map(serializeConnection),
             groups: serializeGroups(),
             notes: serializeNotes(),
             version
-        };
+        });
     }
 
     return {
