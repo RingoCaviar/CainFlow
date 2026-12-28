@@ -84,6 +84,7 @@ test('Web Save As exports the active named graph and ignores a late desktop brid
         await app.evaluate(`document.activeElement.value='Exchange';document.activeElement.dispatchEvent(
             new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}))`);
         await app.waitFor('document.querySelector("#toolbar-workflow-name").textContent === "Exchange"');
+        await app.waitFor('document.querySelector("#workflow-name-dialog").classList.contains("hidden")');
         await exchange(app, legacy, 'named graph');
         await app.evaluate(`window.__cainflowDesktop = { saveFile: () => {window.desktopCalled = true;} };
             window.showSaveFilePicker = async () => ({createWritable: async () => ({
