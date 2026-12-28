@@ -889,6 +889,7 @@ registry.imageFirstCanvasApi = createImageFirstCanvas({
     cancelCommerceImageSet,
     removeCommerceScene,
     readReferenceAsset: getImageAsset,
+    readCommerceAsset: web ? indexedDbApi.getImageAssetBlob : null,
     referenceImageCatalog,
     pickCommerceStyleReference: async (target, { signal } = {}) => {
         const workflowId = workflowManagerApi.getActiveWorkflowId();
@@ -1235,6 +1236,8 @@ async function removeCommerceScene(nodeId, shotId) {
     return true;
 }
 
+const missingOriginalsMessage = '站点原件目录不可写，已停用生成。请检查浏览器存储权限和可用空间，保存草稿后重新打开。';
+
 function getCanvasRunScopePreview(runInput) {
     const execution = getExecutionCoreApi();
     let message = '';
@@ -1249,6 +1252,8 @@ function getCanvasRunScopePreview(runInput) {
         if (plan && prepared.includedAutoSaveNodeIds.length) resolveExecutionPlan(prepared);
         if (plan) {
             const workflowId = workflowManagerApi.getActiveWorkflowId();
+            if (web && !runtime.originalsDirectory) throw new Error(missingOriginalsMessage);
+            if (web) runtime.execution.validate({ state, plan });
             const runnableIds = plan.executionOrder.filter(id => state.nodes.get(id)?.enabled !== false);
             const overlap = getWorkflowRuntimeManagerApi().getPlanOverlapNodeIds({ workflowId }, runnableIds);
             if (overlap.length) message = `此范围内有 ${overlap.length} 个节点仍在运行。`;
@@ -1284,7 +1289,8 @@ async function runWorkflow(runInput = null, {
         return false;
     }
     if (web && !runtime.originalsDirectory) {
-        showToast('站点原件目录不可写，已停用生成。请检查浏览器存储权限和可用空间，保存草稿后重新打开。', 'warning');
+        if (waitForCompletion || validateBeforeRun) throw new Error(missingOriginalsMessage);
+        showToast(missingOriginalsMessage, 'warning');
         return false;
     }
     if (web) {
@@ -1327,8 +1333,7 @@ async function runWorkflow(runInput = null, {
         await waitForPendingImageImports();
         // Site permissions or quota can change while this page stays open.
         if (web && !await runtime.verifyOriginalsDirectory()) {
-            showToast('站点原件目录不可写，已停用生成。请检查浏览器存储权限和可用空间。', 'warning');
-            return stopped;
+            throw new Error(missingOriginalsMessage);
         }
         if (startSignal.aborted) return stopped;
         if (workflowManagerApi.getActiveWorkflowId() !== effectiveRequestedWorkflowId) {

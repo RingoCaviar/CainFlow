@@ -850,7 +850,7 @@ const PRODUCT_ANALYSIS_INSTRUCTIONS = [
 ].join('\n');
 
 function requestCommerceJson({
-    settings, references, models, providers, fetchRef, signal, systemPrompt, message,
+    settings, references, models, providers, fetchRef, signal, chatTransport, systemPrompt, message,
     responseError, validate, shot, runRequest = (_request, execute) => execute()
 }) {
     const { model, providerId } = creativeSelection(models, 'chat', settings.plannerModelId, settings.plannerProviderId);
@@ -862,7 +862,7 @@ function requestCommerceJson({
         media: references.map(url => ({ type: 'image', url }))
     });
     return runRequest(request, async onObserved => {
-        const completion = await requestChatCompletion(request, { fetchRef, signal });
+        const completion = await requestChatCompletion(request, { fetchRef, signal, transport: chatTransport });
         onObserved?.(completion);
         const { text: reply } = completion;
         signal?.throwIfAborted();

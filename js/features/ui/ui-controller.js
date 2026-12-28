@@ -63,6 +63,7 @@ export function createUiControllerApi({
     desktopRef = typeof globalThis !== 'undefined' ? globalThis.__cainflowDesktop : null,
     locationRef = location
 }) {
+    const web = windowRef?.__cainflowRuntime?.target === 'web';
     const CONFIG_SECTION_KEYS = ['providers', 'models', 'settings', 'prompts', 'workflows'];
     const CONFIG_IMPORT_MODES = {
         replace: 'replace',
@@ -75,9 +76,9 @@ export function createUiControllerApi({
         return {
             providers: raw.providers !== false,
             models: raw.models !== false,
-            settings: raw.settings !== false,
+            settings: !web && raw.settings !== false,
             prompts: raw.prompts !== false,
-            workflows: raw.workflows !== false
+            workflows: !web && raw.workflows !== false
         };
     }
 
@@ -114,12 +115,14 @@ export function createUiControllerApi({
     }
 
     function getConfigModalHint(mode) {
+        if (web) return '网页端支持供应商、模型和提示词库。通用设置仅适用于本机应用，工作流请通过项目包或 JSON 单独传输。';
         return mode === 'import'
             ? '可选择只导入供应商、模型、通用设置、提示词库或工作流数据，也可任意组合。'
             : '可选择导出全部配置，或只导出供应商 / 模型 / 通用设置 / 提示词库 / 工作流数据中的任意组合。';
     }
 
     function getConfigModalFileHint(mode) {
+        if (web) return '网页端不导入或导出 API 密钥和连接授权。';
         return mode === 'import'
             ? '支持新版 ZIP 配置包，也兼容旧版 JSON 配置；导入时会按所选范围处理。'
             : '导出的 ZIP 会按数据类型分目录保存，包含 API 密钥时请妥善保管。';
@@ -136,6 +139,14 @@ export function createUiControllerApi({
         const importModeAppend = documentRef.getElementById('config-import-mode-append');
         const fileInput = documentRef.getElementById('input-config-file');
 
+        if (web) {
+            for (const section of ['settings', 'workflows']) {
+                const input = documentRef.getElementById('config-export-' + section);
+                input.checked = false;
+                input.disabled = true;
+                input.setAttribute('aria-describedby', 'config-modal-hint');
+            }
+        }
         title.textContent = getConfigModalTitle(mode);
         actionBtn.textContent = getConfigModalActionText(mode);
         hint.textContent = getConfigModalHint(mode);
@@ -574,11 +585,14 @@ export function createUiControllerApi({
 
         if (selection.providers) {
             includedSections.push('providers');
-            entries.push(jsonEntry('providers/providers.json', state.providers.map((provider) => ({ ...provider }))));
+            entries.push(jsonEntry('providers/providers.json', web ? state.providers.map(webProviderConfiguration) : state.providers));
         }
         if (selection.models) {
             includedSections.push('models');
-            entries.push(jsonEntry('models/models.json', boundProviderModels(state.models, state.providers).map((model) => ({ ...model }))));
+            const models = boundProviderModels(state.models, state.providers);
+            const exported = web ? structuredClone(models) : models;
+            if (web) clearWebModelGrants(exported);
+            entries.push(jsonEntry('models/models.json', exported));
         }
         if (selection.settings) {
             includedSections.push('settings');
@@ -624,7 +638,7 @@ export function createUiControllerApi({
     function normalizeProviders(providers) {
         if (!Array.isArray(providers)) throw new Error('配置文件缺少 providers 数组');
 
-        if (windowRef?.__cainflowRuntime?.target === 'web') return providers.map(webProviderConfiguration);
+        if (web) return providers.map(webProviderConfiguration);
         return providers.map((provider, index) => ({
             id: String(provider?.id || `prov_import_${index + 1}`),
             name: typeof provider?.name === 'string' && provider.name.trim() ? provider.name.trim() : `导入供应商 ${index + 1}`,
@@ -706,7 +720,7 @@ export function createUiControllerApi({
                 : importedPromptLibrary);
         }
         if (finalSelection.providers) {
-            if (windowRef?.__cainflowRuntime?.target === 'web') {
+            if (web) {
                 const replaced = importMode === CONFIG_IMPORT_MODES.append ? importedProviders : state.providers;
                 for (const provider of replaced) {
                     settingsControllerApi.revokeProviderAccess(provider.id);
@@ -796,7 +810,7 @@ export function createUiControllerApi({
             const time = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
             const filename = `CainFlow_Config_${time}.zip`;
 
-            if (desktopRef?.saveFile) {
+            if (!web && desktopRef?.saveFile) {
                 const destination = await desktopRef.saveFile(filename, blob.type, blob);
                 if (!destination) return;
                 showToast('配置 ZIP 已保存，请妥善保管文件（包含 API 密钥）', 'success', 5000);
@@ -813,7 +827,7 @@ export function createUiControllerApi({
             link.click();
             link.remove?.();
             setTimeout(() => URL.revokeObjectURL(url), 0);
-            showToast('配置 ZIP 已导出，请妥善保管文件（包含 API 密钥）', 'success', 5000);
+            showToast(web ? '已开始下载配置 ZIP，不含 API 密钥和连接授权。' : '配置 ZIP 已导出，请妥善保管文件（包含 API 密钥）', 'success', 5000);
         } catch (error) {
             showToast('导出配置失败: ' + error.message, 'error');
         }
@@ -1072,6 +1086,7 @@ export function createUiControllerApi({
         });
 
         documentRef.getElementById('btn-factory-reset')?.addEventListener('click', async () => {
+            if (web) return;
             const confirmed = await confirmAction({
                 documentRef, title: '恢复出厂设置', confirmLabel: '恢复出厂设置', danger: true,
                 message: '这将清空硬盘中的画布、API 配置和历史媒体，并清理当前浏览器站点数据。',

@@ -816,6 +816,15 @@ body:is(.toolbar-pinned, .toolbar-peek-active, .toolbar-controls-active) #main-l
     --node-parameter-dock-top: var(--toolbar-height, 48px);
 }
 
+@media (max-height: 360px) and (max-width: 560px) {
+    /* Keep the dock scrollable beside notices when the toolbar wraps. */
+    body:has(#main-layout > .image-parameter-panel.is-docked[data-node-type="ECommerceImageSet"]:not([hidden])) #toast-container {
+        inset-inline: 4px auto;
+        max-width: 42vw;
+        max-height: min(25dvh, calc(100dvh - var(--floating-notices-top-offset) - var(--node-parameter-dock-header-height) - 4px));
+    }
+}
+
 @media (max-height: 360px) {
     #main-layout > .image-parameter-panel.is-docked[data-node-type="ECommerceImageSet"] {
         /* Let the actions scroll into view when the toolbar and footer leave too little room. */

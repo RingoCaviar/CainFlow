@@ -37,7 +37,7 @@ async function buildZipArchive(entries, windowRef, signal) {
 export async function saveZipArchive(filename, readEntries, { windowRef = window, documentRef = document, signal } = {}) {
     signal?.throwIfAborted();
     const resolvedFilename = resolveSaveFilename(filename, { mime: 'application/zip', fallbackExtension: '.zip' });
-    const desktop = windowRef.__cainflowDesktop;
+    const desktop = windowRef.__cainflowRuntime?.target === 'web' ? null : windowRef.__cainflowDesktop;
     let handle;
     if (!desktop?.saveFile && typeof windowRef.showSaveFilePicker === 'function') {
         // The browser picker must open within the export click's user activation.

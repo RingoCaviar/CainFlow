@@ -27,12 +27,16 @@ async function mountCanvas(shellPath) {
     document.documentElement.dataset.canvasLoadState = 'loading';
     document.documentElement.style.setProperty('--app-version', JSON.stringify(APP_VERSION_NUMBER));
     content.querySelectorAll('[data-app-version-text]').forEach(label => { label.textContent = APP_VERSION; });
-    const unavailable = ['btn-toggle-cache', 'btn-hard-reload'];
-    for (const id of unavailable) {
+    const unavailable = {
+        'btn-toggle-cache': '网页缓存受浏览器管理，暂不支持在此清理。',
+        'btn-hard-reload': '网页端不提供强制刷新，请先保存修改，再使用浏览器刷新。',
+        'btn-factory-reset': '恢复出厂设置仅适用于本机应用。'
+    };
+    for (const [id, reason] of Object.entries(unavailable)) {
         const button = content.getElementById(id);
         if (!button) continue;
         button.disabled = true;
-        button.title = '网页预览暂不支持此功能';
+        button.title = reason;
     }
     content.getElementById('toolbar-workflow-name').textContent = '网页草稿';
     content.getElementById('toolbar-workflow-status').textContent = '保存在此浏览器';

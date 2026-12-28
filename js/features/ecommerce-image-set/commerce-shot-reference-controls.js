@@ -6,13 +6,13 @@ import { describeCanvasImageSlot } from '../media/reference-image-catalog.js';
 const shared = '*';
 const keysFor = (settings, type) => settings.shotReferences?.[type] || [];
 
-export function describeCommerceReferenceMedia(entry) {
+export function describeCommerceReferenceMedia(entry, local = true) {
     if (entry.missing) return null;
     if (entry.image) return { imageUrl: entry.image, previewUrl: entry.image };
     const candidate = entry.bindingId ? describeCanvasImageSlot(entry.source, entry.connection.from.port, entry.index)
         : { assetKey: entry.assetKey };
     if (candidate && entry.bindingId) candidate.connectionId = entry.connection.id || entry.bindingId;
-    if (candidate && !candidate.previewUrl && candidate.legacyAssetIndex === undefined && candidate.assetKey?.startsWith('media:')) {
+    if (local && candidate && !candidate.previewUrl && candidate.legacyAssetIndex === undefined && candidate.assetKey?.startsWith('media:')) {
         candidate.previewUrl = `/api/storage/assets/${encodeURIComponent(candidate.assetKey)}`;
     }
     return candidate;
@@ -190,15 +190,15 @@ export function createCommerceShotReferenceControls({ documentRef, node, getSett
             item.entry = entry;
             item.row.dataset.commerceReferenceSource = entry.bindingId ? 'connection' : 'selection';
             item.row.dataset.commerceReferenceKey = entry.bindingId || entry.assetKey;
-            const media = describeCommerceReferenceMedia(entry);
+            const media = describeCommerceReferenceMedia(entry, documentRef.defaultView?.__cainflowRuntime?.target !== 'web');
             const previous = item.media;
             item.media = media;
             if (media?.previewUrl) {
                 if (item.image.getAttribute('src') !== media.previewUrl) item.image.src = media.previewUrl;
-            } else if (!media || previous?.sourceId !== media.sourceId || previous?.previewUrl) {
+            } else if (!media || !previous || previous.assetKey !== media.assetKey || previous.sourceId !== media.sourceId || previous.previewUrl) {
                 item.image.removeAttribute('src');
                 if (media && catalog) void catalog.readThumbnail(media).catch(() => '').then(url => {
-                    if (lifetime.signal.aborted || rows.get(id) !== item || item.media?.sourceId !== media.sourceId) return;
+                    if (lifetime.signal.aborted || rows.get(id) !== item || item.media?.assetKey !== media.assetKey || item.media?.sourceId !== media.sourceId) return;
                     if (url) item.image.src = url;
                     else setStatus(`${entry.label}无法显示，请检查原图。`);
                 });

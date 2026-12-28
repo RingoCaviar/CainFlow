@@ -6,7 +6,7 @@ const scopes = { all: '全套', gallery: '主副图', detail: '详情图' };
 const assetUrl = key => `/api/storage/assets/${encodeURIComponent(key)}`;
 const imageExtension = mime => getImageExtension(`data:${(mime || '').split(';')[0].trim().toLowerCase()};`);
 
-export function openCommerceImageSetExport({ manifest, previousManifest, initialVersion = 'current', documentRef, opener, onClose }) {
+export function openCommerceImageSetExport({ manifest, readCommerceAsset, previousManifest, initialVersion = 'current', documentRef, opener, onClose }) {
     const windowRef = documentRef.defaultView;
     const startsWithPrevious = initialVersion === 'previous' && Boolean(previousManifest);
     const dialog = documentRef.createElement('dialog');
@@ -115,11 +115,21 @@ export function openCommerceImageSetExport({ manifest, previousManifest, initial
         if (!saving) close();
     }
 
+    async function readAsset(key, method) {
+        if (!readCommerceAsset) return windowRef.fetch(assetUrl(key), { method, cache: 'no-store', signal });
+        const blob = await readCommerceAsset(key);
+        signal.throwIfAborted();
+        if (!blob?.size) return new Response(null, { status: 404 });
+        return new Response(method === 'HEAD' ? null : blob, {
+            headers: { 'Content-Type': blob.type, 'Content-Length': String(blob.size) }
+        });
+    }
+
     async function checkAssets() {
         const keys = new Set([...manifest.rows, ...(previousManifest?.rows || [])].map(row => row.assetKey).filter(Boolean));
         await Promise.all([...keys].map(async key => {
             try {
-                const response = await windowRef.fetch(assetUrl(key), { method: 'HEAD', cache: 'no-store', signal });
+                const response = await readAsset(key, 'HEAD');
                 if (response.status === 404 || response.status === 410 || response.headers.get('content-length') === '0') return;
                 if (!response.ok) throw new Error('无法读取原图');
                 const extension = imageExtension(response.headers.get('content-type'));
@@ -137,7 +147,7 @@ export function openCommerceImageSetExport({ manifest, previousManifest, initial
         const entries = [];
         for (const row of rows) {
             try {
-                const response = await windowRef.fetch(assetUrl(row.assetKey), { cache: 'no-store', signal });
+                const response = await readAsset(row.assetKey, 'GET');
                 if (!response.ok) throw new Error('读取失败');
                 const image = await response.blob();
                 const extension = imageExtension(image.type);

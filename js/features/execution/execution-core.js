@@ -2040,7 +2040,7 @@ export function createExecutionCoreApi({
                 const operation = revisingDetailPage ? reviseCommerceDetailPage
                     : commerceAction === 'analyze' ? analyzeCommerceImageSetProduct : createCommerceImageSetPlan;
                 const updated = await operation({ settings, references, referenceRevision, models: state.models,
-                    readReferenceAsset: getImageAsset, connectedStyleSlots,
+                    readReferenceAsset: getImageAsset, connectedStyleSlots, chatTransport,
                     providers: state.providers, fetchRef, signal,
                     shotId: replanningShot || revisingDetailPage ? commerceShotId : undefined,
                     description: commerceDetailDirection,

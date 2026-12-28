@@ -288,6 +288,11 @@ export function createRuntimeControllerApi({
 
     async function hardReload() {
         if (hardReloadInProgress) return false;
+        const button = documentRef.getElementById('btn-hard-reload');
+        if (button?.disabled) {
+            showToast(button.title, 'warning');
+            return false;
+        }
         hardReloadInProgress = true;
         let navigating = false;
         try {

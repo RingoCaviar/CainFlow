@@ -49,9 +49,7 @@ export function renderCommerceImageSetBody() {
     </div>`;
 }
 
-function assetUrl(key) {
-    return typeof key === 'string' && key.startsWith('media:') ? `/api/storage/assets/${encodeURIComponent(key)}` : '';
-}
+const isAsset = key => typeof key === 'string' && key.startsWith('media:');
 
 function setImage(element, url) {
     if (url && element.getAttribute('src') !== url) element.src = url;
@@ -64,7 +62,31 @@ function setAttributeIfChanged(element, name, value) {
 }
 
 export function createCommerceImageSetView({ node, state, documentRef, run, cancel, removeScene, onChange, onDisclosureChange, openResultPreview,
-    openShotError, bindReferencePrompt, readReferenceAsset, referenceImageCatalog, pickCommerceStyleReference, openModelSettings, focusReferenceSource, connectReference, showReferenceDetails, productReferences }) {
+    openShotError, bindReferencePrompt, readReferenceAsset, readCommerceAsset, referenceImageCatalog, pickCommerceStyleReference, openModelSettings, focusReferenceSource, connectReference, showReferenceDetails, productReferences }) {
+    // The synchronous card, inspector and comparison dialog share one set of
+    // preview URLs. Discard URLs as soon as the corresponding version leaves.
+    const previews = new Map();
+    const assetUrl = key => !isAsset(key) ? '' : readCommerceAsset
+        ? previews.get(key)?.url || '' : '/api/storage/assets/' + encodeURIComponent(key);
+
+    function syncPreviews(keys) {
+        for (const [key, item] of previews) {
+            if (keys.has(key)) continue;
+            if (item.url) URL.revokeObjectURL(item.url);
+            previews.delete(key);
+        }
+        for (const key of keys) {
+            if (!isAsset(key) || previews.has(key)) continue;
+            const item = {};
+            previews.set(key, item);
+            item.ready = readCommerceAsset(key).catch(() => null).then(blob => {
+                if (!blob || previews.get(key) !== item || !isCurrentNode()) return;
+                item.url = URL.createObjectURL(blob);
+                refresh();
+            });
+        }
+    }
+
     const card = node.el.querySelector('.commerce-image-set-card');
     const cover = card.querySelector('img');
     const cardTitle = card.querySelector('.commerce-image-set-card-title');
@@ -542,7 +564,7 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
 
     function shotVersions(shotId, result) {
         const versions = getCommerceShotCandidates(config(), shotId);
-        const hasCurrent = result?.status === 'completed' && !!assetUrl(result.assetKey);
+        const hasCurrent = result?.status === 'completed' && isAsset(result.assetKey);
         const current = hasCurrent ? (versions.find(version =>
             version.assetKey === result.assetKey && version.planKey === result.planKey) || result) : null;
         return { current, candidates: versions.filter(version => version !== current) };
@@ -1093,8 +1115,14 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
             : progress || activeShotLabel || runMessage || runningLabel) : (referenceChanged ? hint : runMessage || hint);
         if (status.textContent !== statusMessage) status.textContent = statusMessage;
         const completed = results.filter(result => result.status === 'completed' && !getShotPreview(result.shotId));
-        const historyAssets = previousManifest.rows.map(row => row.assetKey).filter(assetUrl);
-        const priorAssets = referenceChanged ? historyAssets : completed.length ? [] : (node.data.mediaAssetKeys || []).filter(assetUrl);
+        const historyAssets = previousManifest.rows.map(row => row.assetKey).filter(isAsset);
+        if (readCommerceAsset) syncPreviews(new Set([
+            ...historyAssets, ...(node.data.mediaAssetKeys || []),
+            ...currentManifest.rows.map(row => row.assetKey),
+            ...completed.map(getCommerceOutputAssetKey),
+            ...(plan?.shots || []).flatMap(shot => getCommerceShotCandidates(value, shot.id).map(item => item.assetKey))
+        ]));
+        const priorAssets = referenceChanged ? historyAssets : completed.length ? [] : (node.data.mediaAssetKeys || []).filter(isAsset);
         const latestShot = plan?.shots.findLast(({ id }) => {
             const preview = getShotPreview(id);
             return preview?.status === 'completed' && preview.image;
@@ -1477,6 +1505,10 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
             const { current, candidates } = shotVersions(shotId, result);
             if (!shot || (!current && !candidates.length)) return;
             try {
+                if (readCommerceAsset) {
+                    await Promise.all([current, ...candidates].map(item => previews.get(item?.assetKey)?.ready));
+                    if (!isCurrentNode() || !button.isConnected || closeCandidateDialog) return;
+                }
                 closeCandidateDialog = openCommerceShotCandidates({
                     documentRef, opener: button, shot, current, candidates, finalized: result?.finalized === true, getAssetUrl: assetUrl,
                     generationIssue: shotRows.get(shotId)?.generationIssue,
@@ -1489,6 +1521,7 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
                         const versions = shotVersions(shotId, updated.results?.find(row => row.shotId === shotId));
                         if (outcome?.outcome === 'failed') throw new Error(runError(outcome) || '候选生成失败。');
                         if (outcome?.outcome !== 'completed' && outcome?.outcome !== 'stopped') throw new Error(runError(outcome) || '未能开始生成候选。');
+                        if (readCommerceAsset) await Promise.all(versions.candidates.map(item => previews.get(item.assetKey)?.ready));
                         return { ...versions, message: outcome?.outcome === 'stopped' ? '已停止生成，已保存的候选可继续选择。' : '' };
                     },
                     onApply: async key => {
@@ -1535,7 +1568,7 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
             const manifest = projectCommerceImageSetExport(options);
             try {
                 closeExportDialog = openCommerceImageSetExport({
-                    manifest, previousManifest: hasExportImages(previous) ? previous : null,
+                    manifest, readCommerceAsset, previousManifest: hasExportImages(previous) ? previous : null,
                     initialVersion: initialExportVersion(manifest, previous),
                     documentRef, opener: button, onClose: () => { closeExportDialog = null; }
                 });
@@ -1599,6 +1632,7 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
     return {
         element, actions, refresh,
         destroy() {
+            syncPreviews(new Set());
             designReferences.destroy();
             detailDialog?.close();
             closeExportDialog?.();

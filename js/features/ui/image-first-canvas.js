@@ -37,7 +37,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
     openKeyboardConnection, runCurrentNode, waitForNodeRun, cancelCommerceImageSet, removeCommerceScene, fitNode, savePresentation, onSettingsChanged = () => {}, bindPorts = () => {}, updateInputConnection, swapInputConnections, moveMergeInputConnection,
     panelManager = null, openModelSettings = () => {}, openResultPreview = () => {}, focusReferenceSource = () => {},
     openShotError = () => {}, openNodeFailureLog = () => false, openNodeRunError = null, openReferencePreview = null, bindReferencePrompt = null,
-    uploadRetouchReference, referenceImageCatalog, pickCommerceStyleReference, onNativeClipboardWrite, readReferenceAsset }) {
+    uploadRetouchReference, referenceImageCatalog, pickCommerceStyleReference, onNativeClipboardWrite, readReferenceAsset, readCommerceAsset }) {
     const views = new Map();
     const geometryClasses = new Set(['selected', 'is-interacting', 'connection-insert-candidate', 'connection-shake-armed',
         'is-virtualized', 'render-refresh', 'is-editing-image']);
@@ -1146,7 +1146,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const commerce = createCommerceImageSetView({
             onDisclosureChange: savePresentation,
             node, state, documentRef, openResultPreview: (images, index, onClose) => openResultPreview(images, index, onClose, node),
-            openShotError, bindReferencePrompt, readReferenceAsset, referenceImageCatalog, pickCommerceStyleReference,
+            openShotError, bindReferencePrompt, readReferenceAsset, readCommerceAsset, referenceImageCatalog, pickCommerceStyleReference,
             openModelSettings, focusReferenceSource, productReferences: references,
             connectReference: () => node.el.querySelector('.universal-input')?.click(),
             showReferenceDetails: () => {

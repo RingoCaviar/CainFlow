@@ -53,7 +53,7 @@ export function chooseCommerceStyleReference({ documentRef, catalog, targetId, s
                 image.alt = '';
                 image.loading = 'lazy';
                 if (candidate.previewUrl) image.src = candidate.previewUrl;
-                else if (candidate.assetKey?.startsWith('media:')) image.src = `/api/storage/assets/${encodeURIComponent(candidate.assetKey)}`;
+                else if (documentRef.defaultView?.__cainflowRuntime?.target !== 'web' && candidate.assetKey?.startsWith('media:')) image.src = `/api/storage/assets/${encodeURIComponent(candidate.assetKey)}`;
                 else void catalog.readThumbnail(candidate).then(src => {
                     if (src && image.isConnected) image.src = src;
                 }).catch(() => {});

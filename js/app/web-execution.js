@@ -1,6 +1,6 @@
 import { webChatTransport, webMediaTransport } from '../features/model-api/index.js';
 
-const supported = new Set(['Text', 'TextInput', 'TextChat', 'TextMerge', 'TextSplit', 'FileImport', 'ImageImport', 'ImageGenerate', 'ImagePreview', 'VideoGenerate', 'ImageSave']);
+const supported = new Set(['Text', 'TextInput', 'TextChat', 'TextMerge', 'TextSplit', 'FileImport', 'ImageImport', 'ImageGenerate', 'ImagePreview', 'VideoGenerate', 'ImageSave', 'ECommerceImageSet']);
 
 export const webExecution = Object.freeze({
     chatTransport: webChatTransport,
