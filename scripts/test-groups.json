@@ -39,7 +39,7 @@
       "tests": ["tests/test-plan.test.mjs"]
     },
     {
-      "pattern": "^(scripts/release-progress\\.(?:mjs|ps1)|release-progress/)",
+      "pattern": "^(scripts/release-(?:progress|report(?:-archive)?)\\.(?:mjs|ps1)|release-progress/)",
       "tests": ["tests/release-progress.test.mjs", "tests/release-readiness-script.test.mjs"]
     },
     {

@@ -131,13 +131,10 @@ try {
   Write-Step "Resolved CainFlow app version"
   Write-Host "APP_VERSION_NUMBER = $appVersion"
 
-  Assert-ReleaseTagMatchesVersion -ResolvedTagName $TagName -VersionNumber $appVersion
-
   $notesTag = if ([string]::IsNullOrWhiteSpace($TagName)) { "v$appVersion" } else { $TagName }
 
   Write-Step "Checking required toolchain"
   Assert-CommandAvailable -CommandName $Node
-  Assert-CommandAvailable -CommandName $Python
   Write-Host "Node command: $Node"
   Write-Host "Python command: $Python"
 
@@ -145,6 +142,8 @@ try {
   Write-Step "Started release progress page"
   Write-Host "Release progress page: $($progressContext.Url)"
   Update-ReleaseProgress -Context $progressContext -Step "notes" -Status "running"
+  Assert-ReleaseTagMatchesVersion -ResolvedTagName $TagName -VersionNumber $appVersion
+  Assert-CommandAvailable -CommandName $Python
 
   Write-Step "Validating release notes"
   & (Join-Path $repoRoot "scripts\validate-release-notes.ps1") -TagName $notesTag
@@ -157,6 +156,11 @@ try {
 
   Write-Step "Validating regression workflow fixtures"
   Invoke-WorkflowFixtureChecks -RepoRoot $repoRoot
+  $fixtureDir = Join-Path $repoRoot "workflows\regression"
+  $fixtureResult = if (Test-Path -LiteralPath $fixtureDir -PathType Container) { "passed" } else { "skipped" }
+  try {
+    & $Node (Join-Path $repoRoot "scripts\release-report.mjs") $notesTag fixtures $fixtureResult | Out-Host
+  } catch { Write-Warning $_.Exception.Message }
 
   Write-Step "Generating Media asset safety report"
   Invoke-MediaAssetSafetyGate -RepoRoot $repoRoot -PythonCommand $Python
@@ -173,7 +177,7 @@ try {
     "Complete Python test suite: passed",
     "Desktop and SQLite initialization: passed",
     "Media asset safety gate: passed",
-    "Regression workflow fixtures: passed"
+    "Regression workflow fixtures: $fixtureResult"
   )
 } catch {
   $failure = $_.Exception

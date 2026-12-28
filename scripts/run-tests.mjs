@@ -72,7 +72,8 @@ export function executeCommands(commands, execute = spawnSync, report = console,
             ...(input === undefined ? {} : { input }), env: process.env });
         const passed = !result.error && result.status === 0;
         if (result.error) report.error(result.error.message);
-        results.push({ label, passed, exitCode: result.status ?? null, signal: result.signal ?? null,
+        results.push({ label, passed, startedAt: new Date(start).toISOString(), completedAt: new Date().toISOString(),
+            exitCode: result.status ?? null, signal: result.signal ?? null,
             error: result.error?.message ?? null, seconds: ((Date.now() - start) / 1000).toFixed(1) });
         // Continue failed phases for a complete report; never silently retry.
         if (result.signal === 'SIGINT' || result.signal === 'SIGTERM') break;

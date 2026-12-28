@@ -59,7 +59,8 @@ stream.on('test:complete', data => {
     started.add(file); finished.add(file); active.delete(file);
     const passed = data.details.passed === true;
     const durationMs = data.details.duration_ms;
-    results.push({ file, passed, durationMs, exitCode: data.details.error?.exitCode ?? (passed ? 0 : 1),
+    results.push({ file, passed, durationMs, completedAt: new Date().toISOString(),
+        exitCode: data.details.error?.exitCode ?? (passed ? 0 : 1),
         signal: data.details.error?.signal ?? null });
     if (!passed) process.exitCode = 1;
     // Failed/aborted early runs cannot replace the cost of a successful complete file.

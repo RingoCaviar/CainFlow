@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import { updateReport } from '../scripts/release-report.mjs';
+import { archiveEvents } from '../scripts/release-report-archive.mjs';
+import { mkdir } from 'node:fs/promises';
 import { testWorkspace as tmpdir } from '../scripts/test-workspace.mjs';
 import { join } from 'node:path';
 import {
@@ -10,6 +13,88 @@ import {
     describeTestProgress,
     parseReleaseProgressArgs
 } from '../scripts/release-progress.mjs';
+
+test('local retries keep timed phases, failed browser files and the final check separate', async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'release-retry-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const state = join(dir, 'state.json');
+    const report = join(dir, 'runner.json');
+    const tag = 'v1.2.3';
+    const record = async (day, currentStep, status, minute) => {
+        await writeFile(state, JSON.stringify({ currentStep, status, startedAt: day + 'T00:00:00Z',
+            updatedAt: day + 'T00:0' + minute + ':00Z' }));
+        return updateReport([tag, 'state', state, report], dir);
+    };
+    await record('2026-01-01', 'tests', 'running', 1);
+    await writeFile(report, JSON.stringify({ results: [{ label: 'browser 1-2/2', seconds: '25.1',
+        completedAt: '2026-01-01T00:02:00Z', passed: false }],
+        fileProgress: { browser: { results: [{ file: 'failed.mjs', completedAt: '2026-01-01T00:01:31Z', passed: false }] } } }));
+    await record('2026-01-01', 'tests', 'failed', 3);
+    await record('2026-01-02', 'tests', 'running', 1);
+    await writeFile(report, JSON.stringify({ results: [{ label: 'fast 1-2/2', seconds: '1.1',
+        completedAt: '2026-01-02T00:02:00Z', passed: true }] }));
+    await record('2026-01-02', 'safety', 'running', 3);
+    const page = await record('2026-01-02', 'finish', 'passed', 4);
+    const html = await readFile(page, 'utf8');
+    assert.match(html, /本机发布检查 · 2 轮/);
+    assert.match(html, /第 1 轮 · 发现失败用例/);
+    assert.match(html, /failed.mjs/);
+    assert.match(html, /第 2 轮 · 快速测试/);
+    assert.match(html, /<meter /);
+});
+
+test('legacy gate snapshots preserve interruptions, test failures and skipped fixture checks', async t => {
+    const root = await mkdtemp(join(tmpdir(), 'release-archive-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const dir = join(root, '.scratch', 'release-v123');
+    await mkdir(dir, { recursive: true });
+    const version = 'APP_VERSION_NUMBER = 1.2.3\n';
+    await writeFile(join(dir, 'gate-01.log'), version);
+    await writeFile(join(dir, 'gate-01-progress.json'), JSON.stringify({ fileProgress: { browser: {
+        results: [{ passed: false, file: 'broken.mjs' }] } } }));
+    await writeFile(join(dir, 'gate-02.log'), version + 'skipping fixture validation\nRelease readiness validation: PASSED');
+    const results = archiveEvents(root, 'v1.2.3').filter(e => e.outcome);
+    assert.deepEqual(results.map(e => e.status), ['stopped', 'passed']);
+    assert.match(results[0].detail, /broken.mjs/);
+    assert.match(results[1].detail, /跳过/);
+});
+
+test('offline release history keeps failed checks, fixes and all Actions attempts across repeated syncs', async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'release-history-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const tag = 'v1.2.3';
+    const state = join(dir, 'state.json');
+    const report = join(dir, 'runner.json');
+    await writeFile(state, JSON.stringify({ currentStep: 'tests', status: 'failed',
+        updatedAt: '2026-01-01T00:00:00Z', error: '<script>bad</script>' }));
+    await writeFile(report, JSON.stringify({ results: [{ label: 'browser', passed: false, exitCode: 1 }],
+        fileProgress: { browser: { results: [{ file: 'example.test.mjs', passed: false }] } } }));
+    updateReport([tag, 'state', state, report], dir);
+    updateReport([tag, 'fix', 'browser', '修复等待条件'], dir);
+    const gh = (group, verb, id, flag, attempt) => {
+        if (group === 'release') return { publishedAt: '2026-01-03', assets: [{ name: 'app.zip' }] };
+        if (verb === 'list') return [{ databaseId: 42, attempt: 2, headBranch: tag, headSha: 'abc' }];
+        return { startedAt: '2026-01-02', updatedAt: '2026-01-02', status: 'completed',
+            conclusion: attempt === '1' ? 'failure' : 'success', jobs: attempt === '1' ?
+                [{ name: 'build', conclusion: 'failure', steps: [{ name: 'upload', conclusion: 'failure' }] }] : [] };
+    };
+    const page = updateReport([tag, 'sync'], dir, gh);
+    const html = await readFile(page, 'utf8');
+    assert.match(html, /2 次问题 · 1 条修复记录/);
+    assert.match(html, /example\.test\.mjs/);
+    assert.match(html, /修复等待条件/);
+    assert.match(html, /build → upload/);
+    assert.match(html, /42\/2/);
+    assert.match(html, /app\.zip/);
+    assert.doesNotMatch(html, /<script>bad/);
+    assert.match(html, /&lt;script&gt;bad/);
+    assert.match(html, /<li class="failed" data-day=/);
+    assert.match(html, /<time>\d\d:\d\d:\d\d<small>起点/);
+    assert.match(html, /问题与修复 3/);
+    updateReport([tag, 'sync'], dir, gh);
+    assert.equal(await readFile(page, 'utf8'), html);
+    assert.throws(() => updateReport(['../bad', 'render'], dir));
+});
 
 const reportFor = (active, overrides = {}) => ({
     phases: { fast: Array.from({ length: 40 }, (_, index) => `fast-${index}`),

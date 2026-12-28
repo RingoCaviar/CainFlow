@@ -38,12 +38,21 @@ function Start-ReleaseProgress {
   $readyFile = Join-Path $runtimeDir "server-ready.json"
   $stdoutLog = Join-Path $runtimeDir "server.out.log"
   $stderrLog = Join-Path $runtimeDir "server.err.log"
+  if (Test-Path -LiteralPath $statePath) {
+    try {
+      $prior = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
+      if ($prior.status -eq "running") {
+        & $Node (Join-Path $PSScriptRoot "release-report.mjs") $prior.tag interrupted $statePath $reportPath | Out-Host
+      }
+    } catch { Write-Warning $_.Exception.Message }
+  }
   foreach ($file in @($statePath, $reportPath, $readyFile, $stdoutLog, $stderrLog)) {
     Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
   }
 
   $context = [pscustomobject]@{
     Tag = $TagName
+    NodeCommand = $Node
     StartedAt = (Get-Date).ToUniversalTime().ToString("o")
     StatePath = $statePath
     ReportPath = $reportPath
@@ -123,6 +132,10 @@ function Update-ReleaseProgress {
   )
   if ($null -eq $Context) { return }
   Write-ReleaseProgressState -StatePath $Context.StatePath -Context $Context -Step $Step -Status $Status -ErrorMessage $ErrorMessage
+  try {
+    & $Context.NodeCommand (Join-Path $PSScriptRoot "release-report.mjs") $Context.Tag state $Context.StatePath $Context.ReportPath | Out-Host
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Release report was not updated." }
+  } catch { Write-Warning $_.Exception.Message }
 }
 
 function Stop-ReleaseProgress {

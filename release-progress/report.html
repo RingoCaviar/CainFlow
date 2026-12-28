@@ -1,0 +1,679 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CainFlow · {{tag}} 发布复盘</title>
+<style>
+:root {
+    --ink:#202421;
+    --muted:#636963;
+    --rule:#e4e6e1;
+    --paper:#fdfdfb;
+    --accent:#096c5a;
+    --error:#b23824;
+    --wash:#f3f4f0;
+    scrollbar-color:#b8bdb6 transparent;
+}
+* { box-sizing:border-box }
+body {
+    margin:0;
+    font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;
+    font-variant-numeric:tabular-nums;
+    color:var(--ink);
+    background:var(--paper);
+}
+::selection { background:#c0ebdf;color:#122921 }
+[hidden],.attempts:empty { display:none!important }
+main { max-width:1232px;margin:auto;padding:0 5% 80px }
+nav,.bar,.tabs,summary,.legend,.attempts strong,.attempts span { display:flex;align-items:center }
+nav { height:76px;gap:16px;border-bottom:1px solid var(--ink);font-size:14px }
+nav strong { font-size:21px;letter-spacing:-.04em }
+nav span { padding-left:16px;border-left:1px solid #cbd0cb;line-height:1.1 }
+nav time { margin-left:auto;color:var(--muted) }
+.layout { display:grid;grid-template-columns:250px minmax(0,1fr);gap:clamp(50px,7vw,108px);align-items:start;margin-top:42px }
+header { position:sticky;top:32px;max-height:calc(100vh - 50px);overflow:auto }
+h1,h2,p,ol { margin:0 }
+h1 { font-size:52px;line-height:1.05;font-weight:550;letter-spacing:-.04em;overflow-wrap:anywhere }
+.state { display:flex;align-items:center;gap:8px;color:var(--accent);margin:13px 0 25px;font-size:14px }
+.state:before { content:"";width:7px;height:7px;border-radius:50%;background:currentColor }
+.meta { color:var(--muted);font-size:14px;line-height:1.9 }
+.legend { font-size:14px;margin-top:38px;border-bottom:1px solid var(--ink);padding-bottom:12px;font-weight:600 }
+button { padding:0;color:inherit;font:inherit;cursor:pointer;border:0;background:none }
+button:focus-visible,summary:focus-visible,a:focus-visible { outline:2px solid var(--accent);outline-offset:-2px }
+.attempts button { width:100%;padding:13px 0;border-bottom:1px solid var(--rule);display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:14px;position:relative }
+.attempts button:hover,.attempts button[aria-pressed=true] { background:var(--wash) }
+.attempts button[aria-pressed=true] { font-weight:650 }
+.attempts span,.attempts strong { justify-content:space-between;grid-column:1/-1 }
+.attempts strong { font-weight:400;font-size:13px;color:var(--muted) }
+.attempts em { font:inherit;font-size:13px;color:var(--status) }
+.attempts .track { position:absolute;bottom:-1px;height:2px;left:0;right:0 }
+.track i { height:100%;background:#b6bdb6 }
+button:is(:hover,[aria-pressed=true]) i { background:var(--status) }
+.note { font-size:12px;line-height:1.8;color:var(--muted);margin-top:25px }
+.note span { display:block }
+.mobile-note { display:none }
+.bar { position:sticky;top:0;z-index:2;flex-wrap:wrap;background:var(--paper);padding-top:4px }
+h2 { font-size:23px;letter-spacing:-.02em;line-height:32px }
+#toggle { margin-left:auto;font-size:13px;color:var(--muted);padding:6px 0 6px 12px }
+.tabs { width:100%;order:3;gap:26px;margin-top:15px;border-bottom:1px solid var(--rule) }
+.tabs button { font-size:14px;white-space:nowrap;color:var(--muted);padding:10px 0 13px;border-bottom:2px solid transparent;margin-bottom:-1px }
+.tabs button[aria-pressed=true] { color:var(--ink);border-color:currentColor;font-weight:600 }
+.tabs button:hover,#toggle:hover,summary:hover strong,a { color:var(--accent) }
+#scope { font-weight:400;font-size:13px;color:var(--muted);margin-left:12px }
+ol { padding:0;list-style:none }
+li {
+    --status:var(--muted);
+    position:relative;display:grid;grid-template-columns:80px 12px minmax(0,1fr);gap:16px;
+    align-items:start;scroll-margin-top:120px;
+}
+.failed { --status:var(--error) }
+.fix,.published,.attempts .passed { --status:var(--accent) }
+.stopped { --status:#906019 }
+li:before { content:"";position:absolute;left:101.5px;top:0;bottom:0;background:#d9dcd6;width:1px }
+li.first:before { top:29px }
+li.last:before { bottom:auto;height:29px }
+li.first.last:before { display:none }
+li.day { margin-top:54px }
+li.day:after { content:attr(data-day);position:absolute;top:-31px;color:var(--muted);font-size:13px }
+li time { padding-top:18px;font-size:14px;font-weight:500 }
+li time span,small { display:block;color:var(--muted);font-size:12px;margin-top:3px;font-weight:400 }
+.node { position:relative;margin:25px auto 0;width:8px;height:8px;border:1.5px solid #9da59e;border-radius:50%;background:var(--paper);outline:4px solid var(--paper) }
+:is(.failed,.fix,.published,.stopped) .node { background:var(--status);border-color:var(--status) }
+li:has(details[open]) .node { outline:4px solid var(--wash) }
+details { min-width:0;border-bottom:1px solid var(--rule) }
+summary { list-style:none;cursor:pointer;gap:14px;min-height:60px;padding:17px 3px 17px 0 }
+summary::-webkit-details-marker { display:none }
+summary strong { font-weight:550;overflow-wrap:anywhere;text-wrap:pretty }
+summary strong span { display:block;color:var(--muted);font-size:13px;font-weight:400;margin-top:4px }
+b { color:var(--status);margin-left:auto;white-space:nowrap;font-size:13px;font-weight:500 }
+summary:after { content:"";width:12px;height:12px;flex:none;background:linear-gradient(#747b76 0 0) center/100% 1px no-repeat,linear-gradient(#747b76 0 0) center/1px 100% no-repeat;transition:transform .16s }
+details[open] summary:after { transform:rotate(180deg);background-size:100% 1px,0 0 }
+p { white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.85;color:#444b46;background:var(--wash);padding:16px 20px;margin-bottom:20px }
+details[open] p { animation:show .2s ease-out }
+@keyframes show { from { opacity:.6;transform:translateY(-3px) } }
+.chart { margin-bottom:20px }
+.chart div { display:grid;grid-template-columns:6em 1fr 7em auto;gap:10px;align-items:center;font-size:13px;margin:8px 0 }
+.chart span:nth-child(3) { text-align:right }
+meter { width:100%;min-width:0;height:10px }
+meter::-webkit-meter-bar { background:var(--rule);border:none }
+meter::-webkit-meter-optimum-value { background:var(--status) }
+#empty { margin-top:20px }
+@media(max-width:960px) {
+    .layout { grid-template-columns:205px minmax(0,1fr);gap:36px }
+    .tabs { gap:16px }
+}
+@media(max-width:800px) {
+    main { padding:0 5% 40px }
+    nav { height:58px;gap:10px;font-size:13px }
+    nav strong { font-size:18px }
+    nav span { padding-left:10px }
+    .layout { display:block;margin-top:24px }
+    header { position:static;max-height:none;overflow:visible }
+    h1 { display:inline-block;font-size:36px }
+    .state { float:right;margin:10px 0 0 }
+    .meta { margin-top:10px;font-size:13px }
+    .legend { margin-top:18px;padding-bottom:8px }
+    .attempts { display:grid;grid-template-columns:repeat(5,minmax(56px,1fr));gap:7px;overflow:auto }
+    .attempts button { display:block;padding:10px 0;font-size:12px }
+    .attempts span,.attempts strong,.attempts em { display:block;text-align:left;font-size:12px }
+    .attempts em { margin:4px 0 }
+    .attempts time { display:none }
+    .note { display:none }
+    .mobile-note { display:block }
+    .attempts .track { display:flex }
+    #scope { font-size:12px;margin-left:8px }
+    .bar { padding-top:10px;margin-top:20px }
+    h2 { font-size:19px }
+    .tabs { justify-content:space-between;gap:6px;margin-top:4px }
+    .tabs button { font-size:13px }
+    li { grid-template-columns:12px minmax(0,1fr);gap:0 12px }
+    li:before { left:5.5px }
+    li time { grid-column:2;grid-row:1;font-size:13px }
+    li time span,small { display:inline;margin-left:8px }
+    .node { grid-column:1;grid-row:1 }
+    details { grid-column:2 }
+    summary { padding:5px 1px 15px 0;gap:9px;font-size:14px;min-height:44px }
+    .chart div { grid-template-columns:5em 1fr 6em auto;gap:4px;font-size:12px }
+    p { font-size:13px;padding:12px }
+}
+:root { --test:#365cbc;--warning:#905806;--rail:#ccd2d4 }
+:root[data-theme=dark] {
+    color-scheme:dark;
+    --paper:#101216;--ink:#eef1f5;--muted:#a1a9b6;--rule:#2b3038;--wash:#1c2028;
+    --accent:#62e3bf;--error:#ff897a;--test:#92acff;--warning:#efc17b;--rail:#414957;
+    scrollbar-color:var(--rail) var(--paper)
+}
+nav { height:64px;border-color:var(--rule) }
+nav span { border-color:var(--rail) }
+#theme { display:flex;align-items:center;gap:7px;padding:10px 0 10px 6px }
+#theme svg,.transport svg { width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round }
+[data-theme=light] .sun,[data-theme=dark] .moon { display:none }
+.layout { margin-top:30px }
+.legend { border-color:var(--rail) }
+.stopped { --status:var(--warning) }
+.track i,li:before { background:var(--rail) }
+p { color:var(--ink) }
+summary:after { background-image:linear-gradient(var(--muted) 0 0),linear-gradient(var(--muted) 0 0) }
+.node { border-color:var(--muted);transition:transform .18s }
+li.current .node { transform:scale(1.35);outline:3px solid var(--paper);box-shadow:0 0 0 4px var(--status) }
+li.current time { color:var(--ink);font-weight:700 }
+.replay { border-bottom:1px solid var(--rule);padding:24px 0 18px }
+.transport,.key,.key span { display:flex;align-items:center;gap:10px }
+.transport button { display:grid;place-items:center;width:32px;height:32px;border:1px solid var(--rail);border-radius:50% }
+button:disabled { opacity:.35;cursor:default }
+.transport button:enabled:hover,#theme:hover { color:var(--accent) }
+.transport strong { margin-right:auto;font-size:16px }
+.key { gap:18px;font-size:12px;margin-right:16px;color:var(--muted) }
+.key span { gap:6px }
+.key span:before { content:"";width:7px;height:7px;background:var(--test);border-radius:50% }
+.key span:nth-child(2):before { background:var(--error) }
+.key span:last-child:before { background:var(--accent);border-radius:1px;transform:rotate(45deg) }
+.plot { margin:16px 6px 9px;height:114px;position:relative;isolation:isolate }
+.scale { position:absolute;inset:0;color:var(--muted);font-size:12px }
+.scale span { position:absolute;transform:translateX(-50%);white-space:nowrap }
+.scale span:first-child { transform:none }
+.scale span:last-child:not(:first-child) { transform:translateX(-100%) }
+.scale span:after { content:"";position:absolute;left:50%;top:24px;height:84px;border-left:1px dashed var(--rail) }
+.scale span:first-child:after { left:0 }
+.scale span:last-child:after { left:100% }
+.lane { position:absolute;inset:54px 0 auto;height:32px;background:var(--wash) }
+.band { animation:draw .55s cubic-bezier(.16,1,.3,1) }
+.band:before { content:"";position:absolute;inset:auto 0 0;height:6px;background:repeating-linear-gradient(90deg,currentColor 0 1px,transparent 1px 5px);opacity:.48 }
+.band.active { background:color-mix(in srgb,var(--test) 32%,var(--paper)) }
+@keyframes draw { from { clip-path:inset(0 100% 0 0) } to { clip-path:inset(0) } }
+.band { position:absolute;height:100%;display:grid;place-items:center;background:color-mix(in srgb,var(--test) 19%,var(--paper));color:var(--test);font:600 12px system-ui;overflow:hidden;border-radius:3px;border-top:2px solid currentColor }
+.band.final { color:var(--accent);background:color-mix(in srgb,var(--accent) 18%,var(--paper)) }
+.plot { height:150px;touch-action:pan-y;user-select:none;cursor:grab }
+.plot.dragging,.plot.dragging * { cursor:grabbing }
+.scale span:after { height:120px }
+.lane { top:82px }
+.mark { position:absolute;transform:translateX(-50%);width:24px;height:24px;bottom:100%;color:var(--muted);font-size:12px;z-index:3 }
+.mark.failed,.mark.stopped { bottom:calc(100% + 27px);color:var(--status) }
+.mark.fix,.mark.published { top:calc(100% + 6px);color:var(--accent) }
+.mark:before { content:"";position:absolute;width:1px;top:50%;height:12px;background:currentColor;opacity:.6 }
+.mark:is(.failed,.stopped):before { height:39px }
+.mark:is(.fix,.published):before { top:-6px;height:18px }
+.mark span { display:grid;place-items:center;position:relative;margin:auto;border-radius:50%;width:9px;height:9px;background:currentColor;outline:2px solid var(--paper) }
+.mark.fix span:empty { transform:rotate(45deg);border-radius:1px }
+.mark span:not(:empty) { width:23px;height:22px;background:var(--paper);border:1px solid currentColor;font-weight:600 }
+.mark:hover span,.mark:focus-visible span { outline:2px solid var(--ink) }
+#needle { position:absolute;top:22px;bottom:0;width:1px;background:var(--ink);pointer-events:none;z-index:2 }
+#needle:before { content:"";position:absolute;left:-5px;top:0;border-top:7px solid var(--ink);border-inline:5px solid transparent }
+.view { display:flex;align-items:center;gap:12px;margin-top:6px;color:var(--muted);font-size:12px }
+.view span { margin-right:auto }
+.view button { padding:5px 3px;font-size:13px;color:var(--ink) }
+.view button:disabled { color:var(--muted) }
+#preview { position:absolute;z-index:6;width:min(365px,92%);max-height:255px;overflow:auto;overscroll-behavior:contain;background:var(--paper);border:1px solid var(--rail);border-radius:8px;box-shadow:0 10px 35px #0003;padding:4px }
+#preview button { display:block;text-align:left;width:100%;padding:9px 12px;overflow-wrap:anywhere;font-size:14px }
+#preview button:hover,#preview button:focus-visible { background:var(--wash) }
+#preview button+button { border-top:1px solid var(--rule) }
+#preview time { display:block;color:var(--status,var(--muted));font-size:12px;margin-bottom:3px }
+#preview small { font-size:13px }
+.replay { position:sticky;top:0;z-index:4;background:var(--paper);padding:12px 0 6px }
+.mark[aria-current=true] { z-index:4 }
+.mark[aria-current=true] span { outline:2px solid var(--ink);outline-offset:2px;background:var(--paper) }
+.mark[aria-current=true] span:empty { background:currentColor }
+.band.active { border-bottom:2px solid currentColor }
+section { scroll-margin-top:var(--replay-height,0px) }
+.bar { top:var(--replay-height,0px) }
+li,li summary { scroll-margin-top:calc(var(--replay-height,0px) + var(--bar-height,100px) + 8px) }
+li.current summary strong { color:var(--test) }
+@media(min-width:801px) {
+    header { top:calc(var(--replay-height,0px) + 14px);max-height:calc(100dvh - var(--replay-height,0px) - 26px) }
+    .replay { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:22px }
+    .view { margin:0 }
+    .plot,#jump { grid-column:1/-1 }
+    .plot { margin-block:8px 0 }
+}
+@media(max-width:500px) { .view span { font-size:0 }.view span:after { content:"按钮缩放 · 拖动平移";font-size:12px } }
+#jump { display:flex;align-items:center;gap:14px;text-align:left;width:100%;min-height:38px;font-size:14px }
+#jump time { font-weight:600;color:var(--test) }
+#jump span { flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+#jump b { color:var(--muted) }
+#jump:hover b { color:var(--accent) }
+@media(max-width:800px) {
+    nav time { display:none }
+    #theme { margin-left:auto }
+    .replay { padding:12px 0 }
+    .transport { gap:6px }
+    .transport strong { font-size:14px }
+    .key { gap:9px;margin-right:4px }
+    .key span { gap:4px }
+    .plot { margin-top:9px }
+    #jump { gap:8px;font-size:13px }
+    .layout { margin-top:18px }
+}
+@media(max-width:380px) { .transport strong { display:none }.key { margin-right:auto } }
+@media(max-height:600px) {
+    .bar { position:static }
+    .replay { padding:4px 0 }
+    .view span,.transport strong,.key { display:none }
+    .replay { display:grid;grid-template-columns:1fr auto;align-items:center }
+    .plot,#jump { grid-column:1/-1 }
+    .plot,.view { margin-block:0 }
+    #jump { min-height:26px }
+}
+@media(prefers-reduced-motion:reduce) { *,*:after { animation:none!important;transition:none!important } }
+</style>
+</head>
+<body>
+<main>
+<nav><strong>CainFlow</strong><span>发布复盘</span><time>{{zone}}</time>
+<button id="theme"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g><path class="moon" d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg><label>浅色</label></button></nav>
+<div class="replay" hidden>
+<div class="transport">
+<strong>本机发布轨迹</strong>
+<div class="key"><span>测试</span><span>异常</span><span>修复</span></div>
+<button id="prev" aria-label="上一个事件"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+<button id="play" aria-label="按顺序回放"><svg viewBox="0 0 24 24"><path d="M6 4 20 12 6 20Z"/></svg></button>
+<button id="next" aria-label="下一个事件"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+</div>
+<div class="view"><span>滚轮缩放 · 拖动平移</span><button id="less" aria-label="缩小时间轴">−</button><output id="zoom"></output><button id="more" aria-label="放大时间轴">+</button><button id="reset">全览</button></div>
+<div class="plot" tabindex="0" aria-label="本机时间轴，方向键切换事件，加减键缩放">
+<div class="scale"></div><div class="lane"></div><i id="needle"></i>
+</div>
+<div id="preview" hidden></div>
+<button id="jump"><time></time><span></span><b>查看详情</b></button>
+</div>
+<div class="layout">
+<header>
+<h1>{{tag}}</h1><div class="state">{{state}}</div>
+<div class="meta">{{span}}<br>{{stats}}</div>
+<div class="legend">本机发布检查 · {{rounds}} 轮</div>
+<div class="attempts">{{attempts}}</div>
+<div class="note">{{archive}}</div>
+</header>
+<section>
+<div class="bar">
+<h2>进度时间线</h2><span id="scope" aria-live="polite"></span>
+<button id="toggle">展开全部</button>
+<div class="tabs" role="group" aria-label="筛选事件">
+<button data-filter="local">本机 {{local}}</button><button data-filter="problem">问题与修复 {{problems}}</button>
+<button data-filter="github">GitHub {{github}}</button><button data-filter="all">全部 {{count}}</button>
+</div>
+</div>
+<ol>{{rows}}</ol>
+<p id="empty" role="status" hidden></p>
+<div class="note mobile-note">{{archive}}</div>
+</section>
+</div>
+</main>
+<script type="module">
+const list = document.querySelector('ol');
+const buttons = document.querySelectorAll('.attempts button,.tabs button');
+const toggle = document.querySelector('#toggle');
+const empty = document.querySelector('#empty');
+const visible = () => [...list.querySelectorAll('li:not([hidden]) details')];
+function refresh() {
+    toggle.textContent = visible().every(item => item.open) ? '收起全部' : '展开全部';
+}
+function filter(active) {
+    const {filter, round} = active.dataset;
+    buttons.forEach(button => button.setAttribute('aria-pressed', button === active));
+    let previous, currentRound;
+    for (const row of list.children) {
+        if (row.dataset.round !== '0') currentRound = row.dataset.round;
+        row.hidden = round ? currentRound !== round || row.dataset.source !== 'local' :
+            filter === 'problem' ? !row.matches('.failed,.fix,.stopped') :
+            filter !== 'all' && filter !== row.dataset.source;
+        if (row.hidden) continue;
+        const newDay = previous?.dataset.day !== row.dataset.day;
+        row.classList.toggle('day', newDay);
+        row.classList.toggle('first', newDay);
+        row.classList.add('last');
+        if (!newDay) previous.classList.remove('last');
+        row.querySelector('small').hidden = filter !== 'all';
+        if (round && row.querySelector('.chart')) row.querySelector('details').open = true;
+        previous = row;
+    }
+    list.hidden = toggle.hidden = !previous;
+    empty.hidden = !!previous;
+    empty.textContent = filter === 'problem' ? '没有记录问题或修复' :
+        filter === 'local' ? '尚无本机记录，请在发布机运行发布检查或导入历史归档。' : '暂无记录';
+    document.querySelector('#scope').textContent = round ? '第 ' + round + ' 轮 · ' + visible().length + ' 条' : '';
+    refresh();
+}
+buttons.forEach(button => button.onclick = () => {
+    filter(button);
+    const section = document.querySelector('section');
+    if (section.getBoundingClientRect().top < document.querySelector('.replay').offsetHeight) section.scrollIntoView();
+});
+toggle.onclick = () => {
+    const items = visible();
+    const open = !items.every(item => item.open);
+    for (const item of items) item.open = open;
+    refresh();
+};
+list.addEventListener('toggle', refresh, true);
+filter(document.querySelector('[data-filter="local"]'));
+
+const theme = document.querySelector('#theme');
+function setTheme(value) {
+    document.documentElement.dataset.theme = value;
+    theme.querySelector('label').textContent = value === 'dark' ? '浅色' : '深色';
+    theme.setAttribute('aria-label', '切换到' + theme.textContent + '主题');
+}
+try { setTheme(localStorage.getItem('cainflow.report.theme') === 'light' ? 'light' : 'dark'); }
+catch { setTheme('dark'); }
+theme.onclick = () => {
+    setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+    try { localStorage.setItem('cainflow.report.theme', document.documentElement.dataset.theme); } catch {}
+};
+
+const records = [...list.querySelectorAll('[data-source="local"]')];
+if (records.length) setupReplay();
+function setupReplay() {
+    const panel = document.querySelector('.replay');
+    const lane = panel.querySelector('.lane');
+    const scale = panel.querySelector('.scale');
+    const plot = panel.querySelector('.plot');
+    const preview = panel.querySelector('#preview');
+    const needle = panel.querySelector('#needle');
+    const jump = panel.querySelector('#jump');
+    const bar = document.querySelector('.bar');
+    function measure() {
+        const style = document.documentElement.style;
+        style.setProperty('--replay-height', panel.offsetHeight + 'px');
+        style.setProperty('--bar-height', (getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight : 0) + 'px');
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(panel);
+    observer.observe(bar);
+    window.addEventListener('resize',measure);
+    const [prev, play, next] = panel.querySelectorAll('.transport button');
+    const stamps = records.map(row => Number(row.dataset.at));
+    const first = stamps[0];
+    const span = stamps.at(-1) - first;
+    const less = panel.querySelector('#less');
+    const more = panel.querySelector('#more');
+    const reset = panel.querySelector('#reset');
+    const zoom = panel.querySelector('#zoom');
+    const groups = new Map();
+    const bands = [];
+    let index = 0, timer, drag, hideTimer;
+    let offset = 0, extent = 1;
+    const minimum = Math.min(1, 1000 / (span || 1));
+    const fraction = i => span ? (stamps[i] - first) / span : 0;
+    const position = i => 100 * (fraction(i) - offset) / extent;
+    const clamp = (n, max = 1) => Math.max(0,Math.min(n,max));
+    const clock = new Intl.DateTimeFormat('sv-SE',{timeZone:'{{zone}}',hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'});
+    panel.hidden = false;
+    records.forEach((row,i) => {
+        const round = row.dataset.round;
+        if (round === '0') return;
+        if (!groups.has(round)) groups.set(round,i);
+        if (records[i+1]?.dataset.round === round) return;
+        const band = document.createElement('div');
+        band.className = 'band' + (row.matches('.passed') ? ' final' : '');
+        band.dataset.round = round;
+        lane.append(band);
+        bands.push({band,start:groups.get(round),end:i});
+    });
+    function hide() {
+        clearTimeout(hideTimer);
+        preview.hidden = true;
+    }
+    function delayHide() {
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(hide,240);
+    }
+    preview.onpointerenter = () => clearTimeout(hideTimer);
+    preview.onpointerleave = delayHide;
+    preview.onfocusin = () => clearTimeout(hideTimer);
+    preview.onfocusout = delayHide;
+    panel.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
+    document.addEventListener('pointerdown', e => { if (!panel.contains(e.target)) hide(); });
+    function openRecord(i) {
+        hide();
+        stop();
+        select(i);
+        jump.click();
+    }
+    function show(mark,items) {
+        if (drag) return;
+        hide();
+        preview.replaceChildren();
+        for (const i of items) {
+            const row = records[i];
+            const button = document.createElement('button');
+            button.className = row.classList[0];
+            const stamp = document.createElement('time');
+            stamp.textContent = row.dataset.day + ' ' + row.querySelector('time').firstChild.textContent + ' · ' + row.querySelector('b').textContent;
+            const detail = document.createElement('small');
+            detail.textContent = (row.querySelector('strong span')?.textContent || row.querySelector('p').textContent).slice(0,145);
+            button.append(stamp,row.querySelector('strong').firstChild.textContent,detail);
+            button.onclick = () => openRecord(i);
+            preview.append(button);
+        }
+        preview.hidden = false;
+        preview.scrollTop = 0;
+        const rect = mark.getBoundingClientRect();
+        const parent = panel.getBoundingClientRect();
+        preview.style.left = clamp(rect.left-parent.left + rect.width/2-preview.offsetWidth/2,parent.width-preview.offsetWidth) + 'px';
+        preview.style.top = (rect.bottom + preview.offsetHeight + 5 < innerHeight ? rect.bottom + 3 :
+            Math.max(0,rect.top-preview.offsetHeight-3)) - parent.top + 'px';
+    }
+    function marker({x,items}) {
+        const mark = document.createElement('button');
+        const row = records[items[0]];
+        mark.className = 'mark ' + row.classList[0];
+        mark.dataset.events = items.join(',');
+        mark.setAttribute('aria-current',items.includes(index));
+        mark.style.left = x + 'px';
+        mark.setAttribute('aria-label',items.length > 1 ? items.length + ' 条相邻事件' : row.querySelector('summary').textContent);
+        const count = document.createElement('span');
+        if (items.length > 1) count.textContent = items.length;
+        mark.append(count);
+        mark.onpointerenter = e => { if (e.pointerType === 'mouse') show(mark,items); };
+        mark.onpointerleave = delayHide;
+        mark.onfocus = () => show(mark,items);
+        mark.onblur = delayHide;
+        mark.onkeydown = event => {
+            if (event.key === 'Escape') hide();
+        };
+        mark.onclick = () => {
+            if (items.length === 1) openRecord(items[0]);
+            else {
+                show(mark,items);
+                preview.firstChild.focus({preventScroll:true});
+            }
+        };
+        lane.append(mark);
+    }
+    function draw() {
+        hide();
+        const width = lane.clientWidth;
+        const count = span ? Math.max(1,Math.min(9,Math.floor(width/(span*extent < 10000 ? 145 : 105)))) : 0;
+        scale.replaceChildren();
+        for (let i = 0; i <= count; i++) {
+            const date = new Date(first + span*(offset + extent*i/(count || 1)));
+            const label = document.createElement('span');
+            label.style.left = 100*i/(count || 1) + '%';
+            label.textContent = clock.format(date).slice(0,span*extent < 600000 ? 8 : 5);
+            if (span*extent < 10000 && span) label.textContent += '.' + String(date.getMilliseconds()).padStart(3,'0');
+            scale.append(label);
+        }
+        for (const {band,start,end} of bands) {
+            const left = clamp(position(start),100);
+            const length = clamp(position(end),100)-left;
+            band.style.left = left + '%';
+            band.style.width = length + '%';
+            band.hidden = !length;
+            band.textContent = length*width > 7400 ? '第 ' + band.dataset.round + ' 轮' : band.dataset.round.padStart(2,'0');
+        }
+        lane.querySelectorAll('.mark').forEach(mark => mark.remove());
+        const tracks = [[],[],[]];
+        records.forEach((row,i) => {
+            const pos = position(i);
+            if (pos < -0.00001 || pos > 100.00001) return;
+            const x = Math.max(7,Math.min(width-7,pos*width/100));
+            const track = tracks[row.matches('.failed,.stopped') ? 0 : row.matches('.fix,.published') ? 2 : 1];
+            const prior = track.at(-1);
+            if (prior && x-prior.x < 27) prior.items.push(i);
+            else track.push({x,items:[i]});
+        });
+        tracks.flat().forEach(marker);
+        zoom.value = Number((1/extent).toFixed(1)) + '×';
+        less.disabled = reset.disabled = extent === 1;
+        more.disabled = extent <= minimum;
+        needle.hidden = position(index)<0 || position(index)>100;
+        needle.style.left = clamp(position(index),100) + '%';
+    }
+    new ResizeObserver(draw).observe(plot);
+    function magnify(factor,anchor = .5) {
+        stop();
+        const nextExtent = Math.max(minimum,Math.min(1,extent*factor));
+        offset = clamp(offset + anchor*(extent-nextExtent),1-nextExtent);
+        extent = nextExtent;
+        draw();
+    }
+    less.onclick = () => magnify(2);
+    more.onclick = () => magnify(.5);
+    reset.onclick = () => magnify(1/extent);
+    plot.addEventListener('wheel',event => {
+        if (event.ctrlKey || !span || !event.deltaY) return;
+        event.preventDefault();
+        const x = event.clientX-plot.getBoundingClientRect().left;
+        const anchor = x <= 8 ? 0 : x >= plot.clientWidth-8 ? 1 : x/plot.clientWidth;
+        const delta = event.deltaY * (event.deltaMode ? 24 : 1);
+        magnify(Math.exp(Math.sign(delta)*Math.min(.7,Math.abs(delta)*.004)),anchor);
+    },{passive:false});
+    plot.onpointerdown = event => {
+        if (event.button || !event.isPrimary) return;
+        drag = {id:event.pointerId, x:event.clientX, offset, moved:false};
+    };
+    plot.onpointermove = event => {
+        if (drag?.id !== event.pointerId || !event.buttons) return;
+        const dx = event.clientX-drag.x;
+        if (!drag.moved && Math.abs(dx)<4) return;
+        drag.moved = true;
+        plot.setPointerCapture(event.pointerId);
+        plot.classList.add('dragging');
+        stop();
+        offset = clamp(drag.offset-dx*extent/plot.clientWidth,1-extent);
+        draw();
+    };
+    plot.onpointercancel = plot.onlostpointercapture = () => {
+        drag = null;
+        plot.classList.remove('dragging');
+    };
+    window.addEventListener('pointerup', event => {
+        if (drag?.id === event.pointerId) plot.onpointercancel();
+    });
+    plot.onpointerup = event => {
+        if (drag?.id !== event.pointerId) return;
+        if (!drag.moved && !event.target.closest('.mark')) {
+            stop();
+            const x = (event.clientX-plot.getBoundingClientRect().left)/plot.clientWidth;
+            const distance = i => Math.abs(fraction(i)-offset-x*extent);
+            select(stamps.reduce((best,_,i) => distance(i)<distance(best) ? i : best,0));
+        }
+        plot.onpointercancel();
+    };
+    plot.onkeydown = event => {
+        if (event.key === '+' || event.key === '=') more.click();
+        if (event.key === '-') less.click();
+        if (!event.key.startsWith('Arrow')) return;
+        event.preventDefault();
+        (['ArrowLeft','ArrowDown'].includes(event.key) ? prev : next).click();
+    };
+    function select(i) {
+        records[index].classList.remove('current');
+        index = i;
+        const row = records[i];
+        row.classList.add('current');
+        for (const band of lane.querySelectorAll('.band')) band.classList.toggle('active', band.dataset.round === row.dataset.round);
+        for (const mark of lane.querySelectorAll('.mark')) {
+            mark.setAttribute('aria-current',mark.dataset.events.split(',').includes(String(i)));
+        }
+        if (position(i)<0 || position(i)>100) {
+            offset = clamp(fraction(i)-extent/2,1-extent);
+            draw();
+        }
+        needle.hidden = false;
+        needle.style.left = position(i) + '%';
+        const clock = row.querySelector('time').firstChild.textContent;
+        const name = row.querySelector('summary strong').firstChild.textContent;
+        const result = row.querySelector('summary b').textContent;
+        jump.querySelector('time').textContent = clock;
+        jump.querySelector('span').textContent = name + ' · ' + result;
+        jump.title = clock + ' ' + name + ' · ' + result;
+        prev.disabled = !i;
+        next.disabled = i === records.length-1;
+        if (next.disabled) stop();
+    }
+    function stop() {
+        clearInterval(timer);
+        timer = null;
+        play.setAttribute('aria-label','按顺序回放');
+        play.querySelector('path').setAttribute('d','M6 4 20 12 6 20Z');
+    }
+    play.disabled = records.length < 2;
+    play.onclick = () => {
+        if (timer) return stop();
+        if (next.disabled) select(0);
+        play.setAttribute('aria-label','暂停回放');
+        play.querySelector('path').setAttribute('d','M8 5v14M16 5v14');
+        timer = setInterval(() => select(index+1), 1800);
+    };
+    prev.onclick = () => { stop(); select(index-1); };
+    next.onclick = () => { stop(); select(index+1); };
+    draw();
+    let lockedY = null;
+    let frame;
+    function followReading() {
+        frame = null;
+        if (lockedY === window.scrollY || drag || timer || list.hidden) return;
+        lockedY = null;
+        const edge = Math.max(panel.getBoundingClientRect().bottom,bar.getBoundingClientRect().bottom);
+        const atEnd = window.scrollY + innerHeight >= document.documentElement.scrollHeight - 1 &&
+            list.getBoundingClientRect().top < edge;
+        let current = -1;
+        for (let i = 0; i < records.length; i++) {
+            if (records[i].hidden) continue;
+            const rect = records[i].getBoundingClientRect();
+            if (rect.top >= innerHeight) break;
+            if (rect.bottom <= edge) continue;
+            current = i;
+            if (!atEnd && rect.bottom > edge + 24) break;
+        }
+        if (current >= 0 && current !== index) select(current);
+    }
+    function queueFollow() {
+        if (!frame) frame = requestAnimationFrame(followReading);
+    }
+    window.addEventListener('scroll',queueFollow,{passive:true});
+    for (const button of buttons) {
+        button.addEventListener('click', () => {
+            stop();
+            const firstVisible = records.findIndex(row => !row.hidden);
+            if (firstVisible >= 0) select(firstVisible);
+            lockedY = window.scrollY;
+        });
+    }
+    list.addEventListener('click',event => {
+        const row = event.target.closest('li');
+        if (!row || !event.target.closest('summary')) return;
+        const i = records.indexOf(row);
+        if (i < 0) return;
+        stop();
+        select(i);
+    });
+    jump.onclick = () => {
+        stop();
+        const row = records[index];
+        if (row.hidden) filter(document.querySelector('[data-filter="local"]'));
+        row.querySelector('details').open = true;
+        row.querySelector('summary').focus({preventScroll:true});
+        measure();
+        row.scrollIntoView({block:'start'});
+        lockedY = window.scrollY;
+    };
+    measure();
+    select(0);
+    if (scrollY) queueFollow();
+}
+</script>
+</body>
+</html>
