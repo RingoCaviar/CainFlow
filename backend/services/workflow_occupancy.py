@@ -1,13 +1,30 @@
 """Editor-only window registrations, ordered with saved workflow publication."""
 
+import json
 import re
+from pathlib import Path
+from time import time
 
+from backend import config
 from backend.services import workflow_service
 
 
-# Access only under lock_workflow_files. Keep the last sequence after a close
-# so a delayed dirty update cannot resurrect the window.
-_windows = {}
+# Hidden browser timers can be throttled to one tick per minute.
+LEASE_SECONDS = 150
+
+
+def _lease_file():
+    return Path(config.WORKFLOWS_DIR) / '.cainflow-editor-leases'
+
+
+def _windows_locked(now):
+    # The same atomic, non-workflow file is visible immediately after restart
+    # and to other services sharing this workflow directory. Never store drafts.
+    try:
+        windows = json.loads(_lease_file().read_bytes())
+    except FileNotFoundError:
+        return {}
+    return {key: row for key, row in windows.items() if now < row['expires']}
 
 
 def register(payload):
@@ -26,14 +43,22 @@ def register(payload):
             raise ValueError('Invalid workflow ID')
         current[key] = current.get(key, False) or tab['dirty']
     with workflow_service.lock_workflow_files():
-        if sequence > _windows.get(window, (0,))[0]:
-            _windows[window] = sequence, current
-        return {'sequence': _windows[window][0]}
+        now = time()
+        windows = _windows_locked(now)
+        previous = windows.get(window)
+        if previous and sequence <= previous['sequence']:
+            return {'sequence': previous['sequence']}
+        # A close retains an empty entry for one lease so delayed messages
+        # cannot reopen a closed window.
+        windows[window] = {'sequence': sequence, 'tabs': current, 'expires': now + LEASE_SECONDS}
+        workflow_service._atomic_write_workflow(_lease_file(), json.dumps(windows).encode('utf-8'))
+        return {'sequence': sequence, 'resumed': sequence > 1 and not previous}
 
 
 def status_locked(workflow_id):
     status = 'closed'
-    for _, tabs in _windows.values():
+    for row in _windows_locked(time()).values():
+        tabs = row['tabs']
         if workflow_id in tabs:
             if tabs[workflow_id]:
                 return 'dirty'

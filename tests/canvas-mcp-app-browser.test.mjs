@@ -5,6 +5,38 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
 import { uploadImageOriginal } from './helpers/image-upload.mjs';
+import { createWorkflowOccupancy } from '../js/features/workflow/workflow-occupancy.js';
+
+test('editor heartbeats renew unchanged tabs, check on wake before saving and stop after pagehide', async t => {
+    let now = 100;
+    t.mock.method(Date, 'now', () => now);
+    let heartbeat;
+    const listeners = {};
+    const registrations = [];
+    const windowRef = {
+        crypto: { randomUUID: () => 'window-registration' },
+        setInterval(callback, delay) { heartbeat = callback; assert.equal(delay, 30000); },
+        addEventListener(name, callback) { listeners[name] = callback; },
+        async fetch(path, options) {
+            const body = JSON.parse(options.body);
+            registrations.push(body);
+            return { ok: true, json: async () => ({ sequence: body.sequence }) };
+        }
+    };
+    const tabs = [{ workflowId: 'saved', dirty: true }];
+    const verified = [];
+    const occupancy = createWorkflowOccupancy(windowRef, () => tabs, async tabs => { verified.push(...tabs); });
+    await occupancy.sync();
+    await occupancy.sync();
+    heartbeat();
+    await occupancy.sync();
+    now += 151000;
+    assert.equal(await occupancy.beforeSave(), true);
+    assert.deepEqual(verified, tabs);
+    listeners.pagehide();
+    heartbeat();
+    assert.deepEqual(registrations.map(({ sequence, tabs }) => [sequence, tabs]), [[1, tabs], [2, tabs], [3, tabs], [4, []]]);
+});
 
 function restoredWorkflow(name, data, settings = {}) {
     return {
@@ -139,8 +171,30 @@ test('a clean editor restores newer MCP changes and cannot overwrite the next sa
         await reloadAppBrowser(app);
         assert.equal(await visibleText(), 'MCP recovery', 'the previously clean recovery tab reads the current saved graph');
 
-        await legacyWrite(app, name, saved => { saved.nodes[0].text = 'MCP saved B'; });
+        // Suspend the next registration while the user creates a draft.
+        await app.evaluate(`(() => {
+            const original = window.fetch;
+            window.asleep = new Promise(resolve => { window.wake = resolve; });
+            window.fetch = async (path, options) => {
+                if (path === '/api/workflow-occupancy' || (String(path).startsWith('/api/workflows/') && options?.method === 'POST')) {
+                    await window.asleep;
+                }
+                return original(path, options);
+            };
+            const input = document.getElementById('note-text');
+            input.value = 'Local draft before sleep';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        const leases = join(app.server.workflowsDir, '.cainflow-editor-leases');
+        const windows = JSON.parse(await readFile(leases, 'utf8'));
+        for (const row of Object.values(windows)) row.expires = 0;
+        await writeFile(leases, JSON.stringify(windows));
+        assert.equal((await read()).editorStatus, 'closed');
+        await change(await read(), 'MCP saved B');
         const latest = await read();
+        await app.evaluate("window.wake(); document.dispatchEvent(new Event('visibilitychange'))");
+        await app.waitFor("[...document.querySelectorAll('.toast')].some(toast => toast.textContent.includes('磁盘版本已变化'))");
+        assert.equal(await visibleText(), 'Local draft before sleep');
         await app.evaluate(`(() => {
             const input = document.getElementById('note-text');
             input.value = 'Local draft after MCP saved B';

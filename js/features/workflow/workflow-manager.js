@@ -260,7 +260,20 @@ export function createWorkflowManagerApi({
     let visibleSaveWarning;
     const relocatingWorkflows = new Set();
     const deletingWorkflows = new Set();
-    const occupancy = createWorkflowOccupancy(windowRef, () => state.workflowTabs || []);
+    const occupancy = createWorkflowOccupancy(windowRef, () => state.workflowTabs || [], async tabs => {
+        for (const tab of [...tabs]) {
+            const id = tab.workflowId;
+            const revision = tab.data?.mediaOwnershipRevision;
+            if (!id || !revision || tab.identityPendingSave) continue;
+            const saved = await loadWorkflowFromFileService(tab.name, { fresh: true });
+            if (!state.workflowTabs?.includes(tab) || tab.data?.mediaOwnershipRevision !== revision) continue;
+            if (saved?.workflowId === id && saved.mediaOwnershipRevision === revision) continue;
+            // Keep the local graph and its original save fence, including for
+            // background tabs. Only an explicit reopen should replace a draft.
+            if (tab.dirty) await saveSession();
+            showToast(`“${tab.name}”的磁盘版本已变化或不可用。请重新载入，或使用“另存为”保留当前修改。`, 'warning');
+        }
+    });
     const autosave = createWorkflowAutosave({
         isBlocked: id => relocatingWorkflows.has(id) || deletingWorkflows.has(id),
         canSave: () => !state.canvasPlanApplying && !state.historyTransitionInProgress && !state.dragging && !state.resizing,
@@ -1042,6 +1055,9 @@ export function createWorkflowManagerApi({
         const previousMediaOwnershipRevision = data?.mediaOwnershipRevision;
         const expectedRevision = Number(previousMediaOwnershipRevision || 0);
         try {
+            if (expectedRevision && !createOnly && !await occupancy.beforeSave()) {
+                throw new Error('未能恢复工作流占用，请检查本机服务后重试');
+            }
             if (!await mediaOwnership.validateStorageEpoch(data?.workflowId || '')) {
                 throw new Error('媒体存储版本已变化，请重新确认操作');
             }

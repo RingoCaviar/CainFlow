@@ -1,5 +1,6 @@
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from backend.services import canvas_mcp_storage, workflow_occupancy
@@ -8,8 +9,47 @@ from tests.test_canvas_mcp_bridge import external, request, running_server
 
 
 class WorkflowOccupancyTests(unittest.TestCase):
+    def test_restart_renews_each_window_and_expires_crashed_windows(self):
+        with TemporaryDirectory() as root, patch.object(workflow_occupancy, 'time', return_value=1000) as clock:
+            def heartbeat(window, sequence, dirty):
+                status, _, response = request(port, '/api/workflow-occupancy', {
+                    'windowId': window * 24, 'sequence': sequence, 'tabs': [
+                        {'workflowId': key, 'dirty': dirty}
+                    ]
+                })
+                self.assertEqual(status, 200, response)
+                return response
+
+            def edit():
+                return external(port, 'edit_canvas', {**scope, 'plan': {
+                    'version': 1, 'steps': [{'id': 'note', 'type': 'Text', 'parameters': {'text': 'after'}}]
+                }})
+
+            with running_server(data_dir=root) as port:
+                created = external(port, 'create_workflow', {'name': 'recovery'})[1]['result']
+                key = created['workflowId']
+                scope = {'workflowId': key, 'revision': created['revision']}
+                heartbeat('a', 1, True)
+                heartbeat('b', 1, False)
+
+            with running_server(data_dir=root) as port:
+                self.assertEqual(edit()[1]['errorCode'], 'workflow_dirty')
+                clock.return_value += workflow_occupancy.LEASE_SECONDS - 1
+                self.assertFalse(heartbeat('b', 2, False)['resumed'])
+                clock.return_value += 2
+                self.assertEqual(edit()[1]['errorCode'], 'workflow_open')
+                # A delayed old heartbeat must not refresh the newer lease.
+                self.assertEqual(heartbeat('b', 1, True)['sequence'], 2)
+                clock.return_value += workflow_occupancy.LEASE_SECONDS - 2
+                status, result = edit()
+                self.assertEqual(status, 200, result)
+                self.assertTrue(heartbeat('a', 2, True)['resumed'])
+                view = external(port, 'read_canvas', {'workflowId': key})[1]['result']
+                self.assertEqual(view['editorStatus'], 'dirty')
+                self.assertEqual(view['revision'], result['result']['revision'])
+
     def test_multiple_windows_and_final_commit_guard(self):
-        with running_server() as port, patch.object(workflow_occupancy, '_windows', {}):
+        with running_server() as port:
             def call(method, **args):
                 status, body = external(port, method, args)
                 self.assertEqual(status, 200, body)
