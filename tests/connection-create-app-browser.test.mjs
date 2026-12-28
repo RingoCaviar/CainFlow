@@ -2,6 +2,8 @@ import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { withAppBrowser, reloadAppBrowser } from './helpers/model-browser.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
+import { uploadImageOriginal } from './helpers/image-upload.mjs';
+import { readFile } from 'node:fs/promises';
 
 const session = {
     autoCheckUpdatesOnLoad: false,
@@ -124,7 +126,7 @@ test('port feedback names the intended role and explains a rejected target befor
         await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...from, button: 'left', clickCount: 1 });
         const compatible = await point(app, '#image-target .universal-input .port-dot');
         await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...compatible, button: 'left', buttons: 1 });
-        await app.waitFor("document.querySelector('.canvas-connection-hint')?.textContent === '新增参考图'");
+        await app.waitFor("document.querySelector('.canvas-connection-hint')?.textContent === '新增参考图 · 按图号顺序，最多 16 张'");
         assert.equal(await app.evaluate(`(() => {
             const hint = document.querySelector('.canvas-connection-hint');
             const port = document.querySelector('#image-target .universal-input .port-dot');
@@ -140,6 +142,46 @@ test('port feedback names the intended role and explains a rejected target befor
     });
 });
 
+test('two portrait branches keep their own numbered reference order after disconnect and append', { timeout: 45000 }, async () => {
+    const nodes = [
+        { id: 'base', type: 'ImageImport', customTitle: '底图', x: 40, y: 90 },
+        { id: 'face', type: 'ImageImport', customTitle: '肖像', x: 40, y: 440 },
+        ...['branchA', 'branchB'].map((id, i) => ({ id, type: 'ImageGenerate', x: 650, y: 90 + i * 350, apiConfigId: 'image', providerId: 'p' }))
+    ];
+    const connections = ['branchA', 'branchB'].flatMap(nodeId => ['base', 'face'].map((source, order) => ({
+        id: source + nodeId, from: { nodeId: source, port: 'image' }, to: { nodeId, port: 'referenceImages' }, type: 'image', order
+    })));
+    await withAppBrowser({ ...session, nodes, connections }, async app => {
+        await uploadImageOriginal(app, 'base', 'data:image/png;base64,' + (await readFile(new URL('./fixtures/reference-blue.png', import.meta.url))).toString('base64'));
+        await uploadImageOriginal(app, 'face', 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=');
+        const checkOrder = async (id, titles) => {
+            await app.evaluate(`document.getElementById('${id}').click()`);
+            const selector = `#${id}-reference-sources [data-reference-number]`;
+            await app.waitFor(`document.querySelectorAll('${selector}').length===2`);
+            assert.deepEqual(await app.evaluate(`[...document.querySelectorAll('${selector}')].map(el=>el.getAttribute('aria-label').split('，源批次')[0])`),
+                titles.map((title, index) => `参考图 ${index + 1}，来自${title}`));
+        };
+        await checkOrder('branchA', ['底图', '肖像']);
+        await checkOrder('branchB', ['底图', '肖像']);
+        await app.evaluate("document.querySelector('[data-reference-connection=basebranchB] .image-reference-disconnect').click()");
+        await app.waitFor("document.querySelectorAll('#branchB-reference-sources [data-reference-number]').length===1");
+        await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+        const from = await point(app, '#base .node-port.output .port-dot');
+        const to = await point(app, '#branchB .universal-input .port-dot');
+        await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...from, button: 'left', clickCount: 1 });
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...to, button: 'left', buttons: 1 });
+        await app.waitFor("document.querySelector('.canvas-connection-hint')?.textContent.includes('追加参考图，保留已有图片 · 按图号顺序')");
+        await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...to, button: 'left', clickCount: 1 });
+        await checkOrder('branchB', ['肖像', '底图']);
+        await checkOrder('branchA', ['底图', '肖像']);
+        await app.waitFor("fetch('/api/storage/documents/session').then(r=>r.json()).then(doc=>doc.value.connections.length===4 && !doc.value.connections.some(edge=>edge.id==='basebranchB'))");
+        const saved = await app.evaluate("fetch('/api/storage/documents/session').then(r=>r.json()).then(doc=>doc.value.connections)");
+        const order = id => saved.filter(edge => edge.to.nodeId === id).sort((a, b) => a.order - b.order).map(edge => edge.from.nodeId);
+        assert.deepEqual(order('branchA'), ['base', 'face']);
+        assert.deepEqual(order('branchB'), ['face', 'base']);
+    });
+});
+
 test('focused ports support finding, canceling and committing a connection through the keyboard', { timeout: 30000 }, async () => {
     const nodes = [...session.nodes, { id: 'first', type: 'ImageGenerate', x: 420, y: 220, customTitle: '第一张' },
         { id: 'second', type: 'ImageGenerate', x: 720, y: 220, customTitle: '第二张' }];
@@ -149,7 +191,7 @@ test('focused ports support finding, canceling and committing a connection throu
         await app.evaluate(`document.querySelector('${port}').focus()`);
         const key = value => app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: value, code: value });
         await key('Enter');
-        await app.waitFor("document.activeElement.textContent.includes('第一张') && document.activeElement.textContent.includes('新增参考图')");
+        await app.waitFor("document.activeElement.textContent.includes('第一张') && document.activeElement.textContent.includes('新增参考图 · 按图号顺序，最多 16 张')");
         await key('ArrowDown');
         await app.waitFor("document.activeElement.textContent.includes('第二张')");
         await key('Escape');

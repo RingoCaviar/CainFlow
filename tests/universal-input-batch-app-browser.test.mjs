@@ -146,7 +146,7 @@ async function assertPreviewCleared(app) {
     assert.equal(await app.evaluate("!!document.querySelector('.connection-batch-preview')"), false);
 }
 
-async function dragImagesToTarget(app, sources, roles = '参考图') {
+async function dragImagesToTarget(app, sources, roles = '新增参考图 · 按图号顺序，最多 16 张') {
     await beginImageDrag(app);
     const target = await portPoint(app, '#target .universal-input .port-dot', 0.5);
     // Exercise snapping through a release just outside the actual port dot.
@@ -231,7 +231,7 @@ test('dragging from an already connected anchor adds only the new selected sourc
     };
     await withAppBrowser({ ...multiSourceSession, connections: [retained] }, async app => {
         await selectSources(app);
-        await dragImagesToTarget(app, ['first-image']);
+        await dragImagesToTarget(app, ['first-image'], '追加参考图，保留已有图片 · 按图号顺序，最多 16 张');
         const [first] = await assertImageReferences(app, ['second-image', 'first-image']);
         assert.deepEqual(first, retained);
         await shortcut(app, 'z');

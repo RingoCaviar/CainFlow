@@ -22,7 +22,7 @@ import {
 } from '../nodes/generation-input-projection.js';
 import { getGenerationInputProtocolId, getModelsForTask, getResolvedProviderForModel } from '../features/execution/provider-request-utils.js';
 import { getProtocol } from '../features/execution/protocols/index.js';
-import { getUniversalInputRoles, hasDedicatedInputPort, isUniversalInputNode, resolveUniversalInput, planCompareInputSwap, planMoveMergeInput } from '../nodes/universal-input-policy.js';
+import { getUniversalInputRoles, hasDedicatedInputPort, isUniversalInputNode, resolveImageGenerationInputContract, resolveUniversalInput, planCompareInputSwap, planMoveMergeInput } from '../nodes/universal-input-policy.js';
 import { getSurfaceCoordinator } from '../features/ui/surface-coordinator.js';
 import {
     classifyConnectionForCollapsedGroups,
@@ -2602,15 +2602,28 @@ export function createConnectionsApi({
             || getNodeDefinitionPorts(node?.type, direction).find(entry => entry.name === port)?.label || port;
     }
 
-    function describeConnectionIntent(checked) {
+    function describeReferenceInput(node, append) {
+        const { maxReferences } = resolveImageGenerationInputContract(state, node);
+        const limit = Number.isFinite(maxReferences) ? `，最多 ${maxReferences} 张` : '';
+        // One upstream node can produce a batch. Its edge index is not an image number.
+        return `${append ? '追加参考图，保留已有图片' : '新增参考图'} · 按图号顺序${limit}`;
+    }
+
+    function describeConnectionIntent(checked, { dragging = false } = {}) {
         if (checked.error) {
             return checked.error === '类型不匹配' ? '类型不匹配，请选择兼容端口' : checked.error;
         }
-        const role = getPortLabel(getNodeById(checked.toId), checked.toPort, 'input');
+        const node = getNodeById(checked.toId);
+        const role = getPortLabel(node, checked.toPort, 'input');
         const rewire = checked.rewiredConnection;
         if (rewire?.to.nodeId === checked.toId && rewire.to.port === checked.toPort) return `保留${role}`;
         if (!checked.isMultiConnection && checked.inputConnections.length) return `替换${role}`;
         if (rewire) return `改接到${role}`;
+        if (checked.toPort === REFERENCE_IMAGES_PORT && checked.isMultiConnection) {
+            const append = checked.inputConnections.length > 0;
+            if (node.type === 'ImageGenerate') return describeReferenceInput(node, append);
+            if (dragging && append) return '追加参考图，保留已有图片';
+        }
         return `${checked.isMultiConnection ? '新增' : '接入'}${role}`;
     }
 
@@ -2632,9 +2645,7 @@ export function createConnectionsApi({
             return;
         }
         const checked = check(candidate.target);
-        const appendsReference = !checked.error && !checked.rewiredConnection && checked.toPort === REFERENCE_IMAGES_PORT
-            && checked.isMultiConnection && checked.inputConnections.length > 0;
-        const text = appendsReference ? '追加参考图，保留已有图片' : describeConnectionIntent(checked);
+        const text = describeConnectionIntent(checked, { dragging: true });
         if (connectionHint?.layout === layout && connectionHint.center === candidate.center &&
             connectionHint.text === text && connectionHint.blocked === Boolean(checked.error)) return;
         if (!connectionHint) {
@@ -2769,7 +2780,12 @@ export function createConnectionsApi({
             const node = getNodeById(nearest.target.nodeId);
             const incoming = plan.connections.filter(edge => edge.to.nodeId === node?.id);
             const rolePorts = [...plan.acceptedRolePorts];
-            const names = rolePorts.slice(0, 2).map(port => getPortLabel(node, port, 'input', incoming));
+            const names = rolePorts.slice(0, 2).map(port => {
+                if (node.type === 'ImageGenerate' && port === REFERENCE_IMAGES_PORT) {
+                    return describeReferenceInput(node, state.connections.some(edge => edge.to.nodeId === node.id && edge.to.port === port));
+                }
+                return getPortLabel(node, port, 'input', incoming);
+            });
             const roles = `${names.join('、')}${rolePorts.length > names.length ? `等 ${rolePorts.length} 个用途` : ''}`;
             feedback.preview = { acceptedSources: plan.acceptedSources, roles };
         }

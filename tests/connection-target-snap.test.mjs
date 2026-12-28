@@ -99,10 +99,14 @@ test('dragging a second source explains that the first reference stays; invalid 
     const source = { dragged: true, nodeId: 'source', portName: 'image', dataType: 'image', isOutput: true };
     const move = () => api.updateConnectionTargetFeedback(source, 100, 100);
     move();
-    assert.match(hint.textContent, /参考图/);
+    assert.match(hint.textContent, /新增参考图.*按图号顺序.*最多 16 张/);
     state.connections.push({ id: 'first', type: 'image', from: { nodeId: 'portrait', port: 'image' }, to: { nodeId: 'near', port: 'referenceImages' } });
     move();
-    assert.match(hint.textContent, /追加.*保留/);
+    assert.match(hint.textContent, /追加.*保留.*按图号顺序.*最多 16 张/);
+    state.nodes.get('portrait').data = { imageList: Array.from({ length: 16 }, (_, index) => 'image-' + index) };
+    move();
+    assert.match(hint.textContent, /最多接收 16 张参考图.*至少占用 17 张/);
+    assert.equal(hint.classList.contains('is-blocked'), true);
     state.connections.push({ id: 'second', type: 'image', from: { nodeId: 'source', port: 'image' }, to: { nodeId: 'near', port: 'referenceImages' } });
     move();
     assert.match(hint.textContent, /重复|已存在/);
