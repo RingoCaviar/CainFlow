@@ -886,6 +886,7 @@
     "tests/workflow-folder-policy.test.mjs": {"tier": "fast", "groups": ["workflow"]},
     "tests/workflow-identity.test.mjs": {"tier": "fast", "groups": ["workflow"]},
     "tests/workflow-layout-host.test.mjs": {"tier": "fast", "groups": ["workflow", "ui"]},
+    "tests/local-runtime-baseline-app-browser.test.mjs": {"tier": "browser", "groups": ["workflow", "desktop"]},
     "tests/workflow-legacy-session-autosave-app-browser.test.mjs": {"tier": "browser", "groups": ["workflow"]},
     "tests/workflow-media-ownership-commit.test.mjs": {"tier": "fast", "groups": ["workflow", "media"]},
     "tests/workflow-node-timeout.test.mjs": {"tier": "fast", "groups": ["workflow", "nodes", "canvas"]},
