@@ -83,7 +83,7 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 | `list_history` | 分页读取当前保存目录的历史图片信息，包括 `id`、`fileVersion` 和备注。 |
 | `annotate_history` | 使用历史图片的 `id` 和 `fileVersion` 保存备注。空备注清除现有备注。 |
 | `import_history` | 按历史图片的 `id` 和 `fileVersion`，把原图导入指定工作流。 |
-| `select_local_images` | 在桌面版选择本机原图并确认目标，取得一次性 `selectionId`。 |
+| `select_local_images` | 在桌面版选择 1 至 20 张本机原图并确认目标和顺序，取得一次性 `selectionId`。 |
 | `import_local_images` | 凭同一工作流、版本和选择标识创建原文件引用，返回 `imported[].referenceId`、`nodeId` 和新版本。 |
 | `list_prompts` | 分页读取提示词库，可按名称查询。 |
 | `save_prompt` | 保存提示词。同名条目更新内容，保存结果由 CainFlow 持久化。 |
@@ -147,7 +147,9 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 
 - **画布已有图片**：直接从对应节点的图片输出连线。需要新建独立的图片导入节点时，从 `read_canvas` 的 `nodes[].assets` 读取已保存的素材键，填入新建 `ImageImport` 步骤的 `assetKey`。素材还有后续页时，用 `nextAssetOffset` 继续读。替换现有图片导入节点的图片时，将单张文件拖到该节点上。
 - **CainFlow 历史图片**：客户端用 `list_history` 找到条目的 `id` 和 `fileVersion`，再用 `import_history` 直接导入。通过返回的 `imported[].nodeId` 对应每张历史图片。
-- **本机原图**：保存并关闭目标工作流标签。客户端把 `read_canvas` 的 `workflowId` 和 `revision` 传给 `select_local_images`。在桌面版选择一张 PNG、JPEG、WebP 或 GIF 并确认目标。5 分钟内将返回的 `selectionId` 和相同的工作流 ID、版本传给 `import_local_images`。一次授权只可使用一次，不接受路径或 URL。单图上限 24 MiB、4000 万像素。
+- **本机原图**：保存并关闭目标工作流标签。客户端把 `read_canvas` 的 `workflowId` 和 `revision` 传给 `select_local_images`。在桌面版选择 1 至 20 张 PNG、JPEG、WebP 或 GIF 并确认目标和顺序。5 分钟内将返回的 `selectionId` 和相同的工作流 ID、版本传给 `import_local_images`。一次授权只可使用一次，不接受路径或 URL。单图上限 24 MiB、4000 万像素。
+
+两种入口都按确认顺序为每张原图创建一个节点。返回的 `imported` 按同一顺序列出登记标识和节点 ID。整批只保存一次，一次撤销即可移除整批节点。某张图片无法读取、解码或在保存前发生变化时，按提示的序号检查文件并重新选择整批。失败不会保留部分节点。
 
 导入后用 `read_canvas` 核对 `fileImport` 与输出端口，沿用最新版本编辑。节点引用原文件，同路径替换后使用新内容。缺失时可在编辑器重新定位。撤销只移除节点，不删除原件。内置 Agent 可直接输入「导入本机原图」，在桌面选择并确认当前工作流。无桌面窗口时可将图片拖到编辑器画布。
 

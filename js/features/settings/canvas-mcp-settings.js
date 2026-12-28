@@ -24,7 +24,7 @@ export const canvasMcpSettingsCard = `
                 <p class="general-settings-mcp-note" id="canvas-mcp-status" role="status"></p>
                 <button class="btn btn-secondary btn-sm general-settings-mcp-action" type="button" id="btn-retry-canvas-mcp-status" hidden>重新读取状态</button>
                 <div id="canvas-mcp-connection-guide" hidden>
-                    <p class="general-settings-mcp-note">导入本机原图前请关闭目标工作流标签。客户端发起选择后，在桌面版选择图片并确认目标，授权 5 分钟内有效，仅可使用一次。</p>
+                    <p class="general-settings-mcp-note">导入本机原图前请关闭目标工作流标签。客户端发起选择后，在桌面版选择 1 至 20 张原图并确认目标和顺序。授权 5 分钟内有效，仅可使用一次。整批可一次撤销。</p>
                     <p class="general-settings-mcp-note" id="canvas-mcp-adapter-note" role="status" hidden></p>
                     <p class="general-settings-mcp-note" id="canvas-mcp-connection-unavailable" hidden>无法读取 stdio 适配器或依赖清单。请修复 CainFlow 安装，或从源码目录运行客户端适配器。</p>
                     <div id="canvas-mcp-connection-steps" class="general-settings-mcp-guide" hidden>

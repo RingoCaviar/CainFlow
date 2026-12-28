@@ -214,7 +214,7 @@ test('a clean editor restores newer MCP changes and cannot overwrite the next sa
     });
 });
 
-test('Agent requires a desktop choice and saves an original image visible in the MCP projection', { timeout: 60000 }, async () => {
+test('Agent requires a desktop choice and saves ordered original images visible in the MCP projection', { timeout: 60000 }, async () => {
     const workflowId = 'local-image-import';
     const data = { workflowId, mediaOwnershipRevision: 1, nodes: [], connections: [] };
     await withMcpBrowser(restoredWorkflow('Local original', data), async (app, call) => {
@@ -224,18 +224,27 @@ test('Agent requires a desktop choice and saves an original image visible in the
         await app.waitFor(messages + ".includes('桌面版选择本机原图')");
         await app.evaluate(`window.__cainflowDesktop = {
             chooseAgentImages: async workflow => workflow === 'local-image-import' && ({ selectionId: 'a'.repeat(48) }),
-            stageAgentImages: async () => [{ nodeId: 'node_' + crypto.randomUUID(),
-                fileImport: { id: 'b'.repeat(32), name: 'picked.png', mime: 'image/png', kind: 'image', size: 67 } }],
+            stageAgentImages: async () => Array.from({ length: window.pickCount }, (_, i) => ({
+                nodeId: 'node_' + crypto.randomUUID(),
+                fileImport: { id: crypto.randomUUID().replaceAll('-', ''), name: 'picked-' + i + '.png', mime: 'image/png', kind: 'image', size: 67 }
+            })),
             verifyAgentImages() { window.verified = true; },
             finishAgentImages(token, saved) { window.completedImport = saved && window.verified && token === 'a'.repeat(48); }
-        }; true`);
+        }; window.pickCount = 21; true`);
         await sendLocalAgentCommand(app, '导入本机原图');
-        await app.waitFor(messages + ".includes('已导入 1 张本机原图')");
+        await app.waitFor(messages + ".includes('请选择 1 至 20 张本机原图')");
+        assert.equal(await app.evaluate('window.completedImport'), false);
+        await app.evaluate('window.pickCount = 20');
+        await sendLocalAgentCommand(app, '导入本机原图');
+        await app.waitFor(messages + ".includes('已导入 20 张本机原图')");
         assert.equal(await app.evaluate('window.completedImport'), true);
         const { nodes } = await call('read_canvas', { workflowId });
-        assert.equal(nodes.length, 1);
-        assert.equal(nodes[0].fileImport.name, 'picked.png');
-        assert.equal(nodes[0].type, 'ImageImport');
+        assert.deepEqual(nodes.map(node => node.fileImport.name), Array.from({ length: 20 }, (_, i) => 'picked-' + i + '.png'));
+        assert.ok(nodes.every(node => node.type === 'ImageImport'));
+        await app.waitFor("document.querySelectorAll('#nodes-layer .node').length > 0");
+        await app.evaluate(`document.getElementById('canvas-container').dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))`);
+        await app.waitFor("document.querySelectorAll('#nodes-layer .node').length === 0");
     });
 });
 

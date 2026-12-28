@@ -20,10 +20,10 @@ export function createLocalImageImporter({ canvasAdapter, selectedImages, persis
         let committed = false;
         try {
             check();
-            if (!Array.isArray(items) || items.length !== 1) throw new Error('请选择一张本机原图。');
+            if (!Array.isArray(items) || items.length < 1 || items.length > 20) throw new Error('请选择 1 至 20 张本机原图。');
             const stagedImports = new Map(items.map(({ nodeId, fileImport }, index) => {
                 const file = normalizeFileImport(fileImport);
-                if (!file?.id || file.kind !== 'image' || !/^node_[a-f0-9-]{36}$/.test(nodeId)) throw new Error('原图登记无效。');
+                if (!file?.id || file.kind !== 'image' || !/^node_[a-f0-9-]{36}$/.test(nodeId)) throw new Error(`第 ${index + 1} 张原图登记无效。`);
                 return ['local_' + index, { nodeId, fileImport: file }];
             }));
             const plan = normalizeCanvasPlan({ version: 1, steps: [...stagedImports].map(([id]) => ({

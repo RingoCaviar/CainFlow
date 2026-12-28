@@ -15,7 +15,13 @@ from backend.services.search_image_service import validate_image_bytes
 
 
 TTL = 300
+MAX_IMAGES = 20
 GUIDE = '请在 CainFlow 桌面版选择本机原图并确认工作流，或在编辑器中拖入图片。'
+
+
+def _check_count(items):
+    if not 1 <= len(items) <= MAX_IMAGES:
+        raise CanvasMcpError(400, f'请选择 1 至 {MAX_IMAGES} 张本机原图。', 'invalid_arguments')
 
 
 class DesktopImagePicker:
@@ -27,19 +33,23 @@ class DesktopImagePicker:
     def __call__(self, target):
         if not self.lock.acquire(blocking=False):
             raise CanvasMcpError(409, '请先完成当前图片选择。', 'selection_busy')
+        index = None
         try:
-            paths = self.window.create_file_dialog(self.webview.OPEN_DIALOG, allow_multiple=False,
+            paths = self.window.create_file_dialog(self.webview.OPEN_DIALOG, allow_multiple=True,
                                                    file_types=('Images (*.png;*.jpeg;*.jpg;*.webp;*.gif)',))
             if not paths:
                 raise CanvasMcpError(409, '已取消选择本机原图。', 'selection_cancelled')
-            if len(paths) != 1:
-                raise CanvasMcpError(400, '请选择一张本机原图。', 'invalid_arguments')
-            selected = [file_imports().inspect(path) for path in paths]
+            _check_count(paths)
+            selected = []
+            registry = file_imports()
+            for index, path in enumerate(paths, 1):
+                selected.append(registry.inspect(path))
+            index = None
             names = '\n'.join(f'{index}. {info["name"]}' for index, (_, info) in enumerate(selected, 1))
             if not self.window.create_confirmation_dialog('授权导入本机原图',
-                    f'{target}\n{names}\n\n工作流将引用原文件，文件变化会同步至节点。确认导入？'):
+                    f'{target}\n{names}\n\n工作流将引用原文件，文件变化会同步至节点。确认按以上顺序导入 {len(selected)} 张原图？'):
                 raise CanvasMcpError(409, '已取消授权。', 'selection_cancelled')
-            for path, info in selected:
+            for index, (path, info) in enumerate(selected, 1):
                 with _open_original_bytes(path) as stream:
                     data = stream.read(MAX_IMAGE_BYTES + 1)
                 if (len(data) > MAX_IMAGE_BYTES or validate_image_bytes(data) != info['mime']
@@ -61,7 +71,9 @@ class DesktopImagePicker:
                     raise ValueError()
             return selected
         except (ValueError, OSError) as error:
-            raise CanvasMcpError(422, '原图已变化、超限或无法解码，请重新选择。', 'invalid_image') from error
+            if index is None:
+                raise CanvasMcpError(409, GUIDE, 'selection_required') from error
+            raise CanvasMcpError(422, f'第 {index} 张原图已变化、超限或无法解码，请重新选择。', 'invalid_image') from error
         finally:
             self.lock.release()
 
@@ -76,6 +88,7 @@ class LocalImageSelections:
         if not self.picker:
             raise CanvasMcpError(409, GUIDE, 'selection_required')
         selected = self.picker(target)
+        _check_count(selected)
         token = secrets.token_hex(24)
         with self._lock:
             now = time.monotonic()
@@ -101,7 +114,7 @@ class LocalImport:
         self.items = []
         self.committed = False
         try:
-            for path, expected in selected:
+            for index, (path, expected) in enumerate(selected, 1):
                 node = 'node_' + str(uuid.uuid4())
                 info = self.registry.register(workflow, node, path)
                 self.items.append({'nodeId': node, 'fileImport': info})
@@ -109,20 +122,23 @@ class LocalImport:
                     raise FileImportError('原图已变化。')
         except Exception as error:
             self.rollback()
-            raise CanvasMcpError(409, '原图已变化或不可用，请重新选择。', 'stale_selection') from error
+            raise CanvasMcpError(409, f'第 {index} 张原图已变化或不可用，请重新选择。', 'stale_selection') from error
 
     def verify(self):
-        for item in self.items:
+        for index, item in enumerate(self.items, 1):
             info = item['fileImport']
             try:
                 self.registry.info(self.workflow, item['nodeId'], info['id'], info['version'])
             except (FileImportError, OSError) as error:
-                raise CanvasMcpError(409, '原图已变化，请重新选择。', 'stale_selection') from error
+                raise CanvasMcpError(409, f'第 {index} 张原图已变化，请重新选择。', 'stale_selection') from error
 
     @contextmanager
     def publish(self):
         self.verify()
-        yield
+        try:
+            yield
+        except OSError as error:
+            raise CanvasMcpError(500, '原图导入保存失败，请检查工作流目录后重新选择。', 'save_failed') from error
         self.committed = True
 
     def rollback(self):

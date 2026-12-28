@@ -257,7 +257,10 @@ def call_canvas(port: int | LocalTarget, token: str, method: str, args: dict[str
     if len(token) < 32 or any(not '!' <= char <= '~' for char in token):
         raise ToolError('[authentication] Copy the Canvas MCP configuration again and reload the client.')
     timeout = 120 if method in {'get_cache_usage', 'clear_unused_assets', 'clear_temporary_files', 'clear_canvas_undo',
-                                'select_local_images', 'import_local_images'} else 15
+                                'import_local_images'} else 15
+    if method == 'select_local_images':
+        # Allow for native confirmation and up to 20 sequential WebView decodes.
+        timeout = 600
     target = port if isinstance(port, LocalTarget) else LocalTarget(None, port)
     number, record = target.resolve()
     connection = HTTPConnection('127.0.0.1', number, timeout=timeout)
@@ -330,7 +333,7 @@ def create_mcp_server(port: int | LocalTarget, token: str) -> MCPServer:
         'Use list_prompts to find the preset ID for apply_prompt.\n\n'
         'For image inputs already on the canvas, connect the corresponding node outputs. '
         'For images in CainFlow history, use list_history to get id and fileVersion, then call import_history. '
-        'Canvas MCP has no file upload. When asked to import a local image, use select_local_images for desktop approval, '
+        'Canvas MCP has no file upload. To import 1 to 20 local images, use select_local_images for desktop approval, '
         'then import_local_images with its selectionId. Never send a path or URL. After import, call read_canvas again '
         'to check the new fileImport nodes and revision. '
         'Only ask the user for the missing input or manual action if you are blocked. '
@@ -491,13 +494,15 @@ def create_mcp_server(port: int | LocalTarget, token: str) -> MCPServer:
 
     @mcp.tool(annotations=CREATE)
     async def select_local_images(workflowId: str, revision: str) -> dict[str, Any]:
-        """Ask the desktop user to select one local image and confirm this closed workflow. The selection expires after 5 minutes."""
+        """Ask the desktop user to select 1 to 20 local images and confirm the order and closed workflow. Approval lasts 5 minutes."""
         return await call('select_local_images', workflowId=workflowId, revision=revision)
 
     @mcp.tool(annotations=CREATE)
     async def import_local_images(workflowId: str, revision: str,
                                   selectionId: Annotated[StrictStr, Field(pattern=r'^[a-f0-9]{48}$')]) -> dict[str, Any]:
-        """Consume select_local_images approval once for the same workflow and revision. Return imported[].referenceId, nodeId and new revision."""
+        """Import 1 to 20 approved originals in order for the same workflow and revision. One undo removes the whole batch.
+        Consume select_local_images approval once. Return imported[].referenceId, nodeId and one new revision.
+        """
         return await call('import_local_images', workflowId=workflowId, revision=revision, selectionId=selectionId)
 
     @mcp.tool(annotations=CREATE)
