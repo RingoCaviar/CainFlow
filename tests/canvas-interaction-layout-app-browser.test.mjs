@@ -104,6 +104,40 @@ test('startup network results stay out of an active drag and appear after releas
         await app.waitFor(`!noticeDragState.dragging && (${networkUi}).notice && (${networkUi}).toasts === 2`);
         assert.deepEqual(await app.evaluate(networkUi), { notice: true, toasts: 2 },
             'release publishes both completed results without losing the network warning');
+        const notice = "document.querySelector('.network-proxy-notice')";
+        const layout = `(() => {
+            const el = ${notice}, rect = el.getBoundingClientRect();
+            const title = el.querySelector('.update-canvas-notice-title');
+            return {
+                title: title.textContent, order: el.style.order,
+                readable: title.clientWidth > 0 && title.scrollWidth <= title.clientWidth
+                    && el.scrollWidth <= el.clientWidth && rect.right <= innerWidth && rect.height <= 38,
+                close: !!el.querySelector('.notice-close').offsetWidth,
+                actions: [...el.querySelectorAll('.floating-notice-actions button')]
+                    .filter(button => button.offsetWidth).map(button => button.textContent)
+            };
+        })()`;
+        const wide = { title: '检测到网络代理', order: '25', readable: true, close: true, actions: ['查看说明', '代理设置'] };
+        assert.deepEqual(await app.evaluate(layout), wide);
+        await app.evaluate(`document.querySelector('#btn-network-proxy-hint-details').click()`);
+        await app.waitFor("!!document.querySelector('#network-proxy-hint-dialog:not(.hidden)')");
+        await app.evaluate(`document.querySelector('.network-proxy-hint-footer [data-close-network-proxy-hint]').click();
+            document.querySelector('#theme-menu [data-theme-id=paper]').click();
+            document.querySelector('#help-panel').classList.add('active')`);
+        await app.send('Emulation.setDeviceMetricsOverride', { width: 500, height: 720, deviceScaleFactor: 1, mobile: false });
+        await app.waitFor(`!${notice}.offsetWidth && !${notice}.classList.contains('hidden')`);
+        for (const [width, actions] of [[680, ['代理设置']], [540, []]]) {
+            await app.send('Emulation.setDeviceMetricsOverride', { width, height: 720, deviceScaleFactor: 1, mobile: false });
+            await app.waitFor(`${notice}.getBoundingClientRect().left >= document.querySelector('#help-panel').offsetWidth`);
+            assert.deepEqual(await app.evaluate(layout), { ...wide, actions });
+        }
+        await app.evaluate(`${notice}.querySelector('.update-canvas-notice-title').click();
+            document.querySelector('#btn-open-proxy-settings-from-hint').click()`);
+        await app.waitFor("document.querySelector('.modal-tab-btn[data-tab=proxy]').getAttribute('aria-selected') === 'true'");
+        await app.evaluate("document.querySelector('#settings-close').click()");
+        await app.waitFor("getComputedStyle(document.querySelector('#settings-modal')).display === 'none'");
+        await app.evaluate(`${notice}.querySelector('.notice-close').click()`);
+        assert.equal(await app.evaluate(networkUi + '.notice'), false);
     }, { initScript: `(() => {
         const originalFetch = window.fetch.bind(window);
         window.pendingNetworkProbes = [];

@@ -8,6 +8,7 @@
 
 /* Floating Refresh / Update Notices */
 #floating-notices-container {
+    container: canvas-notices / inline-size;
     position: absolute;
     top: var(--floating-notices-top-offset, 14px);
     left: var(--floating-notices-left-offset, 14px);
@@ -129,6 +130,7 @@
 
 /* Keep mode, settings and help readable in the available canvas gutter. */
 .network-proxy-notice {
+    transition: box-shadow 0.3s ease;
     width: fit-content;
     gap: 6px;
     padding: 4px 8px;
@@ -142,6 +144,32 @@
 .network-proxy-notice .notice-icon {
     background: color-mix(in srgb, var(--accent-orange) 14%, transparent);
     color: var(--text-warning);
+}
+
+/* The title opens the same help dialog, including its proxy settings link. */
+@container canvas-notices (width < 330px) {
+    .network-proxy-notice.clickable #btn-network-proxy-hint-details { display: none; }
+    .network-proxy-notice.clickable .update-canvas-notice-title {
+        text-decoration: underline;
+        text-underline-offset: 2px;
+    }
+}
+
+@container canvas-notices (width < 250px) {
+    .network-proxy-notice.clickable .floating-notice-actions { display: none; }
+}
+
+@container canvas-notices (width < 165px) {
+    .network-proxy-notice.clickable {
+        flex-wrap: nowrap;
+        gap: 4px;
+        padding: 1px 4px;
+    }
+}
+
+/* A nearly full-width drawer leaves no room even for the two-line label. */
+@container canvas-notices (width < 110px) {
+    .network-proxy-notice.clickable { display: none; }
 }
 
 .update-canvas-notice-content {
