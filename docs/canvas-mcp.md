@@ -213,7 +213,9 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 
 ## 创建或运行请求超时后找回结果
 
-调用 `create_workflow`、`create_snapshot`、`derive_snapshot`、`run_workflow` 或 `generate_image_batch` 时可附带客户端生成的唯一 `requestId`，建议使用 UUID。允许 1 到 128 个英文字母、数字、下划线或短横线。省略时沿用原行为，自动命名工作流和快照可能因重发而重复创建。
+调用 `create_workflow`、`create_snapshot`、`derive_snapshot`、`import_history`、`import_local_images`、`run_workflow` 或 `generate_image_batch` 时可附带客户端生成的唯一 `requestId`，建议使用 UUID。允许 1 到 128 个英文字母、数字、下划线或短横线。省略时沿用原行为，自动命名工作流和快照可能因重发而重复创建。
+
+导入时每批使用一个请求 ID。响应丢失后可查询原批次的节点、登记标识和提交版本，无需重新选图或更新原请求的 `revision`。即使一次性选择已被消费，也能取回已完成的结果。查询不会恢复授权或再次写入。若未传请求 ID，旧版本号能阻止原样重发，但无法找回原结果。请先读取当前画布核对节点。
 
 运行请求的 `completed` 表示已记录启动结果。用 `runId`（批处理用 `run.runId`）调用 `get_workflow_run` 核对运行进度。服务重启后可能只保留启动记录，此时先核对画布和历史结果，不要自动重跑。批处理返回 `runError` 时，已建节点和版本仍然有效，核对后可用 `run_workflow` 单独运行这些节点。
 

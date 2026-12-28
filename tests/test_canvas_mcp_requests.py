@@ -9,6 +9,98 @@ from tests.test_canvas_mcp_bridge import external, running_server
 
 
 class RequestRecoveryTests(unittest.TestCase):
+    def exercise_imports(self, protected):
+        import sqlite3
+        from contextlib import closing
+        from backend.services import canvas_mcp_storage as storage
+        from backend.services.canvas_local_images import LocalImageSelections
+        from backend.services.file_import import file_imports
+        from tests.test_canvas_mcp_bridge import CanvasMcpServiceTests
+
+        selections = LocalImageSelections()
+        results = []
+
+        def verify(workflow, imported, undo):
+            saved = storage.read_saved_workflow(workflow)
+            self.assertEqual(saved['revision'], imported['revision'])
+            self.assertEqual([node['id'] for node in saved['document']['nodes']],
+                             [row['nodeId'] for row in imported['imported']])
+            usage = self.call(port, 'get_cache_usage', {'workflowId': workflow})
+            self.assertEqual((usage['undoRecords'], usage['redoRecords']), (undo, 0))
+
+        with TemporaryDirectory() as root:
+            with patch('backend.services.canvas_local_images.LocalImageSelections', return_value=selections), \
+                    running_server(data_dir=root) as port:
+                paths, _, items, keys = CanvasMcpServiceTests().prepare_history_pair(port)
+                for count in (0, 1, 2):
+                    created = self.call(port, 'create_workflow')
+                    args = {key: created[key] for key in ('workflowId', 'revision')}
+                    if count:
+                        operation = 'import_local_images'
+                        selections.picker = lambda target: [file_imports().inspect(path) for path in paths[:count]]
+                        args['selectionId'] = self.call(port, 'select_local_images', args)['selectionId']
+                    else:
+                        operation = 'import_history'
+                        args['items'] = items
+                    if protected:
+                        args['requestId'] = f'import-{count}'
+                    imported = self.lose_response(port, operation, args)
+                    self.assertEqual(len(imported['imported']), count or len(items))
+                    if protected:
+                        results.append((operation, args, imported))
+                        with ThreadPoolExecutor(max_workers=2) as pool:
+                            retries = [pool.submit(self.call, port, operation, args) for _ in range(2)]
+                            self.assertEqual([retry.result() for retry in retries], [imported, imported])
+                        changed = {**args, 'revision': imported['revision']}
+                        self.assertEqual(external(port, operation, changed)[1]['errorCode'], 'request_conflict')
+                        self.assertNotEqual(external(port, operation, args, token='x'*40)[0], 200)
+                    else:
+                        self.assertEqual(external(port, operation, args)[1]['errorCode'], 'stale_revision')
+                    verify(args['workflowId'], imported, 1)
+            with running_server(data_dir=root) as port:
+                for operation, args, imported in results:
+                    query = {'operation': operation, 'requestId': args['requestId']}
+                    self.assertNotEqual(external(port, 'get_request_result', query, token='x'*40)[0], 200)
+                    self.assertEqual(self.call(port, 'get_request_result', query), imported)
+                    self.assertEqual(self.call(port, operation, args), imported)
+                    verify(args['workflowId'], imported, 0)
+                with closing(file_imports()._connect()) as db:
+                    self.assertEqual(db.execute('SELECT count(*) FROM file_imports').fetchone()[0], 3)
+                with closing(sqlite3.connect(storage.storage_service.database_path)) as db:
+                    self.assertCountEqual([row[0] for row in db.execute('SELECT asset_key FROM assets')], keys)
+
+    def test_legacy_import_loses_result_but_revision_prevents_duplicates(self):
+        self.exercise_imports(False)
+
+    def test_import_loss_concurrent_retry_and_restart(self):
+        self.exercise_imports(True)
+
+    def test_interruption_after_import_before_journal_completion_blocks_reexecution(self):
+        from backend.services.canvas_mcp_bridge import CanvasMcpService
+        from tests.test_canvas_mcp_bridge import CanvasMcpServiceTests
+
+        dispatch = CanvasMcpService._dispatch
+
+        def interrupt(service, operation, args):
+            dispatch(service, operation, args)
+            raise ValueError('interrupted after publishing the new revision')
+
+        with TemporaryDirectory() as root:
+            with running_server(data_dir=root) as port:
+                created = self.call(port, 'create_workflow')
+                _, _, items, _ = CanvasMcpServiceTests().prepare_history_pair(port)
+                scope = {'workflowId': created['workflowId']}
+                args = {**scope, 'revision': created['revision'], 'requestId': 'interrupted', 'items': items}
+                with patch.object(CanvasMcpService, '_dispatch', interrupt):
+                    self.assertNotEqual(external(port, 'import_history', args)[0], 200)
+                saved = self.call(port, 'read_canvas', scope)
+                self.assertNotEqual(saved['revision'], args['revision'])
+            with running_server(data_dir=root) as port:
+                query = {'operation': 'import_history', 'requestId': args['requestId']}
+                self.assertEqual(external(port, 'get_request_result', query)[1]['errorCode'], 'request_unknown')
+                self.assertEqual(external(port, 'import_history', args)[1]['errorCode'], 'request_unknown')
+                self.assertEqual(self.call(port, 'read_canvas', scope)['revision'], saved['revision'])
+
     def exercise_runs(self, protected):
         from backend.services import canvas_mcp_app_data as app, canvas_mcp_storage as storage
         from tests.helpers.canvas_mcp_models import local_media_endpoint, media_configuration
@@ -220,14 +312,16 @@ with running_server(data_dir=sys.argv[1]) as port:
     def test_stdio_result_query(self):
         import asyncio
         from importlib.util import find_spec
-        from tests.test_canvas_mcp_bridge import CanvasMcpToolMetadataTests
+        from backend.services.canvas_local_images import LocalImageSelections
+        from backend.services.file_import import file_imports
+        from tests.test_canvas_mcp_bridge import CanvasMcpServiceTests, CanvasMcpToolMetadataTests
         if not find_spec('mcp'):
             self.skipTest('Install requirements-mcp.txt for stdio tests.')
 
         async def check(port):
             async with CanvasMcpToolMetadataTests().stdio_client(port) as client:
                 schemas = {tool.name: tool.input_schema['properties'] for tool in (await client.list_tools()).tools}
-                for operation in ('run_workflow', 'generate_image_batch'):
+                for operation in ('run_workflow', 'generate_image_batch', 'import_history', 'import_local_images'):
                     self.assertIn('requestId', schemas[operation])
                     self.assertIn(operation, schemas['get_request_result']['operation']['enum'])
                 args = {'requestId': 'stdio-a'}
@@ -239,6 +333,23 @@ with running_server(data_dir=sys.argv[1]) as port:
                 snapshot = {**scope, **args, 'name': 'stdio'}
                 first = (await client.call_tool('create_snapshot', snapshot)).structured_content
                 self.assertEqual(first['id'], (await client.call_tool('create_snapshot', snapshot)).structured_content['id'])
+                paths, _, items, _ = CanvasMcpServiceTests().prepare_history_pair(port)
+                selections.picker = lambda target: [file_imports().inspect(path) for path in paths]
+                for operation in ('import_history', 'import_local_images'):
+                    if operation == 'import_history':
+                        inputs = {'items': items}
+                    else:
+                        choice = (await client.call_tool('select_local_images', scope)).structured_content
+                        inputs = {'selectionId': choice['selectionId']}
+                    params = {**scope, **args, **inputs}
+                    imported = (await client.call_tool(operation, params)).structured_content
+                    self.assertEqual(len(imported['imported']), 2)
+                    query = {**args, 'operation': operation}
+                    self.assertEqual((await client.call_tool('get_request_result', query)).structured_content, imported)
+                    self.assertEqual((await client.call_tool(operation, params)).structured_content, imported)
+                    scope['revision'] = imported['revision']
 
-        with running_server() as port:
+        selections = LocalImageSelections()
+        with patch('backend.services.canvas_local_images.LocalImageSelections', return_value=selections), \
+                running_server() as port:
             asyncio.run(check(port))

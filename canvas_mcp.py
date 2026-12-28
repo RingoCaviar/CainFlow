@@ -355,7 +355,8 @@ def create_mcp_server(port: int | LocalTarget, token: str) -> MCPServer:
 
     @mcp.tool(annotations=READ_ONLY)
     async def get_request_result(
-        operation: Literal['create_workflow', 'create_snapshot', 'derive_snapshot', 'run_workflow', 'generate_image_batch'],
+        operation: Literal['create_workflow', 'create_snapshot', 'derive_snapshot', 'run_workflow', 'generate_image_batch',
+                           'import_history', 'import_local_images'],
         requestId: RequestId,
     ) -> dict[str, Any]:
         """After a lost response, check the original request. expiresAt is Unix seconds. Never auto-retry unknown or expired results."""
@@ -499,21 +500,26 @@ def create_mcp_server(port: int | LocalTarget, token: str) -> MCPServer:
 
     @mcp.tool(annotations=CREATE)
     async def import_local_images(workflowId: str, revision: str,
-                                  selectionId: Annotated[StrictStr, Field(pattern=r'^[a-f0-9]{48}$')]) -> dict[str, Any]:
+                                  selectionId: Annotated[StrictStr, Field(pattern=r'^[a-f0-9]{48}$')],
+                                  requestId: RequestId | None = None) -> dict[str, Any]:
         """Import 1 to 20 approved originals in order for the same workflow and revision. One undo removes the whole batch.
         Consume select_local_images approval once. Return imported[].referenceId, nodeId and one new revision.
+        Use a unique requestId to recover via get_request_result without selecting files again.
         """
-        return await call('import_local_images', workflowId=workflowId, revision=revision, selectionId=selectionId)
+        return await call('import_local_images', workflowId=workflowId, revision=revision, selectionId=selectionId,
+                          requestId=requestId)
 
     @mcp.tool(annotations=CREATE)
     async def import_history(workflowId: str, revision: str,
-                             items: Annotated[list[HistoryImportItem], Field(min_length=1, max_length=20)]) -> dict[str, Any]:
+                             items: Annotated[list[HistoryImportItem], Field(min_length=1, max_length=20)],
+                             requestId: RequestId | None = None) -> dict[str, Any]:
         """Import 1 to 20 registered history originals as new ImageImport nodes using id and fileVersion from list_history.
 
         Returns the new revision and imported[].nodeId for each history item. For local files outside history use select_local_images.
+        Use a unique requestId to recover via get_request_result after a lost response.
         """
         return await call('import_history', workflowId=workflowId, revision=revision,
-                          items=[item.model_dump() for item in items])
+                          items=[item.model_dump() for item in items], requestId=requestId)
 
     @mcp.tool(annotations=READ_ONLY)
     async def list_prompts(offset: Offset = 0, limit: PageSize = 20,
