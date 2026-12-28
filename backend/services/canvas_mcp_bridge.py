@@ -29,7 +29,8 @@ METHOD_ARGUMENTS = {
     'read_canvas': REVISION_SCOPE | {'nodeIds', 'offset', 'connectionOffset', 'textOffset', 'assetOffset'},
     'list_models': {'taskType'},
     'get_canvas_capabilities': {'nodeTypes'},
-    'create_workflow': {'name'},
+    'get_request_result': {'operation', 'requestId'},
+    'create_workflow': {'name', 'requestId'},
     'list_history': {'id', 'offset', 'limit'},
     'annotate_history': {'id', 'fileVersion', 'note'},
     'import_history': REVISION_SCOPE | {'items'},
@@ -41,8 +42,8 @@ METHOD_ARGUMENTS = {
     'insert_asset_kit': REVISION_SCOPE | {'assetId', 'targetNodeId'},
     'save_blueprint': REVISION_SCOPE | {'nodeIds', 'groupId', 'name', 'description', 'tags'},
     'list_snapshots': REVISION_SCOPE | {'offset', 'limit', 'snapshotId'},
-    'create_snapshot': REVISION_SCOPE | {'name', 'description'},
-    'derive_snapshot': REVISION_SCOPE | {'snapshotId', 'name'},
+    'create_snapshot': REVISION_SCOPE | {'name', 'description', 'requestId'},
+    'derive_snapshot': REVISION_SCOPE | {'snapshotId', 'name', 'requestId'},
     'save_prompt': {'name', 'content'},
     'apply_prompt': REVISION_SCOPE | {'nodeId', 'promptId', 'name', 'target'},
     'edit_canvas': REVISION_SCOPE | {'plan'},
@@ -156,8 +157,11 @@ def _run_image(source, limit):
 class CanvasMcpService:
     """Authorize and operate on saved workspaces within the local CainFlow service."""
 
-    def __init__(self, token):
+    def __init__(self, token, private_directory=None):
+        from backend.services.canvas_mcp_requests import RequestJournal
+
         self._token = validate_canvas_mcp_token(token).encode('ascii')
+        self._requests = RequestJournal(private_directory, self._token) if private_directory else None
         self._closed = threading.Event()
         self._lock = threading.RLock()
         self._edits = threading.Lock()
@@ -201,6 +205,17 @@ class CanvasMcpService:
         self._require_open()
         _validate(method, args)
         try:
+            if method == 'get_request_result' or 'requestId' in args:
+                if self._requests is None:
+                    raise CanvasMcpError(503, '请求记录不可用，请先核对结果。', 'request_unavailable')
+                if method == 'get_request_result':
+                    operation = args.get('operation')
+                    if not isinstance(operation, str) or operation == method or 'requestId' not in METHOD_ARGUMENTS.get(operation, set()):
+                        raise CanvasMcpError(400, '请提供支持 requestId 的操作名称。', 'invalid_arguments')
+                    return {'result': self._requests.call(operation, args.get('requestId'))}
+                params = args.copy()
+                request_id = params.pop('requestId')
+                return {'result': self._requests.call(method, request_id, params, self._dispatch)}
             return {'result': self._dispatch(method, args)}
         except CanvasWorkerError as error:
             code = error.code if SAFE_CODE.fullmatch(error.code or '') else 'runtime_failed'

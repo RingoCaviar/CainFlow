@@ -32,6 +32,7 @@ HistoryPageSize = Annotated[int, Field(ge=1, le=40)]
 HistoryId = Annotated[StrictInt, Field(ge=-(2**53 - 1), le=-1)] | Annotated[StrictInt, Field(ge=1, le=2**53 - 1)]
 HistoryVersion = Annotated[StrictStr, Field(max_length=107, pattern=r'^[0-9]{1,20}:-?[0-9]{1,20}(?::[0-9a-f]{64})?$')]
 PromptName = Annotated[str, Field(min_length=1, max_length=80)]
+RequestId = Annotated[StrictStr, Field(pattern=r'^[A-Za-z0-9_-]{1,128}$')]
 CanvasScalar = StrictStr | StrictBool | StrictInt | StrictFloat
 CanvasParameters = dict[str, CanvasScalar | dict[str, CanvasScalar]]
 CanvasPlanParameters = dict[str, CanvasScalar | dict[str, CanvasScalar | list[StrictStr]]]
@@ -256,6 +257,8 @@ def call_canvas(port: int | LocalTarget, token: str, method: str, args: dict[str
             raise ToolError('The CainFlow response exceeds the maximum size.')
         status = response.status
     except (OSError, HTTPException) as error:
+        if 'requestId' in args:
+            raise ToolError('Response lost. Check get_request_result with the original operation and requestId before retrying. Do not resubmit automatically.') from error
         raise ToolError('The local CainFlow service could not return a response. Check the local port and read the canvas before retrying a change.') from error
     finally:
         connection.close()
@@ -308,7 +311,15 @@ def create_mcp_server(port: int | LocalTarget, token: str) -> MCPServer:
     ))
 
     async def call(method, **args):
+        if args.get('requestId') is None:
+            args.pop('requestId', None)
         return await asyncio.to_thread(call_canvas, port, token, method, args)
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def get_request_result(operation: Literal['create_workflow', 'create_snapshot', 'derive_snapshot'],
+                                 requestId: RequestId) -> dict[str, Any]:
+        """After a lost response, check the original request. expiresAt is Unix seconds. Never auto-retry unknown or expired results."""
+        return await call('get_request_result', operation=operation, requestId=requestId)
 
     @mcp.tool(annotations=READ_ONLY)
     async def list_snapshots(workflowId: str, revision: str | None = None, offset: Offset = 0,
@@ -323,15 +334,19 @@ def create_mcp_server(port: int | LocalTarget, token: str) -> MCPServer:
 
     @mcp.tool(annotations=CREATE)
     async def create_snapshot(workflowId: str, revision: str, name: Annotated[str, Field(min_length=1, max_length=80)],
-                              description: Annotated[str, Field(max_length=500)] = '') -> dict[str, Any]:
-        """Save the current saved canvas as a named checkpoint; keep its workflow revision unchanged."""
-        return await call('create_snapshot', workflowId=workflowId, revision=revision, name=name, description=description)
+                              description: Annotated[str, Field(max_length=500)] = '',
+                              requestId: RequestId | None = None) -> dict[str, Any]:
+        """Save a named checkpoint without changing revision. Use a unique requestId for recovery."""
+        return await call('create_snapshot', workflowId=workflowId, revision=revision, name=name, description=description,
+                          requestId=requestId)
 
     @mcp.tool(annotations=CREATE)
     async def derive_snapshot(workflowId: str, revision: str, snapshotId: str,
-                              name: Annotated[str, Field(min_length=1, max_length=120)]) -> dict[str, Any]:
-        """Create an independent workflow from a snapshot, including frozen results and media references."""
-        return await call('derive_snapshot', workflowId=workflowId, revision=revision, snapshotId=snapshotId, name=name)
+                              name: Annotated[str, Field(min_length=1, max_length=120)],
+                              requestId: RequestId | None = None) -> dict[str, Any]:
+        """Create an independent workflow from a snapshot. Use a unique requestId for recovery."""
+        return await call('derive_snapshot', workflowId=workflowId, revision=revision, snapshotId=snapshotId, name=name,
+                          requestId=requestId)
 
     @mcp.tool(annotations=READ_ONLY)
     async def list_blueprints(query: Annotated[str, Field(max_length=200)] = '',
@@ -421,9 +436,10 @@ def create_mcp_server(port: int | LocalTarget, token: str) -> MCPServer:
     @mcp.tool(annotations=CREATE)
     async def create_workflow(
         name: Annotated[str, Field(min_length=1, max_length=120)] | None = None,
+        requestId: RequestId | None = None,
     ) -> dict[str, Any]:
-        """Save a blank CainFlow workflow, with an automatic name if omitted. Read its workflowId before editing."""
-        return await call('create_workflow', **({'name': name} if name is not None else {}))
+        """Save a blank workflow, auto-named if omitted. Use a unique requestId for recovery. Read its workflowId before editing."""
+        return await call('create_workflow', requestId=requestId, **({'name': name} if name is not None else {}))
 
     @mcp.tool(annotations=READ_ONLY)
     async def list_history(offset: Offset = 0, limit: HistoryPageSize = 20, id: HistoryId | None = None) -> dict[str, Any]:

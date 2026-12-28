@@ -66,6 +66,7 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 | `read_canvas` | 按 `workflowId` 分页读取已保存的节点、参数、连线和端口。返回 `workflowId`、`revision` 和 `editorStatus`。 |
 | `list_models` | 默认列出已授权的生图模型、供应商 ID 及参数选项。用 `taskType: "video"` 或 `"chat"` 查询视频或对话模型，对照已有节点的绑定。 |
 | `create_workflow` | 保存一个空白工作流并返回名称和 ID。可传 `name`，省略时自动命名。 |
+| `get_request_result` | 用原操作名和请求 ID 查询进度或创建结果，详见[超时恢复](#创建请求超时后找回结果)。 |
 | `list_history` | 分页读取当前保存目录的历史图片信息，包括 `id`、`fileVersion` 和备注。 |
 | `annotate_history` | 使用历史图片的 `id` 和 `fileVersion` 保存备注。空备注清除现有备注。 |
 | `import_history` | 按历史图片的 `id` 和 `fileVersion`，把原图导入指定工作流。 |
@@ -190,3 +191,9 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 `get_workflow_run` 按 `nextOffset` 分页读取节点状态、文本摘要和素材键。`imageCount` 表示该节点的图片数量。新生成的图片和视频会归档到已配置的保存目录，`historySaved` 和 `historySaveFailures` 分别报告归档成功和失败的数量。`get_run_image` 读取已保存或暂存的 PNG、JPEG、WebP 或 GIF，单张上限约 4.5 MB。
 
 画面风格节点 VisualStyle 以 description 为主要编辑字段（最多 20000 字符）；styleDetailLevel 可取 minimal、low、medium、high、ultra（默认 medium），仅控制下次提取的描述详略，不改变当前风格文本；preset、medium、palette、lighting、texture、background、composition、typography、avoid 保留旧配置兼容。通过节点能力清单读取 preset 枚举。style 输出可连接图片生成或电商套图的 style 输入，每个目标只接一个风格。参考图接 image 输入，提取操作在节点参数浮层显式执行；普通运行只输出配置。内置 Agent 与 MCP 共用字段校验和连线规则。详见 [画面风格](visual-style.md)。
+
+## 创建请求超时后找回结果
+
+调用 `create_workflow`、`create_snapshot` 或 `derive_snapshot` 时可附带客户端生成的唯一 `requestId`，建议使用 UUID。允许 1 到 128 个英文字母、数字、下划线或短横线。省略时沿用原行为，自动命名工作流和快照可能因重发而重复创建。
+
+响应丢失时，先调用 `get_request_result`，传入原工具名 `operation` 和原 `requestId`。请使用同一实例和授权。若 `requestStatus` 为 `pending`，稍后再查；为 `completed` 时，返回原操作结果和到期时间 `expiresAt`（Unix 秒）。从受理开始至少保留 24 小时。相同操作、相同请求 ID 和完全相同的参数会返回已有进度或结果，更改参数会得到 `request_conflict`。请求已过期或结果不明时，先核对工作流或快照列表，禁止自动重发。确认需要新建时使用新 ID。

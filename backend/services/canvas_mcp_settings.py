@@ -97,7 +97,7 @@ class CanvasMcpSettings:
         self._lock = threading.Lock()
         self._closed = False
         enabled, self._token = self._load(startup_token)
-        self._service = CanvasMcpService(self._token) if enabled else None
+        self._service = CanvasMcpService(self._token, self.private_directory) if enabled else None
         self._adapter_status = None
         if enabled:
             self._refresh_adapter(self._client_files())
@@ -186,7 +186,7 @@ class CanvasMcpSettings:
                 raise CanvasMcpError(500, 'Could not save the CainFlow Canvas MCP setting.') from error
             self._token = token
             if enabled:
-                self._service = CanvasMcpService(token)
+                self._service = CanvasMcpService(token, self.private_directory)
                 self._refresh_adapter(self._client_files())
             else:
                 self._service.close()
