@@ -961,6 +961,9 @@ export function createWorkflowRuntimeManager({
         }
         if (Array.isArray(runtimeNode?.data?.videos) && runtimeNode.data.videos.length) node.data.videos = clonePlainValue(runtimeNode.data.videos);
         else delete node.data.videos;
+        if (readWebVideo && Array.isArray(runtimeNode.data?.mediaAssetKeys)) {
+            node.data.mediaAssetKeys = runtimeNode.data.mediaAssetKeys.slice();
+        }
         if (readWebVideo && node.data.videoAssetKey) node.data.videoUrl = '';
         const statusText = node.data.videoStatusText || '运行后显示视频结果';
         const statusEl = documentRef.getElementById(`${node.id}-video-status`);
@@ -2238,7 +2241,7 @@ export function createWorkflowRuntimeManager({
             getCachedOutputValue: (...args) => runtimeExecutionCoreApi.getCachedOutputValue(...args),
             executeNode: (node, inputs, signal, executionContext) => runtimeExecutionCoreApi.executeNode(node, inputs, signal, executionContext),
             generationRevisionApi: runtimeGenerationRevisionApi,
-            commitImageAttempt: mediaTransport?.direct ? nodeId => onNodeResultUpdated(nodeId, { commitMediaTask: true }) : null,
+            commitMediaAttempt: mediaTransport?.direct ? nodeId => onNodeResultUpdated(nodeId, { commitMediaTask: true }) : null,
             waitForPendingImageAssetSaves: runtimeExecutionCoreApi.waitForPendingImageAssetSaves,
             resumeVideoGeneration: (nodeId, signal) => runtimeExecutionCoreApi.resumeVideoGeneration(nodeId, signal),
             resumeAsyncImageGeneration: (nodeId, signal) => runtimeExecutionCoreApi.resumeAsyncImageGeneration(nodeId, signal),

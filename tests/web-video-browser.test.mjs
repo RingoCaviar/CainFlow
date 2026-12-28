@@ -3,28 +3,9 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { withSite } from './helpers/web-site.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
+import { makeVideo } from './helpers/web-test-video.mjs';
 
 const key = 'test-web-video-secret';
-
-async function makeVideo(app) {
-    return Buffer.from(await app.evaluate(`(async () => {
-        const canvas = document.createElement('canvas'), context = canvas.getContext('2d');
-        const stream = canvas.captureStream(15), parts = [];
-        const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8' });
-        recorder.ondataavailable = e => parts.push(e.data);
-        const stopped = new Promise(resolve => recorder.onstop = resolve);
-        recorder.start();
-        for (let i = 0; i < 10; i++) {
-            context.fillStyle = 'hsl(' + i * 30 + ' 65% 55%)';
-            context.fillRect(0, 0, 300, 150);
-            await new Promise(resolve => setTimeout(resolve, 75));
-        }
-        recorder.stop();
-        await stopped;
-        stream.getTracks().forEach(t => t.stop());
-        return Array.from(new Uint8Array(await new Blob(parts).arrayBuffer()));
-    })()`));
-}
 
 async function setup({ evaluate, waitFor, click }, endpoint) {
     await click('#btn-settings');

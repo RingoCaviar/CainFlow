@@ -75,7 +75,14 @@ export function refreshVideoResult(node, read) {
         const button = control('download-video');
         if (button) button.disabled = false;
         const recovery = control('video-recovery');
-        if (recovery) recovery.open = false;
+        const task = data.mediaTaskBinding;
+        const interrupted = task && [...(task.earlier || []), task].find(member =>
+            member.executionId === task.executionId && member.localStatus === 'interrupted' && member.remoteTaskId);
+        const input = control('resume-video-id');
+        if (interrupted && input && (!input.value || input.value === data.videoId)) {
+            input.value = interrupted.remoteTaskId;
+        }
+        if (recovery) recovery.open = !!interrupted;
     };
     update(loadVideoView(node, { assetKey: key }, read, update));
 }

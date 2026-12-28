@@ -1024,6 +1024,17 @@ export function createAsyncMediaExecutionApi({
         return keys;
     }
 
+    function mergeVideoMember(node, task, video) {
+        // A pending sibling can finish before this member. Keep the asset and the
+        // original request index together, including during a single-task retry.
+        const tasks = submittedTasks(node).sort((a, b) => a.index - b.index);
+        const previous = node.data.videos || [];
+        node.data.videos = tasks.length ? tasks.map(member => member === task ? video
+            : previous.find(item => item.id === member.remoteTaskId && item.assetKey === member.assetId))
+            .filter(Boolean) : [video];
+        if (video.assetKey) node.data.mediaAssetKeys = node.data.videos.map(item => item.assetKey);
+    }
+
     async function resumeVideoGeneration(nodeId, signal = null) {
         const node = state.nodes.get(nodeId);
         if (!node || node.type !== 'VideoGenerate') {
@@ -1097,12 +1108,7 @@ export function createAsyncMediaExecutionApi({
                     status: safeFinalResult.status || 'completed',
                     prompt
                 };
-                const tasks = submittedTasks(node).sort((a, b) => a.index - b.index);
-                // A recovery publishes one member. Preserve its delivered siblings in request order.
-                node.data.videos = tasks.length ? tasks.map(task => task === node.data.mediaTaskBinding ? video
-                    : node.data.videos?.find(item => item.id === task.remoteTaskId && item.assetKey === task.assetId))
-                    .filter(Boolean) : [video];
-                if (video.assetKey) node.data.mediaAssetKeys = node.data.videos.map(item => item.assetKey);
+                mergeVideoMember(node, node.data.mediaTaskBinding, video);
             } else {
                 delete node.data.videos;
             }
@@ -1347,27 +1353,37 @@ export function createAsyncMediaExecutionApi({
                 prompt,
             });
             const cachedVideoBlob = await saveVideoGenerationToHistory(taskNode, finalResult, modelCfg, signal, apiCfg);
-            cachedVideoBlobs.push(cachedVideoBlob);
+            if (mediaTransport?.direct) {
+                const [assetKey] = await persistVideoOutputs(node, [cachedVideoBlob], modelCfg, signal);
+                finalResult.videoAssetKey = assetKey;
+                finalResult.videoUrl = showVideoBlob(node, assetKey, cachedVideoBlob);
+                publishTask(node, assetKey, task);
+                commitVideoGenerateOutputs(node, finalResult);
+                mergeVideoMember(node, task, node.data.video);
+                // Save completed members even if the next submission fails.
+                if (index + 1 < generationCount) await onNodeResultUpdated(id, { commitMediaTask: true });
+            } else {
+                cachedVideoBlobs.push(cachedVideoBlob);
+            }
             results.push(stripVideoHistoryPayload(finalResult));
             incrementNodeApiGenerationProgress(node, 1, { current: index + 1, total: generationCount });
         }
 
-        const persistentKeys = await persistVideoOutputs(node, cachedVideoBlobs, modelCfg, signal);
-        if (persistentKeys.length === results.length) {
-            results.forEach((result, index) => {
-                result.videoAssetKey = persistentKeys[index];
-                if (mediaTransport?.direct) result.videoUrl = showVideoBlob(node, persistentKeys[index], cachedVideoBlobs[index]);
-            });
-        }
         const lastResult = results[results.length - 1] || {};
-        commitVideoGenerateOutputs(node, lastResult);
-        node.data.videos = results.map((result) => ({
-            id: result.videoId || '',
-            url: mediaTransport?.direct ? result.videoUrl : getVideoResultSource(result),
-            assetKey: result.videoAssetKey || '',
-            status: result.status || '',
-            prompt: hasOriginalFileInput(node, state) ? '' : result.prompt || prompt
-        }));
+        if (!mediaTransport?.direct) {
+            const persistentKeys = await persistVideoOutputs(node, cachedVideoBlobs, modelCfg, signal);
+            if (persistentKeys.length === results.length) {
+                results.forEach((result, index) => { result.videoAssetKey = persistentKeys[index]; });
+            }
+            commitVideoGenerateOutputs(node, lastResult);
+            node.data.videos = results.map((result) => ({
+                id: result.videoId || '',
+                url: getVideoResultSource(result),
+                assetKey: result.videoAssetKey || '',
+                status: result.status || '',
+                prompt: hasOriginalFileInput(node, state) ? '' : result.prompt || prompt
+            }));
+        }
 
         if (responseArea) {
             responseArea.innerHTML = results.map((result, index) => {
@@ -1382,8 +1398,8 @@ export function createAsyncMediaExecutionApi({
         completeNodeApiGenerationProgress(node);
         connectionProjection?.nodeGeometryChanged(id);
         signal?.throwIfAborted();
-        for (const [index, task] of tasks.entries()) {
-            publishTask(node, results[index]?.videoAssetKey, task);
+        if (!mediaTransport?.direct) {
+            tasks.forEach((task, index) => publishTask(node, results[index]?.videoAssetKey, task));
         }
         node.isSucceeded = true;
         if (mediaTransport?.direct) await onNodeResultUpdated(id, { commitMediaTask: true });

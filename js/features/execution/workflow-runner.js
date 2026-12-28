@@ -266,7 +266,7 @@ export function createWorkflowRunnerApi({
     onNodeRunStateChange = () => {},
     onRunStateChanged = () => {},
     generationRevisionApi = null,
-    commitImageAttempt,
+    commitMediaAttempt,
     waitForPendingImageAssetSaves = async () => {},
     focusCanvasNode = () => {},
     onWorkflowFailures = () => {}
@@ -1690,7 +1690,10 @@ export function createWorkflowRunnerApi({
         }
 
         if (node.type === 'VideoGenerate') {
-            const videos = results
+            // Web publishes each original separately, including results from a
+            // request whose later submission failed. Keep those ordered members.
+            const delivered = commitMediaAttempt && node.data?.videos;
+            const videos = delivered?.length ? delivered : results
                 .map((result) => result?.video)
                 .filter((video) => video && typeof video === 'object' && video.url);
             node.data = node.data || {};
@@ -1706,6 +1709,17 @@ export function createWorkflowRunnerApi({
             node.data.videoUrl = lastVideo.url || '';
             node.data.videoAssetKey = lastVideo.assetKey || '';
             node.data.videoStatus = lastVideo.status || '';
+            if (delivered?.length) {
+                const interrupted = submittedTasks(node).find(member => member.localStatus === 'interrupted');
+                if (interrupted) {
+                    node.data.videoStatusText = interrupted.remoteTaskId
+                        ? `已保存 ${videos.length} 个视频，任务 ${interrupted.remoteTaskId} 中断，可使用原任务恢复。`
+                        : `已保存 ${videos.length} 个视频，另有任务提交结果未知，请先在原供应商处核实。`;
+                } else {
+                    node.data.videoStatusText = `视频生成完成（任务 ${lastVideo.id}）`;
+                }
+                node.data.prompt = lastVideo.prompt;
+            }
             node.isSucceeded = true;
             connectionProjection?.nodeGeometryChanged(node.id);
         }
@@ -2471,7 +2485,10 @@ export function createWorkflowRunnerApi({
             generationRevisionApi?.completeAttempt(token, { succeeded: false });
             throw error;
         } finally {
-            if (commitImageAttempt && node.type === 'ImageGenerate') await commitImageAttempt(node.id);
+            if (commitMediaAttempt && (node.type === 'ImageGenerate' ||
+                (node.type === 'VideoGenerate' && submittedTasks(node).length > 1))) {
+                await commitMediaAttempt(node.id);
+            }
         }
     }
 
