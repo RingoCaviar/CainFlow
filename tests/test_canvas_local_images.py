@@ -26,6 +26,9 @@ class LocalImagesTests(unittest.IsolatedAsyncioTestCase):
         selections = LocalImageSelections()
         with patch('backend.services.canvas_local_images.LocalImageSelections', return_value=selections), \
                 bridge.running_server() as port:
+            original = Path(config.DATA_DIR) / self.image.name
+            original.write_bytes(self.image.read_bytes())
+            self.window.create_file_dialog.return_value = [str(original)]
             async with bridge.CanvasMcpToolMetadataTests.stdio_client(self, port) as client:
                 async def call(method, scope, failed=False):
                     response = await client.call_tool(method, scope)
@@ -41,7 +44,7 @@ class LocalImagesTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(status, 400)
                 choice = await call('select_local_images', scope)
                 self.assertIn('原图导入', self.window.create_confirmation_dialog.call_args.args[1])
-                self.assertNotIn(str(self.image), str(choice))
+                self.assertNotIn(str(original), str(choice))
                 args = {**scope, 'selectionId': choice['selectionId']}
                 imported = await call('import_local_images', args)
                 item, = imported['imported']
@@ -52,11 +55,19 @@ class LocalImagesTests(unittest.IsolatedAsyncioTestCase):
                 node, = canvas['nodes']
                 self.assertEqual(node['type'], 'ImageImport')
                 self.assertEqual(node['fileImport']['name'], self.image.name)
-                self.assertNotIn(str(self.image.parent), str(canvas))
+                self.assertNotIn(str(original.parent), str(canvas))
+                registration = (scope['workflowId'], item['nodeId'], item['referenceId'])
+                replacement = self.image.with_name('reference-blue.png').read_bytes()
+                original.write_bytes(replacement)
+                self.assertNotEqual(file_imports().info(*registration)['version'], info['version'])
+                moved = original.rename(original.with_name('moved.png'))
+                with self.assertRaises(ValueError):
+                    file_imports().info(*registration)
+                moved.rename(original)
                 await call('import_local_images', {**args, **scope}, True)
                 await call('undo_canvas', scope)
                 self.assertEqual((await call('read_canvas', {'workflowId': scope['workflowId']}))['nodes'], [])
-                self.assertTrue(self.image.exists())
+                self.assertEqual(original.read_bytes(), replacement)
 
     def test_cancel_failed_decode_expiry_scope_and_changed_original(self):
         selections = LocalImageSelections()
@@ -81,6 +92,7 @@ class LocalImagesTests(unittest.IsolatedAsyncioTestCase):
             with patch('backend.services.canvas_local_images.time.monotonic', return_value=1e15):
                 with self.assertRaisesRegex(CanvasMcpError, '失效'):
                     selections.claim('wf', 'rev', token)
+            token = selections.choose('wf', 'rev', 'target')['selectionId']
             path.write_bytes(b'changed')
             with self.assertRaisesRegex(CanvasMcpError, '变化'):
                 selections.claim('wf', 'rev', token)
