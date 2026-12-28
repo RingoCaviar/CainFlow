@@ -150,6 +150,30 @@
             <polyline points="3 6 5 6 21 6"></polyline>
             <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
         </symbol>
+        <symbol id="icon-workflow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+        </symbol>
+        <symbol id="icon-asset-kit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 19V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="m3 18 5-5 4 4 4-4 5 5"/><circle cx="14" cy="10" r="1"/>
+        </symbol>
+        <symbol id="icon-agent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="7" width="18" height="13" rx="4"/><path d="M12 7V3H9m0 9v2m6-2v2M1 12v3m22-3v3"/>
+        </symbol>
+        <symbol id="icon-more-tools" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+        </symbol>
+        <symbol id="icon-new-chat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 14a4 4 0 0 1-4 4H9l-6 4V7a4 4 0 0 1 4-4h5m6 0v8m-4-4h8"/>
+        </symbol>
+        <symbol id="icon-chats" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 17V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H8Zm5 1h7l5 3V9"/>
+        </symbol>
+        <symbol id="icon-return-canvas" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="10" y="4" width="11" height="16" rx="2"/><path d="M15 12H2m4-4-4 4 4 4"/>
+        </symbol>
+        <symbol id="icon-stop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="6" width="12" height="12" rx="1"/>
+        </symbol>
         <symbol id="icon-history" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 8v4l3 3m6-3a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" />
         </symbol>
@@ -283,7 +307,7 @@
             </div>
             <div class="toolbar-canvas-only toolbar-action-group toolbar-navigation-group" role="group" aria-label="工作流管理">
                 <button id="btn-toggle-workflow" class="btn btn-ghost" type="button" title="工作流管理">
-                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2" /></svg>
+                    <svg class="icon-sm" aria-hidden="true" focusable="false"><use href="#icon-workflow" /></svg>
                     工作流
                 </button>
                 <div class="toolbar-workflow-current" aria-label="当前工作流">
@@ -296,19 +320,19 @@
             </div>
             <div class="toolbar-canvas-only toolbar-action-group toolbar-run-group" role="group" aria-label="运行控制">
                 <button id="btn-stop" class="btn btn-stop" title="停止当前工作流的运行" hidden disabled>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="6" y="6" width="12" height="12" /></svg>
+                    <svg class="icon-sm" aria-hidden="true" focusable="false"><use href="#icon-stop" /></svg>
                     停止
                 </button>
                 <input type="file" id="import-file" accept=".json" hidden />
             </div>
             <div class="toolbar-canvas-only toolbar-action-group toolbar-workflow-group" role="group" aria-label="创作">
-                <button id="btn-history" class="btn btn-ghost" title="查看生成历史"><svg class="icon-sm"><use href="#icon-history" /></svg>历史</button>
-                <button id="btn-asset-kit" class="btn btn-ghost" type="button" aria-controls="asset-kit-drawer" aria-expanded="false">素材夹</button>
-                <button id="btn-prompt-agent" class="btn btn-ghost" type="button" aria-controls="prompt-agent-panel" aria-expanded="false" title="打开提示词 Agent">Agent</button>
+                <button id="btn-history" class="btn btn-ghost" title="查看生成历史"><svg class="icon-sm" aria-hidden="true" focusable="false"><use href="#icon-history" /></svg>历史</button>
+                <button id="btn-asset-kit" class="btn btn-ghost" type="button" aria-controls="asset-kit-drawer" aria-expanded="false"><svg class="icon-sm" aria-hidden="true" focusable="false"><use href="#icon-asset-kit" /></svg>素材夹</button>
+                <button id="btn-prompt-agent" class="btn btn-ghost" type="button" aria-controls="prompt-agent-panel" aria-expanded="false" title="打开提示词 Agent"><svg class="icon-sm" aria-hidden="true" focusable="false"><use href="#icon-agent" /></svg>Agent</button>
             </div>
             <div class="toolbar-canvas-only toolbar-action-group toolbar-global-group" role="group" aria-label="工具与设置">
                 <details id="toolbar-workflow-more" class="toolbar-more-shell">
-                    <summary class="btn btn-ghost" aria-label="更多工具">更多 <span aria-hidden="true">▾</span></summary>
+                    <summary class="btn btn-ghost" aria-label="更多工具"><svg class="icon-sm" aria-hidden="true" focusable="false"><use href="#icon-more-tools" /></svg>更多 <span aria-hidden="true"><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></span></summary>
                     <div class="toolbar-more-menu">
                         <span class="toolbar-menu-heading">画布工具</span>
                         <button id="btn-auto-arrange" class="btn btn-ghost" type="button" title="自动整理节点"><svg class="menu-action-icon" aria-hidden="true" focusable="false"><use href="#icon-arrange-nodes"/></svg>整理节点</button>
@@ -328,25 +352,26 @@
                 <div class="theme-menu-shell">
                     <button id="btn-theme-toggle" class="btn btn-ghost" type="button"
                         aria-haspopup="menu" aria-expanded="false" aria-controls="theme-menu" title="选择主题">
+                        <svg class="icon-sm" aria-hidden="true" focusable="false"><use href="#icon-theme-toggle" /></svg>
                         <span data-role="theme-toggle-label">深色</span>
                         <svg class="icon-xs theme-menu-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                             stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
                     </button>
                     <div id="theme-menu" class="theme-menu-panel hidden" role="menu" aria-labelledby="btn-theme-toggle"></div>
                 </div>
-                <button id="btn-settings" class="btn btn-ghost" type="button" title="设置：模型与运行偏好"><svg class="icon-sm"><use href="#icon-settings" /></svg>设置</button>
+                <button id="btn-settings" class="btn btn-ghost" type="button" title="设置：模型与运行偏好"><svg class="icon-sm" aria-hidden="true" focusable="false"><use href="#icon-settings" /></svg>设置</button>
             </div>
             <div class="toolbar-conversation-only conversation-toolbar-actions" role="group" aria-label="对话操作">
                 <span id="conversation-toolbar-title" class="conversation-toolbar-title" aria-live="polite">新对话</span>
-                <button id="conversation-toolbar-new" class="btn btn-primary" type="button" title="新建对话">新对话</button>
-                <button id="conversation-toolbar-list" class="btn btn-ghost" type="button" title="显示或隐藏对话列表">会话</button>
+                <button id="conversation-toolbar-new" class="btn btn-primary" type="button" title="新建对话"><svg class="icon-sm" aria-hidden="true" focusable="false"><use href="#icon-new-chat" /></svg>新对话</button>
+                <button id="conversation-toolbar-list" class="btn btn-ghost" type="button" title="显示或隐藏对话列表"><svg class="icon-sm" aria-hidden="true" focusable="false"><use href="#icon-chats" /></svg>会话</button>
                 <span id="conversation-toolbar-status" class="conversation-toolbar-status" aria-live="polite">就绪</span>
-                <button id="conversation-toolbar-stop" class="btn btn-stop" type="button" title="停止当前对话请求" hidden>停止</button>
+                <button id="conversation-toolbar-stop" class="btn btn-stop" type="button" title="停止当前对话请求" hidden><svg class="icon-sm" aria-hidden="true" focusable="false"><use href="#icon-stop" /></svg>停止</button>
                 <span class="toolbar-divider" aria-hidden="true"></span>
-                <button id="conversation-toolbar-return-canvas" class="btn btn-ghost conversation-return-canvas" type="button">返回画布</button>
+                <button id="conversation-toolbar-return-canvas" class="btn btn-ghost conversation-return-canvas" type="button"><svg class="icon-sm" aria-hidden="true" focusable="false"><use href="#icon-return-canvas" /></svg>返回画布</button>
             </div>
             <div class="toolbar-right toolbar-conversation-only conversation-toolbar-global" role="group" aria-label="全局操作">
-                <button id="conversation-toolbar-settings" class="btn btn-ghost" type="button" title="设置">设置</button>
+                <button id="conversation-toolbar-settings" class="btn btn-ghost" type="button" title="设置"><svg class="icon-sm" aria-hidden="true" focusable="false"><use href="#icon-settings" /></svg>设置</button>
             </div>
         </div>
 

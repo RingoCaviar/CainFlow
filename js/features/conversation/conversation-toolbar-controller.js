@@ -14,7 +14,6 @@ export function createConversationToolbarController({
         const stopButton = element('conversation-toolbar-stop');
         if (status) status.textContent = running ? '生成中' : '就绪';
         if (returnButton) {
-            returnButton.textContent = '返回画布';
             returnButton.title = `返回画布；对话${running ? '将继续在后台运行' : '状态会被保留'}`;
         }
         if (stopButton) {

@@ -235,6 +235,15 @@ test('canvas toolbar keeps action groups together across themes and wrapped widt
         { id: 'chat', modelId: 'chat', name: '布局测试', protocol: 'openai', taskType: 'chat', providerIds: ['p'] }
     ], providers: [{ id: 'p', name: '测试', endpoint: 'https://example.test/v1', apikey: 'test' }] }, async ({ evaluate, send, waitFor }) => {
         await evaluate("document.body.classList.add('toolbar-pinned')");
+        async function checkToolbarIcons(selector, count, context) {
+            const refs = await evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].map(button => {
+                const svg = button.querySelector(':scope > svg.icon-sm[aria-hidden=true]');
+                return svg?.getBBox().width > 0 && svg.querySelector('use')?.getAttribute('href');
+            })`);
+            assert.equal(refs.length, count, context);
+            assert.ok(refs.every(Boolean), context);
+            assert.equal(new Set(refs).size, count, context);
+        }
         for (const theme of ['dark', 'pro', 'paper', 'light', 'glass-light', 'glass-dark', 'pink']) {
             await evaluate(`document.documentElement.dataset.appTheme = '${theme}'`);
             for (const width of [1424, 1100, 700, 480]) {
@@ -257,6 +266,7 @@ test('canvas toolbar keeps action groups together across themes and wrapped widt
             }
             await evaluate("document.querySelector('#toolbar-workflow-more summary').click()");
             await waitFor("getComputedStyle(document.querySelector('.toolbar-more-menu')).opacity === '1'");
+            await checkToolbarIcons('#toolbar .toolbar-action-group > button:not([hidden]), #toolbar summary, #btn-theme-toggle', 7, theme);
             const icons = await evaluate(`[...document.querySelectorAll('.toolbar-more-menu button')].map(button => {
                 const svg = button.querySelector(':scope > svg');
                 const ref = svg?.querySelector('use')?.getAttribute('href');
@@ -343,6 +353,7 @@ test('canvas toolbar keeps action groups together across themes and wrapped widt
         await evaluate("document.querySelector('#theme-menu [data-theme-id=paper]').click()");
         assert.equal(await evaluate("document.documentElement.dataset.appTheme"), 'paper');
         await evaluate("document.body.classList.add('workspace-mode-conversation')");
+        await checkToolbarIcons('#toolbar .toolbar-conversation-only button:not([hidden])', 4, 'conversation');
         assert.equal(await evaluate("[...document.querySelectorAll('#toolbar .toolbar-action-group')].every(group => getComputedStyle(group).display === 'none')"), true);
     });
 });

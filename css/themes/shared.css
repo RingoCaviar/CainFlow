@@ -30,7 +30,7 @@
 
 html:root #toolbar #btn-theme-toggle {
     position: relative;
-    padding-inline: 24px;
+    padding-inline: 10px 24px;
     color: var(--text-primary);
     box-shadow: none;
 }
