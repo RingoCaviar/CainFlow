@@ -1,4 +1,5 @@
 import { buildVisualReviewSnapshot, buildVisualRefinementPlan } from '../prompt-agent/prompt-agent-visual-review.js';
+import { isHistoryIdentity } from './canvas-history-import.js';
 
 function targetError(message) {
     return Object.assign(new Error(message), { code: 'invalid_arguments' });
@@ -8,13 +9,16 @@ async function validateTarget(context, target, rpc) {
     const keys = ['sourceNodeId', 'sourceImageIndex', 'assetKey', 'historyId', 'historyVersion'];
     if (!target || typeof target !== 'object' || Array.isArray(target) ||
         Object.keys(target).some(key => !keys.includes(key))) throw targetError('审图目标参数无效。');
-    if (target.historyId != null) {
-        if (!target.historyVersion || Object.keys(target).some(key => !['historyId', 'historyVersion'].includes(key))) {
+    if ('historyId' in target || 'historyVersion' in target) {
+        if (!isHistoryIdentity(target.historyId, target.historyVersion)
+            || Object.keys(target).some(key => !['historyId', 'historyVersion'].includes(key))) {
             throw targetError('历史图须指定 list_history 返回的 ID 和版本。');
         }
         const { items } = await rpc('listHistory', { id: target.historyId });
-        const item = items.find(row => String(row.id) === String(target.historyId));
-        if (!item || item.fileVersion !== target.historyVersion) throw targetError('历史原图已变化或不可用。');
+        const item = items.find(row => row.id === target.historyId);
+        if (!item || item.fileVersion !== target.historyVersion) {
+            throw Object.assign(new Error('历史原图已变化或不可用，请重新调用 list_history。'), { code: 'stale_history' });
+        }
         return { ...target, name: item.filename, historyPrompt: item.prompt, historyModel: item.model };
     }
     if (typeof target.sourceNodeId !== 'string' || typeof target.assetKey !== 'string' || !target.assetKey ||

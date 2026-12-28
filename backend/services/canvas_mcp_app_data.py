@@ -116,7 +116,7 @@ def history_media(args):
     except (OSError, ValueError) as error:
         raise CanvasMcpError(409, 'The history image changed or is unavailable. List history again.', 'stale_history') from error
     if not result or result[0] not in _IMAGE_TYPES:
-        raise CanvasMcpError(404, 'The referenced history image is unavailable.', 'history_unavailable')
+        raise CanvasMcpError(404, 'The referenced history image is unavailable. List history again.', 'history_unavailable')
     mime, body = result
     if len(body) > _MAX_BINARY_BYTES:
         raise CanvasMcpError(413, 'The history image is too large to import.', 'media_too_large')

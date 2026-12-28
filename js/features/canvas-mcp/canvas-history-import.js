@@ -2,6 +2,10 @@ import { normalizeCanvasPlan } from '../prompt-agent/prompt-agent-canvas-plan.js
 
 const versionPattern = /^[0-9]{1,20}:-?[0-9]{1,20}(?::[0-9a-f]{64})?$/;
 
+export function isHistoryIdentity(id, version) {
+    return Number.isSafeInteger(id) && id !== 0 && typeof version === 'string' && versionPattern.test(version);
+}
+
 export function createHistoryCanvasImporter({
     canvasAdapter, listHistoryImages, getHistoryImageBlob,
     saveWorkflowNodeMediaAsset, cancelWorkflowNodeMediaOperation, persist
@@ -10,10 +14,9 @@ export function createHistoryCanvasImporter({
         if (!Array.isArray(items) || items.length < 1 || items.length > 20
             || items.some(item => !item || typeof item !== 'object' || Array.isArray(item)
                 || Object.keys(item).some(key => key !== 'id' && key !== 'fileVersion')
-                || !Number.isSafeInteger(item.id) || item.id === 0
-                || typeof item.fileVersion !== 'string' || !versionPattern.test(item.fileVersion))
+                || !isHistoryIdentity(item.id, item.fileVersion))
             || new Set(items.map(item => item.id)).size !== items.length) {
-            throw new Error('历史图片参数无效，请使用 1 至 20 个不同的图片 ID 和读取时的版本。');
+            throw Object.assign(new Error('历史图片参数无效，请使用 1 至 20 个不同的图片 ID 和读取时的版本。'), { code: 'invalid_arguments' });
         }
         const { workflowId } = context;
         if (!workflowId) throw new Error('请先打开要导入历史图片的工作流。');
@@ -34,7 +37,7 @@ export function createHistoryCanvasImporter({
                 const { items: current } = await listHistoryImages({ id, limit: 1 });
                 const image = current.find(item => item.id === id);
                 if (!image || image.fileVersion !== fileVersion) {
-                    throw new Error('历史图片已变化或离开当前保存目录，请刷新历史后重新选择。');
+                    throw Object.assign(new Error('历史图片已变化或离开当前保存目录，请刷新历史后重新选择。'), { code: 'stale_history' });
                 }
                 sources.push(image);
             }

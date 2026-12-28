@@ -24,8 +24,8 @@ NodeIds = Annotated[list[str], Field(max_length=100)]
 BatchSourceIds = Annotated[list[str], Field(min_length=1, max_length=49)]
 PageSize = Annotated[int, Field(ge=1, le=50)]
 HistoryPageSize = Annotated[int, Field(ge=1, le=40)]
-HistoryId = Annotated[StrictInt, Field(ge=-(2**53 - 1), le=2**53 - 1)]
-HistoryVersion = Annotated[str, Field(min_length=1, max_length=41)]
+HistoryId = Annotated[StrictInt, Field(ge=-(2**53 - 1), le=-1)] | Annotated[StrictInt, Field(ge=1, le=2**53 - 1)]
+HistoryVersion = Annotated[StrictStr, Field(max_length=107, pattern=r'^[0-9]{1,20}:-?[0-9]{1,20}(?::[0-9a-f]{64})?$')]
 PromptName = Annotated[str, Field(min_length=1, max_length=80)]
 CanvasScalar = StrictStr | StrictBool | StrictInt | StrictFloat
 CanvasParameters = dict[str, CanvasScalar | dict[str, CanvasScalar]]
@@ -511,8 +511,8 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
     async def read_visual_review(workflowId: str, revision: str,
                                  targets: Annotated[list[VisualReviewTarget], Field(min_length=1, max_length=20)]) -> dict[str, Any]:
         """Read ordered visual review context for user-selected images. Pin canvas assetKey and sourceNodeId to read_canvas;
-        for history use historyId and
-        historyVersion from list_history. Missing original context is reported explicitly. Fetch each original using
+        for history copy id and the full fileVersion from list_history to historyId and historyVersion.
+        List history again if stale. Missing original context is reported explicitly. Fetch each original using
         get_visual_review_image with the same pinned target."""
         return await call('read_visual_review', workflowId=workflowId, revision=revision,
                           targets=[target.model_dump(exclude_none=True) for target in targets])

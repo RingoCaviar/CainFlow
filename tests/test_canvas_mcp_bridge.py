@@ -151,18 +151,122 @@ def image_provider(holds=None, formats=None, on_poll=None):
 
 
 class CanvasMcpToolMetadataTests(unittest.IsolatedAsyncioTestCase):
+    def stdio_client(self, port):
+        from mcp import Client, StdioServerParameters
+        server = StdioServerParameters(
+            command=sys.executable,
+            args=[str(Path(__file__).resolve().parents[1] / 'canvas_mcp.py'), '--port', str(port)],
+            env={'CAINFLOW_MCP_TOKEN': TOKEN},
+        )
+        return Client(server, mode='legacy', read_timeout_seconds=10)
+
+    @unittest.skipUnless(find_spec('mcp'), 'Install requirements-mcp.txt to test stdio history.')
+    async def test_history_identity_round_trip_over_stdio(self):
+        from backend.services import canvas_mcp_app_data as app
+
+        async def call(method, **args):
+            result = await client.call_tool(method, args)
+            self.assertFalse(result.is_error, (method, result.content))
+            return result.structured_content
+
+        async def stale(method, **args):
+            result = await client.call_tool(method, args)
+            self.assertTrue(result.is_error, method)
+            self.assertRegex(result.content[0].text, r'list_history|List history again|刷新历史')
+
+        with running_server() as port:
+            app.storage_service.put_document('session', media_configuration('https://fixture.test/v1'))
+            directory = Path(app.storage_service.get_export_directory())
+            directory.mkdir(parents=True, exist_ok=True)
+            path = directory / 'original.png'
+            fixtures = Path(__file__).parent / 'fixtures'
+            original = (fixtures / 'reference-red.png').read_bytes()
+            path.write_bytes(original)
+            async with self.stdio_client(port) as client:
+                item, = (await call('list_history'))['items']
+                pin = {key: item[key] for key in ('id', 'fileVersion')}
+                version = pin['fileVersion']
+                self.assertRegex(version, r':[0-9a-f]{64}$')
+                target = {'historyId': pin['id'], 'historyVersion': version}
+                await call('annotate_history', **pin, note='原图')
+                created = await call('create_workflow')
+                scope = {key: created[key] for key in ('workflowId', 'revision')}
+                imported = await call('import_history', **scope, items=[pin])
+                scope['revision'] = imported['revision']
+                review = await call('read_visual_review', **scope, targets=[target])
+                self.assertEqual(review['snapshot']['targets'][0]['historyVersion'], version)
+                image = await client.call_tool('get_visual_review_image', {**scope, 'target': target})
+                self.assertFalse(image.is_error, image.content)
+                self.assertEqual(base64.b64decode(image.content[0].data), original)
+                edit = dict(targets=[target], strategy='edit', refinement='突出轮廓', modelId='model', providerId='provider')
+                preview = await call('preview_visual_refinement', **scope, **edit)
+                self.assertEqual(preview['plan']['steps'][0]['assetKey'], 'media:' + hashlib.sha256(original).hexdigest())
+                applied = await call('apply_visual_refinement', **scope, **edit)
+                self.assertNotEqual(applied['revision'], scope['revision'])
+                scope['revision'] = applied['revision']
+                before = await call('read_canvas', workflowId=scope['workflowId'])
+                await stale('annotate_history', id=pin['id'], fileVersion=version.rsplit(':', 1)[0], note='过期')
+                self.assertEqual((await call('list_history'))['items'][0]['note'], '原图')
+                replacement = (fixtures / 'reference-blue.png').read_bytes()
+                path.write_bytes(replacement)
+                await stale('annotate_history', **pin, note='过期')
+                await stale('import_history', **scope, items=[pin])
+                await stale('apply_visual_refinement', **scope, **edit)
+                current, = (await call('list_history'))['items']
+                self.assertNotEqual(current['note'], '过期')
+                app.storage_service.set_export_directory(str(directory.parent / 'other'))
+                await stale('get_visual_review_image', **scope, target={
+                    'historyId': current['id'], 'historyVersion': current['fileVersion']})
+                self.assertEqual(await call('read_canvas', workflowId=scope['workflowId']), before)
+                self.assertEqual(path.read_bytes(), replacement)
+
+    @unittest.skipUnless(find_spec('mcp'), 'Install requirements-mcp.txt to test stdio history.')
+    async def test_history_identity_boundaries_over_stdio_and_http(self):
+        limit = 2**53 - 1
+        longest = '1' * 20 + ':-' + '2' * 20 + ':' + 'af' * 32
+        self.assertEqual(len(longest), 107)
+        valid = [(limit, longest), (-limit, '1:0'), (-1, '1:-2')]
+        invalid = [(value, '1:2') for value in (0, True, False, '1', 1.1, limit + 1, -limit - 1)]
+        invalid += [(1, value) for value in (
+            True, '1:2\n', '1:+2', '-1:2', '1:2:' + 'a' * 63, '1:2:' + 'A' * 64,
+            '1:2:' + 'z' * 64, '1:2:' + '0' * 65, '0' + longest, '1:' + '0' * 21)]
+        with running_server() as port:
+            async with self.stdio_client(port) as client:
+                for identifier, version in valid + invalid:
+                    with self.subTest(identifier=identifier, version=version):
+                        args = {'id': identifier, 'fileVersion': version, 'note': ''}
+                        # The empty library distinguishes a well-formed but stale pin from invalid input.
+                        expected = 'stale_history' if (identifier, version) in valid else 'invalid_arguments'
+                        _, error = await asyncio.to_thread(external, port, 'annotate_history', args)
+                        self.assertEqual(error['errorCode'], expected)
+                        result = await client.call_tool('annotate_history', args)
+                        self.assertTrue(result.is_error)
+                        if expected == 'stale_history':
+                            self.assertIn('[stale_history]', result.content[0].text)
+                        else:
+                            self.assertIn('validation error', result.content[0].text)
+
+                created = (await client.call_tool('create_workflow', {})).structured_content
+                scope = {key: created[key] for key in ('workflowId', 'revision')}
+                for identifier, version in [(0, '1:2'), (1, '1:2:short'), (limit, longest)]:
+                    expected = 'stale_history' if version == longest else 'invalid_arguments'
+                    for method, fields in (
+                        ('import_history', {'items': [{'id': identifier, 'fileVersion': version}]}),
+                        ('read_visual_review', {'targets': [{'historyId': identifier, 'historyVersion': version}]}),
+                    ):
+                        args = {**scope, **fields}
+                        _, error = await asyncio.to_thread(external, port, method, args)
+                        self.assertEqual(error['errorCode'], expected)
+                        result = await client.call_tool(method, args)
+                        self.assertTrue(result.is_error)
+                        self.assertIn('[stale_history]' if version == longest else 'validation error', result.content[0].text)
+
     @unittest.skipUnless(find_spec('mcp'), 'Install requirements-mcp.txt to test stdio tool metadata.')
     async def test_saved_workflow_contract_is_visible_over_stdio(self):
-        from mcp import Client, StdioServerParameters
         from backend.services.canvas_mcp_bridge import METHOD_ARGUMENTS, REQUIRE_REVISION
 
         with running_server() as port:
-            server = StdioServerParameters(
-                command=sys.executable,
-                args=[str(Path(__file__).resolve().parents[1] / 'canvas_mcp.py'), '--port', str(port)],
-                env={'CAINFLOW_MCP_TOKEN': TOKEN},
-            )
-            async with Client(server, mode='legacy', read_timeout_seconds=10) as client:
+            async with self.stdio_client(port) as client:
                 instructions = client.instructions
                 tools = {tool.name: tool for tool in (await client.list_tools()).tools}
                 self.assertEqual(set(tools), set(METHOD_ARGUMENTS))
