@@ -1,4 +1,5 @@
 // Storage identity belongs to the site, never to an asset version or URL path.
+const databaseVersion = 1;
 const appearanceKey = siteId => `cainflow:${siteId}:appearance`;
 
 // OPFS presence alone does not guarantee writable originals (private mode, quota).
@@ -37,6 +38,9 @@ function documentError(error) {
     if (error.name === 'VersionError') {
         return new Error('浏览器中的数据版本过新，请使用新版站点打开。', { cause: error });
     }
+    if (error.name === 'AbortError') {
+        return new Error('站点存储操作中断，请重试。', { cause: error });
+    }
     return error;
 }
 
@@ -62,15 +66,23 @@ function validateRecord(name, record) {
     return record;
 }
 
-export async function openWebDocuments(siteId) {
+export async function openWebDocuments(siteId, { onBlocked, onUpgradeRequested } = {}) {
     const db = await new Promise((resolve, reject) => {
-        const request = indexedDB.open(`cainflow:${siteId}`, 1);
-        request.onupgradeneeded = () => request.result.createObjectStore('documents');
+        const request = indexedDB.open(`cainflow:${siteId}`, databaseVersion);
+        request.onupgradeneeded = event => {
+            // Run future migrations in this atomic upgrade transaction.
+            if (event.oldVersion === 0) request.result.createObjectStore('documents');
+        };
         request.onerror = () => reject(request.error);
-        request.onblocked = () => reject(new Error('请关闭其他使用此站点的标签页后重试'));
+        request.onblocked = () => onBlocked?.();
         request.onsuccess = () => resolve(request.result);
     }).catch(error => { throw documentError(error); });
-    db.onversionchange = () => db.close();
+    db.onversionchange = event => {
+        // Keep the editor writable until the user has saved and closed it.
+        // Auxiliary readers without an editor can release their connection now.
+        if (event.newVersion !== null && onUpgradeRequested) onUpgradeRequested();
+        else db.close();
+    };
 
     // Resolve only after commit, including when quota checks fail after put().
     function access(name, update) {
@@ -94,6 +106,7 @@ export async function openWebDocuments(siteId) {
     }
 
     return {
+        close: () => db.close(),
         openTransaction: mode => db.transaction('documents', mode),
         read: name => access(name),
         async write(name, value, { expectedUpdatedAt, isCurrent, stage }) {

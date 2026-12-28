@@ -5,6 +5,23 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>CainFlow Web</title>
     <style>
+        #web-upgrade-notice {
+            position: fixed;
+            top: 64px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 10000;
+            width: max-content;
+            max-width: 90vw;
+            padding: 10px 14px;
+            border: 1px solid var(--border-input);
+            border-radius: var(--radius-node);
+            color: var(--text-primary);
+            background: var(--bg-modal);
+            box-shadow: var(--shadow-drawer);
+            font-size: 14px;
+            pointer-events: none;
+        }
         #web-workflow-notice {
             margin: 20px auto auto;
             padding: 16px;
@@ -25,6 +42,7 @@
     <link rel="icon" href="data:,">
 </head>
 <body>
+    <div id="web-upgrade-notice" role="status" hidden></div>
     <main id="web-startup">
         <h1>CainFlow Web</h1>
         <p id="startup-status" role="status">正在检查站点配置…</p>

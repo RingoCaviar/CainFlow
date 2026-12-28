@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { testWorkspace } from '../scripts/test-workspace.mjs';
@@ -36,8 +36,10 @@ test('Web packaging rejects leaked secrets in lazy code and never mixes a previo
     write('js/app/lazy.js', 'export const valid = true;');
     const result = build();
     assert.equal(result.status, 0, result.stderr);
+    const resources = readdirSync(join(cwd, 'site'), { recursive: true }).map(name => name.replaceAll('\\', '/'));
+    assert.ok(resources.some(name => name.endsWith('/js/app/lazy.js')));
     for (const path of ['js/app/private.js', 'log/session.log', '.scratch/issues/001.md', 'data/secrets.json', 'server.py']) {
-        assert.equal(existsSync(join(cwd, 'site', path)), false);
+        assert.equal(resources.some(name => name.endsWith(path)), false);
     }
     write('site/keep', 'existing');
     assert.notEqual(build().status, 0);

@@ -1,4 +1,5 @@
 // Build only reachable browser code. Never copy a workspace or serve the source tree.
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
@@ -77,14 +78,35 @@ function build(output) {
             throw new Error('Possible embedded credential in ' + name);
         }
     }
+    // Keep open tabs on the same release, including workers and lazy imports.
+    // A document-wide <base> would redirect SVG fragment references off-page.
+    const digest = createHash('sha256');
+    digest.update(readFileSync(script));
+    for (const [name, content] of files) {
+        digest.update(JSON.stringify([name, Buffer.byteLength(content)])).update(content);
+    }
+    const release = 'releases/' + digest.digest('hex').slice(0, 24) + '/';
+    const entryPoint = entry.replace(/(\bimport\s*\(\s*['"]\.\/)js\//g, '$1' + release + 'js/');
+    files.delete('index.html');
+    files.set('canvas.html', canvas.replaceAll('<link rel="stylesheet" href="', '<link rel="stylesheet" href="./' + release));
+    function qualify(name, path) {
+        if (!files.has(name)) return;
+        const token = "'" + path + "'";
+        if (!files.get(name).includes(token)) throw new Error('Missing Web resource reference: ' + path);
+        files.set(name, files.get(name).replaceAll(token, "'./" + release + path.replace(/^\.\//, '') + "'"));
+    }
+    qualify('js/app/web-config.js', './canvas.html');
+    qualify('js/features/settings/general-settings.js', 'sounds/Sweet_Resolution_notice.mp3');
+    qualify('js/services/system-notification-service.js', './js/services/notification-sw.js');
     mkdirSync(dirname(output), { recursive: true });
     mkdirSync(output); // Require a new directory. Never merge old releases or remove user files.
     for (const [name, content] of files) {
-        const destination = join(output, name);
+        const destination = join(output, release, name);
         mkdirSync(dirname(destination), { recursive: true });
         writeFileSync(destination, content, { flag: 'wx' });
     }
-    console.log('Created', files.size, 'Web resources in', output);
+    writeFileSync(join(output, 'index.html'), entryPoint, { flag: 'wx' });
+    console.log('Created', files.size + 1, 'Web resources in', output);
 }
 
 if (!process.argv[2]) throw new Error('Usage: node scripts/build-web.mjs <new-output-directory>');

@@ -39,7 +39,26 @@ async function mountCanvas(shellPath) {
 
 export async function startWeb(runtime, shellPath) {
     applyWebAppearance(runtime.siteId);
-    const documents = await openWebDocuments(runtime.siteId);
+    const documents = await openWebDocuments(runtime.siteId, {
+        onBlocked() {
+            document.getElementById('startup-status').textContent =
+                '正在等待站点升级。请在其他标签页保存修改并关闭那些页面，升级将自动继续。';
+        },
+        onUpgradeRequested() {
+            const notice = document.getElementById('web-upgrade-notice');
+            notice.hidden = false;
+            notice.textContent = '新版站点正在等待升级。请确认修改已保存，然后关闭此页。保存失败时请先导出工作流。';
+        }
+    });
+    try {
+        await openEditor(runtime, shellPath, documents);
+    } catch (error) {
+        documents.close();
+        throw error;
+    }
+}
+
+async function openEditor(runtime, shellPath, documents) {
     const { workflowServices, media, access } = createWebWorkflows(documents);
     const diskStorage = new DocumentStorage(access.sessionDocuments);
     await diskStorage.hydrate();
