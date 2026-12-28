@@ -1,7 +1,7 @@
 import { createHttpBridge } from '../model-api/index.js';
 import { clearWebModelGrants } from './provider-import.js';
 import { onModelDelivery } from '../execution/model-runtime.js';
-import { addProviderModels, protocolControl, providerModels, renderProviderModels, updateProviderStatus } from './provider-models.js';
+import { manualModelEditor, addProviderModels, protocolControl, providerModels, renderProviderModels, updateProviderStatus } from './provider-models.js';
 import { revealSettingsContent } from './settings-navigation.js';
 import { commitCutover, previewCutover, saveAuthorizedSettings } from './model-cutover.js';
 import { bindSettingsCardOrder, createOrderHandle, moveSettingsCard } from './settings-card-order.js';
@@ -157,7 +157,8 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         if (!catalog || plan.batches[0].targets.some(t => new URL(t.url).origin !== new URL(provider.endpoint).origin)) {
             throw new Error('invalid_target');
         }
-        const authorization = session?.prepare(provider, key ? key.value.trim() : '');
+        const authorization = session?.prepare(provider, key ? key.value.trim() : '',
+            panel.querySelector('#remember-provider-key')?.checked ?? false);
         if (session && key) key.value = '';
         await commitCutover(next, plan, authorization?.bridge ?? bridge, async () => {
             const previous = { providers: state.providers, models: state.models, modelMigration: state.modelMigration };
@@ -170,7 +171,11 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
                 throw error;
             }
         }, session ? '' : key, { guided: true, atomic: true });
-        authorization?.commit();
+        try {
+            await authorization?.commit();
+        } catch {
+            ctx.showToast('浏览器未能记住密钥。当前页面仍可使用，重开后请重新填写。', 'warning');
+        }
         models.updateAllNodeModelDropdowns();
     }
 
@@ -206,6 +211,7 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
                 editing = false;
                 draft = undefined;
                 render();
+                if (session && !session.remembered(id)) message('密钥仅在当前页面有效。');
             }
             return true;
         });
@@ -251,7 +257,7 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
                     </div>
                 </div>
             </div>
-            ${session ? '<p>密钥只在当前页面有效。刷新或更换服务地址后，请重新填写。保存时不会发送请求。</p>' : ''}
+            ${session ? '<label class="provider-remember"><input id="remember-provider-key" type="checkbox"> 在此浏览器记住密钥 <small>共用设备请取消勾选。更换地址需重新填写密钥。</small></label>' : ''}
             <output role="alert"></output>
             </section>
             <div class="provider-section-header provider-model-tools">
@@ -263,9 +269,30 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
             </div>`;
         if (session) {
             panel.querySelector('.provider-key .provider-controls').remove();
-            panel.querySelector('.card-btn-fetch-models').remove();
+            const remember = panel.querySelector('#remember-provider-key');
+            remember.checked = session.remembered(store.activeProviderId) ?? draft?.remember ?? true;
+            remember.onblur = () => {
+                if (editing && !writing && panel.querySelector('[data-field=apikey]').value.trim()) saveConnection();
+            };
+            remember.onchange = async () => {
+                if (draft) draft.remember = remember.checked;
+                if (editing && panel.querySelector('[data-field=apikey]').value.trim()) {
+                    await saveConnection();
+                    return;
+                }
+                if (!connected(provider)) return;
+                remember.disabled = true;
+                try {
+                    await session.setRemembered(provider.id, remember.checked);
+                } catch {
+                    remember.checked = !remember.checked;
+                    message('未能更改密钥保存方式，请检查浏览器存储后重试。');
+                } finally {
+                    remember.disabled = false;
+                }
+            };
         }
-        for (const input of panel.querySelectorAll('input')) {
+        for (const input of panel.querySelectorAll('input[data-field]')) {
             const field = input.dataset.field;
             input.dataset.id = store.activeProviderId;
             input.readOnly = !editing;
@@ -289,7 +316,9 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
                     }
                     if (!session || field !== 'apikey') draft[field] = input.value.trim();
                 };
-                input.onblur = saveConnection;
+                input.onblur = event => {
+                    if (event.relatedTarget?.id !== 'remember-provider-key') saveConnection();
+                };
             }
         }
         panel.querySelector('.key-replace').onclick = () => {
@@ -298,15 +327,14 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
             panel.querySelector('[data-field=apikey]').focus();
         };
         panel.querySelector('#btn-add-model').onclick = () => manual(store.activeProviderId);
+        panel.querySelector('.card-btn-fetch-models').onclick = () => fetchList(store.activeProviderId);
         if (session) return;
         panel.querySelector('.key-reveal').onclick = () => panel.querySelector('[data-field=apikey]').type === 'text'
             ? renderConnection(provider) : reveal(provider, false).catch(() => message('密钥读取失败'));
         panel.querySelector('.key-copy').onclick = () => reveal(provider, true).catch(() => message('无法访问剪贴板'));
-        panel.querySelector('.card-btn-fetch-models').onclick = () => fetchList(store.activeProviderId);
     }
 
     async function fetchList(id) {
-        if (session) return;
         if (await saveConnection() && id === current()?.id && !editing) await models.fetchProviderModels(id);
     }
 
@@ -379,28 +407,9 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         if (!await saveConnection() || id !== current()?.id || editing) return;
         dialogs.closeProviderModelsDialog();
         if (modelsList.querySelector('#manual-model-id')) return;
-        const input = doc.createElement('input');
-        input.id = 'manual-model-id';
-        input.placeholder = '输入模型 ID，回车添加';
-        input.setAttribute('aria-label', '模型 ID');
-        let submitted = false;
-        async function submit() {
-            const value = input.value.trim();
-            if (submitted) return;
-            if (!value) return input.remove();
-            submitted = true;
-            await addSelected(id, [{ id: value }], true);
-            submitted = false;
-        }
-        input.onkeydown = event => {
-            if (event.key === 'Enter' && !event.isComposing) {
-                event.preventDefault();
-                submit();
-            }
-        };
-        input.onblur = submit;
-        modelsList.prepend(input);
-        input.focus();
+        const editor = manualModelEditor(doc, id, entry => addSelected(id, [entry], true));
+        modelsList.prepend(editor);
+        editor.querySelector('#manual-model-id').focus();
     }
 
     function reset() {
@@ -456,7 +465,7 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         }
         modelsList.replaceChildren();
         if (!current() && !editing) {
-            panel.textContent = session ? '添加供应商，填写服务地址和 API 密钥。网页密钥只在本页有效，刷新后需重新填写。' :
+            panel.textContent = session ? '添加供应商后，默认在此浏览器记住密钥。共用设备请取消勾选。' :
                 '添加供应商，填写服务地址和 API 密钥。';
             return;
         }

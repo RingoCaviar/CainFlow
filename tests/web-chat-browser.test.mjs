@@ -41,7 +41,7 @@ test('Web checks the exact chat grant before sending, including after revocation
     assert.equal(globalThis.fetch.mock.callCount(), 1);
 });
 
-async function setup({ evaluate, waitFor, click }, endpoint) {
+async function setup({ evaluate, waitFor, click, send }, endpoint) {
     await click('#btn-settings');
     await click('#btn-add-provider');
     await evaluate(`(() => {
@@ -56,15 +56,16 @@ async function setup({ evaluate, waitFor, click }, endpoint) {
     await click('#btn-add-model');
     await waitFor('!!document.querySelector("#manual-model-id")');
     await evaluate(`const input=document.querySelector('#manual-model-id');
-        input.value='Model.Example'; input.dispatchEvent(new Event('blur'))`);
+        input.value='Model.Example'; input.dispatchEvent(new Event('input'))`);
     const ready = 'document.querySelector("#models-list").getAttribute("aria-busy")==="false"';
-    await waitFor(ready);
-    await click('input[data-task=chat]');
-    await waitFor(ready);
+    await click('.provider-manual input[data-task=chat]');
     await evaluate(`const control = document.querySelector('select[data-task=chat]');
         control.value='openai-chat'; control.dispatchEvent(new Event('change'))`);
+    await click('.provider-manual button.btn-accent');
     await waitFor(ready);
-    await click('#settings-close');
+    await evaluate('window.beforeReload = true');
+    await send('Page.reload');
+    await waitFor('!window.beforeReload && window.__cainflowAppReady');
     await click('#btn-new-workflow');
     await waitFor('document.activeElement?.id === "workflow-name-input"');
     await evaluate(`document.activeElement.value = 'Stream';

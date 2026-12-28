@@ -10,6 +10,7 @@ const key = 'test-web-video-secret';
 async function setup({ evaluate, waitFor, click }, endpoint) {
     await click('#btn-settings');
     await click('#btn-add-provider');
+    await click('#remember-provider-key');
     await evaluate(`(() => {
         for (const [field, value] of Object.entries({name: 'Test', endpoint: '${endpoint}', apikey: '${key}'})) {
             const input = document.querySelector('#provider-connection [data-field='+field+']');

@@ -13,11 +13,15 @@ test('empty settings to node and Agent delivery uses the chosen connection once 
     await withAppBrowser({ nodes, providers: [], models: [], autoCheckUpdatesOnLoad: false }, async app => {
         const { click } = controls(app);
         await click('#btn-settings');
+        const modelWidth = 'document.querySelector("#models-list").offsetWidth';
+        const emptyWidth = await app.evaluate(modelWidth);
         await click('#btn-add-provider');
         await fillConnection(app, { name: 'Original', endpoint: originalOrigin, apikey: 'fixture-prior' });
         await app.waitFor("document.querySelector('.key-reveal')?.checkVisibility()");
         await click('#btn-add-model');
         await app.waitFor("document.querySelector('#manual-model-id')");
+        assert.ok(Math.abs(await app.evaluate(modelWidth) - emptyWidth) <= 10, "only scrollbar width may change");
+        assert.equal(await app.evaluate("document.querySelectorAll('#models-list input[data-task]').length"), 3);
         await app.evaluate("const input=document.querySelector('#manual-model-id');input.value='Cedar.Spring-07';input.dispatchEvent(new FocusEvent('blur'))");
         await app.waitFor("document.querySelector('input[data-task=chat]')");
         await click('.provider-tasks label:has(input[data-task=chat])');

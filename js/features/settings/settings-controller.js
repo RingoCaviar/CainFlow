@@ -145,7 +145,7 @@ export function createSettingsControllerApi(options) {
         renderProviders: () => setup?.render(),
         renderModels: () => setup?.render(),
         playNotificationSound: generalSettingsApi.playNotificationSound,
-        renderGeneralSettings: ctx.providerSession ? () => {} : generalSettingsApi.renderGeneralSettings,
+        renderGeneralSettings: generalSettingsApi.renderGeneralSettings,
         updateImageSaveWarnings: generalSettingsApi.updateImageSaveWarnings,
         updateAllNodeModelDropdowns: modelSettingsApi.updateAllNodeModelDropdowns,
         updateCacheUsage: generalSettingsApi.updateCacheUsage,

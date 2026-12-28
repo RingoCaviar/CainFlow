@@ -1,4 +1,5 @@
 import { mountProviderPicker } from '../../nodes/provider-picker.js';
+import { webMediaTransport } from '../model-api/index.js';
 import { requestAccess } from '../execution/provider-access.js';
 import {
     getModelProviderIds,
@@ -206,7 +207,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings }) {
     }
 
     async function fetchProviderModelPayload(url, provider) {
-        const response = await requestAccess(provider, url, 'models', {}, fetchImpl);
+        const response = await requestAccess(provider, url, 'models', {}, fetchImpl, ctx.providerSession ? webMediaTransport : undefined);
         const responseText = await readResponseTextWithTimeout(
             response,
             constants.MODEL_FETCH_CLIENT_TIMEOUT_SECONDS,
@@ -315,7 +316,9 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings }) {
             showToast(`已获取 ${models.length} 个模型`, models.length ? 'success' : 'info');
         } catch (error) {
             if (!isCurrent()) return;
-            const message = error?.message || String(error);
+            const message = ctx.providerSession && error?.code === 'web_connect'
+                ? '浏览器无法连接，请检查服务地址、网络和供应商跨域权限'
+                : error?.message || String(error);
             modelFetchDialogState.error = `获取失败：${message}。可重新获取，或手动添加模型 ID。`;
             modelFetchDialogState.models = [];
             modelFetchDialogState.status = '';

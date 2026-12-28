@@ -35,10 +35,14 @@ export function addProviderModels(rows, providerId, selected) {
     if (!providerId?.trim()) return rows;
     const groups = providerModels(rows, providerId);
     const next = [...rows];
-    for (const { id, name } of selected) {
+    for (const { id, name, capabilities } of selected) {
         if (!id || groups.some(group => group.modelId === id)) continue;
         const group = { id: crypto.randomUUID(), name: name || id, modelId: id, rows: [] };
         groups.push(group);
+        if (Array.isArray(capabilities) && capabilities.length) {
+            for (const row of capabilities) next.push(capability(providerId, group, row.taskType, row.protocolId));
+            continue;
+        }
         const def = recommendProtocol(id);
         next.push(capability(providerId, group, def?.task || 'pending', def?.id));
     }
@@ -108,52 +112,112 @@ export function renderProviderModels({ doc, list, rows, providerId, expanded, to
         editor.className = 'provider-model-editor';
         const nameField = doc.createElement('label');
         nameField.append('模型显示名', name);
-        const choices = doc.createElement('div');
-        choices.className = 'provider-tasks';
-        choices.setAttribute('role', 'group');
-        choices.setAttribute('aria-label', '模型用途');
-        editor.append(nameField, choices);
+        editor.append(nameField);
         card.append(editor);
-        for (const [task, label] of Object.entries(tasks)) {
-            const row = group.rows.find(r => r.taskType === task);
-            const checkbox = doc.createElement('input');
-            checkbox.type = 'checkbox';
-            checkbox.setAttribute('role', 'switch');
-            checkbox.dataset.task = task;
-            checkbox.checked = !!row;
-            const caption = doc.createElement('label');
-            const control = doc.createElement('span');
-            control.className = 'toggle-switch toggle-switch-compact';
-            const slider = doc.createElement('span');
-            slider.className = 'toggle-slider';
-            control.append(checkbox, slider);
-            caption.append(label, control);
-            choices.append(caption);
-            function update(enabled, protocol) {
-                const others = group.rows.filter(r => r.taskType !== task && r.taskType !== 'pending');
-                if (enabled) others.push(capability(providerId, group, task, protocol));
-                if (!others.length) others.push(capability(providerId, group, 'pending'));
-                change(group, others, task);
+        appendCapabilities(doc, editor, group, providerId, change);
+    }
+}
+
+function appendCapabilities(doc, editor, group, providerId, change) {
+    const choices = doc.createElement('div');
+    choices.className = 'provider-tasks';
+    choices.setAttribute('role', 'group');
+    choices.setAttribute('aria-label', '模型用途');
+    editor.append(choices);
+    for (const [task, label] of Object.entries(tasks)) {
+        const row = group.rows.find(r => r.taskType === task);
+        const checkbox = doc.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.setAttribute('role', 'switch');
+        checkbox.dataset.task = task;
+        checkbox.checked = !!row;
+        const caption = doc.createElement('label');
+        const control = doc.createElement('span');
+        control.className = 'toggle-switch toggle-switch-compact';
+        const slider = doc.createElement('span');
+        slider.className = 'toggle-slider';
+        control.append(checkbox, slider);
+        caption.append(label, control);
+        choices.append(caption);
+        function update(enabled, protocol) {
+            const others = group.rows.filter(r => r.taskType !== task && r.taskType !== 'pending');
+            if (enabled) others.push(capability(providerId, group, task, protocol));
+            if (!others.length) others.push(capability(providerId, group, 'pending'));
+            change(group, others, task);
+        }
+        checkbox.onchange = () => update(checkbox.checked, '');
+        if (row) {
+            const line = doc.createElement('label');
+            line.className = 'provider-capability';
+            const select = doc.createElement('select');
+            select.className = 'ui-select';
+            select.dataset.task = task;
+            select.onfocus = () => line.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            select.setAttribute('aria-label', label + '协议');
+            select.add(new Option('请选择协议', ''));
+            for (const def of protocolCatalog.list(task)) select.add(new Option(def.name, def.id));
+            if (row.protocolId && !protocolCatalog.get(row.protocolId)) {
+                select.add(new Option('协议缺失 · ' + row.protocolId, row.protocolId));
             }
-            checkbox.onchange = () => update(checkbox.checked, '');
-            if (row) {
-                const line = doc.createElement('label');
-                line.className = 'provider-capability';
-                const select = doc.createElement('select');
-                select.className = 'ui-select';
-                select.dataset.task = task;
-                select.onfocus = () => line.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-                select.setAttribute('aria-label', label + '协议');
-                select.add(new Option('请选择协议', ''));
-                for (const def of protocolCatalog.list(task)) select.add(new Option(def.name, def.id));
-                if (row.protocolId && !protocolCatalog.get(row.protocolId)) {
-                    select.add(new Option('协议缺失 · ' + row.protocolId, row.protocolId));
-                }
-                select.value = row.protocolId || '';
-                select.onchange = () => update(true, select.value);
-                line.append(label + '协议', select);
-                editor.append(line);
-            }
+            select.value = row.protocolId || '';
+            select.onchange = () => update(true, select.value);
+            line.append(label + '协议', select);
+            editor.append(line);
         }
     }
+}
+
+export function manualModelEditor(doc, providerId, add) {
+    const card = doc.createElement('section');
+    card.className = 'provider-model provider-manual';
+    card.innerHTML = `<div class="provider-model-editor">
+        <label>模型 ID<input id="manual-model-id" placeholder="供应商提供的模型 ID" autocomplete="off"></label>
+        <label>模型显示名<input placeholder="默认使用模型 ID" autocomplete="off"></label>
+        <div class="manual-capabilities"></div>
+        <div class="provider-controls"><button class="btn btn-secondary btn-sm">取消</button>
+            <button class="btn btn-accent btn-sm">添加模型</button></div>
+    </div>`;
+    const [input, name] = card.querySelectorAll('input');
+    const [cancel, save] = card.querySelectorAll('button');
+    const controls = card.querySelector('.manual-capabilities');
+    const group = { id: crypto.randomUUID(), rows: [] };
+    function renderTasks() {
+        controls.replaceChildren();
+        appendCapabilities(doc, controls, group, providerId, (_, rows, task) => {
+            group.rows = rows;
+            renderTasks();
+            protocolControl(controls, task)?.focus({ preventScroll: true });
+        });
+    }
+    renderTasks();
+    async function submit() {
+        if (save.disabled) return;
+        const id = input.value.trim();
+        if (!id) return input.focus();
+        save.disabled = true;
+        card.inert = true;
+        controls.replaceChildren();
+        try {
+            await add({ id, name: name.value.trim(), capabilities: group.rows });
+        } finally {
+            save.disabled = false;
+            card.inert = false;
+            if (card.isConnected) renderTasks();
+        }
+    }
+    cancel.onclick = () => card.remove();
+    save.onclick = submit;
+    for (const field of [input, name]) {
+        field.onkeydown = event => {
+            if (event.key === 'Enter' && !event.isComposing) {
+                event.preventDefault();
+                submit();
+            }
+        };
+    }
+    // Keep the old quick-add gesture without submitting while entering a field.
+    input.onblur = event => {
+        if (!card.contains(event.relatedTarget) && !card.matches(':active') && input.value.trim()) submit();
+    };
+    return card;
 }

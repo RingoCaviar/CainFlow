@@ -127,6 +127,10 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
             connectionRow.appendChild(connectionSelect);
         }
 
+        // Keep shared controls and drop cards that require a Local service.
+        if (ctx.providerSession) {
+            for (const key of ['storage', 'migration', 'update', 'diagnostics', 'canvas-mcp']) cards.delete(key);
+        }
         const categories = [
             { id: 'canvas', label: '外观与画布', columns: [['canvas'], ['canvas-mcp']] },
             { id: 'generation', label: '生成与运行', columns: [['storage', 'image'], ['automation']] },
@@ -135,7 +139,7 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
         ];
         const note = documentRef.createElement('p');
         note.className = 'general-settings-save-note';
-        note.textContent = '修改后自动保存；保存目录需点击“保存路径”确认。';
+        note.textContent = ctx.providerSession ? '修改后自动保存到此浏览器。' : '修改后自动保存；保存目录需点击“保存路径”确认。';
         const navigation = documentRef.createElement('div');
         navigation.className = 'general-settings-navigation';
         navigation.setAttribute('role', 'tablist');
@@ -716,7 +720,7 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
         </div>
     `;
         organizeGeneralSettings(list);
-        canvasMcpSettings.bind(list.querySelector('[data-settings-card="canvas-mcp"]'));
+        if (!ctx.providerSession) canvasMcpSettings.bind(list.querySelector('[data-settings-card="canvas-mcp"]'));
         for (const id of ['setting-max-side', 'setting-max-retries', 'setting-agent-auto-compact-tokens', 'setting-timeout-seconds', 'setting-video-timeout-minutes']) {
             const input = documentRef.getElementById(id);
             const field = input?.closest('.card-field');
@@ -776,7 +780,7 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
                 if (diagnosticBudgetStatus) diagnosticBudgetStatus.textContent = `诊断状态读取失败：${error.message}`;
             }
         };
-        void refreshDiagnosticStatus();
+        if (diagnosticLevelInput) void refreshDiagnosticStatus();
         const updateVolumeSliderProgress = () => {
             if (!volInput) return;
             const min = parseFloat(volInput.min || '0');

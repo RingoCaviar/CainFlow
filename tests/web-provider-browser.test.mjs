@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { webProviderSession } from '../js/features/model-api/index.js';
 import { withSite } from './helpers/web-site.mjs';
@@ -26,7 +27,7 @@ test('uncommitted, cross-origin and revoked Web connections cannot publish a cre
     assert.equal(webProviderSession.active(provider), false);
 });
 
-test('static provider setup shares protocols, commits offline and requires fresh page authorization', async () => {
+test('static provider setup shares protocols, commits offline and supports page-only authorization', async () => {
     await withSite('/preview/', async ({ evaluate, waitFor, send, click }) => {
         const sentinel = 'fixture-page-only-6f38';
         await evaluate(`(async () => {
@@ -55,13 +56,19 @@ test('static provider setup shares protocols, commits offline and requires fresh
         })()`);
         await click('#canvas-configure-models');
         await waitFor('!document.querySelector("#settings-modal").classList.contains("hidden")');
+        const width = 'document.querySelector("#models-list").offsetWidth';
+        const emptyWidth = await evaluate(width);
         await click('#btn-add-provider');
+        assert.ok(await evaluate('document.querySelector("#remember-provider-key").checked'));
+        await click('#remember-provider-key');
         await evaluate(`fill('name', 'offline'); fill('endpoint', 'https://one.invalid'); fill('apikey', '${sentinel}')`);
         const connected = 'document.querySelector("[data-field=apikey]")?.readOnly';
         await waitFor(connected);
-        assert.equal(await evaluate('document.querySelector(".key-reveal, .key-copy, .card-btn-fetch-models")'), null);
+        assert.equal(await evaluate('document.querySelector(".key-reveal, .key-copy")'), null);
         await click('#btn-add-model');
         await waitFor('!!document.querySelector("#manual-model-id")');
+        assert.ok(Math.abs(await evaluate(width) - emptyWidth) <= 10, "only scrollbar width may change");
+        assert.equal(await evaluate('document.querySelectorAll("#models-list input[data-task]").length'), 3);
         await evaluate(`const input=document.querySelector('#manual-model-id');
             input.value='Model.Example'; input.dispatchEvent(new Event('blur'))`);
         const ready = 'document.querySelector("#models-list").getAttribute("aria-busy")==="false"';
@@ -118,11 +125,78 @@ test('static provider setup shares protocols, commits offline and requires fresh
         await click('#btn-settings');
         await waitFor('document.querySelector("[data-field=endpoint]")?.value === "https://two.invalid"');
         assert.equal(await evaluate(connected), false);
+        assert.equal(await evaluate('document.querySelector("#remember-provider-key").checked'), false);
         assert.equal(await evaluate('document.querySelector("[data-field=apikey]").value'), '');
         assert.match(await evaluate('document.querySelector(".provider-model small").textContent'), /待补充连接或密钥/);
         await click('.provider-model .card-header');
         assert.deepEqual(await evaluate('[...document.querySelectorAll("select[data-task]")].map(s=>s.value)'),
             ['openai-chat', 'openai', 'veo-openai']);
+    });
+});
+
+test('Web remembers authorization by default and fetches the selected catalog only on request', async t => {
+    const requests = [];
+    const server = createServer((req, res) => {
+        res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
+        res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+        if (req.method === 'OPTIONS') return res.writeHead(204).end();
+        requests.push([req.method, req.url, req.headers.authorization === 'Bearer test-only']);
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ data: [{ id: 'fixture-model' }] }));
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    await withSite('/', async ({ evaluate, waitFor, click, send }) => {
+        await click('#btn-settings');
+        await click('#btn-add-provider');
+        await evaluate(`(() => {
+            window.beforeReload = true;
+            for (const [field, value] of Object.entries({name:'Daily',endpoint:'http://127.0.0.1:${server.address().port}',apikey:'test-only'})) {
+                const input = document.querySelector('[data-field='+field+']');
+                input.value = value;
+                input.dispatchEvent(new Event('input',{bubbles:true}));
+                input.dispatchEvent(new Event('blur'));
+            }
+        })()`);
+        const connected = 'document.querySelector("[data-field=apikey]")?.readOnly';
+        await waitFor(connected);
+        const reload = async () => {
+            await evaluate('window.beforeReload=true');
+            await send('Page.reload');
+            await waitFor('!window.beforeReload && window.__cainflowAppReady');
+            await click('#btn-settings');
+            await waitFor('document.querySelector("[data-field=name]")?.value==="Daily"');
+        };
+        await reload();
+        assert.equal(await evaluate(connected), true);
+        assert.deepEqual(requests, []);
+        assert.ok(await evaluate(`(async () => {
+            const { openWebDocuments } = await import('./js/services/web-documents.js');
+            const db = await openWebDocuments(window.__cainflowRuntime.siteId);
+            const session = (await db.read('session')).value;
+            const [provider] = session.providers;
+            const { webProviderSession } = await import('./js/features/model-api/index.js');
+            const wrongAddress = { ...provider, endpoint: provider.endpoint + '/other' };
+            return !JSON.stringify(session).includes('test-only') &&
+                !await webProviderSession.restore(wrongAddress, provider.modelAccess) &&
+                !await webProviderSession.restore(provider, { revision: 'different' }) &&
+                webProviderSession.active(provider);
+        })()`));
+        await click('.card-btn-fetch-models');
+        await waitFor('document.querySelectorAll(".catalog-check").length===1');
+        assert.deepEqual(requests, [['GET', '/v1/models', true]]);
+        await click('.catalog-check');
+        await click('#catalog-add');
+        await waitFor('!!document.querySelector(".provider-model")');
+        await reload();
+        assert.equal(await evaluate(connected), true);
+        assert.ok(await evaluate('document.querySelector(".provider-model").textContent.includes("fixture-model")'));
+        await click('#remember-provider-key');
+        await waitFor('!document.querySelector("#remember-provider-key").disabled');
+        await reload();
+        assert.equal(await evaluate(connected), false);
+        assert.equal(await evaluate('document.querySelector("#remember-provider-key").checked'), false);
+        assert.equal(requests.length, 1);
     });
 });
 

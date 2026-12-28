@@ -5,6 +5,7 @@ import { confirmAction } from '../ui/app-dialogs.js';
 import { normalizeModelConfig, normalizeProviderType } from '../execution/provider-request-utils.js';
 import { boundProviderModels, splitProviderModels, webProviderConfiguration, clearWebModelGrants } from '../settings/provider-import.js';
 import { normalizeNodeDefaults } from '../../core/state.js';
+import { webProviderSession } from '../model-api/index.js';
 import { readWorkflowJson } from '../workflow/workflow-json.js';
 import {
     buildWorkflowModelWarningMessage,
@@ -224,7 +225,13 @@ export function createProjectIoApi({
                 state.providers = data.providers.map(localServices ? normalizeStoredProvider : webProviderConfiguration);
             }
             state.models = normalizeStoredModels(data.models, state.providers);
-            if (!localServices) clearWebModelGrants(state.models);
+            if (!localServices) {
+                // Only the site's own session may restore a grant. Imports stay untrusted.
+                for (const [index, provider] of state.providers.entries()) {
+                    const restored = await webProviderSession.restore(provider, data.providers?.[index]?.modelAccess);
+                    if (!restored) clearWebModelGrants(state.models, provider.id);
+                }
+            }
             state.modelLibrary = data.modelLibrary;
             state.modelMigration = data.modelMigration;
             state.nodeDefaults = normalizeNodeDefaults(data.nodeDefaults);

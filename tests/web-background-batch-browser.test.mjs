@@ -194,13 +194,7 @@ for (const kind of ['image', 'video']) test(`Web keeps a successful background $
         assert.equal(node.videos[0].id, 'Beta');
         assert.match(node.videoStatusText, /Alpha.*恢复/);
         await app.waitFor('document.querySelector("#gen-resume-video-id").value==="Alpha"');
-        await app.click('#btn-settings');
-        await app.evaluate(`(() => {
-            const input = document.querySelector('[data-field=apikey]');
-            input.value = '${secret}'; input.dispatchEvent(new Event('input', {bubbles: true})); input.dispatchEvent(new Event('blur'));
-        })()`);
-        await app.waitFor('document.querySelector("[data-field=apikey]").readOnly');
-        await app.click('#settings-close');
+        // The saved grant must resume polling after reload without re-entering the key.
         await app.click('#gen-resume-video');
         await app.waitFor('gen().then(n => n.videos?.length === 2)');
         const restored = await verify(app, bytes);

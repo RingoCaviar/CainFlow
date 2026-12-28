@@ -6,6 +6,19 @@ const source = await fs.readFile(new URL('../js/services/system-notification-ser
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
 const { createSystemNotificationService } = await import(moduleUrl);
 
+test('Web on Windows uses browser permission and the registered worker without a local endpoint', async () => {
+    const calls = [];
+    const service = createSystemNotificationService({
+        web: true, platformRef: 'Win32', notificationRef: { permission: 'granted' },
+        navigatorRef: { serviceWorker: { register: async () => ({
+            active: {}, showNotification: async title => calls.push(title)
+        }) } },
+        fetchRef: () => assert.fail('Unexpected native request')
+    });
+    assert.equal(await service.showNotification('Web', { body: 'done' }), true);
+    assert.deepEqual(calls, ['Web']);
+});
+
 test('Windows routes notifications to the native endpoint only', async () => {
     const requests = [];
     const service = createSystemNotificationService({

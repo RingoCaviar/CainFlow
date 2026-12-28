@@ -1,14 +1,19 @@
+import { readGrant, rememberGrant, forgetGrant } from './web-credentials.js';
 import { TransportError } from './frames.js';
 
 // A page owns its grants. Only the transport keeps the credential, never a
 // provider row, migration snapshot, preview, or diagnostics record.
 const grants = new Map();
 const pending = new Map();
+const optedOut = new Set();
 let sequence = 0;
 
 function revoke(id) {
     pending.delete(id);
+    const wasRemembered = grants.get(id)?.remember || optedOut.has(id);
+    optedOut.delete(id);
     grants.delete(id);
+    if (wasRemembered) return forgetGrant(id).catch(() => false);
 }
 
 function active(provider) {
@@ -20,7 +25,7 @@ function active(provider) {
 // Implement the same preflight/commit boundary as the local gateway. Publish
 // only after the settings transaction commits. An address edit invalidates
 // even an in-flight save, so it cannot silently restore an earlier grant.
-function prepare(provider, replacement = '') {
+function prepare(provider, replacement = '', remember = grants.get(provider.id)?.remember ?? false) {
     const { id, endpoint } = provider;
     const secret = replacement || (active(provider) && grants.get(id).secret);
     if (!secret || /[\r\n]/.test(secret)) throw new Error('reauthorization_required');
@@ -42,18 +47,56 @@ function prepare(provider, replacement = '') {
                     return url.origin !== origin || url.username || url.password || url.search || url.hash ||
                         !['https:', 'http:'].includes(url.protocol);
                 })) throw new Error('invalid_target');
-            staged = { endpoint, secret, revision: data.sessionId, version, targets: structuredClone(data.targets) };
+            staged = { endpoint, secret, remember, revision: data.sessionId, version, targets: structuredClone(data.targets) };
             return { result: data.targets.map(() => ({ version })) };
         },
         commit() {
             if (!staged || pending.get(id) !== version) return;
             pending.delete(id);
             grants.set(id, staged);
+            if (remember || typeof indexedDB !== 'undefined') return setRemembered(id, remember);
         }
     };
 }
 
-export const webProviderSession = Object.freeze({ active, prepare, revoke });
+async function setRemembered(id, enabled) {
+    const grant = grants.get(id);
+    if (!grant) return;
+    if (enabled) {
+        grant.remember = true;
+        optedOut.delete(id);
+        try {
+            await rememberGrant(id, grant);
+        } catch (error) {
+            grant.remember = false;
+            throw error;
+        }
+    } else {
+        await forgetGrant(id, true);
+        if (grants.get(id) === grant) optedOut.add(id);
+    }
+    grant.remember = enabled;
+}
+
+async function restore(provider, access) {
+    const { id, endpoint } = provider;
+    const revision = access?.revision;
+    if (!endpoint) return false;
+    const saved = await readGrant(id, endpoint, revision).catch(() => undefined);
+    if (saved?.remember === false) optedOut.add(id);
+    if (!saved || saved.endpoint !== endpoint || saved.revision !== revision) return false;
+    sequence = Math.max(sequence, saved.version);
+    grants.set(id, { ...saved, remember: true });
+    provider.modelAccess = {
+        revision, connection: access.connection,
+        targets: saved.targets.filter(t => t.operation !== 'chat').map(t => ({ ...t, version: saved.version }))
+    };
+    return true;
+}
+
+export const webProviderSession = Object.freeze({
+    active, prepare, revoke, restore, setRemembered, remembered: id => grants.get(id)?.remember ?? (optedOut.has(id) ? false : undefined)
+});
 
 // Neither the caller nor the plan supplies headers or a destination override.
 export async function sendAuthorizedChat(plan, signal) {
@@ -88,13 +131,18 @@ export function sendAuthorizedMedia(plan, signal) {
     const grant = grants.get(plan.providerId);
     const target = grant?.targets.find(t => t.operation === operation &&
         t.deploymentId === plan.deploymentId && t.endpointId === plan.endpointId && t.protocolId === plan.protocolId);
-    const method = operation === 'create' ? 'POST' : ['poll', 'download'].includes(operation) ? 'GET' : null;
+    const method = operation === 'create' ? 'POST' : ['poll', 'download', 'models'].includes(operation) ? 'GET' : null;
     if (!target || !method || method !== plan.method || grant.version !== plan.authorizationVersion ||
         (target.url.includes('{taskId}') && (typeof taskId !== 'string' ||
             !/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,255}$/.test(taskId)))) {
         throw new TransportError('web_authorization', { delivery: 'not_sent' });
     }
-    const url = target.url.replace('{taskId}', taskId);
+    let url = target.url.replace('{taskId}', taskId);
+    if (operation === 'models' && plan.body.pageToken) {
+        const page = new URL(url);
+        page.searchParams.set('pageToken', plan.body.pageToken);
+        url = page.href;
+    }
     if (method === 'GET') return send(grant, target, url, method, undefined, undefined, signal);
     if (multipart !== undefined) {
         if (!/^multipart\/form-data; boundary=[a-zA-Z0-9_-]{1,100}$/.test(contentType)) {

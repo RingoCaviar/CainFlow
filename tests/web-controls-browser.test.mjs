@@ -13,7 +13,7 @@ const action = name => '#image-parameter-panel [data-commerce-action=' + name + 
 const ready = name => '!!document.querySelector("' + action(name) + ':not([hidden]):enabled")';
 
 test('Web settings, menu and Ctrl+F5 consistently block local-only operations', async () => {
-    await withSite('/preview/', async ({ evaluate, click, waitFor }) => {
+    await withSite('/preview/', async ({ evaluate, click, waitFor, send }) => {
         for (const id of ['btn-toggle-cache', 'btn-hard-reload', 'btn-factory-reset']) {
             assert.ok(await evaluate(`document.getElementById('${id}').disabled && document.getElementById('${id}').title`));
         }
@@ -22,9 +22,29 @@ test('Web settings, menu and Ctrl+F5 consistently block local-only operations', 
         }))`), false);
         await waitFor('document.body.innerText.includes(document.getElementById("btn-hard-reload").title)');
         await click('#btn-settings');
-        assert.equal(await evaluate('!!document.querySelector("#settings-tab-button-general,#settings-tab-button-proxy,#btn-choose-global-dir")'), false);
+        assert.equal(await evaluate('!!document.querySelector("#settings-tab-button-proxy,#btn-choose-global-dir")'), false);
         assert.equal(await evaluate('!!document.querySelector("#settings-tab-general:not([hidden]),#settings-tab-proxy:not([hidden])")'), false);
         assert.equal(await evaluate('!!document.querySelector("#settings-tab-api")'), true);
+        await click('#settings-tab-button-general');
+        await waitFor('document.querySelector("#setting-connection-line-type")?.getClientRects().length');
+        assert.equal(await evaluate('!!document.querySelector("#setting-canvas-mcp-enabled,#setting-diagnostic-level,#btn-migrate-browser-storage,#setting-global-export-dir")'), false);
+        await evaluate('const line=document.querySelector("#setting-connection-line-type"); line.value="orthogonal"; line.dispatchEvent(new Event("change"))');
+        await click('#general-settings-category-notifications');
+        await evaluate('const vol=document.querySelector("#setting-notify-volume"); vol.value="0.25"; vol.dispatchEvent(new Event("input"))');
+        await evaluate(`(async () => {
+            const { openWebDocuments } = await import('./js/services/web-documents.js');
+            const db = await openWebDocuments(window.__cainflowRuntime.siteId);
+            window.settingsSaved = async () => (await db.read('session')).value?.notificationVolume === 0.25;
+        })()`);
+        await waitFor('settingsSaved()');
+        await send('Page.reload');
+        await waitFor('!window.settingsSaved && window.__cainflowAppReady');
+        await click('#btn-settings');
+        await click('#settings-tab-button-general');
+        await waitFor('!!document.querySelector("#setting-notify-volume")');
+        assert.equal(await evaluate('document.querySelector("#setting-notify-volume").value'), '0.25');
+        assert.equal(await evaluate('document.querySelector("#setting-connection-line-type").value'), 'orthogonal');
+        await click('#settings-tab-button-api');
         await click('#btn-export-config');
         for (const section of ['settings', 'workflows']) {
             await evaluate(`(() => {

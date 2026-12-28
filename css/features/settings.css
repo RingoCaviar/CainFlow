@@ -185,8 +185,25 @@
     padding-inline: 8px;
     margin-bottom: 8px;
 }
-.provider-workspace:not(:has(.provider-config-card)) { grid-template-columns: minmax(0, 1fr); }
-.provider-navigation:has(#providers-list:empty) { display: none; }
+#providers-list:empty::before {
+    content: '暂无供应商';
+    padding: 12px 8px;
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+#provider-connection .provider-remember {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 13px;
+}
+.provider-remember small { color: var(--text-secondary); font-size: 12px; }
+.provider-remember input[type=checkbox] { width: auto; margin: 0; }
+.provider-manual { padding: 12px; margin-bottom: 10px; }
+.provider-manual .provider-model-editor { padding: 0; border: 0; }
+.manual-capabilities { display: contents; }
+.provider-manual .provider-controls { justify-content: flex-end; }
 #providers-list { display: flex; gap: 4px; flex-direction: column; }
 .provider-config-card, #provider-matches button, .provider-model .card-header {
     display: flex;
@@ -350,7 +367,7 @@
     padding: 16px;
     border-top: 1px solid var(--settings-dialog-divider);
 }
-.provider-model-editor > label {
+:is(.provider-model-editor, .manual-capabilities) > label {
     display: grid;
     grid-template-columns: 84px minmax(0, 1fr);
     align-items: center;
@@ -433,7 +450,7 @@
     .provider-model-tools { padding-inline: 0; }
     .provider-bulk-row .provider-model .provider-model-summary { grid-template-columns: minmax(0, 1fr); }
     .provider-fields { grid-template-columns: minmax(0, 1fr); }
-    .provider-model-editor > label { grid-template-columns: minmax(0, 1fr); }
+    :is(.provider-model-editor, .manual-capabilities) > label { grid-template-columns: minmax(0, 1fr); }
     .provider-tasks label { flex-direction: column; gap: 8px; padding: 8px 4px; }
     .provider-model-editor { padding: 12px; }
     .provider-connection-card { padding: 0 12px 12px; }

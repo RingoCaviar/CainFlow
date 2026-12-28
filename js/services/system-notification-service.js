@@ -6,6 +6,7 @@ export function createSystemNotificationService({
     desktopRef = typeof globalThis !== 'undefined' ? globalThis.__cainflowDesktop : null,
     consoleRef = console,
     serviceWorkerUrl = './js/services/notification-sw.js',
+    web = globalThis.__cainflowRuntime?.target === 'web',
     nativeNotificationUrl = '/api/system-notification'
 } = {}) {
     let registrationPromise = null;
@@ -15,7 +16,7 @@ export function createSystemNotificationService({
     }
 
     function usesNativeEndpoint() {
-        return isWindows() || desktopRef?.info?.platform === 'darwin';
+        return !web && (isWindows() || desktopRef?.info?.platform === 'darwin');
     }
 
     function isSupported() {
@@ -52,7 +53,20 @@ export function createSystemNotificationService({
         }
 
         const registration = await registrationPromise;
-        await serviceWorker.ready;
+        // The versioned worker lives below the document and cannot control it.
+        // Waiting for serviceWorker.ready here can hang the notification toggle.
+        if (!registration.active) {
+            const worker = registration.installing || registration.waiting;
+            if (worker) await new Promise(resolve => {
+                const done = () => {
+                    if (!['activated', 'redundant'].includes(worker.state)) return;
+                    worker.removeEventListener('statechange', done);
+                    resolve();
+                };
+                worker.addEventListener('statechange', done);
+                done();
+            });
+        }
         return registration;
     }
 
