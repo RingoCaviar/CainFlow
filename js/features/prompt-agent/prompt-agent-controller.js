@@ -23,7 +23,7 @@ import { createAgentSearchMenu, renderAgentSearch } from './prompt-agent-search-
 import { AGENT_RESULT_DRAG_TYPE, beginAgentResultDrag, takeAgentResultDrag, endAgentResultDrag } from './prompt-agent-result-drag.js';
 import { renderBlueprintPreview, renderSnapshotPreview, renderAssetKitPreview, renderCanvasPlan, createCanvasMentions } from './prompt-agent-canvas-ui.js';
 import { bindImageMentionPicker } from '../ui/image-mention-picker.js';
-import { assetKitRequest } from '../workflow/asset-kit-controller.js';
+import { assetKitRequest as localAssetKitRequest } from '../workflow/asset-kit-controller.js';
 import { publicCanvasLabel } from '../canvas-mcp/public-canvas-label.js';
 import { canvasRevisionFingerprint } from '../canvas-mcp/cainflow-app-actions.js';
 import { createSelectedReferenceClearReply, isSelectedReferenceClearRequest, promptPlanToCanvas } from './prompt-agent-canvas-plan.js';
@@ -120,6 +120,7 @@ function readImageFile(file) {
 }
 
 export function createPromptAgentController({
+    assetKitRequest = localAssetKitRequest,
     canvasAdapter = null,
     appActions = null,
     notifyAppAction = () => {},

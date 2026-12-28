@@ -55,25 +55,62 @@ async function register(workflowId, nodeId, handle, selection) {
     return { ...info, id };
 }
 
-async function choose(workflowId, nodeId) {
+export async function chooseWebFiles(multiple) {
     try {
         if (window.showOpenFilePicker) {
-            const [handle] = await window.showOpenFilePicker({ multiple: false });
-            return handle && register(workflowId, nodeId, handle);
+            return (await window.showOpenFilePicker({ multiple })).map(handle => ({ handle }));
         }
         // Browsers without file handles grant a File, never a path.
-        const file = await new Promise(resolve => {
+        return await new Promise(resolve => {
             const input = document.createElement('input');
             input.type = 'file';
-            input.onchange = () => resolve(input.files[0]);
-            input.oncancel = () => resolve(null);
+            input.multiple = multiple;
+            input.onchange = () => resolve([...input.files].map(selection => ({ selection })));
+            input.oncancel = () => resolve([]);
             input.click();
         });
-        return file && register(workflowId, nodeId, null, file);
     } catch (error) {
-        if (error.name === 'AbortError') return null;
+        if (error.name === 'AbortError') return [];
         throw missing();
     }
+}
+
+async function choose(workflowId, nodeId) {
+    const [picked] = await chooseWebFiles(false);
+    return picked && register(workflowId, nodeId, picked.handle, picked.selection);
+}
+
+// Give each destination its own grant and preview lifetime. The underlying
+// handle or selected File remains in this document and is never serialized.
+export function webKitOriginals() {
+    const scope = 'asset-kit';
+    return {
+        fromNode({ workflowId, nodeId, referenceId }) {
+            const { handle, selection } = grantFor(workflowId, nodeId, { id: referenceId });
+            return { handle, selection };
+        },
+        async matches(entry, source) {
+            const grant = grants.get(entry.reference?.id);
+            if (grant?.workflowId !== scope || grant.nodeId !== entry.id) return false;
+            if (source.handle && grant.handle) return source.handle === grant.handle
+                || Boolean(await source.handle.isSameEntry?.(grant.handle));
+            return Boolean(source.selection && source.selection === grant.selection);
+        },
+        add: (id, source) => register(scope, id, source.handle, source.selection),
+        info: entry => webFileInfo(scope, entry.id, entry.reference),
+        preview: (entry, version) => webOriginalUrl(scope, entry.id, entry.reference, version),
+        insert(entry, workflowId, nodeId) {
+            const source = grantFor(scope, entry.id, entry.reference);
+            return register(workflowId, nodeId, source.handle, source.selection);
+        },
+        remove(entry) {
+            const grant = grants.get(entry.reference?.id);
+            if (grant?.workflowId === scope && grant.nodeId === entry.id) {
+                release(grant);
+                grants.delete(entry.reference.id);
+            }
+        }
+    };
 }
 
 export function originalPicker(win) {

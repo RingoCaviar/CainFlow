@@ -56,7 +56,9 @@ export function findAssetKitConnection(state, source, target) {
         }) };
     }
     const inputs = getDynamicNodePorts(target.type, 'inputs', target) || applyReferenceImagePorts(definition, target).inputs || [];
-    const outputs = fileImportOutputs(source.fileImport);
+    const outputs = source.fileImport ? fileImportOutputs(source.fileImport)
+        : source.videoAssetKey || source.data?.videoAssetKey
+            ? [{ name: 'video', type: 'video' }] : getNodeDefinition('ImageImport').outputs;
     for (const output of outputs) {
         let port;
         if (isUniversalInputNode(destination)) {

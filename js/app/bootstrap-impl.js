@@ -77,7 +77,7 @@ import { createDesktopExit } from '../features/persistence/desktop-exit.js';
 import { createClipboardControllerApi } from '../features/ui/clipboard-controller.js';
 import { createGlobalInteractionsApi } from '../features/ui/global-interactions.js';
 import { createContextMenuControllerApi } from '../features/ui/context-menu-controller.js';
-import { createAssetKitController, prepareAssetKitNode, assetKitRequest } from '../features/workflow/asset-kit-controller.js';
+import { createAssetKitController, prepareAssetKitNode, assetKitRequest as localAssetKitRequest } from '../features/workflow/asset-kit-controller.js';
 import { findAssetKitConnection } from '../features/workflow/asset-kit-actions.js';
 import { createCommandPalette } from '../features/ui/command-palette.js';
 import { createParameterStyleBrushApi } from '../features/ui/parameter-style-brush.js';
@@ -148,7 +148,8 @@ import { registerGlobalBridges } from './register-global-bridges.js';
  * 包含画布、节点、连线、执行引擎与 localStorage 持久化
  */
 
-export async function initializeCainFlowApp({ runtime, diskStorage = localDocuments, createOccupancy, workflowServices, createMediaStorage, blueprintStore } = {}) {
+export async function initializeCainFlowApp({ runtime, diskStorage = localDocuments, createOccupancy, workflowServices, createMediaStorage, blueprintStore, assetKit } = {}) {
+const assetKitRequest = assetKit?.request || localAssetKitRequest;
 const web = runtime?.target === 'web';
 if (web && diskStorage === localDocuments) throw new Error('网页端文档存储未就绪');
 let sessionRestorationComplete = false;
@@ -1608,6 +1609,7 @@ const cainflowAppActions = createCainflowAppActions({
 });
 
 const promptAgentController = createPromptAgentController({
+    assetKitRequest,
     appActions: cainflowAppActions,
     notifyAppAction: message => showToast(message, 'success'),
     onNativeClipboardWrite: () => getClipboardControllerApi().markNativeClipboardWrite(),
@@ -1845,16 +1847,20 @@ async function insertAssetKit(ids, position, targetId, isCurrent = () => true) {
         };
         const location = replacing ? anchor : findNearbyNodePosition({ ...anchor, occupied });
         if (!replacing) occupied.push({ ...location, width: 300, height: 340 });
-        return prepareAssetKitNode(id, workflowId, replacing ? targetId : `file-${crypto.randomUUID()}`, location);
+        return prepareAssetKitNode(id, workflowId, replacing ? targetId : `file-${crypto.randomUUID()}`, location, assetKitRequest);
     }));
     if (!current()) throw new Error('工作流已切换。');
     if (target && !replacing && !findAssetKitConnection(state, prepared[0], target)) throw new Error('目标节点没有兼容的空闲输入口。');
     const result = await getSessionManagerApi().applyCanvasBatch(async () => {
         if (!current() || (target && state.runningNodeIds?.has(targetId))) throw new Error('目标已变化。');
         if (replacing) {
-            if (!await target.replaceOriginalFile?.(prepared[0].fileImport, workflowId, {
-                withinCanvasBatch: true, mediaAssetKeys: prepared[0].mediaAssetKeys || []
-            })) throw new Error('已取消替换素材。');
+            const [item] = prepared;
+            const replaced = item.fileImport
+                ? await target.replaceOriginalFile?.(item.fileImport, workflowId, {
+                    withinCanvasBatch: true, mediaAssetKeys: item.mediaAssetKeys || []
+                })
+                : await target.replaceManagedImport?.(item, workflowId);
+            if (!replaced) throw new Error('已取消替换素材。');
             selectionApi.setSelection([targetId]);
             return { nodeIds: [targetId] };
         }
@@ -2884,7 +2890,7 @@ function copyToClipboard(text) {
     return uiUtils.copyToClipboard(text);
 }
 
-registry.assetKitApi = createAssetKitController({ panelManager, state, viewportApi,
+registry.assetKitApi = createAssetKitController({ assetKit, panelManager, state, viewportApi,
     getWorkflowId: () => workflowManagerApi.getActiveWorkflowId(), insert: insertAssetKit, showToast });
 getGlobalInteractionsApi().initGlobalInteractions();
 

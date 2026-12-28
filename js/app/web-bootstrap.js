@@ -1,4 +1,5 @@
 import { loadBuiltInProtocols } from '../features/execution/protocols/index.js';
+import { createWebAssetKit } from '../services/web-asset-kit.js';
 import { createWebOccupancy } from '../features/workflow/web-occupancy.js';
 import { webExecution } from './web-execution.js';
 import { createWebBlueprintStore } from '../services/web-blueprints.js';
@@ -26,7 +27,7 @@ async function mountCanvas(shellPath) {
     document.documentElement.dataset.canvasLoadState = 'loading';
     document.documentElement.style.setProperty('--app-version', JSON.stringify(APP_VERSION_NUMBER));
     content.querySelectorAll('[data-app-version-text]').forEach(label => { label.textContent = APP_VERSION; });
-    const unavailable = ['btn-asset-kit', 'btn-prompt-agent', 'btn-toggle-cache',
+    const unavailable = ['btn-prompt-agent', 'btn-toggle-cache',
         'btn-hard-reload', 'canvas-open-agent'];
     for (const id of unavailable) {
         const button = content.getElementById(id);
@@ -73,7 +74,9 @@ async function openEditor(runtime, shellPath, documents) {
     const historyButton = document.getElementById('btn-history');
     historyButton.disabled = !historyDirectory;
     historyButton.title = historyDirectory ? '查看当前浏览器中的站点原件，清除站点数据会删除原件' : '站点保存目录不可用，请检查存储权限和空间';
+    const history = createWebHistory(historyDirectory, documents, { writable: !!originalsDirectory });
     await initializeCainFlowApp({
+        assetKit: createWebAssetKit(documents, media, history),
         runtime: Object.freeze({ ...runtime, execution: webExecution,
             originalsDirectory }),
         diskStorage,
@@ -81,7 +84,7 @@ async function openEditor(runtime, shellPath, documents) {
         workflowServices,
         createMediaStorage: () => ({
             ...media,
-            ...createWebHistory(historyDirectory, documents, { writable: !!originalsDirectory })
+            ...history
         }),
         createOccupancy: createWebOccupancy(access, workflowServices)
     });

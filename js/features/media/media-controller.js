@@ -2601,6 +2601,20 @@ export function createMediaControllerApi({
                 modeInput.value = importNode.importMode === 'original' ? 'upload' : importNode.importMode;
                 updateImageImportModeState(id);
             };
+            importNode.replaceManagedImport = async ({ imageImportAssetKey, videoAssetKey }, workflowId) => {
+                const image = imageImportAssetKey && await getImageAsset(imageImportAssetKey);
+                if (!image && !videoAssetKey) return false;
+                const isCurrentDraft = () => getActiveWorkflowId() === workflowId && getNodeById(id) === importNode;
+                if (!await importNode.changeFromOriginalFile('upload', { videoAssetKey, isCurrentDraft, withinCanvasBatch: true })) return false;
+                if (image) {
+                    importNode.prepareOriginalFileImport();
+                    importNode.imageUrl = '';
+                    importNode.imageData = importNode.data.image = image;
+                    markImageImportAssetReady(importNode, imageImportAssetKey);
+                    renderImageImportUploadState(id, image);
+                }
+                return true;
+            };
             importNode.prepareOriginalFileImport = () => {
                 importNode.imageImportWriteToken = Number(importNode.imageImportWriteToken || 0) + 1;
                 importNode.originalSourceVersion = (importNode.originalSourceVersion || 0) + 1;

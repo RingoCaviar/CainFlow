@@ -16,14 +16,21 @@ export async function assetKitRequest(action, args = {}) {
 
 export async function prepareAssetKitNode(id, workflowId, nodeId, position, request = assetKitRequest) {
     const prepared = await request('prepare', { id, workflowId, nodeId });
+    if (prepared.managed) {
+        const key = prepared.assetKey;
+        return { id: nodeId, type: 'ImageImport', importMode: 'upload', ...position,
+            ...(prepared.kind === 'video' ? { videoAssetKey: key } : { imageImportAssetKey: key, mediaAssetKeys: [key] }) };
+    }
     const fileImport = normalizeFileImport(prepared.fileImport);
     if (!fileImport?.id) throw new Error('素材不可用。');
     return { id: nodeId, type: 'ImageImport', importMode: 'original', fileImport, ...position,
         ...(prepared.assetKey ? { mediaAssetKeys: [prepared.assetKey] } : {}) };
 }
 
-export function createAssetKitController({ panelManager, state, viewportApi, getWorkflowId, insert, showToast,
+export function createAssetKitController({ assetKit, panelManager, state, viewportApi, getWorkflowId, insert, showToast,
     documentRef = document, windowRef = window }) {
+    const request = assetKit?.request || assetKitRequest;
+    const chooseFiles = () => assetKit?.choose || windowRef.__cainflowDesktop?.chooseAssetKitFiles;
     const byId = id => documentRef.getElementById(id);
     const drawer = byId('asset-kit-drawer');
     const surfaces = getSurfaceCoordinator(documentRef);
@@ -77,7 +84,7 @@ export function createAssetKitController({ panelManager, state, viewportApi, get
     }
     async function refresh() {
         const current = ++generation;
-        const all = await assetKitRequest('list');
+        const all = await request('list');
         if (current !== generation) return;
         const filter = byId('asset-kit-filter');
         const previous = filter.value;
@@ -165,7 +172,7 @@ export function createAssetKitController({ panelManager, state, viewportApi, get
             const thumbnail = documentRef.createElement(entry.kind === 'image' && entry.available ? 'img' : 'span');
             if (thumbnail.tagName === 'IMG') {
                 thumbnail.alt = ''; thumbnail.loading = 'lazy'; thumbnail.draggable = false;
-                void assetKitRequest('preview', { id: entry.id }).then(url => { thumbnail.src = url; }).catch(() => {});
+                void request('preview', { id: entry.id }).then(url => { thumbnail.src = url; }).catch(() => {});
             } else thumbnail.textContent = entry.available ? '文件' : '缺失';
             const label = documentRef.createElement('label');
             const checkbox = documentRef.createElement('input');
@@ -187,25 +194,25 @@ export function createAssetKitController({ panelManager, state, viewportApi, get
                 syncSelection();
             });
             const detail = documentRef.createElement('small');
-            detail.textContent = [entry.group || '未分组', ...entry.tags, !entry.available && '不可用'].filter(Boolean).join(' · ');
+            detail.textContent = [entry.group || '未分组', ...entry.tags, !entry.available && (entry.external ? '请重新定位原件' : '不可用')].filter(Boolean).join(' · ');
             const title = documentRef.createElement('strong');
             title.textContent = entry.name;
             label.title = [entry.name, detail.textContent].join(' · ');
             label.append(checkbox, title, detail);
             const actions = documentRef.createElement('div'); actions.className = 'asset-kit-item-actions';
             actions.append(button(entry.pinned ? '取消置顶' : '置顶', async () => {
-                await assetKitRequest('update', { id: entry.id, pinned: !entry.pinned }); await refresh();
+                await request('update', { id: entry.id, pinned: !entry.pinned }); await refresh();
             }), button('编辑', async () => {
                 const name = await promptInput({ documentRef, title: '素材名称', value: entry.name }); if (name === null) return;
                 const targetGroup = await promptInput({ documentRef, title: '素材分组', message: '分组（留空为未分组）', value: entry.group }); if (targetGroup === null) return;
                 const tags = await promptInput({ documentRef, title: '素材标签', message: '标签（逗号分隔）', value: entry.tags.join(',') }); if (tags === null) return;
-                await assetKitRequest('update', { id: entry.id, name, group: targetGroup, tags: tags.split(',') }); await refresh();
+                await request('update', { id: entry.id, name, group: targetGroup, tags: tags.split(',') }); await refresh();
             }), button('移除', async () => {
                 if (!await confirmAction({ documentRef, title: '移除素材', message: `移除「${entry.name}」？`, confirmLabel: '移除', danger: true })) return;
-                await assetKitRequest('delete', { id: entry.id }); selected.delete(entry.id); await refresh();
+                await request('delete', { id: entry.id }); selected.delete(entry.id); await refresh();
             }));
-            if (!entry.available && windowRef.__cainflowDesktop?.chooseAssetKitFiles) actions.append(button('重新定位', async () => {
-                await windowRef.__cainflowDesktop.chooseAssetKitFiles('', entry.id); await refresh();
+            if (!entry.available && (!assetKit || entry.external) && chooseFiles()) actions.append(button('重新定位', async () => {
+                await chooseFiles()('', entry.id); await refresh();
             }));
             item.append(thumbnail, label, actions); list.append(item);
         }
@@ -230,11 +237,12 @@ export function createAssetKitController({ panelManager, state, viewportApi, get
         await guard(async () => {
             const destination = chooseGroup ? await promptInput({ documentRef, title: '收入素材夹', message: '分组（留空为未分组）', value: group.value }) : group.value;
             if (destination === null) return;
-            await highlight([await assetKitRequest('add', { ...args, group: destination })]);
+            await highlight([await request('add', { ...args, group: destination })]);
         });
     }
     function sourceForNode(node) {
-        const key = node?.data?.mediaAssetKeys?.[node.imagePreviewIndex || 0] || node?.data?.imageAssetKey || node?.imageImportAssetKey;
+        const key = node?.data?.mediaAssetKeys?.[node.imagePreviewIndex || 0] || node?.data?.imageAssetKey || node?.imageImportAssetKey
+            || (assetKit && node?.data?.videoAssetKey);
         if (key?.startsWith('media:')) return { assetKey: key, name: node.customTitle || node.type };
         if (node?.fileImport?.id && node.importMode === 'original') return { source: { workflowId: getWorkflowId(), nodeId: node.id, referenceId: node.fileImport.id } };
         return null;
@@ -247,7 +255,7 @@ export function createAssetKitController({ panelManager, state, viewportApi, get
         if (drawer.classList.contains('active') && !documentRef.hidden) void refresh().catch(() => {});
     }, 1500);
     byId('asset-kit-add').addEventListener('click', () => void guard(async () => {
-        const choose = windowRef.__cainflowDesktop?.chooseAssetKitFiles;
+        const choose = chooseFiles();
         if (!choose) throw new Error('请在桌面版选择本机原文件。');
         await highlight(await choose(group.value));
     }));
@@ -260,6 +268,7 @@ export function createAssetKitController({ panelManager, state, viewportApi, get
         if (!event.dataTransfer?.files?.length) return;
         event.preventDefault(); event.stopPropagation();
         void guard(async () => {
+            if (assetKit) return highlight(await assetKit.drop(event.dataTransfer, group.value));
             const native = windowRef.chrome?.webview;
             if (!native?.postMessageWithAdditionalObjects) throw new Error('请在桌面版拖入本机原文件。');
             const destination = group.value;
@@ -267,7 +276,7 @@ export function createAssetKitController({ panelManager, state, viewportApi, get
                 const nodeId = windowRef.crypto.randomUUID();
                 const result = await registerNativeFileDrop(native, file, { workflowId: 'asset-kit-drop', nodeId, windowRef });
                 if (!result.fileImport) throw new Error(`${file.name}：${result.error}`);
-                return assetKitRequest('add', { source: { workflowId: 'asset-kit-drop', nodeId, referenceId: result.fileImport.id }, group: destination });
+                return request('add', { source: { workflowId: 'asset-kit-drop', nodeId, referenceId: result.fileImport.id }, group: destination });
             }));
             await highlight(results.filter(result => result.status === 'fulfilled').map(result => result.value));
             const failures = results.filter(result => result.status === 'rejected').map(result => result.reason.message);
