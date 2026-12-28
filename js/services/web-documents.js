@@ -3,11 +3,12 @@ const databaseVersion = 1;
 const appearanceKey = siteId => `cainflow:${siteId}:appearance`;
 
 // OPFS presence alone does not guarantee writable originals (private mode, quota).
-export async function openOriginalsDirectory(siteId) {
+export async function openOriginalsDirectory(siteId, { readOnly = false } = {}) {
     try {
         const root = await navigator.storage.getDirectory();
-        const site = await root.getDirectoryHandle(`cainflow-${siteId}`, { create: true });
-        const directory = await site.getDirectoryHandle('originals', { create: true });
+        const site = await root.getDirectoryHandle(`cainflow-${siteId}`, { create: !readOnly });
+        const directory = await site.getDirectoryHandle('originals', { create: !readOnly });
+        if (readOnly) return directory;
         const probe = '.probe-' + crypto.randomUUID();
         const file = await directory.getFileHandle(probe, { create: true });
         try {

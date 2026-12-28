@@ -5,7 +5,9 @@ export const historyDeleteEffect = 'Windows 会删除本地文件。macOS 和 Li
 export function confirmHistoryDeletion(documentRef, scope) {
     return confirmAction({
         documentRef, title: '删除媒体', confirmLabel: '删除文件', danger: true,
-        message: `确定从历史记录中移除${scope}吗？`, note: historyDeleteEffect
+        message: `确定从历史记录中移除${scope}吗？`, note: documentRef.defaultView?.__cainflowRuntime?.target === 'web'
+            ? '将永久删除当前浏览器站点保存目录中的原件。清除站点数据也会删除原件。请先下载需要保留的文件。'
+            : historyDeleteEffect
     });
 }
 

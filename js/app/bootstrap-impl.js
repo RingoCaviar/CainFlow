@@ -2834,6 +2834,7 @@ uiFeature = createUiFeature({
 
 function initFeatureModules() {
     if (web) {
+        historyFeature.initHistoryFeature();
         workflowManagerApi.initWorkflow();
         settingsFeature.initSettingsFeature();
         helpPanelApi.initHelpPanel();

@@ -1,6 +1,7 @@
 import { createWebOccupancy } from '../features/workflow/web-occupancy.js';
 import { webExecution } from './web-execution.js';
 import { createWebBlueprintStore } from '../services/web-blueprints.js';
+import { createWebHistory } from '../services/web-history.js';
 import { createWebWorkflows } from '../services/web-workflows.js';
 import { DocumentStorage } from '../services/storage-documents.js';
 import { applyWebAppearance, openOriginalsDirectory, openWebDocuments } from '../services/web-documents.js';
@@ -24,7 +25,7 @@ async function mountCanvas(shellPath) {
     document.documentElement.dataset.canvasLoadState = 'loading';
     document.documentElement.style.setProperty('--app-version', JSON.stringify(APP_VERSION_NUMBER));
     content.querySelectorAll('[data-app-version-text]').forEach(label => { label.textContent = APP_VERSION; });
-    const unavailable = ['btn-history', 'btn-asset-kit', 'btn-prompt-agent',
+    const unavailable = ['btn-asset-kit', 'btn-prompt-agent',
         'btn-workflow-snapshots', 'btn-toggle-cache',
         'btn-hard-reload', 'canvas-open-agent'];
     for (const id of unavailable) {
@@ -66,16 +67,21 @@ async function openEditor(runtime, shellPath, documents) {
     await diskStorage.hydrate();
     await mountCanvas(shellPath);
     const { initializeCainFlowApp } = await import('./bootstrap-impl.js');
+    const originalsDirectory = await openOriginalsDirectory(runtime.siteId);
+    // A full volume must not prevent downloading existing originals.
+    const historyDirectory = originalsDirectory || await openOriginalsDirectory(runtime.siteId, { readOnly: true });
+    const historyButton = document.getElementById('btn-history');
+    historyButton.disabled = !historyDirectory;
+    historyButton.title = historyDirectory ? '查看当前浏览器中的站点原件，清除站点数据会删除原件' : '站点保存目录不可用，请检查存储权限和空间';
     await initializeCainFlowApp({
         runtime: Object.freeze({ ...runtime, execution: webExecution,
-            originalsDirectory: await openOriginalsDirectory(runtime.siteId) }),
+            originalsDirectory }),
         diskStorage,
         blueprintStore: createWebBlueprintStore(documents),
         workflowServices,
         createMediaStorage: () => ({
             ...media,
-            getHistoryMetadata: async () => [],
-            getHistoryEntry: async () => null
+            ...createWebHistory(historyDirectory, documents, { writable: !!originalsDirectory })
         }),
         createOccupancy: createWebOccupancy(access, workflowServices)
     });

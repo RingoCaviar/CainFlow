@@ -8,6 +8,8 @@ function assetUrl(key) {
     return `/api/storage/assets/${encodeURIComponent(String(key))}`;
 }
 
+export { dataUrlToBlob, blobToDataUrl, createThumbnail, createVideoThumbnail };
+
 function dataUrlToBlob(dataUrl) {
     const source = String(dataUrl || '');
     const comma = source.indexOf(',');
