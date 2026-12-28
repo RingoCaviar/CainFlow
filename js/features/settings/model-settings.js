@@ -211,7 +211,8 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings }) {
         const responseText = await readResponseTextWithTimeout(
             response,
             constants.MODEL_FETCH_CLIENT_TIMEOUT_SECONDS,
-            `读取模型列表响应超时（${constants.MODEL_FETCH_CLIENT_TIMEOUT_SECONDS} 秒）。供应商已经响应，但本地代理返回体没有正常结束，请重启 CainFlow 后重试`
+            ctx.providerSession ? '读取模型列表超时，请检查网络后重新获取'
+                : `读取模型列表响应超时（${constants.MODEL_FETCH_CLIENT_TIMEOUT_SECONDS} 秒）。供应商已经响应，但本地代理返回体没有正常结束，请重启 CainFlow 后重试`
         );
         if (!response.ok) {
             if (response.status === 401 || response.status === 403) throw new Error('请检查 API 密钥和模型列表访问权限');
@@ -317,7 +318,7 @@ export function createModelSettings({ ctx, store, dialogs, providerSettings }) {
         } catch (error) {
             if (!isCurrent()) return;
             const message = ctx.providerSession && error?.code === 'web_connect'
-                ? '浏览器无法连接，请检查服务地址、网络和供应商跨域权限'
+                ? `浏览器无法连接。请检查网络和服务地址，并请供应商允许来自 ${windowRef.location.origin} 的跨域请求（CORS）`
                 : error?.message || String(error);
             modelFetchDialogState.error = `获取失败：${message}。可重新获取，或手动添加模型 ID。`;
             modelFetchDialogState.models = [];

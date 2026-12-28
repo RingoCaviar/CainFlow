@@ -1275,6 +1275,8 @@
     flex-shrink: 0;
 }
 
+#general-settings .general-settings-dir-action[hidden] { display: none; }
+
 #general-settings .general-settings-dir-action {
     padding: 4px 8px;
 }

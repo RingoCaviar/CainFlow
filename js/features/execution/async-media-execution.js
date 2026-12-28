@@ -446,6 +446,9 @@ export function createAsyncMediaExecutionApi({
                 });
                 return { result, statusCode: response.status };
             }, { nodeType: 'VideoGenerate' }).catch(async (error) => {
+                if (mediaTransport?.direct && error.code === 'web_connect') {
+                    error.message = '视频进度查询失败，请检查网络和供应商跨域权限后恢复原任务。';
+                }
                 if (protocol === 'veo-unified' && Number(error?.serverResponse?.status) === 404 && attempt < Math.min(maxAttempts, max404Retries)) {
                     return null;
                 }
@@ -1296,7 +1299,8 @@ export function createAsyncMediaExecutionApi({
                 tasks.push(rememberMediaTask(node, undefined, modelCfg, apiCfg, offset + index, executionId, delivery));
                 // A previous output remains viewable, but its ID cannot identify this submission.
                 node.data.videoId = '';
-                const message = interruptTask(node);
+                const message = interruptTask(node) + (mediaTransport?.direct && error.code === 'web_connect'
+                    ? '请检查网络、重定向和供应商跨域权限。' : '');
                 if (mediaTransport?.direct) await onNodeResultUpdated(id, { commitMediaTask: true });
                 throw Object.assign(new Error(message, { cause: error }), {
                     delivery, failureCategory: error.failureCategory, modelApiFailure: true

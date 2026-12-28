@@ -41,6 +41,7 @@ const imageReasons = {
     disconnected: '与供应商的连接中断，未能收完整个响应。',
     connection: '无法连接供应商，请检查网络和代理设置。',
     web_connect: '浏览器直连失败，请检查跨域预检、重定向和网络连接。',
+    web_image_download: '请检查网络、链接有效期和图片站点跨域权限，再点击「重新下载」。',
     web_authorization: '本页未获授权，请在供应商设置中重新输入密钥。',
     web_auth_method: '此授权方式不支持网页直连，请选择兼容协议。',
     bridge_lost: '与 CainFlow 本地服务的连接中断。',

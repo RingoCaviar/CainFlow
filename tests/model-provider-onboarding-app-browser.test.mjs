@@ -164,6 +164,9 @@ test('provider connection autosaves locally and only explicit actions expose a k
         await app.evaluate("Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>window.copied=text}})");
         await click('.key-copy');
         await app.waitFor("window.copied==='fixture-prior'");
+        await click('#settings-tab-button-general');
+        assert.equal(await app.evaluate(value), '••••••••');
+        await click('#settings-tab-button-api');
         await app.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 800, deviceScaleFactor: 1, mobile: false });
         assert.ok(await app.evaluate("document.querySelector('#provider-connection').scrollWidth<=document.querySelector('#provider-connection').clientWidth"));
         await click('.key-replace');

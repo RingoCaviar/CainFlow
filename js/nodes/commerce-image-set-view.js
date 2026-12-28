@@ -1,3 +1,4 @@
+import { createNodeAssetPreviews } from './node-asset-previews.js';
 import { resolveVisualStyle, visualStyleKey } from '../features/visual-style/visual-style.js';
 import { COMMERCE_ART_DIRECTION_LIMIT, resolveCommerceImageSetStyle, updateCommerceArtDirection } from '../features/ecommerce-image-set/commerce-art-direction.js';
 import { visualStyleText } from '../features/visual-style/visual-style.js';
@@ -63,29 +64,8 @@ function setAttributeIfChanged(element, name, value) {
 
 export function createCommerceImageSetView({ node, state, documentRef, run, cancel, removeScene, onChange, onDisclosureChange, openResultPreview,
     openShotError, bindReferencePrompt, readReferenceAsset, readCommerceAsset, referenceImageCatalog, pickCommerceStyleReference, openModelSettings, focusReferenceSource, connectReference, showReferenceDetails, productReferences }) {
-    // The synchronous card, inspector and comparison dialog share one set of
-    // preview URLs. Discard URLs as soon as the corresponding version leaves.
-    const previews = new Map();
-    const assetUrl = key => !isAsset(key) ? '' : readCommerceAsset
-        ? previews.get(key)?.url || '' : '/api/storage/assets/' + encodeURIComponent(key);
-
-    function syncPreviews(keys) {
-        for (const [key, item] of previews) {
-            if (keys.has(key)) continue;
-            if (item.url) URL.revokeObjectURL(item.url);
-            previews.delete(key);
-        }
-        for (const key of keys) {
-            if (!isAsset(key) || previews.has(key)) continue;
-            const item = {};
-            previews.set(key, item);
-            item.ready = readCommerceAsset(key).catch(() => null).then(blob => {
-                if (!blob || previews.get(key) !== item || !isCurrentNode()) return;
-                item.url = URL.createObjectURL(blob);
-                refresh();
-            });
-        }
-    }
+    const isCurrentNode = () => state.nodes.get(node.id) === node;
+    const { assetUrl, syncPreviews, ready: previewReady } = createNodeAssetPreviews(readCommerceAsset, isCurrentNode, refresh);
 
     const card = node.el.querySelector('.commerce-image-set-card');
     const cover = card.querySelector('img');
@@ -1326,7 +1306,6 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
         } else return;
         runMessage = '';
     });
-    const isCurrentNode = () => state.nodes.get(node.id) === node;
 
     function detailData() {
         const value = config();
@@ -1506,7 +1485,7 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
             if (!shot || (!current && !candidates.length)) return;
             try {
                 if (readCommerceAsset) {
-                    await Promise.all([current, ...candidates].map(item => previews.get(item?.assetKey)?.ready));
+                    await Promise.all([current, ...candidates].map(item => previewReady(item?.assetKey)));
                     if (!isCurrentNode() || !button.isConnected || closeCandidateDialog) return;
                 }
                 closeCandidateDialog = openCommerceShotCandidates({
@@ -1521,7 +1500,7 @@ export function createCommerceImageSetView({ node, state, documentRef, run, canc
                         const versions = shotVersions(shotId, updated.results?.find(row => row.shotId === shotId));
                         if (outcome?.outcome === 'failed') throw new Error(runError(outcome) || '候选生成失败。');
                         if (outcome?.outcome !== 'completed' && outcome?.outcome !== 'stopped') throw new Error(runError(outcome) || '未能开始生成候选。');
-                        if (readCommerceAsset) await Promise.all(versions.candidates.map(item => previews.get(item.assetKey)?.ready));
+                        if (readCommerceAsset) await Promise.all(versions.candidates.map(item => previewReady(item.assetKey)));
                         return { ...versions, message: outcome?.outcome === 'stopped' ? '已停止生成，已保存的候选可继续选择。' : '' };
                     },
                     onApply: async key => {

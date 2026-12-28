@@ -111,18 +111,23 @@ export function createSettingsControllerApi(options) {
             }
         });
 
-        documentRef.getElementById('btn-api-settings-help')?.addEventListener('click', dialogs.renderApiSettingsHelpDialog);
+        documentRef.getElementById('btn-api-settings-help')?.addEventListener('click', () => {
+            setup.hideKey();
+            dialogs.renderApiSettingsHelpDialog();
+        });
         documentRef.getElementById('settings-body')?.addEventListener('scroll', dialogs.refreshGeneralSettingsHelpPopoverPosition, { passive: true });
 
         settingsTabs.forEach((btn) => {
             btn.addEventListener('click', () => {
                 if (btn.classList.contains('active')) return;
+                setup.hideKey();
                 dialogs.closeAllSettingsOverlays();
                 activateSettingsTab(settingsModal, btn.dataset.tab);
             });
             btn.addEventListener('keydown', (event) => {
                 if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
                 const current = settingsTabs.indexOf(btn);
+                setup.hideKey();
                 event.preventDefault();
                 const index = event.key === 'Home' ? 0 : event.key === 'End' ? settingsTabs.length - 1
                     : (current + (event.key === 'ArrowRight' ? 1 : -1) + settingsTabs.length) % settingsTabs.length;

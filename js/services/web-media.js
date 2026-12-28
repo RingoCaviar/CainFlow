@@ -19,7 +19,7 @@ async function asBlob(value) {
     return (await fetch(value)).blob();
 }
 
-async function cacheDirectory(siteId) {
+export async function cacheDirectory(siteId) {
     if (!navigator.storage?.getDirectory) return null;
     try {
         const root = await navigator.storage.getDirectory();
@@ -237,7 +237,44 @@ export function createWebMedia({ siteId, inspect, transact, read }) {
         });
     }
 
+    // Move a verified fallback Blob to the private file store, or replace a lost
+    // copy from user input. Publish only after the new file verifies byte-for-byte.
+    async function restoreCacheFile(key, supplied) {
+        if (!validKey(key)) return false;
+        const prior = await inspect((_, store) => lookup(store, key));
+        if (!supplied && !prior?.blob) return false;
+        const blob = supplied || prior.blob;
+        if (prior ? blob.size !== prior.size : !/^(image|video)\//.test(blob.type)) return false;
+        if (await identity(blob) !== key) return false;
+        const directory = await cacheDirectory(siteId);
+        if (!directory && !supplied) return false;
+        const path = directory ? crypto.randomUUID() : '';
+        let published = false;
+        try {
+            if (directory) {
+                const handle = await directory.getFileHandle(path, { create: true });
+                const writer = await handle.createWritable();
+                try { await writer.write(blob); await writer.close(); }
+                catch (error) { await writer.abort().catch(() => {}); throw error; }
+                if (await identity(await handle.getFile()) !== key) throw new Error('迁移副本校验失败');
+            }
+            published = await write(async (_, store) => {
+                const current = await lookup(store, key);
+                if (current?.path !== prior?.path || current?.size !== prior?.size) return false;
+                const next = { version: 1, key, size: blob.size, mime_type: blob.type, ...current, path };
+                if (path) delete next.blob;
+                else next.blob = blob;
+                store.put(next, key);
+                return true;
+            });
+            return published;
+        } finally {
+            if (path && !published) await directory.removeEntry(path).catch(() => {});
+        }
+    }
+
     const media = {
+        restoreCacheFile,
         undoProtection: undo.protection, removeUnusedMediaAsset,
         recover, getImageAssetBlob, getImageAsset,
         getImageAssetList: async key => [await getImageAsset(key)].filter(Boolean),

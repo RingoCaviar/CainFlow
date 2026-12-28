@@ -67,6 +67,12 @@ async function startSite(t, app) {
         // Close the preflight socket so Chromium cannot replay a reset on a reused connection.
         if (req.method === 'OPTIONS') return res.writeHead(204, { Connection: 'close' }).end();
         calls.push([req.method, req.url]);
+        if (req.url === '/temporary?token=private') {
+            assert.equal(req.headers.authorization, undefined);
+            assert.equal(req.headers.cookie, undefined);
+            assert.equal(req.headers.referer, undefined);
+            return res.writeHead(200, {'Content-Type':'video/webm'}).end(video);
+        }
         if (req.url === '/temporary?token=expired') {
             assert.equal(req.headers.authorization, undefined);
             assert.equal(req.headers.referer, undefined);
@@ -75,13 +81,16 @@ async function startSite(t, app) {
         assert.equal(req.headers.authorization, 'Bearer ' + key);
         if (mode.disconnect) return req.socket.destroy();
         if (req.url.endsWith('/content')) {
+            if (mode.denyDownload) res.removeHeader('Access-Control-Allow-Origin');
             return res.writeHead(200, {'Content-Type':'video/webm'}).end(video);
         }
+        if (mode.denyPoll && req.method === 'GET') res.removeHeader('Access-Control-Allow-Origin');
         if (mode.queued && req.method === 'GET') {
             mode.firstPoll ??= app.evaluate('movie().then(n => n?.mediaTaskBinding?.remoteTaskId)');
         }
         const status = req.method === 'POST' || mode.queued ? 'queued' : 'completed';
-        const video_url = mode.expired ? 'http://127.0.0.1:' + server.address().port + '/temporary?token=expired' : undefined;
+        const video_url = mode.expired || mode.signed ? 'http://127.0.0.1:' + server.address().port +
+            '/temporary?token=' + (mode.expired ? 'expired' : 'private') : undefined;
         res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(mode.missing ? {} : { id:'job-15', status, video_url }));
     });
     await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
@@ -218,9 +227,34 @@ for (const failure of ['missing', 'disconnect']) {
         await app.evaluate(runWorkflowShortcut);
         await app.waitFor('movie().then(n=>n?.mediaTaskBinding?.generation==="unknown")');
         await app.waitFor('document.body.innerText.includes("未知")');
+        if (failure === 'disconnect') assert.match(await app.evaluate('document.body.innerText'), /跨域/);
         assert.deepEqual(calls, [['POST', '/v1/videos']]);
     }));
 }
+
+test('Web recovers a CORS-blocked video from a fresh signed link without leaking the grant', async t => withSite('/', async app => {
+    const { calls, mode, video } = await startSite(t, app);
+    mode.queued = false;
+    mode.denyPoll = true;
+    await readState(app);
+    await app.evaluate(runWorkflowShortcut);
+    await app.waitFor('document.querySelector("#btn-stop").disabled && document.body.innerText.includes("视频进度查询失败")');
+    assert.equal(await app.evaluate('movie().then(n => n?.mediaTaskBinding?.remoteTaskId)'), 'job-15');
+    mode.denyPoll = false;
+    mode.denyDownload = true;
+    await app.click('#movie-resume-video');
+    await app.waitFor('movie().then(n=>n?.mediaTaskBinding?.acquisition==="failed")');
+    await app.waitFor('document.querySelector("#btn-stop").disabled');
+    assert.match(await app.evaluate('document.body.innerText'), /下载接口的跨域权限/);
+    assert.deepEqual(await originalVideos(app), []);
+    mode.signed = true;
+    await app.click('#movie-resume-video');
+    await app.waitFor('movie().then(n=>n.mediaTaskBinding?.publication==="completed")');
+    assert.deepEqual(calls.at(-1), ['GET', '/temporary?token=private']);
+    assert.equal(calls.filter(([method]) => method === 'POST').length, 1);
+    assert.deepEqual(await originalVideos(app), [Array.from(video)]);
+    assert.doesNotMatch(JSON.stringify(await app.evaluate('movie()')), /token=private|test-web-video-secret/);
+}));
 
 test('Web retries video persistence without creating a new task', async t => withSite('/preview/', async app => {
     const { calls, mode } = await startSite(t, app);

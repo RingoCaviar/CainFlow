@@ -216,3 +216,82 @@ test('Web can reopen a cached copy without OPFS and rejects unknown storage vers
         })`), { version: 99, value: 'future' });
     });
 });
+
+test('Web maintenance migrates embedded assets, verifies repairs and keeps referenced media', async () => {
+    await withSite('/', async ({ evaluate, click, waitFor }) => {
+        await evaluate(storage);
+        await evaluate(`(async () => {
+            const { asset_key } = await media.putMediaAsset(picture, 'workflow-operation', 'protected');
+            window.asset = asset_key;
+            const tx = db.openTransaction('readwrite');
+            tx.objectStore('documents').put({ version:1, key: asset, size: picture.size, blob: picture,
+                path:'', mime_type: picture.type }, asset);
+            await new Promise(resolve => tx.oncomplete = resolve);
+            navigator.storage.estimate = async () => ({ usage:95, quota:100 });
+        })()`);
+        await click('#btn-toggle-cache');
+        await waitFor('document.querySelector("#cache-sidebar").innerText.includes("空间不足")');
+        await click('#btn-clear-temporary-cache');
+        await waitFor('document.querySelector("#cache-temp-result").textContent.includes("已迁移 1")');
+        assert.equal(await evaluate('document.querySelector(".cache-restore-file").checkVisibility()'), false);
+        await evaluate(`(async () => {
+            const root = await navigator.storage.getDirectory();
+            const dir = await root.getDirectoryHandle('cainflow-' + db.siteId);
+            await dir.removeEntry('cache', { recursive:true });
+        })()`);
+        await click('#btn-clear-temporary-cache');
+        await waitFor('document.querySelector("#cache-temp-result").textContent.includes("损坏 1")');
+        assert.ok(await evaluate('document.querySelector(".cache-restore-file").offsetWidth > 80'));
+        assert.equal(await evaluate("media.restoreCacheFile(asset, new Blob([new Uint8Array(picture.size)]))"), false);
+        await evaluate(`(() => {
+            const transfer = new DataTransfer();
+            transfer.items.add(picture);
+            const picker = document.querySelector('#cache-sidebar input[type=file]');
+            picker.files = transfer.files;
+            picker.dispatchEvent(new Event('change'));
+        })()`);
+        await waitFor('document.querySelector("#cache-temp-result").textContent.includes("修复 1")');
+        await click('#btn-clear-unused-assets');
+        await waitFor('document.querySelector("#cache-assets-result").textContent.includes("已清理 0")');
+        assert.ok(await evaluate('media.mediaAssetExists(asset)'));
+        await evaluate("media.removeMediaReference('workflow-operation', 'protected', asset)");
+        await click('#btn-clear-unused-assets');
+        await waitFor('document.querySelector("#cache-assets-result").textContent.includes("已清理 1")');
+        assert.equal(await evaluate('media.mediaAssetExists(asset)'), false);
+        assert.deepEqual(await evaluate(`(async () => {
+            const { listCachedMedia } = await import('./js/services/web-maintenance.js');
+            const tx = db.openTransaction('readwrite');
+            tx.objectStore('documents').put({version:1, owners:[{assetKeys:[asset]}]}, 'media-owners:missing');
+            await new Promise(resolve => tx.oncomplete = resolve);
+            const rows = await listCachedMedia(db, {checkReferences:true});
+            return [rows[0].key === asset, await media.restoreCacheFile(asset, picture), await media.mediaAssetExists(asset)];
+        })()`), [true, true, true]);
+    });
+});
+
+test('Web reset requires confirmation, excludes other tabs and only deletes this site', async () => {
+    await withSite('/', async ({ evaluate, click, waitFor }) => {
+        await evaluate(storage);
+        await evaluate(`(async () => {
+            window.beforeReset = true;
+            localStorage.setItem('unrelated', 'preserve');
+            await media.putMediaAsset(picture, 'workflow-operation', 'protected');
+            await new Promise(r => navigator.locks.request('cainflow:' + db.siteId + ':editor',
+                {mode:'shared'}, () => new Promise(resolve => { window.unlock = resolve; r(); })));
+        })()`);
+        await click('#btn-settings');
+        const confirm = '#app-action-dialog:not(.hidden) .btn-danger';
+        await click('#btn-factory-reset');
+        await click('#app-action-dialog:not(.hidden) .btn-secondary');
+        await click('#btn-factory-reset');
+        await click(confirm);
+        await waitFor('document.body.innerText.includes("其他标签页后重试")');
+        await evaluate('unlock()');
+        await click('#btn-factory-reset');
+        await click(confirm);
+        await waitFor('!window.beforeReset && window.__cainflowAppReady');
+        assert.equal(await evaluate('localStorage.unrelated'), 'preserve');
+        await evaluate(storage);
+        assert.equal(await evaluate("import('./js/services/web-maintenance.js').then(async api => (await api.listCachedMedia(db)).length)"), 0);
+    });
+});

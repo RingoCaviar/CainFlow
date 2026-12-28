@@ -1,5 +1,10 @@
 import { confirmHistoryDeletion, deleteHistoryWithProgress } from '../history/history-delete-progress.js';
 import { confirmAction } from './app-dialogs.js';
+import { bindWebBackup } from './web-backup-control.js';
+import {
+    readAutoCompactTokens, readCompactionModelId, readCompactionProviderId, readDiscardOverLimitContext,
+    writeAutoCompactTokens, writeCompactionModelId, writeCompactionProviderId, writeDiscardOverLimitContext
+} from '../prompt-agent/auto-compact-preference.js';
 /**
  * 负责主界面各类面板与按钮的事件装配，是通用 UI 行为的集中控制器。
  */
@@ -53,6 +58,7 @@ export function createUiControllerApi({
     showToast,
     copyToClipboard,
     initFeatureModules,
+    webArchive,
     syncOpenWorkflowsBeforeConfigExport = () => {},
     onConfigWorkflowsImported = async () => {},
     applyWorkflowSidebarWidth = () => {},
@@ -76,9 +82,9 @@ export function createUiControllerApi({
         return {
             providers: raw.providers !== false,
             models: raw.models !== false,
-            settings: !web && raw.settings !== false,
+            settings: raw.settings !== false,
             prompts: raw.prompts !== false,
-            workflows: !web && raw.workflows !== false
+            workflows: raw.workflows !== false
         };
     }
 
@@ -115,14 +121,14 @@ export function createUiControllerApi({
     }
 
     function getConfigModalHint(mode) {
-        if (web) return '网页端支持供应商、模型和提示词库。通用设置仅适用于本机应用，工作流请通过项目包或 JSON 单独传输。';
+        if (web) return '按下方选项处理配置 ZIP。完整站点备份另含历史原件、素材、蓝图、快照与对话，不受下方选项限制。';
         return mode === 'import'
             ? '可选择只导入供应商、模型、通用设置、提示词库或工作流数据，也可任意组合。'
             : '可选择导出全部配置，或只导出供应商 / 模型 / 通用设置 / 提示词库 / 工作流数据中的任意组合。';
     }
 
     function getConfigModalFileHint(mode) {
-        if (web) return '网页端不导入或导出 API 密钥和连接授权。';
+        if (web) return '不含 API 密钥和外部文件授权。追加工作流时，同名项自动重命名。';
         return mode === 'import'
             ? '支持新版 ZIP 配置包，也兼容旧版 JSON 配置；导入时会按所选范围处理。'
             : '导出的 ZIP 会按数据类型分目录保存，包含 API 密钥时请妥善保管。';
@@ -139,14 +145,7 @@ export function createUiControllerApi({
         const importModeAppend = documentRef.getElementById('config-import-mode-append');
         const fileInput = documentRef.getElementById('input-config-file');
 
-        if (web) {
-            for (const section of ['settings', 'workflows']) {
-                const input = documentRef.getElementById('config-export-' + section);
-                input.checked = false;
-                input.disabled = true;
-                input.setAttribute('aria-describedby', 'config-modal-hint');
-            }
-        }
+        if (web) bindWebBackup({ documentRef, mode, webArchive, showToast, closeConfigModal, locationRef });
         title.textContent = getConfigModalTitle(mode);
         actionBtn.textContent = getConfigModalActionText(mode);
         hint.textContent = getConfigModalHint(mode);
@@ -155,7 +154,8 @@ export function createUiControllerApi({
         fileInput.value = '';
 
         if (mode === 'import') {
-            importModeReplace.checked = true;
+            if (web) importModeAppend.checked = true;
+            else importModeReplace.checked = true;
         } else {
             importModeReplace.checked = true;
             importModeAppend.checked = false;
@@ -443,7 +443,16 @@ export function createUiControllerApi({
             documentRef.dispatchEvent(new CustomEvent('cainflow:canvas-transform'));
         }
 
-        if (Object.prototype.hasOwnProperty.call(settings, 'proxy')) {
+        if (settings.agent && typeof settings.agent === 'object') {
+            const { tokens, discard, modelId, providerId } = settings.agent;
+            if (Number.isSafeInteger(tokens) && tokens > 0) writeAutoCompactTokens(localStorageRef, tokens);
+            if (typeof discard === 'boolean') writeDiscardOverLimitContext(localStorageRef, discard);
+            if (typeof modelId === 'string') {
+                writeCompactionModelId(localStorageRef, modelId);
+                if (modelId && typeof providerId === 'string') writeCompactionProviderId(localStorageRef, modelId, providerId);
+            }
+        }
+        if (!web && Object.prototype.hasOwnProperty.call(settings, 'proxy')) {
             state.proxy = settings.proxy && typeof settings.proxy === 'object'
                 ? { ...settings.proxy }
                 : null;
@@ -470,7 +479,7 @@ export function createUiControllerApi({
             }
         }
 
-        if (settings.autoCheckUpdatesOnLoad !== undefined) {
+        if (!web && settings.autoCheckUpdatesOnLoad !== undefined) {
             state.autoCheckUpdatesOnLoad = settings.autoCheckUpdatesOnLoad !== false;
         }
 
@@ -510,12 +519,18 @@ export function createUiControllerApi({
                 canvasGpuAccelerationEnabled: state.canvasGpuAccelerationEnabled !== false,
                 connectionFlowAnimationEnabled: state.globalAnimationEnabled,
                 canvasRender: { denseModeOverride: state.canvasRender?.denseModeOverride || 'auto' },
-                proxy: state.proxy ? { ...state.proxy } : null,
+                agent: {
+                    tokens: readAutoCompactTokens(localStorageRef),
+                    discard: readDiscardOverLimitContext(localStorageRef),
+                    modelId: readCompactionModelId(localStorageRef),
+                    providerId: readCompactionProviderId(localStorageRef, readCompactionModelId(localStorageRef))
+                },
+                proxy: web ? undefined : state.proxy ? { ...state.proxy } : null,
                 requestTimeoutEnabled: state.requestTimeoutEnabled,
                 requestTimeoutSeconds: state.requestTimeoutSeconds,
                 videoRequestTimeoutEnabled: state.videoRequestTimeoutEnabled,
                 videoRequestTimeoutSeconds: state.videoRequestTimeoutSeconds,
-                autoCheckUpdatesOnLoad: state.autoCheckUpdatesOnLoad !== false,
+                autoCheckUpdatesOnLoad: web ? undefined : state.autoCheckUpdatesOnLoad !== false,
                 historyGridCols: state.historyGridCols,
                 workflowOrder: Array.isArray(state.workflowOrder) ? state.workflowOrder.filter((name) => typeof name === 'string' && name) : [],
                 workflowFolders: Array.isArray(state.workflowFolders)
@@ -608,13 +623,16 @@ export function createUiControllerApi({
         }
         if (selection.workflows) {
             includedSections.push('workflows');
-            const workflows = await collectWorkflowArchiveItems();
+            if (web) await webArchive.settle();
+            const workflows = web ? await webArchive.collect(entries) : await collectWorkflowArchiveItems();
+            const fileFor = (workflow, index) => web ? (index + 1) + '.json' :
+                getSafeArchiveWorkflowFileName(workflow.name, index) + '.json';
             entries.push(jsonEntry('workflows/index.json', workflows.map((workflow, index) => ({
                 name: workflow.name,
-                file: `${getSafeArchiveWorkflowFileName(workflow.name, index)}.json`
+                file: fileFor(workflow, index)
             }))));
             workflows.forEach((workflow, index) => {
-                entries.push(jsonEntry(`workflows/${getSafeArchiveWorkflowFileName(workflow.name, index)}.json`, workflow.data));
+                entries.push(jsonEntry(`workflows/${fileFor(workflow, index)}`, workflow.data));
             });
         }
 
@@ -672,12 +690,23 @@ export function createUiControllerApi({
         });
     }
 
-    async function applyImportedConfig(configData, { selection, importMode } = {}) {
+    function availableSelection(selection, configData) {
+        const selected = normalizeConfigSelection(selection);
+        if (web) {
+            for (const section of ['providers', 'models', 'settings']) {
+                if (!Object.hasOwn(configData, section)) selected[section] = false;
+            }
+            if (!configData.promptLibrary && !configData.prompts) selected.prompts = false;
+        }
+        return selected;
+    }
+
+    async function applyImportedConfig(configData, { selection, importMode, beforeApply } = {}) {
         if (!configData || typeof configData !== 'object') {
             throw new Error('配置文件格式无效');
         }
 
-        const finalSelection = normalizeConfigSelection(selection);
+        const finalSelection = availableSelection(selection, configData);
         if (!hasAnySelectedConfigSection(finalSelection)) {
             throw new Error('请至少选择一个要导入的数据块');
         }
@@ -714,6 +743,7 @@ export function createUiControllerApi({
             ensureUniqueIds(importedPromptLibrary, '提示词预设');
         }
 
+        if (beforeApply) await beforeApply();
         if (finalSelection.prompts) {
             await updatePromptLibrary(localStorageRef, current => importMode === CONFIG_IMPORT_MODES.append
                 ? mergePromptsById(current, importedPromptLibrary)
@@ -784,19 +814,40 @@ export function createUiControllerApi({
         const finalSelection = normalizeConfigSelection(selection);
         const configData = buildConfigDataFromArchiveEntries(entries);
         const workflowItems = finalSelection.workflows ? readWorkflowEntries(entries) : [];
-        const nonWorkflowSelection = {
-            ...finalSelection,
-            workflows: false
-        };
+        const nonWorkflowSelection = availableSelection({ ...finalSelection, workflows: false }, configData);
+
+        let imported = [], importBatch;
+        if (web) {
+            const manifest = readJsonEntry(entries, 'manifest.json');
+            if (manifest?.type !== 'cainflow-config-archive' || manifest.version !== '2.0') {
+                throw new Error('请选择 CainFlow 配置 ZIP');
+            }
+            const index = finalSelection.workflows && readJsonEntry(entries, 'workflows/index.json');
+            if (index && (!Array.isArray(index) || index.length !== workflowItems.length)) {
+                throw new Error('工作流索引或文件不完整');
+            }
+            for (const item of workflowItems) item.name.split('/').forEach(validateWorkflowImportName);
+            if (workflowItems.length) {
+                const replace = importMode === CONFIG_IMPORT_MODES.replace;
+                if (replace && !await confirmAction({ documentRef, title: '替换全部工作流', danger: true,
+                    message: '即将用 ' + workflowItems.length + ' 个工作流替换当前全部工作流和快照，请先备份。', confirmLabel: '替换' })) return null;
+                importBatch = async () => {
+                    await webArchive.settle();
+                    imported = await webArchive.importBatch(entries, workflowItems, replace);
+                };
+            } else if (!hasAnySelectedConfigDataSection(nonWorkflowSelection)) throw new Error('压缩包中没有选中的数据');
+        }
 
         if (hasAnySelectedConfigDataSection(nonWorkflowSelection)) {
             await applyImportedConfig(configData, {
                 selection: nonWorkflowSelection,
-                importMode
+                importMode,
+                beforeApply: importBatch
             });
-        }
+        } else if (importBatch) await importBatch();
 
-        const workflowCount = await applyImportedWorkflows(workflowItems, importMode);
+        if (imported.length) await onConfigWorkflowsImported(imported, importMode);
+        const workflowCount = web ? imported.length : await applyImportedWorkflows(workflowItems, importMode);
         saveState();
         return { workflowCount };
     }
@@ -840,6 +891,7 @@ export function createUiControllerApi({
         if (isZip) {
             try {
                 const result = await applyImportedConfigArchive(file, { selection, importMode });
+                if (!result) return;
                 const workflowText = result.workflowCount > 0 ? `，已导入 ${result.workflowCount} 个工作流` : '';
                 showToast(`配置 ZIP 已导入并生效${workflowText}`, 'success', 5000);
             } catch (error) {

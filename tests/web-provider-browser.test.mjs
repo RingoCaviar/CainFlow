@@ -28,7 +28,7 @@ test('uncommitted, cross-origin and revoked Web connections cannot publish a cre
 });
 
 test('static provider setup shares protocols, commits offline and supports page-only authorization', async () => {
-    await withSite('/preview/', async ({ evaluate, waitFor, send, click }) => {
+    await withSite('/preview/', async ({ evaluate, waitFor, send, click, point, mouse }) => {
         const sentinel = 'fixture-page-only-6f38';
         await evaluate(`(async () => {
             window.audit = [];
@@ -64,7 +64,46 @@ test('static provider setup shares protocols, commits offline and supports page-
         await evaluate(`fill('name', 'offline'); fill('endpoint', 'https://one.invalid'); fill('apikey', '${sentinel}')`);
         const connected = 'document.querySelector("[data-field=apikey]")?.readOnly';
         await waitFor(connected);
-        assert.equal(await evaluate('document.querySelector(".key-reveal, .key-copy")'), null);
+        const realClick = async selector => {
+            await evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:"center",behavior:"instant"})`);
+            const position = await point(selector);
+            await mouse('mousePressed', position);
+            await mouse('mouseReleased', position);
+        };
+        const masked = 'document.querySelector("[data-field=apikey]").value === "••••••••"';
+        const revealed = `document.querySelector("[data-field=apikey]").value === "${sentinel}"`;
+        await evaluate(`Object.defineProperty(navigator, 'clipboard', {value:{writeText: async text => {
+            window.correctCopy = text === '${sentinel}';
+        }}});
+        const timeout = window.setTimeout;
+        window.setTimeout = (callback, ms, ...args) => {
+            if (ms === 15000) window.hideAfterTimeout = callback;
+            return timeout(callback, ms, ...args);
+        }`);
+        await click('.key-reveal');
+        assert.ok(await evaluate(masked));
+        await realClick('.key-copy');
+        await waitFor('window.correctCopy');
+        assert.ok(await evaluate(masked));
+        await realClick('.key-reveal');
+        await waitFor(revealed);
+        await evaluate('window.hideAfterTimeout()');
+        assert.ok(await evaluate(masked));
+        await realClick('.key-reveal');
+        await waitFor(revealed);
+        await evaluate("window.dispatchEvent(new Event('blur'))");
+        assert.ok(await evaluate(masked));
+        await realClick('.key-reveal');
+        await waitFor(revealed);
+        await click('#settings-tab-button-general');
+        assert.ok(await evaluate(masked));
+        await click('#settings-tab-button-api');
+        await click('#btn-api-settings-help');
+        const help = await evaluate('document.querySelector("#api-settings-help-dialog").innerText');
+        assert.match(help, /跨域/);
+        assert.match(help, /此浏览器/);
+        assert.doesNotMatch(help, /代理设置|自动保存到本机/);
+        await click('.api-settings-help-close');
         await click('#btn-add-model');
         await waitFor('!!document.querySelector("#manual-model-id")');
         assert.ok(Math.abs(await evaluate(width) - emptyWidth) <= 10, "only scrollbar width may change");
@@ -112,6 +151,11 @@ test('static provider setup shares protocols, commits offline and supports page-
             protocols: [['chat','openai-chat'], ['image','openai'], ['video','veo-openai']],
             models: 1, active: true, imported: false, clean: true, url: 'https://one.invalid/v1/chat/completions', calls: []
         });
+        await realClick('.key-reveal');
+        await waitFor(revealed);
+        await click('#settings-close');
+        assert.ok(await evaluate(masked));
+        await click('#btn-settings');
         await click('.key-replace');
         await evaluate("fill('endpoint', 'https://two.invalid')");
         assert.equal(await evaluate('session().then(data => auth.active(data.providers[0]))'), false);
@@ -136,7 +180,13 @@ test('static provider setup shares protocols, commits offline and supports page-
 
 test('Web remembers authorization by default and fetches the selected catalog only on request', async t => {
     const requests = [];
+    let allowCatalog = false;
     const server = createServer((req, res) => {
+        if (!allowCatalog) {
+            assert.equal(req.method, 'OPTIONS');
+            assert.equal(req.headers.authorization, undefined);
+            return res.writeHead(403).end();
+        }
         res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
         res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
         if (req.method === 'OPTIONS') return res.writeHead(204).end();
@@ -183,6 +233,14 @@ test('Web remembers authorization by default and fetches the selected catalog on
                 webProviderSession.active(provider);
         })()`));
         await click('.card-btn-fetch-models');
+        await waitFor('document.querySelector("#provider-models-dialog")?.innerText.includes("获取失败")');
+        const message = await evaluate('document.querySelector("#provider-models-dialog").innerText');
+        assert.match(message, /跨域/);
+        assert.ok(message.includes(await evaluate('location.origin')));
+        assert.doesNotMatch(message, /test-only|请检查 API 密钥/);
+        assert.deepEqual(requests, []);
+        allowCatalog = true;
+        await click('#provider-models-refresh');
         await waitFor('document.querySelectorAll(".catalog-check").length===1');
         assert.deepEqual(requests, [['GET', '/v1/models', true]]);
         await click('.catalog-check');

@@ -217,14 +217,34 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         });
     }
 
-    async function reveal(provider, copy) {
-        const requestRevision = revision;
+    let revealTimer, revealSequence = 0;
+    function hideKey() {
+        revealSequence++;
+        clearTimeout(revealTimer);
+        const input = panel.querySelector('[data-field=apikey]');
+        if (!input?.readOnly || input.type !== 'text') return;
+        input.value = '••••••••';
+        input.type = 'password';
+        panel.querySelector('.key-reveal use').setAttribute('href', '#icon-eye');
+        panel.querySelector('.key-reveal span').textContent = '查看';
+    }
+    ctx.windowRef.addEventListener('blur', hideKey);
+    ctx.windowRef.addEventListener('pagehide', hideKey);
+    doc.addEventListener('visibilitychange', () => { if (doc.hidden) hideKey(); });
+
+    async function reveal(copy, event) {
+        // Saving a model replaces its provider's authorization without rebuilding this form.
+        const provider = current();
+        if (editing || !connected(provider) || !panel.contains(event.currentTarget) || (session && !event.isTrusted)) return;
+        const request = ++revealSequence;
         const { version, ...catalog } = catalogOf(provider);
-        const { result, error } = await bridge({ action: 'revealProviderKey', data: { providerId: provider.id, catalog, version } });
-        if (requestRevision !== revision || provider !== current() || editing) return;
+        const { result, error } = session ? session.revealProviderKey(provider, event)
+            : await bridge({ action: 'revealProviderKey', data: { providerId: provider.id, catalog, version } });
+        if (request !== revealSequence || provider !== current() || editing) return;
         if (error || !result) return message('无法读取密钥，请重新填写。');
         if (copy) {
             await ctx.windowRef.navigator.clipboard.writeText(result);
+            ctx.showToast('密钥已复制到剪贴板。', 'success');
             return;
         }
         const input = panel.querySelector('[data-field=apikey]');
@@ -232,9 +252,11 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         input.value = result;
         panel.querySelector('.key-reveal use').setAttribute('href', '#icon-eye-off');
         panel.querySelector('.key-reveal span').textContent = '隐藏';
+        revealTimer = setTimeout(hideKey, 15000);
     }
 
     function renderConnection(provider) {
+        hideKey();
         const ready = connected(provider);
         editing = editing || !ready;
         if (editing && !draft) draft = { endpoint: provider?.endpoint || '', name: provider?.name || '', apikey: '' };
@@ -268,7 +290,6 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
                 </div>
             </div>`;
         if (session) {
-            panel.querySelector('.provider-key .provider-controls').remove();
             const remember = panel.querySelector('#remember-provider-key');
             remember.checked = session.remembered(store.activeProviderId) ?? draft?.remember ?? true;
             remember.onblur = () => {
@@ -280,10 +301,11 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
                     await saveConnection();
                     return;
                 }
-                if (!connected(provider)) return;
+                const selected = current();
+                if (!connected(selected)) return;
                 remember.disabled = true;
                 try {
-                    await session.setRemembered(provider.id, remember.checked);
+                    await session.setRemembered(selected.id, remember.checked);
                 } catch {
                     remember.checked = !remember.checked;
                     message('未能更改密钥保存方式，请检查浏览器存储后重试。');
@@ -323,15 +345,14 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         }
         panel.querySelector('.key-replace').onclick = () => {
             editing = true;
-            renderConnection(provider);
+            renderConnection(current());
             panel.querySelector('[data-field=apikey]').focus();
         };
         panel.querySelector('#btn-add-model').onclick = () => manual(store.activeProviderId);
         panel.querySelector('.card-btn-fetch-models').onclick = () => fetchList(store.activeProviderId);
-        if (session) return;
-        panel.querySelector('.key-reveal').onclick = () => panel.querySelector('[data-field=apikey]').type === 'text'
-            ? renderConnection(provider) : reveal(provider, false).catch(() => message('密钥读取失败'));
-        panel.querySelector('.key-copy').onclick = () => reveal(provider, true).catch(() => message('无法访问剪贴板'));
+        panel.querySelector('.key-reveal').onclick = event => panel.querySelector('[data-field=apikey]').type === 'text'
+            ? hideKey() : reveal(false, event).catch(() => message('密钥读取失败'));
+        panel.querySelector('.key-copy').onclick = event => reveal(true, event).catch(() => message('无法访问剪贴板，请查看后手动复制。'));
     }
 
     async function fetchList(id) {
@@ -413,6 +434,7 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
     }
 
     function reset() {
+        hideKey();
         cancelOrder();
         search.value = '';
         matches.hidden = true;
@@ -484,5 +506,5 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
         panel.querySelector('input').focus();
     }
 
-    return { render, reset, select, addProvider, manual, fetchList, addSelected, cancelOrder, get busy() { return writing > 0; } };
+    return { render, reset, hideKey, select, addProvider, manual, fetchList, addSelected, cancelOrder, get busy() { return writing > 0; } };
 }

@@ -1,4 +1,5 @@
 import { createHistoryImageList, blobToDataUrl, dataUrlToBlob, createThumbnail, createVideoThumbnail } from './storage-disk.js';
+import { exportGeneration } from './web-file-handles.js';
 
 const extensions = new Map([
     ['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp'], ['image/gif', 'gif'],
@@ -49,7 +50,11 @@ export function createWebHistory(directory, documents, { writable = true } = {})
         if (!blob?.size || !extension || !mime.startsWith(video ? 'video/' : 'image/')) {
             throw new Error('生成结果为空或媒体格式不支持');
         }
-        const path = crypto.randomUUID() + '.' + extension;
+        // Match Local naming, leaving room for the random suffix under a 255-byte limit.
+        const prefix = data.usePromptFilename
+            ? Array.from(String(data.prompt || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+                .replace(/^[ .]+|[ .]+$/g, '')).slice(0, 50).join('') : '';
+        const path = (prefix ? prefix + '_' : '') + crypto.randomUUID() + '.' + extension;
         const id = await fileId(path);
         const checksum = await digest(blob);
         const metadata = { checksum, prompt: data.prompt, model: data.model, nodeId: data.nodeId,
@@ -82,6 +87,12 @@ export function createWebHistory(directory, documents, { writable = true } = {})
             if (latest?.item.fileVersion !== version(file, checksum)) throw stale();
         }
         refs.set(id, ref);
+        // A failed secondary copy must never retry generation or lose the site original.
+        try {
+            await exportGeneration(path, blob);
+        } catch {
+            report(new Error('原件已保存在浏览器，未能复制到指定目录。请在「生成与运行」检查权限，并从历史记录下载。'));
+        }
         return { success: true, assetKey: data.mediaAssetKey || '', fileId: id };
     }
 

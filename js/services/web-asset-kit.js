@@ -57,13 +57,13 @@ export function createWebAssetKit(documents, media, history) {
         if (old) kit.entries[kit.entries.indexOf(old)] = entry;
         else kit.entries.unshift(entry);
         try { await save(kit); }
-        catch (error) { originals.remove(entry); throw error; }
-        if (old) originals.remove(old);
+        catch (error) { await originals.remove(entry); throw error; }
+        if (old) await originals.remove(old);
         return { entry: await summary(entry) };
     }
 
     async function add({ assetKey, historyId, fileVersion, source, name, group }) {
-        if (source) return addOriginal(originals.fromNode(source), group);
+        if (source) return addOriginal(await originals.fromNode(source), group);
         const id = newId();
         const staging = !assetKey;
         if (staging) {
@@ -100,7 +100,7 @@ export function createWebAssetKit(documents, media, history) {
         if (action === 'delete') {
             kit.entries.splice(kit.entries.indexOf(entry), 1);
             await save(kit);
-            if (entry.reference) originals.remove(entry);
+            if (entry.reference) await originals.remove(entry);
         } else if (action === 'update') {
             if (typeof args.pinned === 'boolean') entry.pinned = args.pinned;
             if (args.name !== undefined) entry.name = label(args.name) || entry.name;

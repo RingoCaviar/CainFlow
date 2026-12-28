@@ -69,7 +69,7 @@ export function createPromptAgentReferenceSource({
             return result;
         }
         const image = (!directory && candidate.resolvedImage) || await (candidate.webImage
-            ? readWebImage(candidate.webImage.imageUrl).then(dataUrl => ({ name: candidate.name, dataUrl, type: dataUrl.slice(5, dataUrl.indexOf(';')) }))
+            ? readWebImage(candidate.webImage.imageUrl, { signal }).then(dataUrl => ({ name: candidate.name, dataUrl, type: dataUrl.slice(5, dataUrl.indexOf(';')) }))
             : read ? read() : readHistory(candidate));
         if (!isCurrent()) return null;
         candidate.resolvedImage = image;

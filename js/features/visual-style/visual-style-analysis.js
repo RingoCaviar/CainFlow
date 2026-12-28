@@ -3,7 +3,7 @@ import { creativeSelection } from '../execution/creative-model-options.js';
 import { resolveAgentProvider } from '../prompt-agent/prompt-agent-provider.js';
 import { VISUAL_STYLE_FIELDS, VISUAL_STYLE_DETAIL_LEVELS, normalizeVisualStyle, normalizeVisualStyleDetailLevel } from './visual-style.js';
 
-export async function analyzeVisualStyle({ node, references, fields, models, providers, fetchRef, signal,
+export async function analyzeVisualStyle({ node, references, fields, models, providers, fetchRef, signal, chatTransport,
     runRequest = (_request, execute) => execute() }) {
     if (!references.length) throw new Error('请连接风格参考图，再提取风格。');
     if (!fields.length) throw new Error('请至少选择一个提取维度。');
@@ -16,7 +16,7 @@ export async function analyzeVisualStyle({ node, references, fields, models, pro
         messages: [{ role: 'user', content: JSON.stringify(Object.fromEntries(fields.map(key => [key, VISUAL_STYLE_FIELDS[key]]))) }],
         media: references.map(url => ({ type: 'image', url })) });
     return runRequest(request, async () => {
-        const { text } = await requestChatCompletion(request, { fetchRef, signal });
+        const { text } = await requestChatCompletion(request, { fetchRef, signal, transport: chatTransport });
         signal?.throwIfAborted();
         let raw;
         try { raw = parseModelJson(text); }

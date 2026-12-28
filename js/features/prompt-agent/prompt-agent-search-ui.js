@@ -65,7 +65,20 @@ export function renderAgentSearch({ documentRef, container, body, text, search, 
             catch { if (isCurrent()) { thumb.alt = '图片暂不可用'; card.classList.add('is-missing'); } }
         };
         const Observer = documentRef.defaultView?.IntersectionObserver;
-        if (Observer) {
+        if (documentRef.defaultView?.__cainflowRuntime?.target === 'web') {
+            // Restoring a transcript must never contact a third-party image host.
+            const request = documentRef.createElement('button');
+            request.type = 'button';
+            request.textContent = '加载缩略图';
+            request.title = new URL(image.thumbnailUrl || image.imageUrl).hostname;
+            thumb.hidden = true;
+            request.onclick = async () => {
+                request.disabled = true;
+                await load();
+                if (isCurrent()) { request.remove(); thumb.hidden = false; }
+            };
+            card.appendChild(request);
+        } else if (Observer) {
             const observer = new Observer(entries => { if (entries.some(entry => entry.isIntersecting)) { observer.disconnect(); load(); } });
             observer.observe(thumb);
             // Controller supplies cleanup for old transcript views.

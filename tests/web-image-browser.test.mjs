@@ -67,6 +67,18 @@ async function run(t, mode, check) {
                 return original.call(this,name,options);
             };
         })()`);
+        if (mode === 'inline') {
+            await evaluate(`window.showDirectoryPicker = async () => (await navigator.storage.getDirectory())
+                .getDirectoryHandle('exports', { create: true })`);
+            await app.click('#btn-settings');
+            await app.click('#settings-tab-button-general');
+            await app.click('#general-settings-category-generation');
+            await waitFor('document.querySelector("#web-dir-choose")?.disabled === false');
+            await app.click('#web-dir-choose');
+            await waitFor('document.querySelector("#global-dir-badge").textContent.includes("自动保存到 exports")');
+            await app.click('#setting-image-save-use-prompt-filename');
+            await app.click('#settings-close');
+        }
         await evaluate(runWorkflowShortcut);
         await check(app, calls);
         assert.doesNotMatch(await evaluate('document.body.innerText'), /image-example-test|sig=hidden/);
@@ -99,6 +111,15 @@ test('Web edits a reference, saves its original and restores downstream pixels a
         assert.match(key, /^media:[0-9a-f]{64}$/);
         assert.deepEqual(await evaluate(`media.getImageAssetBlob('${key}').then(async blob=>Array.from(new Uint8Array(await blob.arrayBuffer())))`), [...blue]);
         assert.deepEqual(await evaluate('originals.getHistory().then(entries=>entries.map(e=>e.image))'), ['data:image/png;base64,' + blue.toString('base64')]);
+        const output = await evaluate(`(async () => {
+            const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('exports');
+            const names = await Array.fromAsync(dir.keys());
+            const file = await (await dir.getFileHandle(names[0])).getFile();
+            return { names, bytes: Array.from(new Uint8Array(await file.arrayBuffer())) };
+        })()`);
+        assert.equal(output.names.length, 1);
+        assert.match(output.names[0], /^Example_.*\.png$/);
+        assert.deepEqual(output.bytes, [...blue]);
         assert.deepEqual(calls, ['POST']);
     });
 });
@@ -123,6 +144,7 @@ for (const mode of ['acquire', 'save']) test('Web retries only the failed image 
     await run(t, mode, async ({ evaluate, waitFor, click }, calls) => {
         await waitFor(failed);
         await waitFor('document.body.innerText.includes("执行错误")');
+        if (mode === 'acquire') assert.match(await evaluate('document.body.innerText'), /跨域/);
         assert.equal(await evaluate('originals.getHistoryCount()'), 0);
         assert.deepEqual(calls, ['POST', 'GET']);
         await evaluate(`[...document.querySelectorAll('button')].find(b => b.innerText==='确定' && b.checkVisibility())?.click();

@@ -13,7 +13,7 @@ function requireState(valid, message, status = 409) {
     if (!valid) throw Object.assign(new Error(message), { status });
 }
 
-function checkCatalogue(catalogue) {
+export function checkCatalogue(catalogue) {
     const { version, storageEpoch, folders, entries } = catalogue;
     requireState(version === 1 && typeof storageEpoch === 'string' && storageEpoch && Array.isArray(folders) && Array.isArray(entries),
         '工作流目录损坏或版本过新', 422);
@@ -48,7 +48,7 @@ async function readGraph(store, entry, storageEpoch) {
     return record.value;
 }
 
-function checkGraph(graph, entry, storageEpoch) {
+export function checkGraph(graph, entry, storageEpoch) {
     requireState(graph?.workflowId === entry.workflowId
         && graph.mediaOwnershipRevision === entry.revision && graph.mediaOwnershipStorageEpoch === storageEpoch
         && graph.canvas && Array.isArray(graph.nodes) && graph.nodes.every(node => node?.id && node.type)
@@ -130,21 +130,58 @@ export function createWebWorkflows(documents) {
         });
     }
 
-    const snapshots = createWebSnapshots({ transact, read, access,
-        async derive(catalogue, store, name, document) {
-            const workflowId = crypto.randomUUID();
-            const graph = { ...document, workflowId, mediaOwnershipRevision: 1,
-                mediaOwnershipStorageEpoch: catalogue.storageEpoch };
-            const entry = { workflowId, name, revision: 1 };
-            catalogue.entries.push(entry);
-            checkGraph(graph, entry, catalogue.storageEpoch);
-            await ownership.publish(store, graph);
-            store.add({ version: 1, value: graph }, graphKey(workflowId));
-            return { workflowId, name };
-        }
-    });
+    async function derive(catalogue, store, name, document) {
+        const workflowId = crypto.randomUUID();
+        const graph = { ...document, workflowId, mediaOwnershipRevision: 1,
+            mediaOwnershipStorageEpoch: catalogue.storageEpoch };
+        const entry = { workflowId, name, revision: 1 };
+        catalogue.entries.push(entry);
+        checkGraph(graph, entry, catalogue.storageEpoch);
+        await ownership.publish(store, graph);
+        store.add({ version: 1, value: graph }, graphKey(workflowId));
+        return { workflowId, name };
+    }
+    const snapshots = createWebSnapshots({ transact, read, access, derive });
+
+    // All graphs, asset references and catalogue changes commit together.
+    async function importWorkflows(items, assets, replace) {
+        return transact('readwrite', async (catalogue, store) => {
+            if (replace) {
+                for (const { workflowId } of catalogue.entries) {
+                    await access.guardRemoval(store, workflowId);
+                    store.delete(graphKey(workflowId));
+                    ownership.remove(store, workflowId);
+                    snapshots.remove(store, workflowId);
+                }
+                catalogue.entries = [];
+                catalogue.folders = [];
+            }
+            for (const [key, blob] of assets) {
+                if (!await read(store, key)) {
+                    store.add({ version: 1, size: blob.size, mime_type: blob.type, path: '', blob }, key);
+                }
+            }
+            const names = new Set(catalogue.entries.map(entry => baseName(entry.name)));
+            const imported = [];
+            for (const { name, data } of items) {
+                const parts = name.split('/');
+                const base = parts.pop();
+                let path = '';
+                for (const part of parts) {
+                    path = path ? path + '/' + part : part;
+                    if (!catalogue.folders.includes(path)) catalogue.folders.push(path);
+                }
+                let label = base;
+                for (let i = 2; names.has(baseName(label)); i++) label = base + ' (' + i + ')';
+                names.add(baseName(label));
+                imported.push(await derive(catalogue, store, path ? path + '/' + label : label, data));
+            }
+            return imported;
+        });
+    }
 
     const workflowServices = {
+        importWorkflows,
         snapshotRequest: snapshots.request,
         fetchWorkflows,
         fetchWorkflowEntries: () => inspect(({ entries, folders }) => ({

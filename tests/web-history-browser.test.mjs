@@ -23,6 +23,49 @@ async function reopen({ send, evaluate, waitFor }) {
     await evaluate(setup);
 }
 
+test('Web export directory survives reload and keeps site originals when permission expires', async () => {
+    await withSite('/history/', async app => {
+        const { evaluate, click, waitFor } = app;
+        const settings = async () => {
+            await click('#btn-settings');
+            await click('#settings-tab-button-general');
+            await click('#general-settings-category-generation');
+            await waitFor('document.querySelector("#web-dir-choose")?.disabled === false');
+        };
+        await evaluate(`window.showDirectoryPicker = async () => (await navigator.storage.getDirectory())
+            .getDirectoryHandle('outputs', {create:true})`);
+        await settings();
+        assert.ok(await evaluate('["#web-dir-grant","#web-dir-clear"].every(s => !document.querySelector(s).checkVisibility())'));
+        await click('#web-dir-choose');
+        const ready = 'document.querySelector("#global-dir-badge").textContent.includes("自动保存到 outputs")';
+        await waitFor(ready);
+        await click('#setting-image-save-use-prompt-filename');
+        await click('#settings-close');
+        await evaluate(setup);
+        await waitFor('db.read("session").then(s => s.value?.imageSaveUsePromptFilename)');
+        await reopen(app);
+        await settings();
+        await waitFor(ready);
+        assert.equal(await evaluate('document.querySelector("#setting-image-save-use-prompt-filename").checked'), true);
+        await evaluate(`library.saveHistoryEntry({...picture, prompt:'Example/test', usePromptFilename:true})`);
+        const names = `(async () => {
+            const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('outputs');
+            return Array.fromAsync(dir.keys());
+        })()`;
+        const [filename] = await evaluate(names);
+        assert.match(filename, /^Example_test_.*\.png$/);
+        await evaluate(`FileSystemDirectoryHandle.prototype.queryPermission = async () => 'denied';
+            library.saveHistoryEntry({mediaType:'video', videoBlob: new Blob(['bytes'], {type:'video/mp4'})})`);
+        await waitFor('document.body.innerText.includes("未能复制到指定目录")');
+        assert.equal(await evaluate('library.getHistoryCount()'), 2);
+        assert.deepEqual(await evaluate(names), [filename]);
+        await click('#web-dir-clear');
+        await waitFor('document.querySelector("#web-dir-clear").hidden');
+        await evaluate('library.saveHistoryEntry(picture)');
+        assert.deepEqual(await evaluate(names), [filename]);
+    });
+});
+
 test('Web history downloads a verified original after cache removal and checks deletion against the confirmed version', async () => {
     await withSite('/history/', async app => {
         const { evaluate, click, waitFor } = app;

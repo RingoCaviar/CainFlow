@@ -85,6 +85,16 @@ test('Web asset kit places independent managed and external references across wo
         assert.doesNotMatch(JSON.stringify([kit, graph]), /only on disk|blob:|data:image/);
         await reload(app);
         await waitFor(image);
+        await waitFor(preview);
+        await waitFor("kit('list').then(items => items.length === 2 && items.every(item => item.available))");
+        // Simulate forgetting the browser's file grants independently of documents.
+        await evaluate(`new Promise((resolve, reject) => {
+            const request = indexedDB.deleteDatabase('cainflow:' + window.__cainflowRuntime.siteId + ':handles');
+            request.onsuccess = () => resolve(true);
+            request.onerror = () => reject(request.error);
+        })`);
+        await reload(app);
+        await waitFor(image);
         await waitFor('document.querySelector("[data-file-import-recover]:not([hidden])")');
         await click('#btn-asset-kit');
         await waitFor('document.querySelector("#asset-kit-items").textContent.includes("请重新定位原件")');

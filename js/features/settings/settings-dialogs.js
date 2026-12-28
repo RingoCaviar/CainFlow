@@ -329,6 +329,7 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
 
     function renderApiSettingsHelpDialog() {
         const dialog = getApiSettingsHelpDialog();
+        const web = !!ctx.providerSession;
         dialog.innerHTML = `
             <div class="api-settings-help-backdrop" data-close-api-help="true"></div>
             <div class="api-settings-help-panel" role="dialog" aria-modal="true" aria-labelledby="api-settings-help-title">
@@ -343,19 +344,19 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
                     <section class="api-settings-help-section">
                         <h4>1. 创建或复制 API 密钥</h4>
                         <p>先到你的模型服务商控制台创建 API Key。常见位置是“API Keys”“开发者”“密钥管理”或“令牌”。复制后粘贴到 CainFlow 的“API 密钥”输入框。</p>
-                        <p>能操作已打开应用的人可以查看和复制密钥。分享屏幕前请收起密钥，不要写进工作流或截图。</p>
+                        <p>查看后 15 秒自动隐藏。能操作已打开应用的人可以查看和复制密钥。分享屏幕前请收起密钥，复制后注意清理剪贴板。</p>
                     </section>
                     <section class="api-settings-help-section">
                         <h4>2. 设置 API 供应商</h4>
                         <ul>
                             <li><strong>供应商名称</strong> 建议用能区分服务站点的名字，例如公司网关。</li>
-                            <li><strong>服务地址</strong> 填写完整的 HTTP 或 HTTPS 地址，例如 <code>https://api.openai.com</code>。</li>
-                            <li><strong>API 密钥</strong> 填写服务商提供的密钥。离开输入框后自动保存到本机，默认打码。只在安全环境中查看或复制。更换站点时请重新填写。</li>
+                            <li><strong>服务地址</strong> ${web ? '请使用 HTTPS。仅本机回环地址支持 HTTP' : '填写完整的 HTTP 或 HTTPS 地址'}，例如 <code>https://api.openai.com</code>。</li>
+                            <li><strong>API 密钥</strong> ${web ? '离开输入框后默认在此浏览器记住密钥。共用设备请取消勾选，密钥仅当前页面可用。站点备份和配置导出不含密钥。' : '离开输入框后自动保存到本机，默认打码。'}更换服务地址时请重新填写。</li>
                         </ul>
                     </section>
                     <section class="api-settings-help-section">
                         <h4>3. 在当前供应商下添加模型</h4>
-                        <p>点击“获取模型列表”后勾选并确认。关闭列表会放弃本次选择。没有目录时点“手动添加”，输入完整模型 ID 后回车。请保留大小写和标点。</p>
+                        <p>点击“获取模型列表”后勾选并确认。关闭列表会放弃本次选择。没有目录时点“手动添加”，输入完整模型 ID，选择用途与协议，再点“添加模型”。请保留大小写和标点。</p>
                         <p>展开一个模型，为对话、生图、视频分别勾选用途并选择协议。改动会自动保存。待补充的用途可以稍后再选。</p>
                     </section>
                     <section class="api-settings-help-section">
@@ -369,14 +370,14 @@ export function createSettingsDialogs({ ctx, store, getDeps }) {
                     </section>
                     <section class="api-settings-help-section">
                         <h4>5. 升级与维护</h4>
-                        <p>升级时会自动导入可确认的配置。按提示为个别站点补填密钥或重选内置协议。相同协议提供相同的参数选项。原工作流、历史和归档会保留。请保留在途任务的原站点和模型，直到结果保存完成。</p>
-                        <p>在“批量管理”中选择管理供应商或当前供应商的模型。删除供应商会一并移除本机密钥和名下模型。仅删除模型会保留连接。确认前请检查受影响的节点。</p>
+                        <p>${web ? '清除站点数据会删除已保存的配置和密钥。请先做好站点备份，恢复后重新填写密钥。' : '升级时会自动导入可确认的配置。按提示为个别站点补填密钥或重选内置协议。相同协议提供相同的参数选项。原工作流、历史和归档会保留。'}请保留在途任务的原站点和模型，直到结果保存完成。</p>
+                        <p>在“批量管理”中选择管理供应商或当前供应商的模型。删除供应商会一并移除已保存的密钥和名下模型。仅删除模型会保留连接。确认前请检查受影响的节点。</p>
                     </section>
                     <section class="api-settings-help-section">
                         <h4>6. 常见问题</h4>
                         <ul>
-                            <li>请求失败或超时时，检查 API 地址、密钥、代理设置，以及供应商后台余额或权限。</li>
-                            <li>本地或局域网接口无法访问时，确认服务已启动，检查地址、端口和防火墙。需要直连时，在“代理设置”关闭“启用代理”。</li>
+                            <li>请求失败或超时时，检查 API 地址、密钥、供应商后台余额或权限。</li>
+                            <li>${web ? '网页由浏览器直连供应商，服务端需允许本站跨域访问（CORS）。连接失败时请确认网络和跨域权限。' : '本地或局域网接口无法访问时，确认服务已启动，检查地址、端口和防火墙。需要直连时，在“代理设置”关闭“启用代理”。'}</li>
                             <li>节点找不到模型时，在设置中按名称或模型 ID 搜索，检查供应商连接、模型用途和对应协议。删除配置后需重新选择。</li>
                         </ul>
                     </section>

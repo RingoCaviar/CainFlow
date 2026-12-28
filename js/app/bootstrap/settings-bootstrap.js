@@ -132,7 +132,6 @@ export function createSettingsFeature({
     function initSettingsFeature() {
         if (!localServices) {
             for (const tab of settingsModal.querySelectorAll('.modal-tab-btn[data-tab=proxy]')) tab.remove();
-            documentRef.getElementById('btn-api-settings-help')?.remove();
         }
         settingsControllerApi.initSettingsUI({ settingsModalApi });
         if (localServices) refreshProtocolConsumersAfterLoad();

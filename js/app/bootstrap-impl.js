@@ -117,6 +117,7 @@ import { createPromptAgentController } from '../features/prompt-agent/prompt-age
 import { createPromptAgentCanvasAdapter } from '../features/prompt-agent/prompt-agent-canvas-adapter.js';
 import { canvasRevisionFingerprint, createCainflowAppActions } from '../features/canvas-mcp/cainflow-app-actions.js';
 import { createHistoryCanvasImporter } from '../features/canvas-mcp/canvas-history-import.js';
+import { pickWebAgentImages } from '../features/workflow/web-original-files.js';
 import { createLocalImageImporter } from '../features/canvas-mcp/canvas-local-image-import.js';
 import { createPrepareApplyPrompt } from '../features/prompt-agent/prompt-agent-apply-library-prompt.js';
 import { createPromptAgentReferenceSource } from '../features/prompt-agent/prompt-agent-reference-source.js';
@@ -1530,9 +1531,7 @@ const promptAgentResultPersistence = createPromptAgentResultPersistence({
         if (workflowManagerApi.getActiveWorkflowId() === workflowId) registry.promptAgentController?.refreshResults(runId);
     }
 });
-const readAgentWebImage = web
-    ? async () => { throw new Error('网页版无法代理读取网络图片，请选择已授权的画布图片。'); }
-    : createAgentWebImageReader();
+const readAgentWebImage = createAgentWebImageReader({ direct: web });
 const captureAgentRequestConfig = (modelId) => {
     const providers = (state.providers || []).map(({ apikey, ...provider }) => provider);
     const models = getAvailablePromptAgentModels(state.models || [], providers);
@@ -1587,9 +1586,9 @@ const cainflowAppActions = createCainflowAppActions({
     snapshotApi: () => registry.workflowSnapshotApi.automation,
     assetKitApi: () => ({ list: args => assetKitRequest('list', args),
         insert: (id, targetId, isCurrent) => insertAssetKit([id], undefined, targetId, isCurrent) }),
-    importLocalImages: web ? async () => {
-        throw new Error('请在画布中选择原文件，再授权 Agent 使用对应节点。');
-    } : createLocalImageImporter({
+    importLocalImages: createLocalImageImporter({
+        pickWebImages: web ? (id, check) => pickWebAgentImages(id, check, confirmAction,
+            workflowManagerApi.getActiveWorkflowName() || '当前画布') : undefined,
         canvasAdapter: promptAgentCanvasAdapter,
         persist: () => workflowManagerApi.persistActiveHistoryTransition({ strictRevision: true })
     }),
@@ -2329,6 +2328,10 @@ function getRuntimeControllerApi() {
             saveState,
             flushWorkflows: async () => {
                 const result = await workflowManagerApi.flushAutosave();
+                if (web) {
+                    await diskStorage.flushPromise;
+                    if (diskStorage.lastError || diskStorage.pending.size) return false;
+                }
                 return result.results.every(item => item.status === 'committed');
             },
             showToast,
@@ -2858,6 +2861,21 @@ uiFeature = createUiFeature({
     showToast,
     copyToClipboard,
     initFeatureModules,
+    webArchive: web ? {
+        ...runtime.archive,
+        async settle() {
+            if (state.isRunning || state.isRunStarting || state.activeRunCount > 0 || commercePanelRuns.size ||
+                state.runningNodeIds.size || state.canvasPlanApplying || promptAgentController.hasRunningTasks()) {
+                throw new Error('请等待运行中的任务结束后再试');
+            }
+            await getSessionManagerApi().waitForHistoryTransitions();
+            const { results } = await workflowManagerApi.flushAutosave();
+            if (results.some(item => item.status !== 'committed')) throw new Error('工作流尚未保存，请处理保存冲突后重试');
+            if (await saveState() === false) throw new Error('保存当前状态失败');
+            await diskStorage.flushPromise;
+            if (diskStorage.lastError) throw diskStorage.lastError;
+        }
+    } : null,
     syncOpenWorkflowsBeforeConfigExport: () => workflowManagerApi.snapshotActiveWorkflow(),
     onConfigWorkflowsImported: (workflows) => workflowManagerApi.reloadAfterWorkflowImport(workflows?.[0]?.name || ''),
     applyWorkflowSidebarWidth: (width) => workflowManagerApi.applyWorkflowSidebarWidth(width),
@@ -2868,6 +2886,10 @@ uiFeature = createUiFeature({
 
 function initFeatureModules() {
     if (web) {
+        runtime.initMaintenance?.({ state, panelManager, showToast, confirmAction,
+            hasTasks: () => commercePanelRuns.size || state.runningNodeIds.size || state.canvasPlanApplying || promptAgentController.hasRunningTasks(),
+            clearUndo: () => getSessionManagerApi().clearUndoStack(),
+            workflowId: () => workflowManagerApi.getActiveWorkflowId() });
         historyFeature.initHistoryFeature();
         workflowManagerApi.initWorkflow();
         settingsFeature.initSettingsFeature();
@@ -3002,9 +3024,9 @@ registry.canvasRunScopeMenu = createCanvasRunScopeMenu({
     runWorkflow
 });
 installSessionPersistenceOnExit({
-    flushSession: () => getSessionManagerApi().flushSave(),
+    flushSession: () => !(web && runtime.documentsClosed) && getSessionManagerApi().flushSave(),
     flushWorkflows: () => workflowManagerApi.flushAutosave(),
-    hasPendingWorkflows: () => workflowManagerApi.hasPendingAutosave()
+    hasPendingWorkflows: () => !(web && runtime.documentsClosed) && workflowManagerApi.hasPendingAutosave()
 });
 if (!web) window.cainflowPrepareExit = createDesktopExit({
     hasRunningTasks: () => state.isRunning || state.isRunStarting || state.activeRunCount > 0

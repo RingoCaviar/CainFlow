@@ -95,6 +95,11 @@ async function restore(provider, access) {
 }
 
 export const webProviderSession = Object.freeze({
+    // Only a live, explicit user action can reveal the current connection.
+    revealProviderKey(provider, event) {
+        if (!(event instanceof Event) || !event.isTrusted || event.type !== 'click' || !active(provider)) return {};
+        return { result: grants.get(provider.id).secret };
+    },
     active, prepare, revoke, restore, setRemembered, remembered: id => grants.get(id)?.remember ?? (optedOut.has(id) ? false : undefined)
 });
 

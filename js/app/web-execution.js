@@ -1,13 +1,17 @@
 import { webChatTransport, webMediaTransport } from '../features/model-api/index.js';
-
-const supported = new Set(['Text', 'TextInput', 'TextChat', 'TextMerge', 'TextSplit', 'FileImport', 'ImageImport', 'ImageGenerate', 'ImagePreview', 'VideoGenerate', 'ImageSave', 'ECommerceImageSet']);
+import { getNodeDefinition } from '../nodes/registry.js';
 
 export const webExecution = Object.freeze({
     chatTransport: webChatTransport,
     mediaTransport: webMediaTransport,
     validate({ state, plan }) {
-        if (plan.executionOrder.some(id => !supported.has(state.nodes.get(id)?.type))) {
-            throw new Error('当前网页流程包含尚不支持的节点，请调整运行范围。');
+        for (const id of plan.executionOrder) {
+            const type = state.nodes.get(id)?.type;
+            if (type === 'TextInput') continue;
+            const definition = getNodeDefinition(type);
+            if (!definition?.type || definition.type === 'ArkInference') {
+                throw new Error(`当前网页流程包含尚不支持的节点（${definition?.title || '未知节点'}），请调整运行范围。`);
+            }
         }
     }
 });

@@ -1025,7 +1025,8 @@ export function createExecutionCoreApi({
                 return ensureImageBlobType(await responseToImageBlob(response, '图片取回'), imgUrl);
             } catch {
                 signal?.throwIfAborted();
-                throw new Error('图片已生成，浏览器无法取回。请检查跨域读取权限后重试下载。');
+                throw Object.assign(new Error('图片已生成，浏览器无法取回。请检查网络、链接有效期和图片站点跨域权限。'),
+                    { failureCategory: 'web_image_download' });
             }
         }
         if (provider?.modelAccess !== undefined) {
@@ -1091,7 +1092,12 @@ export function createExecutionCoreApi({
         if (mediaTransport?.direct || (options?.provider?.modelAccess !== undefined && !localAsset)) {
             const res = await requestAccess(options.provider, videoUrl, 'download', {
                 signal, selectedProtocol: options.selectedProtocol, executionId: options.executionId
-            }, fetchRef, mediaTransport);
+            }, fetchRef, mediaTransport).catch(error => {
+                if (mediaTransport?.direct && error.code === 'web_connect') {
+                    error.message = '视频已生成，下载失败。请检查网络和下载接口的跨域权限后恢复原任务。';
+                }
+                throw error;
+            });
             if (!res.ok) { await res.body?.cancel(); throw new Error('视频下载失败 (' + res.status + ')'); }
             return res.blob();
         }
@@ -2495,7 +2501,7 @@ export function createExecutionCoreApi({
                 title: `产品精修 · 分析原图 · ${analysisModel.name || analysisModel.modelId}`, operation: 'analyze', signal
             });
             const analysis = await runTrackedProviderRequest(node, analysisProvider, analysisModel, sanitizeRequestUrl(request.url), async () => {
-                const { text } = await requestChatCompletion(request, { fetchRef, signal });
+                const { text } = await requestChatCompletion(request, { fetchRef, signal, transport: chatTransport });
                 signal?.throwIfAborted();
                 return parseProductRetouchAnalysis(text);
             }, { onOutcome });
@@ -2571,7 +2577,7 @@ export function createExecutionCoreApi({
                 const before = visualStyleKey(node.data.visualStyle);
                 const references = normalizeImageList(inputs.image);
                 const style = await analyzeVisualStyle({ node, references, fields: visualStyleFields, models: state.models,
-                    providers: state.providers, fetchRef, signal,
+                    providers: state.providers, fetchRef, signal, chatTransport,
                     runRequest: (request, execute) => {
                         const onOutcome = startWorkflowImageRequestLog(node, request, {
                             title: `画面风格 · 提取风格 · ${request.model.name || request.model.modelId}`, operation: 'analyze-style', signal

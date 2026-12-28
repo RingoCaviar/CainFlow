@@ -10,6 +10,7 @@ import { getAvailablePromptAgentModels } from '../prompt-agent/prompt-agent-mode
 import { getModelProviders } from '../execution/provider-request-utils.js';
 import { createPromptAgentModelMenus } from '../prompt-agent/prompt-agent-model-menu.js';
 import { canvasMcpSettingsCard, createCanvasMcpSettings } from './canvas-mcp-settings.js';
+import { bindWebSaveDirectory } from './web-save-directory.js';
 import { revealSettingsContent } from './settings-navigation.js';
 import {
     readAutoCompactTokens, readCompactionModelId, readCompactionProviderId, readDiscardOverLimitContext,
@@ -129,7 +130,8 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
 
         // Keep shared controls and drop cards that require a Local service.
         if (ctx.providerSession) {
-            for (const key of ['storage', 'migration', 'update', 'diagnostics', 'canvas-mcp']) cards.delete(key);
+            for (const key of ['migration', 'update', 'diagnostics', 'canvas-mcp']) cards.delete(key);
+            bindWebSaveDirectory(cards.get('storage').querySelector('.general-settings-dir-row'), windowRef, showToast);
         }
         const categories = [
             { id: 'canvas', label: '外观与画布', columns: [['canvas'], ['canvas-mcp']] },
@@ -272,7 +274,9 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
             autoCheckUpdatesOnLoad: '默认开启。关闭后，页面加载时不会再自动倒计时检查更新，但仍可手动检查。',
             autoResize: '开启后，超出阈值的大图会在导入时自动缩小；关闭后将保留原图。',
             maxSide: '阈值按边长换算为总像素上限，仅在自动缩放开启时生效。',
-            globalSaveDir: [
+            globalSaveDir: ctx.providerSession
+                ? '原件保存在当前浏览器。选择目录后，生成的新图片和视频会额外自动复制到该目录。恢复默认或清理站点历史不会删除电脑中的副本。'
+                : [
                 '生成的图片和视频自动保存到此目录。',
                 '历史记录读取此目录及子文件夹中的全部图片和视频。',
                 historyDeleteEffect,
@@ -477,7 +481,7 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
                 <div class="card-row">
                     <div class="card-field">
                         <div class="general-settings-label-row">
-                            ${dialogs.renderGeneralSettingsHelpLabel('图片和视频保存目录', generalHelpText.globalSaveDir, { controlId: 'setting-global-export-dir' })}
+                            ${dialogs.renderGeneralSettingsHelpLabel('图片和视频保存目录', generalHelpText.globalSaveDir, { controlId: ctx.providerSession ? 'web-dir-choose' : 'setting-global-export-dir' })}
                         </div>
                         <div class="general-settings-dir-row">
                             <span id="global-dir-badge" class="${state.globalSaveDirHandle ? 'is-set' : 'is-missing'}">
@@ -1197,6 +1201,7 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
     let pendingCacheUsageWorkflowId = '';
     let cacheUsageRevision = 0;
     async function updateCacheUsage(force = false) {
+        if (ctx.providerSession) return; // Web uses its own site-scoped storage audit.
         const cacheSidebar = documentRef.getElementById('cache-sidebar');
         if (!force && cacheSidebar && !cacheSidebar.classList?.contains('active')) return;
         const workflowId = getActiveWorkflowId();

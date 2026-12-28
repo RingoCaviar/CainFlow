@@ -1,3 +1,4 @@
+import { createNodeAssetPreviews } from './node-asset-previews.js';
 import {
     getProductRetouchAnalysisModelOptions, getProductRetouchModelOptions,
     normalizeProductRetouchSettings, readProductRetouchAnalysis
@@ -26,10 +27,6 @@ export function renderProductRetouchBody() {
         ${renderProductRetouchComparison()}
         <div class="product-retouch-card-empty"><span>${retouchIcon}</span><strong>产品精修</strong><small>连接或上传商品参考图</small></div>
     </div>`;
-}
-
-function imageUrl(image, assetKey) {
-    return image || (assetKey?.startsWith('media:') ? `/api/storage/assets/${encodeURIComponent(assetKey)}` : '');
 }
 
 function updatePreview(button, url) {
@@ -72,8 +69,10 @@ async function copyPrompt(documentRef, content) {
 
 export function createProductRetouchView({
     node, state, documentRef, inputDetails, run, waitForNodeRun, uploadReference, openReferencePreview,
-    openModelSettings, openNodeFailureLog, onNativeClipboardWrite = () => {}
+    openModelSettings, openNodeFailureLog, readAsset, onNativeClipboardWrite = () => {}
 }) {
+    const { assetUrl, syncPreviews } = createNodeAssetPreviews(readAsset, () => state.nodes.get(node.id) === node, refresh);
+    (node.el._cleanupFns ||= []).push(() => syncPreviews(new Set()));
     const panelId = `retouch-${++viewId}`;
     const card = node.el.querySelector('.product-retouch-card');
     const emptyCard = card.querySelector('.product-retouch-card-empty');
@@ -211,7 +210,12 @@ export function createProductRetouchView({
         const slot = slots[0];
         activeEdge = group?.connection || null;
         const validSource = groups.length === 1 && group.count === 1 && !!slot && !slot.missing;
-        const thumbnail = validSource && !group.remote ? imageUrl(group.thumbnail || slot.image, slot.assetKey) : '';
+        const missingResult = node.data.mediaIntegrity?.state === 'missing' || node.data.mediaIntegrity?.missingItems?.length > 0;
+        const pair = readProductRetouchComparison(node);
+        const sourceKey = validSource && !group.remote && !group.thumbnail && !slot.image ? slot.assetKey : undefined;
+        const resultKey = missingResult ? undefined : pair?.resultAssetKey || node.data.mediaAssetKeys?.[0];
+        syncPreviews(new Set([sourceKey, resultKey, !missingResult && pair?.originalAssetKey]));
+        const thumbnail = validSource && !group.remote ? group.thumbnail || slot.image || assetUrl(sourceKey) : '';
         const sourceMessage = !group ? '上传图片，或从画布连接'
             : !group.source ? '来源已缺失'
                 : !group.enabled ? '来源已停用'
@@ -268,11 +272,8 @@ export function createProductRetouchView({
         copyAnalysis.hidden = !prompt;
         if (latestAnalysis && !prompt && focusedAnalysisControl) analysisSummary.focus({ preventScroll: true });
 
-        const missingResult = node.data.mediaIntegrity?.state === 'missing' || node.data.mediaIntegrity?.missingItems?.length > 0;
-        const pair = readProductRetouchComparison(node);
-        const resultUrl = missingResult ? '' : imageUrl(pair ? '' : getCanonicalImageList(node)[0],
-            pair?.resultAssetKey || node.data.mediaAssetKeys?.[0]);
-        const originalUrl = resultUrl && imageUrl('', pair?.originalAssetKey);
+        const resultUrl = missingResult ? '' : (!pair && getCanonicalImageList(node)[0]) || assetUrl(resultKey);
+        const originalUrl = resultUrl && assetUrl(pair?.originalAssetKey);
         comparison.update(resultUrl, originalUrl, node.runStatus === 'completed' && previousRunStatus !== 'completed');
         previousRunStatus = node.runStatus;
         emptyCard.hidden = !!resultUrl;

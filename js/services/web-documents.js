@@ -54,7 +54,7 @@ export function applyWebAppearance(siteId) {
     } catch { /* The authoritative settings load with the session. */ }
 }
 
-function validateRecord(name, record) {
+export function validateRecord(name, record) {
     if (record === undefined) return { value: null, updatedAt: 0 };
     if (record?.version !== 1 || !Number.isSafeInteger(record.updatedAt) || record.updatedAt < 1
         || record.value === undefined) throw new Error('网页文档格式无效或版本过新');
@@ -106,9 +106,11 @@ export async function openWebDocuments(siteId, { onBlocked, onUpgradeRequested }
         }).catch(error => { throw documentError(error); });
     }
 
+    let closed = false;
     return {
         siteId,
-        close: () => db.close(),
+        get closed() { return closed; },
+        close() { closed = true; db.close(); },
         openTransaction: mode => db.transaction('documents', mode),
         read: name => access(name),
         async write(name, value, { expectedUpdatedAt, isCurrent, stage }) {

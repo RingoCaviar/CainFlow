@@ -1241,7 +1241,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const inputs = createImageInputDetail({ state, node, documentRef, updateInputConnection, openReferencePreview,
             onChange: () => refreshNode(node.id) });
         const retouch = createProductRetouchView({ node, state, documentRef, inputDetails: inputs.element,
-            run: runCurrentNode, waitForNodeRun, uploadReference: uploadRetouchReference,
+            run: runCurrentNode, waitForNodeRun, uploadReference: uploadRetouchReference, readAsset: readCommerceAsset,
             openReferencePreview, openModelSettings, openNodeFailureLog, onNativeClipboardWrite });
         form.append(retouch.element, retouch.actions);
         registerView(node, { form, fragment: documentRef.createDocumentFragment(), sections: [], inputs, retouch,

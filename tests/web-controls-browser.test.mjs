@@ -12,15 +12,20 @@ const blue = (await readFile(new URL('./fixtures/reference-blue.png', import.met
 const action = name => '#image-parameter-panel [data-commerce-action=' + name + ']';
 const ready = name => '!!document.querySelector("' + action(name) + ':not([hidden]):enabled")';
 
-test('Web settings, menu and Ctrl+F5 consistently block local-only operations', async () => {
+test('Web settings and maintenance support Ctrl+F5 and keep local services separate', async () => {
     await withSite('/preview/', async ({ evaluate, click, waitFor, send }) => {
         for (const id of ['btn-toggle-cache', 'btn-hard-reload', 'btn-factory-reset']) {
-            assert.ok(await evaluate(`document.getElementById('${id}').disabled && document.getElementById('${id}').title`));
+            assert.ok(await evaluate(`!document.getElementById('${id}').disabled`));
         }
         assert.equal(await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', {
             key: 'F5', ctrlKey: true, bubbles: true, cancelable: true
         }))`), false);
-        await waitFor('document.body.innerText.includes(document.getElementById("btn-hard-reload").title)');
+        await waitFor('location.search.includes("__hard_reload") && window.__cainflowAppReady');
+        await click('#btn-toggle-cache');
+        await waitFor('document.querySelector("#cache-sidebar").classList.contains("active")');
+        await click('#btn-clear-temporary-cache');
+        await waitFor('document.querySelector("#cache-temp-result").innerText.includes("已迁移")');
+        await click('#btn-close-cache');
         await click('#btn-settings');
         assert.equal(await evaluate('!!document.querySelector("#settings-tab-button-proxy,#btn-choose-global-dir")'), false);
         assert.equal(await evaluate('!!document.querySelector("#settings-tab-general:not([hidden]),#settings-tab-proxy:not([hidden])")'), false);
@@ -49,8 +54,7 @@ test('Web settings, menu and Ctrl+F5 consistently block local-only operations', 
         for (const section of ['settings', 'workflows']) {
             await evaluate(`(() => {
                 const input = document.getElementById('config-export-${section}');
-                if (!input.disabled || input.checked) throw Error('Local setting enabled');
-                input.checked = true;
+                if (input.disabled || !input.checked) throw Error('Missing portable section');
             })()`);
         }
         await evaluate(`HTMLAnchorElement.prototype.click = function () {
@@ -61,7 +65,8 @@ test('Web settings, menu and Ctrl+F5 consistently block local-only operations', 
         assert.deepEqual(await evaluate(`(async () => {
             const { readConfigArchive } = await import('./js/features/settings/config-archive.js');
             return [...(await readConfigArchive(await window.archive)).keys()].sort();
-        })()`), ['manifest.json', 'models/models.json', 'prompts/prompt-library.json', 'providers/providers.json']);
+        })()`), ['manifest.json', 'media/index.json', 'models/models.json', 'prompts/prompt-library.json',
+            'providers/providers.json', 'settings/settings.json', 'workflows/index.json']);
     });
 });
 
@@ -71,12 +76,19 @@ test('Web scope menu and canvas shortcut both explain an unavailable node', asyn
         await waitFor('document.activeElement?.id === "workflow-name-input"');
         await evaluate(`document.activeElement.value = '合并';
             document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));`);
-        await waitFor('document.querySelector("#toolbar-workflow-name").textContent === "合并"');
+        await waitFor('document.querySelector("#toolbar-workflow-name").textContent === "合并" && document.querySelector("#workflow-name-dialog").classList.contains("hidden")');
         await click('#canvas-add-first-node');
+        await waitFor('!!document.querySelector(".node-picker-result[data-type=ImageMerge]")');
         await click('.node-picker-result[data-type=ImageMerge]');
         await waitFor('!!document.querySelector(".canvas-run-scope-trigger:not([hidden])")');
         await click('.canvas-run-scope-trigger');
-        const message = '当前网页流程包含尚不支持的节点';
+        assert.equal(await evaluate('document.querySelector("[data-confirm-run-scope]").disabled'), false);
+        await click('.canvas-run-scope-trigger');
+        await click('#context-menu-text-nodes [data-type=ArkInference]');
+        await waitFor('!!document.querySelector(".node-ark-inference")');
+        await click('.canvas-run-scope-trigger');
+        await click('input[name=canvas-run-scope][value=all]');
+        const message = '当前网页流程包含尚不支持的节点（方舟推理）';
         await waitFor(`document.querySelector(".canvas-run-scope-summary").textContent.includes("${message}")`);
         assert.equal(await evaluate('document.querySelector("[data-confirm-run-scope]").disabled'), true);
         await click('.canvas-run-scope-trigger');

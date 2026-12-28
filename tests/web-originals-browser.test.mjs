@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as pause } from 'node:timers/promises';
 import { withSite } from './helpers/web-site.mjs';
 
-test('Web Import follows edits and revocation, retaining only a relocation hint on reload', { timeout: 60000 }, async () => {
+test('Web Import follows edits and revocation, retaining only a relocation hint for temporary files', { timeout: 60000 }, async () => {
     await withSite('/preview/', async ({ evaluate, waitFor, send, click }) => {
         await click('#canvas-add-first-node');
         await click('.node-picker-result[data-type=ImageImport]');
@@ -69,6 +69,42 @@ test('Web Import follows edits and revocation, retaining only a relocation hint 
             document.querySelector('[data-file-import-replace]').click();
         })()`);
         await waitFor(preview + ' === "fallback"');
+    });
+});
+
+test('Web restores an authorized original on reload without copying it into the workflow', async () => {
+    await withSite('/preview/', async ({ evaluate, waitFor, send, click }) => {
+        await click('#canvas-add-first-node');
+        await click('.node-picker-result[data-type=ImageImport]');
+        await waitFor('document.querySelector(".node-import")');
+        await evaluate(`(async () => {
+            const dir = await navigator.storage.getDirectory();
+            const handle = await dir.getFileHandle('persisted.md', { create: true });
+            const stream = await handle.createWritable();
+            await stream.write('first text');
+            await stream.close();
+            window.showOpenFilePicker = async () => [handle];
+            document.querySelector('.node-import .image-first-empty-action').click();
+        })()`);
+        const preview = 'document.querySelector("[data-file-import-preview]")?.value';
+        await waitFor(preview + ' === "first text"');
+        await waitFor(`(async () => {
+            const {openWebDocuments} = await import('./js/services/web-documents.js');
+            const db = await openWebDocuments(window.__cainflowRuntime.siteId);
+            const json = JSON.stringify((await db.read('session')).value || {});
+            db.close();
+            return json.includes('persisted.md') && !json.includes('first text');
+        })()`);
+        await evaluate(`(async () => {
+            window.before = true;
+            const dir = await navigator.storage.getDirectory();
+            const stream = await (await dir.getFileHandle('persisted.md')).createWritable();
+            await stream.write('new text');
+            await stream.close();
+        })()`);
+        await send('Page.reload');
+        await waitFor('!window.before && window.__cainflowAppReady');
+        await waitFor(preview + ' === "new text"');
     });
 });
 

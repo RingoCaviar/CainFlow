@@ -1,9 +1,12 @@
+import { enterSite } from '../services/web-maintenance.js';
+import { initWebMaintenance } from '../features/ui/web-maintenance.js';
 import { loadBuiltInProtocols } from '../features/execution/protocols/index.js';
 import { createWebAssetKit } from '../services/web-asset-kit.js';
 import { createWebOccupancy } from '../features/workflow/web-occupancy.js';
 import { webExecution } from './web-execution.js';
 import { createWebBlueprintStore } from '../services/web-blueprints.js';
 import { createWebHistory } from '../services/web-history.js';
+import { createWebArchive } from '../services/web-archive.js';
 import { createWebWorkflows } from '../services/web-workflows.js';
 import { DocumentStorage } from '../services/storage-documents.js';
 import { applyWebAppearance, openOriginalsDirectory, openWebDocuments } from '../services/web-documents.js';
@@ -27,23 +30,13 @@ async function mountCanvas(shellPath) {
     document.documentElement.dataset.canvasLoadState = 'loading';
     document.documentElement.style.setProperty('--app-version', JSON.stringify(APP_VERSION_NUMBER));
     content.querySelectorAll('[data-app-version-text]').forEach(label => { label.textContent = APP_VERSION; });
-    const unavailable = {
-        'btn-toggle-cache': '网页缓存受浏览器管理，暂不支持在此清理。',
-        'btn-hard-reload': '网页端不提供强制刷新，请先保存修改，再使用浏览器刷新。',
-        'btn-factory-reset': '恢复出厂设置仅适用于本机应用。'
-    };
-    for (const [id, reason] of Object.entries(unavailable)) {
-        const button = content.getElementById(id);
-        if (!button) continue;
-        button.disabled = true;
-        button.title = reason;
-    }
     content.getElementById('toolbar-workflow-name').textContent = '网页草稿';
     content.getElementById('toolbar-workflow-status').textContent = '保存在此浏览器';
     document.body.append(content);
 }
 
 export async function startWeb(runtime, shellPath) {
+    await enterSite(runtime.siteId);
     applyWebAppearance(runtime.siteId);
     const documents = await openWebDocuments(runtime.siteId, {
         onBlocked() {
@@ -81,6 +74,9 @@ async function openEditor(runtime, shellPath, documents) {
     await initializeCainFlowApp({
         assetKit: createWebAssetKit(documents, media, history),
         runtime: Object.freeze({ ...runtime, execution: webExecution,
+            get documentsClosed() { return documents.closed; },
+            initMaintenance: ui => initWebMaintenance({ ...ui, documents, media }),
+            archive: createWebArchive({ documents, workflowServices, media, historyDirectory }),
             originalsDirectory,
             async verifyOriginalsDirectory() {
                 const directory = await openOriginalsDirectory(runtime.siteId);
@@ -90,9 +86,12 @@ async function openEditor(runtime, shellPath, documents) {
         diskStorage,
         blueprintStore: createWebBlueprintStore(documents),
         workflowServices,
-        createMediaStorage: () => ({
+        createMediaStorage: getState => ({
             ...media,
-            ...history
+            ...history,
+            saveHistoryEntry: data => history.saveHistoryEntry({
+                ...data, usePromptFilename: getState().imageSaveUsePromptFilename === true
+            })
         }),
         createOccupancy: createWebOccupancy(access, workflowServices)
     });

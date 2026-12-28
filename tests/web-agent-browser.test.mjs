@@ -59,7 +59,7 @@ async function switchToOther(app) {
     await open(app);
 }
 
-test('Web Agent restores only the active workflow conversation and rejects native capabilities', async t => withSite('/preview/', async app => {
+test('Web Agent restores the active conversation and imports only user-confirmed originals without a desktop bridge', async t => withSite('/preview/', async app => {
     const { evaluate, click, waitFor, send } = app;
     const calls = await provider(t, app);
     await open(app);
@@ -81,12 +81,85 @@ test('Web Agent restores only the active workflow conversation and rejects nativ
     await open(app);
     await waitFor(log + '.includes("工作流独有回复")');
     await evaluate('window.__cainflowDesktop={chooseAgentImages(){window.nativeCalled=true;}}');
-    await chat(app, '导入本机原图');
-    await waitFor('document.body.innerText.includes("请在画布中选择原文件")');
-    assert.equal(await evaluate('!!window.nativeCalled'), false);
+    await evaluate(`window.showOpenFilePicker = async ({multiple}) => {
+        if (!multiple) throw Error('multiple required');
+        const dir = await navigator.storage.getDirectory();
+        return Promise.all(['first.png','second.png'].map(async name => {
+            const handle = await dir.getFileHandle(name, { create:true });
+            const writer = await handle.createWritable();
+            await writer.write(Uint8Array.from(atob('${png}'), c => c.charCodeAt(0)));
+            await writer.close();
+            return handle;
+        }));
+    }`);
+    const pick = async () => {
+        await chat(app, '导入本机原图');
+        await waitFor('document.querySelector("#app-action-dialog .btn-primary")?.textContent==="选择图片"');
+        await click('#app-action-dialog .btn-primary');
+        await waitFor('document.querySelector("#app-action-dialog .btn-primary")?.textContent==="按此顺序导入"');
+        assert.match(await evaluate('document.querySelector("#app-action-dialog").textContent'), /Image.*first\.png.*second\.png/s);
+    };
+    await pick();
+    await click('#app-action-dialog .btn-secondary');
+    await waitFor(log + '.includes("已取消导入")');
     assert.equal(await evaluate('document.querySelectorAll("#nodes-layer .node").length'), 0);
+    await pick();
+    await click('#app-action-dialog .btn-primary');
+    await waitFor(log + '.includes("已导入 2 张本机原图")');
+    await waitFor('document.querySelectorAll("[data-file-import-name]").length===2');
+    assert.deepEqual(await evaluate('[...document.querySelectorAll("[data-file-import-name]")].map(e=>e.textContent)'), ['first.png','second.png']);
+    await chat(app, '撤销');
+    await waitFor(log + '.includes("已撤销上一步画布操作")');
+    await waitFor('document.querySelectorAll("#nodes-layer .node").length===0');
+    assert.equal(await evaluate('!!window.nativeCalled'), false);
+    await chat(app, '重做');
+    await waitFor(log + '.includes("已重做上一步画布操作")');
+    await evaluate('window.oldPage=true');
+    await send('Page.reload');
+    await waitFor('!window.oldPage && window.__cainflowAppReady && document.querySelectorAll("[data-file-import-name]").length===2');
+    await waitFor('[...document.querySelectorAll("[data-file-import-recover]")].every(e=>e.hidden)');
     assert.equal(calls.length, 1);
 }));
+
+test('Web Agent needs a click to load public search pixels and never sends credentials or follows redirects', async () => {
+    await withSite('/preview/', async ({ evaluate, waitFor, click }) => {
+        await evaluate(`(async () => {
+            const { createAgentWebImageReader } = await import('./js/features/prompt-agent/prompt-agent-web-image.js');
+            const { renderAgentSearch } = await import('./js/features/prompt-agent/prompt-agent-search-ui.js');
+            window.pixelRequests = [];
+            window.readPixel = createAgentWebImageReader({ direct:true, fetchRef: async (url, init) => {
+                pixelRequests.push([url,init.credentials,init.mode,init.redirect,init.referrerPolicy,!!init.headers]);
+                if (url.endsWith('/cors')) throw TypeError('blocked');
+                if (url.endsWith('/huge')) return new Response('x', {headers:{'content-type':'image/png','content-length':'25000000'}});
+                if (url.endsWith('/html')) return new Response('<svg>', {headers:{'content-type':'text/html'}});
+                return new Response(Uint8Array.from(atob('${png}'), c => c.charCodeAt(0)), {headers:{'content-type':'image/png'}});
+            }});
+            const container = document.createElement('div');
+            document.body.appendChild(container);
+            renderAgentSearch({documentRef:document, container, body:document.createElement('div'), text:'图片', isCurrent:()=>true,
+                search:{ searched:true, kind:'images', images:[{ id:'p', title:'pixel',
+                    imageUrl:'https://cdn.example.com/pixel', pageUrl:'https://www.example.com/page' }] },
+                readImage:readPixel, preview:([image])=>window.pixelPreview=image,
+                importImage:async image=>window.addedPixel=await readPixel(image.imageUrl) });
+        })()`);
+        for (const url of ['https://localhost/a', 'https://127.0.0.1/a', 'https://0x7f000001/a',
+            'https://[::1]/a', 'https://lan.internal/a', 'https://me:pass@host.example.com/a', 'file:///a', 'http://host.example.com/a']) {
+            assert.equal(await evaluate(`readPixel(${JSON.stringify(url)}).then(()=>false,()=>true)`), true);
+        }
+        assert.deepEqual(await evaluate('pixelRequests'), []);
+        await click('.prompt-agent-search-image > button');
+        await waitFor('document.querySelector(".prompt-agent-search-image img").naturalWidth>0');
+        await click('.prompt-agent-search-image .prompt-agent-actions button');
+        await click('.prompt-agent-search-image .prompt-agent-actions button:last-child');
+        await waitFor('window.addedPixel && window.addedPixel===window.pixelPreview');
+        assert.equal(await evaluate('addedPixel'), 'data:image/png;base64,' + png);
+        assert.deepEqual(await evaluate('pixelRequests'), [['https://cdn.example.com/pixel','omit','cors','error','no-referrer',false]]);
+        for (const name of ['html','huge','cors']) {
+            const message = await evaluate(`readPixel("https://cdn.example.com/${name}").then(()=>'',e=>e.message)`);
+            assert.match(message, name === 'cors' ? /跨域/ : /无效/);
+        }
+    });
+});
 
 test('Agent and manual runs share scoped originals, history and delivery', async t => withSite('/', async app => {
     const {evaluate, waitFor} = app;

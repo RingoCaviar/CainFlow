@@ -408,7 +408,7 @@ function renderImageImportBody(id, restoreData) {
     const hasLocalImage = !!rd.imageData;
     const hasUrlImage = importMode === 'url' && !!imageUrl;
     const originalFileHint = isWebPage()
-        ? (globalThis.showOpenFilePicker ? '随原件更新，刷新后请重选' : '文件更改或刷新后请重选')
+        ? (globalThis.showOpenFilePicker ? '随原件更新，授权失效后请重选' : '文件更改或刷新后请重选')
         : '随本地原件更新';
 
     return `
@@ -1293,7 +1293,9 @@ ${escapeHtml(delimiter)}</textarea>
 
 function renderImageSaveBody(id, restoreData, hasGlobalSaveDirHandle) {
     const rd = restoreData || {};
-    const showWarning = !hasGlobalSaveDirHandle;
+    // Web generation always keeps site originals. Copying into an authorized
+    // directory is configured independently of legacy Save nodes.
+    const showWarning = !hasGlobalSaveDirHandle && !isWebPage();
     const imageList = normalizeRestoreImageList(rd.imageList ?? rd.images ?? rd.imageData);
     const totalCount = Math.max(imageList.length, Math.max(0, parseInt(rd.imageCount || '0', 10) || 0));
     const previewIndex = Math.max(0, parseInt(rd.imagePreviewIndex || '0', 10) || 0);

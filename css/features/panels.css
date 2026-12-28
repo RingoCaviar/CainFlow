@@ -980,6 +980,9 @@ body.workflow-sidebar-resizing * {
     line-height: 1.4;
 }
 
+.cache-cleanup-row .btn[hidden] { display: none; }
+.cache-cleanup-row .cache-restore-file { grid-column: 2 / -1; justify-self: start; }
+
 .cache-cleanup-row .btn:disabled {
     cursor: default;
 }

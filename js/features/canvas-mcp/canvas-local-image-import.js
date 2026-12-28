@@ -2,21 +2,22 @@ import { normalizeCanvasPlan } from '../prompt-agent/prompt-agent-canvas-plan.js
 import { normalizeFileImport } from '../workflow/file-import.js';
 
 // Registration IDs travel only from the local picker callback, never from tool arguments.
-export function createLocalImageImporter({ canvasAdapter, selectedImages, persist, desktop = () => globalThis.__cainflowDesktop }) {
+export function createLocalImageImporter({ canvasAdapter, selectedImages, pickWebImages, persist, desktop = () => globalThis.__cainflowDesktop }) {
     return async function importLocalImages({ selectionId }, { context, isCurrent }) {
         const { workflowId } = context;
-        const native = selectedImages ? null : desktop();
-        if (!selectedImages) {
-            if (selectionId !== undefined) throw new Error('内置 Agent 必须重新选择本机原图。');
+        const native = selectedImages || pickWebImages ? null : desktop();
+        if (!selectedImages && selectionId !== undefined) throw new Error('内置 Agent 必须重新选择本机原图。');
+        if (!selectedImages && !pickWebImages) {
             if (!native?.chooseAgentImages) throw new Error('请在 CainFlow 桌面版选择本机原图，或将图片拖到画布。');
             selectionId = (await native.chooseAgentImages(workflowId))?.selectionId;
         }
-        if (typeof selectionId !== 'string' || !/^[a-f0-9]{48}$/.test(selectionId)) throw new Error('请重新选择本机原图。');
+        if (!pickWebImages && (typeof selectionId !== 'string' || !/^[a-f0-9]{48}$/.test(selectionId))) throw new Error('请重新选择本机原图。');
         const check = () => {
             if (!isCurrent() || canvasAdapter.context().workflowId !== workflowId) throw new Error('画布已变化，请重新选择原图。');
         };
         check();
-        const items = await (selectedImages ? selectedImages() : native.stageAgentImages(workflowId, selectionId));
+        const selection = await pickWebImages?.(workflowId, check);
+        const items = selection ? selection.items : await (selectedImages ? selectedImages() : native.stageAgentImages(workflowId, selectionId));
         let committed = false;
         try {
             check();
@@ -32,7 +33,8 @@ export function createLocalImageImporter({ canvasAdapter, selectedImages, persis
             const result = await canvasAdapter.apply(plan, '', undefined, isCurrent, {
                 stagedImports,
                 persist: async () => {
-                    await native.verifyAgentImages(selectionId);
+                    if (selection) await selection.verify();
+                    else await native.verifyAgentImages(selectionId);
                     check();
                     const saved = await persist();
                     committed = saved === true || saved?.committed === true || saved?.publicationUnknown === true;
@@ -44,6 +46,7 @@ export function createLocalImageImporter({ canvasAdapter, selectedImages, persis
                 referenceId: item.fileImport.id, nodeId: result.bindings[id]
             })) };
         } finally {
+            if (selection) await selection.finish(committed);
             if (native) await native.finishAgentImages(selectionId, committed);
         }
     };
