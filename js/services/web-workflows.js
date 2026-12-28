@@ -2,6 +2,7 @@
 import { collectWorkflowMediaOwnerLists } from '../features/media/workflow-media-ownership-commit.js';
 import { createWebWorkflowAccess } from './web-workflow-access.js';
 import { createWebMedia } from './web-media.js';
+import { createWebSnapshots } from './web-snapshots.js';
 
 const catalogueKey = 'workflow-catalogue';
 const graphKey = id => 'workflow:' + id;
@@ -129,7 +130,22 @@ export function createWebWorkflows(documents) {
         });
     }
 
+    const snapshots = createWebSnapshots({ transact, read, access,
+        async derive(catalogue, store, name, document) {
+            const workflowId = crypto.randomUUID();
+            const graph = { ...document, workflowId, mediaOwnershipRevision: 1,
+                mediaOwnershipStorageEpoch: catalogue.storageEpoch };
+            const entry = { workflowId, name, revision: 1 };
+            catalogue.entries.push(entry);
+            checkGraph(graph, entry, catalogue.storageEpoch);
+            await ownership.publish(store, graph);
+            store.add({ version: 1, value: graph }, graphKey(workflowId));
+            return { workflowId, name };
+        }
+    });
+
     const workflowServices = {
+        snapshotRequest: snapshots.request,
         fetchWorkflows,
         fetchWorkflowEntries: () => inspect(({ entries, folders }) => ({
             workflows: entries.map(entry => entry.name), folders
@@ -158,6 +174,7 @@ export function createWebWorkflows(documents) {
             await access.guardRemoval(store, id);
             store.delete(graphKey(id));
             ownership.remove(store, id);
+            snapshots.remove(store, id);
             catalogue.entries.splice(catalogue.entries.indexOf(entry), 1);
             return true;
         }),
@@ -192,6 +209,7 @@ export function createWebWorkflows(documents) {
                     requireState(expectedWorkflowIds?.[entry.name] === entry.workflowId, '文件夹内容已变化');
                     store.delete(graphKey(entry.workflowId));
                     ownership.remove(store, entry.workflowId);
+                    snapshots.remove(store, entry.workflowId);
                     deleted.push(entry.name);
                     return false;
                 }

@@ -1,4 +1,5 @@
 import { collectWorkflowMediaOwnerLists } from '../features/media/workflow-media-ownership-commit.js';
+import { createWebUndo } from './web-undo.js';
 
 const intentPrefix = 'media-intent:';
 const ownersKey = id => 'media-owners:' + id;
@@ -38,6 +39,7 @@ function validate(record) {
 // All mutations take the same IndexedDB transaction as the workflow catalogue.
 // File I/O happens outside it, between intent registration and publication.
 export function createWebMedia({ siteId, inspect, transact, read }) {
+    const undo = createWebUndo(siteId);
     const write = action => transact('readwrite', action);
     const lookup = (store, key) => read(store, key).then(validate);
     const withWriter = (id, recover, action) => {
@@ -198,7 +200,45 @@ export function createWebMedia({ siteId, inspect, transact, read }) {
         });
     }
 
+    // Explicit, one-asset cleanup only. Never sweep the file system. A draft,
+    // interrupted write, snapshot or any other consumer vetoes deletion in
+    // the same transaction as the index removal. Retain uncertain files.
+    async function removeUnusedMediaAsset(key) {
+        if (!validKey(key)) return false;
+        return undo.whenUnprotected(key, async () => {
+            const directory = await cacheDirectory(siteId);
+            const removed = await write(async (_, store) => {
+                const asset = await lookup(store, key);
+                if (!asset || (asset.path && (!directory || !/^[a-f0-9-]{36}$/.test(asset.path)))) return;
+                const retained = await new Promise((resolve, reject) => {
+                    const cursor = store.openCursor();
+                    cursor.onerror = () => reject(cursor.error);
+                    cursor.onsuccess = () => {
+                        const row = cursor.result;
+                        if (!row) return resolve(false);
+                        // A future document format may use a different index.
+                        // Never interpret unrecognised records as proof of non-use.
+                        try {
+                            if (row.key !== key && !String(row.key).startsWith('editor:')
+                                && (row.value?.version !== 1 || JSON.stringify(row.value).includes(key)
+                                || (asset.path && row.value?.path === asset.path))) return resolve(true);
+                        } catch { return resolve(true); }
+                        row.continue();
+                    };
+                });
+                if (retained) return;
+                store.delete(key);
+                return asset;
+            });
+            if (!removed) return false;
+            // Published paths are unique and never reused, even for reimports.
+            if (removed.path) await directory.removeEntry(removed.path);
+            return true;
+        });
+    }
+
     const media = {
+        undoProtection: undo.protection, removeUnusedMediaAsset,
         recover, getImageAssetBlob, getImageAsset,
         getImageAssetList: async key => [await getImageAsset(key)].filter(Boolean),
         mediaAssetExists: async key => !!await getImageAssetBlob(key),

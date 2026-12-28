@@ -2,7 +2,7 @@ import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 import { confirmAction } from '../ui/app-dialogs.js';
 
 export function createWorkflowSnapshotController({ getDocument, getWorkflowId, isRunning, restore, onDerived, showToast,
-    documentRef = document, fetchRef = fetch }) {
+    documentRef = document, fetchRef = fetch, snapshotRequest }) {
     const el = id => documentRef.getElementById(id);
     const modal = el('workflow-snapshots-modal');
     const list = el('workflow-snapshot-list');
@@ -11,6 +11,7 @@ export function createWorkflowSnapshotController({ getDocument, getWorkflowId, i
     let busy = false;
 
     async function request(action, args = {}, sourceId = workflowId) {
+        if (snapshotRequest) return snapshotRequest(action, args, sourceId);
         const response = await fetchRef('/api/workflow-snapshots', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ action, workflowId: sourceId, ...args })

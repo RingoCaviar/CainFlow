@@ -801,7 +801,7 @@ export function createSessionManagerApi({
         await restoreGraphWithMedia(snapshot, intent, saveOptions);
         let persistence;
         try {
-            persistence = await persistHistoryTransition({ strictRevision });
+            persistence = await persistHistoryTransition({ strictRevision }, originalSnapshot);
         } catch (error) {
             console.warn('History transition could not be saved:', error);
         }

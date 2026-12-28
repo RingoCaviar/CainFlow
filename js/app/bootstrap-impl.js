@@ -72,7 +72,7 @@ import { findNearbyNodePosition, findViewportNodePosition, nodeBounds, setNodePo
 import { createSessionManagerApi } from '../features/persistence/session-manager.js';
 import { flushSessionToDisk } from '../features/persistence/flush-session-to-disk.js';
 import { installSessionPersistenceOnExit } from '../features/persistence/session-persistence-lifecycle.js';
-import { createBrowserUndoMediaProtection, createUndoMediaProtection } from '../features/persistence/undo-media-protection.js';
+import { createBrowserUndoMediaProtection } from '../features/persistence/undo-media-protection.js';
 import { createDesktopExit } from '../features/persistence/desktop-exit.js';
 import { createClipboardControllerApi } from '../features/ui/clipboard-controller.js';
 import { createGlobalInteractionsApi } from '../features/ui/global-interactions.js';
@@ -329,6 +329,7 @@ const {
     getImageAsset,
     getImageAssetList,
     mediaAssetExists,
+    undoProtection,
     deleteImageAsset,
     deleteImageImportAsset,
     clearImageAssets,
@@ -1696,11 +1697,7 @@ async function redo() {
 
 function getRuntimeSnapshotMediaProtection() {
     registry.runtimeSnapshotMediaProtection ||= web
-        ? createUndoMediaProtection({
-            // Empty snapshots have no server-side owner to release.
-            request: async () => {},
-            requestSync: () => { throw new Error('当前网页版本不支持媒体撤销保护'); }
-        })
+        ? undoProtection
         : createBrowserUndoMediaProtection(error => showToast(error.message, 'error'));
     return registry.runtimeSnapshotMediaProtection;
 }
@@ -1776,10 +1773,19 @@ function getSessionManagerApi() {
             updatePortStyles,
             onConnectionsChanged: () => handleNodeGraphChanged(),
             restoreGroupsAndNotes: (groups, notes) => getCanvasOrgApi().loadGroupsAndNotes(groups, notes),
-            // Ordinary Web history edits already entered the same three-second
-            // queue as canvas edits through onBeforeSave. Keep strict writes immediate.
-            persistHistoryTransition: options => web && !options.strictRevision
-                ? true : workflowManagerApi?.persistActiveHistoryTransition?.(options),
+            persistHistoryTransition: async (options, consumed) => {
+                if (web && !options.strictRevision) {
+                    // Ordinary changes keep their three-second debounce. Transfer
+                    // a protected record to durable ownership before releasing it.
+                    if (!consumed || !undoProtection.hasMedia(consumed)) return true;
+                    if (!workflowManagerApi.getActiveWorkflowId()) {
+                        if (!getSessionManagerApi().flushSave()) return false;
+                        await diskStorage.waitForKey('nodeflow_ai_state');
+                        return true;
+                    }
+                }
+                return workflowManagerApi?.persistActiveHistoryTransition?.(options);
+            },
             getWorkflowSnapshot: () => workflowManagerApi?.workflowDesk?.snapshot?.()
                 || Object.freeze({ active: null, open: Object.freeze([]) }),
             removeMediaReference,
@@ -2840,6 +2846,7 @@ function initFeatureModules() {
         helpPanelApi.initHelpPanel();
         getPromptLibraryApi().initPromptLibrary();
         getBlueprintApi().init();
+        initWorkflowSnapshots();
         return;
     }
     settingsFeature.initSettingsFeature();
@@ -2848,7 +2855,14 @@ function initFeatureModules() {
     workflowManagerApi.initWorkflow();
     getPromptLibraryApi().initPromptLibrary();
     getBlueprintApi().init();
+    initWorkflowSnapshots();
+    promptAgentController.init();
+    uiFeature.initCache();
+}
+
+function initWorkflowSnapshots() {
     registry.workflowSnapshotApi = createWorkflowSnapshotController({
+        snapshotRequest: workflowServices?.snapshotRequest,
         getDocument: () => workflowManagerApi.getActiveWorkflowSnapshot(),
         getWorkflowId: () => workflowManagerApi.getActiveWorkflowId(),
         isRunning: () => workflowManagerApi.isActiveWorkflowRunning() || state.isRunStarting || state.runningNodeIds?.size,
@@ -2857,8 +2871,6 @@ function initFeatureModules() {
         onDerived: () => workflowManagerApi.refreshWorkflowList(),
         showToast
     });
-    promptAgentController.init();
-    uiFeature.initCache();
 }
 
 // ===== 通用工具 =====
