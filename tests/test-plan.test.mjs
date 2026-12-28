@@ -323,12 +323,27 @@ test('browser queue fills a free slot before a slow file ends and preserves file
     const directory = mkdtempSync(join(tmpdir(), 'cainflow-test-queue-'));
     try {
         const events = join(directory, 'events.jsonl');
-        const files = [500, 20, 20].map((duration, index) => {
+        // Coordinate actual starts instead of assuming Windows can launch another Node process in 500 ms.
+        const files = [0, 1, 2].map(index => {
             const file = join(directory, `case-${index}.test.mjs`);
-            writeFileSync(file, `import test from 'node:test';import assert from 'node:assert/strict';import{appendFileSync}from'node:fs';
+            writeFileSync(file, `import test from 'node:test';
+                import assert from 'node:assert/strict';
+                import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+                import { setTimeout as delay } from 'node:timers/promises';
                 assert.equal(globalThis.queueIsolation,undefined);globalThis.queueIsolation=true;
-                const event=kind=>appendFileSync(${JSON.stringify(events)},JSON.stringify({kind,index:${index}})+'\\n');
-                test('case ${index}',async()=>{event('start');await new Promise(r=>setTimeout(r,${duration}));event('end');});`);
+                const events = ${JSON.stringify(events)};
+                const index = ${index};
+                const event = kind => appendFileSync(events, JSON.stringify({kind, index}) + '\\n');
+                test('case ${index}', { timeout: 30000 }, async t => {
+                    event('start');
+                    writeFileSync(events + '.' + index, '');
+                    // Let case 1 free its slot only once case 0 is active. Case 2 must then start alongside case 0.
+                    const waitFor = [2, 0, null][index];
+                    while (waitFor !== null && !existsSync(events + '.' + waitFor)) {
+                        await delay(10, undefined, { signal: t.signal });
+                    }
+                    event('end');
+                });`);
             return file;
         });
         const progress = join(directory, 'progress.json');
@@ -336,8 +351,10 @@ test('browser queue fills a free slot before a slow file ends and preserves file
         execFileSync(process.execPath, ['scripts/run-browser-tests.mjs', '--concurrency', '2', '--progress-report', progress],
             { cwd: root, env: { ...process.env, NODE_TEST_CONTEXT: undefined }, input: JSON.stringify(files), encoding: 'utf8' });
         const records = readFileSync(events, 'utf8').trim().split('\n').map(line => JSON.parse(line));
-        assert.ok(records.findIndex(event => event.kind === 'start' && event.index === 2)
-            < records.findIndex(event => event.kind === 'end' && event.index === 0));
+        const position = (kind, index) => records.findIndex(event => event.kind === kind && event.index === index);
+        assert.equal(records.length, 6);
+        assert.ok(position('end', 1) < position('start', 2));
+        assert.ok(position('start', 2) < position('end', 0));
         let active = 0, maximum = 0;
         for (const event of records) { active += event.kind === 'start' ? 1 : -1; maximum = Math.max(maximum, active); }
         assert.equal(maximum, 2);
