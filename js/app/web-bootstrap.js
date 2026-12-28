@@ -27,8 +27,7 @@ async function mountCanvas(shellPath) {
     document.documentElement.dataset.canvasLoadState = 'loading';
     document.documentElement.style.setProperty('--app-version', JSON.stringify(APP_VERSION_NUMBER));
     content.querySelectorAll('[data-app-version-text]').forEach(label => { label.textContent = APP_VERSION; });
-    const unavailable = ['btn-prompt-agent', 'btn-toggle-cache',
-        'btn-hard-reload', 'canvas-open-agent'];
+    const unavailable = ['btn-toggle-cache', 'btn-hard-reload'];
     for (const id of unavailable) {
         const button = content.getElementById(id);
         if (!button) continue;

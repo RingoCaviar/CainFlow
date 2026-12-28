@@ -1525,7 +1525,9 @@ const promptAgentResultPersistence = createPromptAgentResultPersistence({
         if (workflowManagerApi.getActiveWorkflowId() === workflowId) registry.promptAgentController?.refreshResults(runId);
     }
 });
-const readAgentWebImage = createAgentWebImageReader();
+const readAgentWebImage = web
+    ? async () => { throw new Error('网页版无法代理读取网络图片，请选择已授权的画布图片。'); }
+    : createAgentWebImageReader();
 const captureAgentRequestConfig = (modelId) => {
     const providers = (state.providers || []).map(({ apikey, ...provider }) => provider);
     const models = getAvailablePromptAgentModels(state.models || [], providers);
@@ -1580,7 +1582,9 @@ const cainflowAppActions = createCainflowAppActions({
     snapshotApi: () => registry.workflowSnapshotApi.automation,
     assetKitApi: () => ({ list: args => assetKitRequest('list', args),
         insert: (id, targetId, isCurrent) => insertAssetKit([id], undefined, targetId, isCurrent) }),
-    importLocalImages: createLocalImageImporter({
+    importLocalImages: web ? async () => {
+        throw new Error('请在画布中选择原文件，再授权 Agent 使用对应节点。');
+    } : createLocalImageImporter({
         canvasAdapter: promptAgentCanvasAdapter,
         persist: () => workflowManagerApi.persistActiveHistoryTransition({ strictRevision: true })
     }),
@@ -1630,6 +1634,7 @@ const promptAgentController = createPromptAgentController({
     captureRequestConfig: captureAgentRequestConfig,
     readWebImage: readAgentWebImage,
     referenceSource: createPromptAgentReferenceSource({
+        descriptionStorage: web ? diskStorage : undefined,
         state, nodeAdapter: promptAgentNodeAdapter, getHistoryMetadata, getHistoryEntry, getImageAsset, readWebImage: readAgentWebImage,
         getWorkflowId: () => workflowManagerApi.getActiveWorkflowId(),
         discardImportNode: id => removeNode(id, { onlyId: true, skipHistory: true, showToast: false, notifyReferences: false }),
@@ -1661,6 +1666,7 @@ const promptAgentController = createPromptAgentController({
         const { model, models, imageModels, providers, providerId, workflowId } = request.config || captureAgentRequestConfig(request.modelId);
         return createPromptAgentModelReply({
             ...request,
+            transport: runtime?.execution?.chatTransport,
             model, models, imageModels, providers, providerId, workflowId,
             recordRequest: record => getRequestStatisticsApi().recordRequest(record),
             getCanvasImage: getImageAsset,
@@ -1670,6 +1676,7 @@ const promptAgentController = createPromptAgentController({
         const { model, providers, providerId, workflowId } = request.config || captureAgentRequestConfig(request.modelId);
         return createPromptAgentCompaction({
             ...request,
+            transport: runtime?.execution?.chatTransport,
             model,
             providers, providerId, workflowId,
             recordRequest: record => getRequestStatisticsApi().recordRequest(record),
@@ -2863,6 +2870,7 @@ function initFeatureModules() {
         getPromptLibraryApi().initPromptLibrary();
         getBlueprintApi().init();
         initWorkflowSnapshots();
+        promptAgentController.init();
         return;
     }
     settingsFeature.initSettingsFeature();

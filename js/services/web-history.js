@@ -1,4 +1,4 @@
-import { blobToDataUrl, dataUrlToBlob, createThumbnail, createVideoThumbnail } from './storage-disk.js';
+import { createHistoryImageList, blobToDataUrl, dataUrlToBlob, createThumbnail, createVideoThumbnail } from './storage-disk.js';
 
 const extensions = new Map([
     ['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp'], ['image/gif', 'gif'],
@@ -156,6 +156,8 @@ export function createWebHistory(directory, documents, { writable = true } = {})
     }
 
     async function lookup(id, fileVersion) {
+        // Agent references and drag data carry the public integer ID as text.
+        if (typeof id === 'string' && /^[1-9]\d*$/.test(id)) id = Number(id);
         if (!refs.has(id)) await scan();
         const ref = refs.get(id);
         const info = ref && await describe(ref);
@@ -194,6 +196,7 @@ export function createWebHistory(directory, documents, { writable = true } = {})
 
     const getHistoryMetadata = async options => (await getHistoryPage(options)).items;
     return {
+        listHistoryImages: createHistoryImageList(getHistoryPage),
         saveHistoryEntry, getHistoryPage, getHistoryMetadata, getHistoryEntry, deleteHistoryEntry,
         createThumbnail, createVideoThumbnail,
         getHistoryCount: async () => (await getHistoryPage()).count,

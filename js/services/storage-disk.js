@@ -281,6 +281,28 @@ function createVideoThumbnail(videoSource, size = 256, seed = '') {
     });
 }
 
+export function createHistoryImageList(getHistoryPage) {
+    return async function listHistoryImages({ id, offset = 0, limit = 20 } = {}) {
+        if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 40
+            || (id !== undefined && (!Number.isSafeInteger(id) || id === 0))) throw new Error('历史图片读取参数无效');
+        const page = await getHistoryPage({ id, offset, limit, imagesOnly: true, includeThumbs: false, thumbnailUrls: true, throwOnError: true });
+        const text = (value, max) => typeof value === 'string' ? value.slice(0, max) : '';
+        const items = page.items.map(item => ({
+            id: item.id,
+            fileVersion: item.fileVersion,
+            note: text(item.note, 160),
+            prompt: text(item.prompt, 1000),
+            model: text(item.model, 200),
+            timestamp: Number.isFinite(item.timestamp) ? item.timestamp : null,
+            filename: text(item.relativePath?.split(/[\\/]/).at(-1), 240),
+            nodeId: text(item.nodeId, 200),
+            generationDurationSeconds: Number.isFinite(item.generationDurationSeconds ?? item.generationDuration)
+                ? (item.generationDurationSeconds ?? item.generationDuration) : null
+        }));
+        return { items, total: page.count, nextOffset: page.nextOffset !== undefined ? page.nextOffset : (offset + items.length < page.count ? offset + items.length : null) };
+    };
+}
+
 export function createDiskStorageApi(getState) {
     const pendingMediaCancellationsKey = 'cainflow_pending_media_operation_cancellations';
     function readPendingMediaCancellations() {
@@ -515,25 +537,7 @@ export function createDiskStorageApi(getState) {
     }
     async function getHistoryMetadata(options = {}) { return (await getHistoryPage(options)).items; }
 
-    async function listHistoryImages({ id, offset = 0, limit = 20 } = {}) {
-        if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 40
-            || (id !== undefined && (!Number.isSafeInteger(id) || id === 0))) throw new Error('历史图片读取参数无效');
-        const page = await getHistoryPage({ id, offset, limit, imagesOnly: true, includeThumbs: false, thumbnailUrls: true, throwOnError: true });
-        const text = (value, max) => typeof value === 'string' ? value.slice(0, max) : '';
-        const items = page.items.map(item => ({
-            id: item.id,
-            fileVersion: item.fileVersion,
-            note: text(item.note, 160),
-            prompt: text(item.prompt, 1000),
-            model: text(item.model, 200),
-            timestamp: Number.isFinite(item.timestamp) ? item.timestamp : null,
-            filename: text(item.relativePath?.split(/[\\/]/).at(-1), 240),
-            nodeId: text(item.nodeId, 200),
-            generationDurationSeconds: Number.isFinite(item.generationDurationSeconds ?? item.generationDuration)
-                ? (item.generationDurationSeconds ?? item.generationDuration) : null
-        }));
-        return { items, total: page.count, nextOffset: page.nextOffset !== undefined ? page.nextOffset : (offset + items.length < page.count ? offset + items.length : null) };
-    }
+    const listHistoryImages = createHistoryImageList(getHistoryPage);
 
     async function annotateHistoryImage({ id, fileVersion, note }, { isCurrent = () => true } = {}) {
         if (!Number.isSafeInteger(id) || id === 0) throw new Error('历史图片 ID 无效');

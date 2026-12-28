@@ -2052,9 +2052,21 @@ export function createWorkflowRuntimeManager({
             syncRuntimeNodeSnapshot(context, nodeId, { applyToCanvas: false });
             const projected = syncVisibleNodeResult({ workflowId, workflowName }, nodeId, context);
             if (commitMediaTask && mediaTransport?.direct && ['VideoGenerate', 'ImageGenerate'].includes(runtimeNode?.type)) {
-                // A page may reload as soon as downstream media is visible. Do not
-                // leave the task identity or its published asset in the debounce queue.
-                return projected.then(async () => {
+                const projections = [projected];
+                // Web can reload before the preview's own plan step runs. Commit only
+                // in-scope consumers that already received this generation's asset keys.
+                const keys = runtimeNode.type === 'ImageGenerate' && runtimeNode.data?.mediaAssetKeys;
+                if (keys?.length) for (const { from, to } of runtimeState.connections) {
+                    if (from.nodeId !== nodeId || from.port !== 'image' || to.port !== 'image'
+                        || !context.activePlanNodeIds.has(to.nodeId)) continue;
+                    const target = runtimeState.nodes.get(to.nodeId);
+                    if (!['ImagePreview', 'ImageSave'].includes(target?.type)) continue;
+                    const forwarded = target.data?.mediaAssetKeys;
+                    if (keys.length !== forwarded?.length || keys.some((key, i) => key !== forwarded[i])) continue;
+                    syncRuntimeNodeSnapshot(context, target.id, { applyToCanvas: false });
+                    projections.push(syncVisibleNodeResult({ workflowId, workflowName }, target.id, context));
+                }
+                return Promise.all(projections).then(async () => {
                     const saved = await getWorkflowManagerApi().flushAutosave([workflowId]);
                     if (saved.results.some(item => item.status !== 'committed')) {
                         throw new Error('媒体任务未能写入工作流。请保留当前页面并重试保存，避免重复提交。');

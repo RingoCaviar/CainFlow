@@ -6,11 +6,11 @@ import { setImageDescription } from '../execution/reference-image-description.js
 export function createPromptAgentReferenceSource({
     state, nodeAdapter, getHistoryMetadata, getHistoryEntry, getImageAsset, createImportNode,
     discardImportNode, getWorkflowId = () => state.activeWorkflowId,
-    loadImageData, readWebImage, scheduleSave = () => {}
+    loadImageData, readWebImage, descriptionStorage, scheduleSave = () => {}
 }) {
     const descriptionStorageKey = 'cainflow.agent-history-image-descriptions';
     const readDescriptions = () => {
-        try { return JSON.parse(globalThis.localStorage?.getItem(descriptionStorageKey) || '{}') || {}; }
+        try { return JSON.parse((descriptionStorage ?? globalThis.localStorage)?.getItem(descriptionStorageKey) || '{}') || {}; }
         catch { return {}; }
     };
     const saveDescription = (candidate, description) => {
@@ -19,7 +19,7 @@ export function createPromptAgentReferenceSource({
         const value = String(description || '').trim().slice(0, 2000);
         if (value) descriptions[candidate.historyId] = value;
         else delete descriptions[candidate.historyId];
-        try { globalThis.localStorage?.setItem(descriptionStorageKey, JSON.stringify(descriptions)); }
+        try { (descriptionStorage ?? globalThis.localStorage)?.setItem(descriptionStorageKey, JSON.stringify(descriptions)); }
         catch { /* Browser storage can be unavailable; the current candidate still keeps the edit. */ }
     };
     const assetKey = node => node?.imageImportAssetKey || node?.data?.imageImportAssetKey || '';
