@@ -333,6 +333,8 @@
     "tests/bootstrap-readiness.test.mjs": {"tier": "fast", "groups": ["ui"]},
     "tests/web-build.test.mjs": {"tier":"fast","groups":["tooling"],"sources":["scripts/build-web.mjs"]},
     "tests/web-build-browser.test.mjs": {"tier":"browser","groups":["ui","update"],"sources":["scripts/build-web.mjs","js/services/web-documents.js","web.html","js/app/web-config.js","js/app/web-bootstrap.js"]},
+    "tests/workflow-package.test.mjs": {"tier": "fast", "groups": ["workflow", "media"], "sources": ["js/features/workflow/workflow-package.js", "js/features/workflow/workflow-json.js", "js/features/media/workflow-media-ownership-commit.js"]},
+    "tests/workflow-package-browser.test.mjs": {"tier": "browser", "groups": ["workflow", "media"], "sources": ["js/features/workflow/workflow-package.js", "js/features/workflow/workflow-package-actions.js", "js/features/workflow/workflow-manager.js", "js/app/bootstrap-impl.js", "js/services/web-media.js", "js/services/storage-disk.js", "tests/helpers/web-site.mjs"]},
     "tests/workflow-json.test.mjs": {"tier": "fast", "groups": ["workflow"], "sources": ["js/features/workflow/workflow-json.js", "js/features/workflow/file-import.js"]},
     "tests/workflow-json-browser.test.mjs": {"tier": "browser", "groups": ["workflow"], "sources": ["js/features/workflow/workflow-json.js", "js/features/workflow/workflow-manager.js", "js/features/persistence/project-io.js", "js/app/bootstrap/project-io-bootstrap.js", "js/app/bootstrap-impl.js", "js/nodes/node-lifecycle.js", "js/nodes/node-serializer.js"]},
     "tests/web-runtime-browser.test.mjs": {"tier": "browser", "groups": ["ui"], "sources": ["web.html", "js/app/web-config.js", "tests/fixtures/web-runtime.html"]},

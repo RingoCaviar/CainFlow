@@ -2,6 +2,7 @@
  * 全局命令面板（Ctrl+K / Cmd+K）与画布快速跳转。
  * 复用节点别名词表、表面协调器模态层、画布聚焦定位与工作流管理器。
  */
+import { packageActions } from '../workflow/workflow-package-actions.js';
 import { getNodeSearchAliases, listNodeDefinitions } from '../../nodes/registry.js';
 import {
     canEnableNodeBypass,
@@ -573,6 +574,10 @@ export function createCommandPalette({
                 shortcut: 'Ctrl+O',
                 run: () => importWorkflow?.()
             },
+            ...packageActions.map(({ id, title, alias }) => ({
+                id: 'action:' + id, category: 'action', title, aliases: [alias],
+                run: () => documentRef.getElementById('btn-' + id)?.click()
+            })),
             {
                 id: 'action:open-history',
                 category: 'action',

@@ -2604,6 +2604,7 @@ const workflowManagerApi = createWorkflowManagerApi({
     recordMediaWorkflowRevision,
     replaceMediaOwnerReferenceList,
     putMediaAsset,
+    getImageAssetBlob: indexedDbApi.getImageAssetBlob,
     getImageAsset,
     getImageAssetList,
     mediaAssetExists,

@@ -29,11 +29,15 @@ test('palette opens real panels and workflow file actions', { timeout: 45000 }, 
             await app.evaluate(`document.querySelector('[data-command-id="action:${command}"]').click()`);
         }
         await app.evaluate(`document.addEventListener('click', e => {
-            if (e.target.matches('#import-file, a[download]')) {
+            if (e.target.matches('#import-file, #workflow-package-file, a[download]')) {
                 e.preventDefault();
                 window.fileAction = e.target.download || e.target.id;
             }
         }, true)`);
+        await run('import-package', '导入项目包');
+        assert.equal(await app.evaluate('window.fileAction'), 'workflow-package-file');
+        await run('export-package', '导出当前项目包');
+        await app.waitFor("window.fileAction?.endsWith('.cainflow')");
         await run('import-workflow', '导入工作流');
         assert.equal(await app.evaluate('window.fileAction'), 'import-file');
         await run('export-workflow', '导出当前工作流');

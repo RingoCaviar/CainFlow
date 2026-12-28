@@ -3,6 +3,8 @@ import { beginCanvasLoad } from '../ui/canvas-load-state.js';
 import { getNodeMediaOperationId } from '../media/workflow-media-operation.js';
 import { createWorkflowAutosave } from './workflow-autosave.js';
 import { createWorkflowOccupancy } from './workflow-occupancy.js';
+import { bindPackageActions } from './workflow-package-actions.js';
+import { stageProjectMedia } from './workflow-package.js';
 import { shareWorkflowJson } from './workflow-json.js';
 /**
  * 负责工作流文件管理，包括列表渲染、保存、加载、删除与校验提示。
@@ -102,6 +104,7 @@ export function createWorkflowManagerApi({
     recordMediaWorkflowRevision = async () => false,
     replaceMediaOwnerReferenceList = async () => null,
     putMediaAsset = async () => null,
+    getImageAssetBlob,
     getImageAsset = async () => null,
     getImageAssetList = async () => [],
     mediaAssetExists = async () => true,
@@ -3618,7 +3621,11 @@ export function createWorkflowManagerApi({
             || state.isRunStarting || state.dragging || state.resizing;
     }
 
-    async function createEmptyWorkflow({ name, isCurrent = () => true } = {}) {
+    function createEmptyWorkflow(options) {
+        return createWorkflowDocument(options);
+    }
+
+    async function createWorkflowDocument({ name, isCurrent = () => true } = {}, project) {
         const requestedName = typeof name === 'string' ? name.trim() : '';
         if (name !== undefined && (!requestedName || requestedName.length > 120
             || /[\\/:*?"<>|\x00-\x1F\x7F]|\.$/.test(requestedName)
@@ -3650,26 +3657,30 @@ export function createWorkflowManagerApi({
             source = await protectSourceBeforeCreation(getActiveWorkflowTab(), persisted, attempt);
             if (creatingEmptyWorkflow !== attempt || !canContinue()) throw new Error('画布状态已变化，请重新发起操作。');
             attempt.saving = true;
-            const data = getNewWorkflowData({ inheritCurrentCanvas: false });
+            const data = project ? migrateLegacyWorkflowData(structuredClone(project.graph))
+                : getNewWorkflowData({ inheritCurrentCanvas: false });
             const workflowId = ensureWorkflowDocumentIdentity({ data }, createWorkflowId);
-            const saved = await saveWorkflowToFile(label, data, {
+            const commit = () => saveWorkflowToFile(label, data, {
                 returnOutcome: true, createOnly: true, isCurrent: canContinue
             });
+            const saved = project ? await stageProjectMedia({ graph: data, assets: project.assets },
+                { putMediaAsset, removeMediaReference }, commit) : await commit();
+            const kind = project ? '项目工作流' : '空白工作流';
             if (!saved.documentPersisted) {
                 if (saved.publicationUnknown) {
                     void renderWorkflowList();
-                    throw new Error(`空白工作流「${label}」写入结果待确认，请先核对工作流列表。`);
+                    throw new Error(`${kind}「${label}」写入结果待确认，请先核对工作流列表。`);
                 }
                 if (saved.status === 409) throw new Error('工作流名称或存储状态已变化，请重新发起操作。');
                 if (!canContinue()) throw new Error('画布状态已变化，请重新发起操作。');
-                throw new Error('保存空白工作流失败，请稍后重试。');
+                throw new Error(`保存${kind}失败，请稍后重试。`);
             }
-            // A background edit or a storage change may arrive while publishing the blank file.
+            // A background edit or a storage change may arrive while publishing the new file.
             const protectionFailure = source && canContinue() ? await source.verify().then(() => null, error => error) : null;
             if (protectionFailure || !canContinue() || !await openWorkflow(label, { isCurrent: canContinue, expectedWorkflowId: workflowId })) {
                 void renderWorkflowList();
                 const detail = protectionFailure?.message || '';
-                throw Object.assign(new Error(`${detail}空白工作流「${label}」已保存，请从工作流列表打开。`), {
+                throw Object.assign(new Error(`${detail}${kind}「${label}」已保存，请从工作流列表打开。`), {
                     createdWorkflow: { name: label, workflowId }
                 });
             }
@@ -3679,12 +3690,16 @@ export function createWorkflowManagerApi({
         }
     }
 
-    async function createNewWorkflow() {
+    function createNewWorkflow() {
+        return promptNewWorkflow();
+    }
+
+    async function promptNewWorkflow(project) {
         const sourceId = getActiveWorkflowId();
         let activated = false;
-        await requestWorkflowName('新建工作流', '', async (name, isCurrent) => {
+        await requestWorkflowName(project ? '导入项目包为新工作流' : '新建工作流', '', async (name, isCurrent) => {
             try {
-                await createEmptyWorkflow({ name, isCurrent: () => isCurrent() && sourceId === getActiveWorkflowId() });
+                await createWorkflowDocument({ name, isCurrent: () => isCurrent() && sourceId === getActiveWorkflowId() }, project);
                 activated = true;
             } catch (error) {
                 if (!error.createdWorkflow) throw error;
@@ -3724,6 +3739,14 @@ export function createWorkflowManagerApi({
         const btnNewFolder = documentRef.getElementById('btn-new-workflow-folder');
         const btnCloseOther = documentRef.getElementById('btn-close-other-workflows');
         const headerMore = documentRef.getElementById('workflow-header-more');
+        bindPackageActions({
+            menu: headerMore?.querySelector?.('.workflow-header-menu'), documentRef, windowRef, showToast,
+            getImageAssetBlob, createFromPackage: promptNewWorkflow,
+            exportSource: () => ({
+                name: getSafeWorkflowFileName(getActiveWorkflowTab()?.name),
+                graph: stripInlineImagesFromWorkflowData(getWorkflowPayload())
+            })
+        });
         const closeHeaderMore = () => { if (headerMore) headerMore.open = false; };
         headerMore?.addEventListener('click', (event) => {
             if (event.target.closest('button')) closeHeaderMore();
