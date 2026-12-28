@@ -1,5 +1,12 @@
 const SETTINGS_ENDPOINT = '/api/canvas-mcp/settings';
 
+const adapterNotes = {
+    updated: '画布 MCP 适配器已更新。请重载正在运行的 MCP 客户端，刷新工具列表。',
+    dependencies_changed: '画布 MCP 依赖版本要求已变更。请在客户端的 Python 环境中运行下方安装命令，然后重载 MCP 客户端。',
+    repair: '适配器更新失败。请检查数据目录写入权限和磁盘空间，再点击“复制客户端配置”重试。仍失败时请修复 CainFlow 安装。',
+    self_managed: '自管安装请手动更新适配器和依赖，然后重载 MCP 客户端。'
+};
+
 export const canvasMcpSettingsCard = `
     <div class="api-config-card general-settings-card" data-settings-card="canvas-mcp">
         <div class="card-header"><h3>画布 MCP</h3></div>
@@ -17,11 +24,12 @@ export const canvasMcpSettingsCard = `
                 <p class="general-settings-mcp-note" id="canvas-mcp-status" role="status"></p>
                 <button class="btn btn-secondary btn-sm general-settings-mcp-action" type="button" id="btn-retry-canvas-mcp-status" hidden>重新读取状态</button>
                 <div id="canvas-mcp-connection-guide" hidden>
-                    <p class="general-settings-mcp-note" id="canvas-mcp-connection-unavailable" hidden>未找到 stdio 客户端脚本。请从 CainFlow 源码目录运行客户端适配器。</p>
+                    <p class="general-settings-mcp-note" id="canvas-mcp-adapter-note" role="status" hidden></p>
+                    <p class="general-settings-mcp-note" id="canvas-mcp-connection-unavailable" hidden>无法读取 stdio 适配器或依赖清单。请修复 CainFlow 安装，或从源码目录运行客户端适配器。</p>
                     <div id="canvas-mcp-connection-steps" class="general-settings-mcp-guide" hidden>
                         <button class="btn btn-secondary btn-sm general-settings-mcp-action" type="button" id="btn-copy-canvas-mcp-config" disabled>复制客户端配置</button>
                         <details id="canvas-mcp-install" hidden>
-                            <summary>复制后，首次使用时安装依赖</summary>
+                            <summary>首次使用或更新依赖时运行安装命令</summary>
                             <p class="general-settings-mcp-note">需要 Python 3.11 或更高版本。在终端运行下面的命令（Windows 使用 PowerShell）。</p>
                             <code id="canvas-mcp-install-command"></code>
                         </details>
@@ -60,6 +68,8 @@ export function createCanvasMcpSettings({ fetchImpl = globalThis.fetch, windowRe
                 : error || (enabled ? '已开启' : '已关闭'));
         view.retry.hidden = !local || !topLevel || !error || Boolean(status) || Boolean(pending);
         view.guide.hidden = !enabled;
+        view.adapterNote.textContent = adapterNotes[status?.adapterStatus] || '';
+        view.adapterNote.hidden = !enabled || !view.adapterNote.textContent;
         view.steps.hidden = !stdioAvailable;
         view.unavailable.hidden = stdioAvailable;
         view.install.hidden = !installCommand;
@@ -147,6 +157,7 @@ export function createCanvasMcpSettings({ fetchImpl = globalThis.fetch, windowRe
         } finally {
             pending = '';
             render();
+            if (status?.adapterStatus === 'repair') void sync('status');
         }
     }
 
@@ -156,6 +167,7 @@ export function createCanvasMcpSettings({ fetchImpl = globalThis.fetch, windowRe
             view = {
                 toggle: get('setting-canvas-mcp-enabled'), status: get('canvas-mcp-status'),
                 retry: get('btn-retry-canvas-mcp-status'), guide: get('canvas-mcp-connection-guide'),
+                adapterNote: get('canvas-mcp-adapter-note'),
                 unavailable: get('canvas-mcp-connection-unavailable'), steps: get('canvas-mcp-connection-steps'),
                 install: get('canvas-mcp-install'), installCommand: get('canvas-mcp-install-command'),
                 desktopPortNote: get('canvas-mcp-desktop-port-note'),

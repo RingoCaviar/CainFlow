@@ -2,6 +2,29 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { withAppBrowser } from './helpers/app-browser.mjs';
 
+test('desktop MCP settings show adapter reload, dependency and repair instructions', { timeout: 30000 }, async () => {
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false }, async ({ evaluate, waitFor }) => {
+        await evaluate(`document.getElementById('btn-settings').click();
+            document.getElementById('settings-tab-button-general').click();
+            document.getElementById('general-settings-category-canvas').click();`);
+        const note = "document.getElementById('canvas-mcp-adapter-note')";
+        const toggle = "document.getElementById('setting-canvas-mcp-enabled')";
+        await waitFor(`${note}?.checkVisibility() && ${note}.textContent.includes('重载正在运行')`);
+        for (const [state, hint] of [['dependencies_changed', '安装命令'], ['repair', '写入权限']]) {
+            await evaluate(`${toggle}.click()`);
+            await waitFor(`!${toggle}.disabled && ${note}.hidden`);
+            await evaluate(`window.adapterState = '${state}'; ${toggle}.click()`);
+            await waitFor(`${note}.checkVisibility() && ${note}.textContent.includes('${hint}')`);
+        }
+    }, { initScript: `
+        const liveFetch = window.fetch.bind(window);
+        window.fetch = (url, options) => url === '/api/canvas-mcp/settings'
+            ? Promise.resolve(Response.json({ enabled: JSON.parse(options.body).enabled ?? true,
+                adapterStatus: window.adapterState || 'updated', stdioAvailable: true, installCommand: 'pip install' }))
+            : liveFetch(url, options);`
+    });
+});
+
 test('an older backend shows MCP restart guidance and retry reads the updated status', { timeout: 30000 }, async () => {
     await withAppBrowser({ autoCheckUpdatesOnLoad: false }, async ({ evaluate, waitFor }) => {
         await evaluate(`document.getElementById('btn-settings').click();
@@ -62,6 +85,7 @@ test('canvas settings enable MCP, copy the local client configuration and turn a
                 && !document.getElementById('canvas-mcp-connection-guide').hidden
                 && !document.getElementById('btn-copy-canvas-mcp-config').disabled`);
             assert.match(await evaluate("document.getElementById('canvas-mcp-connection-guide').textContent"), /mcpServers/);
+            assert.match(await evaluate("document.getElementById('canvas-mcp-adapter-note').textContent"), /自管安装/);
             assert.match(await evaluate("document.getElementById('canvas-mcp-connection-guide').textContent"), /列出 CainFlow 已保存的工作流/);
             assert.deepEqual(await evaluate('window.copiedMcpConfigs'), []);
 
