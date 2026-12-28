@@ -2254,6 +2254,7 @@ function getNodeLifecycleApi() {
             nodesLayer,
             generateId,
             getImageAsset,
+            getImageAssetBlob: indexedDbApi.getImageAssetBlob,
             getImageAssetList,
             persistInlineImageImport: (id, data) => loadImageData(id, data),
             saveWorkflowImportMediaAsset,

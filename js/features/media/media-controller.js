@@ -1,4 +1,4 @@
-import { originalPicker } from '../workflow/web-original-files.js';
+import { isWebPage, originalPicker } from '../workflow/web-original-files.js';
 import { prependMenuIcon } from '../ui/context-menu-icons.js';
 import { getMimeFromDataUri, resolveSaveFilename } from '../../core/save-filename.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
@@ -59,6 +59,7 @@ import {
 } from './utils/image-validation-utils.js';
 
 export function getVideoPreviewSource(video) {
+    if (video?.managedCopy && video.url?.startsWith('blob:')) return video.url;
     const assetKey = String(video?.assetKey || '').trim();
     return assetKey ? `/api/storage/assets/${encodeURIComponent(assetKey)}` :
         /^\/api\/storage\/assets\//.test(video?.url || '') || isOriginalFileUrl(video?.url) ? video.url : '';
@@ -1338,7 +1339,7 @@ export function createMediaControllerApi({
     async function syncImageImportSourceState(nodeId, options = {}) {
         const { refreshDependents = false } = options;
         const node = getNodeById(nodeId);
-        if (!node || node.type !== 'ImageImport' || node.importMode === 'original') return null;
+        if (!node || node.type !== 'ImageImport' || node.importMode === 'original' || node.data?.videoAssetKey) return null;
 
         node.data = node.data || {};
         node.importMode = node.importMode === 'url' ? 'url' : 'upload';
@@ -2619,7 +2620,7 @@ export function createMediaControllerApi({
                 const node = getNodeById(id);
                 if (!modeInput || !node) return;
                 const nextMode = btn.dataset.mode || 'upload';
-                if (node.importMode === 'original') {
+                if (node.importMode === 'original' || node.data?.videoAssetKey) {
                     const editingDraft = nextMode === 'url';
                     if (editingDraft === Boolean(node.editingImportUrl)) return;
                     node.editingImportUrl = editingDraft;
@@ -2663,7 +2664,13 @@ export function createMediaControllerApi({
             openImagePicker();
         });
         fileInput.addEventListener('change', (e) => {
-            if (e.target.files[0]) loadImageFile(id, e.target.files[0]);
+            const file = e.target.files[0];
+            if (!file) return;
+            if (file.type.startsWith('video/') && isWebPage(documentRef.defaultView)) {
+                const write = importVideoCopy(id, file).catch(() => showToast('视频副本保存失败，原内容已保留。请重试。', 'error'));
+                pendingImageImportWrites.add(write);
+                void write.finally(() => pendingImageImportWrites.delete(write));
+            } else loadImageFile(id, file);
         });
         dropZone.addEventListener('dragover', (e) => {
             e.preventDefault();
@@ -2802,6 +2809,23 @@ export function createMediaControllerApi({
         });
     }
 
+    async function importVideoCopy(id, file) {
+        const node = getNodeById(id);
+        if (!node || isNodeRunning(id)) return;
+        const workflowId = getActiveWorkflowId();
+        const token = node.imageImportWriteToken = (node.imageImportWriteToken || 0) + 1;
+        const asset = await saveWorkflowImportMediaAsset(file, workflowId, id);
+        if (!asset?.asset_key) throw new Error('视频副本保存失败');
+        const isCurrentDraft = () => getNodeById(id) === node && node.imageImportWriteToken === token
+            && workflowId === getActiveWorkflowId();
+        if (!isCurrentDraft() || !await node.changeFromOriginalFile('upload', { videoAssetKey: asset.asset_key, isCurrentDraft })) {
+            await cancelWorkflowNodeMediaOperation?.(workflowId, id, asset.mediaOperationId);
+            return;
+        }
+        rememberWorkflowMediaOperation(node, [asset]);
+        scheduleSave();
+    }
+
     function loadImageFile(nodeId, file) {
         if (isNodeRunning(nodeId)) {
             showToast('节点正在运行，暂不能修改图片', 'warning');
@@ -2834,11 +2858,15 @@ export function createMediaControllerApi({
                 node.data ||= {};
                 node.data.image = data;
             };
-            if (node.importMode === 'original') {
-                await persistImageImportData(nodeId, node, data, async () => {
-                    if (node.originalSourceVersion !== originalSourceVersion || !await node.changeFromOriginalFile?.('upload')) return false;
-                    publish();
-                });
+            if (node.importMode === 'original' || node.data?.videoAssetKey || isWebPage(documentRef.defaultView)) {
+                try {
+                    await persistImageImportData(nodeId, node, data, async () => {
+                        if (node.originalSourceVersion !== originalSourceVersion || !await node.changeFromOriginalFile?.('upload')) return false;
+                        publish();
+                    });
+                } catch {
+                    showToast('图片副本保存失败，请重试。', 'error');
+                }
                 return;
             }
             if (node.imageImportAssetKey || node.data?.imageImportAssetKey || node.mediaAssetKeys?.length || node.data?.mediaAssetKeys?.length) pushHistory();

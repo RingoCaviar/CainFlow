@@ -61,6 +61,7 @@ export async function startWeb(runtime, shellPath) {
 
 async function openEditor(runtime, shellPath, documents) {
     const { workflowServices, media, access } = createWebWorkflows(documents);
+    await media.recover();
     const diskStorage = new DocumentStorage(access.sessionDocuments);
     await diskStorage.hydrate();
     await mountCanvas(shellPath);
@@ -73,11 +74,8 @@ async function openEditor(runtime, shellPath, documents) {
         workflowServices,
         createMediaStorage: () => ({
             ...media,
-            getImageAsset: async () => null,
-            getImageAssetList: async () => [],
             getHistoryMetadata: async () => [],
-            getHistoryEntry: async () => null,
-            mediaAssetExists: async () => false
+            getHistoryEntry: async () => null
         }),
         createOccupancy: createWebOccupancy(access, workflowServices)
     });

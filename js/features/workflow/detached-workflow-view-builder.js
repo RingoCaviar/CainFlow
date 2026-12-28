@@ -177,6 +177,9 @@ export function createDetachedWorkflowViewBuilder({
                 if (status !== 'committed') return false;
                 entry.nodes = Array.from(visibleNodesLayer.childNodes || []);
                 entry.activated = true;
+                if (previous?.state.nodes !== entry.state.nodes) {
+                    previous?.state.nodes?.forEach(node => node.releaseVideoPreview?.());
+                }
                 if (previous?.entry?.released && previous.entry !== entry) {
                     disposeEntry(previous.entry);
                 }

@@ -1,6 +1,7 @@
 // Keep paths in a small catalogue. Moving a folder never rewrites its graphs.
 import { collectWorkflowMediaOwnerLists } from '../features/media/workflow-media-ownership-commit.js';
 import { createWebWorkflowAccess } from './web-workflow-access.js';
+import { createWebMedia } from './web-media.js';
 
 const catalogueKey = 'workflow-catalogue';
 const graphKey = id => 'workflow:' + id;
@@ -98,6 +99,8 @@ export function createWebWorkflows(documents) {
         .catch(error => ({ ok: false, status: error.status || 503, message: error.message }));
 
     const access = createWebWorkflowAccess({ inspect, transact, read, readGraph, documents });
+    const ownership = createWebMedia({ siteId: documents.siteId, inspect, transact, read });
+    const { media } = ownership;
 
     function saveWorkflowToFile(name, data, { createOnly, expectedMediaOwnershipRevision, expectedStorageEpoch }) {
         return update(async (catalogue, store) => {
@@ -117,6 +120,7 @@ export function createWebWorkflows(documents) {
                 catalogue.entries.push({ name, workflowId, revision });
             }
             checkGraph(data, { workflowId, revision }, catalogue.storageEpoch);
+            await ownership.publish(store, data);
             const record = { version: 1, value: data };
             if (entry) store.put(record, graphKey(workflowId));
             else store.add(record, graphKey(workflowId));
@@ -138,7 +142,8 @@ export function createWebWorkflows(documents) {
             return {
                 workflowId: graph.workflowId, documentRevision: graph.mediaOwnershipRevision,
                 storageEpoch: graph.mediaOwnershipStorageEpoch,
-                protected: collectWorkflowMediaOwnerLists(graph).every(owner => !owner.assetKeys.length)
+                protected: await media.recordMediaWorkflowRevision(graph.workflowId, graph.mediaOwnershipRevision,
+                    graph.mediaOwnershipStorageEpoch, collectWorkflowMediaOwnerLists(graph))
             };
         },
         renameWorkflowFile: (name, next) => update(catalogue => {
@@ -152,6 +157,7 @@ export function createWebWorkflows(documents) {
             requireState(entry && entry.workflowId === id, '工作流已变化，请刷新列表');
             await access.guardRemoval(store, id);
             store.delete(graphKey(id));
+            ownership.remove(store, id);
             catalogue.entries.splice(catalogue.entries.indexOf(entry), 1);
             return true;
         }),
@@ -185,6 +191,7 @@ export function createWebWorkflows(documents) {
                 if (deleteContents) {
                     requireState(expectedWorkflowIds?.[entry.name] === entry.workflowId, '文件夹内容已变化');
                     store.delete(graphKey(entry.workflowId));
+                    ownership.remove(store, entry.workflowId);
                     deleted.push(entry.name);
                     return false;
                 }
@@ -197,16 +204,5 @@ export function createWebWorkflows(documents) {
         })
     };
 
-    // An empty media set is fully represented by the committed graph. Until
-    // managed media is available, never acknowledge ownership of real assets.
-    const media = {
-        getStorageSafetyStatus: () => inspect(({ storageEpoch }) => ({ storageEpoch })),
-        recordMediaWorkflowRevision: (id, revision, epoch, owners) => inspect(({ storageEpoch, entries }) =>
-            storageEpoch === epoch && entries.some(entry => entry.workflowId === id && entry.revision === revision)
-            && owners.every(owner => !owner.assetKeys.length)),
-        replaceMediaOwnerReferenceList: async ({ nextAssetKeys }) =>
-            nextAssetKeys.length ? { status: 'rejected', reason: 'missing-asset' } : { status: 'committed' },
-        releaseWorkflowMediaAssets: async id => inspect(({ entries }) => !entries.some(entry => entry.workflowId === id))
-    };
     return { workflowServices, media, access };
 }

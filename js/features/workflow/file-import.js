@@ -219,6 +219,13 @@ export function stripOriginalFileCopies(node, data) {
     if (isOriginalFileUrl(node.data?.video?.url)) delete data.video;
     if (Array.isArray(data.videos)) data.videos = data.videos.filter(video => !isOriginalFileUrl(video?.url));
     if (isOriginalFileUrl(data.videoUrl)) delete data.videoUrl;
+    // Forwarded video copies may temporarily share the source's page URL.
+    for (const video of [data.video, ...(Array.isArray(data.videos) ? data.videos : [])]) {
+        if (!video?.assetKey || !video.url?.startsWith('blob:')) continue;
+        delete video.url;
+        delete video.managedCopy;
+    }
+    if (data.videoAssetKey && data.videoUrl?.startsWith('blob:')) delete data.videoUrl;
     return data;
 }
 
@@ -227,7 +234,7 @@ export function isOriginalFileUrl(value) {
         || (isWebPage() && value.startsWith('blob:') && value.includes('#cainflow-original?')));
 }
 
-export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, onReplace, onStatus, onPreviewChanged, onImageChanged }) {
+export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, onReplace, onStatus, onPreviewChanged, onImageChanged, getImageAssetBlob }) {
     const surface = node.el.querySelector('.original-file-preview');
     const summary = node.el.querySelector('.original-file-summary');
     const preview = node.el.querySelector('[data-file-import-preview]');
@@ -287,6 +294,19 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
     let openError = '';
     let textPreviewError = '';
     let currentReference;
+    let copyKey;
+    let copyUrl;
+    const releaseCopy = () => {
+        copyKey = null;
+        if (!copyUrl) return;
+        URL.revokeObjectURL(copyUrl);
+        copyUrl = null;
+        if (node.data?.video?.managedCopy) delete node.data.video;
+        video.removeAttribute('src');
+        video.load();
+    };
+    (node.el._cleanupFns ||= []).push(releaseCopy);
+    node.releaseVideoPreview = releaseCopy;
     const resetPreview = fileImport => {
         updateReferenceImage('');
         version = undefined;
@@ -315,6 +335,30 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
     };
     const refresh = async () => {
         if (!isCurrent()) return;
+        const key = node.data?.videoAssetKey;
+        if (key && !isOriginalFileImport(node)) {
+            if (key === copyKey) return;
+            releaseCopy();
+            resetPreview(null);
+            currentReference = undefined;
+            copyKey = key;
+            const blob = await getImageAssetBlob?.(key).catch(() => null);
+            if (!isCurrent() || key !== copyKey || key !== node.data.videoAssetKey) return;
+            const ready = blob?.type.startsWith('video/');
+            surface.hidden = video.hidden = !ready;
+            summary.hidden = status.hidden = !!ready;
+            status.textContent = ready ? '' : '视频副本不可用，请重新导入。';
+            name.hidden = true;
+            node.el.dataset.originalFilePreview = ready ? 'video' : 'summary';
+            if (ready) {
+                copyUrl = URL.createObjectURL(blob);
+                node.data.video = { assetKey: key, url: copyUrl, managedCopy: true };
+                video.src = copyUrl;
+            }
+            onPreviewChanged?.();
+            return;
+        }
+        if (copyKey) releaseCopy();
         if (!isOriginalFileImport(node)) {
             if (currentReference !== undefined || node.el.dataset.originalFilePreview) {
                 resetPreview(null);

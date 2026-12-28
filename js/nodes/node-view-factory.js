@@ -157,6 +157,9 @@ function getTextMergeInputPorts(restoreData = {}) {
 }
 
 export function getDynamicNodePorts(type, direction, restoreData) {
+    if (direction === 'outputs' && type === 'ImageImport' && restoreData?.videoAssetKey) {
+        return [{ name: 'video', type: 'video', label: '视频输出' }];
+    }
     if (direction === 'outputs' && isOriginalFileImport({ ...restoreData, type })) {
         return fileImportOutputs(restoreData?.fileImport ?? restoreData?.data?.fileImport);
     }
@@ -433,10 +436,10 @@ function renderImageImportBody(id, restoreData) {
             </button>
             <button type="button" class="select-file-btn image-import-action" data-image-import-copy hidden
                     aria-labelledby="${id}-copy-label" aria-describedby="${id}-copy-hint">
-                <span class="image-import-action-label" id="${id}-copy-label">导入图片副本</span>
+                <span class="image-import-action-label" id="${id}-copy-label">${isWebPage() ? '导入图片或视频副本' : '导入图片副本'}</span>
                 <span class="image-import-action-hint" id="${id}-copy-hint">原件移走后仍可用</span>
             </button>
-            <input type="file" accept="image/*" id="${id}-file" style="display:none" />
+            <input type="file" accept="${isWebPage() ? 'image/*,video/*' : 'image/*'}" id="${id}-file" style="display:none" />
             <div class="original-file-import">
                 <div class="file-drop-zone original-file-preview" hidden>
                     <textarea class="text-node-editor" data-file-import-preview aria-label="原文件内容" placeholder="原文件为空" readonly hidden></textarea>

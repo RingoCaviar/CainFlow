@@ -106,6 +106,7 @@ export async function openWebDocuments(siteId, { onBlocked, onUpgradeRequested }
     }
 
     return {
+        siteId,
         close: () => db.close(),
         openTransaction: mode => db.transaction('documents', mode),
         read: name => access(name),

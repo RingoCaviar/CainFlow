@@ -324,6 +324,7 @@ export function serializeRuntimeNode(node, doc) {
         serialized.importMode = 'original';
         serialized.fileImport = reference ? { ...reference } : null;
     } else if (node.type === 'ImageImport') {
+        if (node.data?.videoAssetKey) serialized.videoAssetKey = node.data.videoAssetKey;
         serialized.importMode = readElementControlValue(doc, `${node.id}-import-mode`, node.importMode || 'upload');
         serialized.imageUrl = readElementControlValue(doc, `${node.id}-url-input`, node.imageUrl || '');
         serialized.imageImportAssetKey = imageImportAssetKey;

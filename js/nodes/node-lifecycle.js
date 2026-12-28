@@ -61,6 +61,7 @@ export function createNodeLifecycleApi({
     generateId,
     getActiveWorkflowId = () => state.activeWorkflowId || '',
     getImageAsset,
+    getImageAssetBlob,
     getImageAssetList = async () => [],
     persistInlineImageImport = null,
     rememberRemovedNodeMedia = () => {},
@@ -1279,12 +1280,13 @@ export function createNodeLifecycleApi({
         const canChange = workflowId => isCurrent() && getActiveWorkflowId() === workflowId
             && !state.runningNodeIds?.has(id) && nodeData.enabled !== false && !nodeData.isClone;
         let changing = false;
-        async function changeSource(candidate, mode, workflowId = getActiveWorkflowId(), { imageUrl, isCurrentDraft, withinCanvasBatch = false, mediaAssetKeys = [] } = {}) {
+        async function changeSource(candidate, mode, workflowId = getActiveWorkflowId(), { imageUrl, isCurrentDraft, withinCanvasBatch = false, mediaAssetKeys = [], videoAssetKey } = {}) {
             const canApply = () => canChange(workflowId) && (!isCurrentDraft || isCurrentDraft());
             if (!canApply() || changing) return false;
             changing = true;
             try {
-                const nextPorts = candidate ? fileImportOutputs(candidate) : nodeConfigs[IMPORT_NODE_TYPE].outputs;
+                const nextPorts = videoAssetKey ? [{ name: 'video', type: 'video', label: '视频输出' }]
+                    : candidate ? fileImportOutputs(candidate) : nodeConfigs[IMPORT_NODE_TYPE].outputs;
                 const [nextPort] = nextPorts;
                 const keepsOutput = edge => nextPorts.some(port => port.name === edge.from.port && port.type === edge.type);
                 const sourceNode = { ...nodeData, fileImport: candidate, importMode: mode };
@@ -1329,13 +1331,15 @@ export function createNodeLifecycleApi({
                     conflicts = currentConflicts;
                 }
                 if (!withinCanvasBatch) pushHistory();
-                if (candidate) nodeData.prepareOriginalFileImport?.();
+                if (candidate || videoAssetKey) nodeData.prepareOriginalFileImport?.();
+                if (videoAssetKey) nodeData.data.videoAssetKey = videoAssetKey;
+                else delete nodeData.data.videoAssetKey;
                 nodeData.fileImport = candidate;
                 if (mediaAssetKeys.length) nodeData.data.mediaAssetKeys = mediaAssetKeys.slice();
                 nodeData.importMode = mode;
                 if (mode === 'url' && imageUrl) nodeData.imageUrl = imageUrl;
                 nodeData.syncImportMode?.();
-                el.classList.toggle('node-file-import', mode === 'original');
+                el.classList.toggle('node-file-import', mode === 'original' || !!videoAssetKey);
                 el.querySelector('.node-outputs-section').outerHTML = renderPorts(id, nextPorts, 'output');
                 bindPorts(el.querySelector('.node-outputs-section'));
                 const conflictsSet = new Set(conflicts);
@@ -1358,7 +1362,7 @@ export function createNodeLifecycleApi({
         }
         nodeData.replaceOriginalFile = (candidate, workflowId, options) => changeSource(candidate, 'original', workflowId, options);
         nodeData.changeFromOriginalFile = (mode, options) => changeSource(null, mode, undefined, options);
-        bindFileImportNode({ node: nodeData, getWorkflowId: getActiveWorkflowId, windowRef, isCurrent,
+        bindFileImportNode({ node: nodeData, getWorkflowId: getActiveWorkflowId, windowRef, isCurrent, getImageAssetBlob,
             onImageChanged: () => onOriginalImageChanged(id),
             onPreviewChanged() {
                 windowRef.requestAnimationFrame(() => {
@@ -1445,7 +1449,8 @@ export function createNodeLifecycleApi({
         effectiveRestoreData = restored;
         const el = documentRef.createElement('div');
         el.className = `node ${config.cssClass}`;
-        el.classList.toggle('node-file-import', originalFile);
+        const videoCopy = normalizedType === IMPORT_NODE_TYPE && !originalFile && effectiveRestoreData?.videoAssetKey;
+        el.classList.toggle('node-file-import', originalFile || !!videoCopy);
         // TextChat shares the card chrome while keeping text-based sizing.
         if (usesImageCard || isChat) el.classList.add('image-first-card');
         el.id = id;
@@ -1952,6 +1957,7 @@ export function createNodeLifecycleApi({
             }
         }
         state.nodes.set(id, nodeData);
+        if (videoCopy) nodeData.data.videoAssetKey = videoCopy;
         if (originalFile) {
             nodeData.importMode = 'original';
             nodeData.fileImport = effectiveRestoreData.fileImport;
@@ -1965,7 +1971,7 @@ export function createNodeLifecycleApi({
         }, true);
         bindNodeSizeObserver(nodeData);
 
-        const restoreImages = restoreData && !originalFile && definitionHasCapability(config, NODE_CAPABILITIES.IMAGE_RESTORE)
+        const restoreImages = restoreData && !originalFile && !videoCopy && definitionHasCapability(config, NODE_CAPABILITIES.IMAGE_RESTORE)
             && !isPreviousTransientImageGenerate;
         if (restoreImages || hasLegacyImageGenerateAsset) {
             enqueueImageRestoreTask(async () => {

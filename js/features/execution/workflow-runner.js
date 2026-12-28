@@ -629,6 +629,7 @@ export function createWorkflowRunnerApi({
         }
         if (node?.type === 'ImageImport') {
             const data = node.data && typeof node.data === 'object' ? node.data : {};
+            if (data.videoAssetKey) return { ...data };
             const preserved = {};
             if (data.image || node.imageData) preserved.image = data.image || node.imageData;
             const importAssetKey = getPrimaryImageImportMediaAssetReference(node);
@@ -3059,7 +3060,8 @@ export function createWorkflowRunnerApi({
         const emptyImageNodes = [];
         for (const nid of order) {
             const node = state.nodes.get(nid);
-            if (node?.enabled !== false && node?.type === 'ImageImport' && !isOriginalFileImport(node) && !(await restoreImageImportOutput(node))) {
+            if (node?.enabled !== false && node?.type === 'ImageImport' && !node.data?.videoAssetKey
+                && !isOriginalFileImport(node) && !(await restoreImageImportOutput(node))) {
                 emptyImageNodes.push(nid);
             }
         }

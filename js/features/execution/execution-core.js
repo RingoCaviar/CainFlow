@@ -3327,6 +3327,12 @@ export function createExecutionCoreApi({
 
     async function executeNode(node, inputs, signal, executionContext = {}) {
         if (node.type === 'ImageImport') {
+            if (node.data?.videoAssetKey) {
+                if (node.data.video?.assetKey !== node.data.videoAssetKey || !node.data.video?.url) {
+                    throw new Error('视频副本尚未就绪或不可用，请重试或重新导入');
+                }
+                return;
+            }
             const imageValue = await restoreImageImportOutputValue(node);
             if (!imageValue) {
                 delete node.data.image;
