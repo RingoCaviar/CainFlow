@@ -9,6 +9,25 @@ from backend.services import workflow_service
 
 
 class WorkflowMediaRevisionTests(unittest.TestCase):
+    def test_active_run_prevents_partial_bulk_deletion_and_identity_replacement(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(workflow_service.config, 'WORKFLOWS_DIR', root):
+            active = b'{"workflowId":"active"}'
+            idle = b'{"workflowId":"idle"}'
+            workflow_service.save_workflow('folder/first', idle)
+            workflow_service.save_workflow('folder/second', active)
+            with workflow_service.reserve_run_locked('active'):
+                with self.assertRaises(workflow_service.WorkflowIdentityConflict):
+                    workflow_service.save_workflow('folder/second', idle)
+                with self.assertRaises(workflow_service.WorkflowIdentityConflict):
+                    workflow_service.delete_workflow_folder('folder', delete_contents=True)
+                with self.assertRaises(workflow_service.WorkflowIdentityConflict):
+                    workflow_service.clear_workflows(root)
+                self.assertEqual(idle, workflow_service.load_workflow('folder/first'))
+                self.assertEqual(active, workflow_service.load_workflow('folder/second'))
+                workflow_service.save_workflow('folder/first', idle)
+            with mock.patch.object(workflow_service, '_clear_deleted_snapshots'):
+                self.assertEqual(2, workflow_service.clear_workflows(root))
+
     def test_strict_save_binds_existing_workflow_identity_under_the_revision_lock(self):
         with (
             tempfile.TemporaryDirectory() as root,
