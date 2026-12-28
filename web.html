@@ -4,6 +4,24 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>CainFlow Web</title>
+    <style>
+        #web-workflow-notice {
+            margin: 20px auto auto;
+            padding: 16px;
+            width: min(440px, 94vw);
+            border: 1px solid var(--border-input);
+            border-radius: var(--radius-node);
+            background: var(--bg-modal);
+            box-shadow: var(--shadow-drawer);
+            color: var(--text-primary);
+            font-size: 14px;
+            line-height: 1.55;
+            overflow-wrap: anywhere;
+        }
+        #web-workflow-notice::backdrop { background: rgb(0 0 0 / 12%); }
+        #web-workflow-notice div { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; margin-top: 12px; }
+        #web-workflow-notice button[hidden] { display: none; }
+    </style>
     <link rel="icon" href="data:,">
 </head>
 <body>

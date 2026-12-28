@@ -1,5 +1,6 @@
 // Keep paths in a small catalogue. Moving a folder never rewrites its graphs.
 import { collectWorkflowMediaOwnerLists } from '../features/media/workflow-media-ownership-commit.js';
+import { createWebWorkflowAccess } from './web-workflow-access.js';
 
 const catalogueKey = 'workflow-catalogue';
 const graphKey = id => 'workflow:' + id;
@@ -53,7 +54,8 @@ function checkGraph(graph, entry, storageEpoch) {
         '工作流损坏或版本过新，已停止读写', 422);
 }
 
-export function createWebWorkflows({ openTransaction }) {
+export function createWebWorkflows(documents) {
+    const { openTransaction } = documents;
     const initialEpoch = crypto.randomUUID();
     // The transaction remains active only across IndexedDB requests. Never wait
     // for UI or network work here. A successful put is not yet a durable commit.
@@ -95,6 +97,8 @@ export function createWebWorkflows({ openTransaction }) {
         readGraph(store, find(catalogue, name), catalogue.storageEpoch))
         .catch(error => ({ ok: false, status: error.status || 503, message: error.message }));
 
+    const access = createWebWorkflowAccess({ inspect, transact, read, readGraph, documents });
+
     function saveWorkflowToFile(name, data, { createOnly, expectedMediaOwnershipRevision, expectedStorageEpoch }) {
         return update(async (catalogue, store) => {
             const entry = find(catalogue, name);
@@ -106,6 +110,7 @@ export function createWebWorkflows({ openTransaction }) {
                 requireState(!createOnly && entry.workflowId === workflowId && entry.revision === expectedMediaOwnershipRevision,
                     '工作流已变化，请重新打开或另存为');
                 await readGraph(store, entry, catalogue.storageEpoch);
+                await access.guardWrite(store, entry, catalogue.storageEpoch);
                 entry.revision = revision;
             } else {
                 requireState(revision === 1, '工作流已移动或删除');
@@ -115,6 +120,7 @@ export function createWebWorkflows({ openTransaction }) {
             const record = { version: 1, value: data };
             if (entry) store.put(record, graphKey(workflowId));
             else store.add(record, graphKey(workflowId));
+            access.publish(store, data);
             return true;
         });
     }
@@ -141,9 +147,10 @@ export function createWebWorkflows({ openTransaction }) {
             entry.name = next;
             return true;
         }),
-        deleteWorkflowFile: (name, id) => update((catalogue, store) => {
+        deleteWorkflowFile: (name, id) => update(async (catalogue, store) => {
             const entry = find(catalogue, name);
             requireState(entry && entry.workflowId === id, '工作流已变化，请刷新列表');
+            await access.guardRemoval(store, id);
             store.delete(graphKey(id));
             catalogue.entries.splice(catalogue.entries.indexOf(entry), 1);
             return true;
@@ -164,10 +171,15 @@ export function createWebWorkflows({ openTransaction }) {
             }
             return { moved };
         }),
-        deleteWorkflowFolder: (name, { deleteContents, expectedWorkflowIds }) => update((catalogue, store) => {
+        deleteWorkflowFolder: (name, { deleteContents, expectedWorkflowIds }) => update(async (catalogue, store) => {
             requireState(catalogue.folders.includes(name), '找不到文件夹');
             catalogue.folders = catalogue.folders.filter(path => path !== name && !isChild(path, name));
             const moved = [], deleted = [];
+            if (deleteContents) {
+                for (const entry of catalogue.entries.filter(entry => isChild(entry.name, name))) {
+                    await access.guardRemoval(store, entry.workflowId);
+                }
+            }
             catalogue.entries = catalogue.entries.filter(entry => {
                 if (!isChild(entry.name, name)) return true;
                 if (deleteContents) {
@@ -196,5 +208,5 @@ export function createWebWorkflows({ openTransaction }) {
             nextAssetKeys.length ? { status: 'rejected', reason: 'missing-asset' } : { status: 'committed' },
         releaseWorkflowMediaAssets: async id => inspect(({ entries }) => !entries.some(entry => entry.workflowId === id))
     };
-    return { workflowServices, media };
+    return { workflowServices, media, access };
 }

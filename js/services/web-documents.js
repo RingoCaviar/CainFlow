@@ -81,10 +81,10 @@ export async function openWebDocuments(siteId) {
             let result;
             tx.onabort = () => reject(tx.error || new Error('网页文档事务中止'));
             tx.oncomplete = () => resolve(result);
-            request.onsuccess = () => {
+            request.onsuccess = async () => {
                 try {
                     const current = validateRecord(name, request.result);
-                    result = update ? update(current, store) : current;
+                    result = update ? await update(current, store) : current;
                 } catch (error) {
                     tx.abort();
                     reject(error);
@@ -96,10 +96,11 @@ export async function openWebDocuments(siteId) {
     return {
         openTransaction: mode => db.transaction('documents', mode),
         read: name => access(name),
-        async write(name, value, { expectedUpdatedAt, isCurrent }) {
-            const saved = await access(name, (current, store) => {
+        async write(name, value, { expectedUpdatedAt, isCurrent, stage }) {
+            const saved = await access(name, async (current, store) => {
                 if (!isCurrent()) throw new Error('请求所属会话已变化');
                 if (expectedUpdatedAt !== undefined && current.updatedAt !== expectedUpdatedAt) return false;
+                if (stage && !await stage(store)) return true;
                 const next = { value, updatedAt: current.updatedAt + 1, version: 1 };
                 store.put(validateRecord(name, next), name);
                 return true;

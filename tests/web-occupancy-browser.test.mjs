@@ -1,0 +1,151 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { setTimeout as pause } from 'node:timers/promises';
+import { withSite } from './helpers/web-site.mjs';
+
+const editor = 'document.querySelector(".text-node-editor")';
+const notice = 'document.querySelector("#web-workflow-notice")';
+const savedText = "files.loadWorkflowFromFile('Shared').then(data => data.nodes[0]?.text)";
+
+function edit(text, page = 'window') {
+    return `(() => {
+        const input = ${page}.${editor};
+        input.value = ${JSON.stringify(text)};
+        for (const type of ['input', 'change']) input.dispatchEvent(new ${page}.Event(type, { bubbles: true }));
+    })()`;
+}
+
+async function create({ evaluate, waitFor, click }) {
+    await evaluate(`(async () => {
+        const { createWebWorkflows } = await import('./js/services/web-workflows.js');
+        const { openWebDocuments } = await import('./js/services/web-documents.js');
+        window.documents = await openWebDocuments(window.__cainflowRuntime.siteId);
+        window.files = createWebWorkflows(documents).workflowServices;
+    })()`);
+    await click('#btn-toggle-workflow');
+    await click('#btn-new-workflow');
+    await waitFor('document.activeElement.id === "workflow-name-input"');
+    await evaluate(`document.activeElement.value = 'Shared';
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+    await waitFor('document.querySelector("#toolbar-workflow-name").textContent === "Shared"');
+    await waitFor("document.querySelector('#workflow-name-dialog').classList.contains('hidden')");
+    await click('#canvas-add-first-node');
+    await waitFor('document.querySelector(".node-picker-result[data-type=Text]")');
+    await click('.node-picker-result[data-type=Text]');
+    await waitFor(editor);
+    await evaluate(edit('committed'));
+    await waitFor(savedText + '.then(text => text === "committed")');
+    await waitFor("documents.read('session').then(s => !s.value.workflowTabs[0].dirty)");
+}
+
+test('a second Web page is read-only until expiry and a stale editor can keep a copy', async () => {
+    await withSite('/preview/', async app => {
+        const { evaluate, waitFor, click } = app;
+        await create(app);
+        const popup = await app.send('Runtime.evaluate', {
+            expression: 'window.second = window.open(location.href); !!second', userGesture: true
+        });
+        assert.equal(popup.result.value, true);
+        await waitFor('second.__cainflowAppReady || second.__cainflowBootstrapError');
+        assert.equal(await evaluate('second.__cainflowBootstrapError || null'), null);
+        await waitFor('second.' + notice + '.open');
+        assert.equal(await evaluate('second.' + editor + '.value'), 'committed');
+        await evaluate('second.' + notice + '.querySelector("[data-action=retry]").click()');
+        await waitFor('second.' + notice + '.innerText.includes("其他页面仍在编辑")');
+        // No timer, notification or visibility event on the old page is needed.
+        await evaluate(`(async () => {
+            const graph = await files.loadWorkflowFromFile('Shared');
+            const tx = documents.openTransaction('readwrite');
+            const store = tx.objectStore('documents');
+            const key = 'editor:' + graph.workflowId;
+            const request = store.get(key);
+            request.onsuccess = () => store.put({ ...request.result, expires: 1 }, key);
+            await new Promise(resolve => tx.oncomplete = resolve);
+        })()`);
+        await evaluate('second.' + notice + '.querySelector("[data-action=retry]").click()');
+        await waitFor('!second.' + notice + '.open');
+        await evaluate(edit('stale'));
+        await waitFor(notice + '.open');
+        await evaluate(edit('newer', 'second'));
+        await waitFor(savedText + '.then(text => text === "newer")');
+        await click('#web-workflow-notice [data-action=copy]');
+        await waitFor("files.fetchWorkflows().then(names => names.includes('Shared 副本'))");
+        assert.equal(await evaluate("files.loadWorkflowFromFile('Shared 副本').then(data => data.nodes[0].text)"), 'stale');
+        assert.equal(await evaluate(savedText), 'newer');
+    });
+});
+
+test('a Web page guards dirty navigation and recovers an interrupted edit as a separate copy', async () => {
+    await withSite('/', async app => {
+        const { evaluate, waitFor, send, click } = app;
+        await create(app);
+        await evaluate(edit('uncommitted'));
+        await waitFor("documents.read('session').then(s => s.value.workflowTabs[0].dirty)");
+        // Interrupt graph publication but leave the recovery record intact.
+        await evaluate(`const put = IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put = function (record, key) {
+                if (String(key).startsWith('workflow:')) throw Error('interrupted');
+                return put.call(this, record, key);
+            }; void 0`);
+        assert.equal(await evaluate('!dispatchEvent(new Event("beforeunload", { cancelable:true }))'), true);
+        await send('Page.reload', { ignoreCache: true });
+        await pause(350);
+        await waitFor('window.__cainflowAppReady && ' + notice + '?.open');
+        assert.equal(await evaluate(editor + '.value'), 'committed');
+        assert.match(await evaluate(notice + '.innerText'), /未提交的草稿/);
+        await click('#web-workflow-notice [data-action=copy]');
+        await waitFor('!' + notice + '.open');
+        assert.equal(await evaluate(`(async () => {
+            const { createWebWorkflows } = await import('./js/services/web-workflows.js');
+            const { openWebDocuments } = await import('./js/services/web-documents.js');
+            const { workflowServices } = createWebWorkflows(await openWebDocuments(__cainflowRuntime.siteId));
+            return (await workflowServices.loadWorkflowFromFile('Shared 副本')).nodes[0].text;
+        })()`), 'uncommitted');
+    });
+});
+
+test('hiding a Web page commits changes before the usual three-second debounce', async () => {
+    await withSite('/', async app => {
+        const { evaluate, waitFor } = app;
+        await create(app);
+        await evaluate(edit('background'));
+        await waitFor("documents.read('session').then(s => s.value.workflowTabs[0].dirty)");
+        const started = Date.now();
+        await evaluate(`Object.defineProperty(document, 'hidden', { value:true });
+            document.dispatchEvent(new Event('visibilitychange'))`);
+        await waitFor(savedText + '.then(text => text === "background")');
+        assert.ok(Date.now() - started < 2200);
+    });
+});
+
+test('Web transactions reject a different owner, stale revisions and a replaced store without any notification', async () => {
+    await withSite('/', async ({ evaluate }) => {
+        const result = await evaluate(`(async () => {
+            const { createWebWorkflows } = await import('./js/services/web-workflows.js');
+            const { openWebDocuments } = await import('./js/services/web-documents.js');
+            const db = await openWebDocuments(__cainflowRuntime.siteId);
+            const { workflowServices: editor, media } = createWebWorkflows(db);
+            const viewer = createWebWorkflows(db).workflowServices;
+            const { storageEpoch } = await media.getStorageSafetyStatus();
+            const id = crypto.randomUUID();
+            const graph = { workflowId: id, mediaOwnershipStorageEpoch: storageEpoch, mediaOwnershipRevision: 1,
+                canvas: { x: 0, y: 0, zoom: 1 }, nodes: [], connections: [] };
+            const options = { expectedStorageEpoch: storageEpoch, expectedMediaOwnershipRevision: 1 };
+            const create = await editor.saveWorkflowToFile('Fence', graph, { ...options,
+                createOnly: true, expectedMediaOwnershipRevision: 0 });
+            const next = { ...graph, mediaOwnershipRevision: 2 };
+            const write = async (service, data = next, checks = options) =>
+                (await service.saveWorkflowToFile('Fence', data, checks)).status;
+            const foreign = await write(viewer);
+            const remove = (await viewer.deleteWorkflowFile('Fence', id)).status;
+            const epoch = await write(editor, { ...next, mediaOwnershipStorageEpoch: 'changed' },
+                { ...options, expectedStorageEpoch: 'changed' });
+            const ownership = await write(editor, { ...next, mediaOwnershipRevision: 3 });
+            const saved = await editor.saveWorkflowToFile('Fence', next, options);
+            const oldRevision = await write(editor);
+            const { mediaOwnershipRevision } = await editor.loadWorkflowFromFile('Fence');
+            return [create, foreign, remove, epoch, ownership, saved, oldRevision, mediaOwnershipRevision];
+        })()`);
+        assert.deepEqual(result, [true, 409, 409, 409, 409, true, 409, 2]);
+    });
+});

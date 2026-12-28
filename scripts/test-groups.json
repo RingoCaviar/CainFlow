@@ -878,6 +878,7 @@
     "tests/viewport-state-persistence.test.mjs": {"tier": "fast", "groups": ["workflow", "canvas"]},
     "tests/viewport-zoom-label-app-browser.test.mjs": {"tier": "browser", "groups": ["canvas"], "sources": ["js/canvas/viewport.js"]},
     "tests/viewport-zoom-scope-app-browser.test.mjs": {"tier": "browser", "groups": ["canvas"]},
+    "tests/web-occupancy-browser.test.mjs": {"tier": "browser", "groups": ["workflow"], "sources": ["tests/helpers/web-site.mjs", "web.html", "js/app/web-bootstrap.js", "js/features/workflow/workflow-manager.js", "js/features/workflow/web-occupancy.js", "js/services/web-documents.js", "js/services/web-workflows.js", "js/services/web-workflow-access.js"]},
     "tests/web-workflows-browser.test.mjs": {"tier": "browser", "groups": ["workflow"], "sources": ["tests/helpers/web-site.mjs", "js/app/web-bootstrap.js", "js/app/bootstrap-impl.js", "js/features/workflow/workflow-manager.js", "js/features/workflow/workflow-autosave.js", "js/services/web-documents.js", "js/services/web-workflows.js"]},
     "tests/workflow-autosave-app-browser.test.mjs": {"tier": "browser", "groups": ["workflow"], "sources": ["backend/routes/workflow_routes.py", "js/services/workflow-api.js"]},
     "tests/workflow-autosave-integration.test.mjs": {"tier": "fast", "groups": ["workflow"]},

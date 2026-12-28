@@ -277,6 +277,13 @@ export function createWorkflowManagerApi({
             if (tab.dirty) await saveSession();
             showToast(`“${tab.name}”的磁盘版本已变化或不可用。请重新载入，或使用“另存为”保留当前修改。`, 'warning');
         }
+    }, {
+        active: () => getActiveWorkflowTab(),
+        copied: message => {
+            renderWorkflowList();
+            showToast(message, 'success');
+        },
+        flush: async () => { await saveSession(); await flushAutosave(); }
     });
     const autosave = createWorkflowAutosave({
         isBlocked: id => relocatingWorkflows.has(id) || deletingWorkflows.has(id),

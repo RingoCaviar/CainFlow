@@ -1,3 +1,4 @@
+import { createWebOccupancy } from '../features/workflow/web-occupancy.js';
 import { createWebWorkflows } from '../services/web-workflows.js';
 import { DocumentStorage } from '../services/storage-documents.js';
 import { applyWebAppearance, openOriginalsDirectory, openWebDocuments } from '../services/web-documents.js';
@@ -38,8 +39,8 @@ async function mountCanvas(shellPath) {
 export async function startWeb(runtime, shellPath) {
     applyWebAppearance(runtime.siteId);
     const documents = await openWebDocuments(runtime.siteId);
-    const diskStorage = new DocumentStorage(documents);
-    const { workflowServices, media } = createWebWorkflows(documents);
+    const { workflowServices, media, access } = createWebWorkflows(documents);
+    const diskStorage = new DocumentStorage(access.sessionDocuments);
     await diskStorage.hydrate();
     await mountCanvas(shellPath);
     const { initializeCainFlowApp } = await import('./bootstrap-impl.js');
@@ -55,11 +56,6 @@ export async function startWeb(runtime, shellPath) {
             getHistoryEntry: async () => null,
             mediaAssetExists: async () => false
         }),
-        // Web writes check identity and revision in the same transaction.
-        createOccupancy: () => ({
-            sync: async () => true,
-            beforeSave: () => true,
-            duringOpen: action => action(async () => true)
-        })
+        createOccupancy: createWebOccupancy(access, workflowServices)
     });
 }
