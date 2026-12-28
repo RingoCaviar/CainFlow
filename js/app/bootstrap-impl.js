@@ -31,7 +31,7 @@ import {
     getAbortMessage as getAbortMessageService
 } from '../services/api-client.js';
 import { createSystemNotificationService } from '../services/system-notification-service.js';
-import { diskStorage } from '../services/storage-documents.js';
+import { diskStorage as localDocuments } from '../services/storage-documents.js';
 import { updateWinterSnow } from '../features/ui/winter-event.js';
 import { migrateAutoCompactTokens, readAutoCompactTokens, readCompactionModelId, readCompactionProviderId, readDiscardOverLimitContext } from '../features/prompt-agent/auto-compact-preference.js';
 import {
@@ -148,7 +148,9 @@ import { registerGlobalBridges } from './register-global-bridges.js';
  * 包含画布、节点、连线、执行引擎与 localStorage 持久化
  */
 
-export async function initializeCainFlowApp({ runtime } = {}) {
+export async function initializeCainFlowApp({ runtime, diskStorage = localDocuments, createOccupancy, createMediaStorage } = {}) {
+const web = runtime?.target === 'web';
+if (web && diskStorage === localDocuments) throw new Error('网页端文档存储未就绪');
 let sessionRestorationComplete = false;
 const registry = createAppRegistry();
 
@@ -161,7 +163,7 @@ function showToast(message, type = 'info', duration = 3000) {
     return getToastControllerApi().showToast(message, type, duration);
 }
 
-diskStorage.onError = (error) => showToast(`硬盘数据保存失败：${error.message || error}`, 'error', 8000);
+diskStorage.onError = (error) => showToast(`${web ? '网页草稿' : '硬盘数据'}保存失败：${error.message || error}`, 'error', 8000);
 
 function debounce(fn, ms) {
     return debounceService(fn, ms);
@@ -246,6 +248,7 @@ function closeModal(id) {
 }
 
 const appContext = createAppContext({
+    createMediaStorage,
     runtime,
     documentRef: document,
     localStorageRef: diskStorage,
@@ -274,7 +277,7 @@ const canvasPerformanceMonitor = createCanvasPerformanceMonitor({
     performInteractionStep: (step) => getCanvasInteractionsApi().performSampleInteractionStep(step),
     performProjectionStep: () => registry.connectionProjectionApi?.maintenance.runPerformanceWorkload()
 });
-const canvasBenchmarkMode = new URLSearchParams(globalThis.location?.search || '').get('benchmark') === '1';
+const canvasBenchmarkMode = !web && new URLSearchParams(globalThis.location?.search || '').get('benchmark') === '1';
 const commercePanelRuns = new Set();
 
 state.abortAllWorkflowRuns = (reason) => getWorkflowRuntimeManagerApi().abortAllWorkflowRuns(reason);
@@ -738,8 +741,7 @@ const connectionsApi = createConnectionsApi({
     selectCreatedNode: id => { if (state.nodes.get(id)?.parameterRoot) selectionApi.setSelection([id]); },
     performanceMonitor: canvasPerformanceMonitor
 });
-const diagnosticClient = createDiagnosticClient({ localStorageRef: diskStorage });
-void diagnosticClient.status().catch(() => {});
+const diagnosticClient = web ? null : createDiagnosticClient({ localStorageRef: diskStorage });
 let lastDiagnosticWarningAt = '';
 async function checkDiagnosticHealth() {
     try {
@@ -750,8 +752,11 @@ async function checkDiagnosticHealth() {
         }
     } catch { /* diagnostic health checks never block the application */ }
 }
-window.setTimeout?.(checkDiagnosticHealth, 5000);
-window.setInterval?.(checkDiagnosticHealth, 60000);
+if (diagnosticClient) {
+    void diagnosticClient.status().catch(() => {});
+    window.setTimeout?.(checkDiagnosticHealth, 5000);
+    window.setInterval?.(checkDiagnosticHealth, 60000);
+}
 const {
     showResolutionBadge,
     setupImageImport,
@@ -1045,7 +1050,7 @@ registry.connectionProjectionApi = createConnectionProjection({
     markConnectionDirty,
     markNodeConnectionsDirty,
     detectMisalignedConnections,
-    onAlignmentCorrected: ({ mismatches, reason }) => diagnosticClient.recordCanvasBatch(mismatches.map((mismatch) => ({
+    onAlignmentCorrected: ({ mismatches, reason }) => diagnosticClient?.recordCanvasBatch(mismatches.map((mismatch) => ({
         reason,
         connectionId: mismatch.connectionId,
         from: mismatch.from,
@@ -1268,6 +1273,10 @@ async function runWorkflow(runInput = null, {
     waitForCompletion = false, retainResults, configurationSnapshot, validateBeforeRun, resumeNodeId = null,
     captureTextResults = false, commercePanelRun, validateExecutionPlan
 } = {}) {
+    if (web) {
+        showToast('网页预览目前支持编辑草稿，暂未开放运行。', 'warning');
+        return false;
+    }
     if (state.canvasPlanApplying || state.historyTransitionInProgress) {
         const message = state.canvasPlanApplying ? '画布方案正在应用，请稍后运行' : '画布正在撤销或重做，请稍后运行';
         if (!validateExecutionPlan && (waitForCompletion || validateBeforeRun)) throw new Error(message);
@@ -1480,7 +1489,7 @@ const promptAgentExecutionAdapter = createPromptAgentExecutionAdapter({
     focusNode: (nodeId) => focusCanvasNode(nodeId, { avoidAgentPanel: true, selectOnFocus: false })
 });
 const promptAgentModelPreference = createAgentChatModelPreference({ storage: diskStorage,
-    legacyStorage: { getItem: key => window.localStorage.getItem(key) } });
+    legacyStorage: web ? null : { getItem: key => window.localStorage.getItem(key) } });
 const getPromptAgentModelId = promptAgentModelPreference.get;
 const setPromptAgentModelId = promptAgentModelPreference.set;
 migrateAutoCompactTokens(diskStorage, state.models, getPromptAgentModelId());
@@ -1893,7 +1902,8 @@ function getCanvasInteractionsApi() {
             openConnectionCreatePopup: (popupState) => getContextMenuControllerApi().openConnectionCreatePopup(popupState),
             scheduleSave,
             getActiveWorkflowId: () => workflowManagerApi?.getActiveWorkflowId?.() || '',
-            saveViewportState: (viewportState) => getSessionManagerApi().saveViewportState(viewportState),
+            saveViewportState: web ? () => scheduleSave({ dirty: false })
+                : (viewportState) => getSessionManagerApi().saveViewportState(viewportState),
             serializeOneNode,
             addNode,
             getNodeMinimumSize: (nodeOrId, options) => getNodeLifecycleApi().getNodeMinimumSize(nodeOrId, options),
@@ -1932,7 +1942,7 @@ function getToolbarControllerApi() {
                 selectNode(nodeId, false);
                 return focusCanvasNode(nodeId);
             },
-            saveViewportState: () => getSessionManagerApi().saveViewportState({
+            saveViewportState: web ? () => scheduleSave({ dirty: false }) : () => getSessionManagerApi().saveViewportState({
                 workflowId: workflowManagerApi.getActiveWorkflowId(), canvas: state.canvas
             }),
             cleanupNodeElement: (node) => {
@@ -2105,6 +2115,7 @@ function getNodeAutoLayoutApi() {
 function getContextMenuControllerApi() {
     if (!registry.contextMenuControllerApi) {
         registry.contextMenuControllerApi = createContextMenuControllerApi({
+            recentStorage: web ? diskStorage : undefined,
             state,
             selectionApi,
             canvasContainer,
@@ -2276,10 +2287,12 @@ function getRuntimeControllerApi() {
 function getStartupControllerApi() {
     if (!registry.startupControllerApi) {
         registry.startupControllerApi = createStartupControllerApi({
+            localServices: !web,
             state,
             initUI: () => uiFeature.initUI(),
             initLogs: () => getLogPanelApi().initializeLogs(),
             loadState: canvasBenchmarkMode ? async () => false : async (...args) => {
+                if (web) return projectIoFeature.loadState(...args);
                 try {
                     await settingsControllerApi.importProviders(diskStorage, STORAGE_KEY);
                 } catch {
@@ -2293,7 +2306,7 @@ function getStartupControllerApi() {
             syncProxyToServer: () => settingsFeature.syncProxyToServer(),
             checkNetworkConnectivity: (options) => settingsFeature.checkNetworkConnectivity(options),
             checkNetworkProxyMismatch: (force = false, options) => settingsFeature.checkNetworkProxyMismatch(force, options),
-            ensureOpenWorkflow: canvasBenchmarkMode ? async () => true : () => workflowManagerApi.ensureOpenWorkflow(),
+            ensureOpenWorkflow: web || canvasBenchmarkMode ? async () => true : () => workflowManagerApi.ensureOpenWorkflow(),
             applyWorkspaceMode: (mode) => getWorkspaceModeControllerApi().activate(mode, { persist: false }),
             updateCanvasTransform: () => viewportApi.updateCanvasTransform(),
             scheduleAutoUpdateCheck: () => updateManager.scheduleAutoUpdateCheck({ delayMs: 5000, force: true, showModal: false, showCanvasNotification: true }),
@@ -2515,6 +2528,7 @@ function pasteNode(options) {
 // ===== 日志抽屉 =====
 
 const workflowManagerApi = createWorkflowManagerApi({
+    createOccupancy,
     state,
     selectionApi,
     nodeSerializer,
@@ -2554,7 +2568,7 @@ const workflowManagerApi = createWorkflowManagerApi({
         getSessionManagerApi().clearUndoStack();
     },
     updateCacheUsage: () => settingsControllerApi?.updateCacheUsage(),
-    recordWorkflowDiagnostic: (record) => diagnosticClient.recordWorkflow({
+    recordWorkflowDiagnostic: (record) => diagnosticClient?.recordWorkflow({
         ...record,
         id: record.workflowId || record.duplicatedWorkflowId || '',
         error: record.kind === 'workflow-duplicate-identity-repaired'
@@ -2568,7 +2582,7 @@ const workflowManagerApi = createWorkflowManagerApi({
         if (batchMode?.isActive()) batchMode.exit();
         if (registry.parameterBrushApi?.isBrushActive()) registry.parameterBrushApi.exitBrushMode();
         registry.executionVisualsController?.scheduleRefresh();
-        getWorkflowRuntimeManagerApi().refreshVisibleWorkflowRunState(workflow);
+        if (!web || workflow?.workflowId) getWorkflowRuntimeManagerApi().refreshVisibleWorkflowRunState(workflow);
         registry.imageGenerationRevisionApi?.observeAll({ initialize: true });
         const tab = (state.workflowTabs || []).find((candidate) => candidate.workflowId === workflow?.workflowId);
         promptAgentController.restoreWorkflow(tab?.data?.promptAgent || null);
@@ -2705,6 +2719,7 @@ historyFeature = createHistoryFeature({
 });
 historyPreviewApi = historyFeature.historyPreviewApi;
 projectIoFeature = createProjectIoFeature({
+    localServices: !web,
     registry,
     state,
     selectionApi,
@@ -2725,7 +2740,8 @@ projectIoFeature = createProjectIoFeature({
     applyCanvasUiSetting,
     applyWorkflowSidebarWidth: (width) => workflowManagerApi.applyWorkflowSidebarWidth(width),
     applyWorkspaceMode: (mode) => getWorkspaceModeControllerApi().activate(mode, { persist: false }),
-    activateRestoredWorkflowState: (restoredState) => workflowManagerApi.activateRestoredWorkflowState(restoredState, {
+    activateRestoredWorkflowState: web ? restored => workflowManagerApi.restoreDraft(restored.workflowData)
+        : (restoredState) => workflowManagerApi.activateRestoredWorkflowState(restoredState, {
         loadSavedWorkflow: name => loadWorkflowFromFile(name, { fresh: true })
     }),
     clearImageAssets,
@@ -2781,6 +2797,11 @@ uiFeature = createUiFeature({
 });
 
 function initFeatureModules() {
+    if (web) {
+        helpPanelApi.initHelpPanel();
+        getPromptLibraryApi().initPromptLibrary();
+        return;
+    }
     settingsFeature.initSettingsFeature();
     historyFeature.initHistoryFeature();
     helpPanelApi.initHelpPanel();
@@ -2835,6 +2856,7 @@ registry.parameterBrushApi = createParameterStyleBrushApi({
 });
 
 registry.commandPaletteApi = createCommandPalette({
+    recentStorage: web ? diskStorage : undefined,
     state,
     canvasContainer,
     viewportApi,
@@ -2903,7 +2925,7 @@ installSessionPersistenceOnExit({
     flushWorkflows: () => workflowManagerApi.flushAutosave(),
     hasPendingWorkflows: () => workflowManagerApi.hasPendingAutosave()
 });
-window.cainflowPrepareExit = createDesktopExit({
+if (!web) window.cainflowPrepareExit = createDesktopExit({
     hasRunningTasks: () => state.isRunning || state.isRunStarting || state.activeRunCount > 0
         || commercePanelRuns.size > 0
         || state.runningNodeIds.size > 0 || state.canvasPlanApplying || promptAgentController.hasRunningTasks()
@@ -2982,13 +3004,16 @@ registerGlobalBridges({
 });
 
 await startupPromise;
+if (web) showToast('草稿保存在当前浏览器的此站点中。换域名或设备后无法读取，清除站点数据会删除草稿。', 'info', 10000);
 sessionRestorationComplete = true;
 retiredSaveCleanupReady = true;
 await offerRetiredSaveNodeCleanup({ reset: true });
-await getConversationWorkbenchControllerApi().init().catch((error) => {
-    showToast(`加载对话工作台失败：${error.message}`, 'error');
-});
-getConversationToolbarControllerApi().init();
+if (!web) {
+    await getConversationWorkbenchControllerApi().init().catch((error) => {
+        showToast(`加载对话工作台失败：${error.message}`, 'error');
+    });
+    getConversationToolbarControllerApi().init();
+}
 void updateWinterSnow();
 
 return {

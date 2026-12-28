@@ -86,6 +86,7 @@ function getWorkflowCardTitle(name, isActive, isOpen) {
 
 export function createWorkflowManagerApi({
     state,
+    createOccupancy = createWorkflowOccupancy,
     selectionApi = createSelectionApi({ state }),
     nodeSerializer,
     viewportApi,
@@ -260,7 +261,7 @@ export function createWorkflowManagerApi({
     let visibleSaveWarning;
     const relocatingWorkflows = new Set();
     const deletingWorkflows = new Set();
-    const occupancy = createWorkflowOccupancy(windowRef, () => state.workflowTabs || [], async tabs => {
+    const occupancy = createOccupancy(windowRef, () => state.workflowTabs || [], async tabs => {
         for (const tab of [...tabs]) {
             const id = tab.workflowId;
             const revision = tab.data?.mediaOwnershipRevision;
@@ -3873,6 +3874,7 @@ export function createWorkflowManagerApi({
 
     return {
         applyWorkflowSidebarWidth,
+        restoreDraft: data => applyWorkflowData(data, { saveSession: false, restoreMode: true }),
         activateRestoredWorkflowState: async (...args) => {
             const result = await occupancy.duringOpen(async reserve => {
                 await reserve(args[0]?.workflowTabs || []);

@@ -16,6 +16,7 @@ import { createSelectionApi } from '../../canvas/selection.js';
 
 export function createProjectIoApi({
     state,
+    localServices = true,
     selectionApi = createSelectionApi({ state }),
     storageKey,
     nodeSerializer,
@@ -99,6 +100,7 @@ export function createProjectIoApi({
     }
 
     function scheduleStartupCacheCleanup(data) {
+        if (!localServices) return;
         scheduleIdleTask(() => {
             const cleanup = typeof cleanupRecoverableNodeAssetCache === 'function'
                 ? cleanupRecoverableNodeAssetCache
@@ -259,6 +261,7 @@ export function createProjectIoApi({
     }
 
     async function restoreHandles() {
+        if (!localServices) return null;
         try {
             const globalHandle = await getHandle('GLOBAL_SAVE_DIR');
             if (!globalHandle) return null;
@@ -424,11 +427,15 @@ export function createProjectIoApi({
             state.workspaceMode = normalizeWorkspaceMode(data.workspaceMode);
             applyWorkspaceMode(state.workspaceMode);
             await restoreHandles();
-            if (!await activateRestoredWorkflowState(restoredWorkflowState)) return false;
+            if (!await activateRestoredWorkflowState(restoredWorkflowState)) {
+                if (!localServices) throw new Error('未能恢复网页草稿');
+                return false;
+            }
             scheduleStartupCacheCleanup(data);
             return data.nodes?.length > 0;
         } catch (e) {
             console.warn('Load failed:', e);
+            if (!localServices) throw e;
             scheduleStartupCacheCleanup(null);
             return false;
         }

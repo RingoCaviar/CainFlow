@@ -12,6 +12,7 @@ import { createUiUtils } from '../features/ui/ui-utils.js';
  */
 export function createAppContext({
     runtime,
+    createMediaStorage = createDiskStorageApi,
     documentRef = document,
     localStorageRef = localStorage,
     showToast = () => {},
@@ -22,7 +23,7 @@ export function createAppContext({
     const state = createInitialState();
     const dirHandles = new Map();
     const proxyHeadersGetter = createProxyHeadersGetter(() => state);
-    const indexedDbApi = createDiskStorageApi(() => state);
+    const indexedDbApi = createMediaStorage(() => state);
     const mediaUtils = createMediaUtils({
         getImageMaxPixels: () => state.imageMaxPixels,
         useGpuCanvas: () => state.canvasGpuAccelerationEnabled !== false,

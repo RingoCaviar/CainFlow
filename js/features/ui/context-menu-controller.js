@@ -69,6 +69,7 @@ export function disconnectReferenceImageConnections({ state, nodeId, pushHistory
 }
 
 export function createContextMenuControllerApi({
+    recentStorage,
     state,
     selectionApi = createSelectionApi({ state }),
     canvasContainer,
@@ -107,7 +108,7 @@ export function createContextMenuControllerApi({
     documentRef = document
 }) {
     const surfaces = getSurfaceCoordinator(documentRef);
-    const nodePicker = createNodePicker({ canvasContainer, viewportApi, addNode, showToast, panel: connectionCreatePopup, documentRef });
+    const nodePicker = createNodePicker({ recentStorage, canvasContainer, viewportApi, addNode, showToast, panel: connectionCreatePopup, documentRef });
     const referenceImageNodeTypes = new Set(['ImageGenerate', 'VideoGenerate', 'TextChat']);
     const imageCopyNodeTypes = new Set(['ImageImport', 'ImageGenerate', 'ImagePreview', 'ImageSave', 'ImageResize', 'ImageCompare', 'ColorReset', 'CameraControl']);
     const requestPreviewNodeTypes = new Set(['ImageGenerate', 'VideoGenerate', 'TextChat', 'ArkInference']);

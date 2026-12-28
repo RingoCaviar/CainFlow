@@ -7,24 +7,38 @@
     <link rel="icon" href="data:,">
 </head>
 <body>
-    <main>
+    <main id="web-startup">
         <h1>CainFlow Web</h1>
         <p id="startup-status" role="status">正在检查站点配置…</p>
+        <button type="button" hidden>重试</button>
     </main>
     <script type="module">
         const status = document.getElementById('startup-status');
+        const recovery = document.getElementById('web-startup');
+        const retry = recovery.querySelector('button');
+        retry.onclick = () => location.reload();
         try {
-            const { target, siteId } = await import('./js/app/web-config.js');
+            const { target, siteId, shellPath } = await import('./js/app/web-config.js');
             if (target !== 'web' || typeof siteId !== 'string' || !/^[a-z0-9-]{1,64}$/.test(siteId)) {
                 throw new Error('Invalid Web configuration');
             }
             Object.defineProperty(window, '__cainflowRuntime', {
                 value: Object.freeze({ target, siteId })
             });
-            status.textContent = 'Web 运行环境已就绪。';
-        } catch {
+            status.textContent = '正在读取此浏览器中的网页草稿…';
+            const { startWeb } = await import('./js/app/web-bootstrap.js');
+            await startWeb(window.__cainflowRuntime, shellPath);
+            window.__cainflowAppReady = true;
+            recovery.hidden = true;
+        } catch (error) {
             window.__cainflowAppReady = false;
-            status.textContent = '站点配置缺失或无效，已停止启动。请联系站点管理员检查部署文件。';
+            window.__cainflowBootstrapError = error.message;
+            status.textContent = window.__cainflowRuntime
+                ? '无法打开网页画布，已停止写入。请检查站点存储权限及部署文件后重试。' + error.message
+                : '站点配置缺失或无效，已停止启动。请联系站点管理员检查部署文件。';
+            document.body.replaceChildren(recovery);
+            document.documentElement.removeAttribute('data-canvas-load-state');
+            retry.hidden = false;
         }
     </script>
 </body>

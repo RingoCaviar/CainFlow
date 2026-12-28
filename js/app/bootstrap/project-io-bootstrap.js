@@ -6,6 +6,7 @@ import { createProjectIoApi } from '../../features/persistence/project-io.js';
  */
 export function createProjectIoFeature({
     registry,
+    localServices = true,
     state,
     selectionApi,
     storageKey,
@@ -40,6 +41,7 @@ export function createProjectIoFeature({
     function getProjectIoApi() {
         if (!registry.projectIoApi) {
             registry.projectIoApi = createProjectIoApi({
+                localServices,
                 state,
                 selectionApi,
                 storageKey,

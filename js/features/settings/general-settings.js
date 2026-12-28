@@ -15,11 +15,6 @@ import {
     readAutoCompactTokens, readCompactionModelId, readCompactionProviderId, readDiscardOverLimitContext,
     writeAutoCompactTokens, writeCompactionModelId, writeCompactionProviderId, writeDiscardOverLimitContext
 } from '../prompt-agent/auto-compact-preference.js';
-import {
-    clearLegacyBrowserStorage,
-    migrateLegacyBrowserStorage,
-    scanLegacyBrowserStorage
-} from '../../services/browser-storage-migration.js';
 
 const cacheMegabytes = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
 
@@ -893,6 +888,7 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
             try {
                 button.disabled = true;
                 button.textContent = '正在扫描...';
+                const { scanLegacyBrowserStorage, migrateLegacyBrowserStorage } = await import('../../services/browser-storage-migration.js');
                 const scan = await scanLegacyBrowserStorage();
                 if (!scan.documentCount && !scan.assetCount && !scan.historyCount) {
                     showToast('当前端口没有发现可迁移的浏览器旧数据', 'info');
@@ -920,6 +916,7 @@ export function createGeneralSettings({ ctx, dialogs, systemNotificationApi = cr
 
         documentRef.getElementById('btn-clear-browser-storage')?.addEventListener('click', async () => {
             if (!await confirmAction({ documentRef, title: '清除浏览器旧数据', message: '只清除当前端口的 localStorage 和 IndexedDB 旧副本，硬盘数据不会删除。', confirmLabel: '清除旧数据', danger: true })) return;
+            const { clearLegacyBrowserStorage } = await import('../../services/browser-storage-migration.js');
             await clearLegacyBrowserStorage();
             showToast('当前端口的浏览器旧数据已清除', 'success');
         });

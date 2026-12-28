@@ -29,8 +29,9 @@ function parseStoredJson(value, fallback = null) {
     }
 }
 
-class DiskStorageFacade {
-    constructor() {
+export class DocumentStorage {
+    constructor(backend = null) {
+        this.backend = backend;
         this.values = new Map();
         this.groups = new Map();
         this.pending = new Map();
@@ -50,6 +51,7 @@ class DiskStorageFacade {
         if (this.hydrated) return this;
         const names = [...new Set([...DIRECT_KEY_DOCUMENTS.values(), ...GROUP_DOCUMENTS.map((item) => item.name)])];
         const results = await Promise.all(names.map(async (name) => {
+            if (this.backend) return [name, (await this.backend.read(name)).value];
             try {
                 const response = await fetch(`/api/storage/documents/${encodeURIComponent(name)}`, { cache: 'no-store' });
                 if (!response.ok) throw new Error('读取失败');
@@ -135,6 +137,7 @@ class DiskStorageFacade {
     }
 
     async clear() {
+        if (this.backend) throw new Error('网页端不支持重置本机数据');
         this.values.clear();
         this.groups.clear();
         if (this.retryTimer) {
@@ -196,6 +199,7 @@ class DiskStorageFacade {
         const name = DIRECT_KEY_DOCUMENTS.get(key);
         if (!name) throw new Error('未知硬盘存储文档');
         if ((this.savedVersions.get(name) || 0) < (this.documentVersions.get(name) || 0)) await this.waitForKey(key);
+        if (this.backend) return this.backend.read(name);
         const response = await fetch(`/api/storage/documents/${encodeURIComponent(name)}`, { cache: 'no-store' });
         if (!response.ok) throw new Error(`读取 ${name} 失败: HTTP ${response.status}`);
         return response.json();
@@ -227,6 +231,10 @@ class DiskStorageFacade {
     }
 
     async writeDocument(name, value, { expectedUpdatedAt, isCurrent = () => true } = {}) {
+        if (this.backend) {
+            return this.backend.write(name, value instanceof SerializedDocument ? JSON.parse(value.json) : value,
+                { expectedUpdatedAt, isCurrent });
+        }
         const json = value instanceof SerializedDocument ? `{"value":${value.json}}` : JSON.stringify({ value, expectedUpdatedAt });
         // UTF-8 cannot be shorter than this string's UTF-16 code-unit count.
         // Only measure small bodies for the shared keepalive budget. Large
@@ -295,7 +303,7 @@ class DiskStorageFacade {
     }
 }
 
-export const diskStorage = new DiskStorageFacade();
+export const diskStorage = new DocumentStorage();
 
 export async function hydrateDiskStorage() {
     return diskStorage.hydrate();

@@ -75,6 +75,7 @@ function getNodePromptSnippet(node, documentRef) {
 }
 
 export function createCommandPalette({
+    recentStorage,
     state,
     canvasContainer,
     viewportApi,
@@ -127,7 +128,7 @@ export function createCommandPalette({
 
     function loadRecentIds() {
         try {
-            const raw = windowRef?.localStorage?.getItem(RECENT_COMMANDS_STORAGE_KEY);
+            const raw = (recentStorage ?? windowRef?.localStorage)?.getItem(RECENT_COMMANDS_STORAGE_KEY);
             if (!raw) return [];
             const parsed = JSON.parse(raw);
             return Array.isArray(parsed) ? parsed.filter(id => typeof id === 'string').slice(0, MAX_RECENT_COMMANDS) : [];
@@ -143,7 +144,7 @@ export function createCommandPalette({
         recentIds.unshift(commandId);
         recentIds.length = Math.min(recentIds.length, MAX_RECENT_COMMANDS);
         try {
-            windowRef?.localStorage?.setItem(RECENT_COMMANDS_STORAGE_KEY, JSON.stringify(recentIds));
+            (recentStorage ?? windowRef?.localStorage)?.setItem(RECENT_COMMANDS_STORAGE_KEY, JSON.stringify(recentIds));
         } catch {
             // Ignore storage write errors.
         }

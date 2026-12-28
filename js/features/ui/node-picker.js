@@ -34,6 +34,7 @@ function getRecommendedCompatibleTypes(sourceInfo) {
 
 /** The catalog and drag-to-create share presentation while keeping their own creation paths. */
 export function createNodePicker({
+    recentStorage,
     canvasContainer, viewportApi, addNode, showToast, panel = null, documentRef = document
 }) {
     const windowRef = documentRef.defaultView;
@@ -43,7 +44,7 @@ export function createNodePicker({
 
     function loadRecentTypes() {
         try {
-            const storage = windowRef?.localStorage;
+            const storage = recentStorage ?? windowRef?.localStorage;
             if (!storage) return null;
             const raw = storage.getItem(RECENT_TYPES_STORAGE_KEY);
             if (!raw) return [];
@@ -57,7 +58,7 @@ export function createNodePicker({
 
     function saveRecentTypes(types) {
         try {
-            windowRef?.localStorage?.setItem(RECENT_TYPES_STORAGE_KEY, JSON.stringify(types));
+            (recentStorage ?? windowRef?.localStorage)?.setItem(RECENT_TYPES_STORAGE_KEY, JSON.stringify(types));
         } catch {
             // Ignore storage write failures in restricted environments.
         }

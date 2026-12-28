@@ -4,6 +4,7 @@ import { beginCanvasLoad } from '../ui/canvas-load-state.js';
  */
 export function createStartupControllerApi({
     state,
+    localServices = true,
     initUI,
     initLogs = () => {},
     loadState,
@@ -53,7 +54,7 @@ export function createStartupControllerApi({
             await ensureOpenWorkflow();
             applyWorkspaceMode(state.workspaceMode);
             initLogs();
-            Promise.resolve(syncProxyToServer()).catch((error) => {
+            if (localServices) Promise.resolve(syncProxyToServer()).catch((error) => {
                 consoleRef.error('Failed to sync proxy state to server on startup:', error);
             });
             if (restored) {
@@ -64,6 +65,7 @@ export function createStartupControllerApi({
             finishCanvasLoad();
             consoleRef.log('CainFlow Initialized successfully.');
 
+            if (!localServices) return;
             systemNotificationApi?.ensureReady?.();
             scheduleAutoUpdateCheck();
             checkRefreshNotice();
