@@ -214,7 +214,16 @@ export async function runBoundChat(plan, { fetchRef, transport, signal, onText, 
     if (result?.status !== 'completed' || result.finishReason !== 'stop' || result.refusal || !result.text?.trim()) {
         const code = result?.error?.code || (result?.finishReason === 'stop' ? 'empty_response' : result?.finishReason) || 'empty_response';
         const status = result?.httpStatus >= 400 ? 'HTTP ' + result.httpStatus : code;
-        throw Object.assign(new Error('模型回复未通过验收（' + status + '）' + (result?.rejection || '')), { code, status: result?.httpStatus,
+        const reason = transport?.direct ? {
+            web_authorization: '网页授权已失效，请在供应商设置中重新输入密钥。未提交请求。',
+            web_auth_method: '网页直连不支持此认证方式。未提交请求。',
+            web_connect: '网页直连失败，请检查跨源预检、网络或重定向限制。提交状态未知，请先核实是否计费。',
+            first_text_timeout: '等待首字超时，提交状态未知。请先核实是否计费，未自动重试。',
+            total_timeout: '文本请求超时，请核实供应商执行结果。未自动重试。',
+            disconnected: '文本连接中断，请核实供应商执行结果。未自动重试。',
+            missing_terminal: '文本流中断，缺少完成标记。请核实供应商执行结果，未自动重试。'
+        }[code] : undefined;
+        throw Object.assign(new Error(reason || '模型回复未通过验收（' + status + '）' + (result?.rejection || '')), { code, status: result?.httpStatus,
             modelApiFailure: true, failureCategory: 'provider_request_failed',
             ...(result?.rejection ? { rejection: result.rejection } : {}) });
     }

@@ -105,6 +105,7 @@ export function createModelClient({ registry, transport, adapters = {}, protocol
                     return;
                 }
                 if (event.type === 'text.delta' && event.candidateIndex === 0) {
+                    if (!text && event.delta) response.firstText?.();
                     text += event.delta;
                     attempt.checkpoint({ text });
                 }

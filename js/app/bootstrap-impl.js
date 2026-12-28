@@ -1280,11 +1280,16 @@ async function runWorkflow(runInput = null, {
         showToast(message, 'warning');
         return false;
     }
-    if (web) {
-        showToast(runtime.originalsDirectory
-            ? '网页预览目前支持编辑草稿，暂未开放运行。'
-            : '站点原件目录不可写，已停用生成。请检查浏览器存储权限和可用空间，保存草稿后重新打开。', 'warning');
+    if (web && !runtime.originalsDirectory) {
+        showToast('站点原件目录不可写，已停用生成。请检查浏览器存储权限和可用空间，保存草稿后重新打开。', 'warning');
         return false;
+    }
+    if (web) {
+        const validate = validateExecutionPlan;
+        validateExecutionPlan = context => {
+            runtime.execution.validate(context);
+            validate?.(context);
+        };
     }
     if (state.canvasPlanApplying || state.historyTransitionInProgress) {
         const message = state.canvasPlanApplying ? '画布方案正在应用，请稍后运行' : '画布正在撤销或重做，请稍后运行';
@@ -2521,6 +2526,7 @@ function getWorkflowRuntimeManagerApi() {
                 registry.imageFirstCanvasApi?.refreshSource(nodeId);
             },
             visibleConnectionProjectionMaintenance: registry.connectionProjectionApi.maintenance,
+            chatTransport: runtime?.execution?.chatTransport,
             documentRef: document,
             windowRef: window,
             fetchRef: fetch

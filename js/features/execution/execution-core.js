@@ -157,6 +157,7 @@ export function createExecutionCoreApi({
     nodeConfigs,
     syncTextSplitNodeData = () => {},
     showTextDraft = () => {},
+    chatTransport,
     documentRef = document,
     windowRef = window,
     fetchRef = fetch,
@@ -3086,7 +3087,7 @@ export function createExecutionCoreApi({
                 const chatPlan = createTextChatRequestPlan(node, inputs, [prompt, sysprompt], attachments, { modelCfg, apiCfg });
                 const { url } = chatPlan;
                 const completion = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, () =>
-                    requestChatCompletion(chatPlan, { fetchRef, signal, retries: Math.min(5, getConcurrentRequestRetryLimit()),
+                    requestChatCompletion(chatPlan, { fetchRef, signal, transport: chatTransport, retries: Math.min(5, getConcurrentRequestRetryLimit()),
                         onText: text => {
                             if (!executionContext.concurrentExecution && !signal?.aborted) {
                                 const draft = documentRef.getElementById(`${id}-response`)?.querySelector?.('.chat-response-placeholder');

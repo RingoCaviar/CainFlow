@@ -1,3 +1,5 @@
+import { TransportError } from './frames.js';
+
 // A page owns its grants. Only the transport keeps the credential, never a
 // provider row, migration snapshot, preview, or diagnostics record.
 const grants = new Map();
@@ -23,6 +25,8 @@ function prepare(provider, replacement = '') {
     const secret = replacement || (active(provider) && grants.get(id).secret);
     if (!secret || /[\r\n]/.test(secret)) throw new Error('reauthorization_required');
     const address = new URL(endpoint);
+    if (address.protocol !== 'https:' && !(address.protocol === 'http:' &&
+        ['localhost', '127.0.0.1', '[::1]'].includes(address.hostname))) throw new Error('insecure_target');
     if (!id || address.username || address.password || address.search || address.hash ||
         address.pathname.split('/').some(part => decodeURIComponent(part) === secret)) throw new Error('invalid_target');
     const origin = address.origin;
@@ -50,3 +54,27 @@ function prepare(provider, replacement = '') {
 }
 
 export const webProviderSession = Object.freeze({ active, prepare, revoke });
+
+// Neither the caller nor the plan supplies headers or a destination override.
+export async function sendAuthorizedChat(plan, signal) {
+    const grant = grants.get(plan.providerId);
+    const target = grant?.targets.find(t => t.operation === 'chat' && t.url === plan.url &&
+        t.deploymentId === plan.deploymentId && t.endpointId === plan.endpointId && t.protocolId === plan.protocolId);
+    if (!target || plan.operation !== 'chat' || plan.method !== 'POST' ||
+        grant.version !== plan.authorizationVersion) {
+        throw new TransportError('web_authorization', { delivery: 'not_sent' });
+    }
+    const headers = { 'Content-Type': 'application/json' };
+    switch (target.authMethod) {
+        case 'bearer': headers.Authorization = 'Bearer ' + grant.secret; break;
+        case 'google': headers['x-goog-api-key'] = grant.secret; break;
+        case 'header': headers['X-API-Key'] = grant.secret; break;
+        case 'ttapi': headers['TT-API-KEY'] = grant.secret; break;
+        // Never put a session secret into a URL.
+        default: throw new TransportError('web_auth_method', { delivery: 'not_sent' });
+    }
+    return fetch(target.url, {
+        method: 'POST', mode: 'cors', cache: 'no-store', credentials: 'omit', redirect: 'error',
+        referrerPolicy: 'no-referrer', headers, body: JSON.stringify(plan.body), signal
+    });
+}

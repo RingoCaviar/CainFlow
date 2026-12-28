@@ -1,4 +1,5 @@
 import { createWebOccupancy } from '../features/workflow/web-occupancy.js';
+import { webExecution } from './web-execution.js';
 import { createWebBlueprintStore } from '../services/web-blueprints.js';
 import { createWebWorkflows } from '../services/web-workflows.js';
 import { DocumentStorage } from '../services/storage-documents.js';
@@ -65,7 +66,8 @@ async function openEditor(runtime, shellPath, documents) {
     await mountCanvas(shellPath);
     const { initializeCainFlowApp } = await import('./bootstrap-impl.js');
     await initializeCainFlowApp({
-        runtime: Object.freeze({ ...runtime, originalsDirectory: await openOriginalsDirectory(runtime.siteId) }),
+        runtime: Object.freeze({ ...runtime, execution: webExecution,
+            originalsDirectory: await openOriginalsDirectory(runtime.siteId) }),
         diskStorage,
         blueprintStore: createWebBlueprintStore(documents),
         workflowServices,
