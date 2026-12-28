@@ -1,3 +1,4 @@
+import { createWebWorkflows } from '../services/web-workflows.js';
 import { DocumentStorage } from '../services/storage-documents.js';
 import { applyWebAppearance, openOriginalsDirectory, openWebDocuments } from '../services/web-documents.js';
 import { APP_VERSION, APP_VERSION_NUMBER } from '../core/constants.js';
@@ -20,7 +21,7 @@ async function mountCanvas(shellPath) {
     document.documentElement.dataset.canvasLoadState = 'loading';
     document.documentElement.style.setProperty('--app-version', JSON.stringify(APP_VERSION_NUMBER));
     content.querySelectorAll('[data-app-version-text]').forEach(label => { label.textContent = APP_VERSION; });
-    const unavailable = ['btn-toggle-workflow', 'btn-history', 'btn-asset-kit', 'btn-prompt-agent',
+    const unavailable = ['btn-history', 'btn-asset-kit', 'btn-prompt-agent',
         'btn-blueprint-library', 'btn-workflow-snapshots', 'btn-toggle-cache', 'btn-settings',
         'btn-hard-reload', 'canvas-open-agent', 'canvas-configure-models'];
     for (const id of unavailable) {
@@ -36,25 +37,29 @@ async function mountCanvas(shellPath) {
 
 export async function startWeb(runtime, shellPath) {
     applyWebAppearance(runtime.siteId);
-    const diskStorage = new DocumentStorage(await openWebDocuments(runtime.siteId));
+    const documents = await openWebDocuments(runtime.siteId);
+    const diskStorage = new DocumentStorage(documents);
+    const { workflowServices, media } = createWebWorkflows(documents);
     await diskStorage.hydrate();
     await mountCanvas(shellPath);
     const { initializeCainFlowApp } = await import('./bootstrap-impl.js');
     await initializeCainFlowApp({
         runtime: Object.freeze({ ...runtime, originalsDirectory: await openOriginalsDirectory(runtime.siteId) }),
         diskStorage,
+        workflowServices,
         createMediaStorage: () => ({
+            ...media,
             getImageAsset: async () => null,
             getImageAssetList: async () => [],
             getHistoryMetadata: async () => [],
             getHistoryEntry: async () => null,
             mediaAssetExists: async () => false
         }),
-        // Drafts have no server registration or named workflow to reserve.
+        // Web writes check identity and revision in the same transaction.
         createOccupancy: () => ({
             sync: async () => true,
-            beforeSave: () => false,
-            duringOpen: async () => false
+            beforeSave: () => true,
+            duringOpen: action => action(async () => true)
         })
     });
 }

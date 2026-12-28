@@ -94,6 +94,7 @@ export async function openWebDocuments(siteId) {
     }
 
     return {
+        openTransaction: mode => db.transaction('documents', mode),
         read: name => access(name),
         async write(name, value, { expectedUpdatedAt, isCurrent }) {
             const saved = await access(name, (current, store) => {

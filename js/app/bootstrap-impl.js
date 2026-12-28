@@ -72,7 +72,7 @@ import { findNearbyNodePosition, findViewportNodePosition, nodeBounds, setNodePo
 import { createSessionManagerApi } from '../features/persistence/session-manager.js';
 import { flushSessionToDisk } from '../features/persistence/flush-session-to-disk.js';
 import { installSessionPersistenceOnExit } from '../features/persistence/session-persistence-lifecycle.js';
-import { createBrowserUndoMediaProtection } from '../features/persistence/undo-media-protection.js';
+import { createBrowserUndoMediaProtection, createUndoMediaProtection } from '../features/persistence/undo-media-protection.js';
 import { createDesktopExit } from '../features/persistence/desktop-exit.js';
 import { createClipboardControllerApi } from '../features/ui/clipboard-controller.js';
 import { createGlobalInteractionsApi } from '../features/ui/global-interactions.js';
@@ -148,7 +148,7 @@ import { registerGlobalBridges } from './register-global-bridges.js';
  * 包含画布、节点、连线、执行引擎与 localStorage 持久化
  */
 
-export async function initializeCainFlowApp({ runtime, diskStorage = localDocuments, createOccupancy, createMediaStorage } = {}) {
+export async function initializeCainFlowApp({ runtime, diskStorage = localDocuments, createOccupancy, workflowServices, createMediaStorage } = {}) {
 const web = runtime?.target === 'web';
 if (web && diskStorage === localDocuments) throw new Error('网页端文档存储未就绪');
 let sessionRestorationComplete = false;
@@ -1683,7 +1683,13 @@ async function redo() {
 }
 
 function getRuntimeSnapshotMediaProtection() {
-    registry.runtimeSnapshotMediaProtection ||= createBrowserUndoMediaProtection(error => showToast(error.message, 'error'));
+    registry.runtimeSnapshotMediaProtection ||= web
+        ? createUndoMediaProtection({
+            // Empty snapshots have no server-side owner to release.
+            request: async () => {},
+            requestSync: () => { throw new Error('当前网页版本不支持媒体撤销保护'); }
+        })
+        : createBrowserUndoMediaProtection(error => showToast(error.message, 'error'));
     return registry.runtimeSnapshotMediaProtection;
 }
 
@@ -1748,7 +1754,10 @@ function getSessionManagerApi() {
             updatePortStyles,
             onConnectionsChanged: () => handleNodeGraphChanged(),
             restoreGroupsAndNotes: (groups, notes) => getCanvasOrgApi().loadGroupsAndNotes(groups, notes),
-            persistHistoryTransition: options => workflowManagerApi?.persistActiveHistoryTransition?.(options),
+            // Ordinary Web history edits already entered the same three-second
+            // queue as canvas edits through onBeforeSave. Keep strict writes immediate.
+            persistHistoryTransition: options => web && !options.strictRevision
+                ? true : workflowManagerApi?.persistActiveHistoryTransition?.(options),
             getWorkflowSnapshot: () => workflowManagerApi?.workflowDesk?.snapshot?.()
                 || Object.freeze({ active: null, open: Object.freeze([]) }),
             removeMediaReference,
@@ -2531,6 +2540,8 @@ function pasteNode(options) {
 
 const workflowManagerApi = createWorkflowManagerApi({
     createOccupancy,
+    workflowServices,
+    retainUnnamedDraft: web,
     state,
     selectionApi,
     nodeSerializer,
@@ -2742,10 +2753,11 @@ projectIoFeature = createProjectIoFeature({
     applyCanvasUiSetting,
     applyWorkflowSidebarWidth: (width) => workflowManagerApi.applyWorkflowSidebarWidth(width),
     applyWorkspaceMode: (mode) => getWorkspaceModeControllerApi().activate(mode, { persist: false }),
-    activateRestoredWorkflowState: web ? restored => workflowManagerApi.restoreDraft(restored.workflowData)
-        : (restoredState) => workflowManagerApi.activateRestoredWorkflowState(restoredState, {
-        loadSavedWorkflow: name => loadWorkflowFromFile(name, { fresh: true })
-    }),
+    activateRestoredWorkflowState: restored => web && !restored.workflowTabs.length
+        ? workflowManagerApi.restoreDraft(restored.workflowData)
+        : workflowManagerApi.activateRestoredWorkflowState(restored, {
+            loadSavedWorkflow: name => (web ? workflowServices.loadWorkflowFromFile : loadWorkflowFromFile)(name, { fresh: true })
+        }),
     clearImageAssets,
     clearOrphanedNodeAssets,
     clearOrphanedImageImportAssets,
@@ -2800,6 +2812,7 @@ uiFeature = createUiFeature({
 
 function initFeatureModules() {
     if (web) {
+        workflowManagerApi.initWorkflow();
         helpPanelApi.initHelpPanel();
         getPromptLibraryApi().initPromptLibrary();
         return;

@@ -10,18 +10,7 @@ import { projectFileImportForShare } from './file-import.js';
 import { renderWorkflowToolbarStatus } from '../ui/workflow-toolbar-status.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 import { createSelectionApi } from '../../canvas/selection.js';
-import {
-    createWorkflowFolder as createWorkflowFolderService,
-    deleteWorkflowFolder as deleteWorkflowFolderService,
-    deleteWorkflowFile as deleteWorkflowFileService,
-    fetchWorkflows as fetchWorkflowsService,
-    fetchWorkflowEntries as fetchWorkflowEntriesService,
-    loadWorkflowFromFile as loadWorkflowFromFileService,
-    readWorkflowProtection,
-    renameWorkflowFolder as renameWorkflowFolderService,
-    renameWorkflowFile as renameWorkflowFileService,
-    saveWorkflowToFile as saveWorkflowToFileService
-} from '../../services/workflow-api.js';
+import * as localWorkflowServices from '../../services/workflow-api.js';
 import {
     buildWorkflowModelWarningMessage,
     resolveWorkflowModelReferences
@@ -86,6 +75,8 @@ function getWorkflowCardTitle(name, isActive, isOpen) {
 
 export function createWorkflowManagerApi({
     state,
+    workflowServices = localWorkflowServices,
+    retainUnnamedDraft = false,
     createOccupancy = createWorkflowOccupancy,
     selectionApi = createSelectionApi({ state }),
     nodeSerializer,
@@ -136,6 +127,18 @@ export function createWorkflowManagerApi({
     windowRef = window,
     localStorageRef = localStorage
 }) {
+    const {
+        createWorkflowFolder: createWorkflowFolderService,
+        deleteWorkflowFolder: deleteWorkflowFolderService,
+        deleteWorkflowFile: deleteWorkflowFileService,
+        fetchWorkflows: fetchWorkflowsService,
+        fetchWorkflowEntries: fetchWorkflowEntriesService,
+        loadWorkflowFromFile: loadWorkflowFromFileService,
+        readWorkflowProtection,
+        renameWorkflowFolder: renameWorkflowFolderService,
+        renameWorkflowFile: renameWorkflowFileService,
+        saveWorkflowToFile: saveWorkflowToFileService
+    } = workflowServices;
     const legacyMediaMigration = createLegacyMediaMigrationCoordinator({
         getImageAsset, getImageAssetList, putMediaAsset, removeMediaReference, deleteImageAsset
     });
@@ -887,7 +890,10 @@ export function createWorkflowManagerApi({
 
     async function getWorkflowEntriesForRender({ forceReload = false } = {}) {
         if (!forceReload && hasCachedWorkflowEntries) return cachedWorkflowEntries;
-        const entries = await fetchWorkflowEntries();
+        const entries = await fetchWorkflowEntries().catch(error => {
+            showToast(`无法读取工作流目录：${error.message}`, 'error');
+            return null;
+        });
         if (!entries) return hasCachedWorkflowEntries ? cachedWorkflowEntries : null;
         return updateWorkflowEntriesCache(entries);
     }
@@ -3269,6 +3275,24 @@ export function createWorkflowManagerApi({
 
     async function openWorkflow(name, { reloadFromFile = false, isCurrent, expectedWorkflowId } = {}) {
         if (state.canvasPlanApplying || state.historyTransitionInProgress) return false;
+        // A Web visitor can start editing before opening a named workflow.
+        // Preserve that graph before its recovery session is replaced.
+        if (retainUnnamedDraft && !getActiveWorkflowTab()
+            && (hasCurrentCanvasContent() || state.groups?.size || state.notes?.size)) {
+            const names = await fetchWorkflows({ fallback: null }).catch(() => null);
+            if (!names) {
+                showToast('无法读取工作流列表，已保留当前草稿', 'error');
+                return false;
+            }
+            const label = findNextUntitledName(names);
+            const draft = getWorkflowPayload();
+            const snapshot = JSON.stringify(draft);
+            const canSwitch = isCurrent || (() => true);
+            isCurrent = () => canSwitch() && !getActiveWorkflowTab() && JSON.stringify(getWorkflowPayload()) === snapshot;
+            ensureWorkflowDocumentIdentity({ data: draft }, createWorkflowId);
+            if (!await saveWorkflowToFile(label, draft, { createOnly: true, isCurrent })) return false;
+            showToast(`此前的网页草稿已保留为「${label}」`, 'info');
+        }
         return workflowTargetActivator.activate(name, { reloadFromFile, isCurrent, expectedWorkflowId });
     }
 
