@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { path as urlImagePath } from './openlux-seedream.mjs';
 
 export const alias = 'Cedar.Spring-07';
 export const prompt = '只回复测试结果';
@@ -18,7 +19,7 @@ async function listen(t, calls, expected, path) {
             if (!authorized) return response.writeHead(401).end();
             return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ id: alias }] }));
         }
-        if (request.url.startsWith('/v1/videos') || request.url.startsWith('/v1/images/')) {
+        if (request.url === urlImagePath || request.url.startsWith('/v1/videos') || request.url.startsWith('/v1/images/')) {
             const contentType = request.headers['content-type'] || '';
             let body;
             if (contentType.startsWith('multipart/form-data;')) {
@@ -33,6 +34,12 @@ async function listen(t, calls, expected, path) {
             const authorized = request.headers.authorization === 'Bearer fixture-' + expected;
             calls.push({ site: expected, path: request.url, method: request.method, contentType, body, authorized });
             if (!authorized) return response.writeHead(401).end();
+            if (request.url === urlImagePath) {
+                const refusal = body.prompt === 'reject';
+                const item = body.response_format === 'url' ? { url: 'https://assets.invalid/result.png' } : { b64_json: 'ZmFrZQ==' };
+                return response.writeHead(refusal ? 400 : 200, { 'content-type': 'application/json' })
+                    .end(JSON.stringify(refusal ? { error: { message: 'fixture refusal' } } : { data: [item] }));
+            }
             if (request.url === '/v1/videos/' + expected + '-task/content' && request.method === 'GET') {
                 return response.writeHead(200, { 'content-type': 'video/mp4' }).end('fixture-video');
             }

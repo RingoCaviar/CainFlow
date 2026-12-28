@@ -2,6 +2,7 @@ import { applyReferenceImagePorts } from '../../nodes/reference-image-ports.js';
 import { orderImageReferenceConnections } from '../../nodes/image-reference-projection.js';
 import { getNodeDefinition } from '../../nodes/registry.js';
 import { FILE_ATTACHMENTS_PORT } from '../execution/model-file-attachments.js';
+import { protocolCatalog } from '../model-api/index.js';
 export const isReferencePort = port => port === 'referenceImages' || /^image(?:_\d+)?$/.test(port);
 export const agentNodeDefinition = type => applyReferenceImagePorts(getNodeDefinition(type), {type});
 export function matchesDisconnectPort(type, expected, actual) {
@@ -77,14 +78,29 @@ export function projectPlanConnections(plan, connections, identity) {
     const originals = new Set(connections);
     return [...retained, ...[...replacements.values()].flat().filter(link => !originals.has(link))];
 }
-export function referenceManifest(nodes, connections, targets, internalIds=[]) {
+export function confirmedReferenceManifest(state, plan, current, targets, executionIds) {
+    // URL imports have no media key. Only a direct, explicitly selected
+    // scene reference can stand in for one. Recheck it on every run.
+    return referenceManifest(current.nodes, state.connections, targets, executionIds, (sourceId, targetId) => {
+        const target = current.nodes.find(node => node.id === targetId);
+        const model = state.models?.find(item => item.id === target?.modelId);
+        if (!protocolCatalog.requiresReferenceUrl(model)) return false;
+        const source = state.nodes.get(sourceId);
+        if (source?.type !== 'ImageImport' || source.importMode !== 'url' || !/^https?:\/\//i.test(source.imageUrl)) return false;
+        const expected = JSON.stringify([sourceId, 0, 'url', source.imageUrl]);
+        return plan.sceneReferences?.some(ref => ref.sourceNodeId === sourceId && ref.singleOutput &&
+            ref.referenceId === expected && current.resolveSceneReferenceId?.(ref) === expected);
+    });
+}
+
+export function referenceManifest(nodes, connections, targets, internalIds=[], confirmedUrl) {
     const lookup=id=>nodes.find(n=>n.id===id);
     return targets.map(target=>({nodeId:target,inputs:orderImageReferenceConnections(connections.filter(link=>link.to.nodeId===target&&isReferencePort(link.to.port)&&lookup(link.from.nodeId)?.enabled!==false))
         .map(link=>{
             const node=lookup(link.from.nodeId);
             if(!node||node.missing||node.running)throw new Error('参考图来源已删除、缺失或正在运行，请刷新方案。');
             const upstream=internalIds.includes(node.id)&&node.type!=='ImageImport';
-            if(!upstream&&!node.assets?.length)throw new Error('参考图原图尚未保存，请恢复原图后重新应用方案。');
+            if(!upstream&&!node.assets?.length&&!confirmedUrl?.(node.id,target))throw new Error('参考图原图尚未保存，请恢复原图后重新应用方案。');
             return {nodeId:node.id,port:link.from.port,assets:upstream?[]:[...node.assets],upstream};
         })}));
 }

@@ -1,7 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizePlanInputs,projectPlanConnections,referenceManifest,assertPromptOnlyReferenceRecipe} from '../js/features/prompt-agent/prompt-agent-reference-inputs.js';
+import {normalizePlanInputs,projectPlanConnections,referenceManifest,confirmedReferenceManifest,assertPromptOnlyReferenceRecipe} from '../js/features/prompt-agent/prompt-agent-reference-inputs.js';
 import { projectImageReferences } from '../js/nodes/image-reference-projection.js';
+
+test('only the selected URL protocol accepts a live, explicitly bound URL without a media key', () => {
+    const source = { id: 'a', type: 'ImageImport', importMode: 'url', imageUrl: 'https://fixture.invalid/a?token=private' };
+    const model = { id: 'm', taskType: 'image', providerModelId: 'local', protocol: 'openai', protocolId: 'openai' };
+    const state = { models: [model], nodes: new Map([['a', source]]),
+        connections: [{ from: { nodeId: 'a', port: 'image' }, to: { nodeId: 'g', port: 'referenceImages' } }] };
+    const ref = { sourceNodeId: 'a', singleOutput: true, referenceId: JSON.stringify(['a', 0, 'url', source.imageUrl]) };
+    const current = { nodes: [{ id: 'a', assets: [] }, { id: 'g', modelId: 'm' }], resolveSceneReferenceId: () => ref.referenceId };
+    const collect = (sceneReferences = [ref]) => confirmedReferenceManifest(state, { sceneReferences }, current, ['g'], ['g']);
+    assert.throws(() => collect(), /原图尚未保存/);
+    model.protocolId = 'openlux-seedream-pro';
+    assert.throws(() => collect([]), /原图尚未保存/);
+    assert.doesNotMatch(JSON.stringify(collect()), /private|https/);
+    source.imageUrl = 'https://fixture.invalid/b';
+    assert.throws(() => collect(), /原图尚未保存/);
+});
 const link=(source,port,order)=>({from:{ref:source,port:'image'},to:{ref:'g',port},order});
 test('canonical input replacement keeps the whole ordered batch and removes legacy stale edges',()=>{
  const plan=normalizePlanInputs({steps:[{id:'g',type:'ImageGenerate'}],connections:[link('b','image_2'),link('a','image_1')]});

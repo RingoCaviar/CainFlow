@@ -4,7 +4,7 @@ import { connectionTopologyChange } from '../../canvas/connection-projection.js'
 import { normalizeVisualStyle, normalizeVisualStyleDetailLevel } from '../visual-style/visual-style.js';
 import { batchBaseline, instantiateCanvasPlan, layoutIndependentCanvasNodes } from './prompt-agent-canvas-batches.js';
 import { prepareCanvasPlanRecreation } from './prompt-agent-canvas-recreation.js';
-import { normalizePlanInputs, projectPlanConnections, referenceManifest, isReferencePort, assertPromptOnlyReferenceRecipe } from './prompt-agent-reference-inputs.js';
+import { normalizePlanInputs, projectPlanConnections, confirmedReferenceManifest, isReferencePort, assertPromptOnlyReferenceRecipe } from './prompt-agent-reference-inputs.js';
 import { replaceAgentSizeFields, resolveDraftImageSize, sizeFields } from './prompt-agent-size.js';
 import { imageParameterCapabilities } from './prompt-agent-model.js';
 import { getPromptAgentControl, resolveAgentParameterPatch } from './prompt-agent-parameters.js';
@@ -477,7 +477,7 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
                 plan.completedDeletions = (plan.deletes || []).map(item => item.nodeId);
                 const appliedContext = context();
                 const executionIds = canvasPlanExecutionNodeIds(plan);
-                plan.referenceManifest = referenceManifest(appliedContext.nodes, state.connections, generationReferenceTargetIds(plan), executionIds);
+                plan.referenceManifest = confirmedReferenceManifest(state, plan, appliedContext, generationReferenceTargetIds(plan), executionIds);
                 plan.dependencies = [...new Set([...plan.dependencies, ...Object.values(bindings)])];
                 plan.baseline = batchBaseline(plan, appliedContext, executionIds);
                 if (plan.orgBaseline !== undefined) {
@@ -526,7 +526,7 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
             const recorded = plan.referenceManifest;
             if (!Array.isArray(recorded)) throw new Error('缺少已确认方案的参考图快照，请重新应用方案。');
             const targets = generationReferenceTargetIds(plan, recorded);
-            const actual = referenceManifest(currentCanvas.nodes, state.connections, targets, canvasPlanExecutionNodeIds(plan));
+            const actual = confirmedReferenceManifest(state, plan, currentCanvas, targets, canvasPlanExecutionNodeIds(plan));
             if (JSON.stringify(actual) !== JSON.stringify(recorded)) throw new Error('参考图输入与已确认方案不一致，请重新应用方案。');
             if (retry) {
                 const skipped = new Set((plan.completedSteps || []).map(id => plan.bindings[id]));

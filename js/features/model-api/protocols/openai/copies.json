@@ -1,1 +1,18 @@
-[]
+[
+  {
+    "id": "openlux-seedream-pro",
+    "name": "OpenLux Seedream 5.0 Pro · URL 参考图",
+    "version": 1,
+    "task": "image",
+    "adapter": "openai",
+    "path": "/api/v3/images/generations",
+    "imageEncoding": "url-json",
+    "parameters": {},
+    "method": "POST",
+    "auth": "bearer",
+    "request": {},
+    "output": {},
+    "encodes": [],
+    "completion": "asset"
+  }
+]

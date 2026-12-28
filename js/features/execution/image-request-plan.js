@@ -67,7 +67,12 @@ export function createImageRequestPlan({ model, provider, settings, prompt, inpu
     const variantId = imageVariantId(model, protocol);
     const { aspect, resolution } = resolveImageRequestSize({ ...settings, modelId: variantId, protocol });
     const url = resolveProviderUrl(provider, model, 'image', { inputs, action: asyncImage ? 'create' : undefined });
-    const edit = protocol === 'openai' && /\/images\/edits\/?(?:$|[?#])/i.test(url);
+    const jsonImage = protocolCatalog.imageBody(model, provider, {
+        prompt, resolution: settings.resolution, aspect: settings.aspect, pixels: resolution,
+        images: getOpenAiReferenceImages(inputs), mask: getPrimaryImageInput(inputs.mask),
+        parameters: { ...settings.protocolParams, ...inputs.params }
+    });
+    const edit = !jsonImage && protocol === 'openai' && /\/images\/edits\/?(?:$|[?#])/i.test(url);
     const maskData = edit ? getPrimaryImageInput(inputs.mask) : '';
     const mask = maskData ? { data: maskData, name: 'mask.png', size: 0, type: '' } : null;
     const { quality, moderation, background, search: searchEnabled, protocolParams } = settings;
@@ -84,6 +89,7 @@ export function createImageRequestPlan({ model, provider, settings, prompt, inpu
 
     function buildBody(attachments = []) {
         verify();
+        if (jsonImage) return structuredClone(jsonImage);
         if (seedreamBody) return seedreamBody;
         if (asyncImage) return buildNewApiAsyncImageRequest(parameters);
         let body;

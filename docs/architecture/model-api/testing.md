@@ -28,6 +28,10 @@
 
 结论是新增独立可选协议，保持已有选择不变。仅改路径无法使参考图按契约编码。使用明确授权的 URL 输入，省略未列出的质量字段，独立选择响应交付方式。文档没有说明 Base64 参考图、精确张数上限、未指定格式的默认响应、响应完整结构或未列字段的拒绝行为，这些均未实测。不能把本机图片自动上传到公共站点来获取 URL。
 
+在「供应商与模型」填写站点根地址，为该模型的生图用途选择「OpenLux Seedream 5.0 Pro · URL 参考图」。[协议定义](../../../js/features/model-api/protocols/openai/copies.json)使用 `url-json`，文生图与参考图共用一个地址。客户端按文档约十张的说明最多发送 10 张 HTTP(S) 参考图，保留顺序。仅使用表内尺寸，建议选择 1K 或 2K 正方形。未选尺寸时上游可能按较高档位计费。遮罩、本机图片与内联参考图在发送前停止。输出可选 `url` 或 `b64_json`，不更改已有协议的交付方式。
+
+2026-12-28 离线验收范围为 [双站点及 MCP](../../../tests/model-provider-onboarding.test.mjs)和[画布及内置 Agent](../../../tests/prompt-agent-canvas-app-browser.test.mjs)。在 Agent 中需明确选择场景里的 URL 参考图，应用和运行时都会[复核原链接](../../../tests/prompt-agent-reference-inputs.test.mjs)。响应仅用合成的 `data[0].url` 与 `data[0].b64_json` 验证现有解析兼容性。没有调用真实上游，未确认线上响应封装。
+
 在 Windows 执行 `node --test --test-name-pattern=OpenLux tests/model-provider-onboarding.test.mjs`。该用例从供应商配置经生图计划和本机网关发送四次请求，回环服务记录路径、格式和内容。凭据、读取的图片和服务响应均为测试数据，未向 OpenLux 发起生成请求。
 
 ## 供应商引导验收

@@ -3,6 +3,7 @@ import { check, fields, isRecord, nonBlank, snapshot } from '../contracts/values
 import { mapRequest, mapOutput } from '../contracts/field-mapping.js';
 import { createModelRegistry } from '../profiles/registry.js';
 import { published } from './published.js';
+import { encodeUrlImage } from './url-image.js';
 import recommendations from './recommendations.json' with { type: 'json' };
 
 const identifier = value => typeof value === 'string' && /^[a-zA-Z][\w-]*$/.test(value) &&
@@ -13,7 +14,9 @@ const media = { image: ['openai', 'google'], video: ['veo-openai'] };
 
 function validate(def) {
     fields(def, 'protocol', ['id', 'name', 'version', 'task', 'adapter', 'auth', 'method', 'path', 'request',
-        'output', 'encodes', 'completion', 'edit', 'poll', 'download', 'parameters']);
+        'output', 'encodes', 'completion', 'edit', 'poll', 'download', 'parameters', 'imageEncoding']);
+    if (def.imageEncoding !== undefined) check(def.task === 'image' && def.adapter === 'openai' &&
+        def.imageEncoding === 'url-json' && !def.edit, 'imageEncoding');
     if (def.edit !== undefined) check(def.task === 'image' && relative(def.edit) && !def.edit.includes('{taskId}'), 'edit');
     check(identifier(def.id) && nonBlank(def.name) && Number.isSafeInteger(def.version) && def.version > 0, 'version');
     check(relative(def.path) && !def.path.includes('{taskId}') && def.method === 'POST' &&
@@ -77,6 +80,14 @@ export function createProtocolCatalog(definitions) {
     return Object.freeze({
         get: id => entries.get(id),
         list: task => [...entries.values()].filter(def => def.task === task),
+        requiresReferenceUrl(model) {
+            return Boolean(model?.providerModelId && model.taskType === 'image' &&
+                entries.get(model.protocolId)?.imageEncoding === 'url-json');
+        },
+        imageBody(model, provider, request) {
+            const def = this.media(model, provider, 'image');
+            if (def.imageEncoding === 'url-json') return this.encodeMedia(model, encodeUrlImage(model.modelId, request));
+        },
         encodeMedia(model, body) {
             if (!model?.providerModelId) return body;
             const def = entries.get(model.protocolId);

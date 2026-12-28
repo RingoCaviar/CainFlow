@@ -4,6 +4,66 @@ import assert from 'node:assert/strict';
 import { withAppBrowser, reloadAppBrowser } from './helpers/model-browser.mjs';
 import { writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import * as seedream from './fixtures/model-api/openlux-seedream.mjs';
+
+test('OpenLux URL JSON stays selected for canvas and confirmed Agent runs', { timeout: 60000 }, async () => {
+    const image = { id: 'image', modelId: seedream.modelId, name: '受控生图', taskType: 'image', providerIds: ['p'],
+        providerId: 'p', providerModelId: 'row', protocolId: 'openlux-seedream-pro', protocolVersion: 1, protocol: 'openai' };
+    await withAppBrowser({ autoCheckUpdatesOnLoad: false, autoRetry: false,
+        models: [image, { id: 'chat', modelId: 'chat', protocol: 'openai', taskType: 'chat', providerIds: ['p'] }],
+        providers: [{ id: 'p', endpoint: 'https://controlled.test/v1', apikey: 'test' }],
+        nodes: [{ id: 'direct', type: 'ImageGenerate', apiConfigId: 'image', providerId: 'p',
+            prompt: seedream.prompt, x: 100, y: 100, resolution: '2K', aspect: '1:1' },
+            { id: 'source', type: 'ImageImport', importMode: 'url', imageUrl: seedream.requests[1].image, x: -300, y: 100 }],
+        connections: [{ id: 'wire', from: { nodeId: 'source', port: 'image' },
+            to: { nodeId: 'direct', port: 'referenceImages' }, type: 'image' }]
+    }, async app => {
+        await app.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+            window.imageCalls = [];
+            const originalFetch = window.fetch;
+            window.fetch = (url, options) => {
+                if (url !== '/proxy') return originalFetch(url, options);
+                imageCalls.push({ url: atob(options.headers['X-Target-URL-B64']), body: JSON.parse(options.body) });
+                return Promise.resolve(Response.json({ data: [{
+                    b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII='
+                }] }));
+            };` });
+        await reloadAppBrowser(app);
+        await app.evaluate(`document.getElementById('direct').dispatchEvent(new MouseEvent('contextmenu',
+            { bubbles:true, cancelable:true, clientX:180, clientY:180 }));
+            document.getElementById('context-menu-run-to-here').click()`);
+        await app.waitFor("document.getElementById('direct-error')?.innerText?.trim() || (imageCalls.length && document.getElementById('btn-stop').disabled)");
+        assert.equal(await app.evaluate("document.getElementById('direct-error').innerText.trim()"), '');
+        await app.evaluate(`(async () => {
+            const app = await import('/js/app/bootstrap.js').then(m => m.bootstrapCainFlowApp());
+            const { createCanvasContext } = await import('/js/features/prompt-agent/prompt-agent-canvas-context.js');
+            const { normalizeCanvasPlan } = await import('/js/features/prompt-agent/prompt-agent-canvas-plan.js');
+            const graph = app.workflowManagerApi.getActiveWorkflowSnapshot();
+            const context = createCanvasContext({ workflowId: app.workflowManagerApi.getActiveWorkflowId(),
+                nodes: graph.nodes, connections: graph.connections, selectedIds: ['source'] });
+            const referenceId = JSON.stringify(['source', 0, 'url', app.state.nodes.get('source').imageUrl]);
+            context.resolveSceneReferenceId = ref => ref.referenceId === referenceId ? referenceId : null;
+            const plan = normalizeCanvasPlan({ version: 1, steps: [
+                { id: 'output', type: 'ImageGenerate', parameters: { prompt: 'agent text' } }
+            ], connections: [{ from: { ref: 'source', port: 'image' }, to: { ref: 'output', port: 'referenceImages' } }]
+            }, context, { images: [{ imageId: 'picked', origins: ['本轮附件'], reference: { sourceNodeId: 'source', referenceId } }] });
+            app.registry.promptAgentController.restoreWorkflow({ imageModelId: 'image',
+                messages: [{ role: 'agent', text: '生成', canvasPlan: plan }] });
+            document.getElementById('btn-prompt-agent').click();
+        })()`);
+        const click = label => app.evaluate(`[...document.querySelectorAll('.prompt-agent-actions-primary button')]
+            .find(button => button.textContent === '${label}').click()`);
+        await click('仅应用');
+        await app.waitFor("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('已应用并保存')");
+        await click('运行');
+        await app.waitFor("document.querySelector('.prompt-agent-canvas-plan [role=status]').textContent.includes('执行结束')");
+        const calls = await app.evaluate('imageCalls');
+        assert.deepEqual(calls.map(call => call.body.prompt), [seedream.prompt, 'agent text']);
+        assert.ok(calls.every(call => call.url === 'https://controlled.test' + seedream.path &&
+            call.body.image === seedream.requests[1].image && call.body.model === seedream.modelId && !Object.hasOwn(call.body, 'quality')));
+        assert.equal(calls[0].body.size, '2048x2048');
+    });
+});
 
 test('complete application previews, applies, executes and undoes a canvas plan with controlled models', { timeout: 60000 }, async () => {
     await withAppBrowser({ models: [

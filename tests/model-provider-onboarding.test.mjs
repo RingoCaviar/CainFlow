@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { createHttpBridge, protocolCatalog, publicRejection } from '../js/features/model-api/index.js';
-import { buildOpenAiVideoRequest, resolveProviderUrl } from '../js/features/execution/provider-request-utils.js';
+import { buildOpenAiVideoRequest, extractImageResult, resolveProviderUrl } from '../js/features/execution/provider-request-utils.js';
 import { requestMedia } from '../js/features/execution/provider-access.js';
 import { videoParameters } from '../js/features/execution/media-input-plan.js';
 import { createImageRequestPlan } from '../js/features/execution/image-request-plan.js';
@@ -15,7 +15,7 @@ import { startCainflowServer } from './helpers/browser-theme-fixture.mjs';
 import { startRelay, alias, prompt, answer, route } from './fixtures/model-api/relay.mjs';
 import * as seedream from './fixtures/model-api/openlux-seedream.mjs';
 
-async function runSaved(base, token, node = { id: 'chat', type: 'TextChat', apiConfigId: 'text-relay', providerId: 'relay', prompt }) {
+async function runSaved(base, token, node = { id: 'chat', type: 'TextChat', apiConfigId: 'text-relay', providerId: 'relay', prompt }, references = []) {
     async function call(method, args) {
         const response = await fetch(base + '/api/canvas-mcp/call', {
             method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
@@ -27,8 +27,11 @@ async function runSaved(base, token, node = { id: 'chat', type: 'TextChat', apiC
     }
     // TextChat bindings belong to the saved desktop document, outside MCP's edit_canvas projection.
     const workflowId = crypto.randomUUID();
-    const document = { workflowId, mediaOwnershipRevision: 1, connections: [], nodes: [
-        { ...node, x: 0, y: 0 }
+    const connections = references.map((_, order) => ({ id: 'wire' + order, order, type: 'image',
+        from: { nodeId: 'source' + order, port: 'image' }, to: { nodeId: node.id, port: 'referenceImages' } }));
+    const document = { workflowId, mediaOwnershipRevision: 1, connections, nodes: [
+        { ...node, x: 0, y: 0 },
+        ...references.map((imageUrl, i) => ({ id: 'source' + i, type: 'ImageImport', importMode: 'url', imageUrl, x: -400, y: i * 300 }))
     ] };
     const saved = await fetch(base + '/api/workflows/' + workflowId, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(document)
@@ -263,6 +266,74 @@ test('published OpenAI Images keeps its wire format for the OpenLux Seedream 5.0
     await send({}, { quality: 'standard', protocolParams: { response_format: 'b64_json' } });
     assert.equal(calls.length, 4);
     assert.deepEqual(calls[3].body, { ...seedream.requests[0], quality: 'standard', response_format: 'b64_json' });
+});
+
+test('OpenLux URL JSON is opt-in per site and preserves references through the gateway and saved canvas', {
+    skip: process.platform !== 'win32', timeout: 120000
+}, async t => {
+    const { calls, origin, originalOrigin } = await startRelay(t);
+    const token = enableSavedCanvas(t);
+    const app = await startCainflowServer();
+    t.after(() => app.stop());
+    const fetchRef = (path, init) => fetch(app.baseUrl + path, { ...init, headers: { ...init.headers, Origin: app.baseUrl } });
+    const session = app.baseUrl + '/api/storage/documents/session';
+    const state = { providers: [], models: [] };
+    const save = async () => (await fetch(session, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: state }) })).ok;
+    for (const [id, endpoint] of [['prior', originalOrigin], ['relay', origin]]) {
+        state.providers.push({ id, endpoint, name: id, type: 'openai' });
+        state.models.push({ id: id + 'image', modelId: seedream.modelId, name: id, taskType: 'image',
+            providerIds: [id], providerId: id, providerModelId: 'local-' + id, protocol: 'openai',
+            protocolId: id === 'prior' ? 'openai' : 'openlux-seedream-pro' });
+        await commitCutover(state, previewCutover(state, p => p.endpoint + '/v1/models', id), createHttpBridge(fetchRef),
+            save, 'fixture-' + id, { guided: true, atomic: true });
+    }
+    await app.restart();
+    const { models, providers } = (await (await fetch(session)).json()).value;
+    assert.deepEqual(models.map(m => m.protocolId), ['openai', 'openlux-seedream-pro']);
+    const make = (image, response_format, index = 1, extra = {}) => createImageRequestPlan({
+        model: models[index], provider: providers[index], prompt: seedream.prompt, inputs: { image, ...extra },
+        settings: { resolution: '2K', aspect: '1:1', protocolParams: { response_format } }
+    });
+    const send = (plan, index = 1, signal) => requestMedia(fetchRef, providers[index], plan.url, 'create', {
+        selectedProtocol: models[index].protocolId, body: JSON.stringify(plan.buildBody()), signal });
+    await (await send(make([], 'url', 0), 0)).json();
+    assert.equal(calls[0].path, '/v1/images/generations');
+    assert.equal(calls[0].site, 'prior');
+    for (const sample of seedream.requests) {
+        const plan = make(sample.image, sample.response_format);
+        assert.equal(plan.edit, false);
+        assert.deepEqual(plan.preview().requestBody, sample);
+        const result = extractImageResult(providers[1], await (await send(plan)).json(), models[1]);
+        if (sample.response_format === 'url') assert.equal(result.url, 'https://assets.invalid/result.png');
+        else assert.match(result.dataUrl, /;base64,ZmFrZQ==$/);
+        assert.deepEqual(calls.at(-1).body, sample);
+    }
+    for (const invalid of ['data:image/png;base64,AA==', '/api/files/test', 'https://user:password@example.test/']) {
+        assert.throws(() => make(invalid), /参考图链接/);
+    }
+    assert.throws(() => make([], 'url', 1, { mask: 'data:image/png;base64,AA==' }), /遮罩/);
+    assert.throws(() => make([], 'bad'), /返回格式/);
+    assert.throws(() => make(Array(11).fill(seedream.requests[1].image)), /10 张/);
+    const custom = make([], 'url', 1, { params: { model: 'wrong', image: 'local', quality: 'high', n: 99 } });
+    assert.deepEqual(custom.buildBody(), seedream.requests[0]);
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(send(make([], 'url'), 1, controller.signal), { name: 'AbortError' });
+    assert.equal(calls.length, 4);
+    const node = { id: 'g', type: 'ImageGenerate', apiConfigId: 'relayimage', providerId: 'relay',
+        prompt: seedream.prompt, resolution: '2K', aspect: '1:1', protocolParams: { response_format: 'b64_json' } };
+    for (const sample of seedream.requests) {
+        const completed = await runSaved(app.baseUrl, token, node, sample.image ? [sample.image].flat() : []);
+        assert.equal(completed.status, 'completed', JSON.stringify(completed));
+        assert.equal(completed.historySaved, 1);
+        assert.deepEqual(calls.at(-1).body, { ...sample, response_format: 'b64_json' });
+    }
+    const rejected = await runSaved(app.baseUrl, token, { ...node, prompt: 'reject' });
+    assert.equal(rejected.status, 'failed');
+    assert.equal(calls.length, 8);
+    assert.ok(calls.slice(1).every(c => c.authorized && c.site === 'relay' && c.path === seedream.path &&
+        c.method === 'POST' && c.contentType.startsWith('application/json')));
 });
 
 test('same model on two origins keeps video refusals, polls and image submissions separate across restart', {
