@@ -256,7 +256,8 @@ def call_canvas(port: int | LocalTarget, token: str, method: str, args: dict[str
     # receive the credential or tool arguments.
     if len(token) < 32 or any(not '!' <= char <= '~' for char in token):
         raise ToolError('[authentication] Copy the Canvas MCP configuration again and reload the client.')
-    timeout = 120 if method in {'get_cache_usage', 'clear_unused_assets', 'clear_temporary_files', 'clear_canvas_undo'} else 15
+    timeout = 120 if method in {'get_cache_usage', 'clear_unused_assets', 'clear_temporary_files', 'clear_canvas_undo',
+                                'select_local_images', 'import_local_images'} else 15
     target = port if isinstance(port, LocalTarget) else LocalTarget(None, port)
     number, record = target.resolve()
     connection = HTTPConnection('127.0.0.1', number, timeout=timeout)
@@ -329,11 +330,9 @@ def create_mcp_server(port: int | LocalTarget, token: str) -> MCPServer:
         'Use list_prompts to find the preset ID for apply_prompt.\n\n'
         'For image inputs already on the canvas, connect the corresponding node outputs. '
         'For images in CainFlow history, use list_history to get id and fileVersion, then call import_history. '
-        'Canvas MCP has no file upload. For other local images the user asks to import, use the editor yourself '
-        'when your client has authorized access to both the files and the editor UI. '
-        'To import a batch, drag the selected image files onto empty canvas space. '
-        'After editor import, call read_canvas again with the target workflowId to confirm that nodes[].assets contains the saved media '
-        'and to get the latest revision. Verify the file-to-node mapping before wiring specific pages or files. '
+        'Canvas MCP has no file upload. When asked to import a local image, use select_local_images for desktop approval, '
+        'then import_local_images with its selectionId. Never send a path or URL. After import, call read_canvas again '
+        'to check the new fileImport nodes and revision. '
         'Only ask the user for the missing input or manual action if you are blocked. '
         'Do not ask them to choose between automatic and manual import or request desktop session cookies.'
     ))
@@ -489,11 +488,22 @@ def create_mcp_server(port: int | LocalTarget, token: str) -> MCPServer:
         return await call('annotate_history', id=id, fileVersion=fileVersion, note=note)
 
     @mcp.tool(annotations=CREATE)
+    async def select_local_images(workflowId: str, revision: str) -> dict[str, Any]:
+        """Ask the desktop user to select one local image and confirm this closed workflow. The selection expires after 5 minutes."""
+        return await call('select_local_images', workflowId=workflowId, revision=revision)
+
+    @mcp.tool(annotations=CREATE)
+    async def import_local_images(workflowId: str, revision: str,
+                                  selectionId: Annotated[StrictStr, Field(pattern=r'^[a-f0-9]{48}$')]) -> dict[str, Any]:
+        """Consume select_local_images approval once for the same workflow and revision. Return imported[].referenceId, nodeId and new revision."""
+        return await call('import_local_images', workflowId=workflowId, revision=revision, selectionId=selectionId)
+
+    @mcp.tool(annotations=CREATE)
     async def import_history(workflowId: str, revision: str,
                              items: Annotated[list[HistoryImportItem], Field(min_length=1, max_length=20)]) -> dict[str, Any]:
         """Import 1 to 20 registered history originals as new ImageImport nodes using id and fileVersion from list_history.
 
-        Returns the new revision and imported[].nodeId for each history item. Local files outside history use the editor's image import.
+        Returns the new revision and imported[].nodeId for each history item. For local files outside history use select_local_images.
         """
         return await call('import_history', workflowId=workflowId, revision=revision,
                           items=[item.model_dump() for item in items])
@@ -529,10 +539,8 @@ def create_mcp_server(port: int | LocalTarget, token: str) -> MCPServer:
         Connect existing image outputs directly. Use assetKey from read_canvas nodes[].assets for a new ImageImport.
         For existing original files, use the output ports reported by read_canvas. Bind or replace original files in the desktop editor.
 
-        For history images, use import_history. Canvas MCP has no file upload for other local images. When the user
-        requests import and your client has authorized access to the files and editor UI, use the editor's image import
-        yourself. Then call read_canvas again to verify saved media and refresh the revision before editing. Only ask the user
-        for the specific missing input or manual action if blocked. Do not ask them to choose an import method or share cookies.
+        For history images, use import_history. Canvas MCP has no file upload for other local images. For an explicit
+        local import, use select_local_images and import_local_images. Call read_canvas again to refresh the revision.
         """
         return await call('edit_canvas', workflowId=workflowId, revision=revision,
                           plan=plan.model_dump(by_alias=True, exclude_none=True))

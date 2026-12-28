@@ -39,6 +39,8 @@ METHOD_ARGUMENTS = {
     'list_history': {'id', 'offset', 'limit'},
     'annotate_history': {'id', 'fileVersion', 'note'},
     'import_history': REVISION_SCOPE | {'items'},
+    'select_local_images': REVISION_SCOPE,
+    'import_local_images': REVISION_SCOPE | {'selectionId'},
     'list_prompts': {'query', 'offset', 'limit'},
     'list_blueprints': {'query', 'tag', 'offset', 'limit'},
     'get_blueprint': {'blueprintId'},
@@ -65,8 +67,9 @@ METHOD_ARGUMENTS = {
     'preview_visual_refinement': REVISION_SCOPE | {'targets', 'targetIndex', 'strategy', 'refinement', 'modelId', 'providerId'},
     'apply_visual_refinement': REVISION_SCOPE | {'targets', 'targetIndex', 'strategy', 'refinement', 'modelId', 'providerId'},
 }
-EDITS = {'edit_canvas', 'generate_image_batch', 'import_history', 'apply_prompt', 'insert_blueprint', 'insert_asset_kit', 'apply_visual_refinement'}
+EDITS = {'edit_canvas', 'generate_image_batch', 'import_history', 'import_local_images', 'apply_prompt', 'insert_blueprint', 'insert_asset_kit', 'apply_visual_refinement'}
 REQUIRE_REVISION = EDITS | {'clear_canvas_undo', 'save_blueprint', 'create_snapshot', 'derive_snapshot', 'preview_workflow_run', 'run_workflow', 'stop_workflow', 'undo_canvas', 'redo_canvas', 'read_visual_review', 'get_visual_review_image', 'preview_visual_refinement'}
+REQUIRE_REVISION.add('select_local_images')
 SCOPED = REQUIRE_REVISION | {'read_canvas', 'list_snapshots', 'get_workflow_run', 'get_run_image'}
 OFFSET_KEYS = {'offset', 'textOffset', 'connectionOffset', 'assetOffset', 'index'}
 IMAGE_PREFIX = re.compile(r'^data:(image/(?:png|jpeg|webp|gif|svg\+xml));base64,', re.IGNORECASE)
@@ -164,6 +167,9 @@ class CanvasMcpService:
 
     def __init__(self, token, private_directory=None, *, instance=None):
         from backend.services.canvas_mcp_requests import RequestJournal
+        from backend.services.canvas_local_images import LocalImageSelections
+
+        self.local_images = LocalImageSelections()
 
         self._token = validate_canvas_mcp_token(token).encode('ascii')
         self._instance_hint = instance[:12] if instance else None
@@ -284,6 +290,13 @@ class CanvasMcpService:
         if method in ('get_workflow_run', 'get_run_image'):
             return self._run_result(method, args)
         workflow_id = args['workflowId']
+        if method == 'select_local_images':
+            saved = self._read(workflow_id, args['revision'])
+            storage.require_closed(saved['editorStatus'])
+            selection = self.local_images.choose(workflow_id, args['revision'],
+                f"画布 MCP 请求导入到「{saved['name']}」\n工作流 ID：{workflow_id}")
+            self._require_open()
+            return {**_scope(saved), **selection}
         if method in ('list_snapshots', 'create_snapshot', 'derive_snapshot'):
             from backend.services.workflow_snapshot_service import snapshots
             with self._edits:
@@ -327,6 +340,15 @@ class CanvasMcpService:
             if method in ('undo_canvas', 'redo_canvas'):
                 return self._restore(saved, method)
 
+            if method == 'import_local_images':
+                local = self.local_images.claim(workflow_id, revision, args.get('selectionId'))
+                try:
+                    response = self._worker(method, args, saved, local_items=local.items)
+                    current = self._commit(saved, response, prepare_media=local.publish)
+                    return {**response['result'], **_scope(current)}
+                finally:
+                    local.rollback()
+
             imports = storage.PendingImports()
             try:
                 worker_args = {**args, 'run': False} if method == 'generate_image_batch' else args
@@ -365,7 +387,7 @@ class CanvasMcpService:
                 raise CanvasMcpError(409, '此工作流已有运行，请在运行结束后再修改或启动。', 'workflow_running')
 
     def _worker(self, method, args, saved=None, *, staged=None, worker=None, commit_generation=None, configuration=None,
-                execution_ids=None, imports=None):
+                execution_ids=None, imports=None, local_items=None):
         from backend.services import canvas_mcp_app_data as app, canvas_mcp_storage as storage
 
         if configuration is None:
@@ -429,6 +451,8 @@ class CanvasMcpService:
             callbacks['historyMedia'] = app.history_media
         elif method == 'import_history':
             callbacks['historyMedia'] = app.history_media
+        elif method == 'import_local_images':
+            callbacks['selectedImages'] = lambda _: local_items
         if method in ('list_blueprints', 'get_blueprint', 'save_blueprint', 'insert_blueprint'):
             from backend.services import subflow_blueprint_service as blueprints
             if method == 'save_blueprint':

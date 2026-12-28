@@ -90,6 +90,10 @@ export async function initializeDesktopBridge() {
         openExternal: (url) => api.open_external(url),
         openFileImport: (workflowId, nodeId, referenceId) => api.open_file_import(workflowId, nodeId, referenceId),
         chooseFileImport: (workflowId, nodeId) => api.choose_file_import(workflowId, nodeId),
+        chooseAgentImages: workflowId => api.choose_agent_images(workflowId),
+        stageAgentImages: (workflowId, selectionId) => api.stage_agent_images(workflowId, selectionId),
+        verifyAgentImages: selectionId => api.verify_agent_images(selectionId),
+        finishAgentImages: (selectionId, committed) => api.finish_agent_images(selectionId, committed),
         chooseAssetKitFiles: (group, entryId = null) => api.choose_asset_kit_files(group, entryId),
         setTaskbarStatus: async (status) => {
             const documentRef = globalThis.document;

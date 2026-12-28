@@ -214,6 +214,31 @@ test('a clean editor restores newer MCP changes and cannot overwrite the next sa
     });
 });
 
+test('Agent requires a desktop choice and saves an original image visible in the MCP projection', { timeout: 60000 }, async () => {
+    const workflowId = 'local-image-import';
+    const data = { workflowId, mediaOwnershipRevision: 1, nodes: [], connections: [] };
+    await withMcpBrowser(restoredWorkflow('Local original', data), async (app, call) => {
+        await seedSavedWorkflow(app.server, 'Local original', data);
+        await sendLocalAgentCommand(app, '导入本机原图');
+        const messages = "document.getElementById('prompt-agent-messages').textContent";
+        await app.waitFor(messages + ".includes('桌面版选择本机原图')");
+        await app.evaluate(`window.__cainflowDesktop = {
+            chooseAgentImages: async workflow => workflow === 'local-image-import' && ({ selectionId: 'a'.repeat(48) }),
+            stageAgentImages: async () => [{ nodeId: 'node_' + crypto.randomUUID(),
+                fileImport: { id: 'b'.repeat(32), name: 'picked.png', mime: 'image/png', kind: 'image', size: 67 } }],
+            verifyAgentImages() { window.verified = true; },
+            finishAgentImages(token, saved) { window.completedImport = saved && window.verified && token === 'a'.repeat(48); }
+        }; true`);
+        await sendLocalAgentCommand(app, '导入本机原图');
+        await app.waitFor(messages + ".includes('已导入 1 张本机原图')");
+        assert.equal(await app.evaluate('window.completedImport'), true);
+        const { nodes } = await call('read_canvas', { workflowId });
+        assert.equal(nodes.length, 1);
+        assert.equal(nodes[0].fileImport.name, 'picked.png');
+        assert.equal(nodes[0].type, 'ImageImport');
+    });
+});
+
 test('Agent and saved-workflow MCP import history originals and apply the correct saved prompt fields', { timeout: 60000 }, async () => {
     const name = 'History preset';
     const document = {

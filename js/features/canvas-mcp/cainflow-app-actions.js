@@ -8,6 +8,7 @@ const appActionArguments = {
     list_history: ['id', 'offset', 'limit'],
     annotate_history: ['id', 'fileVersion', 'note'],
     import_history: ['items'],
+    import_local_images: ['selectionId'],
     list_prompts: ['query', 'offset', 'limit'],
     save_prompt: ['name', 'content'],
     apply_prompt: ['nodeId', 'promptId', 'name', 'target'],
@@ -24,7 +25,7 @@ const snapshotArguments = {
     prepare_restore_snapshot: ['snapshotId']
 };
 
-const canvasActionMethods = new Set(['import_history', 'apply_prompt', 'save_blueprint', 'insert_blueprint',
+const canvasActionMethods = new Set(['import_history', 'import_local_images', 'apply_prompt', 'save_blueprint', 'insert_blueprint',
     'run_canvas', 'stop_workflow', 'undo_canvas', 'redo_canvas', 'insert_asset_kit']);
 
 export function canvasRevisionFingerprint(context) {
@@ -60,7 +61,7 @@ export function resolveCanvasRunInput(context, { nodeIds, targetNodeId, targetNo
     return { mode: 'selected-only', selectedNodeIds: nodeIds.slice() };
 }
 
-export function createCainflowAppActions({ createEmptyWorkflow, listHistoryImages, annotateHistoryImage, importHistory, promptLibrary,
+export function createCainflowAppActions({ createEmptyWorkflow, listHistoryImages, annotateHistoryImage, importHistory, importLocalImages, promptLibrary,
     blueprintApi, snapshotApi, assetKitApi, prepareApplyPrompt, applyCanvasPlan, runCanvas, stopCanvas, changeCanvasHistory, onHistoryNote = () => {} }) {
     const isSnapshotAction = method => Boolean(snapshotApi && Object.hasOwn(snapshotArguments, method));
     const supports = method => (Object.hasOwn(appActionArguments, method) && (!Object.hasOwn(assetKitArguments, method) || Boolean(assetKitApi))) || isSnapshotAction(method);
@@ -94,6 +95,7 @@ export function createCainflowAppActions({ createEmptyWorkflow, listHistoryImage
             return result;
         }
         if (method === 'import_history') return importHistory(args, scope);
+        if (method === 'import_local_images') return importLocalImages(args, scope);
         if (method === 'list_prompts') return promptLibrary().listPrompts(args);
         if (method === 'apply_prompt') {
             const prepared = await prepareApplyPrompt(args, { context, isCurrent });

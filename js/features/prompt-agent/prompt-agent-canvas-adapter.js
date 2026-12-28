@@ -254,7 +254,7 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
         for (const step of plan.steps) {
             if (alreadyApplied && !Object.hasOwn(plan.referenceSnapshots || {}, step.id)) continue;
             const staged = stagedImports.get(step.id);
-            if (staged && (step.nodeId || step.type !== 'ImageImport' || step.assetKey !== staged.asset.asset_key || state.nodes.has(staged.nodeId))) {
+            if (staged && (step.nodeId || step.type !== 'ImageImport' || step.assetKey !== staged.asset?.asset_key || state.nodes.has(staged.nodeId))) {
                 throw new Error('历史原图暂存与导入节点不匹配，请重新导入。');
             }
             if (step.assetKey && !staged && !await getImageAsset(step.assetKey)) {
@@ -324,6 +324,7 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
                             ? { prompt: step.parameters.prompt } : step.type === 'VisualStyle' ? { visualStyle: normalizeVisualStyle(step.parameters), styleDetailLevel: normalizeVisualStyleDetailLevel(step.parameters.styleDetailLevel) } : step.parameters;
                         nodeId = addNode(step.type, viewport.x, viewport.y, { ...parameters, customTitle: step.title,
                             ...(staged ? { id: staged.nodeId } : {}),
+                            ...(staged?.fileImport ? { importMode: 'original', fileImport: staged.fileImport } : {}),
                             ...(staged?.id != null ? { agentReferenceSource: {
                                 historyId: staged.id, historyVersion: staged.fileVersion, assetKey: step.assetKey
                             } } : {}),
@@ -333,7 +334,7 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
                                 imageCount: step.cachedAssetKeys.length, apiConfigId: step.cachedModelId || '', providerId: step.cachedProviderId || '' } : {}),
                             ...(step.autoAddedForGeneration ? { autoAddedForGeneration: true } : {}) }, true);
                         if (!nodeId || !state.nodes.has(nodeId)) throw new Error('节点创建失败');
-                        if (staged && (nodeId !== staged.nodeId || !rememberWorkflowMediaOperation(state.nodes.get(nodeId), [staged.asset]))) {
+                        if (staged && (nodeId !== staged.nodeId || (!staged.fileImport && !rememberWorkflowMediaOperation(state.nodes.get(nodeId), [staged.asset])))) {
                             throw new Error('无法登记历史原图的保存记录，请重新导入。');
                         }
                         createdNodes.push({ nodeId, type: step.type, autoAdded: step.autoAddedForGeneration });

@@ -299,6 +299,7 @@ def run_desktop():
             # Test doubles and older event implementations may not expose +=.
             pass
         bridge.attach_window(window)
+        httpd.canvas_mcp_settings.attach_image_picker(bridge._image_selections.picker)
         smoke_marker = os.environ.get('CAINFLOW_DESKTOP_SMOKE_MARKER')
         smoke_worker = None
         if smoke_marker:

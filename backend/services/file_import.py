@@ -189,6 +189,13 @@ class FileImports:
     def register(self, workflow, node, path):
         if not all(isinstance(value, str) and 0 < len(value) <= 200 for value in (workflow, node)):
             raise FileImportError('无法确定文件所关联的工作流或节点。')
+        path, info = self.inspect(path)
+        reference = uuid.uuid4().hex
+        with closing(self._connect()) as connection, connection:
+            connection.execute('INSERT INTO file_imports VALUES (?, ?, ?, ?)', (reference, workflow, node, str(path)))
+        return {'id': reference, **info}
+
+    def inspect(self, path):
         try:
             path = Path(path).absolute()
             if path.resolve() != path:
@@ -203,10 +210,7 @@ class FileImports:
                 info = self._info(path, snapshot, file_import_version(source, snapshot, refresh=True))
         except OSError as error:
             raise FileImportError('无法读取所选文件。') from error
-        reference = uuid.uuid4().hex
-        with closing(self._connect()) as connection, connection:
-            connection.execute('INSERT INTO file_imports VALUES (?, ?, ?, ?)', (reference, workflow, node, str(path)))
-        return {'id': reference, **info}
+        return path, info
 
     def release(self, workflow, node, reference):
         if not self.database.is_file():

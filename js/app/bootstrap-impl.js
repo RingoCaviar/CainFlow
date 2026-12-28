@@ -117,6 +117,7 @@ import { createPromptAgentController } from '../features/prompt-agent/prompt-age
 import { createPromptAgentCanvasAdapter } from '../features/prompt-agent/prompt-agent-canvas-adapter.js';
 import { canvasRevisionFingerprint, createCainflowAppActions } from '../features/canvas-mcp/cainflow-app-actions.js';
 import { createHistoryCanvasImporter } from '../features/canvas-mcp/canvas-history-import.js';
+import { createLocalImageImporter } from '../features/canvas-mcp/canvas-local-image-import.js';
 import { createPrepareApplyPrompt } from '../features/prompt-agent/prompt-agent-apply-library-prompt.js';
 import { createPromptAgentReferenceSource } from '../features/prompt-agent/prompt-agent-reference-source.js';
 import { createPromptAgentNodeAdapter, getAvailablePromptAgentImageModels } from '../features/prompt-agent/prompt-agent-node-adapter.js';
@@ -1545,6 +1546,10 @@ const cainflowAppActions = createCainflowAppActions({
     snapshotApi: () => registry.workflowSnapshotApi.automation,
     assetKitApi: () => ({ list: args => assetKitRequest('list', args),
         insert: (id, targetId, isCurrent) => insertAssetKit([id], undefined, targetId, isCurrent) }),
+    importLocalImages: createLocalImageImporter({
+        canvasAdapter: promptAgentCanvasAdapter,
+        persist: () => workflowManagerApi.persistActiveHistoryTransition({ strictRevision: true })
+    }),
     importHistory: createHistoryCanvasImporter({
         canvasAdapter: promptAgentCanvasAdapter, listHistoryImages, getHistoryImageBlob,
         saveWorkflowNodeMediaAsset, cancelWorkflowNodeMediaOperation,

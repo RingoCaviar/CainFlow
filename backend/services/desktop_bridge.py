@@ -15,6 +15,7 @@ from backend import config
 from backend.services.storage_service import storage_service
 from backend.services.image_clipboard import copy_png_to_clipboard
 from backend.services.file_import import file_imports
+from backend.services.canvas_local_images import DesktopImagePicker, LocalImageSelections
 from backend.services.windows_taskbar_service import WindowsTaskbarService
 from backend.services.canvas_jumplists import recover_canvas_jumplists
 
@@ -67,9 +68,12 @@ class DesktopBridge:
         self._taskbar_service = taskbar_service or WindowsTaskbarService()
         self._directory_save = None
         self._directory_save_lock = threading.Lock()
+        self._image_selections = LocalImageSelections()
+        self._agent_imports = {}
 
     def attach_window(self, window):
         self._window = window
+        self._image_selections.picker = DesktopImagePicker(window, self._webview)
         self._taskbar_service.attach_window(window)
         closing = getattr(getattr(window, 'events', None), 'closing', None)
         if hasattr(type(closing), '__iadd__'):
@@ -270,6 +274,23 @@ class DesktopBridge:
         if sys.platform != 'win32':
             return False
         return file_imports().open_original(workflow_id, node_id, reference_id)
+
+    def choose_agent_images(self, workflow_id):
+        return self._image_selections.choose(workflow_id, None, f'内置 Agent 请求导入当前画布\n工作流 ID：{workflow_id}')
+
+    def stage_agent_images(self, workflow_id, selection_id):
+        local = self._image_selections.claim(workflow_id, None, selection_id)
+        self._agent_imports[selection_id] = local
+        return local.items
+
+    def verify_agent_images(self, selection_id):
+        self._agent_imports[selection_id].verify()
+        return True
+
+    def finish_agent_images(self, selection_id, committed):
+        local = self._agent_imports.pop(selection_id)
+        if committed is not True:
+            local.rollback()
 
     def choose_file_import(self, workflow_id, node_id):
         if sys.platform != 'win32' or not self._window:

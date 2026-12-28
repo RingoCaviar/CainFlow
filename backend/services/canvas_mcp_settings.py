@@ -93,6 +93,7 @@ class CanvasMcpSettings:
         self.instance = hashlib.sha256(os.path.normcase(str(self.private_directory)).encode()).hexdigest()
         self.record = None
         self._lease = None
+        self._image_picker = None
         self._settings_path = self.private_directory / 'settings.state'
         self._lock = threading.Lock()
         self._closed = False
@@ -160,6 +161,12 @@ class CanvasMcpSettings:
             pass
         return False, None
 
+    def attach_image_picker(self, picker):
+        with self._lock:
+            self._image_picker = picker
+            if self._service:
+                self._service.local_images.picker = picker
+
     @property
     def service(self):
         with self._lock:
@@ -187,6 +194,7 @@ class CanvasMcpSettings:
             self._token = token
             if enabled:
                 self._service = CanvasMcpService(token, self.private_directory, instance=self.instance)
+                self._service.local_images.picker = self._image_picker
                 self._refresh_adapter(self._client_files())
             else:
                 self._service.close()

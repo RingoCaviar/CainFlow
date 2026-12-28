@@ -25,6 +25,7 @@ import { normalizeCommerceImageSetState, updateCommerceImageSetCopyLanguage, upd
 import { createCanvasMcpActions } from './canvas-mcp-actions.js';
 import { createCainflowAppActions } from './cainflow-app-actions.js';
 import { createHistoryCanvasImporter } from './canvas-history-import.js';
+import { createLocalImageImporter } from './canvas-local-image-import.js';
 import { dispatchSavedVisualReview } from './saved-canvas-visual-review.js';
 
 function configuredImages(models, providers) {
@@ -210,6 +211,8 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
                         if (node.type === 'TextChat') node.fixed = nextMode === NODE_EXECUTION_MODES.FREEZE;
                     }
                 }
+                const original = stagedImports.get(step.id)?.fileImport;
+                if (original) Object.assign(node, { importMode: 'original', fileImport: original });
                 if (step.assetKey) {
                     if (step.nodeId || step.type !== 'ImageImport') throw new Error('素材键只能用于新建图片导入节点');
                     const staged = stagedImports.get(step.id);
@@ -294,6 +297,7 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
         promptLibrary,
         prepareApplyPrompt: createPrepareApplyPrompt({ promptLibrary }),
         applyCanvasPlan: (plan, isCurrent) => canvasAdapter.apply(plan, '', undefined, isCurrent),
+        importLocalImages: createLocalImageImporter({ canvasAdapter, selectedImages: () => rpc('selectedImages', {}) }),
         importHistory: createHistoryCanvasImporter({
             canvasAdapter, listHistoryImages: args => rpc('listHistory', args),
             getHistoryImageBlob: async (id, { fileVersion }) => {

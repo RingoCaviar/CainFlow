@@ -1,0 +1,50 @@
+import { normalizeCanvasPlan } from '../prompt-agent/prompt-agent-canvas-plan.js';
+import { normalizeFileImport } from '../workflow/file-import.js';
+
+// Registration IDs travel only from the local picker callback, never from tool arguments.
+export function createLocalImageImporter({ canvasAdapter, selectedImages, persist, desktop = () => globalThis.__cainflowDesktop }) {
+    return async function importLocalImages({ selectionId }, { context, isCurrent }) {
+        const { workflowId } = context;
+        const native = selectedImages ? null : desktop();
+        if (!selectedImages) {
+            if (selectionId !== undefined) throw new Error('内置 Agent 必须重新选择本机原图。');
+            if (!native?.chooseAgentImages) throw new Error('请在 CainFlow 桌面版选择本机原图，或将图片拖到画布。');
+            selectionId = (await native.chooseAgentImages(workflowId))?.selectionId;
+        }
+        if (typeof selectionId !== 'string' || !/^[a-f0-9]{48}$/.test(selectionId)) throw new Error('请重新选择本机原图。');
+        const check = () => {
+            if (!isCurrent() || canvasAdapter.context().workflowId !== workflowId) throw new Error('画布已变化，请重新选择原图。');
+        };
+        check();
+        const items = await (selectedImages ? selectedImages() : native.stageAgentImages(workflowId, selectionId));
+        let committed = false;
+        try {
+            check();
+            if (!Array.isArray(items) || items.length !== 1) throw new Error('请选择一张本机原图。');
+            const stagedImports = new Map(items.map(({ nodeId, fileImport }, index) => {
+                const file = normalizeFileImport(fileImport);
+                if (!file?.id || file.kind !== 'image' || !/^node_[a-f0-9-]{36}$/.test(nodeId)) throw new Error('原图登记无效。');
+                return ['local_' + index, { nodeId, fileImport: file }];
+            }));
+            const plan = normalizeCanvasPlan({ version: 1, steps: [...stagedImports].map(([id]) => ({
+                id, type: 'ImageImport', title: '本机原图', parameters: {}, execute: false
+            })) }, context);
+            const result = await canvasAdapter.apply(plan, '', undefined, isCurrent, {
+                stagedImports,
+                persist: async () => {
+                    await native.verifyAgentImages(selectionId);
+                    check();
+                    const saved = await persist();
+                    committed = saved === true || saved?.committed === true || saved?.publicationUnknown === true;
+                    if (saved?.publicationUnknown) throw new Error('请重新打开工作流核对原图导入结果。');
+                    return saved;
+                }
+            });
+            return { workflowId, imported: [...stagedImports].map(([id, item]) => ({
+                referenceId: item.fileImport.id, nodeId: result.bindings[id]
+            })) };
+        } finally {
+            if (native) await native.finishAgentImages(selectionId, committed);
+        }
+    };
+}

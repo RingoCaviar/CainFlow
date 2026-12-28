@@ -82,6 +82,7 @@ export function parseAgentAppRequest(value) {
     if (note) return { method: 'annotate_history', args: { ...(note[1] ? { id: Number(note[1]) } : {}), note: unquote(note[2]) } };
     const clear = text.match(/^(?:清空|删除)\s*(?:最新(?:的|一张)?\s*历史(?:图片|图像|图)|历史(?:图片|图像|图)\s*(?:ID\s*)?(-?\d+))\s*(?:的)?备注[。！!]?$/i);
     if (clear) return { method: 'annotate_history', args: { ...(clear[1] ? { id: Number(clear[1]) } : {}), note: '' } };
+    if (/^导入(?:本机|本地)(?:原图|图片)(?:到当前画布)?[。！!]?$/.test(text)) return { method: 'import_local_images', args: {} };
     const historyImport = text.match(/^导入\s*历史(?:图片|图像|图)\s*(?:ID\s*)?(-?\d+(?:\s*[,，、]\s*-?\d+)*)(?:\s*(?:到|进|至)\s*(?:当前)?画布)?[。！!]?$/i)
         || text.match(/^(?:把|将)\s*历史(?:图片|图像|图)\s*(?:ID\s*)?(-?\d+(?:\s*[,，、]\s*-?\d+)*)\s*(?:导入|加入)\s*(?:(?:到|进|至)\s*)?(?:当前)?画布[。！!]?$/i);
     if (historyImport) return { method: 'import_history', args: { ids: historyImport[1].split(/[,，、]/).map(Number) } };
@@ -249,6 +250,10 @@ export async function runAgentAppRequest({ method, args, preview }, actions, opt
         if (!item) throw new Error('当前保存目录里找不到这张历史图片。');
         const result = await actions.dispatch(method, { id: item.id, fileVersion: item.fileVersion, note: args.note }, options);
         return result.note ? '已保存历史图片备注「' + result.note + '」。' : '已清空历史图片备注。';
+    }
+    if (method === 'import_local_images') {
+        const result = await actions.dispatch(method, {}, options);
+        return '已导入 ' + result.imported.length + ' 张本机原图。';
     }
     if (method === 'import_history') {
         if (args.ids.length > 20 || new Set(args.ids).size !== args.ids.length
