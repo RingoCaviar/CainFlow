@@ -866,7 +866,7 @@ class CanvasMcpServiceTests(unittest.TestCase):
                                          [(workflow, 'workflow-import', node['id'])])
                     self.assertEqual(db.execute('SELECT asset_key FROM media_operation_owner_items').fetchall(), [])
 
-    def test_batch_history_import_releases_first_original_when_second_changes(self):
+    def test_batch_history_import_never_publishes_first_original_when_second_changes(self):
         from backend.services import canvas_mcp_app_data as app
 
         with TemporaryDirectory() as directory:
@@ -875,12 +875,14 @@ class CanvasMcpServiceTests(unittest.TestCase):
                 workflow = created['workflowId']
                 paths, _, items, keys = self.prepare_history_pair(port)
                 read_original = app.history_media
-                staged = []
+                reads = []
 
                 def replace_before_second_read(args):
+                    reads.append(args['id'])
                     if args['id'] == items[1]['id']:
                         with closing(sqlite3.connect(app.storage_service.database_path)) as db:
-                            staged.extend(db.execute('SELECT owner_id, asset_key FROM media_operation_owner_items'))
+                            self.assertEqual(db.execute('SELECT asset_key FROM media_operation_owner_items').fetchall(), [])
+                            self.assertIsNone(db.execute('SELECT asset_key FROM assets WHERE asset_key=?', (keys[0],)).fetchone())
                         previous = paths[1].stat()
                         replacement = paths[1].with_suffix('.new')
                         replacement.write_bytes((Path(__file__).parent / 'fixtures/reference-green.png').read_bytes())
@@ -891,20 +893,16 @@ class CanvasMcpServiceTests(unittest.TestCase):
                 with patch.object(app, 'history_media', side_effect=replace_before_second_read):
                     status, error = external(port, 'import_history', {
                         'workflowId': workflow, 'revision': created['revision'], 'items': items})
-                self.assertEqual(len(staged), 1, staged)
-                owner, key = staged[0]
-                self.assertEqual(json.loads(owner)[0], workflow)
-                self.assertEqual(key, keys[0])
+                self.assertEqual(reads, [item['id'] for item in items])
                 self.assertGreaterEqual(status, 400, error)
                 self.assertEqual(error['errorCode'], 'stale_history', error)
                 with closing(sqlite3.connect(app.storage_service.database_path)) as db:
-                    self.assertEqual(db.execute('SELECT owner_id FROM media_cancelled_operation_owners '
-                                                'WHERE owner_id=?', (owner,)).fetchone(), (owner,))
+                    self.assertEqual(db.execute('SELECT asset_key FROM assets WHERE asset_key IN (?, ?)', keys).fetchall(), [])
                     self.assertEqual(db.execute('SELECT asset_key FROM media_operation_owner_items').fetchall(), [])
                     self.assertEqual(db.execute('SELECT asset_key FROM media_asset_owner_items '
                                                 'WHERE workflow_id=?', (workflow,)).fetchall(), [])
-                    self.assertEqual(db.execute('SELECT asset_key FROM media_asset_refs WHERE owner_id=?',
-                                                (owner,)).fetchall(), [])
+                    self.assertEqual(db.execute('SELECT asset_key FROM media_asset_refs WHERE asset_key IN (?, ?)',
+                                                keys).fetchall(), [])
             with running_server(data_dir=directory) as port:
                 canvas = self.call(port, 'read_canvas', {'workflowId': workflow})
                 self.assertEqual(canvas['totalNodes'], 0)
