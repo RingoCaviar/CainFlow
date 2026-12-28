@@ -24,9 +24,24 @@ test('JSON exchange strips local capabilities recursively without editing the ac
 test('rejects invalid graphs before legacy migration can turn them into empty drafts', () => {
     const node = { id: 'n', type: 'Text' };
     for (const data of [null, {}, { nodes: {} }, { nodes: [null] }, { nodes: [node, node] },
+        { nodes: [], groups: [{ id: 'same' }], notes: [{ id: 'same' }] },
+        { nodes: [], groups: [{ id: 'same' }, { id: 'same' }] },
+        { nodes: [], notes: [{ id: 'same' }, { id: 'same' }] },
         { version: '99.0', nodes: [] }, { nodes: [], groups: [null] }, { nodes: [node], canvas: { zoom: -1 } },
         { nodes: [node], connections: [{ from: { nodeId: 'n', port: 'text' }, to: { nodeId: 'missing', port: 'text' } }] }]) {
         assert.throws(() => readWorkflowJson(JSON.stringify(data)), /无效/);
     }
     assert.deepEqual(readWorkflowJson('{"nodes":[]}').nodes, []);
+});
+
+test('slash commands in text and prompts survive import and re-export without exposing local paths', () => {
+    const raw = { nodes: [{ id: 'input', type: 'Text', text: '/imagine a sunset', prompt: '/画 山与海',
+        data: { negativePrompt: '/avoid haze', path: '/Private Files', image: '/Users/me/file.png',
+            text: '/Private Files/me/photo.jpg', prompt: '/home/user/private.txt' } }] };
+    const graph = shareWorkflowJson(readWorkflowJson(JSON.stringify(raw)));
+    assert.equal(graph.nodes[0].text, '/imagine a sunset');
+    assert.equal(graph.nodes[0].prompt, '/画 山与海');
+    assert.deepEqual(graph.nodes[0].data, {
+        negativePrompt: '/avoid haze', path: '', image: '', text: '', prompt: ''
+    });
 });

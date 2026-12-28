@@ -10,11 +10,15 @@ const privateFields = new Set([
     'apikeymap', 'apikeys', 'sessionid', 'sessionauth', 'privatekey', 'auth', 'bearer'
 ]);
 
-function portableValue(value) {
-    if (Array.isArray(value)) return value.map(portableValue);
+function portableValue(value, fieldName = '') {
+    if (Array.isArray(value)) return value.map(item => portableValue(item, fieldName));
     if (typeof value === 'string') {
-        if (value !== '/' && /^(?:blob:|file:|data:(?:image|video|audio)\/|[a-z]:[\\/]|\\\\|\/)/i.test(value.trim())) return '';
-        if (/^https?:\/\//i.test(value.trim())) {
+        // Slash commands in authored text are not filesystem references.
+        const content = value.trim();
+        if (/(?:prompt|prompts|text|texts)$/.test(fieldName)
+            && /^\/[\p{L}][\p{L}\p{N}_-]*\s+[^/\\]+$/u.test(content)) return value;
+        if (value !== '/' && /^(?:blob:|file:|data:(?:image|video|audio)\/|[a-z]:[\\/]|\\\\|\/)/i.test(content)) return '';
+        if (/^https?:\/\//i.test(content)) {
             try {
                 const url = new URL(value);
                 if (url.username || url.password || /\/api\/storage\//.test(url.pathname)
@@ -29,7 +33,7 @@ function portableValue(value) {
         const fieldName = key.toLowerCase().replace(/[-_]/g, '');
         if (key === '__proto__' || privateFields.has(fieldName)
             || /(?:apikey|token|password|secret|authorization|credentials?)$/.test(fieldName)) continue;
-        clean[key] = portableValue(field);
+        clean[key] = portableValue(field, fieldName);
     }
     return clean;
 }
@@ -66,8 +70,10 @@ export function readWorkflowJson(text) {
     for (const rows of [connections, groups, notes]) {
         if (!Array.isArray(rows) || rows.some(item => !record(item))) invalid();
     }
+    const allIds = new Set(ids);
     for (const item of [...groups, ...notes]) {
-        if (!identifier(item.id) || ids.has(item.id)) invalid();
+        if (!identifier(item.id) || allIds.has(item.id)) invalid();
+        allIds.add(item.id);
     }
     for (const group of groups) {
         if (group.nodeIds !== undefined && (!Array.isArray(group.nodeIds) || group.nodeIds.some(id => !ids.has(id)))) invalid();
