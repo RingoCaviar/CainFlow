@@ -12,6 +12,14 @@ import { DocumentStorage } from '../services/storage-documents.js';
 import { applyWebAppearance, openOriginalsDirectory, openWebDocuments } from '../services/web-documents.js';
 import { APP_VERSION, APP_VERSION_NUMBER } from '../core/constants.js';
 
+function setStartupStage(stage, message) {
+    const startup = document.getElementById('web-startup');
+    if (!startup || startup.hidden) return;
+    startup.dataset.stage = String(stage);
+    const status = document.getElementById('startup-status');
+    if (status) status.textContent = message;
+}
+
 async function mountCanvas(shellPath) {
     const response = await fetch(shellPath);
     if (!response.ok) throw new Error('画布资源不可用');
@@ -58,11 +66,14 @@ export async function startWeb(runtime, shellPath) {
 }
 
 async function openEditor(runtime, shellPath, documents) {
+    setStartupStage(2, '正在恢复工作区…');
     const { workflowServices, media, access } = createWebWorkflows(documents);
     await media.recover();
     const diskStorage = new DocumentStorage(access.sessionDocuments);
     await diskStorage.hydrate();
+    setStartupStage(3, '正在准备画布…');
     await Promise.all([mountCanvas(shellPath), loadBuiltInProtocols()]);
+    setStartupStage(4, '正在进入画布…');
     const { initializeCainFlowApp } = await import('./bootstrap-impl.js');
     const originalsDirectory = await openOriginalsDirectory(runtime.siteId);
     // A full volume must not prevent downloading existing originals.

@@ -5,6 +5,138 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>CainFlow Web</title>
     <style>
+        #web-startup {
+            --startup-bg: #f1f5f9;
+            --startup-ink: #172033;
+            --startup-muted: #526175;
+            --startup-accent: #0f766e;
+            position: fixed;
+            inset: 0;
+            z-index: 9990;
+            box-sizing: border-box;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow-y: auto;
+            padding: 24px;
+            isolation: isolate;
+            color-scheme: light;
+            color: var(--startup-ink);
+            background: var(--startup-bg);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+            font-size: 14px;
+            line-height: 1.5;
+            text-align: center;
+            -webkit-font-smoothing: antialiased;
+            transition: opacity .24s ease;
+        }
+        #web-startup[hidden] { display: none; }
+        #web-startup *,
+        #web-startup *::before,
+        #web-startup *::after { box-sizing: border-box; }
+        .startup-core {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            max-width: 760px;
+            margin: auto;
+        }
+        .startup-mark {
+            display: block;
+            width: clamp(88px, 22vw, 112px);
+            aspect-ratio: 1;
+            margin-bottom: 24px;
+            color: var(--startup-accent);
+            transform-origin: 50% 50%;
+            animation: cainflow-startup-rotate 2.8s linear infinite;
+        }
+        .startup-mark svg {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .startup-wordmark {
+            color: var(--startup-ink);
+            font-size: 16px;
+            font-weight: 600;
+            line-height: 1.2;
+            letter-spacing: .08em;
+        }
+        .startup-status {
+            max-width: min(100%, 32rem);
+            margin: 8px 0 0;
+            color: var(--startup-muted);
+            font-size: 13px;
+            line-height: 1.65;
+            letter-spacing: .015em;
+            overflow-wrap: anywhere;
+        }
+        .startup-retry {
+            min-height: 38px;
+            margin-top: 22px;
+            padding: 0 20px;
+            border: 1px solid var(--startup-ink);
+            border-radius: 10px;
+            background: var(--startup-ink);
+            color: var(--startup-bg);
+            font: inherit;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: opacity .15s ease, transform .15s ease;
+        }
+        .startup-retry:not([hidden]):hover { opacity: .86; }
+        .startup-retry:not([hidden]):active { transform: translateY(1px); }
+        .startup-retry:focus-visible { outline: 2px solid var(--startup-accent); outline-offset: 3px; }
+        .startup-retry[hidden] { display: none; }
+        #web-startup[data-state="leaving"] { opacity: 0; pointer-events: none; }
+        #web-startup[data-state="error"] .startup-mark { animation: none; }
+        @keyframes cainflow-startup-rotate { to { transform: rotate(360deg); } }
+        :root[data-app-theme="paper"] #web-startup {
+            --startup-bg: #f0ede7;
+            --startup-ink: #283532;
+            --startup-muted: #58665f;
+            --startup-accent: #4e7669;
+        }
+        :root[data-app-theme="glass-light"] #web-startup {
+            --startup-bg: #eaf4f9;
+            --startup-ink: #172033;
+            --startup-muted: #4b6274;
+            --startup-accent: #0e7490;
+        }
+        :root[data-app-theme="pink"] #web-startup {
+            --startup-bg: #fff4f8;
+            --startup-ink: #4a1d35;
+            --startup-muted: #74495f;
+            --startup-accent: #c92a72;
+        }
+        :root:is([data-app-theme="dark"], [data-app-theme="glass-dark"], [data-app-theme="pro"]) #web-startup {
+            color-scheme: dark;
+            --startup-bg: #0b1220;
+            --startup-ink: #e8f0fa;
+            --startup-muted: #a2b2c4;
+            --startup-accent: #5cc9bb;
+        }
+        :root[data-app-theme="glass-dark"] #web-startup {
+            --startup-bg: #0b111a;
+            --startup-ink: #e6eef8;
+            --startup-muted: #9db1c6;
+            --startup-accent: #7dd3fc;
+        }
+        :root[data-app-theme="pro"] #web-startup {
+            --startup-bg: #131722;
+            --startup-ink: #e5edf7;
+            --startup-muted: #9caac4;
+            --startup-accent: #91a4ff;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            #web-startup { transition: none; }
+            #web-startup .startup-mark { animation: none; }
+        }
+        html.animations-disabled #web-startup { transition: none; }
+        html.animations-disabled #web-startup .startup-mark { animation: none; }
+
         #web-upgrade-notice {
             position: fixed;
             top: 64px;
@@ -43,15 +175,32 @@
 </head>
 <body>
     <div id="web-upgrade-notice" role="status" hidden></div>
-    <main id="web-startup">
-        <h1>CainFlow Web</h1>
-        <p id="startup-status" role="status">正在检查站点配置…</p>
-        <button type="button" hidden>重试</button>
+    <main id="web-startup" data-state="loading" data-stage="0" aria-label="CainFlow">
+        <div class="startup-core">
+            <div class="startup-mark" aria-hidden="true">
+                <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                    <path d="M20 48V19C20 13 23 12 28 16L48 30C58 27 70 27 80 30L100 16C105 12 108 13 108 19V48C115 58 118 70 115 84C110 106 91 117 64 117C37 117 18 106 13 84C10 70 13 58 20 48Z" stroke-width="4.4"/>
+                    <path d="M29 28L38 35M99 28L90 35" stroke-width="3.1"/>
+                    <g fill="currentColor" stroke="none">
+                        <ellipse cx="44" cy="66" rx="4.2" ry="5.4"/>
+                        <ellipse cx="84" cy="66" rx="4.2" ry="5.4"/>
+                        <path d="M58 79Q64 76 70 79L64 85Z"/>
+                    </g>
+                    <path d="M64 85V90C61 96 53 95 51 90M64 90C67 96 75 95 77 90" stroke-width="2.9"/>
+                    <path d="M27 79L36 81M27 91L36 87M101 79L92 81M101 91L92 87" stroke-width="2.7"/>
+                </svg>
+            </div>
+            <div class="startup-wordmark" aria-hidden="true">CainFlow</div>
+            <p id="startup-status" class="startup-status" role="status" aria-live="polite" aria-atomic="true">正在检查站点配置…</p>
+            <button class="startup-retry" type="button" hidden>重新加载</button>
+        </div>
     </main>
     <script type="module">
         const status = document.getElementById('startup-status');
         const recovery = document.getElementById('web-startup');
         const retry = recovery.querySelector('button');
+        const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+            || document.documentElement.classList.contains('animations-disabled');
         retry.onclick = () => location.reload();
         try {
             const { target, siteId, shellPath } = await import('./js/app/web-config.js');
@@ -61,14 +210,23 @@
             Object.defineProperty(window, '__cainflowRuntime', {
                 value: Object.freeze({ target, siteId })
             });
-            status.textContent = '正在读取此浏览器中的网页草稿…';
+            recovery.dataset.stage = '1';
+            status.textContent = '正在连接站点…';
             const { startWeb } = await import('./js/app/web-bootstrap.js');
             await startWeb(window.__cainflowRuntime, shellPath);
             window.__cainflowAppReady = true;
-            recovery.hidden = true;
+            if (reducedMotion()) {
+                recovery.hidden = true;
+            } else {
+                recovery.dataset.state = 'leaving';
+                recovery.setAttribute('aria-hidden', 'true');
+                setTimeout(() => { recovery.hidden = true; }, 340);
+            }
         } catch (error) {
             window.__cainflowAppReady = false;
             window.__cainflowBootstrapError = error.message;
+            recovery.dataset.state = 'error';
+            recovery.removeAttribute('aria-hidden');
             status.textContent = window.__cainflowRuntime
                 ? '无法打开网页画布，已停止写入。请检查站点存储权限及部署文件后重试。' + error.message
                 : '站点配置缺失或无效，已停止启动。请联系站点管理员检查部署文件。';

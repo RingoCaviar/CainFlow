@@ -45,3 +45,21 @@ test('Web packaging rejects leaked secrets in lazy code and never mixes a previo
     assert.notEqual(build().status, 0);
     assert.equal(readFileSync(join(cwd, 'site/keep'), 'utf8'), 'existing');
 });
+
+test('Web startup ships a minimal rotating vector logo', () => {
+    const html = readFileSync('web.html', 'utf8');
+    const startup = html.match(/<main id="web-startup"[\s\S]*?<\/main>/)?.[0] ?? '';
+    assert.match(startup, /<svg\b[\s\S]*<path\b/);
+    assert.match(startup, /class="startup-mark"/);
+    assert.match(startup, /viewBox="0 0 128 128"/);
+    assert.match(startup, /class="startup-wordmark"[^>]*>CainFlow<\/div>/);
+    assert.doesNotMatch(startup, /class="startup-(?:flow|stream|lens|pulse|orbit|node|wire|progress)/);
+    assert.doesNotMatch(startup, /<(?:img|video|canvas)\b/i);
+    assert.doesNotMatch(html, /@keyframes cainflow-startup-flow/);
+    assert.match(html, /\.startup-mark\s*\{[^}]*animation:\s*cainflow-startup-rotate 2\.8s linear infinite/s);
+    assert.match(html, /@keyframes cainflow-startup-rotate\s*\{\s*to\s*\{\s*transform:\s*rotate\(360deg\);\s*\}\s*\}/);
+    assert.match(html, /prefers-reduced-motion:\s*reduce/);
+    assert.match(html, /#web-startup\[data-state="error"\] \.startup-mark\s*\{\s*animation:\s*none;\s*\}/);
+    assert.match(html, /#web-startup\[data-state="leaving"\]\s*\{[^}]*pointer-events:\s*none/);
+    assert.ok(Buffer.byteLength(html) < 32 * 1024, `startup shell grew to ${Buffer.byteLength(html)} bytes`);
+});
