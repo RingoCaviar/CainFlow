@@ -1324,6 +1324,11 @@ async function runWorkflow(runInput = null, {
         if (runStartController) state.runStartingWorkflowId = effectiveRequestedWorkflowId;
         if (commercePanelRun) commercePanelRun.workflowId = effectiveRequestedWorkflowId;
         await waitForPendingImageImports();
+        // Site permissions or quota can change while this page stays open.
+        if (web && !await runtime.verifyOriginalsDirectory()) {
+            showToast('站点原件目录不可写，已停用生成。请检查浏览器存储权限和可用空间。', 'warning');
+            return stopped;
+        }
         if (startSignal.aborted) return stopped;
         if (workflowManagerApi.getActiveWorkflowId() !== effectiveRequestedWorkflowId) {
             showToast('工作流已切换，请在目标工作流重新运行', 'warning');

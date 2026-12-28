@@ -609,7 +609,7 @@ export function createExecutionCoreApi({
             if (!prepared) logRequestToPanel('请求发送: ' + modelCfg.name, url, body, { nodeId: id, providerType: protocol });
             const results = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
                 node.seedreamRequestSubmitted = true;
-                const response = await requestMedia(fetchRef, apiCfg, url, 'create', { method: 'POST', headers, body: JSON.stringify(body), signal, firstByteTimeoutMs, executionId });
+                const response = await requestMedia(fetchRef, apiCfg, url, 'create', { method: 'POST', headers, body: JSON.stringify(body), signal, firstByteTimeoutMs, executionId, selectedProtocol: modelCfg.protocolId }, mediaTransport);
                 if (!response.ok) {
                     const text = await response.text();
                     checkMediaRejection(modelCfg, response, text);
@@ -825,6 +825,7 @@ export function createExecutionCoreApi({
     }
 
     async function recoverImageResponseWithBackend(text = '', contentType = '', context = {}) {
+        if (mediaTransport?.direct) return null;
         if (!shouldAttemptBackendImageRecovery(text, context)) return null;
         try {
             const response = await fetchRef('/api/media/recover-image', {
@@ -1006,6 +1007,22 @@ export function createExecutionCoreApi({
     }
 
     async function downloadGeneratedImage(imgUrl, signal, provider, executionId) {
+        if (mediaTransport?.direct) {
+            try {
+                const parsed = new URL(imgUrl);
+                if (parsed.username || parsed.password || (parsed.protocol !== 'https:' &&
+                    !(parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)))) {
+                    throw new Error('无效的图片下载地址');
+                }
+                // Temporary result links are capabilities, not authorized provider endpoints.
+                const response = await fetchRef(parsed.href, { signal, mode: 'cors',
+                    credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error' });
+                return ensureImageBlobType(await responseToImageBlob(response, '图片取回'), imgUrl);
+            } catch {
+                signal?.throwIfAborted();
+                throw new Error('图片已生成，浏览器无法取回。请检查跨域读取权限后重试下载。');
+            }
+        }
         if (provider?.modelAccess !== undefined) {
             const response = await requestAccess(provider, imgUrl, 'download', { signal, executionId }, fetchRef);
             return ensureImageBlobType(await responseToImageBlob(response, '图片下载'), imgUrl);
@@ -2757,7 +2774,7 @@ export function createExecutionCoreApi({
                                 headers,
                                 body: requestPayload,
                                 signal
-                            });
+                            }, mediaTransport);
 
                             let result;
                             if (!response.ok) {
@@ -2926,7 +2943,7 @@ export function createExecutionCoreApi({
                             headers,
                             body: requestPayload,
                             signal
-                        });
+                        }, mediaTransport);
 
                         if (!response.ok) {
                             const rejection = modelFileRejection(attachments, response.status);

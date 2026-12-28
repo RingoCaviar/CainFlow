@@ -338,9 +338,13 @@
     "tests/workflow-json.test.mjs": {"tier": "fast", "groups": ["workflow"], "sources": ["js/features/workflow/workflow-json.js", "js/features/workflow/file-import.js"]},
     "tests/workflow-json-browser.test.mjs": {"tier": "browser", "groups": ["workflow"], "sources": ["js/features/workflow/workflow-json.js", "js/features/workflow/workflow-manager.js", "js/features/persistence/project-io.js", "js/app/bootstrap/project-io-bootstrap.js", "js/app/bootstrap-impl.js", "js/nodes/node-lifecycle.js", "js/nodes/node-serializer.js"]},
     "tests/web-runtime-browser.test.mjs": {"tier": "browser", "groups": ["ui"], "sources": ["web.html", "js/app/web-config.js", "tests/fixtures/web-runtime.html"]},
+    "tests/web-image-browser.test.mjs": {
+      "tier": "browser", "groups": ["protocol", "workflow", "media"],
+      "sources": ["js/app/web-bootstrap.js", "js/app/web-execution.js", "js/app/bootstrap-impl.js", "js/features/workflow/workflow-runtime-manager.js", "js/features/execution/execution-core.js", "js/features/execution/async-media-execution.js", "js/features/execution/provider-access.js", "js/features/model-api/index.js", "js/features/ui/image-first-canvas.js", "js/features/ui/image-generation-batch.js", "js/features/execution/image-recovery.js", "js/features/model-api/transport/web-media.js", "js/features/model-api/transport/web-stream.js", "js/features/model-api/transport/web-authorization.js", "js/services/web-history.js", "tests/helpers/web-site.mjs"]
+    },
     "tests/web-chat-browser.test.mjs": {
       "tier": "browser", "groups": ["protocol", "workflow"],
-      "sources": ["js/app/web-bootstrap.js", "js/app/web-execution.js", "js/app/bootstrap-impl.js", "js/features/workflow/workflow-runtime-manager.js", "js/features/execution/execution-core.js", "js/features/execution/model-runtime.js", "js/features/model-api/index.js", "js/features/model-api/client.js", "js/features/model-api/transport/web-chat.js", "js/features/model-api/transport/web-authorization.js", "tests/helpers/web-site.mjs"]
+      "sources": ["js/app/web-bootstrap.js", "js/app/web-execution.js", "js/app/bootstrap-impl.js", "js/features/workflow/workflow-runtime-manager.js", "js/features/execution/execution-core.js", "js/features/execution/model-runtime.js", "js/features/model-api/index.js", "js/features/model-api/client.js", "js/features/model-api/transport/web-chat.js", "js/features/model-api/transport/web-stream.js", "js/features/model-api/transport/web-authorization.js", "tests/helpers/web-site.mjs"]
     },
     "tests/web-provider-browser.test.mjs": {
       "tier": "browser", "groups": ["ui", "settings"],

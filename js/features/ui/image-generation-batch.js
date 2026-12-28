@@ -15,7 +15,7 @@ function setHidden(element, hidden) {
     if (element.hidden !== hidden) element.hidden = hidden;
 }
 
-export function createImageGenerationBatchView({ node, documentRef, retryImage, openPreview, openError, openRunError }) {
+export function createImageGenerationBatchView({ node, documentRef, readBatchAsset, retryImage, openPreview, openError, openRunError }) {
     const element = documentRef.createElement('section');
     element.className = 'image-generation-batch';
     element.hidden = true;
@@ -169,7 +169,17 @@ export function createImageGenerationBatchView({ node, documentRef, retryImage, 
             if (status === 'interrupted') interrupted += 1;
             const resultIndex = Number.isInteger(request.resultIndex) ? request.resultIndex : -1;
             const assetKey = node.data?.mediaAssetKeys?.[resultIndex];
-            const assetUrl = typeof assetKey === 'string' && assetKey.startsWith('media:') ? `/api/storage/assets/${encodeURIComponent(assetKey)}` : '';
+            const key = status === 'completed' && assetKey?.startsWith?.('media:') ? assetKey : '';
+            if (readBatchAsset && slot.key !== key) {
+                slot.key = key;
+                slot.resolved = '';
+                if (key) void readBatchAsset(key).then(image => {
+                    if (!image || slot.key !== key || rows[index] !== slot) return;
+                    slot.resolved = image;
+                    refresh({ blocked });
+                }).catch(() => {}); // A missing asset cannot replace a newer preview.
+            }
+            const assetUrl = readBatchAsset ? slot.resolved : key && `/api/storage/assets/${encodeURIComponent(key)}`;
             const source = status === 'completed'
                 ? node.imageGenerationRequestImages?.[index] || assetUrl || savedImages[resultIndex] || '' : '';
             if (slot.source !== source) {

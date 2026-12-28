@@ -1374,6 +1374,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         runFeedback.append(failureDetails);
         const batch = createImageGenerationBatchView({
             node, documentRef,
+            readBatchAsset: documentRef.defaultView?.__cainflowRuntime?.target === 'web' ? readReferenceAsset : null,
             retryImage: (imageRetryIndex, imageRetryBatchId) => runCurrentNode(node.id, { imageRetryIndex, imageRetryBatchId }),
             openPreview: (images, index, onClose, positions) => openResultPreview(images, index, onClose, node, positions),
             openError: openShotError,

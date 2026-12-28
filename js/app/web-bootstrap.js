@@ -78,7 +78,12 @@ async function openEditor(runtime, shellPath, documents) {
     await initializeCainFlowApp({
         assetKit: createWebAssetKit(documents, media, history),
         runtime: Object.freeze({ ...runtime, execution: webExecution,
-            originalsDirectory }),
+            originalsDirectory,
+            async verifyOriginalsDirectory() {
+                const directory = await openOriginalsDirectory(runtime.siteId);
+                return !!directory && directory.isSameEntry(originalsDirectory).catch(() => false);
+            }
+        }),
         diskStorage,
         blueprintStore: createWebBlueprintStore(documents),
         workflowServices,

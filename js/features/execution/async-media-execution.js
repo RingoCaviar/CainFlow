@@ -570,7 +570,7 @@ export function createAsyncMediaExecutionApi({
                 const response = await polling.query(({ signal }) => requestMedia(fetchRef, apiCfg, url, 'poll', {
                     executionId: node.data?.mediaTaskBinding?.executionId,
                     selectedProtocol: modelCfg.protocolId, method: 'GET', signal
-                }));
+                }, mediaTransport));
 
                 if (!response.ok) {
                     const t = await response.text();
@@ -751,7 +751,7 @@ export function createAsyncMediaExecutionApi({
                         selectedProtocol: modelCfg.protocolId, method: 'POST',
                         body: JSON.stringify(requestBody),
                         signal
-                    });
+                    }, mediaTransport);
 
                     if (!response.ok) {
                         const t = await response.text();
