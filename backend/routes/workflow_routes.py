@@ -2,6 +2,7 @@ import json
 from urllib.parse import parse_qs, unquote, urlparse
 
 from backend import config
+from backend.services import workflow_occupancy
 from backend.services.http_helpers import read_json_body, read_request_body, write_bytes, write_error, write_json, write_text
 from backend.services.workflow_service import WorkflowIdentityConflict, clear_workflows, create_workflow_folder, delete_workflow, delete_workflow_folder, list_workflows, load_workflow, rename_workflow, rename_workflow_folder, save_workflow
 from backend.services.storage_service import StorageError, storage_service
@@ -43,6 +44,16 @@ def handle_get(handler):
 
 def handle_post(handler):
     route_path = urlparse(handler.path).path
+    if route_path == '/api/workflow-occupancy':
+        try:
+            if not 0 < int(handler.headers.get('Content-Length', 0)) <= 1024 * 1024:
+                raise ValueError('Invalid registration size')
+            write_json(handler, workflow_occupancy.register(read_json_body(handler)))
+        except ValueError:
+            write_error(handler, 400, 'Invalid workflow registration')
+        except OSError:
+            write_error(handler, 503, 'Workflow registration unavailable')
+        return True
     if route_path.startswith('/api/workflow-folders/'):
         name = unquote(route_path[len('/api/workflow-folders/'):])
         rename_to = handler.headers.get('x-rename-to')

@@ -315,7 +315,7 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
 
     @mcp.tool(annotations=READ_ONLY)
     async def list_workflows(offset: Offset = 0, limit: PageSize = 20) -> dict[str, Any]:
-        """List saved CainFlow workflow names and IDs. Follow nextOffset for more results."""
+        """List saved workflow names, IDs, revisions and editorStatus (closed/open/dirty). Follow nextOffset."""
         return await call('list_workflows', offset=offset, limit=limit)
 
     @mcp.tool(annotations=READ_ONLY)
@@ -324,6 +324,8 @@ def create_mcp_server(port: int, token: str) -> MCPServer:
                           revision: str | None = None) -> dict[str, Any]:
         """Read a saved workflow by ID. Returns top-level nodes (with read-only groupId), connections, groups, and notes.
 
+        editorStatus is closed, open or dirty. Only edit a closed workflow. Ask the user to save and close
+        all tabs for workflow_open or workflow_dirty, then read again. Editor drafts are never returned.
         Saved media keys are in nodes[].assets. Use assetOffset with nextAssetOffset.
         For each next offset, keep the original filters and pass the returned workflowId and revision.
         After importing images through the editor, start a fresh read to confirm which nodes have saved media.

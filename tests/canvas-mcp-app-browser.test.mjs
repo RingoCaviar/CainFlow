@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { withAppBrowser, reloadAppBrowser } from './helpers/app-browser.mjs';
 import { uploadImageOriginal } from './helpers/image-upload.mjs';
 
@@ -42,6 +43,30 @@ async function withMcpBrowser(session, task) {
 
 const scope = ({ workflowId, revision }) => ({ workflowId, revision });
 
+async function switchAway(app, { close = true } = {}) {
+    await app.evaluate(`(async () => {
+        const { workflowManagerApi: manager } = await import('/js/app/bootstrap.js').then(m => m.bootstrapCainFlowApp());
+        await manager.createEmptyWorkflow();
+        if (${close} && !await manager.closeOtherWorkflows()) throw new Error('Could not close workflow');
+    })()`);
+}
+
+async function reopen(app, name) {
+    assert.equal(await app.evaluate(`(async () => {
+        const { workflowManagerApi: manager } = await import('/js/app/bootstrap.js').then(m => m.bootstrapCainFlowApp());
+        return manager.openWorkflow(${JSON.stringify(name)});
+    })()`), true);
+}
+
+// Simulate a legacy writer that does not participate in editor registration.
+async function legacyWrite(app, name, mutate) {
+    const path = join(app.server.workflowsDir, name + '.json');
+    const saved = JSON.parse(await readFile(path, 'utf8'));
+    saved.canvasMcpWriteRevision = ++saved.mediaOwnershipRevision;
+    mutate(saved);
+    await writeFile(path, JSON.stringify(saved));
+}
+
 async function seedSavedWorkflow(server, name, document) {
     const response = await fetch(server.baseUrl + '/api/workflows/' + encodeURIComponent(name), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(document)
@@ -75,7 +100,32 @@ test('a clean editor restores newer MCP changes and cannot overwrite the next sa
         await seedSavedWorkflow(app.server, name, document);
         const before = await read();
         assert.equal(before.nodes[0].parameters.text, 'Before MCP');
-        const edited = await change(before, 'MCP saved A');
+        assert.equal(before.editorStatus, 'open');
+        await switchAway(app, { close: false });
+        const background = await read();
+        assert.equal(background.editorStatus, 'open', 'background tabs remain protected');
+        const blocked = await request('edit_canvas', { ...scope(background), plan: { version: 1, steps: [
+            { id: 'note-edit', type: 'Text', nodeId: 'note', execute: false, parameters: { text: 'Blocked edit' } }
+        ] } });
+        assert.equal(blocked.errorCode, 'workflow_open');
+        assert.equal((await read()).revision, background.revision);
+        await app.evaluate("import('/js/app/bootstrap.js').then(m => m.bootstrapCainFlowApp()).then(a => a.workflowManagerApi.closeOtherWorkflows())");
+        assert.equal((await read()).editorStatus, 'closed');
+        // Pause between identity lookup and registration, while a writer can still win.
+        await app.evaluate(`(async () => {
+            const { workflowManagerApi: manager } = await import('/js/app/bootstrap.js').then(m => m.bootstrapCainFlowApp());
+            const originalFetch = window.fetch;
+            window.fetch = async (path, options) => {
+                if (path === '/api/workflow-occupancy' && options.body.includes('headless-shared')) {
+                    window.fetch = originalFetch;
+                    await new Promise(resolve => { window.resumeRegistration = resolve; });
+                }
+                return originalFetch(path, options);
+            };
+            window.opening = manager.openWorkflow(${JSON.stringify(name)});
+        })()`);
+        await app.waitFor('!!window.resumeRegistration');
+        const edited = await change(await read(), 'MCP saved A');
         assert.notEqual(edited.revision, before.revision);
         assert.equal((await read()).nodes[0].parameters.text, 'MCP saved A');
         const stale = await request('edit_canvas', { ...scope(before), plan: { version: 1, steps: [
@@ -83,12 +133,14 @@ test('a clean editor restores newer MCP changes and cannot overwrite the next sa
         ] } });
         assert.equal(stale.status, 409);
         assert.equal(stale.errorCode, 'stale_revision');
-        assert.equal(await visibleText(), 'Before MCP', 'writing the saved workflow does not mutate the open editor');
-
+        assert.equal(await app.evaluate('window.resumeRegistration(); window.opening'), true);
+        assert.equal(await visibleText(), 'MCP saved A');
+        await legacyWrite(app, name, saved => { saved.nodes[0].text = 'MCP recovery'; });
         await reloadAppBrowser(app);
-        assert.equal(await visibleText(), 'MCP saved A', 'the previously clean recovery tab reads the current saved graph');
+        assert.equal(await visibleText(), 'MCP recovery', 'the previously clean recovery tab reads the current saved graph');
 
-        const latest = await change(await read(), 'MCP saved B');
+        await legacyWrite(app, name, saved => { saved.nodes[0].text = 'MCP saved B'; });
+        const latest = await read();
         await app.evaluate(`(() => {
             const input = document.getElementById('note-text');
             input.value = 'Local draft after MCP saved B';
@@ -98,6 +150,8 @@ test('a clean editor restores newer MCP changes and cannot overwrite the next sa
         await app.waitFor("[...document.querySelectorAll('.toast')].some(toast => toast.textContent.includes('自动保存失败') && toast.textContent.includes('修改已保留'))");
         assert.equal(await visibleText(), 'Local draft after MCP saved B');
         const after = await read();
+        assert.equal(after.editorStatus, 'dirty');
+        assert.equal((await request('undo_canvas', scope(after))).errorCode, 'workflow_dirty');
         assert.equal(after.nodes[0].parameters.text, 'MCP saved B');
         assert.equal(after.revision, latest.revision, 'the normal stale editor retry cannot publish its draft over MCP');
         await app.waitFor(`fetch('/api/storage/documents/session').then(r => r.json()).then(({ value }) =>
@@ -131,6 +185,7 @@ test('Agent and saved-workflow MCP import history originals and apply the correc
             return { fileId: saved.fileId, original };
         })()`);
         const { items: [history] } = await call('list_history', { id: fileId });
+        await switchAway(app);
         const before = await read();
         const imported = await call('import_history', { ...scope(before), items: [{ id: history.id, fileVersion: history.fileVersion }] });
         const importedNode = imported.imported[0].nodeId;
@@ -140,7 +195,7 @@ test('Agent and saved-workflow MCP import history originals and apply the correc
         assert.ok(!undone.nodes.some(node => node.id === importedNode));
         assert.equal((await call('redo_canvas', scope(undone))).changed, true);
 
-        await reloadAppBrowser(app);
+        await reopen(app, name);
         const restoredPixels = await app.evaluate(`(async () => {
             const app = await import('/js/app/bootstrap.js').then(m => m.bootstrapCainFlowApp());
             const node = app.state.nodes.get(${JSON.stringify(importedNode)});
@@ -165,7 +220,8 @@ test('Agent and saved-workflow MCP import history originals and apply the correc
         assert.equal(afterOrdinary.nodes.find(node => node.id === 'hero').parameters.prompt, 'Local fallback');
         assert.deepEqual(afterOrdinary.connections, twoImports.connections);
 
-        const applied = await call('apply_prompt', { ...scope(afterOrdinary), nodeId: 'hero', promptId: preset.id, target: 'system' });
+        await switchAway(app);
+        const applied = await call('apply_prompt', { ...scope(await read()), nodeId: 'hero', promptId: preset.id, target: 'system' });
         assert.equal(applied.appliedNodeId, 'hero');
         assert.equal((await read()).nodes.find(node => node.id === 'hero').parameters.protocolParams.systemPrompt, preset.content);
     });
@@ -206,15 +262,18 @@ test('Agent and MCP share blueprints, preview before confirmation and persist in
         const local = await read();
         assert.equal(local.totalNodes, 2);
 
-        // A concurrent MCP insertion makes this editor stale. A rejected
-        // insertion must roll back its local nodes and preserve the MCP edit.
-        const remote = await call('insert_blueprint', { ...scope(local), blueprintId: copy.id });
+        await legacyWrite(app, name, saved => { saved.nodes.push({ ...document.nodes[0], id: 'legacy' }); });
+        const remote = await read();
         await sendLocalAgentCommand(app, '插入工作流片段 ID ' + saved.id);
         await message('方案保存失败');
         assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer .node').length"), 2);
         const current = await read();
         assert.equal(current.revision, remote.revision);
-        assert.ok(current.nodes.some(node => node.id === remote.nodeIds[0]));
+        assert.ok(current.nodes.some(node => node.id === 'legacy'));
+        const destination = await call('create_workflow', { name: 'Blueprint destination' });
+        const insertedRemote = await call('insert_blueprint', { ...scope(destination), blueprintId: copy.id });
+        const remoteCopy = await call('read_canvas', { workflowId: destination.workflowId });
+        assert.ok(remoteCopy.nodes.some(node => node.id === insertedRemote.nodeIds[0]));
     });
 });
 
@@ -412,6 +471,7 @@ test('MCP disconnects one saved image reference after browser upload and preserv
             .filter(link => link.to.nodeId === 'generator' && link.to.port === 'referenceImages')
             .sort((left, right) => left.order - right.order)
             .map(link => [link.id, link.from.nodeId, link.order]);
+        await switchAway(app);
         const before = await read();
         assert.deepEqual(referenceOrder(before), colors.map((color, order) => [`reference-${color}`, color, order]));
         await call('edit_canvas', { ...scope(before), plan: { version: 1,

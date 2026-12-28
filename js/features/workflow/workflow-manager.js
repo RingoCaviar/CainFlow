@@ -2,6 +2,7 @@ import { resolveSaveFilename } from '../../core/save-filename.js';
 import { beginCanvasLoad } from '../ui/canvas-load-state.js';
 import { getNodeMediaOperationId } from '../media/workflow-media-operation.js';
 import { createWorkflowAutosave } from './workflow-autosave.js';
+import { createWorkflowOccupancy } from './workflow-occupancy.js';
 import { projectFileImportForShare } from './file-import.js';
 /**
  * 负责工作流文件管理，包括列表渲染、保存、加载、删除与校验提示。
@@ -259,6 +260,7 @@ export function createWorkflowManagerApi({
     let visibleSaveWarning;
     const relocatingWorkflows = new Set();
     const deletingWorkflows = new Set();
+    const occupancy = createWorkflowOccupancy(windowRef, () => state.workflowTabs || []);
     const autosave = createWorkflowAutosave({
         isBlocked: id => relocatingWorkflows.has(id) || deletingWorkflows.has(id),
         canSave: () => !state.canvasPlanApplying && !state.historyTransitionInProgress && !state.dragging && !state.resizing,
@@ -271,6 +273,7 @@ export function createWorkflowManagerApi({
         onSaved: (workflowId, pending) => {
             const tab = (state.workflowTabs || []).find(tab => tab.workflowId === workflowId);
             if (tab) tab.dirty = pending;
+            void occupancy.sync();
             if (!pending && tab) refreshWorkflowCardState(tab.name);
             void Promise.resolve(saveSession()).catch(error => console.warn('Session save failed:', error));
         },
@@ -293,6 +296,7 @@ export function createWorkflowManagerApi({
             tab.data.mediaOwnershipStorageEpoch = outcome.storageEpoch;
         }
         tab.dirty = getWorkflowSaveState(workflowId).pendingEdits;
+        void occupancy.sync();
         refreshWorkflowCardState(tab.name);
     }
 
@@ -383,6 +387,7 @@ export function createWorkflowManagerApi({
     function queueAutosave(tab) {
         if (!tab) return;
         tab.dirty = true;
+        void occupancy.sync();
         autosave.change(tab.workflowId || tab.data?.workflowId);
     }
 
@@ -519,7 +524,7 @@ export function createWorkflowManagerApi({
         const finish = beginCanvasLoad(documentRef);
         try {
             const loading = options?.reloadFromFile || !getWorkflowTab(name);
-            const result = await workflowTargetSelection.activate(name, options);
+            const result = await occupancy.duringOpen(reserve => workflowTargetSelection.activate(name, { ...options, reserve }));
             if (result && loading && getActiveWorkflowName() === name) await restoreHandoff(getActiveWorkflowTab());
             finish(result === false && state.nodes.size === 0);
             return result;
@@ -1168,8 +1173,15 @@ export function createWorkflowManagerApi({
         }
     }
 
-    async function loadWorkflowFromFile(name) {
-        const result = await loadWorkflowFromFileService(name);
+    async function loadWorkflowFromFile(name, reserve) {
+        let result = await loadWorkflowFromFileService(name);
+        if (result?.workflowId && reserve) {
+            const workflowId = result.workflowId;
+            if (!await reserve([{ workflowId }])) throw new Error('工作流占用登记失败，请重试');
+            // A writer may have won the lock after the initial identity lookup.
+            result = await loadWorkflowFromFileService(name, { fresh: true });
+            if (result?.workflowId !== workflowId) throw new Error('工作流身份已变化，请重新打开');
+        }
         if (result?.ok === false) {
             showToast(result.message, 'error');
             return null;
@@ -2431,6 +2443,7 @@ export function createWorkflowManagerApi({
         };
         ensureWorkflowDocumentIdentity(tab, createWorkflowId);
         state.workflowTabs.push(tab);
+        await occupancy.sync();
         if (applyToCanvas || !getActiveWorkflowName()) await openWorkflow(name);
         if (centerEmptyCanvas && !inheritCurrentCanvas) {
             centerEmptyWorkflowCanvas();
@@ -2940,6 +2953,7 @@ export function createWorkflowManagerApi({
     }
 
     async function renderWorkflowList({ forceReload = true } = {}) {
+        void occupancy.sync();
         syncToolbarWorkflowStatus();
         const list = documentRef.getElementById('workflow-list');
         const workflowEntries = await getWorkflowEntriesForRender({ forceReload });
@@ -3259,6 +3273,7 @@ export function createWorkflowManagerApi({
             if (outcome.ok) {
                 if (autosave.pendingVersion(id) === version) autosave.forget(id);
                 tab.dirty = autosave.isPending(id);
+                void occupancy.sync();
                 saveOutcomes.set(id, outcome);
                 refreshWorkflowCardState(tab.name);
             } else {
@@ -3375,7 +3390,7 @@ export function createWorkflowManagerApi({
         }
         closingWorkflows = true;
         try { return await withWorkflowInputLock(action); }
-        finally { closingWorkflows = false; }
+        finally { closingWorkflows = false; await occupancy.sync(); }
     }
 
     function closeWorkflow(name) { return withWorkflowClose(() => closeWorkflowNow(name)); }
@@ -3843,7 +3858,10 @@ export function createWorkflowManagerApi({
     return {
         applyWorkflowSidebarWidth,
         activateRestoredWorkflowState: async (...args) => {
-            const result = await workflowSessionActivator.activate(...args);
+            const result = await occupancy.duringOpen(async reserve => {
+                await reserve(args[0]?.workflowTabs || []);
+                return workflowSessionActivator.activate(...args);
+            });
             if (result) {
                 for (const tab of state.workflowTabs || []) {
                     if (!tab.dirty && !tab.data?.mediaOwnershipRevision && tab.data) {

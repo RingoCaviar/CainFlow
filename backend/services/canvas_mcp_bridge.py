@@ -265,7 +265,10 @@ class CanvasMcpService:
             return {**_scope(saved), **result}
         if method in ('read_canvas', 'read_visual_review', 'get_visual_review_image', 'preview_visual_refinement'):
             saved = self._read(workflow_id, args.get('revision'))
-            return self._worker(method, args, saved)['result']
+            result = self._worker(method, args, saved)['result']
+            if method == 'read_canvas':
+                result['editorStatus'] = saved['editorStatus']
+            return result
 
         with self._edits:
             self._require_open()
@@ -284,21 +287,21 @@ class CanvasMcpService:
                 return self._worker(method, args, saved)['result']
             if method == 'run_workflow':
                 return self._start_run(saved, args)
+            storage.require_closed(saved['editorStatus'])
             if method == 'clear_canvas_undo':
                 return {**_scope(saved), **self._discard_history([workflow_id])}
             if method in ('undo_canvas', 'redo_canvas'):
                 return self._restore(saved, method)
 
-            staged = []
+            imports = storage.PendingImports()
             try:
                 worker_args = {**args, 'run': False} if method == 'generate_image_batch' else args
-                response = self._worker(method, worker_args, saved, staged=staged)
+                response = self._worker(method, worker_args, saved, imports=imports)
                 result = response['result']
-                result.update(_scope(self._commit(saved, response)))
-                published = set(response.get('publishedOwnerIds', []))
-                staged[:] = [owner_id for owner_id in staged if owner_id not in published]
+                result.update(_scope(self._commit(saved, response, prepare_media=imports.publish)))
+                imports.staged.difference_update(response.get('publishedOwnerIds', []))
             finally:
-                for owner_id in staged:
+                for owner_id in imports.staged:
                     storage.cancel_workflow_media(owner_id)
             if method == 'generate_image_batch' and args.get('run'):
                 current = self._read(workflow_id, result['revision'])
@@ -328,7 +331,7 @@ class CanvasMcpService:
                 raise CanvasMcpError(409, '此工作流已有运行，请在运行结束后再修改或启动。', 'workflow_running')
 
     def _worker(self, method, args, saved=None, *, staged=None, worker=None, commit_generation=None, configuration=None,
-                execution_ids=None):
+                execution_ids=None, imports=None):
         from backend.services import canvas_mcp_app_data as app, canvas_mcp_storage as storage
 
         if configuration is None:
@@ -357,7 +360,9 @@ class CanvasMcpService:
 
         def stage_media(parameters):
             self._require_open()
-            if staged is None or not saved or method not in ('execute', 'import_history', 'apply_visual_refinement'):
+            if saved and imports is not None and method in ('import_history', 'apply_visual_refinement'):
+                return imports.plan(workflow_id, parameters['nodeId'], parameters['dataUrl'])
+            if staged is None or not saved or method != 'execute':
                 raise ValueError('No media write context')
             owner = storage.stage_workflow_media(workflow_id, parameters['nodeId'], [parameters['dataUrl']])
             staged.append(owner['ownerId'])
@@ -439,7 +444,7 @@ class CanvasMcpService:
             response = (worker or CanvasWorker()).execute(command, callbacks)
         return app.merge_worker_document(saved['document'], response) if saved else response
 
-    def _commit(self, saved, response, *, record_history=True, restore_intent=None, prepare_media=None):
+    def _commit(self, saved, response, *, record_history=True, restore_intent=None, prepare_media=None, run_output=False):
         from backend.services.canvas_mcp_storage import save_saved_workflow
         workflow_id = saved['document']['workflowId']
         self._require_open()
@@ -447,7 +452,7 @@ class CanvasMcpService:
         try:
             current = save_saved_workflow(workflow_id, saved['revision'], response['document'],
                                           owner_lists=response.get('ownerLists'), restore_intent=restore_intent,
-                                          prepare_media=prepare_media)
+                                          prepare_media=prepare_media, run_output=run_output)
         except Exception:
             if snapshot:
                 self._release_undo([snapshot])
@@ -590,7 +595,7 @@ class CanvasMcpService:
             nonlocal current
             with self._edits:
                 previous = current['revision']
-                current = self._commit(current, response, record_history=False, prepare_media=prepare_media)
+                current = self._commit(current, response, record_history=False, prepare_media=prepare_media, run_output=True)
                 entry = self._history.get(run['workflowId'])
                 if entry and entry['revision'] == previous:
                     entry['revision'] = current['revision']

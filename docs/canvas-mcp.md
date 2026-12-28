@@ -59,9 +59,9 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 
 | 工具 | 用途 |
 | --- | --- |
-| `list_workflows` | 分页列出已保存的工作流名称和 `workflowId`。用返回的 `nextOffset` 继续读取。 |
+| `list_workflows` | 分页列出已保存的工作流名称、`workflowId`、`revision` 和 `editorStatus`。用返回的 `nextOffset` 继续读取。 |
 | `get_canvas_capabilities` | 查询节点注册表，支持按 `nodeTypes` 筛选。返回默认端口、可编辑字段、执行模式，以及后台执行器支持的类型。空画布也可查询。 |
-| `read_canvas` | 按 `workflowId` 分页读取已保存的节点、参数、连线和端口。返回 `workflowId`、`revision`。 |
+| `read_canvas` | 按 `workflowId` 分页读取已保存的节点、参数、连线和端口。返回 `workflowId`、`revision` 和 `editorStatus`。 |
 | `list_models` | 默认列出已授权的生图模型、供应商 ID 及参数选项。用 `taskType: "video"` 或 `"chat"` 查询视频或对话模型，对照已有节点的绑定。 |
 | `create_workflow` | 保存一个空白工作流并返回名称和 ID。可传 `name`，省略时自动命名。 |
 | `list_history` | 分页读取当前保存目录的历史图片信息，包括 `id`、`fileVersion` 和备注。 |
@@ -118,6 +118,8 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 为同一次 `read_canvas` 读取节点、连线、长文本或素材的后续页时，沿用原来的过滤条件，并传回首页的 `workflowId` 和 `revision`。收到 `stale_revision` 时，从首页重新读取。首次读取只需指定 `workflowId`。
 
 早期保存的文件如果还没有工作流 ID，在编辑器里打开并保存一次，即可用 `list_workflows` 找到。
+
+`editorStatus` 汇总所有窗口的前台和后台标签。只要有未保存的修改就显示 `dirty`，已打开且没有修改时显示 `open`，所有标签关闭后显示 `closed`。读取只返回磁盘版本和占用状态，不包含草稿。收到 `workflow_dirty` 或 `workflow_open` 时，请保存并关闭所有窗口中该工作流的标签，重新读取版本后再编辑、导入或撤销。内置 Agent 仍可按用户授权操作当前画布。
 
 编辑器启动时，如果 MCP 保存了同一工作流的较新版本，未改动的标签会加载该版本。未保存的草稿会保留，尝试保存过期草稿时会显示冲突提示。
 

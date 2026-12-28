@@ -298,11 +298,13 @@ class CanvasMcpStorageTests(unittest.TestCase):
         with self.assertRaisesRegex(CanvasMcpError, 'name already exists'):
             canvas_mcp_storage.create_saved_workflow('ALPHA')
         self.assertEqual(
-            {'items': [{'workflowId': first['workflowId'], 'name': 'Alpha'}], 'nextOffset': 1},
+            {'items': [{'workflowId': first['workflowId'], 'name': 'Alpha', 'revision': first['revision'],
+                        'editorStatus': 'closed'}], 'nextOffset': 1},
             canvas_mcp_storage.list_saved_workflows(0, 1),
         )
         self.assertEqual(
-            {'items': [{'workflowId': second['workflowId'], 'name': 'Beta'}], 'nextOffset': None},
+            {'items': [{'workflowId': second['workflowId'], 'name': 'Beta', 'revision': second['revision'],
+                        'editorStatus': 'closed'}], 'nextOffset': None},
             canvas_mcp_storage.list_saved_workflows(1, 1),
         )
         workflow_service.rename_workflow('Alpha', 'Folder/Renamed')

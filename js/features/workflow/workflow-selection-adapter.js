@@ -124,7 +124,7 @@ export function createWorkflowSelectionAdapter({
 }) {
     const isWorkflowRunning = (workflowId) => workflowDesk.snapshot().open
         .some((record) => record.workflowId === workflowId && record.running === true);
-    async function activate(name, { reloadFromFile = false, closeToken = null, isCurrent = () => true, expectedWorkflowId } = {}) {
+    async function activate(name, { reloadFromFile = false, closeToken = null, isCurrent = () => true, expectedWorkflowId, reserve } = {}) {
         if (state.canvasPlanApplying || state.historyTransitionInProgress) return false;
         if (!name) return false;
         const existingTab = getWorkflowTab(name);
@@ -140,7 +140,7 @@ export function createWorkflowSelectionAdapter({
                 let createdTab = false;
                 let reloadedData = null;
                 if (!tab || reloadFromFile) {
-                    const data = await loadWorkflowFromFile(name);
+                    const data = await loadWorkflowFromFile(name, reserve);
                     if (!data) return null;
                     reloadedData = migrateLegacyWorkflowData(data);
                     if (!tab) {

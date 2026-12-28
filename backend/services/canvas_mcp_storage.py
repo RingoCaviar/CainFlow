@@ -8,13 +8,13 @@ import sqlite3
 import stat
 import time
 import uuid
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from collections import Counter
 from copy import deepcopy
 from pathlib import Path
 
 from backend import config
-from backend.services import workflow_service
+from backend.services import workflow_occupancy, workflow_service
 from backend.services.canvas_mcp_bridge import CanvasMcpError
 from backend.services.security_service import get_safe_path
 from backend.services.storage_service import MEDIA_OWNER_NODE_TYPES, StorageError, storage_service
@@ -83,15 +83,17 @@ def _revision(body):
 
 
 def _saved_result(name, body, document):
-    return {'workflowId': document['workflowId'], 'name': name, 'document': document, 'revision': _revision(body)}
+    return {'workflowId': document['workflowId'], 'name': name, 'document': document, 'revision': _revision(body),
+            'editorStatus': workflow_occupancy.status_locked(document['workflowId'])}
 
 
 def list_saved_workflows(offset=0, limit=30):
     if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 100:
         raise CanvasMcpError(400, 'Invalid workflow pagination.', 'invalid_arguments')
     with workflow_service.lock_workflow_files():
-        rows = [{'workflowId': document['workflowId'], 'name': name}
-                for name, _, _, document in _workflow_files()]
+        rows = [{'workflowId': document['workflowId'], 'name': name, 'revision': _revision(body),
+                 'editorStatus': workflow_occupancy.status_locked(document['workflowId'])}
+                for name, _, body, document in _workflow_files()]
     counts = Counter(row['workflowId'] for row in rows)
     items = [row for row in rows if counts[row['workflowId']] == 1]
     end = offset + limit
@@ -102,7 +104,14 @@ def read_saved_workflow(workflow_id):
     _require_workflow_id(workflow_id)
     with workflow_service.lock_workflow_files():
         name, _, body, document = _find_workflow(workflow_id)
-    return _saved_result(name, body, document)
+        return _saved_result(name, body, document)
+
+
+def require_closed(status):
+    if status == 'dirty':
+        raise CanvasMcpError(409, '工作流存在未保存的修改，请先保存并关闭所有相关标签。', 'workflow_dirty')
+    if status != 'closed':
+        raise CanvasMcpError(409, '工作流已在编辑器中打开，请关闭所有相关标签后再修改。', 'workflow_open')
 
 
 def _encode_document(document):
@@ -178,11 +187,41 @@ def workflow_media_exists(asset_key):
                                               and storage_service.get_asset(asset_key, read_body=False))
 
 
-def stage_workflow_media(workflow_id, node_id, values):
+def _new_operation_owner(workflow_id, node_id):
     _require_workflow_id(workflow_id)
     if not _valid_identity(node_id):
         raise CanvasMcpError(400, 'A node ID is required to store a result.', 'invalid_arguments')
-    owner_id = json.dumps([workflow_id, node_id, str(uuid.uuid4())], ensure_ascii=False, separators=(',', ':'))
+    return json.dumps([workflow_id, node_id, str(uuid.uuid4())], ensure_ascii=False, separators=(',', ':'))
+
+
+class PendingImports:
+    """Resolve content IDs in memory. A rejected edit must not populate the media cache."""
+
+    def __init__(self):
+        self._pending = []
+        self.staged = set()
+
+    def plan(self, workflow_id, node_id, data_url):
+        owner = _new_operation_owner(workflow_id, node_id)
+        header, encoded = data_url.split(',', 1)
+        if not header.startswith('data:') or not header.endswith(';base64'):
+            raise ValueError('Expected a Base64 image')
+        key = 'media:' + hashlib.sha256(base64.b64decode(encoded, validate=True)).hexdigest()
+        self._pending.append((owner, key, data_url))
+        return {'ownerId': owner, 'assetKeys': [key]}
+
+    @contextmanager
+    def publish(self):
+        for owner, key, data_url in self._pending:
+            asset, = storage_service.put_media_asset_list([data_url], 'workflow-operation', owner)
+            self.staged.add(owner)
+            if asset['asset_key'] != key:
+                raise StorageError('Imported image changed during publication')
+        yield
+
+
+def stage_workflow_media(workflow_id, node_id, values):
+    owner_id = _new_operation_owner(workflow_id, node_id)
     assets = storage_service.put_media_asset_list(values, 'workflow-operation', owner_id)
     return {'ownerId': owner_id, 'assetKeys': [asset['asset_key'] for asset in assets]}
 
@@ -362,7 +401,7 @@ def _commit_ownership(document, epoch, owners, consumers):
 
 
 def save_saved_workflow(workflow_id, expected_revision, document, *, owner_lists=None, restore_intent=None,
-                        prepare_media=None):
+                        prepare_media=None, run_output=False):
     _require_workflow_id(workflow_id)
     if (not isinstance(expected_revision, str) or not expected_revision or not isinstance(document, dict)
             or document.get('workflowId') != workflow_id or not isinstance(document.get('nodes'), list)
@@ -374,6 +413,8 @@ def save_saved_workflow(workflow_id, expected_revision, document, *, owner_lists
     def commit():
         storage_service.assert_storage_writable()
         with workflow_service.lock_workflow_files():
+            if not run_output:
+                require_closed(workflow_occupancy.status_locked(workflow_id))
             name, path, body, current = _find_workflow(workflow_id)
             if expected_revision != _revision(body):
                 raise CanvasMcpError(409, 'The saved workflow changed. Read its current revision before editing.', 'stale_revision')
