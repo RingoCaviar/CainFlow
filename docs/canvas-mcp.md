@@ -209,8 +209,10 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 
 画面风格节点 VisualStyle 以 description 为主要编辑字段（最多 20000 字符）；styleDetailLevel 可取 minimal、low、medium、high、ultra（默认 medium），仅控制下次提取的描述详略，不改变当前风格文本；preset、medium、palette、lighting、texture、background、composition、typography、avoid 保留旧配置兼容。通过节点能力清单读取 preset 枚举。style 输出可连接图片生成或电商套图的 style 输入，每个目标只接一个风格。参考图接 image 输入，提取操作在节点参数浮层显式执行；普通运行只输出配置。内置 Agent 与 MCP 共用字段校验和连线规则。详见 [画面风格](visual-style.md)。
 
-## 创建请求超时后找回结果
+## 创建或运行请求超时后找回结果
 
-调用 `create_workflow`、`create_snapshot` 或 `derive_snapshot` 时可附带客户端生成的唯一 `requestId`，建议使用 UUID。允许 1 到 128 个英文字母、数字、下划线或短横线。省略时沿用原行为，自动命名工作流和快照可能因重发而重复创建。
+调用 `create_workflow`、`create_snapshot`、`derive_snapshot`、`run_workflow` 或 `generate_image_batch` 时可附带客户端生成的唯一 `requestId`，建议使用 UUID。允许 1 到 128 个英文字母、数字、下划线或短横线。省略时沿用原行为，自动命名工作流和快照可能因重发而重复创建。
+
+运行请求的 `completed` 表示已记录启动结果。用 `runId`（批处理用 `run.runId`）调用 `get_workflow_run` 核对运行进度。服务重启后可能只保留启动记录，此时先核对画布和历史结果，不要自动重跑。批处理返回 `runError` 时，已建节点和版本仍然有效，核对后可用 `run_workflow` 单独运行这些节点。
 
 响应丢失时，先调用 `get_request_result`，传入原工具名 `operation` 和原 `requestId`。请使用同一实例和授权。若 `requestStatus` 为 `pending`，稍后再查；为 `completed` 时，返回原操作结果和到期时间 `expiresAt`（Unix 秒）。从受理开始至少保留 24 小时。相同操作、相同请求 ID 和完全相同的参数会返回已有进度或结果，更改参数会得到 `request_conflict`。请求已过期或结果不明时，先核对工作流或快照列表，禁止自动重发。确认需要新建时使用新 ID。

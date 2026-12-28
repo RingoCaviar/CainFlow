@@ -351,8 +351,10 @@ def create_mcp_server(port: int | LocalTarget, token: str) -> MCPServer:
                 'reloadRequired': bundled is not None and bundled != ADAPTER_VERSION}
 
     @mcp.tool(annotations=READ_ONLY)
-    async def get_request_result(operation: Literal['create_workflow', 'create_snapshot', 'derive_snapshot'],
-                                 requestId: RequestId) -> dict[str, Any]:
+    async def get_request_result(
+        operation: Literal['create_workflow', 'create_snapshot', 'derive_snapshot', 'run_workflow', 'generate_image_batch'],
+        requestId: RequestId,
+    ) -> dict[str, Any]:
         """After a lost response, check the original request. expiresAt is Unix seconds. Never auto-retry unknown or expired results."""
         return await call('get_request_result', operation=operation, requestId=requestId)
 
@@ -554,6 +556,7 @@ def create_mcp_server(port: int | LocalTarget, token: str) -> MCPServer:
         providerId: str,
         parameters: CanvasParameters | None = None,
         run: StrictBool = False,
+        requestId: RequestId | None = None,
     ) -> dict[str, Any]:
         """Wire one shared prompt and an independent generation branch per canvas image in one undoable edit.
 
@@ -562,8 +565,9 @@ def create_mcp_server(port: int | LocalTarget, token: str) -> MCPServer:
         generationCount and protocolParams.
         Set run=True to start only this batch. Poll get_workflow_run with result.run.runId. If runError is returned,
         the canvas edit was saved and the returned nodeIds can be passed to run_workflow.
+        Use a unique requestId to recover the edit and launch via get_request_result after a timeout.
         """
-        return await call('generate_image_batch', workflowId=workflowId, revision=revision,
+        return await call('generate_image_batch', workflowId=workflowId, revision=revision, requestId=requestId,
                           prompt=prompt, sourceNodeIds=sourceNodeIds, run=run, **{key: value for key, value in {
                               'parameters': parameters, 'modelId': modelId, 'providerId': providerId,
                           }.items() if value is not None})
@@ -585,13 +589,14 @@ def create_mcp_server(port: int | LocalTarget, token: str) -> MCPServer:
     @mcp.tool(annotations=RUN)
     async def run_workflow(workflowId: str, revision: str, nodeIds: NodeIds | None = None,
                            targetNodeId: str | None = None, groupId: str | None = None,
-                           targetNodeIds: NodeIds | None = None) -> dict[str, Any]:
+                           targetNodeIds: NodeIds | None = None, requestId: RequestId | None = None) -> dict[str, Any]:
         """Run a saved workflow, only nodeIds or groupId, or up to targetNodeId or targetNodeIds including their upstream nodes.
 
         Save pending editor changes first. Clean tabs may stay open. While running, avoid edits and duplicate
         launches. Poll get_workflow_run for the result or use stop_workflow to stop the run.
+        Use a unique requestId to recover the original runId via get_request_result after a timeout.
         """
-        return await call('run_workflow', workflowId=workflowId, revision=revision,
+        return await call('run_workflow', workflowId=workflowId, revision=revision, requestId=requestId,
                           **run_scope(nodeIds, targetNodeId, groupId, targetNodeIds))
 
     @mcp.tool(annotations=EDIT)

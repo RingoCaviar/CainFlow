@@ -1,11 +1,95 @@
 import http.client
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from tests.test_canvas_mcp_bridge import external, running_server
 
 
 class RequestRecoveryTests(unittest.TestCase):
+    def exercise_runs(self, protected):
+        from backend.services import canvas_mcp_app_data as app, canvas_mcp_storage as storage
+        from tests.helpers.canvas_mcp_models import local_media_endpoint, media_configuration
+        from tests.test_canvas_mcp_bridge import CanvasMcpServiceTests, PNG
+
+        calls = []
+
+        def respond(path, body):
+            calls.append(path)
+            return {'data': [{'b64_json': PNG}]}
+
+        recovery = {'requestId': 'start'} if protected else {}
+        results = []
+        with TemporaryDirectory() as root, local_media_endpoint(respond) as endpoint:
+            with running_server(data_dir=root) as port:
+                app.storage_service.put_document('session', media_configuration(endpoint))
+                created = storage.create_saved_workflow('Recover')
+                workflow = {'workflowId': created['workflowId']}
+                node = {'type': 'ImageGenerate', 'id': 'image', 'prompt': 'draw', 'apiConfigId': 'model', 'providerId': 'provider'}
+                current = storage.save_saved_workflow(created['workflowId'], created['revision'], {**created['document'], 'nodes': [node]})
+                for count, operation in enumerate(('run_workflow', 'generate_image_batch'), 1):
+                    args = {**workflow, **recovery, 'revision': current['revision']}
+                    if operation == 'generate_image_batch':
+                        args.update(sourceNodeIds=['image'], modelId='model', providerId='provider', prompt='edit', run=True)
+                    lost = self.lose_response(port, operation, args)
+                    run_id = lost.get('run', lost)['runId']
+                    if protected:
+                        results.append((operation, args, lost))
+                        with ThreadPoolExecutor(max_workers=2) as pool:
+                            retries = [pool.submit(self.call, port, operation, args) for _ in range(2)]
+                            self.assertEqual([retry.result() for retry in retries], [lost, lost])
+                    run = CanvasMcpServiceTests().wait_for_run(port, created['workflowId'], run_id)
+                    self.assertEqual(run['status'], 'completed', run)
+                    current = self.call(port, 'read_canvas', workflow)
+                    self.assertEqual(len(calls), count)
+                    if not protected:
+                        self.assertEqual(external(port, operation, args)[1]['errorCode'], 'stale_revision')
+                if protected:
+                    from backend.services.canvas_mcp_bridge import CanvasMcpError, CanvasMcpService
+
+                    batch = {**args, 'revision': current['revision'], 'requestId': 'failed-start'}
+                    waiting, release = threading.Event(), threading.Event()
+
+                    def reject(*_):
+                        waiting.set()
+                        if not release.wait(10):
+                            raise TimeoutError
+                        raise CanvasMcpError(429, '后台运行数量已达上限。', 'run_busy')
+
+                    with patch.object(CanvasMcpService, '_start_run', reject), ThreadPoolExecutor() as pool:
+                        launch = pool.submit(self.call, port, 'generate_image_batch', batch)
+                        try:
+                            self.assertTrue(waiting.wait(10))
+                            self.assertEqual(self.call(port, 'generate_image_batch', batch)['requestStatus'], 'pending')
+                        finally:
+                            release.set()
+                        failed = launch.result()
+                    self.assertEqual(failed['runErrorCode'], 'run_busy')
+                    self.assertNotIn('run', failed)
+                    self.assertNotEqual(current['revision'], failed['revision'])
+                    current = self.call(port, 'read_canvas', workflow)
+                    self.assertEqual(current['revision'], failed['revision'])
+                    self.assertTrue(failed['nodeIds'])
+                    self.assertTrue(set(failed['nodeIds']) <= {n['id'] for n in current['nodes']})
+                    results.append(('generate_image_batch', batch, failed))
+            with running_server(data_dir=root) as port:
+                for operation, args, lost in results:
+                    query = {'operation': operation, 'requestId': args['requestId']}
+                    self.assertEqual(self.call(port, 'get_request_result', query), lost)
+                    self.assertEqual(self.call(port, operation, args), lost)
+                    changed = {**args, 'revision': current['revision']}
+                    self.assertEqual(external(port, operation, changed)[1]['errorCode'], 'request_conflict')
+                self.assertEqual(self.call(port, 'read_canvas', workflow)['revision'], current['revision'])
+                self.assertEqual(len(calls), 2)
+
+    def test_legacy_run_retry_loses_launch_identity_after_revision_change(self):
+        self.exercise_runs(False)
+
+    def test_run_loss_concurrent_retry_and_restart(self):
+        self.exercise_runs(True)
+
     def call(self, port, method, args=None, **kwargs):
         status, payload = external(port, method, args, **kwargs)
         self.assertEqual(status, 200, payload)
@@ -41,7 +125,6 @@ class RequestRecoveryTests(unittest.TestCase):
 
     def test_loss_replay_restart_expiry_and_authorization(self):
         import time
-        from tempfile import TemporaryDirectory
         from tests.test_canvas_mcp_bridge import TOKEN
 
         args = {'requestId': 'lost-1'}
@@ -79,9 +162,6 @@ class RequestRecoveryTests(unittest.TestCase):
                 self.assertEqual(len(self.call(port, 'list_workflows')['items']), 2)
 
     def test_concurrent_requests_and_unknown_outcome(self):
-        import threading
-        from concurrent.futures import ThreadPoolExecutor
-        from tempfile import TemporaryDirectory
         from backend.services import canvas_mcp_storage as storage
 
         original = storage.create_saved_workflow
@@ -124,7 +204,6 @@ class RequestRecoveryTests(unittest.TestCase):
     def test_process_restart_after_lost_response(self):
         import subprocess
         import sys
-        from tempfile import TemporaryDirectory
 
         with TemporaryDirectory() as root:
             subprocess.run([sys.executable, '-c', """
@@ -147,6 +226,10 @@ with running_server(data_dir=sys.argv[1]) as port:
 
         async def check(port):
             async with CanvasMcpToolMetadataTests().stdio_client(port) as client:
+                schemas = {tool.name: tool.input_schema['properties'] for tool in (await client.list_tools()).tools}
+                for operation in ('run_workflow', 'generate_image_batch'):
+                    self.assertIn('requestId', schemas[operation])
+                    self.assertIn(operation, schemas['get_request_result']['operation']['enum'])
                 args = {'requestId': 'stdio-a'}
                 created = (await client.call_tool('create_workflow', args)).structured_content
                 queried = (await client.call_tool('get_request_result', {**args, 'operation': 'create_workflow'})).structured_content
