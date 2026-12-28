@@ -32,7 +32,11 @@ export function withArchivedImages(seed, task) {
             }
             return archiveFetch(url, options);
         };`;
-    return withAppBrowser(async baseUrl => bindFixtureModels(await seed(baseUrl)), async app => {
+    // Startup release checks also use /proxy. Keep the request trap strict and
+    // disable that unrelated background traffic in this offline model fixture.
+    return withAppBrowser(async baseUrl => bindFixtureModels({
+        ...await seed(baseUrl), autoCheckUpdatesOnLoad: false
+    }), async app => {
         await task(app);
         assert.equal(await app.evaluate("sessionStorage.getItem('archiveRequest')"), null);
     }, { initScript });
