@@ -1,4 +1,4 @@
-import { submitTask, createMediaPoller, stopMediaTask, mediaProfile, protocolCatalog } from '../model-api/index.js';
+import { submitTask, createMediaPoller, stopMediaTask, webProviderSession, mediaProfile, protocolCatalog } from '../model-api/index.js';
 import { getEffectiveProtocol, resolveProviderUrl, getResolvedProviderForModel } from './provider-request-utils.js';
 import { getProtocolSnapshot } from './protocols/index.js';
 import { checkProviderConnection } from './provider-access.js';
@@ -14,13 +14,17 @@ function identity(model, provider) {
     const kind = model.taskType === 'image' || protocol === 'newapi-image-async' ? 'image' : 'video';
     // Several protocols can share a gateway grant. Match the actual path used by the transport.
     const taskId = 'CAINFLOW_TASK_ID';
+    // Web grants are renewed after every reload. Persist the exact route, not the ephemeral authorization version.
+    const web = webProviderSession.active(provider);
     const grants = provider.modelAccess?.targets?.filter(target => {
         if (model.providerModelId && target.protocolId !== model.protocolId) return false;
         if (!['poll', 'download'].includes(target.operation)) return false;
         const action = target.operation === 'poll' ? 'query' : 'download';
         const url = resolveProviderUrl(provider, model, kind, { action, taskId, videoId: taskId, imageTaskId: taskId });
         return url?.replace(taskId, '{taskId}') === target.url;
-    }).map(({ endpointId, deploymentId, operation, version }) => ({ endpointId, deploymentId, operation, version }))
+    }).map(({ endpointId, deploymentId, operation, version, url, authMethod }) => web
+        ? { endpointId, deploymentId, operation, url, authMethod }
+        : { endpointId, deploymentId, operation, version })
         .sort((a, b) => a.endpointId.localeCompare(b.endpointId));
     const query = grants?.find(t => t.operation === 'poll');
     const endpoint = String(provider.endpoint || '').split(/[?#]/)[0].replace(/\/\/[^/]*@/, '//');
@@ -28,8 +32,8 @@ function identity(model, provider) {
         deploymentId: query?.deploymentId || JSON.stringify([provider.id, model.id]),
         endpointId: query?.endpointId || protocol + '/poll', upstreamModelId: model.modelId || model.id,
         revision: model.providerModelId ? JSON.stringify([model.providerModelId, model.protocolId,
-            protocolCatalog.media(model, provider, kind).version, provider.connectionVersion]) : revision?.configDigest ?? '1',
-        binding: { endpoint, autoComplete: provider.autoComplete !== false, grants } };
+            protocolCatalog.media(model, provider, kind).version, web ? 'web-session' : provider.connectionVersion]) : revision?.configDigest ?? '1',
+        binding: { ...(web && { pageGrant: true }), endpoint, autoComplete: provider.autoComplete !== false, grants } };
 }
 
 export function rememberMediaTask(node, taskId, model, provider, index = 0, executionId, delivery) {
@@ -83,6 +87,9 @@ export function resolveMediaTask(node, state, taskId, selectedModel, selectedPro
         throw Error('原任务的模型、供应商或协议已失效，请检查配置后重试。');
     }
     if (binding?.localTaskId) {
+        if (binding.binding?.pageGrant && !webProviderSession.active(apiCfg)) {
+            throw Error('请在供应商与模型中为原站点重新填写密钥，再恢复任务。');
+        }
         const current = identity(modelCfg, apiCfg);
         if (binding.remoteTaskId !== String(taskId) || Object.entries(current).some(([key, value]) =>
             !sameIdentity(value, binding[key]))) throw Error('原任务的模型、协议修订或端点授权已变化，请恢复原配置。');

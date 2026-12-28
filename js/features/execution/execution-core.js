@@ -151,12 +151,24 @@ function syncReplannedCommerceOutput(node, settings) {
     setRemainingCommerceOutput(node, positions, targetKeys, positions.map(index => cached[index]));
 }
 
+// Temporary media links carry their own capability and never receive a provider grant.
+function fetchWebResult(fetchRef, url, signal) {
+    const parsed = new URL(url);
+    if (parsed.username || parsed.password || (parsed.protocol !== 'https:' &&
+        !(parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)))) {
+        throw new Error('无效的下载地址');
+    }
+    return fetchRef(parsed.href, { signal, mode: 'cors', credentials: 'omit',
+        referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error' });
+}
+
 export function createExecutionCoreApi({
     state,
     referenceImageCatalog = null,
     nodeConfigs,
     syncTextSplitNodeData = () => {},
     showTextDraft = () => {},
+    videoAssetExists,
     chatTransport,
     mediaTransport,
     documentRef = document,
@@ -1009,14 +1021,7 @@ export function createExecutionCoreApi({
     async function downloadGeneratedImage(imgUrl, signal, provider, executionId) {
         if (mediaTransport?.direct) {
             try {
-                const parsed = new URL(imgUrl);
-                if (parsed.username || parsed.password || (parsed.protocol !== 'https:' &&
-                    !(parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)))) {
-                    throw new Error('无效的图片下载地址');
-                }
-                // Temporary result links are capabilities, not authorized provider endpoints.
-                const response = await fetchRef(parsed.href, { signal, mode: 'cors',
-                    credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error' });
+                const response = await fetchWebResult(fetchRef, imgUrl, signal);
                 return ensureImageBlobType(await responseToImageBlob(response, '图片取回'), imgUrl);
             } catch {
                 signal?.throwIfAborted();
@@ -1063,6 +1068,19 @@ export function createExecutionCoreApi({
         const signal = typeof AbortSignal !== 'undefined' && options instanceof AbortSignal
             ? options
             : options?.signal || null;
+        if (mediaTransport?.direct && options.temporaryResult) {
+            try {
+                const response = await fetchWebResult(fetchRef, videoUrl, signal);
+                if (!response.ok) {
+                    await response.body?.cancel();
+                    throw new Error('视频下载失败');
+                }
+                return await response.blob();
+            } catch {
+                signal?.throwIfAborted();
+                throw new Error('视频已生成，浏览器无法取回。请核对跨域权限并用原任务刷新下载地址。');
+            }
+        }
         const localAsset = (() => {
             try {
                 const parsed = new URL(videoUrl, typeof location === 'undefined' ? 'http://127.0.0.1/' : location.href);
@@ -1070,10 +1088,10 @@ export function createExecutionCoreApi({
                     && /^\/api\/storage\/(?:assets|media-assets)\//.test(parsed.pathname);
             } catch { return false; }
         })();
-        if (options?.provider?.modelAccess !== undefined && !localAsset) {
+        if (mediaTransport?.direct || (options?.provider?.modelAccess !== undefined && !localAsset)) {
             const res = await requestAccess(options.provider, videoUrl, 'download', {
                 signal, selectedProtocol: options.selectedProtocol, executionId: options.executionId
-            }, fetchRef);
+            }, fetchRef, mediaTransport);
             if (!res.ok) { await res.body?.cancel(); throw new Error('视频下载失败 (' + res.status + ')'); }
             return res.blob();
         }
@@ -1836,6 +1854,7 @@ export function createExecutionCoreApi({
         completeNodeApiGenerationProgress,
         saveImageGenerationHistoryEntry,
         saveVideoGenerationHistoryEntry,
+        videoAssetExists,
         persistVideoGenerationResults: (node, videoBlobs) => persistVideoResultForNode({
             node,
             videoBlobs,

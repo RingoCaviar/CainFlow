@@ -23,6 +23,7 @@ import {
 } from './provider-request-utils.js';
 import { getPrimaryTextInput } from './execution-data-utils.js';
 import { escapeHtml } from '../../core/common-utils.js';
+import { showVideoBlob } from '../media/video/web-video.js';
 import { getVideoResultSource, hasDeliveredVideo } from '../media/video/video-result-persistence.js';
 
 import { rememberMediaTask, resolveMediaTask, taskSession, taskStatus, taskDownload, saveTaskMedia, publishTask,
@@ -111,6 +112,7 @@ export function createAsyncMediaExecutionApi({
     completeNodeApiGenerationProgress,
     saveImageGenerationHistoryEntry,
     saveVideoGenerationHistoryEntry = async () => {},
+    videoAssetExists,
     persistVideoGenerationResults = async () => [],
     getNodeGenerationDurationSeconds,
     getImageHistorySidebarActive = () => false,
@@ -248,9 +250,9 @@ export function createAsyncMediaExecutionApi({
         return safeResult;
     }
 
-    function downloadTaskVideo(node, url, apiCfg, modelCfg, signal) {
+    function downloadTaskVideo(node, url, apiCfg, modelCfg, signal, temporaryResult = false) {
         return downloadGeneratedVideo(url, {
-            signal, provider: apiCfg, executionId: node.data?.mediaTaskBinding?.executionId,
+            signal, temporaryResult, provider: apiCfg, executionId: node.data?.mediaTaskBinding?.executionId,
             selectedProtocol: modelCfg.protocolId
         });
     }
@@ -261,12 +263,12 @@ export function createAsyncMediaExecutionApi({
         try {
             videoBlob = await saveTaskMedia(node, (downloadSignal = signal) => result.videoBlob instanceof Blob
                 ? result.videoBlob
-                : downloadTaskVideo(node, result.videoUrl, apiCfg, modelCfg, downloadSignal),
+                : downloadTaskVideo(node, result.videoUrl, apiCfg, modelCfg, downloadSignal, true),
             videoBlob => saveVideoGenerationHistoryEntry({
                 nodeId: node.id,
                 video: videoBlob,
                 videoBlob,
-                videoUrl: result.videoUrl,
+                videoUrl: mediaTransport?.direct ? '' : result.videoUrl,
                 videoId: result.videoId || '',
                 videoMimeType: videoBlob?.type || 'video/mp4',
                 videoSizeBytes: videoBlob?.size || 0,
@@ -278,7 +280,7 @@ export function createAsyncMediaExecutionApi({
                 nodeId: node.id,
                 model: modelCfg?.name || '',
                 videoId: result.videoId || '',
-                videoUrl: result.videoUrl,
+                videoUrl: mediaTransport?.direct ? '' : result.videoUrl,
                 videoSizeBytes: videoBlob?.size || 0
             });
             if (getImageHistorySidebarActive()) renderHistoryList();
@@ -288,7 +290,7 @@ export function createAsyncMediaExecutionApi({
                 nodeId: node.id,
                 model: modelCfg?.name || '',
                 videoId: result?.videoId || '',
-                videoUrl: result?.videoUrl || '',
+                videoUrl: mediaTransport?.direct ? '' : result?.videoUrl || '',
                 error: error?.message || String(error)
             });
             throw error;
@@ -403,7 +405,7 @@ export function createAsyncMediaExecutionApi({
                 const response = await polling.query(({ signal }) => requestMedia(fetchRef, apiCfg, url, 'poll', {
                     executionId: node.data?.mediaTaskBinding?.executionId,
                     selectedProtocol: modelCfg.protocolId, method: 'GET', signal
-                }));
+                }, mediaTransport));
 
                 if (!response.ok) {
                     const t = await response.text();
@@ -440,7 +442,7 @@ export function createAsyncMediaExecutionApi({
                     status: response.status,
                     videoId,
                     pollAttempt: attempt,
-                    responseBody: result
+                    responseBody: mediaTransport?.direct ? undefined : result
                 });
                 return { result, statusCode: response.status };
             }, { nodeType: 'VideoGenerate' }).catch(async (error) => {
@@ -482,7 +484,7 @@ export function createAsyncMediaExecutionApi({
                 if (finalUrl) {
                     addLog('info', `视频结果链接: ${modelCfg.name} (${attempt}/${maxAttempts})`, `已识别为${videoUrlMeta.label}`, {
                         videoId,
-                        videoUrl: finalUrl,
+                        videoUrl: mediaTransport?.direct ? '' : finalUrl,
                         videoUrlType: videoUrlMeta.kind,
                         videoUrlLabel: videoUrlMeta.label
                     });
@@ -494,7 +496,7 @@ export function createAsyncMediaExecutionApi({
                     });
                     const blob = await taskDownload(node, (downloadSignal = signal) =>
                         downloadTaskVideo(node, downloadUrl, apiCfg, modelCfg, downloadSignal));
-                    finalUrl = URL.createObjectURL(blob);
+                    finalUrl = mediaTransport?.direct ? downloadUrl : URL.createObjectURL(blob);
                     return {
                         videoId,
                         videoUrl: finalUrl,
@@ -1033,7 +1035,7 @@ export function createAsyncMediaExecutionApi({
 
         const videoId = String(node.data?.videoId || '').trim();
         if (!videoId) throw new Error('当前节点没有可恢复的任务 ID');
-        if (await hasDeliveredVideo(node.data, fetchRef, signal)) return { alreadyDelivered: true };
+        if (await hasDeliveredVideo(node.data, fetchRef, signal, videoAssetExists)) return { alreadyDelivered: true };
 
         const protocol = getEffectiveProtocol(modelCfg, apiCfg);
         const prompt = String(node.data?.prompt
@@ -1064,7 +1066,7 @@ export function createAsyncMediaExecutionApi({
                 signal,
                 prompt,
             });
-            if (finalResult.videoUrl) {
+            if (finalResult.videoUrl && !mediaTransport?.direct) {
                 updateVideoGenerationStatus(nodeId, `下载中：任务 ${videoId} 已完成，正在缓存视频...`, 'progress');
                 if (responseArea) {
                     responseArea.innerHTML = `${buildVideoCreateResponseHtml({
@@ -1079,6 +1081,7 @@ export function createAsyncMediaExecutionApi({
             const cachedVideoBlob = await saveVideoGenerationToHistory(node, finalResult, modelCfg, signal, apiCfg);
             const persistentKeys = await persistVideoOutputs(node, [cachedVideoBlob], modelCfg, signal);
             if (persistentKeys.length === 1) finalResult.videoAssetKey = persistentKeys[0];
+            if (mediaTransport?.direct) finalResult.videoUrl = showVideoBlob(node, persistentKeys[0], cachedVideoBlob);
             if (cachedVideoBlob instanceof Blob && !(finalResult.videoBlob instanceof Blob)) {
                 finalResult.videoBlob = cachedVideoBlob;
             }
@@ -1087,7 +1090,7 @@ export function createAsyncMediaExecutionApi({
             if (safeFinalResult.videoUrl) {
                 const video = {
                     id: safeFinalResult.videoId || videoId,
-                    url: getVideoResultSource(safeFinalResult),
+                    url: mediaTransport?.direct ? safeFinalResult.videoUrl : getVideoResultSource(safeFinalResult),
                     assetKey: safeFinalResult.videoAssetKey || '',
                     status: safeFinalResult.status || 'completed',
                     prompt
@@ -1154,7 +1157,7 @@ export function createAsyncMediaExecutionApi({
             node, apiCfg, modelCfg, protocol, videoId, signal, prompt, projectUpdates: false
         });
         return result.videoBlob || taskDownload(node, (downloadSignal = signal) =>
-            downloadTaskVideo(node, result.videoUrl, apiCfg, modelCfg, downloadSignal));
+            downloadTaskVideo(node, result.videoUrl, apiCfg, modelCfg, downloadSignal, true));
     }
 
     async function runVideoGenerateNode(node, inputs, signal, executionInput, batchIndex) {
@@ -1251,7 +1254,7 @@ export function createAsyncMediaExecutionApi({
                     selectedProtocol: modelCfg.protocolId, method: 'POST',
                     body: JSON.stringify(requestBody),
                     signal
-                });
+                }, mediaTransport);
 
                 if (!response.ok) {
                     const t = await response.text();
@@ -1346,13 +1349,16 @@ export function createAsyncMediaExecutionApi({
 
         const persistentKeys = await persistVideoOutputs(node, cachedVideoBlobs, modelCfg, signal);
         if (persistentKeys.length === results.length) {
-            results.forEach((result, index) => { result.videoAssetKey = persistentKeys[index]; });
+            results.forEach((result, index) => {
+                result.videoAssetKey = persistentKeys[index];
+                if (mediaTransport?.direct) result.videoUrl = showVideoBlob(node, persistentKeys[index], cachedVideoBlobs[index]);
+            });
         }
         const lastResult = results[results.length - 1] || {};
         commitVideoGenerateOutputs(node, lastResult);
         node.data.videos = results.map((result) => ({
             id: result.videoId || '',
-            url: getVideoResultSource(result),
+            url: mediaTransport?.direct ? result.videoUrl : getVideoResultSource(result),
             assetKey: result.videoAssetKey || '',
             status: result.status || '',
             prompt: hasOriginalFileInput(node, state) ? '' : result.prompt || prompt
@@ -1382,7 +1388,7 @@ export function createAsyncMediaExecutionApi({
             video: lastResult.videoUrl
                 ? {
                     id: lastResult.videoId,
-                    url: getVideoResultSource(lastResult),
+                    url: mediaTransport?.direct ? lastResult.videoUrl : getVideoResultSource(lastResult),
                     assetKey: lastResult.videoAssetKey || '',
                     status: lastResult.status,
                     prompt

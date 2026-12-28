@@ -666,6 +666,7 @@ const helpPanelApi = createHelpPanelApi({
 const settingsModal = document.getElementById('settings-modal');
 let handleMissingMediaAction = async () => {};
 const mediaControllerApi = createMediaControllerApi({
+    readWebVideo: web ? indexedDbApi.getImageAssetBlob : null,
     pushHistory,
     state,
     getNodeById: (nodeId) => state.nodes.get(nodeId),
@@ -2544,6 +2545,8 @@ function getWorkflowRuntimeManagerApi() {
                 registry.imageFirstCanvasApi?.refreshSource(nodeId);
             },
             visibleConnectionProjectionMaintenance: registry.connectionProjectionApi.maintenance,
+            readWebVideo: web ? indexedDbApi.getImageAssetBlob : null,
+            videoAssetExists: web ? mediaAssetExists : undefined,
             chatTransport: runtime?.execution?.chatTransport,
             mediaTransport: runtime?.execution?.mediaTransport,
             documentRef: document,

@@ -1,0 +1,228 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { withSite } from './helpers/web-site.mjs';
+import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
+
+const key = 'test-web-video-secret';
+
+async function makeVideo(app) {
+    return Buffer.from(await app.evaluate(`(async () => {
+        const canvas = document.createElement('canvas'), context = canvas.getContext('2d');
+        const stream = canvas.captureStream(15), parts = [];
+        const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8' });
+        recorder.ondataavailable = e => parts.push(e.data);
+        const stopped = new Promise(resolve => recorder.onstop = resolve);
+        recorder.start();
+        for (let i = 0; i < 10; i++) {
+            context.fillStyle = 'hsl(' + i * 30 + ' 65% 55%)';
+            context.fillRect(0, 0, 300, 150);
+            await new Promise(resolve => setTimeout(resolve, 75));
+        }
+        recorder.stop();
+        await stopped;
+        stream.getTracks().forEach(t => t.stop());
+        return Array.from(new Uint8Array(await new Blob(parts).arrayBuffer()));
+    })()`));
+}
+
+async function setup({ evaluate, waitFor, click }, endpoint) {
+    await click('#btn-settings');
+    await click('#btn-add-provider');
+    await evaluate(`(() => {
+        for (const [field, value] of Object.entries({name: 'Test', endpoint: '${endpoint}', apikey: '${key}'})) {
+            const input = document.querySelector('#provider-connection [data-field='+field+']');
+            input.value=value;
+            input.dispatchEvent(new Event('input', { bubbles:true }));
+            input.dispatchEvent(new Event('blur'));
+        }
+    })()`);
+    await waitFor('document.querySelector("[data-field=apikey]")?.readOnly');
+    await click('#btn-add-model');
+    await waitFor('!!document.querySelector("#manual-model-id")');
+    await evaluate(`const input=document.querySelector('#manual-model-id');
+        input.value='Model.Example'; input.dispatchEvent(new Event('blur'))`);
+    const ready = 'document.querySelector("#models-list").getAttribute("aria-busy")==="false"';
+    await waitFor(ready);
+    await click('input[data-task=video]');
+    await waitFor(ready);
+    await evaluate(`const control = document.querySelector('select[data-task=video]');
+        control.value='veo-openai'; control.dispatchEvent(new Event('change'))`);
+    await waitFor(ready);
+    await click('#settings-close');
+    await click('#btn-new-workflow');
+    await waitFor('document.activeElement?.id === "workflow-name-input"');
+    await evaluate(`document.activeElement.value = 'Video';
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+    await waitFor('document.querySelector("#toolbar-workflow-name").textContent === "Video" && document.querySelector("#workflow-name-dialog").classList.contains("hidden")');
+    await evaluate(`(() => {
+        const source = document.querySelector('#import-file');
+        const files = new DataTransfer();
+        const nodes = [{id:'movie',type:'VideoGenerate',prompt:'Example',x:200,y:100},{id:'save',type:'ImageSave',x:660,y:120}];
+        files.items.add(new File([JSON.stringify({nodes,connections:[{id:'clip',type:'video',from:{nodeId:'movie',port:'video'},to:{nodeId:'save',port:'video'}}]})], 'video.json', { type: 'application/json' }));
+        source.files = files.files;
+        source.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    const confirm = 'document.querySelector("#app-action-dialog:not(.hidden) [data-dialog-style-1-action=confirm]")';
+    await waitFor(confirm + ' !== null');
+    await evaluate(confirm + '.click()');
+    await waitFor('document.body.innerText.includes("保存节点已弃用")');
+    await click('#app-action-dialog [data-dialog-style-1-action=cancel]');
+    await waitFor('document.body.innerText.includes("导入成功")');
+    await evaluate(`document.getElementById('movie-model-picker').closest('.node-model-settings').open=true`);
+    await click('#movie-model-picker summary');
+    await click('#movie-model-picker [data-site]');
+    await click('#movie-model-picker [data-choice]');
+}
+
+async function startSite(t, app) {
+    const calls = [], mode = { queued: true };
+    const video = await makeVideo(app);
+    const server = createServer((req, res) => {
+        res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
+        res.setHeader('Access-Control-Allow-Methods','POST, GET');
+        res.setHeader('Access-Control-Allow-Headers','authorization, content-type');
+        // Close the preflight socket so Chromium cannot replay a reset on a reused connection.
+        if (req.method === 'OPTIONS') return res.writeHead(204, { Connection: 'close' }).end();
+        calls.push([req.method, req.url]);
+        if (req.url === '/temporary?token=expired') {
+            assert.equal(req.headers.authorization, undefined);
+            assert.equal(req.headers.referer, undefined);
+            return res.writeHead(410).end();
+        }
+        assert.equal(req.headers.authorization, 'Bearer ' + key);
+        if (mode.disconnect) return req.socket.destroy();
+        if (req.url.endsWith('/content')) {
+            return res.writeHead(200, {'Content-Type':'video/webm'}).end(video);
+        }
+        const status = req.method === 'POST' || mode.queued ? 'queued' : 'completed';
+        const video_url = mode.expired ? 'http://127.0.0.1:' + server.address().port + '/temporary?token=expired' : undefined;
+        res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(mode.missing ? {} : { id:'job-15', status, video_url }));
+    });
+    await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    await setup(app, 'http://127.0.0.1:' + server.address().port);
+    return { calls, mode, video };
+}
+
+async function readState(app) {
+    await app.evaluate(`(async () => {
+        const {openWebDocuments} = await import('./js/services/web-documents.js');
+        const db = await openWebDocuments(window.__cainflowRuntime.siteId);
+        const {createWebWorkflows} = await import('./js/services/web-workflows.js');
+        const {workflowServices} = createWebWorkflows(db);
+
+        window.movie = async () => (await workflowServices.loadWorkflowFromFile('Video')).nodes.find(n=>n.id==='movie');
+    })()`);
+}
+
+test('Web resumes the same video only after a fresh grant', async t => withSite('/preview/',async app => {
+    const {evaluate,waitFor, click,send}=app;
+    const {calls, mode,video} = await startSite(t, app);
+    await readState(app);
+    await evaluate(runWorkflowShortcut);
+
+    await waitFor('movie().then(n => n?.mediaTaskBinding?.counts?.poll > 0)');
+    await click('#btn-stop');
+    await waitFor('movie().then(n=>n?.mediaTaskBinding?.localStatus==="interrupted")');
+    const saved = await evaluate('movie()');
+    assert.equal(saved.videoId,'job-15');
+    assert.ok(!JSON.stringify(saved).includes(key));
+    await send('Page.reload');
+    await waitFor('typeof window.movie!=="function" && (window.__cainflowAppReady || document.body.innerText.includes("保存节点已弃用"))');
+    if (await evaluate('document.body.innerText.includes("保存节点已弃用")')) await click('#app-action-dialog [data-dialog-style-1-action=cancel]');
+
+    await waitFor('window.__cainflowAppReady && !!document.querySelector("#movie-resume-video")');
+    await readState(app);
+    await click('#movie-resume-video');
+    await waitFor('document.body.innerText.includes("重新填写密钥")');
+    await click('#btn-settings');
+    await evaluate(`(() => {
+        const input = document.querySelector('[data-field=apikey]');
+        input.value = '${key}'; input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('blur'));
+    })()`);
+    await waitFor('document.querySelector("[data-field=apikey]").readOnly');
+    await click('#settings-close');
+    mode.queued = false;
+    mode.expired = true;
+    await click('#movie-resume-video');
+
+    await waitFor('movie().then(n=>n.mediaTaskBinding?.acquisition==="failed")');
+    assert.deepEqual(calls.at(-1), ['GET', '/temporary?token=expired']);
+    assert.doesNotMatch(JSON.stringify(await evaluate('movie()')), /token=expired/);
+    mode.expired = false;
+    await click('#movie-resume-video');
+    await waitFor('movie().then(n=>n.mediaTaskBinding?.publication==="completed")');
+    await waitFor('document.querySelector("#movie-response a")?.href.startsWith("blob:")');
+    const asset = await evaluate('movie()');
+    assert.equal(asset.mediaTaskBinding.remoteTaskId, 'job-15');
+    assert.equal(asset.mediaTaskBinding.localTaskId, saved.mediaTaskBinding.localTaskId);
+    assert.doesNotMatch(JSON.stringify(asset), /blob:|api\/storage|test-web-video-secret/);
+    await evaluate(`(() => {
+        const node=document.getElementById('save'),r=node.getBoundingClientRect();
+        node.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0,clientX:r.left+12,clientY:r.top+12}));
+        window.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,button:0}));
+        node.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:600,clientY:180}));
+        document.getElementById('context-menu-run-selected').click();
+    })()`);
+
+    await waitFor('document.querySelector("#save video")?.readyState>=1');
+    await send('Page.reload');
+    await waitFor('typeof window.movie!=="function" && (window.__cainflowAppReady || document.body.innerText.includes("保存节点已弃用"))');
+    if (await evaluate('document.body.innerText.includes("保存节点已弃用")')) await click('#app-action-dialog [data-dialog-style-1-action=cancel]');
+    await waitFor('window.__cainflowAppReady && typeof window.movie!=="function" && !!document.querySelector("#movie-resume-video")');
+    await waitFor('document.querySelector("#movie-response a")?.href.startsWith("blob:")');
+    await waitFor('document.querySelector("#save video")?.readyState>=1');
+    await evaluate(`(() => {
+        const player = document.querySelector('#save video');
+        player.muted = true;
+        player.play();
+        const proto = HTMLAnchorElement.prototype, original = proto.click;
+        proto.click = function () {
+            proto.click = original;
+            if (this.download) window.download = this.href;
+        };
+    })()`);
+    await waitFor('document.querySelector("#save video")?.currentTime>0');
+    await click('#movie-download-video');
+    await waitFor('window.download?.startsWith("blob:")');
+    assert.deepEqual(await evaluate('fetch(window.download).then(r=>r.arrayBuffer()).then(b=>Array.from(new Uint8Array(b)))'), Array.from(video));
+    assert.equal(calls.filter(([method])=>method==='POST').length,1);
+}));
+
+for (const failure of ['missing', 'disconnect']) {
+    test('Web marks delivery unknown after ' + failure + ' without another creation', async t => withSite('/preview/', async app => {
+        const { calls, mode } = await startSite(t, app);
+        mode[failure] = true;
+        await readState(app);
+        await app.evaluate(runWorkflowShortcut);
+        await app.waitFor('movie().then(n=>n?.mediaTaskBinding?.generation==="unknown")');
+        await app.waitFor('document.body.innerText.includes("未知")');
+        assert.deepEqual(calls, [['POST', '/v1/videos']]);
+    }));
+}
+
+test('Web retries video persistence without creating a new task', async t => withSite('/preview/', async app => {
+    const { calls, mode } = await startSite(t, app);
+    mode.queued = false;
+    await readState(app);
+    await app.evaluate(`(() => {
+        const proto = FileSystemFileHandle.prototype;
+        const write = proto.createWritable;
+        proto.createWritable = function (...args) {
+            if (this.name.endsWith('.webm')) throw new DOMException('quota', 'QuotaExceededError');
+            return write.apply(this, args);
+        };
+        window.restore = () => { proto.createWritable = write; };
+    })()`);
+    await app.evaluate(runWorkflowShortcut);
+    await app.waitFor('movie().then(n=>n?.mediaTaskBinding?.persistence==="failed")');
+    await app.waitFor('document.getElementById("btn-stop").disabled && document.body.innerText.includes("quota")');
+    await app.click('#modal-error .btn-primary');
+    await app.waitFor('!document.querySelector("#movie-resume-video").disabled');
+    await app.evaluate('restore()');
+    await app.click('#movie-resume-video');
+    await app.waitFor('movie().then(n=>n?.mediaTaskBinding?.publication==="completed")');
+    assert.equal(calls.filter(([method])=>method==='POST').length,1);
+    assert.equal(calls.filter(([,url])=>url.endsWith('/content')).length,1);
+}));

@@ -5,11 +5,12 @@ export function getVideoResultSource(result = {}) {
 }
 
 // Only reuse assets still owned by this node. A missing file needs the original job again.
-export async function hasDeliveredVideo(data, fetchRef, signal) {
+export async function hasDeliveredVideo(data, fetchRef, signal, videoAssetExists) {
     const task = data.mediaTaskBinding;
     if (task?.publication !== 'completed' || !task.assetId || task.remoteTaskId !== data.videoId) return false;
     if (task.assetId !== data.videoAssetKey &&
         !data.videos?.some(video => video.id === task.remoteTaskId && video.assetKey === task.assetId)) return false;
+    if (videoAssetExists) return videoAssetExists(task.assetId);
     const response = await fetchRef(getVideoResultSource({ assetKey: task.assetId }), {
         method: 'HEAD', cache: 'no-store', signal
     });

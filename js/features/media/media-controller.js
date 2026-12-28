@@ -92,6 +92,7 @@ import {
 } from './video/video-download.js';
 import { createVideoAutoSaveToastManager } from './video/video-auto-save-toast.js';
 import { createPreviewIndexManager } from './state/preview-index-manager.js';
+import { loadVideoView } from './video/web-video.js';
 import { createThumbnailCacheManager } from './state/thumbnail-cache-manager.js';
 import { saveGeneratedMediaToDirectory } from './generated-media-directory-save.js';
 
@@ -99,6 +100,7 @@ export function createMediaControllerApi({
     state,
     pushHistory = () => {},
     getNodeById,
+    readWebVideo,
     getImageAsset = async () => null,
     getImageAssetList = async () => [],
     saveImageAsset = async () => false,
@@ -964,7 +966,12 @@ export function createMediaControllerApi({
         const node = getNodeById(nodeId), elements = getSavePreviewElements(nodeId);
         if (!node || !elements) return;
         video = getStoredSaveVideo(node) || video;
-        const source = getVideoPreviewSource(video), pane = elements.video;
+        const pane = elements.video;
+        const managed = readWebVideo && video?.assetKey;
+        const source = managed ? loadVideoView(node, video, readWebVideo, () => {
+            if (getNodeById(nodeId) === node) renderVideoSavePreview(nodeId);
+        }) : getVideoPreviewSource(video);
+        if (managed && source) Object.assign(video, { url: source, managedCopy: true });
         let player = pane.querySelector('video');
         const showOriginalReadFailure = () => {
             if (!isOriginalFileUrl(player?.getAttribute('src'))) return;

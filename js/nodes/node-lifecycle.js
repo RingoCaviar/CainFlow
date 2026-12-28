@@ -1,3 +1,4 @@
+import { refreshVideoResult } from '../features/media/video/web-video.js';
 import { isWebPage, originalPicker } from '../features/workflow/web-original-files.js';
 import { restoreTextDraft } from '../features/model-api/index.js';
 import { bindFileImportNode, fileImportOutputs, IMPORT_NODE_TYPE, isOriginalFileImport, normalizeFileImport, normalizeImportNodeType } from '../features/workflow/file-import.js';
@@ -1257,6 +1258,9 @@ export function createNodeLifecycleApi({
     }
 
     function bindVisibleFileImportNode(nodeData) {
+        if (nodeData?.type === 'VideoGenerate' && isWebPage(documentRef.defaultView || globalThis) && getImageAssetBlob) {
+            refreshVideoResult(nodeData, getImageAssetBlob);
+        }
         if (nodeData?.type !== IMPORT_NODE_TYPE) return;
         const { id, el } = nodeData;
         if (nodeData.refreshFileImport) { void nodeData.refreshFileImport(); return; }
@@ -1859,7 +1863,7 @@ export function createNodeLifecycleApi({
             if (Array.isArray(effectiveRestoreData?.videos)) {
                 nodeData.data.videos = effectiveRestoreData.videos.map((video) => ({
                     id: video?.id || '',
-                    url: video?.assetKey ? `/api/storage/assets/${encodeURIComponent(video.assetKey)}` : (video?.url || ''),
+                    url: isWebPage(documentRef.defaultView || globalThis) && video?.assetKey ? '' : video?.assetKey ? `/api/storage/assets/${encodeURIComponent(video.assetKey)}` : (video?.url || ''),
                     assetKey: video?.assetKey || '',
                     status: video?.status || '',
                     prompt: video?.prompt || ''
@@ -1868,7 +1872,7 @@ export function createNodeLifecycleApi({
             if (nodeData.data.videoAssetKey) {
                 nodeData.data.video = {
                     id: nodeData.data.videoId,
-                    url: `/api/storage/assets/${encodeURIComponent(nodeData.data.videoAssetKey)}`,
+                    url: isWebPage(documentRef.defaultView || globalThis) ? '' : `/api/storage/assets/${encodeURIComponent(nodeData.data.videoAssetKey)}`,
                     assetKey: nodeData.data.videoAssetKey,
                     status: nodeData.data.videoStatus,
                     prompt: effectiveRestoreData?.prompt || ''

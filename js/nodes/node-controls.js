@@ -48,6 +48,11 @@ export function setNodeRunningLock(node, locked) {
             control.disabled = true;
         } else if (control.dataset.runningLockApplied === '1') {
             control.disabled = control.dataset.runningLockPrevDisabled === '1';
+            if (node.type === 'VideoGenerate' && !node.isClone) {
+                // The task can become recoverable while the node is locked.
+                if (control.id === node.id + '-resume-video') control.disabled = !node.data?.videoId?.trim();
+                if (control.id === node.id + '-download-video') control.disabled = !node.data?.videoUrl;
+            }
             delete control.dataset.runningLockApplied;
             delete control.dataset.runningLockPrevDisabled;
         }

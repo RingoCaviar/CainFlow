@@ -2,6 +2,7 @@ import { setNodeRunningLock, syncNodeFreezeButton } from '../../nodes/node-contr
 import { getNodeExecutionMode } from '../../nodes/execution-mode.js';
 import { normalizeVisualStyle, normalizeVisualStyleDetailLevel } from '../visual-style/visual-style.js';
 import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl, stripOriginalFileCopies } from './file-import.js';
+import { refreshVideoResult } from '../media/video/web-video.js';
 import { cleanupElementResources } from '../../core/common-utils.js';
 import { renderWorkflowRunControls } from '../ui/workflow-toolbar-status.js';
 import { createInitialState } from '../../core/state.js';
@@ -682,6 +683,8 @@ export function createWorkflowRuntimeManager({
     createRunContext = null,
     documentRef = document,
     windowRef = window,
+    readWebVideo,
+    videoAssetExists,
     chatTransport,
     mediaTransport,
     fetchRef = fetch
@@ -958,6 +961,7 @@ export function createWorkflowRuntimeManager({
         }
         if (Array.isArray(runtimeNode?.data?.videos) && runtimeNode.data.videos.length) node.data.videos = clonePlainValue(runtimeNode.data.videos);
         else delete node.data.videos;
+        if (readWebVideo && node.data.videoAssetKey) node.data.videoUrl = '';
         const statusText = node.data.videoStatusText || '运行后显示视频结果';
         const statusEl = documentRef.getElementById(`${node.id}-video-status`);
         if (statusEl) {
@@ -1191,6 +1195,7 @@ export function createWorkflowRuntimeManager({
             if (result) result.value = node.data.text;
         } else if (runtimeNode.type === 'VideoGenerate') {
             syncVisibleVideoGenerateNode(runtimeNode, node);
+            if (readWebVideo) refreshVideoResult(node, readWebVideo);
         } else if (runtimeNode.type === 'Text') {
             syncVisibleTextNode(runtimeNode, node);
         } else if (runtimeNode.type === 'ImageMerge') {
@@ -1648,7 +1653,7 @@ export function createWorkflowRuntimeManager({
             renderDisplayImagePreview(panes.image, node, images, { totalCount: getRuntimeDisplayImageCount(node), altPrefix: '待保存', placeholderClass: 'save-preview-placeholder', emptyMessage, placeholderWithIcon: false });
             const videos = Array.isArray(node.data?.videos) && node.data.videos.length ? node.data.videos : [node.data?.video].filter(Boolean);
             const index = Math.max(0, Math.min(videos.length - 1, node.videoPreviewIndex ?? node.data?.videoPreviewIndex ?? videos.length - 1));
-            const video = videos[index], source = video?.assetKey ? `/api/storage/assets/${encodeURIComponent(video.assetKey)}` : /^\/api\/storage\/assets\//.test(video?.url || '') ? video.url : '';
+            const video = videos[index], source = readWebVideo && video?.assetKey ? (video.url?.startsWith('blob:') ? video.url : '') : video?.assetKey ? `/api/storage/assets/${encodeURIComponent(video.assetKey)}` : /^\/api\/storage\/assets\//.test(video?.url || '') ? video.url : '';
             let player = panes.video.querySelector('video');
             if (source) {
                 if (!player) { player = doc.createElement('video'); player.className = 'save-preview-video'; player.controls = true; player.preload = 'metadata'; player.playsInline = true; panes.video.append(player); }
@@ -2028,6 +2033,7 @@ export function createWorkflowRuntimeManager({
         const data = cloneWorkflowData(workflowData);
         const publishedCommerceSettings = new Map();
         const runtimeExecutionCoreApi = createExecutionCoreApi({
+            videoAssetExists,
             chatTransport,
             mediaTransport,
             showTextDraft(id, text) {

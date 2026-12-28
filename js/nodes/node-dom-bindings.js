@@ -3313,6 +3313,13 @@ ${escapeHtml(part)}</pre>
                     showToast('当前还没有可下载的视频结果', 'warning');
                     return;
                 }
+                if (node.data.video?.managedCopy && url.startsWith('blob:')) {
+                    const link = documentRef.createElement('a');
+                    link.href = url;
+                    link.download = 'video';
+                    link.click();
+                    return;
+                }
                 documentRef.defaultView?.open(url, '_blank', 'noopener,noreferrer');
             });
             resumeIdInput?.addEventListener('input', () => {
