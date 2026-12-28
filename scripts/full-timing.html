@@ -1,0 +1,89 @@
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>全量测试耗时 · CainFlow</title>
+<style>
+:root{color-scheme:light dark;--bg:#fcfcfa;--ink:#202421;--dim:#606a67;--line:#dfe4df;--accent:#096c5a;--bad:#ae3828}
+@media(prefers-color-scheme:dark){:root{--bg:#101216;--ink:#eef1f5;--dim:#a1a9b6;--line:#30353c;--accent:#62e3bf;--bad:#ff897a}}
+body{margin:0 auto;padding:32px 4% 80px;max-width:1180px;background:var(--bg);color:var(--ink);font:14px/1.6 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+h1{font-size:28px;margin:0}p,small{color:var(--dim)}small{display:block;font-size:12px}
+nav,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:16px 0}
+button,input,select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:7px 10px}
+button,select{cursor:pointer}input{flex:1;min-width:140px}button:disabled{opacity:.45}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+td,th{padding:11px 6px;border-bottom:1px solid var(--line);text-align:left;overflow-wrap:anywhere}
+th{position:sticky;top:0;background:var(--bg);border-top:1px solid var(--line)}
+th:first-child{width:14%}th:nth-child(3){width:10%}th:last-child{width:19%}
+td:last-child,th:last-child{text-align:right}
+i{display:block;margin:4px 0 0 auto;background:var(--accent);height:3px}
+.bad{color:var(--bad)}footer{justify-content:flex-end}
+@media(max-width:650px){body{font-size:12px}td,th{padding:9px 3px}th:first-child{width:18%}th:last-child{width:21%}}
+</style>
+<h1>全量测试耗时</h1><p id="meta"></p>
+<p>总耗时按实际运行时间计算。并发用例可能重叠，文件、套件与用例的耗时不能相加。</p>
+<p class="bad" id="warning" hidden></p>
+<nav>
+<select id="kind" aria-label="统计层级"><option>用例</option><option>文件</option><option>套件</option><option>阶段</option><option value="">全部层级</option></select>
+<select id="phase" aria-label="测试阶段"><option value="">全部阶段</option></select>
+<select id="status" aria-label="结果"><option value="">全部结果</option></select>
+<input type="search" id="query" placeholder="搜索文件或用例" aria-label="搜索文件或用例">
+<select id="order" aria-label="排序"><option>耗时最长</option><option>耗时最短</option><option>记录顺序</option></select>
+</nav>
+<table><thead><tr><th>阶段</th><th id="count">项目</th><th>结果</th><th>耗时</th></tr></thead><tbody></tbody></table>
+<footer><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></footer>
+<script type="module">
+const data = {{data}};
+const get = id => document.getElementById(id);
+const {rows} = data;
+const duration = ms => !Number.isFinite(ms) ? '未记录' : ms >= 60000 ?
+    Math.floor(ms/60000)+' 分 '+(ms%60000/1000).toFixed(1)+' 秒' : ms >= 1000 ?
+    (ms/1000).toFixed(2)+' 秒' : ms.toFixed(2)+' ms';
+get('meta').textContent = [data.tag,new Date(data.start).toLocaleString('zh-CN'),
+    data.missing.length ? '记录不完整' : data.passed ? '测试通过' : '测试未通过',
+    '总耗时 '+duration(data.ms),rows.filter(r=>r.kind==='用例').length+' 条用例记录'].filter(Boolean).join(' · ');
+if(data.missing.length) {
+    get('warning').hidden=false;
+    get('warning').textContent='未执行或缺少计时数据：'+data.missing.join('、');
+}
+for(const key of ['phase','status']) {
+    for(const value of new Set(rows.map(r=>r[key]))) get(key).add(new Option(value,value));
+}
+if(!rows.some(r=>r.kind==='用例')) get('kind').value='';
+let page=0;
+function render(){
+    const query=get('query').value.trim().toLowerCase();
+    const items=rows.filter(r=>['kind','phase','status'].every(k=>!get(k).value || get(k).value===r[k]) &&
+        [r.name,r.file].join(' ').toLowerCase().includes(query));
+    const order=get('order').selectedIndex;
+    if(order!==2) items.sort((a,b)=>order ? a.ms-b.ms : b.ms-a.ms);
+    const max=items.reduce((n,r)=>Math.max(n,r.ms||0),1);
+    const body=document.querySelector('tbody');
+    body.replaceChildren();
+    for(const item of items.slice(page*100,page*100+100)){
+        const tr=body.insertRow();
+        tr.insertCell().textContent=item.phase;
+        const name=tr.insertCell();
+        name.textContent=item.name||item.file;
+        const sub=document.createElement('small');
+        sub.textContent=[item.kind,item.name && item.file].filter(Boolean).join(' · ');
+        name.append(sub);
+        const status=tr.insertCell();
+        status.textContent=item.status;
+        if(item.status==='失败') status.className='bad';
+        const time=tr.insertCell();
+        time.textContent=duration(item.ms);
+        const bar=document.createElement('i');
+        bar.style.width=100*item.ms/max+'%';
+        time.append(bar);
+    }
+    get('count').textContent='项目 · '+items.length;
+    const pages=Math.max(1,Math.ceil(items.length/100));
+    get('page').textContent=(page+1)+' / '+pages;
+    get('prev').disabled=!page;
+    get('next').disabled=page+1>=pages;
+}
+document.querySelector('nav').oninput=()=>{page=0;render()};
+for(const [id,step] of [['prev',-1],['next',1]]) get(id).onclick=()=>{
+    page+=step; render(); document.querySelector('nav').scrollIntoView();
+};
+render();
+</script></html>

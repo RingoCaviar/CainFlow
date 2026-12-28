@@ -36,6 +36,8 @@ This repository uses the single-context domain documentation layout. See `docs/a
 
 测试按 [docs/testing.md](docs/testing.md) 选范围。小改动只跑相关测试，缺覆盖就补用例并登记。全量回归显式运行，聚焦发布和主要工作流。此规则优先于技能的默认测试范围。
 
+每次实际全量回归都通过统一入口采集各阶段、文件和用例耗时，成功和失败均交付本地 HTML 链接。独立测试与所有发布版本合计只保留最近一次全量耗时明细。发布时从复盘页核对对应轮次的耗时入口。遵循 [全量计时与回收](docs/testing.md#全量计时与回收)，不另外累积逐项日志，不提交或上传明细。
+
 ### Release notes
 
 发布或修改 GitHub Release 时，先阅读 [发布规范](docs/releasing.md)，每个标签都要提交对应的更新说明文件。新版本发布全过程按版本保留本机检查、失败、修复和复测记录。发布收尾执行 `node scripts/release-report.mjs <tag> sync`，核对本机记录与远端结果后交付本地 HTML 链接。发布中止时保留并交付当前复盘，说明未完成项。复盘、原始日志和票据保留在 `.scratch/`，不得提交或上传。

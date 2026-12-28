@@ -8,6 +8,55 @@ import { fileURLToPath } from 'node:url';
 import { changedFiles, loadManifest, selectTests, validateManifest, discoverTests } from '../scripts/test-plan.mjs';
 import { commandsFor, executeCommands, parseOptions, createReportWriter } from '../scripts/run-tests.mjs';
 import { chromiumNetworkArgs } from './helpers/browser-theme-fixture.mjs';
+import { startTiming, saveTiming } from '../scripts/full-timing.mjs';
+import { readdirSync } from 'node:fs';
+
+test('full timing records individual Node, browser and unittest cases without replaying commands', t => {
+    const dir = mkdtempSync(join(tmpdir(), 'timing-'));
+    t.after(() => removeTestDirectory(dir));
+    const fixture = join(dir, 'sample.test.mjs');
+    writeFileSync(fixture, "import test from 'node:test';test('safe </script>',()=>{});test.skip('skip',()=>{});");
+    writeFileSync(join(dir, 'sample_timing.py'), 'import unittest\nclass Cases(unittest.TestCase):\n    def test_item(self): pass\n');
+    const plan = { changed: [], effectiveMode: 'full', phases: { fast: [fixture], integration: [],
+        browser: [fixture], python: ['sample_timing.py'] } };
+    const commands = commandsFor(plan, parseOptions([])).slice(3);
+    const finish = startTiming(commands, dir, dir);
+    const env = { ...process.env, PYTHONPATH: dir };
+    delete env.NODE_TEST_CONTEXT;
+    for (const { command, args, input } of commands) {
+        if (input) args[args.indexOf('--timings') + 1] = join(dir, 'cache.json');
+        execFileSync(command, args, { env, input, stdio: 'pipe' });
+    }
+    const result = finish({ complete: true, notRun: [], results: [] });
+    assert.deepEqual(result.missingTimings, []);
+    const html = readFileSync(join(dir, 'full-timings', result.timingFile), 'utf8');
+    assert.ok(!html.includes('safe </script>'));
+    const rows = JSON.parse(html.match(/const data = (.+);/)[1]).rows;
+    for (const phase of ['fast','browser','Python']) {
+        assert.ok(rows.some(row => row.phase === phase && row.kind === '用例' && row.ms >= 0 && row.status === '通过'));
+    }
+    assert.equal(rows.filter(row => row.kind === '用例' && row.status === '跳过').length, 2);
+    assert.ok(rows.some(row => row.kind === '文件' && row.file === 'sample_timing.py'));
+});
+
+test('timing cleanup bounds generated reports and preserves neighboring files', t => {
+    const scratch = mkdtempSync(join(tmpdir(), 'timing-retention-'));
+    t.after(() => removeTestDirectory(scratch));
+    const standalone = join(scratch, 'full-timings');
+    saveTiming(standalone, {});
+    const other = join(standalone, 'full-1000000000000-' + 'a'.repeat(36) + '.html');
+    writeFileSync(other, 'unrelated');
+    const refreshed = [];
+    const dirs = [standalone];
+    for (const tag of ['v1.2.3','v1.2.3','v1.2.4',undefined]) {
+        if (tag && !dirs.includes(join(scratch,'release-reports',tag,'timings'))) dirs.push(join(scratch,'release-reports',tag,'timings'));
+        const finish = startTiming([],scratch,scratch,tag,old => refreshed.push(old));
+        const {timingFile} = finish({ complete:true, notRun:[], results:[] });
+        assert.deepEqual(dirs.flatMap(dir => readdirSync(dir)).filter(file => !other.endsWith(file)),[timingFile]);
+        assert.equal(readFileSync(other,'utf8'),'unrelated');
+    }
+    assert.deepEqual(refreshed,['v1.2.3','v1.2.3','v1.2.4']);
+});
 
 function removeTestDirectory(directory) {
     const target = resolve(directory);

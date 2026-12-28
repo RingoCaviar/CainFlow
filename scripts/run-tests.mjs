@@ -1,4 +1,6 @@
 import { testWorkspace } from './test-workspace.mjs';
+import { startTiming } from './full-timing.mjs';
+import { updateReport } from './release-report.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -13,10 +15,11 @@ export function parseOptions(args) {
         const option = args[i];
         if (option === '--dry-run') { options.dryRun = true; continue; }
         if (option === '--help') { options.help = true; continue; }
-        if (!['--mode', '--base', '--group', '--changed', '--python', '--fast-concurrency', '--browser-concurrency', '--report'].includes(option)) throw new Error(`Unknown option: ${option}`);
+        if (!['--mode', '--base', '--group', '--changed', '--python', '--fast-concurrency', '--browser-concurrency', '--report', '--release-tag'].includes(option)) throw new Error(`Unknown option: ${option}`);
         const value = args[++i];
         if (!value || value.startsWith('--')) throw new Error(`Missing value for ${option}`);
         if (option === '--group') options.groups.push(value);
+        else if (option === '--release-tag') options.releaseTag = value;
         else if (option === '--changed') options.changed.push(value);
         else options[{ '--mode': 'mode', '--base': 'base', '--python': 'python', '--fast-concurrency': 'fastConcurrency', '--browser-concurrency': 'browserConcurrency', '--report':'reportPath' }[option]] = value;
     }
@@ -117,12 +120,25 @@ function main() {
         console.error(`Missing test coverage for:\n${plan.uncovered.join('\n')}\nAdd or update a related test and register its source or impact rule in scripts/test-groups.json.`);
         if (plan.suggestedGroups.length) console.error(`Groups to inspect for related tests: ${plan.suggestedGroups.join(', ')}`);
     }
-    testWorkspace();
+    const workspace = testWorkspace();
+    const finishTiming = plan.effectiveMode === 'full'
+        ? startTiming(commands, workspace, resolve(root, '.scratch'), options.releaseTag, tag => {
+            if (existsSync(resolve(root, '.scratch/release-reports', tag, 'events.json'))) updateReport([tag, 'render']);
+        }) : null;
     process.env.CAINFLOW_PYTHON = options.python;
     const saveReport = createReportWriter(options.reportPath, { requestedMode: plan.requestedMode, effectiveMode: plan.effectiveMode,
         changed: plan.changed, uncovered: plan.uncovered, suggestedGroups: plan.suggestedGroups, phases: plan.phases });
-    const exitCode = executeCommands(commands, spawnSync, console, { onProgress: saveReport, onComplete: saveReport });
-    process.exitCode = exitCode || (plan.uncovered.length ? 1 : 0);
+    let incomplete = false;
+    const exitCode = executeCommands(commands, spawnSync, console, { onProgress: saveReport, onComplete(summary) {
+        if (finishTiming) {
+            const timing = finishTiming(summary);
+            Object.assign(summary, timing);
+            incomplete = timing.missingTimings.length > 0;
+            if (incomplete) console.error('计时数据缺失：', timing.missingTimings);
+        }
+        saveReport(summary);
+    } });
+    process.exitCode = exitCode || (incomplete || plan.uncovered.length ? 1 : 0);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {

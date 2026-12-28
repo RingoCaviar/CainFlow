@@ -31,7 +31,10 @@ test('local retries keep timed phases, failed browser files and the final check 
         fileProgress: { browser: { results: [{ file: 'failed.mjs', completedAt: '2026-01-01T00:01:31Z', passed: false }] } } }));
     await record('2026-01-01', 'tests', 'failed', 3);
     await record('2026-01-02', 'tests', 'running', 1);
-    await writeFile(report, JSON.stringify({ results: [{ label: 'fast 1-2/2', seconds: '1.1',
+    const timingFile = 'full-1000000000000-' + 'b'.repeat(36) + '.html';
+    await mkdir(join(dir,tag,'timings'), { recursive:true });
+    await writeFile(join(dir,tag,'timings',timingFile), 'timed');
+    await writeFile(report, JSON.stringify({ timingFile, results: [{ label: 'fast 1-2/2', seconds: '1.1',
         completedAt: '2026-01-02T00:02:00Z', passed: true }] }));
     await record('2026-01-02', 'safety', 'running', 3);
     const page = await record('2026-01-02', 'finish', 'passed', 4);
@@ -41,6 +44,10 @@ test('local retries keep timed phases, failed browser files and the final check 
     assert.match(html, /failed.mjs/);
     assert.match(html, /第 2 轮 · 快速测试/);
     assert.match(html, /<meter /);
+    assert.ok(html.includes('href="timings/' + timingFile + '"'));
+    await rm(join(dir,tag,'timings',timingFile));
+    updateReport([tag,'render'], dir);
+    assert.match(await readFile(page,'utf8'), /耗时明细已回收/);
 });
 
 test('legacy gate snapshots preserve interruptions, test failures and skipped fixture checks', async t => {

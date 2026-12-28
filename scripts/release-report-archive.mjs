@@ -14,14 +14,15 @@ function tests(log) {
 }
 
 // Earlier releases kept per-attempt logs, without per-test wall clock timestamps.
-export function archiveEvents(root, tag, { includeGates = true } = {}) {
+export function archiveEvents(root, tag, { includeGates = true, timingFor } = {}) {
     const feature = 'release-' + tag.replaceAll('.', '');
     const dir = join(root, '.scratch', feature);
     if (!existsSync(dir)) throw Error('未找到本机归档 ' + dir);
     const events = [];
     const files = readdirSync(dir);
     const captions = files.includes('report-labels.json') ? JSON.parse(readFileSync(join(dir, 'report-labels.json'), 'utf8')) : {};
-    const gates = files.filter(file => includeGates && /^gate-\d+\.log$/.test(file));
+    const gates = files.filter(file => includeGates && /^gate-\d+\.log$/.test(file))
+        .sort((a,b) => a.localeCompare(b, 'en', { numeric:true }));
     for (const file of gates) {
         const log = readFileSync(join(dir, file), 'utf8');
         if (log.match(/^APP_VERSION_NUMBER = (\S+)/m)?.[1] !== tag.slice(1)) throw Error('版本不匹配 ' + file);
@@ -49,6 +50,7 @@ export function archiveEvents(root, tag, { includeGates = true } = {}) {
             detail: [file, log.includes('Release notes validated:') && '已验证发布说明'].filter(Boolean).join('\n') });
         events.push({ round, startedAt, at: mtime.toISOString(), status: passed ? 'passed' : stopped ? 'stopped' : 'failed',
             outcome: true, title: stopped ? '全量测试未完成' : '全量测试与发布检查', detail, phases: results,
+            timing: file === gates.at(-1) ? timingFor?.({ round, log, data, startedAt, end: mtime, passed }) : undefined,
             summary: [failedFiles.length && failedFiles.length + ' 个浏览器测试文件失败',
                 results.some(r => !r.passed && r.label === 'Python tests') && 'Python 测试失败',
                 passed && '全量回归及媒体安全检查通过'].filter(Boolean).join(' · ') });

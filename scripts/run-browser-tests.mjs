@@ -1,14 +1,16 @@
 /** One native Node test pool: process isolation, bounded concurrency and per-file checkpoints. */
 import { run } from 'node:test';
 import { spec } from 'node:test/reporters';
+import { timing } from './timing-reporter.mjs';
+import { appendFileSync } from 'node:fs';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 const options = { concurrency: 2 };
 for (let i = 2; i < process.argv.length; i += 2) {
     const key = process.argv[i], value = process.argv[i + 1];
-    if (!['--concurrency', '--progress-report', '--timings'].includes(key) || !value) throw new Error(`Invalid browser runner argument: ${key}`);
-    options[{ '--concurrency': 'concurrency', '--progress-report': 'reportPath', '--timings': 'timingsPath' }[key]] = value;
+    if (!['--concurrency', '--progress-report', '--timings', '--case-times'].includes(key) || !value) throw new Error(`Invalid browser runner argument: ${key}`);
+    options[{ '--concurrency': 'concurrency', '--progress-report': 'reportPath', '--timings': 'timingsPath', '--case-times': 'caseTimes' }[key]] = value;
 }
 if (!/^[1-9]\d*$/.test(String(options.concurrency))) throw new Error('Browser concurrency must be a positive integer');
 const files = JSON.parse(readFileSync(0, 'utf8'));
@@ -54,6 +56,7 @@ stream.on('test:dequeue', data => {
     started.add(file); active.add(file); checkpoint();
 });
 stream.on('test:complete', data => {
+    if (options.caseTimes) appendFileSync(options.caseTimes, timing(data));
     const file = fileFor(data);
     if (!file || finished.has(file)) return;
     started.add(file); finished.add(file); active.delete(file);

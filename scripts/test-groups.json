@@ -35,7 +35,7 @@
     {"pattern": "^tests/visual-baselines/menu-dialog-theme-surface/", "tests": ["tests/menu-dialog-theme-visual.test.mjs"]},
     {"pattern": "^tests/visual-baselines/settings-theme-surface/", "tests": ["tests/settings-theme-visual.test.mjs"]},
     {
-      "pattern": "^scripts/(test-(plan\\.mjs|groups\\.json)|run-(tests|browser-tests)\\.mjs|check-(daily|full)\\.ps1)$|^tests/(.*\\.test\\.mjs|.*test_[^/]+\\.py)$",
+      "pattern": "^scripts/(full-timing\\.(mjs|html)|timing-reporter\\.mjs|timing_unittest\\.py|test-(plan\\.mjs|groups\\.json)|run-(tests|browser-tests)\\.mjs|check-(daily|full)\\.ps1)$|^tests/(.*\\.test\\.mjs|.*test_[^/]+\\.py)$",
       "tests": ["tests/test-plan.test.mjs"]
     },
     {

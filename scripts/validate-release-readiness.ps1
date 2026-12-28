@@ -150,7 +150,7 @@ try {
   Update-ReleaseProgress -Context $progressContext -Step "tests" -Status "running"
 
   Write-Step "Running complete regression (all tiers)"
-  & (Join-Path $repoRoot "scripts\check-full.ps1") -Python $Python -Node $Node -BrowserConcurrency $BrowserConcurrency -ReportPath $progressContext.ReportPath
+  & (Join-Path $repoRoot "scripts\check-full.ps1") -Python $Python -Node $Node -BrowserConcurrency $BrowserConcurrency -ReportPath $progressContext.ReportPath -ReleaseTag $notesTag
   if ($LASTEXITCODE -ne 0) { throw "Complete regression failed." }
   Update-ReleaseProgress -Context $progressContext -Step "safety" -Status "running"
 

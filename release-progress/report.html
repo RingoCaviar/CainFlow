@@ -52,6 +52,10 @@ button:focus-visible,summary:focus-visible,a:focus-visible { outline:2px solid v
 button:is(:hover,[aria-pressed=true]) i { background:var(--status) }
 .note { font-size:12px;line-height:1.8;color:var(--muted);margin-top:25px }
 .note span { display:block }
+.timings a,details a { color:var(--accent);text-underline-offset:4px }
+.timings a { display:block;font-size:14px;padding:7px 0 }
+.timings:not(:empty) { margin:15px 0 }
+details>a { display:block;margin-bottom:14px }
 .mobile-note { display:none }
 .bar { position:sticky;top:0;z-index:2;flex-wrap:wrap;background:var(--paper);padding-top:4px }
 h2 { font-size:23px;letter-spacing:-.02em;line-height:32px }
@@ -282,6 +286,7 @@ li.current summary strong { color:var(--test) }
 <div class="meta">{{span}}<br>{{stats}}</div>
 <div class="legend">本机发布检查 · {{rounds}} 轮</div>
 <div class="attempts">{{attempts}}</div>
+<div class="timings">{{timingLinks}}</div>
 <div class="note">{{archive}}</div>
 </header>
 <section>

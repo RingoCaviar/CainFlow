@@ -4,6 +4,7 @@ import { archiveEvents } from './release-report-archive.mjs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RELEASE_STEPS } from './release-progress.mjs';
+import { timingFile, saveTiming, archivedTiming, hasTiming } from './full-timing.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const read = path => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
@@ -22,6 +23,7 @@ function recordLocal(events, path, report, interrupted) {
     const title = { tests: '全量回归测试', finish: '本机发布检查' }[currentStep] || step;
     const details = [error];
     let phasesForRound;
+    let timing;
     let at = updatedAt;
     if (currentStep === 'tests' && status === 'running') {
         add({ at, title: '版本、工具链与发布说明校验', status: 'passed' });
@@ -33,6 +35,7 @@ function recordLocal(events, path, report, interrupted) {
             if (interrupted) at = statSync(report).mtime.toISOString();
         }
         const files = Object.values(summary.fileProgress ?? {}).flatMap(phase => phase.results ?? []);
+        if (timingFile.test(summary.timingFile)) timing = summary.timingFile;
         const failures = files.filter(file => file.passed === false);
         const phases = [];
         for (const result of summary.results ?? []) {
@@ -49,7 +52,7 @@ function recordLocal(events, path, report, interrupted) {
         }
         const detail = [...failures.map(f => f.file), ...phases, summary.active && '最后执行到 ' + summary.active,
             files.length && '浏览器文件 ' + files.length + ' 个，失败 ' + failures.length + ' 个'].filter(Boolean).join('\n');
-        if (currentStep === 'safety') add({ at, title: '全量回归测试', status: 'passed', detail, phases: summary.results });
+        if (currentStep === 'safety') add({ at, title: '全量回归测试', status: 'passed', detail, phases: summary.results, timing });
         else details.push(detail);
         if (currentStep === 'tests') phasesForRound = summary.results;
     }
@@ -58,7 +61,8 @@ function recordLocal(events, path, report, interrupted) {
         return;
     }
     add({ at, title: interrupted ? title + ' · 上次运行未收尾' : title, status,
-        outcome: status !== 'running', phases: phasesForRound, detail: details.filter(Boolean).join('\n') });
+        outcome: status !== 'running', phases: phasesForRound, timing: currentStep === 'tests' ? timing : undefined,
+        detail: details.filter(Boolean).join('\n') });
 }
 
 function github(...args) {
@@ -119,7 +123,9 @@ function phaseChart(phases = []) {
     ).join('') + '</div>';
 }
 
-function render(tag, events) {
+function render(tag, events, dir) {
+    const timingLink = event => timingFile.test(event.timing) && existsSync(join(dir, 'timings', event.timing))
+        ? `<a href="timings/${event.timing}" target="_blank" rel="noopener">第 ${Number(event.round)} 轮 · 全量测试耗时</a>` : '';
     const issues = events.filter(e => e.status === 'failed').length;
     const fixes = events.filter(e => e.status === 'fix').length;
     const published = events.some(e => e.status === 'published');
@@ -165,10 +171,12 @@ function render(tag, events) {
             <details>
                 <summary><strong>${prefix}${escape(heading)}${subtitle ? '<span>' + escape(subtitle) + '</span>' : ''}</strong><b>${labels[type]}</b></summary>
                 ${phaseChart(event.phases)}
+                ${timingLink(event) || (event.timing ? '<small>耗时明细已回收或文件缺失</small>' : '')}
                 <p>${info || '此步骤没有附加信息'}</p>
             </details></li>`;
     }).join('');
     const fields = {
+        timingLinks: local.map(timingLink).filter(Boolean).reverse().join(''),
         tag, rows, attempts: controls, rounds: rounds.length, local: local.length, github: events.length - local.length,
         date: local.length ? time(start).slice(0, 10) : '',
         count: events.length, problems: issues + fixes + events.filter(e => e.status === 'stopped').length,
@@ -192,7 +200,15 @@ export function updateReport([tag, action, arg, extra], base = join(root, '.scra
     const archive = join(root, '.scratch', 'release-' + tag.replaceAll('.', ''));
     if (action === 'archive' || (action === 'sync' && gh === github && existsSync(archive))) {
         try {
-            const records = archiveEvents(root, tag, { includeGates: !events.some(e => e.round && !e.archive) });
+            const records = archiveEvents(root, tag, {
+                includeGates: !events.some(e => e.round && !e.archive),
+                timingFor(gate) {
+                    const prior = events.find(e => e.archive && e.outcome && e.round === gate.round && e.timing);
+                    if (prior) return prior.timing;
+                    if (hasTiming(join(root, '.scratch'))) return;
+                    return saveTiming(join(dir, 'timings'), archivedTiming(tag, gate));
+                }
+            });
             for (let i = events.length - 1; i >= 0; i--) {
                 if (events[i].archive && !(events[i].round && !records.some(r => r.round))) events.splice(i, 1);
             }
@@ -220,7 +236,7 @@ export function updateReport([tag, action, arg, extra], base = join(root, '.scra
     } else if (!['render', 'archive'].includes(action)) throw Error('Use sync | archive | issue <problem> | fix <problem> <solution> | render');
     events.sort(order);
     mkdirSync(dir, { recursive: true });
-    for (const [path, content] of [[history, JSON.stringify(events, null, 2)], [page, render(tag, events)]]) {
+    for (const [path, content] of [[history, JSON.stringify(events, null, 2)], [page, render(tag, events, dir)]]) {
         const temp = path + '.' + process.pid + '.tmp';
         writeFileSync(temp, content);
         renameSync(temp, path);
