@@ -127,6 +127,14 @@ test('syncing retried Actions attempts records each reused successful job once',
     updateReport([tag, 'sync'], dir, gh);
     assert.equal((await jobEvents('prepare')).length, 1);
     assert.equal((await jobEvents('build_macos')).length, 1);
+    const eventsPath = join(dir, tag, 'events.json');
+    const legacy = JSON.parse(await readFile(eventsPath, 'utf8'));
+    const prepare = legacy.find(event => event.title === 'prepare');
+    legacy.push({ ...prepare, detail: 'GitHub Actions #7/2' }, { ...prepare, detail: 'GitHub Actions #7/3' });
+    await writeFile(eventsPath, JSON.stringify(legacy));
+    updateReport([tag, 'sync'], dir, gh);
+    assert.equal((await jobEvents('prepare')).length, 1);
+    assert.equal((await jobEvents('build_macos')).length, 1);
 });
 
 const reportFor = (active, overrides = {}) => ({

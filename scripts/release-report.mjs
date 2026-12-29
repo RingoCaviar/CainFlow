@@ -70,6 +70,16 @@ function github(...args) {
 }
 
 function syncRuns(tag, events, gh) {
+    const seenJobs = new Set();
+    for (let i = 0; i < events.length;) {
+        const event = events[i];
+        const job = event.status === 'passed' && typeof event.detail === 'string' &&
+            /^GitHub Actions #\d+\/\d+$/.test(event.detail);
+        const identity = job && event.title + '\0' + event.at;
+        if (job && seenJobs.has(identity)) { events.splice(i, 1); continue; }
+        if (job) seenJobs.add(identity);
+        i++;
+    }
     const runs = gh('run', 'list', '--workflow', 'release.yml', '--branch', tag, '--limit', '100',
         '--json', 'databaseId,attempt,headSha,headBranch');
     for (const run of runs) {
