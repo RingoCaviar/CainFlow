@@ -43,7 +43,7 @@ export function createImageRequestPlan({ model, provider, settings, prompt, inpu
     const files = Array.isArray(fileInput) ? fileInput : fileInput ? [fileInput] : [];
     const selected = getEffectiveProtocol(model, provider);
     const { mediaPlan, protocol, asyncImage, edit, url, buildBody, verify, seedreamBody, variantId,
-        buildEditForm, describeEdit } = createImageEncoding({
+        buildEditForm, describeEdit, decodeResult } = createImageEncoding({
         model, provider, settings, prompt, inputs, thinking, referenceFirst, files, protocol: selected,
         referenceConfig: selected === 'ttapi-openai' ? getProtocolReferenceImageConfig(selected) : undefined,
         resolveSeedreamParameters(variantId) {
@@ -77,7 +77,7 @@ export function createImageRequestPlan({ model, provider, settings, prompt, inpu
     }
 
     return {
-        mediaPlan, protocol, asyncImage, edit, url, buildBody, preview, buildEditForm, describeEdit,
+        mediaPlan, protocol, asyncImage, edit, url, buildBody, preview, buildEditForm, describeEdit, decodeResult,
         // Synchronous generation can hold headers until the entire image is ready.
         firstByteTimeoutMs: asyncImage ? undefined : 180_000,
         async readAttachments(options = {}) {

@@ -2841,7 +2841,7 @@ export function createExecutionCoreApi({
                             }
                             if (!result) throw missingImageResponse(apiCfg, result, modelCfg, response.status);
 
-                                const imageResult = extractImageResult(apiCfg, result, modelCfg, requestBody.output_format);
+                                const imageResult = requestPlan.decodeResult(result, requestBody);
                                 if (imageResult?.recovered) {
                                     showToast('服务器响应异常，已从返回内容中恢复出图片。', 'warning', 6000);
                                     addLog('warning', '图片响应兜底恢复成功', '服务器返回内容无法按标准 JSON 解析，但后端恢复模块已从响应中提取出图片。', {
@@ -2998,7 +2998,7 @@ export function createExecutionCoreApi({
                                 status: response.status
                             });
                             if (recoveredResult) {
-                                const imageResult = extractImageResult(apiCfg, recoveredResult, modelCfg);
+                                const imageResult = requestPlan.decodeResult(recoveredResult, requestBody);
                                 if (imageResult?.dataUrl) {
                                     return linkModelDiagnostics({
                                         recovered: true,
@@ -3026,7 +3026,7 @@ export function createExecutionCoreApi({
                         });
                         if (!result) throw missingImageResponse(apiCfg, result, modelCfg, response.status);
 
-                        const imageResult = extractImageResult(apiCfg, result, modelCfg, requestBody.output_format);
+                        const imageResult = requestPlan.decodeResult(result, requestBody);
                         if (imageResult?.recovered) {
                                 showToast('服务器响应异常，已从返回内容中恢复出图片。', 'warning', 6000);
                                 addLog('warning', '图片响应兜底恢复成功', '服务器返回内容无法按标准 JSON 解析，但后端恢复模块已从响应中提取出图片。', {

@@ -1,4 +1,5 @@
 import { protocolCatalog } from '../protocols/catalog.js';
+import { decodeImageResult } from '../responses/image.js';
 import { planGenerationInputs, resolveProviderUrl } from './generation.js';
 import { buildOpenAiImageEditFormData, describeImageEdit } from './image-edit.js';
 import { getOpenAiReferenceImages, normalizeImageList } from './inputs.js';
@@ -82,9 +83,13 @@ export function createImageEncoding({
     function buildEditForm(body, readImage) {
         return buildOpenAiImageEditFormData(body, inputs, model.modelId, readImage, mapping);
     }
+    function decodeResult(result, body) {
+        // The response may omit its format. Use the field actually sent by this protocol.
+        return decodeImageResult(result, { modelId: variantId }, body[mapping.output_format ?? 'output_format'], protocol);
+    }
 
     return {
-        mediaPlan, protocol, asyncImage, edit, url, buildBody, verify, seedreamBody, variantId, buildEditForm,
+        mediaPlan, protocol, asyncImage, edit, url, buildBody, verify, seedreamBody, variantId, buildEditForm, decodeResult,
         describeEdit: body => describeImageEdit(body, inputs, model.modelId, mapping)
     };
 }

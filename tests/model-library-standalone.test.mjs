@@ -155,6 +155,23 @@ test('an isolated supplier upgrade changes a single protocol data file and leave
     }
 });
 
+test('a renamed image format still identifies the returned bytes unless the response specifies a format', async t => {
+    const api = await standalone(t);
+    const definition = { ...relayImage, request: { ...relayImage.request, output_format: 'fmt' } };
+    const protocols = api.createProtocolCatalog([definition]);
+    const binding = selection(protocols, definition.id, 'aurora-paint');
+    const responses = [{}, { output_format: 'webp' }];
+    const engine = api.createMediaClient({ protocols, transport: api.createMockTransport(({ body }) => {
+        assert.equal(body.json.fmt, 'jpeg');
+        assert.equal(body.json.output_format, undefined);
+        return reply({ ...responses.shift(), result: { pictures: [{ b64_json: 'AA==' }] } });
+    }) });
+    for (const format of ['jpeg', 'webp']) {
+        const plan = engine.planImage({ ...binding, prompt: '湖面', settings: { protocolParams: { output_format: 'jpeg' } } });
+        assert.equal((await engine.submit(plan)).dataUrl, 'data:image/' + format + ';base64,AA==');
+    }
+});
+
 test('image edit keeps input order, mask bytes and the separate multipart grant', async t => {
     const api = await standalone(t);
     const binding = selection(api.protocolCatalog, 'openai', 'gpt-image-1');
@@ -203,6 +220,23 @@ test('a lost acknowledgement cannot cause automatic resubmission or cross-task d
     await assert.rejects(engine.submit(plan), /重复/);
     await assert.rejects(engine.query(binding, 'job'), /不匹配/);
     assert.deepEqual(calls, ['create', 'poll']);
+});
+
+test('query and download cannot switch a task to another account at the same URL before dispatch', async t => {
+    const api = await standalone(t);
+    const calls = [];
+    const engine = api.createMediaClient({ transport: api.createMockTransport(packet => {
+        calls.push([packet.providerId, packet.body.operation, packet.body.taskId]);
+        return reply({ id: 'job', status: 'completed' });
+    }) });
+    for (const operation of ['query', 'download']) {
+        const binding = selection(api.protocolCatalog, 'veo-openai', 'video');
+        const pending = engine[operation](binding, 'job');
+        binding.provider.id = 'other';
+        binding.provider.modelAccess.targets.forEach(target => { target.deploymentId = 'other-deploy'; });
+        await assert.rejects(pending, /授权|变化/);
+    }
+    assert.deepEqual(calls, []);
 });
 
 test('a video relay changes creation, polling, download and response fields without a new adapter', async t => {

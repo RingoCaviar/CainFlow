@@ -162,7 +162,7 @@ export async function generateSavedImages(node, inputs, { state, signal, transpo
         }
         const responseBody = await parseMediaResponse(response, JSON.parse, model);
         const result = asyncImage ? await waitForAsyncImage(responseBody, { node, index: offset + index, executionId, checkpointTask, model, provider, protocol, requestProvider, signal })
-            : extractImageResult(provider, responseBody, model, body.output_format);
+            : requestPlan.decodeResult(responseBody, body);
         let dataUrl = result?.dataUrl;
         if (!dataUrl && result?.url) {
             const read = () => acquireImage(result.url, requestProvider, signal);

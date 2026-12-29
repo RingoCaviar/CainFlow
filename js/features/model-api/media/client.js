@@ -5,7 +5,6 @@ import {
 } from '../execution/access.js';
 import { videoTaskProgress } from '../responses/video.js';
 import { videoRejection } from '../responses/video-rejection.js';
-import { decodeImageResult } from '../responses/image.js';
 import { buildVideoSubmission } from './generation.js';
 import { createImageEncoding } from './image-plan.js';
 
@@ -23,10 +22,10 @@ function bindingVersion({ model, provider }) {
 export function createMediaClient({ transport, protocols = protocolCatalog, readImage }) {
     const pending = new WeakMap();
 
-    function remember({ model, provider, prompt }, url, body, buildEditForm) {
-        const plan = snapshot({ kind: model.taskType, body, multipart: Boolean(buildEditForm) });
+    function remember({ model, provider, prompt }, url, body, image) {
+        const plan = snapshot({ kind: model.taskType, body, multipart: Boolean(image?.edit) });
         const binding = { model, provider };
-        pending.set(plan, { binding, version: bindingVersion(binding), url, prompt, buildEditForm, used: false });
+        pending.set(plan, { binding, version: bindingVersion(binding), url, prompt, image, used: false });
         return plan;
     }
 
@@ -36,8 +35,7 @@ export function createMediaClient({ transport, protocols = protocolCatalog, read
             throw Error('附件尚未准备好或协议不支持附件。');
         }
         const encoding = createImageEncoding({ model, provider, prompt, settings, inputs, thinking, referenceFirst }, protocols);
-        return remember({ model, provider, prompt }, encoding.url, encoding.buildBody(attachments),
-            encoding.edit ? encoding.buildEditForm : undefined);
+        return remember({ model, provider, prompt }, encoding.url, encoding.buildBody(attachments), encoding);
     }
 
     function planVideo({ model, provider, prompt, inputs, settings = {}, mediaBindings }) {
@@ -46,9 +44,13 @@ export function createMediaClient({ transport, protocols = protocolCatalog, read
         return remember({ model, provider, prompt }, url, body);
     }
 
-    async function send({ model, provider }, url, operation, options) {
-        const response = await sendAuthorizedRequest(transport, provider, url, operation, {
-            ...options, selectedProtocol: model.protocolId
+    async function send(binding, url, operation, { version = bindingVersion(binding), ...options }) {
+        const model = responseModel(binding.model);
+        const response = await sendAuthorizedRequest(transport, binding.provider, url, operation, {
+            ...options, selectedProtocol: model.protocolId,
+            verify() {
+                if (version !== bindingVersion(binding)) throw Error('模型配置或授权已变化。');
+            }
         });
         if (!response.ok) checkMediaRejection(model, response, await response.text(), options.prompt);
         if (operation === 'download') return response;
@@ -62,29 +64,25 @@ export function createMediaClient({ transport, protocols = protocolCatalog, read
         if (entry.used) throw Error('请勿重复提交同一请求。');
         // Reserve before any asynchronous work, even if the supplier never returns a receipt.
         entry.used = true;
-        const { binding, buildEditForm, prompt, url } = entry;
-        const { provider } = binding;
-        const model = responseModel(binding.model);
-        resolveAuthorizedTarget(provider, url, 'create', model.protocolId);
+        const { binding, image, prompt, url, version } = entry;
+        const { protocol, protocolId } = binding.model;
+        resolveAuthorizedTarget(binding.provider, url, 'create', protocolId);
         let body = plan.body;
-        if (buildEditForm) {
+        if (image?.edit) {
             if (!readImage) throw Error('图片编辑需要提供图片读取器。');
-            body = await buildEditForm(body, value => {
+            body = await image.buildEditForm(body, value => {
                 signal?.throwIfAborted();
                 return readImage(value, signal);
             });
         }
-        const verify = () => {
-            if (entry.version !== bindingVersion(binding)) throw Error('模型配置或授权已变化。');
-        };
-        const result = await send({ model, provider }, url, 'create', { body, prompt, signal, executionId, verify,
+        const result = await send(binding, url, 'create', { body, prompt, signal, executionId, version,
             firstByteTimeoutMs: plan.kind === 'image' ? 180000 : undefined });
-        if (plan.kind === 'image') {
-            const image = decodeImageResult(result, model, plan.body.output_format);
-            if (!image) throw mediaResponseFailure(Error('响应中没有图片。'), 200);
-            return image;
+        if (image) {
+            const decoded = image.decodeResult(result, plan.body);
+            if (!decoded) throw mediaResponseFailure(Error('响应中没有图片。'), 200);
+            return decoded;
         }
-        const progress = videoTaskProgress(result, model.protocol);
+        const progress = videoTaskProgress(result, protocol);
         if (!progress.id) {
             const rejection = progress.failed && videoRejection(result, prompt);
             const failure = rejection || Error('未收到视频任务 ID，请核对原任务。');
@@ -103,16 +101,16 @@ export function createMediaClient({ transport, protocols = protocolCatalog, read
     async function query(binding, id, { signal, executionId } = {}) {
         const { model, provider } = binding;
         const url = protocols.mediaUrl(model, provider, 'video', 'query', id);
-        const selected = responseModel(model);
-        const result = await send({ model: selected, provider }, url, 'poll', { signal, executionId });
-        const progress = videoTaskProgress(result, selected.protocol, id);
+        const { protocol } = model;
+        const result = await send(binding, url, 'poll', { signal, executionId });
+        const progress = videoTaskProgress(result, protocol, id);
         if (!progress) throw Error('视频查询返回的任务 ID 与原任务不匹配。');
         return videoReceipt(progress, id, result);
     }
 
-    function download({ model, provider }, id, { signal, executionId } = {}) {
-        const url = protocols.mediaUrl(model, provider, 'video', 'download', id);
-        return send({ model, provider }, url, 'download', { signal, executionId });
+    function download(binding, id, { signal, executionId } = {}) {
+        const url = protocols.mediaUrl(binding.model, binding.provider, 'video', 'download', id);
+        return send(binding, url, 'download', { signal, executionId });
     }
 
     return Object.freeze({ planImage, planVideo, submit, query, download });

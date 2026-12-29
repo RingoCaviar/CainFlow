@@ -8,6 +8,7 @@ import { startRelay, alias, answer, prompt, route } from './fixtures/model-api/r
 function useFixtureCatalog(t) {
     // Load the published catalog in this test process with only its copies file changed.
     const copies = JSON.parse(readFileSync(new URL('./fixtures/model-api/relay-copies.json', import.meta.url), 'utf8'));
+    copies.find(def => def.id === 'aurora-paint').request.output_format = 'fmt';
     const hook = registerHooks({ load(url, context, next) {
         const original = next(url, context);
         if (!url.endsWith('/openai/copies.json')) return original;
@@ -114,14 +115,17 @@ for (const platform of ['Local', 'Web']) {
         const site = state.providers[0];
         const readImage = async () => new Blob(['ref'], { type: 'image/png' });
         const engine = api.createMediaClient({ transport, readImage });
-        const image = { provider: site, model: state.models[0], settings: {}, inputs: { image: 'data:image/png;base64,cmVm' }, prompt };
+        const settings = { protocolParams: { output_format: 'jpeg' } };
+        const image = { provider: site, model: state.models[0], settings, inputs: { image: 'data:image/png;base64,cmVm' }, prompt };
         const previewImage = createImageRequestPlan(image);
         assert.equal(previewImage.preview().contentType, 'multipart/form-data');
         assert.equal(previewImage.url, origin + '/v2/retouch');
         const edit = engine.planImage(image);
         assert.deepEqual(edit.body, previewImage.buildBody());
         assert.equal(calls.length, 0);
-        assert.equal((await engine.submit(edit)).dataUrl, 'data:image/png;base64,ZmFrZQ==');
+        const expectedImage = 'data:image/jpeg;base64,ZmFrZQ==';
+        assert.equal((await engine.submit(edit)).dataUrl, expectedImage);
+        assert.equal(previewImage.decodeResult({ data: [{ b64_json: 'ZmFrZQ==' }] }, edit.body).dataUrl, expectedImage);
         const video = { provider: site, model: state.models[1] };
         const { id } = await engine.submit(engine.planVideo({ ...video, prompt }));
         assert.equal(id, 'relay-task');
@@ -131,9 +135,21 @@ for (const platform of ['Local', 'Web']) {
         assert.ok(calls.every(c => c.authorized && c.site === 'relay'));
         assert.deepEqual(calls[0].body.engine, [alias]);
         assert.deepEqual(calls[0].body.description, [prompt]);
+        assert.deepEqual(calls[0].body.fmt, ['jpeg']);
         assert.deepEqual(calls[0].body.image, [{ type: 'image/png', bytes: 'cmVm' }]);
         assert.equal(calls[1].body.engine, alias);
         assert.equal(calls[1].body.description, prompt);
+
+        if (platform === 'Local') {
+            const { generateSavedImages } = await import('../js/features/canvas-mcp/saved-canvas-provider-execution.js');
+            const node = { id: 'image', type: 'ImageGenerate', data: { apiConfigId: image.model.id, providerId: site.id, prompt, ...settings } };
+            const published = [];
+            await generateSavedImages(node, {}, { state: { ...state, nodes: new Map([[node.id, node]]), connections: [] },
+                transport, resolveMentions: (_, inputs, prompts) => ({ inputs, prompts }), publishImage: value => published.push(value) });
+            assert.deepEqual(published, [expectedImage]);
+            assert.equal(calls[4].path, '/v2/paint');
+            assert.equal(calls[4].body.fmt, 'jpeg');
+        }
 
         // Keep the already prepared plan intact. Only the transport's actual grant is revoked.
         const pending = engine.planVideo({ ...video, prompt });
@@ -143,6 +159,6 @@ for (const platform of ['Local', 'Web']) {
         await assert.rejects(engine.submit(pending), {
             code: platform === 'Local' ? 'revoked' : 'web_authorization', delivery: 'not_sent'
         });
-        assert.equal(calls.length, 4);
+        assert.equal(calls.length, platform === 'Local' ? 5 : 4);
     });
 }
