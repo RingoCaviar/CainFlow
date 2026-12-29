@@ -77,7 +77,7 @@ export function saveTiming(dir, data) {
     return name;
 }
 
-export function startTiming(commands, workspace, scratch, tag, refresh) {
+export function startTiming(commands, workspace, scratch, tag, refresh, live = false, log = console.log) {
     if (tag && !/^v\d+\.\d+\.\d+$/.test(tag)) throw Error('Invalid release tag');
     const dir = tag ? join(scratch, 'release-reports', tag, 'timings') : join(scratch, 'full-timings');
     const temp = mkdtempSync(join(workspace, 'times-'));
@@ -85,7 +85,10 @@ export function startTiming(commands, workspace, scratch, tag, refresh) {
     for (const [i, command] of commands.entries()) {
         const path = join(temp, i + '.jsonl');
         const { args, label } = command;
-        if (args[0] === '--test') {
+        if (live) {
+            if (!command.files) continue;
+            command.timingPath = path;
+        } else if (args[0] === '--test') {
             args.splice(2, 0, '--test-reporter-destination=stdout', '--test-reporter=./scripts/timing-reporter.mjs',
                 '--test-reporter-destination=' + path);
         } else if (label.startsWith('browser ')) args.push('--case-times', path);
@@ -99,7 +102,7 @@ export function startTiming(commands, workspace, scratch, tag, refresh) {
             phase: '检查与批次', kind: '阶段', name: result.label, status: result.passed ? '通过' : '失败',
             ms: Date.parse(result.completedAt) - Date.parse(result.startedAt)
         }));
-        const missing = [...summary.notRun];
+        const missing = [...summary.notRun, ...(summary.interrupted || []), ...(summary.pending || [])];
         for (const { path, label } of files) {
             if (summary.notRun.includes(label)) continue;
             const lines = existsSync(path) ? readFileSync(path, 'utf8').trim() : '';
@@ -125,7 +128,7 @@ export function startTiming(commands, workspace, scratch, tag, refresh) {
         const name = saveTiming(dir, data);
         try { pruneTimings(scratch, refresh, name); }
         catch (error) { console.warn('耗时报告回收或复盘刷新失败', error.message); }
-        console.log('全量测试耗时报告：' + join(dir, name));
+        log('全量测试耗时报告：' + join(dir, name));
         return { timingFile: name, missingTimings: missing };
     };
 }

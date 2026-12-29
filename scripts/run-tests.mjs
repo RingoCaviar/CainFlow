@@ -14,6 +14,8 @@ export function parseOptions(args) {
     for (let i = 0; i < args.length; i++) {
         const option = args[i];
         if (option === '--dry-run') { options.dryRun = true; continue; }
+        if (option === '--no-dashboard') { options.dashboard = false; continue; }
+        if (option === '--no-open') { options.dashboard = true; options.noOpen = true; continue; }
         if (option === '--help') { options.help = true; continue; }
         if (!['--mode', '--base', '--group', '--changed', '--python', '--fast-concurrency', '--browser-concurrency', '--report', '--release-tag'].includes(option)) throw new Error(`Unknown option: ${option}`);
         const value = args[++i];
@@ -46,7 +48,7 @@ export function commandsFor(plan, options, repoRoot = root) {
     for (const tier of ['fast', 'integration', 'browser']) {
         const files = plan.phases[tier];
         if (tier === 'browser') {
-            if (files.length) commands.push({ label: `browser 1-${files.length}/${files.length}`, command: process.execPath,
+            if (files.length) commands.push({ tier, files, label: `browser 1-${files.length}/${files.length}`, command: process.execPath,
                 args: [resolve(repoRoot, 'scripts/run-browser-tests.mjs'), '--concurrency', String(options.browserConcurrency),
                     '--timings', resolve(repoRoot, '.scratch/test-runner/browser-durations.json'),
                     ...(options.reportPath ? ['--progress-report', resolve(options.reportPath)] : [])],
@@ -55,12 +57,13 @@ export function commandsFor(plan, options, repoRoot = root) {
         }
         const batchSize = 100;
         for (let start = 0; start < files.length; start += batchSize) commands.push({
+            tier, files: files.slice(start, start + batchSize),
             label: `${tier} ${start + 1}-${Math.min(start + batchSize, files.length)}/${files.length}`,
             command: process.execPath,
             args: ['--test', '--test-reporter=spec', `--test-concurrency=${tier === 'fast' ? options.fastConcurrency : options.browserConcurrency}`, ...files.slice(start, start + batchSize)],
         });
     }
-    if (plan.phases.python.length) commands.push({ label: 'Python tests', command: options.python,
+    if (plan.phases.python.length) commands.push({ tier: 'python', files: plan.phases.python, label: 'Python tests', command: options.python,
         args: ['-m', 'unittest', '-q', ...plan.phases.python.map(path => path.replace(/\.py$/, '').replaceAll('/', '.'))] });
     return commands;
 }
@@ -103,9 +106,10 @@ export function createReportWriter(reportPath, metadata) {
     };
 }
 
-function main() {
+async function main() {
     const options = parseOptions(process.argv.slice(2));
     if (options.help) {
+        console.log('--no-dashboard: terminal only. --no-open: serve the dashboard without opening the browser.');
         console.log('Usage: node scripts/run-tests.mjs --mode daily|full [--base REF] [--group NAME] [--changed PATH] [--report PATH] [--dry-run]\nDaily selects related tests. Full runs the default regression suite. Repeat --group to add coverage.\n--changed explicitly replaces Git detection; list every task change.\nDefaults: --fast-concurrency 4 --browser-concurrency 2. --python selects the backend interpreter.\nSee docs/testing.md and scripts/test-groups.json.');
         return;
     }
@@ -121,26 +125,30 @@ function main() {
         if (plan.suggestedGroups.length) console.error(`Groups to inspect for related tests: ${plan.suggestedGroups.join(', ')}`);
     }
     const workspace = testWorkspace();
+    const live = !options.releaseTag && (options.dashboard ?? !(process.env.CI || process.env.NODE_TEST_CONTEXT || process.env.CAINFLOW_TEST_CHILD));
     const finishTiming = plan.effectiveMode === 'full'
         ? startTiming(commands, workspace, resolve(root, '.scratch'), options.releaseTag, tag => {
             if (existsSync(resolve(root, '.scratch/release-reports', tag, 'events.json'))) updateReport([tag, 'render']);
-        }) : null;
+        }, live) : null;
     process.env.CAINFLOW_PYTHON = options.python;
     const saveReport = createReportWriter(options.reportPath, { requestedMode: plan.requestedMode, effectiveMode: plan.effectiveMode,
         changed: plan.changed, uncovered: plan.uncovered, suggestedGroups: plan.suggestedGroups, phases: plan.phases });
     let incomplete = false;
-    const exitCode = executeCommands(commands, spawnSync, console, { onProgress: saveReport, onComplete(summary) {
+    const callbacks = { onProgress: saveReport, onComplete(summary) {
         if (finishTiming) {
             const timing = finishTiming(summary);
             Object.assign(summary, timing);
             incomplete = timing.missingTimings.length > 0;
-            if (incomplete) console.error('计时数据缺失：', timing.missingTimings);
+            if (incomplete && summary.complete) console.error('计时数据缺失：', timing.missingTimings);
         }
         saveReport(summary);
-    } });
+    } };
+    const exitCode = live
+        ? await (await import('./test-console/runner.mjs')).runDashboard({ root, commands, plan, options, ...callbacks })
+        : executeCommands(commands, spawnSync, console, callbacks);
     process.exitCode = exitCode || (incomplete || plan.uncovered.length ? 1 : 0);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
-    try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; }
+    try { await main(); } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

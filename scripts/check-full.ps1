@@ -5,6 +5,7 @@ param(
   [ValidateRange(1, 16)][int]$BrowserConcurrency = 2,
   [string]$ReportPath = "",
   [string]$ReleaseTag = "",
+  [switch]$NoDashboard,
   [switch]$DryRun
 )
 
@@ -13,6 +14,7 @@ $runnerArgs = @((Join-Path $PSScriptRoot "run-tests.mjs"), "--mode", "full", "--
   "--fast-concurrency", "$FastConcurrency", "--browser-concurrency", "$BrowserConcurrency")
 if (![string]::IsNullOrWhiteSpace($ReportPath)) { $runnerArgs += @("--report", $ReportPath) }
 if ($DryRun) { $runnerArgs += "--dry-run" }
+if ($NoDashboard) { $runnerArgs += "--no-dashboard" }
 if ($ReleaseTag) { $runnerArgs += @("--release-tag", $ReleaseTag) }
 & $Node @runnerArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

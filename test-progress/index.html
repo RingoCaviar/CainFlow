@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>测试控制台 · CainFlow</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<header>
+  <svg viewBox="0 0 26 26" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="2"/><rect x="16" y="16" width="8" height="8" rx="2"/><path d="M6 10v6q0 4 4 4h6M10 6h6q4 0 4 4v6"/></svg>
+  <b>CainFlow</b><span class="divider">/</span>测试控制台
+  <small id="revision"></small><span id="connection" role="status">正在连接本机服务</span>
+</header>
+<main>
+  <div class="controls">
+    <h1 id="title">测试进度</h1><span id="status" class="running" aria-live="polite">正在加载</span>
+    <div class="clock"><small>已用时</small><time id="elapsed">00:00:00</time></div>
+    <button id="pause" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4v12m6-12v12" stroke-width="3"/></svg><span>安全暂停</span></button>
+    <button id="stop" class="danger" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="5" width="10" height="10" rx="1" fill="currentColor"/></svg>立即停止</button>
+  </div>
+  <div id="notice" role="alert" hidden></div>
+  <div class="stats"><strong id="done"></strong><div id="counts"></div><b id="percent"></b></div>
+  <div id="progress" role="progressbar" aria-label="已完成比例"></div>
+  <section class="gantt" aria-label="并行时间线">
+    <div class="line"><h2>并行时间线</h2><small id="slots"></small>
+      <div class="legend"><span class="passed">通过</span><span class="failed">失败</span><span class="running">执行中</span></div>
+      <select id="range" aria-label="显示时段"><option value="180">最近 3 分钟</option><option value="60">最近 1 分钟</option><option value="0">全程</option></select>
+    </div>
+    <div id="axis"></div><div id="tracks"></div>
+    <div id="current"></div>
+  </section>
+  <div class="split">
+    <section class="list" aria-label="测试清单">
+      <div class="tools">
+        <nav id="filters" aria-label="按状态筛选"></nav>
+        <label class="search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M13 13l5 5"/></svg><input id="search" type="search" placeholder="搜索文件或用例" aria-label="搜索文件或用例"></label>
+      </div>
+      <div class="row heading"><span>状态</span><span>检查项 / 测试文件</span><select id="tier" aria-label="筛选阶段"><option value="">全部阶段</option></select><span>耗时</span></div>
+      <div id="rows"></div>
+    </section>
+    <aside>
+      <div class="line"><h2 id="detailTitle">测试详情</h2><button class="link" id="follow" hidden>跟随执行</button></div>
+      <div id="detail"></div>
+      <div class="actions">
+        <p id="hint">摘要包含失败项、报错位置和定向复测命令。</p>
+        <button id="copy" class="primary" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="6" y="6" width="11" height="11" rx="2"/><path d="M3 13V5q0-2 2-2h8"/></svg>复制给 AI 修复</button>
+        <button id="preview" class="link" disabled>预览摘要</button>
+        <span id="feedback" role="status"></span>
+      </div>
+    </aside>
+  </div>
+</main>
+<dialog id="confirm" aria-labelledby="stopTitle">
+  <h2 id="stopTitle">立即停止本轮测试？</h2>
+  <p>当前进程会被终止。已完成的结果将保留，中断项不会计为失败。需要稍后继续时，请用安全暂停。</p>
+  <form method="dialog"><button autofocus>取消</button><button class="danger" value="stop">确认停止</button></form>
+</dialog>
+<dialog id="summary" aria-labelledby="summaryTitle">
+  <h2 id="summaryTitle">给 AI 的测试摘要</h2>
+  <p>复制前请核对报错中的路径与敏感信息。摘要不会自动发送。</p>
+  <textarea id="text" aria-label="测试摘要" readonly></textarea>
+  <form method="dialog"><button>关闭</button><button type="button" class="primary" id="copyAgain">复制摘要</button></form>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { relative, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { testWorkspace } from '../scripts/test-workspace.mjs';
+import { createQueue } from '../scripts/test-console/runner.mjs';
+import { runFile } from '../scripts/test-console/worker.mjs';
+import { startTiming } from '../scripts/full-timing.mjs';
+import { buildSummary, redact } from '../scripts/test-console/summary.mjs';
+import { commandsFor, parseOptions } from '../scripts/run-tests.mjs';
+
+const plan = { effectiveMode: 'daily', changed: [], uncovered: [], phases: {
+    fast: ['one', 'two', 'three'], integration: [], browser: [], python: []
+} };
+const options = parseOptions(['--fast-concurrency', '2']);
+const config = { root: process.cwd(), options, plan, commands: commandsFor(plan, options).slice(2),
+    onProgress() {}, onComplete() {}, log() {} };
+const noop = () => {};
+
+test('pause drains active workers, resume only dequeues pending files and keeps failures', async () => {
+    const started = [], resolve = [];
+    const queue = createQueue(config, noop, async (_, command, item) => {
+        started.push(item.name);
+        await new Promise(done => resolve.push(done));
+        item.status = item.name === 'one' ? 'failed' : 'passed';
+        item.exitCode = item.status === 'failed' ? 1 : 0;
+        item.ms = 1;
+    });
+    const done = queue.run();
+    assert.deepEqual(started, ['one', 'two']);
+    assert.ok(queue.control('pause'));
+    assert.equal(queue.state.status, 'pausing');
+    resolve[0]();
+    await delay(0);
+    assert.equal(started.length, 2);
+    resolve[1]();
+    await delay(0);
+    assert.equal(queue.state.status, 'paused');
+    assert.ok(queue.control('resume'));
+    await delay(0);
+    resolve[2]();
+    assert.equal(await done, 1);
+    assert.deepEqual(started, ['one', 'two', 'three']);
+    assert.equal(queue.control('stop'), false);
+    assert.match(queue.state.summary, /失败 1/);
+});
+
+test('stop only terminates the current test tree, keeping unrelated processes alive', { timeout: 15000 }, async t => {
+    const unrelated = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });
+    t.after(() => unrelated.kill());
+    await once(unrelated, 'spawn');
+    const command = { label: 'slow check', command: process.execPath, args: ['-e', 'setInterval(()=>{},1000)'] };
+    let report;
+    const queue = createQueue({ ...config, commands: [command, { ...command, label: 'later' }],
+        onComplete(value) { report = value; } }, noop);
+    const result = queue.run();
+    await delay(150);
+    assert.ok(queue.control('stop'));
+    assert.equal(await result, 130);
+    assert.equal(unrelated.exitCode, null);
+    assert.deepEqual(report.pending, ['later']);
+    assert.deepEqual(report.interrupted, ['slow check']);
+    assert.equal(report.complete, false);
+    assert.match(queue.state.summary, /失败 0，中断 1，未启动 1/);
+});
+
+test('real failure keeps the case, location and assertion but removes secret values', async () => {
+    const dir = mkdtempSync(join(testWorkspace(), 'console-'));
+    const file = relative(process.cwd(), join(dir, 'sample.test.mjs')).replaceAll('\\', '/');
+    writeFileSync(file, "import test from 'node:test'; test('controlled failure',()=>{throw Error('missing image api_key=private_example')})");
+    const command = { label: 'fast 1-1/1', tier: 'fast', command: process.execPath, files: [file] };
+    const finish = startTiming([command], dir, dir, '', noop, true, noop);
+    let timing;
+    const sink = { write() {} };
+    const queue = createQueue({ ...config, commands: [command], onComplete(summary) { timing = finish(summary); } }, noop,
+        (...args) => runFile(...args, { stdout: sink, stderr: sink }));
+    assert.equal(await queue.run(), 1);
+    assert.deepEqual(timing.missingTimings, []);
+    const page = readFileSync(join(dir, 'full-timings', timing.timingFile), 'utf8');
+    assert.match(page, /controlled failure/);
+    assert.doesNotMatch(page, /private_example/);
+    assert.match(queue.state.summary, /controlled failure/);
+    assert.match(queue.state.summary, /sample.test.mjs:1/);
+    assert.match(queue.state.summary, /missing image/);
+    assert.doesNotMatch(JSON.stringify(queue.state), /private_example/);
+    const rows = readFileSync(command.timingPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(rows.map(row => row.kind), ['用例', '文件']);
+    assert.doesNotMatch(redact('Bearer xyz123\nhttps://demo.invalid/api?q=secret'), /xyz123|demo.invalid/);
+    assert.match(buildSummary({ ...queue.state, items: [{ name: 'tests/a.test.mjs', tier: 'fast', status: 'failed', cases: [] }] }),
+        /--changed tests\/a.test.mjs/);
+});

@@ -2,6 +2,7 @@
 import { run } from 'node:test';
 import { spec } from 'node:test/reporters';
 import { timing } from './timing-reporter.mjs';
+import { browserDurations } from './browser-durations.mjs';
 import { appendFileSync } from 'node:fs';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -24,14 +25,10 @@ const readJSON = path => {
         return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
     } catch { return {}; }
 };
-const cached = readJSON(options.timingsPath);
-const durations = cached.version === 1 && cached.durations && typeof cached.durations === 'object' && !Array.isArray(cached.durations)
-    ? { ...cached.durations } : {};
-const durationFor = file => Number.isFinite(durations[file]) && durations[file] > 0 ? durations[file] : 0;
-const ordered = [...files].sort((a, b) => durationFor(b) - durationFor(a));
+const cache = browserDurations(options.timingsPath);
+const ordered = cache.order(files);
 const started = new Set(), finished = new Set(), active = new Set(), results = [];
 const initialReport = readJSON(options.reportPath);
-let cacheWarningShown = false;
 const saveJSON = (path, value) => {
     if (!path) return;
     mkdirSync(dirname(resolve(path)), { recursive: true });
@@ -67,12 +64,7 @@ stream.on('test:complete', data => {
         signal: data.details.error?.signal ?? null });
     if (!passed) process.exitCode = 1;
     // Failed/aborted early runs cannot replace the cost of a successful complete file.
-    if (passed && Number.isFinite(durationMs)) durations[file] = durationMs;
-    try { saveJSON(options.timingsPath, { version: 1, durations }); }
-    catch (error) {
-        if (!cacheWarningShown) console.error(`Browser timing cache unavailable: ${error.message}`);
-        cacheWarningShown = true;
-    }
+    if (passed) cache.record(file, durationMs);
     checkpoint();
     console.log(`[browser ${results.length}/${files.length}] ${passed ? 'PASS' : 'FAIL'} ${file} (${(durationMs / 1000).toFixed(1)}s)`);
 });

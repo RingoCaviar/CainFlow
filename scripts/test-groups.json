@@ -25,6 +25,8 @@
     }
   ],
   "rules": [
+    {"pattern": "^scripts/browser-durations\\.mjs$", "tests": ["tests/test-plan.test.mjs", "tests/test-console.test.mjs"]},
+    {"pattern": "^scripts/test-console/|^test-progress/", "tests": ["tests/test-console.test.mjs", "tests/test-console-browser.test.mjs"]},
     {"pattern": "^backend/(routes/media_routes|services/download_service)\\.py$", "tests": ["tests/static-http-connections.test.mjs"]},
     {"pattern": "^js/services/web-workflow-access\\.js$", "tests": ["tests/web-workflows-browser.test.mjs", "tests/web-draft-browser.test.mjs"]},
     {"pattern": "^js/nodes/node-media-aspect\\.js$", "tests": ["tests/web-image-browser.test.mjs"]},
@@ -326,6 +328,7 @@
     }
   ],
   "tests": {
+    "tests/test-console.test.mjs": {"tier": "fast", "groups": ["tooling"], "inferSources": false, "sources": ["scripts/run-tests.mjs", "scripts/timing_unittest.py", "scripts/timing-reporter.mjs", "scripts/full-timing.mjs", "scripts/check-daily.ps1", "scripts/check-full.ps1"]},
     "tests/canvas-safety.test.mjs": {"tier": "fast", "groups": ["canvas", "agent", "ui"]},
     "tests/media-preview-controls.test.mjs": {"tier": "fast", "groups": ["media", "ui"]},
     "tests/test_recovery_and_routes.py": {"tier": "python", "groups": ["backend", "media", "update"]},
@@ -861,6 +864,7 @@
     "tests/settings-theme-visual.test.mjs": {"tier": "browser", "groups": ["settings", "ui", "theme"], "sources": ["css/components/form-controls.css"], "full": false, "reason": "设置页七主题截图专项；默认保留语义状态和表面可读性。"},
     "tests/seven-theme-port-status-contract.test.mjs": {"tier": "browser", "groups": ["theme"]},
     "tests/start-cainflow-bat.test.mjs": {"tier": "fast", "groups": ["desktop", "tooling"], "sources": ["start_cainflow.bat", "scripts/smoke-test-cainflow.ps1"]},
+    "tests/test-console-browser.test.mjs": {"tier": "browser", "groups": ["tooling"], "inferSources": false},
     "tests/web-preview-browser.test.mjs": {"tier": "browser", "groups": ["tooling"], "sources": ["start_cainflow.bat", "scripts/script-menu.bat", "scripts/preview-web.mjs", "scripts/build-web.mjs"]},
     "tests/startup-recovery-browser.test.mjs": {"tier": "browser", "groups": ["workflow"], "sources": ["css/components/dialog-style-1.css"]},
     "tests/startup-reload-app-browser.test.mjs": {"tier": "browser", "groups": ["workflow"], "sources": ["js/features/ui/canvas-load-state.js", "js/features/workflow/detached-workflow-view-builder.js"]},

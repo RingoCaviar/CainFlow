@@ -4,11 +4,16 @@ import sys
 import time
 import unittest
 
+live = False
+
 
 class TimedResult(unittest.TextTestResult):
     def startTest(self, test):
+        if live:
+            print('@@cainflow ' + json.dumps(dict(start=test.id())), file=sys.stderr, flush=True)
         self.started = time.perf_counter()
         self.before = self.counts()
+        self.error_counts = (len(self.errors), len(self.failures))
         super().startTest(test)
 
     def counts(self):
@@ -24,11 +29,23 @@ class TimedResult(unittest.TextTestResult):
         module = test.__class__.__module__
         record = dict(file=module.replace(".", "/") + ".py", name=test.id(),
                       kind="用例", ms=elapsed, status=status)
-        print(json.dumps(record), file=output, flush=True)
+        if live:
+            for failures, count in zip((self.errors, self.failures), self.error_counts):
+                if len(failures) > count:
+                    record['error'] = failures[-1][1][-4000:]
+            print('@@cainflow ' + json.dumps(record), file=sys.stderr, flush=True)
+        else:
+            print(json.dumps(record), file=output, flush=True)
         super().stopTest(test)
 
 
 if __name__ == "__main__":
-    with open(sys.argv.pop(1), "w", encoding="utf-8") as output:
+    destination = sys.argv.pop(1)
+    live = destination == '--live'
+    if live:
         unittest.main(module=None, testRunner=unittest.TextTestRunner(
             verbosity=0, resultclass=TimedResult))
+    else:
+        with open(destination, "w", encoding="utf-8") as output:
+            unittest.main(module=None, testRunner=unittest.TextTestRunner(
+                verbosity=0, resultclass=TimedResult))
