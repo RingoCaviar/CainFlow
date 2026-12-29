@@ -251,9 +251,10 @@ export class DocumentStorage {
             try {
                 response = await fetch(`/api/storage/documents/${encodeURIComponent(name)}`, options);
             } catch (error) {
-                // Other fetch consumers also share the browser quota. A PUT of
-                // this same snapshot is idempotent; retry without keepalive.
-                if (!keepalive || !(error instanceof TypeError)) throw error;
+                // Retry a dropped snapshot PUT once, including large polling logs.
+                // Disable keepalive on retry in case the shared quota was exhausted.
+                // For revision-checked writes keep only the existing quota fallback.
+                if (!(error instanceof TypeError) || (!keepalive && expectedUpdatedAt !== undefined)) throw error;
                 if (!isCurrent()) throw new Error('请求所属会话已变化');
                 response = await fetch(`/api/storage/documents/${encodeURIComponent(name)}`, { ...options, keepalive: false });
             }

@@ -13,7 +13,7 @@ from backend.services.proxy_service import handle_proxy_request
 class ProxyHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
     # Static modules and styles already carry Content-Length. Let the browser
     # reuse their connections instead of opening one TCP socket per asset.
-    # API helpers and streaming routes explicitly retain Connection: close.
+    # Storage JSON responses also opt in. Other APIs close by default.
     protocol_version = 'HTTP/1.1'
 
     extensions_map = {
@@ -22,6 +22,10 @@ class ProxyHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
         '.mjs': 'text/javascript',
         '.wasm': 'application/wasm',
     }
+
+    def handle_one_request(self):
+        self.request_body_consumed = False
+        super().handle_one_request()
 
     def log_message(self, format, *args):
         # Keep the terminal focused on startup/errors; request details are

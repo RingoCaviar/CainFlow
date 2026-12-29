@@ -904,7 +904,7 @@
     "tests/test_diagnostic_routes.py": {"tier": "python", "groups": ["backend"]},
     "tests/test_diagnostic_service.py": {"tier": "python", "groups": ["backend"]},
     "tests/test_file_import.py": {"tier": "python", "groups": ["desktop", "backend", "workflow"], "sources": ["backend/services/file_change_time.py", "backend/desktop.py", "backend/handler.py", "backend/routes/storage_routes.py", "backend/services/desktop_bridge.py", "backend/services/file_import.py", "backend/services/log_service.py", "backend/services/proxy_service.py", "backend/webview2_runtime.py"]},
-    "tests/test_http_server_lifecycle.py": {"tier": "python", "groups": ["backend"]},
+    "tests/test_http_server_lifecycle.py": {"tier": "python", "groups": ["backend"], "sources": ["backend/routes/storage_routes.py", "backend/services/http_helpers.py", "backend/services/log_service.py"]},
     "tests/test_subflow_blueprints.py": {"tier": "python", "groups": ["backend", "workflow"], "sources": ["backend/services/subflow_blueprint_service.py", "backend/routes/subflow_blueprint_routes.py"]},
     "tests/test_workflow_snapshots.py": {"tier": "python", "groups": ["backend", "workflow"], "sources": ["backend/services/workflow_snapshot_service.py", "backend/routes/workflow_snapshot_routes.py", "backend/services/storage_service.py"]},
     "tests/test_asset_kit.py": {"tier": "python", "groups": ["backend", "workflow"], "sources": ["backend/services/asset_kit_service.py", "backend/routes/asset_kit_routes.py", "backend/services/storage_service.py", "backend/services/file_import.py"]},

@@ -3,16 +3,25 @@ import ipaddress
 import sqlite3
 import json
 import re
+from functools import partial
 
 from backend.services.media_library import MediaLibrary
 from urllib.parse import parse_qs, unquote, urlparse
 
 from backend import config, desktop_security
 from backend.services.file_import import FileImportError, file_imports, verified_stream_range
-from backend.services.http_helpers import read_json_body, read_request_body, write_bytes, write_error, write_json
+from backend.services import http_helpers
+from backend.services.http_helpers import write_bytes, write_error
 from backend.services.storage_service import DOCUMENT_NAMES, StorageDocumentConflict, StorageError, storage_service
 from backend.services.legacy_model_access import public_session
 from backend.services.svg_image import is_svg_mime
+
+
+# Polling saves and metadata reads share HTTP/1.1 connections. File responses
+# and errors retain the default close policy.
+read_request_body = partial(http_helpers.read_request_body, require_complete=True)
+read_json_body = partial(http_helpers.read_json_body, require_complete=True)
+write_json = partial(http_helpers.write_json, keep_alive=True)
 
 
 def _document_name(path):
@@ -290,6 +299,9 @@ def handle_put(handler):
             return True
     except StorageDocumentConflict as error:
         write_error(handler, 409, str(error))
+        return True
+    except ValueError:
+        write_error(handler, 400, 'Invalid storage request body')
         return True
     except StorageError as error:
         write_error(handler, 400, str(error))

@@ -69,7 +69,6 @@ def start_request_log(handler):
     )
     started_at = datetime.now().astimezone()
     context = {
-        'finalized': False,
         'start_perf': time.perf_counter(),
         'startedAt': started_at.isoformat(timespec='milliseconds'),
         'startedAtMs': int(started_at.timestamp() * 1000),
@@ -160,10 +159,11 @@ def set_error_data(handler, message, detail=None, exception=None, category=None)
 
 def finalize_request_log(handler):
     context = get_request_log(handler)
-    if not context or context.get('finalized'):
+    if not context:
         return
 
-    context['finalized'] = True
+    # Finalize once without retaining the response on an idle HTTP connection.
+    setattr(handler, _REQUEST_CONTEXT_ATTR, None)
     finished_at = datetime.now().astimezone()
     duration_ms = int((time.perf_counter() - context['start_perf']) * 1000)
     payload = {
