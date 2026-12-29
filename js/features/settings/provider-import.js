@@ -1,5 +1,6 @@
 import { getModelProviderIds, normalizeProviderType } from '../execution/provider-request-utils.js';
-import { commitCutover, previewCutover } from './model-cutover.js';
+import { providerConnection } from '../execution/provider-access.js';
+import { commitCutover, migrationCatalogVersion, previewCutover } from './model-cutover.js';
 import { createHttpBridge, preflightModelMigration, protocolCatalog } from '../model-api/index.js';
 
 const chat = new Map([['openai', 'openai-chat'], ['responses', 'openai-responses'], ['google', 'google-generate-content']]);
@@ -121,14 +122,17 @@ export async function importProviderSession(storage, key, listUrl, bridge = crea
         return row.providerModelId && definition && definition.version !== row.protocolVersion &&
             !data.modelMigration?.repairs?.some(r => r.providerId === row.providerId && localFailures.has(r.code));
     }).map(row => row.providerId));
+    const retry = new Set(providers.filter(site => (site.apikey || migrationCatalogVersion(site)) &&
+        data.modelMigration?.repairs?.some(r => r.providerId === site.id && r.code === 'credential_required'))
+        .map(site => site.id));
     // A supplier can fetch its first model before it owns any rows.
     if (!rows.length && !imported) {
         for (const site of providers) {
             if (site.id && site.apikey && !site.modelAccess) refresh.add(site.id);
         }
     }
-    if (!rows.length && !refresh.size && !suspended.size) return;
-    if (!removed && !suspended.size && !refresh.size && owned.every(row => row.providerModelId) && (imported || owned.length)) return;
+    if (!retry.size && !refresh.size && !suspended.size &&
+        (!rows.length || (!removed && owned.every(row => row.providerModelId) && (imported || owned.length)))) return;
     const original = { models: owned, providers };
     // A submitted job owns its existing grant. Defer only that site's authorization.
     const protectedSites = new Set();
@@ -147,6 +151,8 @@ export async function importProviderSession(storage, key, listUrl, bridge = crea
     if (preflight.status === 'paused') throw new Error('无法读取旧配置，已停止导入');
     const split = splitProviderModels(owned, providers);
     for (const entry of split.mapping) refresh.add(entry.providerId);
+    let changed = !imported || removed || refresh.size > 0;
+    for (const id of retry) if (!protectedSites.has(id)) refresh.add(id);
     if (imported && !refresh.size && !removed) return;
     const { models, repairs } = split;
     const owners = new Map(models.map(row => [row.id, row.providerId]));
@@ -163,10 +169,10 @@ export async function importProviderSession(storage, key, listUrl, bridge = crea
             repairs.push({ providerId: site.id, code: 'pending_authorization' });
             continue;
         }
+        const version = migrationCatalogVersion(site);
         try {
             if (!validEndpoint(site)) throw new Error('invalid_target');
-            const catalog = site.modelAccess?.targets?.find(target => target.operation === 'models');
-            if (!site.apikey && (!Number.isSafeInteger(catalog?.version) || catalog.version <= 0)) {
+            if (!site.apikey && (!Number.isSafeInteger(version) || version <= 0)) {
                 throw new Error('credential_required');
             }
             const plan = previewCutover(next, listUrl, site.id);
@@ -176,14 +182,27 @@ export async function importProviderSession(storage, key, listUrl, bridge = crea
                 throw new Error('invalid_target');
             }
             await commitCutover(next, plan, bridge, () => true, '', { guided: true, atomic: true });
+            changed = true;
         } catch (error) {
             // A broken bridge or database is not evidence that a particular user's key is bad.
             if (!localFailures.has(error.message)) throw error;
             repairs.push({ providerId: site.id, code: error.message === 'invalid_target' ? 'invalid_target' : 'credential_required' });
             const provider = next.providers.find(p => p.id === site.id);
-            if (provider.modelAccess) provider.modelAccess = { targets: [] };
+            if (error.message === 'invalid_target') changed = true;
+            if (provider.modelAccess) {
+                // Keep only the version for a later local read. No target is usable until
+                // the backend verifies the current grant, provider, URL and protocol again.
+                const previous = provider.modelAccess;
+                provider.modelAccess = { targets: [] };
+                if (error.message === 'protection_failed' && version) {
+                    provider.modelAccess.retryCatalogVersion = version;
+                    provider.modelAccess.connection = providerConnection(site);
+                }
+                if (previous.targets?.length || previous.retryCatalogVersion !== provider.modelAccess.retryCatalogVersion) changed = true;
+            }
         }
     }
+    if (!changed) return;
     next.modelMigration = { ...next.modelMigration, schemaVersion: 1, backup: data.modelMigration?.backup || preflight.snapshot,
         providerImport: { version: 1, mapping }, repairs: [...new Map(repairs.map(item => [JSON.stringify(item), item])).values()] };
     if (storage.getItem(key) !== raw) throw new Error('导入期间配置已变化');

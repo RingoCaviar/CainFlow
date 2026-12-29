@@ -189,6 +189,13 @@ export function previewCutover(state, listUrl, providerId = '', restore = false,
     return plan;
 }
 
+export function migrationCatalogVersion(provider) {
+    const access = provider.modelAccess;
+    const catalog = access?.targets?.find(t => t.operation === 'models');
+    if (catalog) return catalog.version;
+    if (access?.connection === providerConnection(provider)) return access.retryCatalogVersion;
+}
+
 export async function commitCutover(state, plan, bridge, save, replacement = '', { guided = false, atomic = false } = {}) {
     const before = source(state);
     const preview = plans.get(plan);
@@ -199,12 +206,12 @@ export async function commitCutover(state, plan, bridge, save, replacement = '',
     const { models, repairs } = structuredClone(plan);
     for (const batch of plan.batches) {
         const provider = providers.find(p => p.id === batch.providerId);
-        const catalog = provider.modelAccess?.targets?.find(t => t.operation === 'models');
-        const reuse = guided && !replacement && catalog && !provider.apikey;
+        const version = migrationCatalogVersion(provider);
+        const reuse = guided && !replacement && version !== undefined && !provider.apikey;
         const sessionId = guided && atomic ? crypto.randomUUID() : undefined;
         const { result, error } = await bridge({ action: 'stageMigration', data: { ...batch,
             ...(guided ? { strict: true, sessionId } : {}),
-            ...(reuse ? { confirmedCatalogVersion: catalog.version } : {}),
+            ...(reuse ? { confirmedCatalogVersion: version } : {}),
             secret: replacement || provider.apikey || '', replace: !!replacement } });
         if (guided && error) throw new Error(error.code);
         if (error?.code === 'reauthorization_required' && provider.modelAccess) {

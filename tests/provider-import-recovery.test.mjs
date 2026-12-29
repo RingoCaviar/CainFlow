@@ -137,6 +137,55 @@ test('neither unique display names nor surviving provider order can replace a lo
     for (const node of resolved.nodes) assert.ok(getNodeModelConfigurationIssue({ state, node }));
 });
 
+test('upgrade retries legacy references and protected catalogs after a temporary read failure', {
+    skip: process.platform !== 'win32', timeout: 60000
+}, async t => {
+    const app = await startCainflowServer();
+    t.after(() => app.stop());
+    const url = app.baseUrl + '/api/storage/documents/session';
+    const read = async () => (await (await fetch(url)).json()).value;
+    const save = async value => assert.ok((await fetch(url, { method: 'PUT',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }) })).ok);
+    const bridge = createHttpBridge((path, init) => fetch(app.baseUrl + path,
+        { ...init, headers: { ...init.headers, Origin: app.baseUrl } }));
+    const endpoint = 'https://example.invalid';
+    const state = { providers: [provider('protected', endpoint), provider('revoked', endpoint)],
+        models: [model('old', 'protected', 'revoked')] };
+    await commitCutover(state, previewCutover(state, list), bridge, () => true);
+    const catalog = state.providers[1].modelAccess.targets.find(t => t.operation === 'models');
+    state.providers.push(provider('legacy', endpoint));
+    state.models.push(model('other', 'legacy'));
+    await save(state);
+    async function startup(stage) {
+        let raw = JSON.stringify(await read());
+        await importProviderSession({ getItem: () => raw, setItem: (_, value) => { raw = value; },
+            waitForKey: () => save(JSON.parse(raw)) }, 'session', list, stage);
+        return read();
+    }
+    const failed = await startup(async () => ({ error: { code: 'protection_failed' } }));
+    assert.equal(failed.modelMigration.repairs.filter(r => r.code === 'credential_required').length, 3);
+    assert.ok(failed.providers.every(p => !p.modelAccess?.targets.length));
+    const changed = structuredClone(failed);
+    changed.providers = [changed.providers[0]];
+    changed.providers[0].endpoint = 'https://other.invalid';
+    changed.models = changed.models.filter(m => m.providerId === 'protected');
+    await importProviderSession({ getItem: () => JSON.stringify(changed), setItem: assert.fail }, 'session', list, assert.fail);
+    const revoked = await bridge({ action: 'revoke', data: { deploymentId: catalog.deploymentId,
+        endpointId: catalog.endpointId, expected: catalog.version } });
+    assert.equal(revoked.result.authorized, false);
+    await app.restart();
+    const restored = await startup(bridge);
+    assert.deepEqual(restored.modelMigration.repairs.filter(r => r.code === 'credential_required')
+        .map(r => r.providerId), ['revoked']);
+    assert.deepEqual(restored.providers.find(p => p.id === 'revoked').modelAccess, { targets: [] });
+    for (const site of restored.providers.filter(p => p.id !== 'revoked')) {
+        assert.ok(site.modelAccess.targets.some(t => t.operation === 'models'));
+        assert.ok(restored.models.find(m => m.providerId === site.id).modelApi.bindings[site.id].authorization.targets.length);
+    }
+    assert.doesNotMatch(JSON.stringify(restored), /fixture-|cf-local-ref-/);
+    await startup(assert.fail);
+});
+
 test('mixed upgraded database survives interruption, isolated credential damage and repeated startup', {
     skip: process.platform !== 'win32', timeout: 60000
 }, async t => {
