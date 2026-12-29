@@ -1,4 +1,5 @@
 import { getVideoResultSource } from '../media/video/video-result-persistence.js';
+import { createVideoResultPlayer } from '../media/video/video-result-player.js';
 import { originalPicker } from '../workflow/web-original-files.js';
 import { focusImagePromptSource, readImagePromptSource } from '../../nodes/image-prompt-source.js';
 import { setNodeMovableControlRoots } from '../../nodes/node-controls.js';
@@ -1352,12 +1353,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const placeholder = documentRef.createElement('div'); placeholder.className = 'image-first-placeholder';
         if (video) {
             result.className = 'node-video-result-field';
-            const player = documentRef.createElement('video');
-            player.controls = true;
-            player.playsInline = true;
-            player.preload = 'metadata';
-            player.setAttribute('aria-label', '生成的视频');
-            result.append(player);
+            const player = createVideoResultPlayer(result, surfaces);
             body.append(placeholder, result);
             const task = form.querySelector('.node-video-task-section');
             settingsPopup.append(task);

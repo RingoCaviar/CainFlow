@@ -17,6 +17,27 @@ def make_handler(client='127.0.0.1', origin='http://127.0.0.1:8767'):
 
 
 class StorageRouteSecurityTests(unittest.TestCase):
+    def test_video_assets_support_seeking_without_changing_full_reads(self):
+        for requested, status, content_range, body in [
+            ('', 200, None, b'abcdef'),
+            ('bytes=0-', 206, 'bytes 0-5/6', b'abcdef'),
+            ('bytes=2-4', 206, 'bytes 2-4/6', b'cde'),
+            ('bytes=-2', 206, 'bytes 4-5/6', b'ef'),
+            ('bytes=6-', 416, 'bytes */6', b''),
+            ('bytes=3-2', 416, 'bytes */6', b''),
+        ]:
+            handler = make_handler()
+            handler.headers['Range'] = requested
+            asset = ({'size_bytes': 6, 'mime_type': 'video/webm'}, b'abcdef')
+            with self.subTest(requested=requested), mock.patch.object(storage_routes.storage_service, 'get_asset', return_value=asset), \
+                    mock.patch.object(storage_routes, 'write_bytes') as send:
+                storage_routes._write_asset(handler, '/api/storage/assets/media%3Amovie')
+                self.assertEqual(send.call_args.args[1], body)
+                self.assertEqual(send.call_args.kwargs['status'], status)
+                self.assertEqual(send.call_args.kwargs['headers'].get('Content-Range'), content_range)
+                if status != 416:
+                    self.assertEqual(send.call_args.kwargs['headers']['Accept-Ranges'], 'bytes')
+
     def test_asset_head_checks_readable_file_with_the_same_desktop_and_origin_guards(self):
         def probe(*, cookie='', origin='', client='127.0.0.1'):
             handler = ProxyHTTPRequestHandler.__new__(ProxyHTTPRequestHandler)

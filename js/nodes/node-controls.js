@@ -37,7 +37,7 @@ export function collectNodeControls(roots, selector) {
 export function setNodeRunningLock(node, locked) {
     if (!node?.el) return;
     node.el.classList.toggle('running-locked', locked);
-    const selector = 'input, select, textarea, button:not(.node-run-cancel-btn, [data-parameter-group-toggle], [data-node-read-action])';
+    const selector = 'input:not([data-node-read-action]), select, textarea, button:not(.node-run-cancel-btn, [data-parameter-group-toggle], [data-node-read-action])';
     for (const control of collectNodeControls(getNodeControlRoots(node), selector)) {
         if (node.type === 'ECommerceImageSet' && control.closest('.commerce-image-set-settings, .commerce-image-set-footer')) continue;
         if (locked) {

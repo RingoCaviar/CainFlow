@@ -60,6 +60,21 @@ def _image_headers(mime):
     }
 
 
+def _byte_range(handler, size):
+    """Resolve a single media range, including open-ended and suffix requests."""
+    header = handler.headers.get('Range')
+    if not header:
+        return 0, size - 1, 200
+    match = re.fullmatch(r'bytes=(\d{0,20})-(\d{0,20})', header)
+    if match and size and (match[1] or match[2]):
+        first = int(match[1]) if match[1] else max(0, size - int(match[2]))
+        last = min(size - 1, int(match[2])) if match[1] and match[2] else size - 1
+        if first <= last:
+            return first, last, 206
+    write_bytes(handler, b'', status=416, headers={'Content-Range': f'bytes */{size}', 'Cache-Control': 'no-store'})
+    return None
+
+
 def _write_asset(handler, path, *, read_body=True):
     result = storage_service.get_asset(_asset_key(path), read_body=read_body)
     if not result:
@@ -67,11 +82,22 @@ def _write_asset(handler, path, *, read_body=True):
         return
     info, body = result
     headers = {'X-CainFlow-Asset-Size': str(info['size_bytes']), **_image_headers(info['mime_type'])}
+    status = 200
+    if info['mime_type'].startswith('video/'):
+        headers['Accept-Ranges'] = 'bytes'
+        if read_body:
+            requested = _byte_range(handler, len(body))
+            if requested is None:
+                return
+            first, last, status = requested
+            if status == 206:
+                headers['Content-Range'] = f'bytes {first}-{last}/{len(body)}'
+                body = body[first:last + 1]
     if read_body:
         headers['Cache-Control'] = 'private, max-age=31536000, immutable'
     else:
         headers.update({'Cache-Control': 'no-store', 'Content-Length': str(info['size_bytes'])})
-    write_bytes(handler, body, content_type=info['mime_type'], headers=headers)
+    write_bytes(handler, body, status=status, content_type=info['mime_type'], headers=headers)
 
 
 def handle_asset_head(handler):
@@ -84,17 +110,10 @@ def _write_original_file(handler, scope, version):
     block_digests = bytearray()
     with file_imports().open_content(*scope, version=version, block_digests=block_digests) as (source, info):
         size = info['size']
-        first, last, status = 0, size - 1, 200
-        range_header = handler.headers.get('Range')
-        if range_header:
-            match = re.fullmatch(r'bytes=(\d{0,20})-(\d{0,20})', range_header)
-            if match and size and (match[1] or match[2]):
-                first = int(match[1]) if match[1] else max(0, size - int(match[2]))
-                last = min(size - 1, int(match[2])) if match[1] and match[2] else size - 1
-            if not match or not (match[1] or match[2]) or first > last or first >= size:
-                write_bytes(handler, b'', status=416, headers={'Content-Range': f'bytes */{size}', 'Cache-Control': 'no-store'})
-                return
-            status = 206
+        requested = _byte_range(handler, size)
+        if requested is None:
+            return
+        first, last, status = requested
         handler.send_response(status)
         handler.send_header('Content-Type', info['mime'] if info['kind'] in ('image', 'video', 'audio') else 'application/octet-stream')
         handler.send_header('Content-Length', str(last - first + 1))

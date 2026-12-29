@@ -49,6 +49,7 @@ export async function checkDurationRejection(app, fixture, request) {
     await app.evaluate(runWorkflowShortcut);
     await verifyPlayback(app);
     await app.waitFor('document.querySelector("#btn-stop").disabled');
+    await checkPlaybackControls(app);
     assert.equal(request().duration, 5);
     fixture.rejection = durationRejection;
     await setVideoParameters(app, { duration: '30' });
@@ -164,10 +165,54 @@ export async function checkVideoPreview(app, expected) {
     await app.evaluate("document.querySelector('button[data-close-request-body-preview]').click()");
 }
 
+async function checkPlaybackControls(app) {
+    await app.waitFor("Number.isFinite(document.querySelector('#movie video').duration)");
+    const controls = await app.evaluate(`(async () => {
+        const root = document.querySelector('#movie .node-video-result-field');
+        const v = root.querySelector('video');
+        const button = action => root.querySelector('[data-playback=' + action + ']');
+        if (!v.paused) button('play').click();
+        button('mute').click();
+        button('speed').click();
+        button('loop').click();
+        const slider = root.querySelector('.video-scrubber input');
+        slider.value = '500';
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+        if (v.seeking) await new Promise(resolve => v.addEventListener('seeked', resolve, { once: true }));
+        const result = [v.controls, v.paused, v.muted, v.playbackRate, v.loop,
+            Math.abs(v.currentTime - v.duration / 2) < .04, !slider.disabled && slider.checkVisibility(),
+            root.querySelector('.video-transport').scrollWidth <= root.querySelector('.video-transport').clientWidth];
+        button('loop').click();
+        button('mute').click();
+        v.playbackRate = 1;
+        return result;
+    })()`);
+    assert.deepEqual(controls, [false, true, true, 1.25, true, true, true, true]);
+    // WebViews can advertise fullscreen support and still reject the request.
+    const player = "document.querySelector('#movie .node-video-result-field')";
+    await app.evaluate(`(() => {
+        const root = ${player};
+        root.requestFullscreen = async () => { throw new TypeError('not granted'); };
+        root.querySelector('[data-playback=full]').click();
+        delete root.requestFullscreen;
+    })()`);
+    await app.waitFor(player + ".matches(':popover-open')");
+    assert.equal(await app.evaluate(`${player}.offsetWidth === innerWidth && ${player}.offsetHeight === innerHeight`), true);
+    for (const type of ['keyDown', 'keyUp']) {
+        await app.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    }
+    await app.waitFor('!' + player + ".matches(':popover-open')");
+}
+
 export async function verifyPlayback(app, selector = '#movie video') {
     await app.waitFor(`document.querySelector('${selector}')?.readyState >= 2`, 12000);
     const playback = await app.send('Runtime.evaluate', {
-        expression: `document.querySelector('${selector}').play()`, userGesture: true, awaitPromise: true
+        expression: selector === '#movie video'
+            ? `(() => {
+                const v = document.querySelector('#movie video');
+                if (v.paused) document.querySelector('#movie [data-playback=play]').click();
+            })()`
+            : `document.querySelector('${selector}').play()`, userGesture: true, awaitPromise: true
     });
     assert.ok(!playback.exceptionDetails, playback.exceptionDetails?.exception?.description);
     await app.waitFor(`document.querySelector('${selector}').currentTime > 0`);
