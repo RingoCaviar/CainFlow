@@ -207,7 +207,7 @@ export function createWebWorkflows(documents) {
         }),
         deleteWorkflowFile: (name, id) => update(async (catalogue, store) => {
             const entry = find(catalogue, name);
-            requireState(entry && entry.workflowId === id, '工作流已变化，请刷新列表');
+            requireState(entry && entry.workflowId === id, '工作流已更换或移除，未执行删除。请刷新网页，核对工作流后再删除。');
             await access.guardRemoval(store, id);
             store.delete(graphKey(id));
             ownership.remove(store, id);

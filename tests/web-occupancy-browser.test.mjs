@@ -136,6 +136,8 @@ test('Web transactions reject a different owner, stale revisions and a replaced 
             const next = { ...graph, mediaOwnershipRevision: 2 };
             const write = async (service, data = next, checks = options) =>
                 (await service.saveWorkflowToFile('Fence', data, checks)).status;
+            const stale = await editor.deleteWorkflowFile('Fence', 'old-id');
+            if (stale.status !== 409 || !stale.message.includes('刷新网页')) throw Error('Missing delete protection');
             const foreign = await write(viewer);
             const remove = (await viewer.deleteWorkflowFile('Fence', id)).status;
             const epoch = await write(editor, { ...next, mediaOwnershipStorageEpoch: 'changed' },
@@ -150,33 +152,66 @@ test('Web transactions reject a different owner, stale revisions and a replaced 
     });
 });
 
-test('a never-published Web recovery draft can be copied without overwriting its namesake', async () => {
-    await withSite('/', async app => {
-        const { evaluate, waitFor, send, click } = app;
-        await create(app);
-        await evaluate(`(async () => {
-            const data = await files.loadWorkflowFromFile('Shared');
-            data.workflowId = crypto.randomUUID();
-            delete data.mediaOwnershipRevision;
-            delete data.mediaOwnershipStorageEpoch;
-            data.nodes[0].text = 'recovered';
-            const key = 'recovery:' + data.workflowId + ':old';
-            const tx = documents.openTransaction('readwrite');
-            tx.objectStore('documents').put({ version: 1, owner: 'old', key, updatedAt: Date.now(),
-                workflowId: data.workflowId, name: 'Shared', dirty: true, data }, key);
-            await new Promise(resolve => tx.oncomplete = resolve);
-        })()`);
-        await send('Page.reload');
-        await waitFor('!window.files && window.__cainflowAppReady && ' + notice + '?.open');
-        await click('#web-workflow-notice [data-action=copy]');
-        await waitFor('!' + notice + '.open || ' + notice + '.innerText.includes("操作未完成")');
-        assert.equal(await evaluate(notice + '.open'), false, await evaluate(notice + '.innerText'));
-        assert.deepEqual(await evaluate(`(async () => {
-            const { createWebWorkflows } = await import('./js/services/web-workflows.js');
-            const { openWebDocuments } = await import('./js/services/web-documents.js');
-            const { workflowServices } = createWebWorkflows(await openWebDocuments(__cainflowRuntime.siteId));
-            return Promise.all(['Shared', 'Shared 副本'].map(async name =>
-                (await workflowServices.loadWorkflowFromFile(name)).nodes[0].text));
-        })()`), ['committed', 'recovered']);
+for (const source of ['recovery', 'session']) {
+    test(`a never-published Web draft from ${source} can be copied and its saved namesake deleted after reload`, async () => {
+        await withSite('/', async app => {
+            const { evaluate, waitFor, send, click } = app;
+            await create(app);
+            await evaluate(`(async () => {
+                const data = await files.loadWorkflowFromFile('Shared');
+                data.workflowId = crypto.randomUUID();
+                delete data.mediaOwnershipRevision;
+                delete data.mediaOwnershipStorageEpoch;
+                data.nodes[0].text = 'recovered';
+                const key = 'recovery:' + data.workflowId + ':old';
+                // Older first runs also wrote the unpublished ID into the session on pagehide.
+                const put = IDBObjectStore.prototype.put;
+                IDBObjectStore.prototype.put = function(record, name) {
+                    if (name === 'session') {
+                        record.value.activeWorkflowId = data.workflowId;
+                        Object.assign(record.value.workflowTabs[0], {
+                            workflowId: data.workflowId, data, dirty: ${source === 'session'}, recoveryOwner: 'old'
+                        });
+                    }
+                    return put.apply(this, arguments);
+                };
+                const session = await documents.read('session');
+                await documents.write('session', session.value, { isCurrent: () => true });
+                if (${source === 'session'}) return;
+                const tx = documents.openTransaction('readwrite');
+                tx.objectStore('documents').put({ version: 1, owner: 'old', key, updatedAt: Date.now(),
+                    workflowId: data.workflowId, name: 'Shared', dirty: true, data }, key);
+                await new Promise(resolve => tx.oncomplete = resolve);
+            })()`);
+            await send('Page.reload');
+            await waitFor('!window.files && window.__cainflowAppReady && ' + notice + '?.open');
+            await click('#web-workflow-notice [data-action=copy]');
+            await waitFor('!' + notice + '.open || ' + notice + '.innerText.includes("操作未完成")');
+            assert.equal(await evaluate(notice + '.open'), false, await evaluate(notice + '.innerText'));
+            assert.deepEqual(await evaluate(`(async () => {
+                const { createWebWorkflows } = await import('./js/services/web-workflows.js');
+                const { openWebDocuments } = await import('./js/services/web-documents.js');
+                const { workflowServices } = createWebWorkflows(await openWebDocuments(__cainflowRuntime.siteId));
+                return Promise.all(['Shared', 'Shared 副本'].map(async name =>
+                    (await workflowServices.loadWorkflowFromFile(name)).nodes[0].text));
+            })()`), ['committed', 'recovered']);
+            await click('#btn-toggle-workflow');
+            const row = '.workflow-item[data-name="Shared"]';
+            await waitFor(`document.querySelector('${row}')`);
+            await click(row + ' .workflow-item-more');
+            await click('#menu-delete-workflow');
+            const confirm = '#workflow-delete-dialog:not(.hidden) [data-dialog-style-1-action="confirm"]';
+            await waitFor(`document.querySelector('${confirm}')?.checkVisibility()`);
+            await click(confirm);
+            await waitFor(`!document.querySelector('${confirm}') && !document.body.inert`);
+            assert.equal(await evaluate(`!!document.querySelector('${row}')`), false,
+                await evaluate("document.getElementById('toast-container').textContent"));
+            const origin = await evaluate('performance.timeOrigin');
+            await send('Page.reload');
+            await waitFor(`performance.timeOrigin !== ${origin} && window.__cainflowAppReady`);
+            await click('#btn-toggle-workflow');
+            await waitFor(`document.querySelector('.workflow-item[data-name="Shared 副本"]')`);
+            assert.equal(await evaluate(`!!document.querySelector('${row}')`), false);
+        });
     });
-});
+}

@@ -113,9 +113,28 @@ export function createWebWorkflowAccess({ inspect, transact, read, readGraph, do
         // Session tabs hold the workspace layout, not the canonical documents.
         // Never queue a previous page's uncommitted edits for automatic saving.
         const session = record.value;
-        const { drafts, entries, storageEpoch } = await inspect(async ({ entries, storageEpoch }, store) => {
-            for (const tab of session?.workflowTabs || []) {
-                const entry = entries.find(item => item.workflowId === tab.workflowId);
+        const tabs = session?.workflowTabs || [];
+        const mode = tabs.some(tab => tab.dirty) ? 'readwrite' : 'readonly';
+        const { drafts, entries, storageEpoch } = await transact(mode, async ({ entries, storageEpoch }, store) => {
+            for (const tab of tabs) {
+                let entry = entries.find(item => item.workflowId === tab.workflowId);
+                // Older first runs cached an unpublished ID under the saved name.
+                // Reconcile only at startup, before the user selects a delete target.
+                if (!entry && tab.workflowId && tab.data?.workflowId === tab.workflowId) {
+                    entry = entries.find(item => item.name === tab.name);
+                    if (!entry || tabs.some(other => other.workflowId === entry.workflowId)) continue;
+                    if (tab.dirty) {
+                        const owner = tab.recoveryOwner || 'session';
+                        const key = draftKey(tab.workflowId, owner);
+                        if (!await read(store, key)) {
+                            store.add({ ...tab, version: 1, owner, key, updatedAt: record.updatedAt }, key);
+                        }
+                    }
+                    if (session.activeWorkflowId === tab.workflowId) session.activeWorkflowId = entry.workflowId;
+                    tab.workflowId = entry.workflowId;
+                    tab.dirty = false;
+                    delete tab.recoveryOwner;
+                }
                 if (!entry) continue;
                 const saved = await readGraph(store, entry, storageEpoch);
                 if (tab.dirty && !tab.recoveryOwner) recovery.push({ ...tab, updatedAt: record.updatedAt });
