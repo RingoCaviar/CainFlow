@@ -5,7 +5,7 @@ import {
     imageRecoveryMessage, imageTarget, imageTargetLabel, isImageReasonCode, needsNewGeneration
 } from './image-recovery.js';
 import { confirmAction } from '../ui/app-dialogs.js';
-import { aggregateMediaResult, protocolCatalog, videoParameterHint } from '../model-api/index.js';
+import { aggregateMediaResult, protocolCatalog, videoParameterHint, videoRejectionDetails } from '../model-api/index.js';
 import { recordModelDelivery } from './model-runtime.js';
 import { resetImageDeliveries, retainImageSave, resumeImageDelivery } from './image-delivery.js';
 import { setNodeRunningLock } from '../../nodes/node-controls.js';
@@ -97,7 +97,7 @@ function originalVideoFailure(error, status) {
     const hint = videoParameterHint(error);
     if (hint) return hint;
     if (error?.videoTaskFailed) return '供应商未能完成视频生成，请查看原任务的失败原因。';
-    if (status === 400 || status === 422) return '供应商拒绝了视频请求，请核对模型支持的时长、比例、分辨率和参考素材。';
+    if (status === 400 || status === 422) return `供应商返回 HTTP ${status}，没有可显示的错误说明。`;
     if (status) return `视频请求失败（HTTP ${status}），请检查供应商连接和任务状态。`;
     return '视频生成失败，未收到具体原因。请检查模型参数和供应商连接。';
 }
@@ -337,12 +337,15 @@ export function createWorkflowRunnerApi({
     }
 
     function getNodeFailureLog(node, error) {
-        if (!error?.fileImportFailure && hasOriginalFileInput(node, state)) {
+        const original = !error?.fileImportFailure && hasOriginalFileInput(node, state);
+        const rejection = node.type === 'VideoGenerate' && (videoRejectionDetails(error) || videoRejectionDetails(error?.cause));
+        if (rejection || original) {
             const code = error?.serverResponse?.status ?? error?.status ?? error?.cause?.status;
             const status = Number.isInteger(code) && code >= 400 && code <= 599 ? code : undefined;
             return {
-                message: node.type === 'VideoGenerate' ? originalVideoFailure(error, status) : '处理原文件输入失败，请检查下游节点配置。',
-                details: { nodeId: node.id, inputSource: '文件导入', status },
+                message: rejection ? error.message : node.type === 'VideoGenerate'
+                    ? originalVideoFailure(error, status) : '处理原文件输入失败，请检查下游节点配置。',
+                details: { nodeId: node.id, ...(original && { inputSource: '文件导入' }), status, ...rejection },
                 userFacing: null
             };
         }

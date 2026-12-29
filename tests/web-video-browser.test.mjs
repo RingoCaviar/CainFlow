@@ -93,7 +93,11 @@ async function startSite(t, app, template) {
             const chunks = [];
             for await (const chunk of req) chunks.push(chunk);
             mode.body = JSON.parse(Buffer.concat(chunks));
-            if (mode.rejection) return res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify(mode.rejection));
+            if (mode.rejection) {
+                const { error } = mode.rejection;
+                return res.writeHead(400, { 'content-type': 'application/json' })
+                    .end(JSON.stringify({ error: { ...error, message: error.message + ' echoed ' + key } }));
+            }
         }
         if (template?.protocolId === 'openlux-seedance' && req.method === 'GET') {
             return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({

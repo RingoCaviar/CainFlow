@@ -1,5 +1,7 @@
 import { readGrant, rememberGrant, forgetGrant } from './web-credentials.js';
 import { TransportError } from './frames.js';
+import { protocolCatalog } from '../protocols/catalog.js';
+import { videoRejection, videoRejectionDetails } from '../responses/video-rejection.js';
 
 // A page owns its grants. Only the transport keeps the credential, never a
 // provider row, migration snapshot, preview, or diagnostics record.
@@ -129,6 +131,30 @@ function send(grant, target, url, method, body, contentType, signal) {
         method, mode: 'cors', cache: 'no-store', credentials: 'omit', redirect: 'error',
         referrerPolicy: 'no-referrer', headers, body, signal
     });
+}
+
+export async function readVideoRejection(plan, reader) {
+    if (!reader || !['create', 'poll'].includes(plan.body.operation) || protocolCatalog.get(plan.protocolId)?.task !== 'video') return;
+    const grant = grants.get(plan.providerId);
+    if (!grant || grant.version !== plan.authorizationVersion) return;
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    let length = 0, text = '';
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        length += value.byteLength;
+        if (length > 32768) return;
+        text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+    if (grants.get(plan.providerId) !== grant) return;
+    const failure = videoRejection(text);
+    const report = videoRejectionDetails(failure);
+    if (!report) return;
+    const { providerCode, parameter, requestId } = report;
+    const clean = value => value?.replaceAll(grant.secret, '[已隐藏]');
+    return new TextEncoder().encode(JSON.stringify({ error: { message: clean(failure.message),
+        code: clean(providerCode), param: clean(parameter), request_id: clean(requestId) } }));
 }
 
 export function sendAuthorizedMedia(plan, signal) {

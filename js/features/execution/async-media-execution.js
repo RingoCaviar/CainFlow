@@ -1,5 +1,5 @@
 import { createVideoReferences } from './video-references.js';
-import { protocolCatalog, videoParameterFailure } from '../model-api/index.js';
+import { protocolCatalog, videoRejection } from '../model-api/index.js';
 import { recordModelDelivery } from './model-runtime.js';
 import { buildVideoSubmission } from './media-input-plan.js';
 import { parseMediaResponse, requestMedia, checkMediaRejection, isUncertainDelivery } from './provider-access.js';
@@ -441,7 +441,7 @@ export function createAsyncMediaExecutionApi({
 
                 if (!response.ok) {
                     const t = await response.text();
-                    checkMediaRejection(modelCfg, response, t);
+                    checkMediaRejection(modelCfg, response, t, prompt);
                     addLog('warning', `视频轮询响应: ${modelCfg.name} (${attempt}/${maxAttempts})`, `服务器返回错误状态 ${response.status}`, {
                         url,
                         method: 'GET',
@@ -513,7 +513,7 @@ export function createAsyncMediaExecutionApi({
             const completedStatuses = ['completed', 'succeeded', 'success'];
             const failedStatuses = ['failed', 'error', 'cancelled', 'canceled', 'expired'];
             if (failedStatuses.includes(status)) {
-                throw videoParameterFailure(result, '视频生成失败。')
+                throw videoRejection(result, prompt)
                     ?? Object.assign(new Error(`视频生成失败，当前状态为 ${status}`), { videoTaskFailed: true });
             }
             if (completedStatuses.includes(status)) {
@@ -1303,9 +1303,9 @@ export function createAsyncMediaExecutionApi({
 
                 if (!response.ok) {
                     const raw = await response.text();
+                    checkMediaRejection(modelCfg, response, raw, prompt);
                     const t = /X-Amz-(Signature|Credential)|data:audio/i.test(raw) ? '供应商拒绝了参考素材，请核对文件格式、大小和读取权限。' : raw;
                     const errorContext = buildProviderErrorContext(apiCfg, modelCfg, url);
-                    checkMediaRejection(modelCfg, response, t);
                     const err = new Error(formatProxyErrorMessage(response.status, t, '视频创建失败', errorContext));
                     err.serverResponse = {
                         url,

@@ -36,9 +36,9 @@ export function mediaResponseFailure(error, status) {
     });
 }
 
-export function checkMediaRejection(model, response, text) {
+export function checkMediaRejection(model, response, text, prompt) {
     if (model?.providerModelId && !response.ok) {
-        throw mediaResponseFailure(mediaRejection(text, response.status, model.taskType), response.status);
+        throw mediaResponseFailure(mediaRejection(text, response.status, model.taskType, prompt), response.status);
     }
 }
 

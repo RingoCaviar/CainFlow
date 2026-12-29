@@ -127,6 +127,25 @@ function submitVideo(modelId, protocolParams, inputs = {}) {
         settings: { protocolParams } });
 }
 
+test('video rejections preserve the server reason and never expose the request or credentials', () => {
+    const message = 'Duration must be between 4 and 15 seconds for this model.';
+    for (const body of [{ error: { message, param: 'duration' } }, { message }, { error: message },
+        { detail: { message } }, { detail: [{ msg: message }] }, { data: { error: { message } } }, { msg: message },
+        { error: { message: JSON.stringify({ error: { message } }) } }]) {
+        assert.equal(mediaRejection(JSON.stringify(body), 400, 'video').message, message);
+    }
+    assert.equal(mediaRejection(message, 422, 'video').message, message);
+    assert.doesNotMatch(mediaRejection('Invalid input: original prompt text', 400, 'video', 'original prompt text').message, /original prompt text/);
+    const sensitive = mediaRejection(JSON.stringify({ error: { message: 'Invalid duration for private-frame.png. '
+        + 'https://private.invalid/?sig=test-value Bearer test-value data:image/png;base64,AA== token=test-value' },
+        request: { prompt: 'private text' } }), 400, 'video');
+    assert.match(sensitive.message, /Invalid duration/);
+    assert.doesNotMatch(sensitive.message + JSON.stringify(sensitive), /private|test-value|data:image|AA==/);
+    for (const raw of ['<html>private text</html>', '{"request":"private text"}', '{"error":{"message":"prompt: private text"}}']) {
+        assert.doesNotMatch(mediaRejection(raw, 400, 'video').message, /private text/);
+    }
+});
+
 test('video errors identify only supported parameter names without echoing original input', () => {
     const model = 'doubao-seedance-2-6-flash-261215';
     assert.equal(submitVideo(model, { duration: '30' }).duration, 30);

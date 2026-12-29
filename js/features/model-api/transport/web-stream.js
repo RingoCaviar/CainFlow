@@ -3,7 +3,7 @@ import { TransportError } from './frames.js';
 
 // A single stream owns a single reader. Reuse the HTTP/RPC framing, response
 // limits and error facts without routing browser requests through the gateway.
-export function webStream(send, chat = false) {
+export function webStream(send, chat = false, readRejection) {
     return async function open(plan, attempt) {
         let reader, pending, timeout, deadline, total;
         const controller = new AbortController();
@@ -32,9 +32,12 @@ export function webStream(send, chat = false) {
                     }, data.timeoutMs);
                     const response = await send(plan, AbortSignal.any([controller.signal, signal]));
                     reader = response.body?.getReader();
-                    // An upstream error payload can echo credentials. Expose
-                    // only the status, never its body, to rejection reporting.
-                    if (!response.ok) stop();
+                    // Only an explicitly filtered rejection may cross the credential boundary.
+                    if (!response.ok) {
+                        const safe = await readRejection?.(plan, reader).catch(() => undefined);
+                        stop();
+                        pending = safe;
+                    }
                     return { result: { status: response.status, headers: {
                         'content-type': response.ok ? response.headers.get('content-type') : null
                     } } };

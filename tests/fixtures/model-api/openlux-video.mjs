@@ -5,7 +5,8 @@ import { openParameters, originals } from '../../helpers/image-first-integrated-
 
 const seedance = '/api/v3/contents/generations/tasks';
 export const flashModel = 'doubao-seedance-2-6-flash-261215';
-const durationRejection = { error: { param: 'duration', message: 'Invalid duration for private-frame.png' } };
+const durationRejection = { error: { code: 'InvalidParameter', param: 'duration',
+    message: 'Output length is limited to 15s in first-frame mode. File: private-frame.png token=test-private' } };
 export const localOriginal = `(() => {
     const info = { id: 'a'.repeat(32), name: 'private-frame.png', kind: 'image', mime: 'image/png', version: 'v1' };
     window.__cainflowDesktop = { chooseFileImport: async () => info, setTaskbarStatus() {}, clearTaskbarStatus() {} };
@@ -39,10 +40,20 @@ export async function checkDurationRejection(app, fixture, request) {
         .map((sel,i) => i === 2 ? document.querySelector(sel).title : document.querySelector(sel).textContent)`);
     assert.equal(request()?.duration, 30, msg + ' ' + title);
     assert.ok(request().content.some(item => item.image_url?.url === originals[0]));
-    assert.match(msg, /时长/);
+    assert.ok(msg.includes('Output length is limited to 15s in first-frame mode.'), msg);
     assert.ok(title.includes(msg));
     assert.match(detail, /400/);
-    assert.doesNotMatch(msg + detail + title, /private-frame|data:image|处理原文件输入失败/);
+    assert.match(detail, /InvalidParameter/);
+    assert.match(detail, /duration/);
+    assert.match(detail, /Output length is limited to 15s/);
+    const copied = await app.evaluate(`(() => {
+        let copied = '';
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { copied = text; } } });
+        document.getElementById('btn-copy-error').click();
+        return copied;
+    })()`);
+    assert.ok(copied.includes(msg) && copied.includes(detail));
+    assert.doesNotMatch(copied + title, /private-frame|test-private|test-web-video-secret|data:image|处理原文件输入失败/);
 }
 
 export const videoCases = [

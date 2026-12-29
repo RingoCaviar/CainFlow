@@ -339,6 +339,12 @@ test('an in-flight poll interrupted by the budget reports timeout, distinct from
     })), { failureCategory: 'timeout' });
 });
 
+test('failed video polling keeps the provider explanation instead of only the task state', async () => {
+    const message = 'First frame aspect ratio is not supported in this mode.';
+    const fixture = videoFixture({ status: 'failed', pollResponse: { error: { message } } });
+    await assert.rejects(fixture.submit(), { message });
+});
+
 test('video timeout stops local polling and requires remote confirmation for the original job', async () => {
     const fixture = videoFixture({ status: 'processing', pollResponse: { url: 'https://fixture.invalid/preview' } });
     Object.assign(fixture.state, { videoRequestTimeoutEnabled: true, videoRequestTimeoutSeconds: 2 });

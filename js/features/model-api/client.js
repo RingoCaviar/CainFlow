@@ -7,7 +7,7 @@ import { TransportError } from './transport/frames.js';
 import { builtinAdapters, mappedAdapter } from './adapters/catalog.js';
 import { protocolCatalog } from './protocols/catalog.js';
 import { summarizeSearch } from './responses/search.js';
-import { videoParameterFailure } from './protocols/video-template.js';
+import { videoRejection } from './responses/video-rejection.js';
 
 export function publicRejection(body) {
     const message = body?.error?.message ?? body?.message;
@@ -17,11 +17,14 @@ export function publicRejection(body) {
         .replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
 }
 
-export function mediaRejection(text, status, task) {
+export function mediaRejection(text, status, task, prompt) {
+    if (task === 'video') {
+        const failure = videoRejection(text, prompt) ?? new Error('供应商返回 HTTP ' + status + '，没有可显示的错误说明。');
+        return Object.assign(failure, { modelApiFailure: true });
+    }
     let body;
-    try { body = JSON.parse(text); } catch { /* Never display unstructured upstream payloads. */ }
-    const failure = task === 'video' && [400, 422].includes(status) && videoParameterFailure(body, '供应商拒绝了视频参数。');
-    return Object.assign(failure || new Error(publicRejection(body) || '媒体请求失败，HTTP ' + status), { modelApiFailure: true });
+    try { body = JSON.parse(text); } catch { /* Ignore unstructured payloads. */ }
+    return Object.assign(new Error(publicRejection(body) || '媒体请求失败，HTTP ' + status), { modelApiFailure: true });
 }
 
 async function refusalReason(response) {

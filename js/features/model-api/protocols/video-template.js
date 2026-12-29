@@ -46,11 +46,6 @@ export function videoParameterHint(error) {
     return '';
 }
 
-export function videoParameterFailure(result, context) {
-    const hint = videoParameterHint(result?.error ?? result);
-    if (hint) return new VideoInputError(context + hint);
-}
-
 const present = value => value !== '' && value !== undefined && value !== null;
 function integer(value, name) {
     ensure((typeof value === 'number' || typeof value === 'string' && /^-?\d+$/.test(value))
