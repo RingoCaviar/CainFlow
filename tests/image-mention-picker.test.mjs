@@ -33,7 +33,7 @@ test('inline image mentions show a delayed thumbnail and replace only the activa
     assert.equal(result.error, undefined);
     assert.deepEqual(result.inline, { tokens: ['@图片2', '@图片2'], hitTargets: true, separateLines: true, hasAccent: true });
     assert.ok(result.hover.cancelledHover && result.hover.absentBeforeSecond && result.hover.elapsed >= 1000);
-    assert.equal(result.hover.source, 'scene-platform.png');
+    assert.equal(result.hover.source, 'reference-green.png');
     assert.deepEqual(result.replacing, { unchangedOnOpen: true, previewClosed: true, opensPicker: true, upstream: true, imageOnly: true, cancelled: true });
     assert.equal(result.searchedInPlace, true);
     assert.equal(result.changed.text, '复用 @图片2\n对比 @图片3 看细节，保留未绑定的 @图片99。');

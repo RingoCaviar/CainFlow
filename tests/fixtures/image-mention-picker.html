@@ -28,15 +28,14 @@ window.requestAnimationFrame = callback => window.setTimeout(() => callback(perf
 window.cancelAnimationFrame = id => window.clearTimeout(id);
 
 const input = document.querySelector('textarea');
-const art = '../../artifacts/prototype-image-first-canvas/assets/';
 const upstream = [
-    { id: 'product', name: '户外灯 · 正面原图', kind: 'import', previewUrl: art + 'product.png', referenceNumber: 1 },
-    { id: 'lighting', name: '站台光影', kind: 'canvas', previewUrl: art + 'scene-platform.png', referenceNumber: 2 }
+    { id: 'product', name: '户外灯 · 正面原图', kind: 'import', previewUrl: './reference-red.png', referenceNumber: 1 },
+    { id: 'lighting', name: '站台光影', kind: 'canvas', previewUrl: './reference-green.png', referenceNumber: 2 }
 ];
 const scene = [
     ...upstream,
     { id: 'snow', name: '雪地构图', kind: 'history', searchText: '户外 夜景' },
-    { id: 'close-up', name: '灯罩材质细节', kind: 'history', previewUrl: art + 'scene-detail.png' }
+    { id: 'close-up', name: '灯罩材质细节', kind: 'history', previewUrl: './reference-blue.png' }
 ];
 const extra = [{ id: 'generate', name: '产品生图', kind: 'node', description: 'ImageGenerate', sourceNodeId: 'generate' }];
 const mentions = new Map([
@@ -48,7 +47,7 @@ let replacementContext;
 input.addEventListener('input', () => inputEvents++);
 bindImageMentionPicker({
     input, getUpstream: () => upstream, getScene: () => nextScene ?? scene, getExtraChoices: () => extra,
-    readThumbnail: async item => { thumbnailReads++; return item.id === 'snow' ? art + 'scene-snow.png' : null; },
+    readThumbnail: async item => { thumbnailReads++; return item.id === 'snow' ? './reference-orange.png' : null; },
     getMention: token => mentions.get(token),
     onSelect(item, context) {
         if (context.replacing) replacementContext = { token: context.token, start: context.start, end: context.end };

@@ -5,9 +5,9 @@ import { delay, withAppBrowser, reloadAppBrowser } from './helpers/model-browser
 import { uploadImageOriginal } from './helpers/image-upload.mjs';
 
 const image = async file => (await readFile(new URL(file, import.meta.url))).toString('base64');
-const product = await image('../artifacts/prototype-image-first-canvas/assets/product.png');
-const detail = await image('../artifacts/prototype-image-first-canvas/assets/scene-detail.png');
-const background = await image('../artifacts/prototype-image-first-canvas/assets/scene-snow.png');
+const product = await image('./fixtures/reference-red.png');
+const detail = await image('./fixtures/reference-blue.png');
+const background = await image('./fixtures/reference-orange.png');
 const workflowId = 'image-mention-workflow';
 const generate = (id, title, x, y) => ({ id, type: 'ImageGenerate', apiConfigId: 'image-model', providerId: 'p', customTitle: title,
     x, y, prompt: id === 'target' ? '' : '目录样图' });
