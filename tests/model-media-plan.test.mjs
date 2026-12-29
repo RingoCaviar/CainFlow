@@ -248,6 +248,14 @@ test('storage is explicitly scoped, re-signs existing attachments and only publi
     await configureStorage(provider, { ...config, ttl: 10 });
     const next = await prepareModelFileAttachments(file, { ...options, task: 'image', protocol: 'google' });
     assert.equal(new URL(googleFileAttachmentParts(next)[0].fileData.fileUri).searchParams.get('X-Amz-Expires'), '600');
+    const model = { id: 'm', providerModelId: 'pm', providerId: provider.id, protocol: 'google',
+        protocolId: 'google', modelId: 'alias', taskType: 'image' };
+    const plan = createImageRequestPlan({ model, provider, prompt: 'hello', inputs: { fileAttachments: [file] }, settings: {} });
+    const [inline] = await plan.readAttachments({ read: async () => 'cGRm' });
+    assert.equal(inline.data, 'cGRm', 'saved canvas uses its pinned reader even with storage configured');
+    assert.equal(inline.fileUri, undefined);
+    const [linked] = await plan.readAttachments({ allowObjectStorage: true });
+    assert.equal(new URL(linked.fileUri).origin, config.endpoint);
     assert.equal(writes, 1);
     assert.equal((await prepareModelFileAttachments(file, { ...options, protocol: 'openai' }))[0].data, 'cGRm');
     objects.clear();

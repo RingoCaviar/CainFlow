@@ -215,6 +215,7 @@ export function createExecutionCoreApi({
     getImageHistorySidebarActive = () => false
 }) {
     const sceneReferenceImages = new Map();
+    const allowObjectStorage = !!windowRef?.document;
     const commerceBatches = new WeakMap();
     const commercePublications = new WeakMap();
 
@@ -2725,7 +2726,9 @@ export function createExecutionCoreApi({
                 const { protocol, asyncImage, edit: isOpenAiImageEdit, url, firstByteTimeoutMs } = requestPlan;
                 const generationCount = singleRetry ? 1 : settings.generationCount;
                 targetGenerationCount = generationCount;
-                const attachments = await requestPlan.readAttachments({ signal, fetchRef, readImage: getReferenceImageBlob });
+                const attachments = await requestPlan.readAttachments({
+                    signal, fetchRef, readImage: getReferenceImageBlob, allowObjectStorage
+                });
 
                 if (asyncImage) {
                     if (prepared) throw new Error('当前节点需要同步生图协议，请切换模型。');
@@ -3152,7 +3155,8 @@ export function createExecutionCoreApi({
 
             try {
                 const attachments = await prepareModelFileAttachments(inputs[FILE_ATTACHMENTS_PORT], {
-                    task: 'chat', provider: apiCfg, protocol: getEffectiveProtocol(modelCfg, apiCfg), imageInput: modelCfg.imageInput
+                    task: 'chat', provider: allowObjectStorage ? apiCfg : undefined,
+                    protocol: getEffectiveProtocol(modelCfg, apiCfg), imageInput: modelCfg.imageInput
                 }, { signal });
                 const chatPlan = createTextChatRequestPlan(node, inputs, [prompt, sysprompt], attachments, { modelCfg, apiCfg });
                 const { url } = chatPlan;

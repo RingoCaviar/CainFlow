@@ -85,6 +85,25 @@ test('Web runs image tools, explicit visual style extraction and product retouch
         await waitFor('document.body.innerText.includes("导入成功")');
         await evaluate('upload()');
         await waitFor('[...document.querySelectorAll(".node-import img")].some(img=>img.naturalWidth>0)');
+        await waitFor('document.querySelector("#resize-resize-preview img")?.naturalWidth > 1 && document.getElementById("resize-resize-bytes-label").offsetHeight > 0');
+        // Recalculate the same preview while its current image is still on screen.
+        await click('#resize');
+        const metadata = await evaluate(`(async () => {
+            const label = document.getElementById('resize-resize-bytes-label');
+            const scale = document.getElementById('resize-scale-percent');
+            const before = label.offsetHeight;
+            const refreshed = new Promise(resolve => {
+                const observer = new MutationObserver(() => {
+                    observer.disconnect();
+                    resolve(label.offsetHeight);
+                });
+                observer.observe(document.getElementById('resize-resize-size-label'), { childList: true });
+            });
+            scale.dispatchEvent(new Event('input', { bubbles: true }));
+            scale.dispatchEvent(new Event('change', { bubbles: true }));
+            return [before, await refreshed];
+        })()`);
+        assert.equal(metadata[1], metadata[0], 'a preview refresh must keep the file size row in the layout');
         await click('#style [data-style-preview]');
         await waitFor('!!document.querySelector("#image-parameter-panel [data-parameter-action=generate]:enabled")');
         await click('#image-parameter-panel [data-parameter-action=generate]');

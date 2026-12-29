@@ -109,7 +109,12 @@ export function buildVideoSubmission(options) {
 export async function prepareImageFiles(plan, files, provider, protocol, options) {
     const { signal, fetchRef, transport, execution } = options;
     const profile = plan.profile;
-    if (!profile.upload || !files.length) return prepareModelFileAttachments(files, { task: 'image', protocol, provider }, options);
+    if (!profile.upload || !files.length) {
+        // The saved-canvas worker has a pinned reader, but no page storage grant.
+        return prepareModelFileAttachments(files, {
+            task: 'image', protocol, provider: options.allowObjectStorage ? provider : undefined
+        }, options);
+    }
     if (protocol !== 'google') throw Error('当前协议未声明文件上传编码。');
     const result = await preparation.prepare(plan, {
         signal, execution, currentGrant: () => uploadGrant(provider, profile),

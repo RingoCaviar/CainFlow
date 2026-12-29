@@ -246,7 +246,7 @@ test('commerce, chat and video reference galleries edit their own sources withou
         await uploadImageOriginal(app, 'red', originals[0]);
         await uploadImageOriginal(app, 'blue', originals[1]);
         for (const target of ['chat-target', 'video-target']) {
-            if (target === 'chat-target') await openParameters(app, target, 'model');
+            await openParameters(app, target, 'model');
             const modelGroup = await app.evaluate(`(() => {
                 const node = document.getElementById('${target}');
                 const group = document.getElementById(node.id + '-apiconfig')?.closest('.node-model-settings[aria-labelledby]');
@@ -257,11 +257,11 @@ test('commerce, chat and video reference galleries edit their own sources withou
                     referencesOutside: !group?.contains(document.querySelector('${gallery(target)}')) };
             })()`);
             assert.deepEqual(modelGroup, { heading: '模型与供应商', headingVisible: target === 'video-target', hasPair: true, referencesOutside: true }, target);
-            if (target === 'chat-target') await key(app, 'Escape');
+            await key(app, 'Escape');
         }
 
         for (const target of targets) {
-            if (target !== 'video-target') await openParameters(app, target);
+            await openParameters(app, target);
             await waitForOrder(app, target, ['red', 'blue']);
             assert.ok(await app.evaluate(`document.querySelector('${gallery(target)}')?.checkVisibility()`));
             assert.ok(await app.evaluate(`[...document.querySelectorAll('${gallery(target)} .image-reference-thumbnail')].every(tile =>
@@ -287,6 +287,7 @@ test('commerce, chat and video reference galleries edit their own sources withou
             if (target === 'video-target') {
                 await key(app, 'Escape');
                 await app.waitFor("document.getElementById('image-parameter-panel').hidden");
+                await openParameters(app, target);
             }
             await app.evaluate(`document.querySelector('${thumbnail(target, 'blue')}').focus({preventScroll:true})`);
             await key(app, 'ArrowLeft', 'ArrowLeft', 1);

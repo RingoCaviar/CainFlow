@@ -95,7 +95,14 @@ test('nine image node types coexist with live Text, Params and Video through a c
         await app.send('Emulation.setDeviceMetricsOverride', { width: 2000, height: 1200, deviceScaleFactor: 1, mobile: false });
         const video = await recordPlayableVideo(app);
         await controlProviders(app, { video }); await upload(app);
-        assert.deepEqual(await app.evaluate("[...document.querySelectorAll('#nodes-layer>.image-first-card')].map(node=>node.id).sort()"), workflow.nodes.filter(node=>imageTypes.includes(node.type)).map(node=>node.id).sort());
+        const cards = await app.evaluate(`[...document.querySelectorAll('#nodes-layer>.image-first-card')]
+            .map(node => ({ id: node.id, video: node.matches('.node-video-generate') }))`);
+        assert.deepEqual(cards.filter(card => !card.video).map(card => card.id).sort(),
+            workflow.nodes.filter(node => imageTypes.includes(node.type)).map(node => node.id).sort());
+        assert.deepEqual(cards.filter(card => card.video).map(card => card.id), ['video']);
+        // Saving the import precedes decoding and sizing its downstream previews.
+        await app.waitFor("document.querySelector('#resize-resize-preview img')?.naturalWidth > 0 && document.querySelector('#color-color-preview img')?.naturalWidth > 0");
+        await app.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
         const initial = await geometry(app);
         const originalSource = getKeys(await saved(app), 'source');
         for (const node of workflow.nodes.filter(node => imageTypes.includes(node.type))) {

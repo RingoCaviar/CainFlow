@@ -1234,7 +1234,7 @@ export function createAsyncMediaExecutionApi({
         }
 
         if (!executionInput?.valid) throw new Error('视频执行输入未准备完成');
-        const executionInputs = executionInput.inputs;
+        const executionInputs = executionInput.inputs ?? {};
         const configId = executionInput.selection.modelConfigId;
         const modelCfg = state.models.find((model) => model.id === configId);
         if (!modelCfg) throw new Error('未找到选定的视频模型配置');

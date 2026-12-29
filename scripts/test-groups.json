@@ -25,6 +25,9 @@
     }
   ],
   "rules": [
+    {"pattern": "^js/features/media/media-controller\\.js$", "tests": ["tests/image-first-integrated-app-browser.test.mjs", "tests/web-node-parity-browser.test.mjs"]},
+    {"pattern": "^js/features/execution/(media-input-plan|model-file-attachments)\\.js$", "tests": ["tests/image-generation-size.test.mjs", "tests/saved-canvas-execution.test.mjs", "tests/model-media-plan.test.mjs"]},
+    {"pattern": "^css/features/image-first-canvas\\.css$", "tests": ["tests/compact-reference-app-browser.test.mjs", "tests/image-first-integrated-app-browser.test.mjs", "tests/provider-video-app-browser.test.mjs", "tests/web-video-browser.test.mjs"]},
     {"pattern": "^scripts/browser-durations\\.mjs$", "tests": ["tests/test-plan.test.mjs", "tests/test-console.test.mjs"]},
     {"pattern": "^scripts/test-console/|^test-progress/", "tests": ["tests/test-console.test.mjs", "tests/test-console-browser.test.mjs"]},
     {"pattern": "^backend/(routes/media_routes|services/download_service)\\.py$", "tests": ["tests/static-http-connections.test.mjs"]},

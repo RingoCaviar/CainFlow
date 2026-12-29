@@ -2466,11 +2466,11 @@ export function createMediaControllerApi({
         }
 
         const sizeLabel = getProcessingNodeElement(nodeId, `resize-size-label`);
-        const bytesLabel = getProcessingNodeElement(nodeId, `resize-bytes-label`);
+        // Keep the visible preview's file size until its replacement is ready.
+        // An empty metadata row collapses and moves both connection ports.
         const placeholder = getProcessingNodeElement(nodeId, 'resize-preview')?.querySelector('.preview-placeholder');
         if (placeholder) updatePreviewPlaceholder(placeholder, '正在计算预览...', { resetReleasedState: true });
         else if (sizeLabel) sizeLabel.textContent = '正在计算预览...';
-        if (bytesLabel) bytesLabel.textContent = '';
 
         try {
             const result = await resizeImageData(sourceImage, {

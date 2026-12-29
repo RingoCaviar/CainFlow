@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { runWorkflowShortcut } from '../../helpers/workflow-run-shortcut.mjs';
 import assert from 'node:assert/strict';
-import { originals } from '../../helpers/image-first-integrated-fixture.mjs';
+import { openParameters, originals } from '../../helpers/image-first-integrated-fixture.mjs';
 
 const seedance = '/api/v3/contents/generations/tasks';
 export const videoCases = [
@@ -42,6 +42,10 @@ export async function attachVideoReference(app) {
         input.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await app.waitFor("document.querySelector('#photo img')?.naturalWidth > 0");
+    await openParameters(app, 'movie', 'model');
+    assert.ok(await app.evaluate("document.querySelector('#movie.image-first-card.node-video-generate') !== null"));
+    assert.ok(await app.evaluate("document.getElementById('movie-model-settings-heading').checkVisibility()"));
+    await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]').click()");
 }
 
 export function expectedWithPhoto(expected, preview = false) {
@@ -64,7 +68,7 @@ export async function checkVideoPreview(app, expected) {
 export async function verifyPlayback(app, selector = '#movie video') {
     await app.waitFor(`document.querySelector('${selector}')?.readyState >= 2`, 12000);
     const playback = await app.send('Runtime.evaluate', {
-        expression: `document.querySelector('${selector}').play().catch(() => {})`, userGesture: true, awaitPromise: false
+        expression: `document.querySelector('${selector}').play()`, userGesture: true, awaitPromise: true
     });
     assert.ok(!playback.exceptionDetails, playback.exceptionDetails?.exception?.description);
     await app.waitFor(`document.querySelector('${selector}').currentTime > 0`);

@@ -966,7 +966,14 @@ export function createWorkflowRuntimeManager({
         if (readWebVideo && Array.isArray(runtimeNode.data?.mediaAssetKeys)) {
             node.data.mediaAssetKeys = runtimeNode.data.mediaAssetKeys.slice();
         }
-        if (readWebVideo && node.data.videoAssetKey) node.data.videoUrl = '';
+        if (readWebVideo && node.data.videoAssetKey) {
+            // The detached run owns its blob URLs. Playing one before refreshVideoResult
+            // resolves the canvas copy would reset playback when the source changes.
+            node.data.videoUrl = '';
+            for (const video of [node.data.video, ...(node.data.videos || [])]) {
+                if (video?.assetKey === node.data.videoAssetKey) video.url = '';
+            }
+        }
         const statusText = node.data.videoStatusText || '运行后显示视频结果';
         const statusEl = documentRef.getElementById(`${node.id}-video-status`);
         if (statusEl) {

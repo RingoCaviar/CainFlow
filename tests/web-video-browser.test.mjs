@@ -128,6 +128,16 @@ async function readState(app) {
     })()`);
 }
 
+async function waitForSavedVideo(app) {
+    await app.waitFor('document.querySelector("#btn-stop").disabled');
+    await readState(app);
+    await app.waitFor(`Promise.all([movie(), movie('save')]).then(([source, save]) =>
+        source?.videoAssetKey && save?.videos?.some(v => v.assetKey === source.videoAssetKey))`);
+    // A later edit may still be pending. Exercise the exit guard before a real
+    // reload so the browser is never blocked on a native confirmation dialog.
+    await app.waitFor('dispatchEvent(new Event("beforeunload", { cancelable: true }))');
+}
+
 async function reopen({ send, waitFor, evaluate, click }) {
     // Wait for the new document before evaluating JS. During reload the old context can disappear mid-command.
     const loader = async () => (await send('Page.getFrameTree')).frameTree.frame.loaderId;
@@ -323,6 +333,7 @@ for (const template of videoCases) {
         await app.evaluate(runWorkflowShortcut);
         await verifyPlayback(app, '#save video');
         await verifyPlayback(app);
+        await waitForSavedVideo(app);
         await reopen(app);
         await verifyPlayback(app);
         await verifyPlayback(app, '#save video');
@@ -338,8 +349,30 @@ for (const template of videoCases) {
 
 test('Web imports audio and video, previews without upload, then runs and reloads', async t => withSite('/preview/', async app => {
     const { mode, calls } = await startSite(t, app, { ...videoCases[1], localMedia: true });
+    // Expose the interval between the detached run publishing a result and the
+    // visible player obtaining its own copy from browser storage.
+    await app.evaluate(`(() => {
+        const read = FileSystemFileHandle.prototype.getFile;
+        FileSystemFileHandle.prototype.getFile = async function () {
+            const file = await read.call(this);
+            await new Promise(resolve => setTimeout(resolve, 170));
+            return file;
+        };
+        window.movieLoads = 0;
+        document.querySelector('#movie video').addEventListener('loadstart', () => window.movieLoads++);
+    })()`);
     mode.queued = false;
-    await exerciseReferences(t, app, calls, () => mode.body, reopen);
+    let firstRun = true;
+    await exerciseReferences(t, app, calls, () => mode.body, async page => {
+        await waitForSavedVideo(page);
+        if (firstRun) {
+            await page.waitFor('document.querySelector("#movie-response a")?.href === document.querySelector("#movie video").currentSrc');
+            assert.equal(await page.evaluate('window.movieLoads'), 1);
+            assert.ok(await page.evaluate('document.querySelector("#movie video").currentTime > 0'));
+            firstRun = false;
+        }
+        await reopen(page);
+    });
     await readState(app);
     assert.doesNotMatch(JSON.stringify(await app.evaluate('movie()')), /secret-local|session-local|updated-local|temp-session|X-Amz-Signature/);
 }));

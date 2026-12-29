@@ -2571,7 +2571,7 @@ html:root #image-parameter-panel .node-chat-answer-section :is(.node-chat-system
 }
 /* The textarea and popup sections keep their accessible names from these headings. */
 .image-parameter-panel[data-node-type="TextChat"] .node-parameter-section:has(> .node-chat-prompt-field) > .node-parameter-heading,
-.image-parameter-panel .image-parameter-settings-popup :is(.node-model-settings--popover > .node-model-settings-heading, .node-chat-answer-section > .node-parameter-heading) {
+.image-parameter-panel:not([data-node-type="VideoGenerate"]) .image-parameter-settings-popup :is(.node-model-settings--popover > .node-model-settings-heading, .node-chat-answer-section > .node-parameter-heading) {
     display: none;
 }
 html:root #image-parameter-panel :is(.node-chat-question-source, .node-chat-option-help, .node-chat-system-summary, .node-chat-answer-state) {
