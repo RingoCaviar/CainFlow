@@ -348,7 +348,7 @@
     },
     "tests/web-backup-browser.test.mjs": {
       "tier": "browser", "groups": ["settings", "workflow", "media"],
-      "sources": ["js/features/ui/ui-controller.js", "js/features/ui/web-backup-control.js", "js/features/settings/config-archive.js", "js/services/web-backup.js", "js/services/web-archive.js", "js/services/web-documents.js", "js/services/web-workflows.js", "js/app/bootstrap/ui-bootstrap.js", "js/app/web-bootstrap.js", "js/app/bootstrap-impl.js", "tests/helpers/web-site.mjs"]
+      "sources": ["js/features/ui/ui-controller.js", "js/features/ui/web-backup-control.js", "js/features/settings/config-archive.js", "js/services/web-backup.js", "js/services/web-maintenance.js", "js/features/ui/app-dialogs.js", "js/features/ui/dialog-style-1.js", "js/services/web-archive.js", "js/services/web-documents.js", "js/services/web-workflows.js", "js/app/bootstrap/ui-bootstrap.js", "js/app/web-bootstrap.js", "js/app/bootstrap-impl.js", "tests/helpers/web-site.mjs"]
     },
     "tests/web-controls-browser.test.mjs": {
       "tier": "browser", "groups": ["ui", "workflow", "media"],

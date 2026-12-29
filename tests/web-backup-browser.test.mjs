@@ -133,3 +133,53 @@ test('Web backup validates before restore and recovers history originals, settin
         })()`),[['Shelf/Alpha','Beta'],true,true,true,['unknown']]);
     });
 });
+
+test('Web warns once per missing asset on export and restore, with cancellable source details', async () => {
+    await withSite('/', async app => {
+        const { evaluate, waitFor, click } = app;
+        await seed(app);
+        await evaluate(`(async () => {
+            const { workflowId } = await files.loadWorkflowFromFile('Beta');
+            const tx = db.openTransaction('readwrite');
+            const store = tx.objectStore('documents');
+            store.delete(asset);
+            const unreadable = 'media:' + 'b'.repeat(64);
+            store.put({version:1, key:unreadable, size:1, mime_type:'image/png', blob:new Blob(['x'])}, unreadable);
+            store.put({version:1,records:[{name:'<初稿>',assetKeys:[asset,'media:'+'a'.repeat(64)]}]},
+                'snapshots:' + workflowId);
+            store.put({version:1,updatedAt:1,value:[
+                {id:'1'.repeat(32),name:'参考',kind:'image',tags:[],group:'',assetKey:unreadable},
+                {id:'2'.repeat(32),name:'外部',kind:'file',tags:[],group:'',reference:{id:'3'.repeat(32)}}
+            ]}, 'asset-kit');
+            await new Promise(resolve => tx.oncomplete = resolve);
+        })()`);
+        async function decide(restore, choice) {
+            if (restore) await evaluate("download.then(file => select('#web-backup-file',file))");
+            else await click('#web-backup-action');
+            await waitFor("!!document.querySelector('#app-action-dialog:not(.hidden) details')");
+            const message = await evaluate("document.querySelector('#app-action-dialog .dialog-style-1-message').innerText");
+            assert.match(message, /3 个素材/);
+            assert.equal(message.includes('替换当前'), restore);
+            await click('#app-action-dialog summary');
+            const details = await evaluate("document.querySelector('#app-action-dialog details').innerText");
+            for (const text of ['Shelf/Alpha','Beta','<初稿>','参考']) assert.ok(details.includes(text), details);
+            assert.ok(!details.includes('外部'));
+            await click('#app-action-dialog [data-dialog-style-1-action=' + choice + ']');
+            if (choice === 'cancel') await waitFor("!document.querySelector('#web-backup-action').disabled");
+        }
+        await click('#btn-settings');
+        await click('#btn-export-config');
+        await decide(false, 'cancel');
+        assert.equal(await evaluate('!!window.download'), false);
+        await decide(false, 'confirm');
+        await waitFor('!!window.download');
+        await evaluate("files.loadWorkflowFromFile('Beta').then(g=>files.deleteWorkflowFile('Beta',g.workflowId))");
+        await click('#btn-import-config');
+        await decide(true, 'cancel');
+        assert.deepEqual(await evaluate('files.fetchWorkflows()'), ['Shelf/Alpha']);
+        await decide(true, 'confirm');
+        await waitFor('!window.download && window.__cainflowAppReady');
+        await evaluate(setup);
+        assert.deepEqual(await evaluate('files.fetchWorkflows()'), ['Shelf/Alpha','Beta']);
+    });
+});

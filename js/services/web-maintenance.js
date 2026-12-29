@@ -29,6 +29,24 @@ export async function withExclusiveSite(siteId, action) {
     });
 }
 
+// Persistent owners only. External file references are reauthorised separately.
+export function* managedMediaReferences(key, row) {
+    if (key.startsWith('media-owners:')) {
+        for (const owner of row.owners) {
+            for (const asset of owner.assetKeys) yield { asset, workflowId: key.slice('media-owners:'.length) };
+        }
+    } else if (key.startsWith('snapshots:')) {
+        for (const snapshot of row.records) {
+            if (!Array.isArray(snapshot.assetKeys)) throw new Error('快照素材列表无效');
+            for (const asset of snapshot.assetKeys) yield { asset, workflowId: key.slice('snapshots:'.length), snapshot };
+        }
+    } else if (key === 'asset-kit') {
+        for (const item of row.value) {
+            if (!item.reference) yield { asset: item.assetKey, item };
+        }
+    }
+}
+
 export function listCachedMedia(documents, { checkReferences = false } = {}) {
     return new Promise((resolve, reject) => {
         const tx = documents.openTransaction('readonly');
@@ -37,13 +55,13 @@ export function listCachedMedia(documents, { checkReferences = false } = {}) {
         const mediaKey = /^media:[a-f0-9]{64}$/;
         // Look for missing indexes only on explicit repair, not on each usage refresh.
         if (checkReferences) {
-            function collect(range, keys) {
+            function collect(range) {
                 const request = store.openCursor(range);
                 request.onsuccess = () => {
                     const ref = request.result;
                     if (!ref) return;
                     if (ref.value?.version === 1) {
-                        for (const key of keys(ref.value)) {
+                        for (const { asset: key } of managedMediaReferences(ref.key, ref.value)) {
                             if (mediaKey.test(key) && !rows.has(key)) rows.set(key, { key, size: 0 });
                         }
                     }
@@ -51,9 +69,9 @@ export function listCachedMedia(documents, { checkReferences = false } = {}) {
                 };
             }
             const prefix = name => IDBKeyRange.bound(name, name + '\uffff');
-            collect(prefix('media-owners:'), row => row.owners.flatMap(item => item.assetKeys));
-            collect(prefix('snapshots:'), row => row.records.flatMap(item => item.assetKeys));
-            collect('asset-kit', row => row.value.map(item => item.assetKey));
+            collect(prefix('media-owners:'));
+            collect(prefix('snapshots:'));
+            collect('asset-kit');
         }
         const cursor = store.openCursor(IDBKeyRange.bound('media:', 'media:\uffff'));
         cursor.onsuccess = () => {

@@ -2,7 +2,7 @@ import { checkCatalogue, checkGraph } from './web-workflows.js';
 import { validateRecord } from './web-documents.js';
 import { digest } from './web-archive.js';
 import { cacheDirectory } from './web-media.js';
-import { clearSiteGrants, withExclusiveSite } from './web-maintenance.js';
+import { clearSiteGrants, managedMediaReferences, withExclusiveSite } from './web-maintenance.js';
 import { webProviderConfiguration, clearWebModelGrants } from '../features/settings/provider-import.js';
 
 // The manifest names logical records only. Credentials, external file handles,
@@ -59,7 +59,7 @@ function validate(records) {
         check(typeof key === 'string' && portable.test(key) && record?.version === 1);
         if (key.startsWith('media:')) check(mediaKey.test(key) && !record.path && record.blob instanceof Blob);
         else if (key.startsWith('media-owners:')) check(Array.isArray(record.owners) && record.owners.every(owner =>
-            Array.isArray(owner.assetKeys) && owner.assetKeys.every(asset => records.has(asset))));
+            Array.isArray(owner.assetKeys) && owner.assetKeys.every(asset => mediaKey.test(asset))));
         else if (key.startsWith('snapshots:')) check(Array.isArray(record.records));
         else if (key.startsWith('recovery:')) check(record.key === key && record.workflowId === record.data?.workflowId &&
             key === 'recovery:' + record.workflowId + ':' + record.owner);
@@ -86,17 +86,45 @@ async function discardReplacedCache(siteId, replaced) {
     }
 }
 
+function missingMedia(records, available, unreadable = []) {
+    const names = new Map(records.get('workflow-catalogue')?.entries.map(entry => [entry.workflowId, entry.name]));
+    const missing = new Set();
+    const sources = new Map();
+    for (const [key, row] of records) {
+        for (const { asset, workflowId, snapshot, item } of managedMediaReferences(key, row)) {
+            check(typeof asset === 'string' && mediaKey.test(asset), '素材引用格式无效');
+            if (available.has(asset)) continue;
+            missing.add(asset);
+            const workflow = '工作流「' + (names.get(workflowId) || workflowId) + '」';
+            const source = item ? '素材夹「' + item.name + '」'
+                : snapshot ? workflow + ' · 快照「' + snapshot.name + '」' : workflow;
+            if (!sources.has(source)) sources.set(source, new Set());
+            sources.get(source).add(asset);
+        }
+    }
+    if (!missing.size && !unreadable.length) return null;
+    const items = Array.from(sources, ([source, keys]) => source + ' 缺少 ' + keys.size + ' 个素材');
+    const other = unreadable.filter(key => !missing.has(key));
+    if (other.length) items.push('另有 ' + other.length + ' 个媒体副本无法读取');
+    return { count: missing.size + other.length, details: { label: '查看缺失详情', items } };
+}
+
 // Slice binary payloads separately so a large history never requires a single
 // array buffer containing all videos or an oversized base64 JSON string.
-async function pack({ documents, media, historyDirectory }) {
+async function pack({ documents, media, historyDirectory, confirm }) {
     const rows = await snapshot(documents);
     const records = new Map(), files = [], blobs = [];
+    const available = new Set(), unreadable = [];
     for (const [key, row] of rows) {
         if (!portable.test(key) || key.startsWith('history:')) continue;
         if (mediaKey.test(key)) {
             check(row.version === 1);
             const blob = await media.getImageAssetBlob(key);
-            check(blob, '部分媒体副本无法读取，请修复后重试');
+            if (!blob) {
+                unreadable.push(key);
+                continue;
+            }
+            available.add(key);
             files.push({ key, size: blob.size, type: blob.type, hash: key.slice(6) });
             blobs.push(blob);
         } else records.set(key, row);
@@ -112,6 +140,11 @@ async function pack({ documents, media, historyDirectory }) {
         blobs.push(file);
     }
     check(records.has('session'), '当前站点会话尚未保存，已停止备份');
+    const missing = missingMedia(records, available, unreadable);
+    if (missing && !await confirm({
+        title: '部分素材缺失', details: missing.details,
+        message: '检测到 ' + missing.count + ' 个素材缺失，导出的备份将不包含这些素材。是否继续导出？'
+    })) return false;
     const manifest = new Blob([JSON.stringify({ records: [...records], files }, redact)]);
     const header = magic + String(manifest.size).padStart(16, '0') + await digest(manifest);
     return new Blob([header, manifest, ...blobs], { type: 'application/octet-stream' });
@@ -219,9 +252,12 @@ export async function transferWebBackup(options) {
     if (!file) return pack(options);
     const data = await unpack(file);
     const count = data.records.get('workflow-catalogue')?.entries.length ?? 0;
+    const missing = missingMedia(data.records, data.records);
+    const warning = missing ? '备份缺少 ' + missing.count + ' 个素材，恢复后这些素材将无法显示。\n' : '';
     if (!await confirmRestore({
         title: '恢复站点备份', danger: true, confirmLabel: '替换并重新加载',
-        message: '将恢复 ' + count + ' 个工作流和 ' + data.originals.size + ' 个历史原件，替换当前工作流、设置、素材及对话。已有历史原件会保留。',
+        details: missing?.details,
+        message: warning + '将恢复 ' + count + ' 个工作流和 ' + data.originals.size + ' 个历史原件，替换当前工作流、设置、素材及对话。已有历史原件会保留。',
         note: '请先导出当前站点备份。只恢复可信文件，恢复后需重新填写密钥和授权外部文件。'
     })) return false;
     await withExclusiveSite(documents.siteId, () => restore(options, data));

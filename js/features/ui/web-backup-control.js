@@ -24,8 +24,13 @@ export function bindWebBackup({ documentRef, mode, webArchive, showToast, closeC
         button.textContent = file ? '正在校验备份…' : '正在打包…';
         try {
             await webArchive.settle();
+            let incomplete = false;
             const result = await webArchive.backup(file, async options => {
                 if (!await confirmAction({ documentRef, ...options })) return false;
+                if (!file) {
+                    incomplete = true;
+                    return true;
+                }
                 documentRef.body.inert = true;
                 await webArchive.settle();
                 return true;
@@ -41,7 +46,8 @@ export function bindWebBackup({ documentRef, mode, webArchive, showToast, closeC
             link.click();
             setTimeout(() => URL.revokeObjectURL(link.href), 60000);
             closeConfigModal();
-            showToast('已开始下载完整站点备份。文件包含个人数据，请妥善保存。', 'success');
+            showToast(incomplete ? '已开始下载备份，缺失的素材未包含在内。请妥善保存。'
+                : '已开始下载完整站点备份。文件包含个人数据，请妥善保存。', incomplete ? 'warning' : 'success');
         } catch (error) {
             showToast((file ? '恢复失败' : '备份失败') + '：' + error.message, 'error', 6000);
         } finally {

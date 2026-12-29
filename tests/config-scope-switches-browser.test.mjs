@@ -7,6 +7,7 @@ test('import and export share five labeled, keyboard-operable scope switches', {
         const click = id => app.evaluate(`document.getElementById('${id}').click()`);
         await click('btn-settings');
         await click('btn-export-config');
+        assert.equal(await app.evaluate("!!document.getElementById('web-backup-action')"), false);
         await app.waitFor("document.getElementById('config-modal').checkVisibility()");
         const controls = await app.evaluate(`Array.from(document.querySelectorAll('#config-modal .config-check'), label => {
             const input = label.control;
@@ -28,6 +29,7 @@ test('import and export share five labeled, keyboard-operable scope switches', {
         assert.equal(await app.evaluate(`${workflows}.checked`), false);
         await click('btn-close-config-modal');
         await click('btn-import-config');
+        assert.equal(await app.evaluate("!!document.getElementById('web-backup-action')"), false);
         await app.waitFor("document.getElementById('config-import-mode-group').checkVisibility()");
         assert.equal(await app.evaluate(`${workflows}.checked`), false);
         await app.evaluate(`${workflows}.focus()`);

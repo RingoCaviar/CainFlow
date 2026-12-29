@@ -114,6 +114,7 @@ export function openDialogStyle1({
     title = '',
     message = '',
     note = '',
+    details = null,
     input = null,
     actions,
     cancelActionId = 'cancel',
@@ -163,6 +164,10 @@ export function openDialogStyle1({
                         ${normalizedInput.autofocus ? 'data-dialog-style-1-input-autofocus="true"' : ''}
                     />
                 </label>` : ''}
+                ${details?.items?.length ? `<details class="dialog-style-1-note">
+                    <summary>${escapeHtml(details.label)}</summary>
+                    <ul>${details.items.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>
+                </details>` : ''}
                 ${note || submitInput ? `<p class="dialog-style-1-note" data-dialog-style-1-note="true" aria-live="polite">${escapeHtml(note)}</p>` : ''}
             </div>
             <div class="dialog-style-1-footer">
