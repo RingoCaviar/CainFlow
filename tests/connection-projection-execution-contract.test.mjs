@@ -13,8 +13,10 @@ test('workflow execution state reports appearance intent for affected nodes', as
     assert.match(source, /function clearNodeRunning[\s\S]{0,900}nodeAppearanceChanged\(nodeId\)/);
     const resetNodesSource = source.match(/    function resetNodesForPlan[\s\S]*?(?=\n    function )/)?.[0] || '';
     assert.match(resetNodesSource, /nodeAppearanceChanged\(changedNodeIds\)/);
-    assert.match(source, /emptyImageNodes\.forEach[\s\S]{0,600}nodeAppearanceChanged\(emptyImageNodes\)/);
-    assert.match(source, /emptyPromptNodes\.forEach[\s\S]{0,600}nodeAppearanceChanged\(emptyPromptNodes\)/);
+    assert.match(source, /stopForMissingInput\(emptyImageNodes,/);
+    assert.match(source, /stopForMissingInput\(emptyPromptNodes,/);
+    const missingInput = source.match(/function stopForMissingInput\(ids,[\s\S]*?return \{ started:/)?.[0] || '';
+    assert.match(missingInput, /showNodeExecutionFailure[\s\S]*nodeAppearanceChanged\(ids\)/);
     assert.doesNotMatch(source, /scheduleRunningConnectionRefresh|runningConnectionRefreshFrame/);
 });
 

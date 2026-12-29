@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { withAppBrowser } from './helpers/app-browser.mjs';
+import { NODE_CONFIGS } from '../js/nodes/registry.js';
+import { openNodeFailure } from './helpers/node-failure.mjs';
+import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 
 const visualSession = {
     autoCheckUpdatesOnLoad: false,
@@ -22,6 +25,78 @@ const visualSession = {
         { id: 'e_bypass_out', from: { nodeId: 'n_bypass', port: 'text' }, to: { nodeId: 'n_idle', port: 'text' }, type: 'text' }
     ]
 };
+
+test('only new polling replies trigger a heartbeat and stale replies remain visible without motion', async () => {
+    const nodes = [{ id: 'watch', type: 'VideoGenerate', x: 100, y: 200 }];
+    await withAppBrowser({ ...visualSession, nodes, connections: [] }, async app => {
+        const motion = value => app.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
+        await motion('no-preference');
+        await app.evaluate(`(async () => {
+            const { registry, workflowManagerApi } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
+            window.activity = { active: 1, since: Date.now(), intervalMs: 5000, replies: 0 };
+            registry.workflowRuntimeManagerApi.applyVisibleNodeRunState(workflowManagerApi.getActiveWorkflow(), {
+                nodeId: 'watch', status: 'running', startedAt: Date.now() - 12000, pollActivity: window.activity
+            });
+            window.reply = () => { activity.lastReply = Date.now(); activity.replies++; };
+        })()`);
+        const poll = "document.querySelector('#watch .node-poll:not([hidden])')";
+        const beat = "getComputedStyle(document.querySelector('#watch .node-poll path')).animationName";
+        await app.waitFor(poll + "?.dataset.replies === '0'");
+        assert.equal(await app.evaluate(beat), 'none');
+        for (const name of ['node-beat-b', 'node-beat-a']) {
+            await app.evaluate('reply()');
+            await app.waitFor(beat + " === '" + name + "'");
+        }
+        assert.match(await app.evaluate(poll + '.title'), /2 次轮询回复，最近回复/);
+        await app.evaluate('activity.lastReply -= 30000');
+        await app.waitFor(poll + "?.classList.contains('is-delayed')");
+        assert.equal(await app.evaluate(beat), 'none');
+        assert.equal(await app.evaluate("document.querySelector('#watch .node-execution-ribbon__label').textContent"), '等待回复');
+        await motion('reduce');
+        await app.evaluate('reply()');
+        await app.waitFor(poll + "?.dataset.replies === '3'");
+        assert.equal(await app.evaluate(beat), 'none');
+        assert.equal(await app.evaluate("getComputedStyle(document.querySelector('#watch .node-execution-ribbon__icon')).animationName"), 'none');
+    });
+});
+
+test('every node type exposes one reachable failure action while deselected', async () => {
+    const nodes = Object.keys(NODE_CONFIGS).map((type, index) => ({
+        type, id: 'item' + index, x: 90 + 400 * (index % 3), y: 90 + 300 * Math.floor(index / 3)
+    }));
+    await withAppBrowser({ ...visualSession, nodes, connections: [] }, async app => {
+        await app.send('Emulation.setDeviceMetricsOverride', {
+            width: 1500, height: 400 * Math.ceil(nodes.length / 3), mobile: false, deviceScaleFactor: 1
+        });
+        await app.waitFor("document.querySelectorAll('#nodes-layer > .node.is-virtualized').length === 0");
+        const markers = await app.evaluate(`(async () => {
+            const { state } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
+            const { showNodeExecutionFailure } = await import('/js/features/execution/workflow-runner.js');
+            for (const node of state.nodes.values()) showNodeExecutionFailure(node, new Error('测试原因'));
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            return Object.fromEntries([...state.nodes.values()].map(({ type, el }) => {
+                const visible = [...el.querySelectorAll('.node-failure-indicator, .node-failure-summary, .node-card-run-status, .node-execution-ribbon, .node-lod-status-card')]
+                    .filter(control => control.checkVisibility());
+                return [type, visible.map(control => {
+                    const rect = control.getBoundingClientRect();
+                    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+                    return { label: control.innerText.trim(), reachable: control.contains(hit) && !control.disabled };
+                })];
+            }));
+        })()`);
+        for (const { type } of nodes) assert.deepEqual(markers[type], [{ label: '失败', reachable: true }], type);
+    });
+});
+
+test('missing input stays on the node until its failure action is opened', async () => {
+    const nodes = [{ id: 'source', type: 'ImageImport', x: 110, y: 140 }];
+    await withAppBrowser({ ...visualSession, nodes, connections: [] }, async app => {
+        await app.evaluate(runWorkflowShortcut);
+        await openNodeFailure(app, 'source');
+        assert.match(await app.evaluate('document.querySelector("#error-modal-msg").textContent'), /未载入素材图片/);
+        assert.doesNotMatch(await app.evaluate('document.querySelector("#toast-container").innerText'), /未载入素材图片|未加载图片/);
+    });
+});
 
 async function checkExecutionBadgesDuringDrag(connectionLineType) {
     await withAppBrowser({
@@ -229,16 +304,16 @@ test('Variant B renders external top ribbons, port-aligned Bypass bridges, edge 
             return {
                 ribbonDisplay, vectorEffect,
                 lodDisplay: getComputedStyle(frozen).display,
-                frozenIcon: frozen.textContent,
-                bypassIcon: bypass.textContent,
+                frozenIcon: frozen.querySelector('svg path')?.getAttribute('d'),
+                bypassIcon: bypass.querySelector('svg path')?.getAttribute('d'),
                 hasIdleBadge: Boolean(idle),
                 title: document.querySelector('#n_bypass .node-title').textContent
             };
         })()`);
         assert.equal(lodMetrics.ribbonDisplay, 'none', 'tiny ribbon hidden at birdseye zoom');
         assert.equal(lodMetrics.lodDisplay, 'flex', 'status icon shown at birdseye zoom');
-        assert.equal(lodMetrics.frozenIcon, '○', 'omit the default node name');
-        assert.equal(lodMetrics.bypassIcon, '↷', 'omit the custom node name');
+        assert.ok(lodMetrics.frozenIcon && lodMetrics.bypassIcon, 'compact badges use drawn icons');
+        assert.notEqual(lodMetrics.frozenIcon, lodMetrics.bypassIcon, 'lock and bypass stay distinct');
         assert.equal(lodMetrics.hasIdleBadge, false, 'idle nodes need no placeholder');
         assert.equal(lodMetrics.title, '直通文本', 'keep the original node title');
         assert.equal(lodMetrics.vectorEffect, 'non-scaling-stroke', 'wires keep readable stroke width at birdseye zoom');

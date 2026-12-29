@@ -1,7 +1,8 @@
+import { openNodeFailure } from './helpers/node-failure.mjs';
 import { videoCases, setVideoParameters, checkVideoPreview, expectedWithPhoto,
     connectVideoFixtures, attachVideoReference, verifyPlayback, localReferences, exerciseReferences } from './fixtures/model-api/openlux-video.mjs';
 import { openParameters } from './helpers/image-first-integrated-fixture.mjs';
-import { flashModel, localOriginal, checkDurationRejection } from './fixtures/model-api/openlux-video.mjs';
+import { flashModel, localOriginal, checkDurationRejection, checkRestoredVideoFailure, checkVideoHeartbeat } from './fixtures/model-api/openlux-video.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
@@ -62,6 +63,8 @@ test('Local reports rejected duration with an original image on the canvas', { t
     await withAppBrowser({ nodes, models, providers, connections, autoCheckUpdatesOnLoad: false }, async app => {
         fixture.video = await makeVideo(app);
         await checkDurationRejection(app, fixture, () => calls.findLast(c => c.body)?.body);
+        await reloadAppBrowser(app);
+        await checkRestoredVideoFailure(app);
     }, { initScript: localOriginal });
     assert.equal(calls.filter(c => c.method === 'POST').length, 2);
 });
@@ -118,7 +121,9 @@ test('queued video survives a local stop and restart, refreshes a failed downloa
     await openParameters(app, 'movie');
     await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=generate]').click()");
     await app.waitFor(task + '.then(t => t?.generation === "queued" && t.counts.poll === 1)');
+    await checkVideoHeartbeat(app);
     await click('btn-stop');
+    await app.waitFor("!document.querySelector('#movie .node-poll')");
     await app.waitFor(task + '.then(t => t?.localStatus === "interrupted")');
     const stopped = await read();
     assert.match(stopped.videoStatusText, /计费/);
@@ -267,8 +272,10 @@ test('both video models retain protocol options across floating and docked edito
         const refused = await preview();
         assert.deepEqual(calls, []);
         await app.evaluate(runWorkflowShortcut);
+        await openNodeFailure(app, 'movie');
         await app.waitFor("document.body.innerText.includes('10s unsupported') && document.getElementById('btn-stop').disabled");
         assert.doesNotMatch(await app.evaluate('document.body.innerText'), /token=hidden|fixture-/);
+        await app.evaluate("document.querySelector('#modal-error .modal-close').click()");
         assert.deepEqual(await choices(), expected);
         assert.equal(await app.evaluate(duration + '.value'), '10s');
         assert.equal(calls.length, 1);

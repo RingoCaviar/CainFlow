@@ -50,8 +50,7 @@
 }
 
 #canvas-container.canvas-dense-mode .node,
-#canvas-container.canvas-dense-mode .port-dot,
-#canvas-container.canvas-dense-mode .node-time-badge {
+#canvas-container.canvas-dense-mode .port-dot {
     transition: none !important;
     filter: none !important;
 }
@@ -332,59 +331,6 @@ body.is-interacting.is-node-resizing-diagonal #canvas-container * {
     color: var(--text-primary);
 }
 
-.node-time-badge {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    color: var(--node-status-idle-text);
-    background: var(--node-status-idle-surface);
-    padding: 2px 6px;
-    border-radius: 4px;
-    opacity: 0.8;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    border: 1px solid var(--node-status-idle-border);
-    transition: all var(--transition);
-    min-width: 50px;
-    height: 20px;
-    flex-shrink: 0;
-}
-
-.node.running .node-time-badge {
-    opacity: 1;
-    background: var(--node-status-running-surface);
-    border-color: var(--node-status-running-border);
-    box-shadow: 0 0 10px var(--node-status-running-shadow);
-}
-
-.node.completed .node-time-badge {
-    opacity: 1;
-    color: var(--accent-green);
-    background: var(--node-status-success-surface);
-    border-color: var(--node-status-success-border);
-}
-
-.node.error .node-time-badge {
-    color: var(--accent-red);
-    background: var(--node-status-error-surface);
-    border-color: var(--node-status-error-border);
-}
-
-.node.node-commerce-image-set .node-time-badge {
-    --node-time-overrun-text: var(--text-danger);
-    background: color-mix(in srgb, var(--bg-canvas) 91%, currentColor);
-    color: var(--text-link);
-    font-family: var(--font);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    opacity: 1;
-    box-shadow: none;
-    transition: none;
-}
-
-.node.node-commerce-image-set.completed .node-time-badge { color: var(--text-success); }
-.node.node-commerce-image-set.error .node-time-badge { color: var(--text-danger); }
 
 .node-delete {
     width: 24px;

@@ -6,7 +6,7 @@ const privateFields = new Set([
     'sessionkey', 'cookie', 'headers', 'providers', 'modelaccess',
     'privateurl', 'downloadurl', 'signedurl', 'objecturl', 'bloburl', 'localpath', 'absolutepath',
     'filepath', 'directoryhandle', 'filehandle', 'mediataskbinding', 'proxy', 'requestheaders',
-    'imagetaskurl', 'videourl', 'mediaresult', 'interruptedmediaresult', 'lastresponse',
+    'imagetaskurl', 'videourl', 'mediaresult', 'interruptedmediaresult', 'lastresponse', 'executionfailure', 'isfailed',
     'apikeymap', 'apikeys', 'sessionid', 'sessionauth', 'privatekey', 'auth', 'bearer'
 ]);
 

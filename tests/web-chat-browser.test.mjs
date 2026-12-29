@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { openNodeFailure } from './helpers/node-failure.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -136,7 +137,9 @@ test('Web streams through the selected provider once and never replays an uncert
             } else {
                 if (mode === 'timeout') await pause(25000);
                 const reason = { interrupted: '中断', deny: '跨源预检', timeout: '首字超时' }[mode];
-                await waitFor('document.body.innerText.includes("' + reason + '")');
+                await waitFor(stopped);
+                await openNodeFailure(app, 'chat');
+                assert.match(await evaluate('document.querySelector("#error-modal-msg").textContent'), new RegExp(reason));
                 await app.click('#modal-error .modal-footer button:last-child');
             }
             await waitFor(stopped);

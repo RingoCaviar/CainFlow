@@ -70,8 +70,8 @@ test('a new single-image mask cannot silently consume a later multi-image batch,
         assert.match(await evaluate("document.querySelector('.image-first-parameter-content[data-node-id=mask-target] .node-failure-summary').textContent"), /单图/);
         await evaluate("document.getElementById('mask-target').click()");
         assert.ok(await evaluate("document.querySelector('#mask-target .node-failure-indicator').checkVisibility()"));
-        assert.equal(await evaluate("document.querySelector('#mask-target .node-failure-indicator').textContent.trim()"), '! Err');
-        assert.equal(await evaluate("document.querySelector('#mask-target .node-time-badge').checkVisibility()"), false);
+        assert.equal(await evaluate("document.querySelector('#mask-target .node-failure-indicator').textContent.trim()"), '失败');
+        assert.equal(await evaluate("!!document.querySelector('#mask-target .node-time-badge')"), false);
         await evaluate("document.addEventListener('cainflow:node-failure-clicked',event=>window.mergedErrorTarget=event.detail.nodeId,{once:true});document.querySelector('#mask-target .node-failure-indicator').click()");
         assert.equal(await evaluate('window.mergedErrorTarget'), 'mask-target');
         await waitFor("(async()=>{const saved=(await fetch('/api/storage/documents/session').then(r=>r.json())).value;return saved?.connections?.find(c=>c.id==='single-mask')?.maskConsumption==='single' && saved.nodes.find(n=>n.id==='mask-source')?.generationCount===2})()");

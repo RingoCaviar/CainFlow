@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { openNodeFailure } from './helpers/node-failure.mjs';
 import assert from 'node:assert/strict';
 import { reloadAppBrowser, waitForAutosave, withAppBrowser } from './helpers/app-browser.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
@@ -806,6 +807,7 @@ test('published video durations stay selectable after a single refused generatio
         assert.deepEqual(await choices(), ['5s','10s']);
         await app.evaluate(`${duration}.value='10s';${duration}.dispatchEvent(new Event('change',{bubbles:true}))`);
         await app.evaluate(runWorkflowShortcut);
+        await openNodeFailure(app, 'movie');
         await app.waitFor("document.body.innerText.includes('duration 10s unavailable') && document.getElementById('btn-stop').disabled");
         const message = await app.evaluate("document.body.innerText");
         assert.match(message, /duration 10s unavailable/);
@@ -831,7 +833,9 @@ test('an explicit retired image quality remains visible until the owner clears i
             if (!i) await reloadAppBrowser(app);
         }
         await app.evaluate(runWorkflowShortcut);
+        await openNodeFailure(app, 'photo');
         await app.waitFor("document.body.innerText.includes('质量原值') && document.getElementById('btn-stop').disabled");
+        await app.evaluate("document.querySelector('#modal-error .modal-close').click()");
         assert.equal(calls.length, 0);
         await app.evaluate(`${quality}.value='';${quality}.dispatchEvent(new Event('change',{bubbles:true}))`);
         assert.equal(await app.evaluate(quality + '.value'), '');

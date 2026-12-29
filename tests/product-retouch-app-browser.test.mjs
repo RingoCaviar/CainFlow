@@ -908,12 +908,14 @@ test('product retouch analyzes and edits the same original in one run and preser
         assert.deepEqual(await app.evaluate('retouchRequests[1].references'), [replacement]);
         assert.equal(await app.evaluate(outputIsBlue(cardResult)), true);
         assert.equal(await app.evaluate(outputIsBlue(downstreamResult)), true);
+        assert.equal(await app.evaluate("document.getElementById('modal-error').checkVisibility()"), false);
+        assert.equal(await app.evaluate(`document.querySelector('${compareDialog}').inert`), false, 'the failure leaves the active comparison usable');
+        assert.deepEqual(await comparisonImageColors(app, 'original'), [red, red], 'a failed rerun must keep the last successfully paired original');
+        await closeComparison(app);
+        await nativeClick(app, '#retouch .node-failure-indicator');
         await app.waitFor("document.getElementById('modal-error').checkVisibility()");
         await key(app, 'Escape');
         await app.waitFor("!document.getElementById('modal-error').checkVisibility()");
-        assert.equal(await app.evaluate(`document.querySelector('${compareDialog}').inert`), false, 'closing the provider error restores the underlying comparison');
-        assert.deepEqual(await comparisonImageColors(app, 'original'), [red, red], 'a failed rerun must keep the last successfully paired original');
-        await closeComparison(app);
 
         await reloadAppBrowser(app);
         await openParameters(app, 'retouch');

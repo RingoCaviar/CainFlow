@@ -1,3 +1,4 @@
+import { openNodeFailure } from './helpers/node-failure.mjs';
 import { videoCases, setVideoParameters, checkVideoPreview, expectedWithPhoto,
     connectVideoFixtures, attachVideoReference, verifyPlayback, localReferences, exerciseReferences } from './fixtures/model-api/openlux-video.mjs';
 import test from 'node:test';
@@ -7,7 +8,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { withSite } from './helpers/web-site.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 import { makeVideo } from './helpers/web-test-video.mjs';
-import { flashModel, checkDurationRejection } from './fixtures/model-api/openlux-video.mjs';
+import { flashModel, checkDurationRejection, checkRestoredVideoFailure, checkVideoHeartbeat } from './fixtures/model-api/openlux-video.mjs';
 
 const key = 'test-web-video-secret';
 
@@ -126,6 +127,9 @@ async function startSite(t, app, template) {
 test('Web reports rejected duration with an original image on the canvas', async t => withSite('/preview/', async app => {
     const { mode, calls } = await startSite(t, app, { protocolId: 'openlux-seedance', modelId: flashModel });
     await checkDurationRejection(app, mode, () => mode.body);
+    await app.waitFor('dispatchEvent(new Event("beforeunload", { cancelable: true }))');
+    await reopen(app);
+    await checkRestoredVideoFailure(app);
     assert.equal(calls.filter(([method]) => method === 'POST').length, 2);
 }));
 
@@ -206,7 +210,9 @@ test('Web resumes the same video only after a fresh grant', async t => withSite(
 
     await waitFor('movie().then(n => n?.mediaTaskBinding?.counts?.poll > 0)');
     assert.equal(await mode.firstPoll, 'job-15');
+    await checkVideoHeartbeat(app);
     await click('#btn-stop');
+    await waitFor("!document.querySelector('#movie .node-poll')");
     await waitFor('movie().then(n=>n?.mediaTaskBinding?.localStatus==="interrupted")');
     const saved = await evaluate('movie()');
     assert.equal(saved.videoId,'job-15');
@@ -280,6 +286,7 @@ for (const failure of ['missing', 'disconnect']) {
         await app.evaluate(runWorkflowShortcut);
         await app.waitFor('movie().then(n=>n?.mediaTaskBinding?.generation==="unknown")');
         // The unknown binding is persisted before the runner publishes its network diagnostic.
+        await openNodeFailure(app, 'movie');
         await app.waitFor('document.querySelector("#btn-stop").disabled && document.body.innerText.includes("未知")');
         if (failure === 'disconnect') assert.match(await app.evaluate('document.body.innerText'), /跨域/);
         assert.deepEqual(calls, [['POST', '/v1/videos']]);
@@ -292,7 +299,9 @@ test('Web recovers a CORS-blocked video from a fresh signed link without leaking
     mode.denyPoll = true;
     await readState(app);
     await app.evaluate(runWorkflowShortcut);
+    await openNodeFailure(app, 'movie');
     await app.waitFor('document.querySelector("#btn-stop").disabled && document.body.innerText.includes("视频进度查询失败")');
+    await app.click('#modal-error .modal-close');
     assert.equal(await app.evaluate('movie().then(n => n?.mediaTaskBinding?.remoteTaskId)'), 'job-15');
     mode.denyPoll = false;
     mode.denyDownload = true;
@@ -325,6 +334,7 @@ test('Web retries video persistence without creating a new task', async t => wit
     })()`);
     await app.evaluate(runWorkflowShortcut);
     await app.waitFor('movie().then(n=>n?.mediaTaskBinding?.persistence==="failed")');
+    await openNodeFailure(app, 'movie');
     await app.waitFor('document.getElementById("btn-stop").disabled && document.body.innerText.includes("quota")');
     await app.click('#modal-error .btn-primary');
     await app.waitFor('!document.querySelector("#movie-resume-video").disabled');

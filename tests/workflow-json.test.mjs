@@ -11,7 +11,11 @@ test('JSON exchange strips local capabilities recursively without editing the ac
         { id: 'f', type: 'ImageImport', importMode: 'original', data: { text: 'private',
             fileImport: { id: 'a'.repeat(32), name: 'name.txt', kind: 'text', path: 'private' } } }
     ] };
+    data.nodes[0].isFailed = true;
+    data.nodes[0].executionFailure = { message: 'private reason' };
     const exported = shareWorkflowJson(data);
+    assert.equal('isFailed' in exported.nodes[0], false);
+    assert.equal(data.nodes[0].executionFailure.message, 'private reason');
     assert.doesNotMatch(JSON.stringify(exported), /private|a{32}/);
     assert.equal(exported.nodes[0].data.temperature, 0.7);
     assert.equal(exported.nodes[0].data.max_tokens, 4200);

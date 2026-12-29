@@ -9,16 +9,15 @@ import {
     videoTimeoutMinutesToSeconds
 } from '../js/features/execution/async-media-execution.js';
 
-test('video polling status keeps a queued task visibly running with supplier status and elapsed time', () => {
+test('video polling status keeps a queued task visibly running with supplier status without a second clock', () => {
     assert.equal(
         formatVideoPollingStatus({
             videoId: 'task-42',
             supplierStatus: 'queued',
             attempt: 18,
-            maxAttempts: 180,
-            elapsedMs: 172000
+            maxAttempts: 180
         }),
-        '轮询中：任务 task-42，供应商状态：排队中；已查询 18/180 次，已等待 2分52秒'
+        '轮询中：任务 task-42，供应商状态：排队中；已查询 18/180 次'
     );
 });
 

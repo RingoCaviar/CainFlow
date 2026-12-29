@@ -84,7 +84,7 @@ try {
     check(panel.classList.contains('active'),'rightClick');
     pointer(canvas,'pointerdown');pointer(canvas,'pointermove',450);pointer(canvas,'pointermove',400);pointer(canvas,'pointerup');canvas.click();
     check(panel.classList.contains('active'),'dragReturn');
-    click(canvas); check(!panel.classList.contains('active') && input.value==='保留草稿','blankClose');
+    click(canvas); check(panel.classList.contains('active') && input.value==='保留草稿','blankKeepsAgent');
     controller.open(); trigger.click();await tick(); controller.close();check(!document.querySelector(activeMenu),'closeCleanup');
     controller.open(); panel.style.height='140px';panel.style.bottom='auto';trigger.click();await tick();
     menu=document.querySelector(activeMenu);

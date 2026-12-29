@@ -37,7 +37,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
     getCachedOutputValue = () => undefined,
     openKeyboardConnection, runCurrentNode, waitForNodeRun, cancelCommerceImageSet, removeCommerceScene, fitNode, savePresentation, onSettingsChanged = () => {}, bindPorts = () => {}, updateInputConnection, swapInputConnections, moveMergeInputConnection,
     panelManager = null, openModelSettings = () => {}, openResultPreview = () => {}, focusReferenceSource = () => {},
-    openShotError = () => {}, openNodeFailureLog = () => false, openNodeRunError = null, openReferencePreview = null, bindReferencePrompt = null,
+    openShotError = () => {}, openNodeFailureLog = () => false, openReferencePreview = null, bindReferencePrompt = null,
     uploadRetouchReference, referenceImageCatalog, pickCommerceStyleReference, onNativeClipboardWrite, readReferenceAsset, readCommerceAsset }) {
     const views = new Map();
     const geometryClasses = new Set(['selected', 'is-interacting', 'connection-insert-candidate', 'connection-shake-armed',
@@ -369,7 +369,10 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             if (runIndicator.hidden !== !status) runIndicator.hidden = !status;
             if (status) {
                 if (runIndicator.dataset.status !== status.status) runIndicator.dataset.status = status.status;
-                setText(runIndicator, status.label);
+                if (runIndicator.dataset.label !== status.label) {
+                    runIndicator.dataset.label = status.label;
+                    setText(runIndicator.querySelector('.node-execution-ribbon__label') || runIndicator, status.label);
+                }
             }
         }
         let mergeSourceCount = 0, mergeHasEnabledSource = false, mergeFeedback = '';
@@ -844,8 +847,6 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                     || (indicator.dataset.status === 'partial' ? footer.querySelector('[data-commerce-action="fill"]:enabled:not([hidden])') : null);
                 if (target?.checkVisibility()) {
                     target.focus();
-                } else if (indicator.dataset.status === 'error' && node.executionFailure?.message && openNodeRunError) {
-                    openNodeRunError(node.el.dataset.nodeTitle || node.customTitle || nodeLabels[node.type] || node.type, node.executionFailure.message);
                 } else panel.focus({ preventScroll: true });
             });
             view.runIndicator = indicator;

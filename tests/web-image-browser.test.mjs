@@ -1,5 +1,6 @@
 import { setupImageProvider, setupImageWorkflow, importCanvas, state } from './helpers/web-image-workflow.mjs';
 import test from 'node:test';
+import { openNodeFailure } from './helpers/node-failure.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { withSite } from './helpers/web-site.mjs';
@@ -103,6 +104,19 @@ const failed = 'document.querySelector("#gen-run-status").textContent==="失败"
 const saved = 'graph().then(g=>g.nodes?.find(n=>n.id==="gen")?.imageAssetKey)';
 const preview = '[...document.querySelectorAll("#sink img")].some(img=>img.naturalWidth>0)';
 
+test('Web opens missing image details from the failure marker without sending a request', async t => {
+    const { endpoint, calls } = await startImageServer(t, 'inline');
+    await withSite('/preview/', async app => {
+        await setupImageWorkflow(app, endpoint, key);
+        await importCanvas(app);
+        await app.evaluate(runWorkflowShortcut);
+        await openNodeFailure(app, 'source');
+        assert.match(await app.evaluate('document.querySelector("#error-modal-msg").textContent'), /未载入素材图片/);
+        assert.doesNotMatch(await app.evaluate('document.querySelector("#toast-container").innerText'), /未载入素材图片|未加载图片/);
+        assert.deepEqual(calls, []);
+    });
+});
+
 test('first Web image run leaves no pending draft when leaving immediately after completion', async t => {
     const { endpoint, calls } = await startImageServer(t, 'inline');
     await withSite('/preview/', async app => {
@@ -197,6 +211,7 @@ test('Web preserves failed acquisition on immediate reload without persisting a 
 for (const mode of ['acquire', 'save']) test('Web retries only the failed image stage: ' + mode, async t => {
     await run(t, mode, async ({ evaluate, waitFor, click }, calls) => {
         await waitFor(failed);
+        await openNodeFailure({ evaluate, waitFor }, 'gen');
         await waitFor('document.body.innerText.includes("执行错误")');
         if (mode === 'acquire') assert.match(await evaluate('document.body.innerText'), /跨域/);
         assert.equal(await evaluate('originals.getHistoryCount()'), 0);
@@ -207,6 +222,7 @@ for (const mode of ['acquire', 'save']) test('Web retries only the failed image 
         await waitFor(`document.querySelector('${button}')?.textContent==='${mode==='save'?'重新保存':'重新下载'}'`);
         await click(button);
         await waitFor(complete);
+        assert.equal(await evaluate('document.querySelector("#gen .node-failure-indicator").checkVisibility()'), false);
         await waitFor(saved);
         await waitFor('document.querySelector("[data-image-batch-preview] img")?.naturalWidth>0');
         assert.equal(await evaluate('originals.getHistoryCount()'), 1);
@@ -233,6 +249,7 @@ for (const mode of ['unavailable', 'revoked']) test('Web suppresses image submis
 test('Web preflight refusal reports uncertainty without creating another image', async t => {
     await run(t, 'preflight', async ({ evaluate, waitFor }, calls) => {
         await waitFor(failed);
+        await openNodeFailure({ evaluate, waitFor }, 'gen');
         assert.match(await evaluate('document.body.innerText'), /跨域预检/);
         assert.equal(await evaluate('originals.getHistoryCount()'), 0);
         assert.deepEqual(calls, []);

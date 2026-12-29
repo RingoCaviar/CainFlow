@@ -64,8 +64,10 @@ export function createPanelManager(documentRef = document, canvasContainer = nul
         }
     }
 
-    function closeAll() {
-        Object.keys(panels).forEach((key) => close(key));
+    function closeAll({ keepAgent = false } = {}) {
+        Object.keys(panels).forEach((key) => {
+            if (!keepAgent || key !== 'agent') close(key);
+        });
         auxiliaryPanels.forEach((_entry, key) => close(key));
     }
 
@@ -88,7 +90,7 @@ export function createPanelManager(documentRef = document, canvasContainer = nul
     function bindCanvasBlankClose() {
         if (!canvasContainer || canvasBlankCloseBound) return;
 
-        bindPromptAgentCanvasDismiss({ documentRef, close: closeAll });
+        bindPromptAgentCanvasDismiss({ documentRef, close: () => closeAll({ keepAgent: true }) });
 
         canvasBlankCloseBound = true;
     }

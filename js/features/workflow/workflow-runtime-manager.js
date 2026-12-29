@@ -13,7 +13,8 @@ import { createConnectionProjection } from '../../canvas/connection-projection.j
 import { createCameraControlNodeApi } from '../camera/camera-control-node-proxy.js';
 import { createExecutionCoreApi } from '../execution/execution-core.js';
 import { getCommerceRunBlocker, usesCommerceInputPort } from '../execution/commerce-run-preflight.js';
-import { createWorkflowRunnerApi, clearNodeExecutionFailure, showNodeExecutionFailure } from '../execution/workflow-runner.js';
+import { createWorkflowRunnerApi } from '../execution/workflow-runner.js';
+import { clearNodeExecutionFailure, savedNodeFailure, showNodeExecutionFailure } from '../../nodes/node-execution-failure.js';
 import {
     normalizeConcurrentRequestStatusPayload,
     removeConcurrentRequestStatusPanel,
@@ -253,6 +254,7 @@ export function serializeRuntimeNode(node, doc) {
         isFailed: node.isFailed === true || node.el?.classList?.contains('error') === true,
         lastDuration: node.lastDuration || null
     };
+    if (serialized.isFailed) serialized.executionFailure = savedNodeFailure(node);
     if (node.data?.thinking) serialized.thinking = JSON.parse(JSON.stringify(node.data.thinking));
     if (node.data?.modelDrafts) serialized.modelDrafts = structuredClone(node.data.modelDrafts);
     if (node.data?.mediaTaskBinding) serialized.mediaTaskBinding = structuredClone(node.data.mediaTaskBinding);
@@ -693,7 +695,6 @@ export function createWorkflowRuntimeManager({
     fetchRef = fetch
 }) {
     const workflowRunContexts = new Map();
-    const workflowRunViewTimers = new Map();
     const workflowRunViewNodeIds = new Set();
     const pendingVisibleNodeFitIds = new Set();
     let visibleNodeFitFrame = null;
@@ -1358,22 +1359,13 @@ export function createWorkflowRuntimeManager({
         return '';
     }
 
-    function clearWorkflowRunViewTimer(nodeId) {
-        const timerId = workflowRunViewTimers.get(nodeId);
-        if (timerId !== undefined) {
-            windowRef.clearInterval(timerId);
-            workflowRunViewTimers.delete(nodeId);
-        }
-    }
-
     function clearWorkflowRunView({ keepLock = false } = {}) {
-        workflowRunViewTimers.forEach((timerId) => windowRef.clearInterval(timerId));
-        workflowRunViewTimers.clear();
         workflowRunViewNodeIds.forEach((nodeId) => {
             state.runningNodeIds.delete(nodeId);
             state.runningNodeCancelHandlers.delete(nodeId);
             const node = state.nodes.get(nodeId);
             if (!node?.el) return;
+            delete node.pollActivity;
             if (node.type === 'ECommerceImageSet' || node.type === 'ProductRetouch') syncVisibleGenerationProgress(node, {});
             node.el.classList.remove('running', 'running-locked');
             node.el.querySelector('.node-run-cancel-btn')?.classList.remove('is-holding', 'is-canceling');
@@ -1393,28 +1385,17 @@ export function createWorkflowRuntimeManager({
     }
 
     function clearVisibleNodeRunState(nodeId) {
-        clearWorkflowRunViewTimer(nodeId);
         workflowRunViewNodeIds.delete(nodeId);
         state.runningNodeIds.delete(nodeId);
         state.runningNodeCancelHandlers.delete(nodeId);
         const node = state.nodes.get(nodeId);
         if (!node?.el) return null;
         node.runStartedAt = null;
+        delete node.pollActivity;
         node.el.classList.remove('running');
         node.el.querySelector('.node-run-cancel-btn')?.classList.remove('is-holding', 'is-canceling');
         setNodeRunningLock(node, node.type === 'VisualStyle' && state.isRunning);
         return node;
-    }
-
-    function updateVisibleNodeRunTimer(nodeId, startedAt) {
-        const timeBadge = documentRef.getElementById(`${nodeId}-time`);
-        const timeContainer = documentRef.getElementById(`${nodeId}-time-container`);
-        if (!timeBadge) return;
-        if (timeContainer) timeContainer.style.display = 'flex';
-        const startTime = Number(startedAt) || Date.now();
-        const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-        timeBadge.textContent = `${elapsed}s`;
-        timeBadge.style.color = elapsed > 60 ? 'var(--node-time-overrun-text, var(--accent-red))' : '';
     }
 
     function renderVisibleConcurrentRequestStatus(node, statusPayload = {}) {
@@ -1424,14 +1405,6 @@ export function createWorkflowRuntimeManager({
         if (normalized.total > 0) node.data.concurrentRequestStatus = normalized;
         else delete node.data.concurrentRequestStatus;
         renderConcurrentRequestStatusPanel(node, normalized, { documentRef });
-    }
-
-    function startVisibleNodeRunTimer(nodeId, startedAt) {
-        clearWorkflowRunViewTimer(nodeId);
-        updateVisibleNodeRunTimer(nodeId, startedAt);
-        workflowRunViewTimers.set(nodeId, windowRef.setInterval(() => {
-            updateVisibleNodeRunTimer(nodeId, startedAt);
-        }, 100));
     }
 
     function applyVisibleNodeRunState(workflow, payload = {}) {
@@ -1498,10 +1471,10 @@ export function createWorkflowRuntimeManager({
                 return context?.runner?.cancelRunningNode?.(nodeId) || false;
             });
             node.runStartedAt = startedAt;
+            node.pollActivity = payload.pollActivity;
             node.el.classList.add('running');
             node.el.classList.remove('completed', 'error', 'workflow-running-locked');
             setNodeRunningLock(node, true);
-            startVisibleNodeRunTimer(nodeId, startedAt);
             connectionProjection?.nodeAppearanceChanged(nodeId);
             onVisibleNodeChanged(nodeId);
             return;
@@ -1517,23 +1490,13 @@ export function createWorkflowRuntimeManager({
             node.isFailed = false;
             node.el.classList.add('completed');
             node.el.classList.remove('error');
-            const timeBadge = documentRef.getElementById(`${nodeId}-time`);
-            const timeContainer = documentRef.getElementById(`${nodeId}-time-container`);
-            if (timeContainer) timeContainer.style.display = 'flex';
-            if (timeBadge && payload.durationSec) {
-                timeBadge.textContent = `${payload.durationSec}s`;
-                timeBadge.style.color = '';
-            }
+            node.lastDuration = payload.durationSec || null;
         } else if (status === 'error') {
             if (payload.failure) showNodeExecutionFailure(node, payload.failure);
             node.isSucceeded = false;
             node.isFailed = true;
             node.el.classList.add('error');
             node.el.classList.remove('completed');
-            const timeBadge = documentRef.getElementById(`${nodeId}-time`);
-            const timeContainer = documentRef.getElementById(`${nodeId}-time-container`);
-            if (timeContainer) timeContainer.style.display = 'flex';
-            if (timeBadge) timeBadge.textContent = 'Err';
         }
         syncNodeFreezeButton(node);
         connectionProjection?.nodeAppearanceChanged(nodeId);
@@ -1583,6 +1546,7 @@ export function createWorkflowRuntimeManager({
                     status: 'running',
                     running: true,
                     startedAt: runtimeNode?.runStartedAt || Date.now(),
+                    pollActivity: runtimeNode?.pollActivity,
                     preserveImageBatch: runtimeNode?.imageGenerationRetryActive === true || runtimeNode?.preserveImageResult === true
                 });
                 if (runtimeNode?.type === 'ECommerceImageSet') syncVisibleGenerationProgress(state.nodes.get(nodeId), runtimeNode);
@@ -2040,8 +2004,16 @@ export function createWorkflowRuntimeManager({
         disposalResources.nodeLifecycle = runtimeNodeLifecycleApi;
         const data = cloneWorkflowData(workflowData);
         const publishedCommerceSettings = new Map();
-        function onNodeResultUpdated(nodeId, { progressOnly = false, downstreamImageResults = false, commitMediaTask = false } = {}) {
+        function onNodeResultUpdated(nodeId, options = {}) {
+            const { progressOnly = false, downstreamImageResults = false, commitMediaTask = false } = options;
             const runtimeNode = runtimeState.nodes.get(nodeId);
+            if (Object.hasOwn(options, 'pollActivity')) {
+                const visible = state.nodes.get(nodeId);
+                if (visible && state.runningNodeIds.has(nodeId) && isActiveWorkflow({ workflowId, workflowName })) {
+                    visible.pollActivity = options.pollActivity;
+                }
+                return;
+            }
             if (progressOnly) {
                 const visibleNode = state.nodes.get(nodeId);
                 if (['ECommerceImageSet', 'ProductRetouch'].includes(runtimeNode?.type) && !context.activePlanNodeIds.has(nodeId)) return;

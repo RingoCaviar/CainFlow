@@ -129,22 +129,16 @@ test('failure feedback appears once in parameters and preserves complete modal d
         await app.waitFor("document.getElementById('failed-run-status')?.dataset.status==='error'&&document.getElementById('btn-stop').disabled");
         await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
         assert.equal(await app.evaluate("!!document.querySelector('#failed > .image-first-run-feedback')"), false);
-        assert.equal(await app.evaluate("document.querySelector('#failed > .node-card-run-status:not([hidden])').textContent"), '执行失败');
+        assert.equal(await app.evaluate("document.querySelector('#failed > .node-failure-indicator:not(.hidden)').textContent.trim()"), '失败');
         assert.match(await app.evaluate(`document.querySelector('${section}').innerText`), /生成失败/);
         assert.equal(await app.evaluate(`document.querySelector('${reason}')?.innerText.trim()`), '查看原因');
         assert.equal(await app.evaluate(`document.querySelector('${retry}')?.innerText.trim()`), '重试');
         assert.equal(await app.evaluate(`document.querySelector('${panel} .node-failure-summary')?.checkVisibility() ?? false`), false);
         assert.equal(await app.evaluate("document.getElementById('failed-error').checkVisibility()"), false, 'only the concise failure and detail entry are shown');
         assert.doesNotMatch(await app.evaluate(`document.querySelector('${section}').innerText`), /unbroken-error-id/);
-        if (await app.evaluate("document.getElementById('modal-error').classList.contains('active')")) {
-            await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
-            await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
-            await app.waitFor("!document.getElementById('modal-error').classList.contains('active')");
-        }
+        assert.equal(await app.evaluate("document.getElementById('modal-error').classList.contains('active')"), false);
         await app.evaluate("document.querySelector('[data-parameter-action=close]').click()");
-        await press(app, '#failed > .node-card-run-status');
-        await app.waitFor(`document.activeElement.matches('${reason}')`);
-        await press(app, reason);
+        await press(app, '#failed > .node-failure-indicator');
         await app.waitFor("document.getElementById('modal-error').classList.contains('active')");
         await app.evaluate("if(!document.getElementById('btn-show-full-log').classList.contains('hidden'))document.getElementById('btn-show-full-log').click()");
         assert.match(await app.evaluate("document.getElementById('error-modal-detail').textContent+document.getElementById('error-modal-msg').textContent"), /完整错误尾标：保留所有排查细节/);
@@ -152,13 +146,18 @@ test('failure feedback appears once in parameters and preserves complete modal d
         await app.waitFor("!document.getElementById('modal-error').classList.contains('active')");
         await app.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 500, deviceScaleFactor: 1, mobile: false });
         await open(app, 'failed');
+        await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
         assert.equal(await app.evaluate("document.getElementById('failed-error').checkVisibility()"), false, 'the legacy full error must not duplicate the summary');
         assert.equal(await app.evaluate(`(() => {
             const status = document.querySelector('${section}');
             const footer = document.querySelector('${panel} footer');
-            return status.scrollWidth <= status.clientWidth + 1 && status.nextElementSibling === footer;
+            const scroll = status.closest('.image-parameter-scroll');
+            return status.scrollWidth <= status.clientWidth + 1 && (scroll
+                ? scroll.lastElementChild === status && scroll.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top + 1
+                : status.nextElementSibling === footer);
         })()`), true, 'single-image failure actions fit the narrow panel');
         await app.evaluate("document.getElementById('btn-clear-logs').click()");
+        await app.evaluate(`document.querySelector('${reason}').scrollIntoView({ block: 'center', behavior: 'instant' })`);
         await press(app, reason);
         await app.waitFor("document.getElementById('modal-error').classList.contains('active')");
         assert.match(await app.evaluate("document.getElementById('error-modal-msg').textContent"), /完整错误尾标：保留所有排查细节/);
@@ -168,7 +167,7 @@ test('failure feedback appears once in parameters and preserves complete modal d
         await press(app, retry);
         await confirmGeneration(app, '重试 1 张');
         await app.waitFor("document.getElementById('failed-run-status').dataset.status==='completed'");
-        await app.waitFor("document.querySelector('#failed > .node-card-run-status').hidden");
+        await app.waitFor("document.querySelector('#failed > .node-failure-indicator').classList.contains('hidden')");
         assert.equal(await app.evaluate('feedbackRequests.length'), 2, 'the single-image retry sends exactly one more request');
         assert.equal(await app.evaluate(`document.querySelector('${reason}')?.checkVisibility() ?? false`), false, 'success clears the error action');
         assert.equal(await app.evaluate(`document.querySelector('${retry}')?.checkVisibility() ?? false`), false, 'success clears the retry action');
@@ -178,13 +177,10 @@ test('failure feedback appears once in parameters and preserves complete modal d
 test('a processing card failure reopens its current execution error', { timeout: 30000 }, async () => {
     await withAppBrowser({ ...configuration, nodes: [{ id: 'resize-error', type: 'ImageResize', x: 70, y: 90 }], connections: [] }, async app => {
         await app.evaluate(runWorkflowShortcut);
-        const status = '#resize-error > .node-card-run-status[data-status="error"]:not([hidden])';
+        const status = '#resize-error > .node-failure-indicator:not(.hidden)';
         await app.waitFor(`document.querySelector(${JSON.stringify(status)}) && document.getElementById('btn-stop').disabled`);
-        if (await app.evaluate("document.getElementById('modal-error').classList.contains('active')")) {
-            await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
-            await app.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
-            await app.waitFor("!document.getElementById('modal-error').classList.contains('active')");
-        }
+        assert.equal(await app.evaluate("document.getElementById('modal-error').classList.contains('active')"), false);
+        await app.evaluate("document.getElementById('btn-clear-logs').click()");
         await press(app, status);
         await app.waitFor("document.getElementById('modal-error').classList.contains('active')");
         assert.equal(await app.evaluate("document.getElementById('error-modal-msg').textContent"), '无输入图片');
@@ -346,6 +342,7 @@ test('a genuinely incomplete batch says partially completed with its real progre
         await app.waitFor("partialRequests===2&&document.getElementById('partial-run-status').dataset.status==='completed'&&document.getElementById('btn-stop').disabled");
         assert.equal(await app.evaluate("document.getElementById('partial-run-status').textContent"), '部分完成');
         assert.equal(await app.evaluate("document.querySelector('#partial > .node-card-run-status:not([hidden])').textContent"), '部分完成 · 1/2');
+        assert.equal(await app.evaluate("!!document.querySelector('#partial > .node-execution-ribbon[data-state=completed]')?.checkVisibility()"), false);
         assert.equal(await app.evaluate("document.getElementById('partial-generation-progress') === null"), true);
         assert.match(await app.evaluate(`document.querySelector('${section}').innerText`), /已完成 1\/2 张/);
         assert.equal(await app.evaluate("!document.querySelector('[data-node-id=partial] [data-image-generation-dirty]')"), true);
@@ -426,7 +423,7 @@ test('the parameter panel tracks individual images and retries just the failed s
 
         await app.evaluate('releaseImageBatchRequest[2](2);releaseImageBatchRequest[1](-1)');
         await waitForStates(app, ['running', 'failed', 'completed']);
-        assert.equal(await app.evaluate(`document.querySelector('#${id} > .node-card-run-status:not([hidden])')?.textContent`), '运行中 · 1/3');
+        assert.equal(await app.evaluate(`document.querySelector('#${id} > .node-card-run-status:not([hidden])')?.dataset.label`), '运行中 · 1/3');
         const summary = await app.evaluate(`document.querySelector('${section}').innerText`);
         assert.match(summary, /已完成 1\/3 张/);
         assert.match(summary, /1 张失败/);

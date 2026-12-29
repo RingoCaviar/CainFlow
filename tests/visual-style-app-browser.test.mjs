@@ -83,6 +83,8 @@ test('风格浮层当场展开与重新打开有相同的完整高度', { timeou
             await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
             await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
         };
+        // Leave room below the node for the full-height check before testing compact scrolling.
+        await app.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 1250, deviceScaleFactor: 1, mobile: false });
         const settle = () => app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
         const measure = () => app.evaluate(`(()=>{const p=document.getElementById('image-parameter-panel'),s=p.querySelector('.image-parameter-scroll');return {height:p.offsetHeight,top:p.getBoundingClientRect().top,overflow:s.scrollHeight-s.clientHeight};})()`);
         await click('#style [data-style-preview]');

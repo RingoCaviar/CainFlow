@@ -22,7 +22,6 @@ export function projectImageCardRunStatus(node, running) {
         const count = `${progress.completed}/${progress.total}`;
         return { status, label: `${label} · ${node.type === 'ECommerceImageSet' ? '已完成 ' : ''}${count}` };
     }
-    if (status === 'error' && !running) return { status, label: '执行失败' };
     if (status === 'completed' && !running) {
         const progress = node.type === 'ECommerceImageSet' ? node.commerceRunPartial : node.type === 'ImageGenerate' ? readProgress(node) : null;
         const partial = node.type === 'ECommerceImageSet' ? Boolean(progress)

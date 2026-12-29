@@ -12,16 +12,22 @@ import { findMatchingBypassIncomingEdge, getNodeBypassPassthrough } from '../nod
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
+// All glyphs use the same 16px grid, including the compact bird's-eye view.
+function glyph(path) {
+    return `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
+}
+
 const RIBBON_META = Object.freeze({
-    [NODE_VISUAL_STATES.QUEUED]: { icon: '◷', label: '排队中' },
-    [NODE_VISUAL_STATES.RUNNING]: { icon: '●', label: '运行中' },
-    [NODE_VISUAL_STATES.COMPLETED]: { icon: '✓', label: '已完成' },
-    [NODE_VISUAL_STATES.ERROR]: { icon: '✕', label: '失败' },
-    [NODE_VISUAL_STATES.DISABLED]: { icon: '⊘', label: '已停用' },
-    [NODE_VISUAL_STATES.BYPASS]: { icon: '↷', label: '跳过直通' },
-    [NODE_VISUAL_STATES.PRUNED]: { icon: '✂', label: '上游已剪枝' },
-    [NODE_VISUAL_STATES.BLOCKED]: { icon: '✕', label: '上游阻塞' }
+    [NODE_VISUAL_STATES.QUEUED]: { icon: glyph('M8 1.75a6.25 6.25 0 1 0 .01 0 M8 4.5V8l2.6 1.5'), label: '排队中' },
+    [NODE_VISUAL_STATES.RUNNING]: { icon: glyph('M8 1.75a6.25 6.25 0 1 1-6.25 6.25 M2.7 4.7l.25-.36'), label: '运行中' },
+    [NODE_VISUAL_STATES.COMPLETED]: { icon: glyph('M2.5 8l3.6 3.6L13.5 4'), label: '已完成' },
+    [NODE_VISUAL_STATES.ERROR]: { icon: glyph('M4 4l8 8M12 4l-8 8'), label: '失败' },
+    [NODE_VISUAL_STATES.DISABLED]: { icon: glyph('M8 1.75a6.25 6.25 0 1 0 .01 0M3.7 3.7l8.6 8.6'), label: '已停用' },
+    [NODE_VISUAL_STATES.BYPASS]: { icon: glyph('M2 12V8a4 4 0 0 1 4-4h2a4 4 0 0 1 4 4v4m-3-3 3 3 3-3'), label: '跳过直通' },
+    [NODE_VISUAL_STATES.PRUNED]: { icon: glyph('M2 3v4a4 4 0 0 0 4 4h8M7 10l4-6M9 3l4 2'), label: '上游已剪枝' },
+    [NODE_VISUAL_STATES.BLOCKED]: { icon: glyph('M8 1.75a6.25 6.25 0 1 0 .01 0 M5 8h6'), label: '上游阻塞' }
 });
+const heartbeat = glyph('M1 8h3.5L7 2l3 12 2-6h3');
 
 const EDGE_BADGE_META = Object.freeze({
     [EDGE_VISUAL_STATES.BLOCKED]: { text: '✕ 阻塞', className: 'edge-badge--blocked' }
@@ -35,32 +41,32 @@ function createSvgElement(documentRef, tag, attrs = {}) {
     return el;
 }
 
-function getRibbonDetailText(node, visualState, documentRef) {
-    if (visualState === NODE_VISUAL_STATES.RUNNING) {
-        if (Number.isFinite(node.runProgress)) return `${Math.round(node.runProgress)}%`;
-        const liveTime = documentRef?.getElementById?.(`${node.id}-time`)?.textContent?.trim();
-        return liveTime || '';
-    }
-    if (visualState === NODE_VISUAL_STATES.COMPLETED && node.lastDuration) {
-        return `${node.lastDuration}s`;
-    }
-    if (visualState === NODE_VISUAL_STATES.ERROR) {
-        const raw = node.lastErrorMessage || node.el?.querySelector('.node-failure-summary')?.textContent || '';
-        const clean = String(raw).trim();
-        return clean.length > 20 ? `${clean.slice(0, 20)}…` : clean;
-    }
-    return '';
-}
-
 function syncNodeRibbon(node, visualState, meta, documentRef) {
     let ribbon = node.el.querySelector(':scope > .node-execution-ribbon');
+    const running = visualState === NODE_VISUAL_STATES.RUNNING;
+    // Media cards already own a clickable status. Keep its action, add the live
+    // readout there and leave the title area free, even under the toolbar.
+    const card = (running || visualState === NODE_VISUAL_STATES.QUEUED)
+        && node.el.querySelector(':scope > .node-card-run-status:not([hidden])');
+    if (ribbon?.classList.contains('node-card-run-status') && ribbon !== card) {
+        ribbon.classList.remove('node-execution-ribbon');
+        delete ribbon.dataset.renderSig;
+        delete ribbon.dataset.state;
+        ribbon.textContent = ribbon.dataset.label || '';
+        ribbon = null;
+    }
+    if (card && card !== ribbon) {
+        ribbon?.remove();
+        ribbon = card;
+        ribbon.classList.add('node-execution-ribbon');
+    }
     if (!meta) {
         ribbon?.remove();
         return;
     }
-    const detail = getRibbonDetailText(node, visualState, documentRef);
-    const signature = `${visualState}|${detail}`;
-    if (ribbon?.dataset.renderSig === signature) return;
+    const duration = visualState === NODE_VISUAL_STATES.COMPLETED && node.lastDuration;
+    const signature = `${visualState}|${duration || ''}`;
+    if (ribbon?.dataset.renderSig === signature) return ribbon;
     if (!ribbon) {
         ribbon = documentRef.createElement('div');
         ribbon.className = 'node-execution-ribbon';
@@ -71,8 +77,53 @@ function syncNodeRibbon(node, visualState, meta, documentRef) {
     ribbon.dataset.state = visualState;
     ribbon.innerHTML = `<span class="node-execution-ribbon__icon" aria-hidden="true">${meta.icon}</span>`
         + `<span class="node-execution-ribbon__label">${meta.label}</span>`
-        + (detail ? '<span class="node-execution-ribbon__detail"></span>' : '');
-    if (detail) ribbon.querySelector('.node-execution-ribbon__detail').textContent = detail;
+        + (running || duration ? '<span class="node-execution-ribbon__detail"></span>' : '')
+        + (running ? `<span class="node-poll" hidden>${heartbeat}<span></span></span>` : '');
+    if (card && card.dataset.label) ribbon.querySelector('.node-execution-ribbon__label').textContent = card.dataset.label;
+    if (running || duration) {
+        const time = ribbon.querySelector('.node-execution-ribbon__detail');
+        time.id = node.id + '-time';
+        time.textContent = running ? '0.0s' : duration + 's';
+    }
+    return ribbon;
+}
+
+function tickRibbon({ node, time, poll, label }, now) {
+    if (!time.isConnected || node.el.classList.contains('is-virtualized')) return;
+    const elapsed = Math.max(0, now - node.runStartedAt);
+    const detail = Number.isFinite(node.runProgress) ? Math.round(node.runProgress) + '%'
+        : (elapsed / 1000).toFixed(1) + 's';
+    if (time.firstChild.data !== detail) time.firstChild.data = detail;
+    const activity = node.pollActivity;
+    if (!activity) {
+        if (!poll.hidden) {
+            poll.hidden = true;
+            delete poll.dataset.beat;
+            delete poll.dataset.replies;
+            label.textContent = label.parentElement.dataset.label || '运行中';
+        }
+        return;
+    }
+    const { replies, since, lastReply, intervalMs } = activity;
+    const delayed = now - (lastReply || since) > intervalMs * 2;
+    // Preserve the completed/total suffix while an image batch is polling.
+    const progress = label.parentElement.dataset.label?.match(/ · .+$/)?.[0] || '';
+    const status = (delayed ? '等待回复' : '轮询中') + progress;
+    if (label.textContent !== status) label.textContent = status;
+    const newReply = poll.dataset.replies !== String(replies);
+    const recent = lastReply && now - lastReply < 600;
+    if (!recent && poll.dataset.beat) delete poll.dataset.beat;
+    if (poll.hidden || newReply || poll.classList.contains('is-delayed') !== delayed) {
+        poll.hidden = false;
+        poll.dataset.replies = replies;
+        poll.classList.toggle('is-delayed', delayed);
+        poll.lastElementChild.textContent = String(replies);
+        const last = lastReply ? '，最近回复 ' + new Date(lastReply).toLocaleTimeString() : '';
+        poll.title = (delayed ? '暂未收到新回复。' : '') + '已收到 ' + replies + ' 次轮询回复' + last;
+        poll.setAttribute('aria-label', poll.title);
+        // A new trace is drawn only for a real response, never for a timer tick.
+        if (newReply && recent) poll.dataset.beat = replies % 2 ? 'b' : 'a';
+    }
 }
 
 function syncNodeLodCard(node, visualState, meta, documentRef) {
@@ -89,7 +140,7 @@ function syncNodeLodCard(node, visualState, meta, documentRef) {
         node.el.append(lodCard);
     }
     lodCard.dataset.state = visualState;
-    lodCard.textContent = meta?.icon ?? '○';
+    lodCard.innerHTML = meta?.icon ?? glyph('M4 7V5a4 4 0 0 1 8 0v2M3 7h10v7H3z');
 }
 
 function renderBadgeGroup(documentRef, { text, className }) {
@@ -154,6 +205,14 @@ export function createExecutionVisualsController({
     documentRef = document
 }) {
     let scheduled = false;
+    // A single clock updates only the visible elapsed text, independently of graph redraws.
+    const clocks = [];
+    let clockTimer;
+    function tick() {
+        if (documentRef.hidden || canvasContainer?.classList.contains('canvas-lod-birdseye')) return;
+        const now = Date.now();
+        for (const clock of clocks) tickRibbon(clock, now);
+    }
     const edgeDecorations = new Map();
     const geometryObserver = new documentRef.defaultView.MutationObserver(records => {
         for (const path of new Set(records.map(record => record.target))) {
@@ -196,6 +255,7 @@ export function createExecutionVisualsController({
             }
         );
 
+        clocks.length = 0;
         // 1. Update node external ribbons and birdseye status icons.
         for (const [id, node] of state.nodes.entries()) {
             if (!node?.el) continue;
@@ -203,9 +263,25 @@ export function createExecutionVisualsController({
             if (node.el.dataset.visualState !== visualState) {
                 node.el.dataset.visualState = visualState;
             }
-            const meta = RIBBON_META[visualState];
-            syncNodeRibbon(node, visualState, meta, documentRef);
-            syncNodeLodCard(node, visualState, meta, documentRef);
+            // A failed node owns its interactive marker at every zoom level.
+            const hasFailureAction = visualState === NODE_VISUAL_STATES.ERROR
+                && node.el.querySelector('.node-failure-indicator:not(.hidden)');
+            const displayState = hasFailureAction ? NODE_VISUAL_STATES.IDLE : visualState;
+            const meta = RIBBON_META[displayState];
+            const ribbon = syncNodeRibbon(node, displayState, meta, documentRef);
+            if (displayState === NODE_VISUAL_STATES.RUNNING && node.runStartedAt) {
+                clocks.push({ node, time: ribbon.querySelector('.node-execution-ribbon__detail'),
+                    label: ribbon.querySelector('.node-execution-ribbon__label'), poll: ribbon.querySelector('.node-poll') });
+            }
+            syncNodeLodCard(node, displayState, meta, documentRef);
+        }
+
+        if (clocks.length) {
+            tick();
+            clockTimer ??= documentRef.defaultView.setInterval(tick, 100);
+        } else if (clockTimer != null) {
+            documentRef.defaultView.clearInterval(clockTimer);
+            clockTimer = null;
         }
 
         // 2. Update connection SVG path states + midpoint badges + pulse overlays + Bypass bridges

@@ -40,25 +40,15 @@ test('node action surfaces consume semantic danger and accent roles', async () =
     assert.match(nodes, /[.]node-clone-badge\s*\{[\s\S]*?border:\s*1px solid var\(--node-clone-border/);
 });
 
-test('node status badges map running, success, and failure to semantic roles', async () => {
+test('the canvas ribbon uses semantic status surfaces and replaces the header timer', async () => {
     const skin = await readFile(new URL('../css/features/node-canvas-theme-skin.css', import.meta.url), 'utf8');
-    const core = await readFile(new URL('../css/modules/04-node-core.css', import.meta.url), 'utf8');
-    for (const role of ['--node-status-running-surface', '--node-status-success-surface', '--node-status-error-surface']) {
-        assert.match(skin, new RegExp(`${role}:\\s*color-mix`));
+    const ribbon = await readFile(new URL('../css/features/execution-visuals.css', import.meta.url), 'utf8');
+    const markup = await readFile(new URL('../js/nodes/node-view-factory.js', import.meta.url), 'utf8');
+    for (const role of ['--node-status-running-surface', '--node-status-success-surface', '--node-status-error-surface', '--node-status-idle-surface']) {
+        assert.ok(skin.includes(role + ':'));
+        assert.ok(ribbon.includes('var(' + role + ')'));
     }
-    assert.match(core, /[.]node[.]running [.]node-time-badge\s*\{[\s\S]*?var\(--node-status-running-surface\)/);
-    assert.match(core, /[.]node[.]completed [.]node-time-badge\s*\{[\s\S]*?var\(--node-status-success-surface\)/);
-    assert.match(core, /[.]node[.]error [.]node-time-badge\s*\{[\s\S]*?var\(--node-status-error-surface\)/);
-});
-
-test('the idle node badge consumes semantic status roles', async () => {
-    const skin = await readFile(new URL('../css/features/node-canvas-theme-skin.css', import.meta.url), 'utf8');
-    const core = await readFile(new URL('../css/modules/04-node-core.css', import.meta.url), 'utf8');
-    for (const role of ['--node-status-idle-text', '--node-status-idle-surface', '--node-status-idle-border']) {
-        assert.match(skin, new RegExp(`${role}:\\s*`));
-    }
-    assert.match(core, /[.]node-time-badge\s*\{[\s\S]*?color:\s*var\(--node-status-idle-text\)/);
-    assert.match(core, /[.]node-time-badge\s*\{[\s\S]*?background:\s*var\(--node-status-idle-surface\)/);
+    assert.doesNotMatch(markup, /node-time-badge|heartbeat-dot/);
 });
 
 test('node section dividers consume the semantic border role', async () => {

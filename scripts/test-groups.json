@@ -40,6 +40,7 @@
     {"pattern": "^js/nodes/(node-capabilities|types/image-preview)\\.js$", "tests": ["tests/image-preview-batch-app-browser.test.mjs", "tests/web-asset-kit-browser.test.mjs", "tests/web-originals-browser.test.mjs"]},
     {"pattern": "^js/canvas/canvas-interaction-kinds\\.js$", "tests": ["tests/canvas-performance-harness.test.mjs", "tests/canvas-space-pan.test.mjs"]},
     {"pattern": "^js/features/canvas-mcp/public-canvas-label\\.js$", "tests": ["tests/canvas-mcp-actions.test.mjs", "tests/prompt-agent-canvas-app-browser.test.mjs"]},
+    {"pattern": "^js/nodes/node-execution-failure\\.js$", "tests": ["tests/execution-visuals-app-browser.test.mjs", "tests/provider-video-app-browser.test.mjs", "tests/web-video-browser.test.mjs"]},
     {"pattern": "^js/features/prompt-agent/prompt-agent-canvas-dismiss\\.js$", "tests": ["tests/prompt-agent-interactions-browser.test.mjs"]},
     {"pattern": "^js/(app/bootstrap|services/storage-documents)\\.js$", "tests": ["tests/local-runtime-baseline-app-browser.test.mjs", "tests/startup-reload-app-browser.test.mjs", "tests/workflow-autosave-app-browser.test.mjs", "tests/web-workflows-browser.test.mjs", "tests/web-draft-browser.test.mjs", "tests/web-occupancy-browser.test.mjs", "tests/canvas-mcp-app-browser.test.mjs"]},
     {

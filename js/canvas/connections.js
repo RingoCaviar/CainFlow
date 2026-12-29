@@ -2337,7 +2337,7 @@ export function createConnectionsApi({
         for (const record of records) {
             const target = record.type === 'characterData' ? record.target.parentElement : record.target;
             // The elapsed label lives in a fixed-height badge. Its text and color do not move ports.
-            if (target?.id?.endsWith('-time') && target.parentElement?.matches?.('.node-time-badge') &&
+            if (target?.id?.endsWith('-time') && target.parentElement?.matches?.('.node-execution-ribbon') &&
                 (record.type !== 'attributes' || record.attributeName === 'style')) continue;
             if (isTargetLayoutMutation(record, target)) {
                 invalidateTargetLayout();

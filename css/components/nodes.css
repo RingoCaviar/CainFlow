@@ -199,21 +199,34 @@
 }
 
 .node-failure-indicator {
-    display: inline-grid;
-    place-items: center;
-    min-width: 46px;
-    height: 22px;
-    padding: 2px 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 26px;
+    padding: 3px 7px;
     border: 1px solid var(--node-danger-border);
-    border-radius: 4px;
+    border-radius: 6px;
     background: var(--node-danger-surface);
+    /* Keep the label legible over moving media, including translucent themes. */
+    background: color-mix(in srgb, var(--accent-red) 12%, rgb(from var(--bg-node) r g b / 1));
     color: var(--node-danger-text);
-    font: 700 11px/1 var(--font-mono);
+    font: 600 12px/1.2 var(--font);
+    white-space: nowrap;
+    pointer-events: auto;
     cursor: pointer;
 }
 
-.node-failure-indicator.hidden { display: none; }
-.node.error .node-time-badge { display: none !important; }
+.node > .node-failure-indicator {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 4;
+}
+.node-failure-indicator:hover { border-color: currentColor; }
+.node-failure-indicator.hidden, .node.is-virtualized .node-failure-indicator { display: none; }
+/* A summary belongs to the parameter editor, never to the canvas preview. */
+.node > .node-failure-summary { display: none; }
 
 .node-card-run-status {
     position: absolute;
@@ -245,10 +258,10 @@
 }
 .node-card-run-status[data-status="running"]::before { background: var(--accent-primary); }
 .node-card-run-status[data-status="partial"]::before { background: var(--accent-warning, currentColor); }
-.node-card-run-status[data-status="error"] { border-color: var(--node-danger-border); color: var(--node-danger-text); }
 .node-card-run-status[hidden], .node.is-virtualized > .node-card-run-status { display: none; }
 .node:has(> .node-card-run-status:not([hidden])) .commerce-image-set-card-progress { visibility: hidden; }
 .node-card-run-status:hover { border-color: var(--accent-primary); }
+.node-failure-indicator:focus-visible,
 .node-card-run-status:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
 
 .node-failure-summary {

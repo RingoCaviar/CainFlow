@@ -197,7 +197,7 @@ test('waiting and running clear this attempt output and failure while preserving
         for (const id of ['outside', 'disabled-old']) assert.match(await app.evaluate(`document.querySelector('[data-node-id=${id}] .node-failure-summary').textContent`), /已收到响应，结果未知/);
         await app.evaluate("statusHold=['target'];statusRelease.source()");
         await app.waitFor("statusPending.target===true&&document.getElementById('target-run-status').textContent==='运行中'");
-        assert.equal(await app.evaluate("document.querySelector('#target > .node-card-run-status').textContent"), '运行中');
+        assert.equal(await app.evaluate("document.querySelector('#target > .node-card-run-status').dataset.label"), '运行中');
         // A bottom-clamped parameter editor can overlap its card. Dismiss it
         // through the supported keyboard action before using the card cancel.
         await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });

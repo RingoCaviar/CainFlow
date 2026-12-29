@@ -548,6 +548,7 @@ test('running selected nodes keeps a missing external original from stopping an 
         assert.deepEqual(await app.evaluate("[...document.querySelectorAll('.node.selected')].map(node => node.id).sort()"), ['dependent', 'independent']);
         await runNode(app, 'dependent', true);
         await app.waitFor("document.getElementById('dependent').classList.contains('error')");
+        await app.evaluate("document.querySelector('#dependent .node-failure-indicator').click()");
         await app.waitFor("document.querySelector('#modal-error.active')?.textContent.includes('找不到原文件')");
         await app.waitFor("document.querySelector('#independent .chat-response-area')?.textContent.includes('独立分支完成')");
         assert.deepEqual(await app.evaluate('window.selectedFileRequests'), ['independent request']);

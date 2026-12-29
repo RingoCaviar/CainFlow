@@ -1,6 +1,7 @@
 /* Variant B: 拓扑数据流运行态与连线可视化（全部派生自七套主题语义变量，零重度滤镜） */
 
 .node-execution-ribbon {
+    --status-tint: var(--node-status-idle-surface);
     position: absolute;
     right: 0;
     bottom: calc(100% + var(--node-title-row, 0px) + 6px);
@@ -8,14 +9,13 @@
     align-items: center;
     gap: 5px;
     max-width: 100%;
-    padding: 3px 8px;
+    padding: 4px 8px;
     border-radius: 999px;
-    font-size: 11px;
-    font-weight: 600;
-    line-height: 1.2;
+    font: 600 12px/1.3 var(--font);
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
     pointer-events: none;
-    background: var(--bg-secondary, var(--bg-card));
+    background: linear-gradient(var(--status-tint), var(--status-tint)), var(--bg-node);
     color: var(--text-primary);
     border: 1px solid var(--border-color);
     z-index: 6;
@@ -23,27 +23,52 @@
 
 .node-execution-ribbon__detail {
     font-weight: 500;
-    opacity: 0.85;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 140px;
+    min-width: 3.1em;
+    text-align: right;
+}
+.node-card-run-status.node-execution-ribbon {
+    inset: 8px auto auto 8px;
+    max-width: calc(100% - 16px);
+    border-radius: 7px;
+    background: var(--surface-panel-strong, var(--bg-node));
+    pointer-events: auto;
+    cursor: pointer;
+}
+.node-card-run-status.node-execution-ribbon::before { display: none; }
+.node-card-run-status.node-execution-ribbon[hidden] { display: none; }
+.node:has(> .node-card-run-status[data-status="partial"]:not([hidden])) > .node-execution-ribbon[data-state="completed"] {
+    display: none;
 }
 
+.node-execution-ribbon__icon, .node-poll:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+}
+.node-poll:not([hidden]) {
+    gap: 3px;
+    padding-left: 6px;
+    border-left: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+    color: var(--text-success);
+    pointer-events: auto;
+    cursor: help;
+}
+.node-poll[data-replies="0"] { color: var(--text-secondary); }
+.node-poll.is-delayed { color: var(--text-warning); }
+
 .node-execution-ribbon[data-state="running"] {
+    --status-tint: var(--node-status-running-surface);
     border-color: var(--accent-blue);
     color: var(--text-link, var(--accent-blue));
 }
 
-.node-execution-ribbon[data-state="running"] .node-execution-ribbon__icon {
-    animation: ribbon-pulse-dot 1.2s ease-in-out infinite;
-}
-
 .node-execution-ribbon[data-state="queued"] {
-    border-color: var(--accent-blue);
-    color: var(--text-secondary, var(--text-dim));
+    border-color: var(--border-input);
+    color: var(--text-secondary);
 }
 
 .node-execution-ribbon[data-state="completed"] {
+    --status-tint: var(--node-status-success-surface);
     border-color: var(--accent-green);
     color: var(--text-success, var(--accent-green));
 }
@@ -68,6 +93,7 @@
 
 .node-execution-ribbon[data-state="error"],
 .node-execution-ribbon[data-state="blocked"] {
+    --status-tint: var(--node-status-error-surface);
     border-color: var(--accent-red);
     color: var(--text-danger, var(--accent-red));
 }
@@ -234,9 +260,33 @@
     to { stroke-dashoffset: 0; }
 }
 
-@keyframes ribbon-pulse-dot {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.35; }
+.node-lod-status-card svg { width: 72%; height: 72%; }
+.node.is-virtualized :is(.node-execution-ribbon, .node-lod-status-card) { display: none !important; }
+
+@keyframes node-turn { to { transform: rotate(1turn); } }
+@keyframes node-arrive { from { opacity: .55; transform: scale(.78); } }
+@keyframes node-check { from { stroke-dashoffset: 20; } }
+/* Alternate names restart the trace on consecutive replies without forcing layout. */
+@keyframes node-beat-a { from { stroke-dashoffset: 36; } }
+@keyframes node-beat-b { from { stroke-dashoffset: 36; } }
+
+html:not(.animations-disabled) .node:not(.is-virtualized) {
+    & :is(.node-execution-ribbon, .node-lod-status-card)[data-state="running"] > :is(.node-execution-ribbon__icon, svg) {
+        animation: node-turn 950ms linear infinite;
+    }
+    & .node-execution-ribbon[data-state="queued"] .node-execution-ribbon__icon,
+    & .node-failure-indicator:not(.hidden) svg {
+        animation: node-arrive 220ms cubic-bezier(.16, 1, .3, 1);
+    }
+    & .node-execution-ribbon[data-state="completed"] path {
+        stroke-dasharray: 20;
+        animation: node-check 280ms ease-out;
+    }
+    & .node-poll[data-beat]:not([hidden]) path {
+        stroke-dasharray: 36;
+        animation: node-beat-a 520ms ease-out;
+    }
+    & .node-poll[data-beat="b"]:not([hidden]) path { animation-name: node-beat-b; }
 }
 
 /* 动画合规：关闭装饰动画停止顶层光束与脉冲点，保留状态色与中点徽章 */
@@ -244,7 +294,6 @@ html.animations-disabled .edge-pulse-overlay {
     display: none;
 }
 
-html.animations-disabled .node-execution-ribbon[data-state="running"] .node-execution-ribbon__icon,
 html.animations-disabled #connections-svg path[data-conn-id][data-edge-visual-state="queued"],
 html.animations-disabled .bypass-bridge-arc.is-active {
     animation: none;
@@ -255,7 +304,9 @@ html.animations-disabled .bypass-bridge-arc.is-active {
     html:not(.panel-motion-ignore-system) .edge-pulse-overlay {
         display: none;
     }
-    html:not(.panel-motion-ignore-system) .node-execution-ribbon[data-state="running"] .node-execution-ribbon__icon,
+    html:not(.panel-motion-ignore-system) .node :is(.node-execution-ribbon__icon, .node-lod-status-card svg, .node-execution-ribbon path, .node-failure-indicator svg) {
+        animation: none !important;
+    }
     html:not(.panel-motion-ignore-system) #connections-svg path[data-conn-id][data-edge-visual-state="queued"],
     html:not(.panel-motion-ignore-system) .bypass-bridge-arc.is-active {
         animation: none;

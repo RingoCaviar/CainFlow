@@ -102,7 +102,7 @@ try {
     const pointer=(type,x)=>canvas.dispatchEvent(new PointerEvent(type,{bubbles:true,button:0,pointerId:1,clientX:x,clientY:10}));
     pointer('pointerdown',10);pointer('pointermove',30);pointer('pointermove',10);pointer('pointerup',10);canvas.click();
     check(document.getElementById('prompt-agent-panel').classList.contains('active'),'drag back is not blank close');
-    pointer('pointerdown',10);pointer('pointerup',10);canvas.click();check(!document.getElementById('prompt-agent-panel').classList.contains('active'),'independent blank click closes');
+    pointer('pointerdown',10);pointer('pointerup',10);canvas.click();check(document.getElementById('prompt-agent-panel').classList.contains('active'),'blank click keeps Agent open');
     controller.open();openSearch();await tick();
     let backgroundClicks=0;const background=document.getElementById('btn-history');background.addEventListener('click',()=>backgroundClicks++);
     background.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,button:0}));

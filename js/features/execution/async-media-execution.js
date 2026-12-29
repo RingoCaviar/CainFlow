@@ -75,18 +75,14 @@ export function videoTimeoutMinutesToSeconds(value) {
 }
 
 export function formatVideoPollingStatus({
-    videoId = '', supplierStatus = '', attempt = 0, maxAttempts = 0, elapsedMs = 0
+    videoId = '', supplierStatus = '', attempt = 0, maxAttempts = 0
 } = {}) {
     const normalizedStatus = String(supplierStatus || '').trim().toLowerCase();
     const statusLabel = normalizedStatus === 'queued'
         ? '排队中'
         : (normalizedStatus === 'processing' || normalizedStatus === 'running' ? '生成中' : (normalizedStatus || '等待供应商更新'));
-    const elapsedSeconds = Math.max(0, Math.floor(Number(elapsedMs || 0) / 1000));
-    const minutes = Math.floor(elapsedSeconds / 60);
-    const seconds = elapsedSeconds % 60;
-    const elapsedLabel = minutes > 0 ? `${minutes}分${seconds}秒` : `${seconds}秒`;
     const attemptLimit = Number.isFinite(maxAttempts) ? maxAttempts : '∞';
-    return `轮询中：任务 ${videoId}，供应商状态：${statusLabel}；已查询 ${attempt}/${attemptLimit} 次，已等待 ${elapsedLabel}`;
+    return `轮询中：任务 ${videoId}，供应商状态：${statusLabel}；已查询 ${attempt}/${attemptLimit} 次`;
 }
 
 export function createAsyncMediaExecutionApi({
@@ -379,7 +375,35 @@ export function createAsyncMediaExecutionApi({
         return `<div><strong>视频创建响应</strong></div>${lines.join('')}<div style="margin-top:6px;color:var(--text-dim);">创建完成后将继续自动轮询视频状态。</div>`;
     }
 
-    async function pollVideoGeneration({
+    // One live signal per canvas node, even when a batch has multiple task sessions.
+    // No task IDs or request data are exposed to the view.
+    async function trackPolling(options, intervalMs, poll) {
+        const { node, signal } = options;
+        const owner = state.nodes?.get(node.id) || node;
+        const activity = owner.pollActivity ??= { active: 0, replies: 0, since: Date.now(), intervalMs };
+        const publish = () => onNodeResultUpdated(node.id, { pollActivity: owner.pollActivity });
+        activity.active++;
+        publish();
+        try {
+            return await poll(options, intervalMs, () => {
+                if (signal?.aborted || owner.pollActivity !== activity) return;
+                activity.replies++;
+                activity.lastReply = Date.now();
+                publish();
+            });
+        } finally {
+            if (--activity.active === 0 && owner.pollActivity === activity) {
+                delete owner.pollActivity;
+                publish();
+            }
+        }
+    }
+
+    function pollVideoGeneration(options) {
+        return trackPolling(options, 10000, queryVideoUntilReady);
+    }
+
+    async function queryVideoUntilReady({
         node,
         apiCfg,
         modelCfg,
@@ -388,8 +412,7 @@ export function createAsyncMediaExecutionApi({
         signal,
         prompt,
         projectUpdates = true
-    }) {
-        const intervalMs = 10000;
+    }, intervalMs, received) {
         const nodeStartedAt = Number.isFinite(node?.runStartedAt) && node.runStartedAt > 0
             ? node.runStartedAt
             : Date.now();
@@ -492,6 +515,7 @@ export function createAsyncMediaExecutionApi({
             const returnedId = extractVideoTaskId(result, protocol);
             if (returnedId && returnedId !== videoId) throw new Error('视频查询返回的任务 ID 与原任务不匹配。');
             const status = extractVideoStatus(result, protocol);
+            received();
             taskStatus(node, status);
             const extracted = extractVideoResult(result, protocol);
             const videoUrlMeta = classifyVideoUrlForLog(extracted.url);
@@ -500,8 +524,7 @@ export function createAsyncMediaExecutionApi({
                 videoId,
                 supplierStatus: status,
                 attempt,
-                maxAttempts,
-                elapsedMs: Date.now() - nodeStartedAt
+                maxAttempts
             });
             if (projectUpdates) {
                 commitVideoGenerateOutputs(node, { videoId, status, statusText: pollingStatus, prompt });
@@ -563,16 +586,19 @@ export function createAsyncMediaExecutionApi({
         return Object.assign(new Error('视频生成轮询超时，远程任务可能仍在执行并计费。请使用原任务恢复。'), { failureCategory: 'timeout' });
     }
 
-    async function pollAsyncImageGeneration({
+    function pollAsyncImageGeneration(options) {
+        return trackPolling(options, 5000, queryImageUntilReady);
+    }
+
+    async function queryImageUntilReady({
         node,
         apiCfg,
         modelCfg,
         imageTaskId,
         signal,
         prompt
-    }) {
+    }, intervalMs, received) {
         const maxAttempts = 180;
-        const intervalMs = 5000;
         const protocol = 'newapi-image-async';
         const polling = taskSession(node, modelCfg, apiCfg, signal, intervalMs, maxAttempts);
 
@@ -670,6 +696,7 @@ export function createAsyncMediaExecutionApi({
             });
 
             const status = extractAsyncImageStatus(result);
+            received();
             taskStatus(node, status);
             const extracted = extractAsyncImageResult(result);
             const progress = result?.progress ?? result?.data?.progress ?? '';

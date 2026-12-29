@@ -428,6 +428,8 @@ test('collapse read-only boundary wires, copy semantics, ungroup vs confirm dele
             document.querySelector('#grp_missing .canvas-group-header').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 }));
             document.querySelector('[data-org-action="run-group"][data-org-group-id="grp_missing"]').click();
         `);
+        await app.waitFor("document.querySelector('#g_need_ext.error .node-failure-indicator:not(.hidden)')");
+        await app.evaluate("document.querySelector('#g_need_ext .node-failure-indicator').click()");
         await app.waitFor("document.getElementById('modal-error')?.classList.contains('active') && document.getElementById('error-modal-msg')?.textContent.includes('组外上游')", 15000);
         assert.equal(await app.evaluate("document.getElementById('ext_empty_chat').classList.contains('running')"), false);
         // Close error modal so canvas shortcuts are active again

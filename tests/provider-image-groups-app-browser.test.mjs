@@ -429,7 +429,7 @@ test('a disconnected replacement retains distinct delivered and interrupted rece
     });
 });
 
-test('ordered URL references reach only the editing endpoint and docked and inline pickers respect their task', {
+test('ordered URL references reach only the editing endpoint and docked and video pickers respect their task', {
     skip: process.platform !== 'win32', timeout: 60000
 }, async t => {
     const calls = [], downloads = [];
@@ -456,8 +456,10 @@ test('ordered URL references reach only the editing endpoint and docked and inli
         await app.waitFor(`document.querySelector('${dock}')?.checkVisibility()`);
         assert.deepEqual(await app.evaluate(`[...document.querySelector('${dock} [data-commerce-field=imageModelId]').options]
             .map(option => option.value).filter(Boolean)`), ['photo']);
-        await app.evaluate("document.querySelector('#clip #clip-model-picker [data-site=b]').click()");
-        assert.equal(await app.evaluate("document.querySelectorAll('#clip #clip-model-picker [data-choice]').length"), 0);
+        await app.evaluate("document.getElementById('clip').click()");
+        await app.waitFor("document.querySelector('#image-parameter-panel[data-node-id=clip] #clip-model-picker')");
+        await app.evaluate("document.querySelector('#clip-model-picker [data-site=b]').click()");
+        assert.equal(await app.evaluate("document.querySelectorAll('#clip-model-picker [data-choice]').length"), 0);
         await app.evaluate(runWorkflowShortcut);
         await app.waitFor(saved + ".then(s => s.models.some(m => m.lastSuccess))", 15000);
         assert.deepEqual(calls, [{ id: 'b', authorized: true, path: '/v1/images/edits',

@@ -27,6 +27,7 @@ test('every registered node uses the shared parameter surface at its normal entr
                 const style = getComputedStyle(root);
                 return {
                     visible: root.checkVisibility(),
+                    border: [style.borderTopStyle, style.borderTopWidth],
                     height: style.getPropertyValue('--parameter-field-height').trim(),
                     fields: [...root.querySelectorAll('select:not(.node-select-native)')].filter(s => s.checkVisibility()).map(s => getComputedStyle(s).appearance),
                     stray: !${floating} && !document.querySelector('#image-parameter-panel').hidden && document.querySelector('#image-parameter-panel').dataset.nodeId === '${nodeId}'
@@ -34,6 +35,7 @@ test('every registered node uses the shared parameter surface at its normal entr
             })()`);
             assert.equal(result.height, '32px', type);
             assert.ok(result.visible && !result.stray, type);
+            if (floating) assert.deepEqual(result.border, ['solid', '1px'], type);
             const ordinary = floating && !['ProductRetouch', 'ECommerceImageSet'].includes(type);
             assert.equal(await app.evaluate('window.parameterEntrances.splice(0).join()'), ordinary ? type : '', type + ' entry');
             assert.ok(result.fields.every(appearance => appearance === 'base-select'), type + ' visible pickers');

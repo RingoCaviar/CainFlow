@@ -1,3 +1,4 @@
+import { savedNodeFailure, showNodeExecutionFailure } from './node-execution-failure.js';
 import { refreshVideoResult } from '../features/media/video/web-video.js';
 import { isWebPage, originalPicker } from '../features/workflow/web-original-files.js';
 import { restoreTextDraft } from '../features/model-api/index.js';
@@ -1679,14 +1680,6 @@ export function createNodeLifecycleApi({
             nodeData.cloneSourceId = '';
         }
         applyNodeTitle(nodeData);
-        if (nodeData.lastDuration) {
-            const timeBadge = el.querySelector(`#${id}-time`);
-            const timeContainer = el.querySelector(`#${id}-time-container`);
-            if (timeBadge && timeContainer) {
-                timeBadge.textContent = `${nodeData.lastDuration}s`;
-                timeContainer.style.display = 'flex';
-            }
-        }
         if (effectiveRestoreData?.lastText) {
             nodeData.data.text = effectiveRestoreData.lastText;
         }
@@ -1943,7 +1936,11 @@ export function createNodeLifecycleApi({
         if (normalizedType === 'ImageMerge' || normalizedType === 'TextMerge') {
             nodeData.data.inputCount = Math.max(1, parseInt(effectiveRestoreData?.inputCount || '1', 10) || 1);
         }
-        if (nodeData.isSucceeded) el.classList.add('completed');
+        const failure = savedNodeFailure(effectiveRestoreData);
+        if (failure) {
+            nodeData.runStatus = 'error';
+            showNodeExecutionFailure(nodeData, failure);
+        } else if (nodeData.isSucceeded) el.classList.add('completed');
         if (normalizedType === 'TextChat' && nodeData.executionMode === NODE_EXECUTION_MODES.FREEZE) {
             nodeData.data.fixed = true;
         }
@@ -2596,8 +2593,6 @@ export function createNodeLifecycleApi({
             syncNodeExecutionModeDom(node);
             if (targetMode === NODE_EXECUTION_MODES.ACTIVE) {
                 node.el?.classList.remove('error', 'running');
-                const timeBadge = documentRef.getElementById(`${node.id}-time`);
-                if (timeBadge?.textContent === 'Skip') timeBadge.textContent = '';
             }
         }
 

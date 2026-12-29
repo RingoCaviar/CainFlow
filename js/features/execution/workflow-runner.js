@@ -57,33 +57,11 @@ import { getGenerationInputProtocolId, getResolvedProviderForModel } from './pro
 import { resolveVideoExecutionInputRecord } from '../../nodes/video-execution-input-record.js';
 import { getNodeImageResultPersistence, IMAGE_RESULT_PERSISTENCE } from '../../nodes/registry.js';
 import { appendReferenceDescriptions } from './reference-image-description.js';
+import { clearNodeExecutionFailure, showNodeExecutionFailure } from '../../nodes/node-execution-failure.js';
+export { clearNodeExecutionFailure, showNodeExecutionFailure };
 import { queryImageNodeRunControl, renderImageNodeRunState } from '../../nodes/image-node-run-state.js';
 import { orderImageReferenceConnections } from '../../nodes/image-reference-projection.js';
 import { findPromptImageMentions } from '../../nodes/prompt-image-mentions.js';
-
-export function clearNodeExecutionFailure(node) {
-    if (!node) return;
-    node.isFailed = false;
-    delete node.executionFailure;
-    node.el?.classList.remove('error');
-    node.el?.querySelectorAll?.('.node-port.execution-error').forEach((port) => {
-        port.classList.remove('execution-error');
-        port.removeAttribute?.('aria-invalid');
-        port.removeAttribute?.('title');
-    });
-    const indicator = node.el?.querySelector?.('.node-failure-indicator');
-    indicator?.classList.add('hidden');
-    if (indicator) indicator.title = '查看执行错误';
-    const summary = queryImageNodeRunControl(node, '.node-failure-summary');
-    summary?.classList.add('hidden');
-    if (summary) summary.textContent = '';
-    const errorBody = node.parameterRoot?.querySelector?.('.node-error-msg') || node.el?.querySelector?.('.node-error-msg');
-    if (errorBody) {
-        errorBody.textContent = '';
-        errorBody.style.display = 'none';
-    }
-    renderImageNodeRunState(node);
-}
 
 function originalVideoFailure(error, status) {
     if (error?.deliveryStage === 'acquire') return '视频已生成，下载失败。请恢复原任务重试下载。';
@@ -100,28 +78,6 @@ function originalVideoFailure(error, status) {
     if (status === 400 || status === 422) return `供应商返回 HTTP ${status}，没有可显示的错误说明。`;
     if (status) return `视频请求失败（HTTP ${status}），请检查供应商连接和任务状态。`;
     return '视频生成失败，未收到具体原因。请检查模型参数和供应商连接。';
-}
-
-export function showNodeExecutionFailure(node, error, message = error?.message || '未知错误') {
-    if (!node) return;
-    const inputPort = typeof error?.inputPort === 'string' ? error.inputPort : '';
-    node.isFailed = true;
-    const category = inputPort ? 'input' : error?.failureCategory || error?.userFacing?.category;
-    node.executionFailure = { message, inputPort, ...(typeof category === 'string' && { category }) };
-    node.el?.classList.add('error');
-    const indicator = node.el?.querySelector?.('.node-failure-indicator');
-    indicator?.classList.remove('hidden');
-    if (indicator) indicator.title = `执行错误：${message}`;
-    const summary = queryImageNodeRunControl(node, '.node-failure-summary');
-    summary?.classList.remove('hidden');
-    if (summary) summary.textContent = message;
-    if (inputPort) {
-        const port = node.el?.querySelector?.(`.node-port.input[data-port="${inputPort}"]`);
-        port?.classList.add('execution-error');
-        port?.setAttribute?.('aria-invalid', 'true');
-        if (port) port.title = message;
-    }
-    renderImageNodeRunState(node);
 }
 
 function isCommerceImageGeneration(node, plan) {
@@ -2723,21 +2679,9 @@ export function createWorkflowRunnerApi({
             });
 
             runningNodes.add(nid);
-            markNodeRunning(nid, currentNode);
-            const timeBadge = documentRef.getElementById(`${nid}-time`);
-            const timeContainer = documentRef.getElementById(`${nid}-time-container`);
             const startTime = Date.now();
             currentNode.runStartedAt = startTime;
-            let timerId = null;
-            if (timeBadge) {
-                if (timeContainer) timeContainer.style.display = 'flex';
-                timerId = setInterval(() => {
-                    const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-                    timeBadge.textContent = `${elapsed}s`;
-                    if (elapsed > 60) timeBadge.style.color = 'var(--node-time-overrun-text, var(--accent-red))';
-                    else timeBadge.style.color = '';
-                }, 100);
-            }
+            markNodeRunning(nid, currentNode);
 
             try {
                 const inputs = await collectInputsForNode(plan, nid);
@@ -2747,7 +2691,6 @@ export function createWorkflowRunnerApi({
                     abortError.name = 'AbortError';
                     throw abortError;
                 }
-                if (timerId) clearInterval(timerId);
                 const durationSec = ((Date.now() - startTime) / 1000).toFixed(2);
                 currentNode.isSucceeded = true;
                 clearNodeExecutionFailure(currentNode);
@@ -2755,10 +2698,6 @@ export function createWorkflowRunnerApi({
                 currentNode.runStartedAt = null;
                 clearNodeRunning(nid, currentNode, { status: 'completed', durationSec });
                 currentNode.el.classList.add('completed');
-                if (timeBadge) {
-                    timeBadge.textContent = `${durationSec}s`;
-                    timeBadge.style.color = '';
-                }
                 const partialResult = getCommercePartialResult(currentNode, plan);
                 if (partialResult) partialCommerceResults.push(partialResult);
                 addLog(partialResult ? 'warning' : 'success', `${partialResult ? '节点部分完成' : '节点已完成'}: ${nodeTitle}`,
@@ -2785,20 +2724,14 @@ export function createWorkflowRunnerApi({
                 const { message: errorMsg, details: errorDetails, userFacing } = getNodeFailureLog(currentNode, err);
                 showNodeExecutionFailure(currentNode, err, currentNode.type === 'VideoGenerate' ? errorMsg : undefined);
                 clearNodeRunning(nid, currentNode, { status: 'error' });
-                if (timeBadge) timeBadge.textContent = 'Err';
-                const suppressErrorModal = isCommerceImageGeneration(currentNode, plan);
                 addLog('error', `节点失败: ${nodeTitle}`, errorMsg, errorDetails, {
                     userFacing,
                     nodeId: nid,
                     nodeTitle,
-                    suppressErrorModal
+                    suppressErrorModal: true
                 });
-                if (suppressErrorModal) {
-                    throw Object.assign(new Error(errorMsg, { cause: err }), { suppressErrorModal });
-                }
-                throw err;
+                throw Object.assign(new Error(errorMsg, { cause: err }), { suppressErrorModal: true });
             } finally {
-                if (timerId) clearInterval(timerId);
                 nodeTimeout.clear();
                 linkedAbort.cleanup();
                 clearNodeRunning(nid, currentNode);
@@ -3115,6 +3048,22 @@ export function createWorkflowRunnerApi({
 
             const order = plan.executionOrder.slice();
 
+        function stopForMissingInput(ids, message, reason) {
+            showToast('工作流未启动。点击节点上的「失败」查看原因。', 'error', 5000);
+            for (const nodeId of ids) {
+                const node = state.nodes.get(nodeId);
+                if (!node) continue;
+                const nodeTitle = getNodeDisplayTitle(node);
+                showNodeExecutionFailure(node, new Error(message));
+                addLog('error', '前置检查未通过', `节点「${nodeTitle}」(${nodeId}) ${message}`, null, {
+                    nodeId, nodeTitle, suppressErrorModal: true
+                });
+            }
+            connectionProjection?.nodeAppearanceChanged(ids);
+            finalizeWorkflow();
+            return { started: true, executed: false, reason };
+        }
+
         const emptyImageNodes = [];
         for (const nid of order) {
             const node = state.nodes.get(nid);
@@ -3125,18 +3074,7 @@ export function createWorkflowRunnerApi({
         }
 
         if (emptyImageNodes.length > 0) {
-            showToast(`执行中止：当前路径中有 ${emptyImageNodes.length} 个导入节点未加载图片`, 'error', 5000);
-            emptyImageNodes.forEach((nid) => {
-                const node = state.nodes.get(nid);
-                if (node) {
-                    const error = new Error('未载入素材图片');
-                    showNodeExecutionFailure(node, error);
-                    addLog('error', '前置检查未通过', `节点「导入」(${nid}) 未载入素材图片`, null, { nodeId: nid, nodeTitle: getNodeDisplayTitle(node) });
-                }
-            });
-            connectionProjection?.nodeAppearanceChanged(emptyImageNodes);
-            finalizeWorkflow();
-            return { started: true, executed: false, reason: 'missing-image-input' };
+            return stopForMissingInput(emptyImageNodes, '未载入素材图片', 'missing-image-input');
         }
 
         const emptyPromptNodes = [];
@@ -3155,19 +3093,7 @@ export function createWorkflowRunnerApi({
         }
 
         if (emptyPromptNodes.length > 0) {
-            showToast(`执行中止：当前路径中有 ${emptyPromptNodes.length} 个节点提示词为空`, 'error', 5000);
-            emptyPromptNodes.forEach((nid) => {
-                const node = state.nodes.get(nid);
-                if (node) {
-                    const error = new Error('提示词内容缺失（连线或文本框均无内容）');
-                    showNodeExecutionFailure(node, error);
-                    const title = nodeConfigs[node.type]?.title || node.type;
-                    addLog('error', '前置检查未通过', `节点「${title}」(${nid}) ${error.message}`, null, { nodeId: nid, nodeTitle: title });
-                }
-            });
-            connectionProjection?.nodeAppearanceChanged(emptyPromptNodes);
-            finalizeWorkflow();
-            return { started: true, executed: false, reason: 'missing-prompt-input' };
+            return stopForMissingInput(emptyPromptNodes, '提示词内容缺失（连线或文本框均无内容）', 'missing-prompt-input');
         }
 
         if (state.globalSaveDirHandle) {
@@ -3311,9 +3237,10 @@ export function createWorkflowRunnerApi({
                                 runningNodes.delete(nid);
                                 failedNodes.add(nid);
                                 const message = frozenError?.message || createMissingFrozenAssetError(node).message;
-                                showNodeExecutionFailure(node, message);
-                                showToast(message, 'error', 6000);
-                                addLog('error', `锁定节点资产缺失: ${getNodeDisplayTitle(node)}`, message);
+                                showNodeExecutionFailure(node, frozenError, message);
+                                addLog('error', `锁定节点资产缺失: ${getNodeDisplayTitle(node)}`, message, null, {
+                                    nodeId: nid, nodeTitle: getNodeDisplayTitle(node), suppressErrorModal: true
+                                });
                             }
                             return;
                         }
@@ -3332,21 +3259,9 @@ export function createWorkflowRunnerApi({
                         session.nodeAbortControllers.set(nid, nodeController);
                         getRunningNodeCancelHandlers().set(nid, () => markNodeBranchCanceled(nid, linkedAbort.signal));
 
-                        markNodeRunning(nid, node);
-                        const timeBadge = documentRef.getElementById(`${nid}-time`);
-                        const timeContainer = documentRef.getElementById(`${nid}-time-container`);
                         const startTime = Date.now();
                         node.runStartedAt = startTime;
-                        let timerId = null;
-                        if (timeBadge) {
-                            if (timeContainer) timeContainer.style.display = 'flex';
-                            timerId = setInterval(() => {
-                                const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-                                timeBadge.textContent = `${elapsed}s`;
-                                if (elapsed > 60) timeBadge.style.color = 'var(--node-time-overrun-text, var(--accent-red))';
-                                else timeBadge.style.color = '';
-                            }, 100);
-                        }
+                        markNodeRunning(nid, node);
 
                         try {
                             const inputs = await collectInputsForNode(plan, nid);
@@ -3358,7 +3273,6 @@ export function createWorkflowRunnerApi({
                                 throw abortError;
                             }
 
-                            if (timerId) clearInterval(timerId);
                             const durationSec = ((Date.now() - startTime) / 1000).toFixed(2);
                             node.isSucceeded = true;
                             clearNodeExecutionFailure(node);
@@ -3366,10 +3280,6 @@ export function createWorkflowRunnerApi({
                             node.runStartedAt = null;
                             clearNodeRunning(nid, node, { status: 'completed', durationSec });
                             node.el.classList.add('completed');
-                            if (timeBadge) {
-                                timeBadge.textContent = `${durationSec}s`;
-                                timeBadge.style.color = '';
-                            }
                             const partialResult = getCommercePartialResult(node, plan);
                             if (partialResult) partialCommerceResults.push(partialResult);
                             addLog(partialResult ? 'warning' : 'success', `${partialResult ? '节点部分完成' : '节点已完成'}: ${nodeTitle}`,
@@ -3400,12 +3310,11 @@ export function createWorkflowRunnerApi({
                             const { message: errorMsg, details: errorDetails, userFacing } = getNodeFailureLog(node, err);
                             showNodeExecutionFailure(node, err, node.type === 'VideoGenerate' ? errorMsg : undefined);
                             clearNodeRunning(nid, node, { status: 'error' });
-                            if (timeBadge) timeBadge.textContent = 'Err';
                             addLog('error', `节点失败: ${nodeTitle}`, errorMsg, errorDetails, {
                                 userFacing,
                                 nodeId: nid,
                                 nodeTitle,
-                                suppressErrorModal: isCommerceImageGeneration(node, plan)
+                                suppressErrorModal: true
                             });
 
                             failedNodes.add(nid);
@@ -3415,7 +3324,6 @@ export function createWorkflowRunnerApi({
                                 collectDownstreamNodeIds(plan, nid).forEach(id => blockedByOriginal.add(id));
                             }
                             if (requiresExplicitRetry(node, err) || node.remoteTaskSubmitted || err.deliveryStage || isUncertainDelivery(err) || node.seedreamRequestSubmitted || err.fileImportFailure || plan.imageBatch || !state.autoRetry || plan.agentSequential || plan.imageRetryNodeId) {
-                                showToast(`「${nodeTitle}」出错: ${errorMsg}`, 'error', 5000);
                                 terminatedByError = true;
                                 if (!plan.imageBatch && !err.fileImportFailure) session.stopped = true;
                             }
@@ -3423,7 +3331,6 @@ export function createWorkflowRunnerApi({
                             if (session.controller.signal.aborted && !session.canceledBranchNodeIds.has(nid)) {
                                 stoppedAfterDispatch ||= wasGenerationSent(linkedAbort.signal);
                             }
-                            if (timerId) clearInterval(timerId);
                             nodeTimeout.clear();
                             linkedAbort.cleanup();
                             clearNodeRunning(nid, node);
@@ -3458,9 +3365,8 @@ export function createWorkflowRunnerApi({
 
                 retryAttempt++;
                 if (retryAttempt > maxRetries) {
-                    showToast(`已达到最大重试次数 (${maxRetries})，停止运行`, 'error');
                     addLog('error', '并行工作流强制终止', `已超过设定的最大自动重试次数 (${maxRetries} 轮)，执行已停止。请检查网络稳定性或节点配置。`,
-                        null, { suppressErrorModal: failedNodes.size > 0 && getDialogFailureIds().length === 0 });
+                        null, { suppressErrorModal: true });
                     terminatedByError = true;
                     break;
                 }
@@ -3520,7 +3426,9 @@ export function createWorkflowRunnerApi({
                     };
                 }));
                 dispatchWorkflowCompletionNotice({
-                    toastMessage: plan.imageBatch ? `批处理结束，部分分支失败，耗时 ${totalDuration}s` : `工作流运行停止，耗时 ${totalDuration}s`,
+                    toastMessage: plan.imageBatch ? `批处理结束，部分分支失败，耗时 ${totalDuration}s`
+                        : retryAttempt > maxRetries ? `重试 ${maxRetries} 次后工作流已停止，耗时 ${totalDuration}s`
+                        : `工作流运行停止，耗时 ${totalDuration}s`,
                     toastType: 'error',
                     notificationTitle: 'CainFlow 运行出错',
                     notificationBody: plan.imageBatch ? `批处理已结束，部分分支执行失败。耗时 ${totalDuration}s` : `工作流已停止，部分节点执行失败。耗时 ${totalDuration}s`,

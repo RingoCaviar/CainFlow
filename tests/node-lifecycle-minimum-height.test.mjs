@@ -451,6 +451,22 @@ test('reopening a node restores Missing Media asset state without Node execution
 });
 
 
+test('local saves keep only the bounded, sanitized reason and clear it on retry', () => {
+    const node = { id: 'failed', type: 'ImageGenerate', data: {}, x: 0, y: 0,
+        el: { classList: createClassList() }, isFailed: true,
+        executionFailure: { inputPort: 'image', message: '请求失败 token=test-private ' + 'x'.repeat(5000), headers: 'private' } };
+    const serializer = createNodeSerializer({ state: { nodes: new Map([[node.id, node]]), connections: [], canvas: {} },
+        documentRef: { getElementById: () => null, querySelectorAll: () => [] } });
+    const [saved] = serializer.serializeNodes();
+    assert.equal(saved.isFailed, true);
+    assert.equal(saved.executionFailure.inputPort, 'image');
+    assert.match(saved.executionFailure.message, /请求失败/);
+    assert.doesNotMatch(JSON.stringify(saved), /test-private|headers/);
+    assert.ok(saved.executionFailure.message.length <= 4096);
+    node.isFailed = false;
+    assert.equal(serializer.serializeNodes()[0].executionFailure, undefined);
+});
+
 test('an unmounted image-generation form preserves its effective parameters in the saved workflow', () => {
     const node = { id: 'unmounted', type: 'ImageGenerate', x: 15, y: 30, apiConfigId: 'image', providerId: 'provider',
         data: { apiConfigId: 'image', providerId: 'provider', prompt: 'saved winter scene', aspect: '3:2', resolution: 'custom',

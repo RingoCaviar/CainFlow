@@ -28,10 +28,10 @@
     min-height: 0;
     max-height: 60vh;
     overflow: hidden;
-    border: 0;
+    border: 1px solid color-mix(in srgb, var(--text-primary) 42%, var(--surface-panel-strong, var(--panel-bg)));
     border-radius: 16px;
     background: linear-gradient(var(--surface-panel-strong, var(--panel-bg)), var(--surface-panel-strong, var(--panel-bg))), var(--surface-panel-underlay, var(--bg-canvas));
-    box-shadow: var(--panel-shadow-strong);
+    box-shadow: none;
     color: var(--text-primary);
     font-family: var(--font);
     font-size: 13px;
@@ -2110,9 +2110,9 @@ html:root #canvas-container .node.running {
     outline: calc(2px / var(--canvas-zoom, 1)) solid var(--node-border-running);
     outline-offset: 0;
 }
-/* The selected ring replaces the running outline and any theme outline. */
-html:root #canvas-container .node.running:where(.selected) { outline: none; }
 html:root #canvas-container .node.error { outline: 2px solid var(--node-border-error); outline-offset: 2px; }
+/* The selected ring replaces execution outlines. */
+html:root #canvas-container .node:is(.running, .error):where(.selected) { outline: none; }
 html:root #canvas-container .node:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
 html:root #canvas-container .node.running:focus-visible {
     outline-width: calc(2px / var(--canvas-zoom, 1));

@@ -1,7 +1,26 @@
 import { createServer } from 'node:http';
 import { runWorkflowShortcut } from '../../helpers/workflow-run-shortcut.mjs';
 import assert from 'node:assert/strict';
-import { openParameters, originals } from '../../helpers/image-first-integrated-fixture.mjs';
+import { key, openParameters, originals } from '../../helpers/image-first-integrated-fixture.mjs';
+import { openNodeFailure } from '../../helpers/node-failure.mjs';
+
+export async function checkRestoredVideoFailure(app) {
+    await openNodeFailure(app, 'movie');
+    const reason = await app.evaluate("document.getElementById('error-modal-msg').textContent");
+    assert.match(reason, /Output length is limited to 15s/);
+    assert.doesNotMatch(reason, /private-frame|test-private|test-web-video-secret|data:image/);
+}
+
+export async function checkVideoHeartbeat(app) {
+    const badge = "document.querySelector('#movie .node-poll:not([hidden])')";
+    await app.waitFor(`${badge}?.dataset.replies === '1'`);
+    const time = "document.querySelector('#movie .node-execution-ribbon__detail').textContent";
+    const first = await app.evaluate(time);
+    assert.match(first, /^\d+\.\ds$/);
+    await app.waitFor(`${time} !== ${JSON.stringify(first)}`);
+    assert.equal(await app.evaluate("document.querySelectorAll('#movie .node-time-badge, #movie .node-execution-ribbon__detail').length"), 1);
+    assert.match(await app.evaluate(badge + '.title'), /已收到 1 次轮询回复/);
+}
 
 const seedance = '/api/v3/contents/generations/tasks';
 export const flashModel = 'doubao-seedance-2-6-flash-261215';
@@ -35,13 +54,27 @@ export async function checkDurationRejection(app, fixture, request) {
     await setVideoParameters(app, { duration: '30' });
     await app.evaluate(runWorkflowShortcut);
     await app.waitFor("document.querySelector('#movie.error .node-failure-indicator:not(.hidden)')");
-    await app.evaluate("document.querySelector('#movie .node-failure-indicator').click()");
+    const failure = await app.evaluate(`(async () => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const card = document.getElementById('movie');
+        const markers = [...card.querySelectorAll('.node-failure-indicator,.node-card-run-status,.node-execution-ribbon,.node-failure-summary,.node-lod-status-card')]
+            .filter(el => el.checkVisibility());
+        const button = card.querySelector('.node-failure-indicator');
+        const r = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        button.focus();
+        return { labels: markers.map(el => el.textContent.trim()), reachable: button.contains(hit),
+            focused: document.activeElement === button, autoOpened: !!document.querySelector('#modal-error.active') };
+    })()`);
+    assert.deepEqual(failure, { labels: ['失败'], reachable: true, focused: true, autoOpened: false });
+    await key(app, 'Enter');
+    await app.waitFor("document.querySelector('#modal-error.active')");
     const [msg, detail, title] = await app.evaluate(`['#error-modal-msg', '#error-modal-detail', '#movie .node-failure-indicator']
         .map((sel,i) => i === 2 ? document.querySelector(sel).title : document.querySelector(sel).textContent)`);
     assert.equal(request()?.duration, 30, msg + ' ' + title);
     assert.ok(request().content.some(item => item.image_url?.url === originals[0]));
     assert.ok(msg.includes('Output length is limited to 15s in first-frame mode.'), msg);
-    assert.ok(title.includes(msg));
+    assert.equal(title, '查看失败原因');
     assert.match(detail, /400/);
     assert.match(detail, /InvalidParameter/);
     assert.match(detail, /duration/);

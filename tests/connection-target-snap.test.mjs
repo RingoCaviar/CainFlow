@@ -256,7 +256,7 @@ test('releasing a wire measures the nearby ports at the final coordinates and le
 
     mutations.push({ type: 'childList', target: {
         id: 'running-time',
-        parentElement: { matches: selector => selector === '.node-time-badge' },
+        parentElement: { matches: selector => selector === '.node-execution-ribbon' },
         closest: selector => selector.includes('.node-header') ? distant : null
     }, addedNodes: [], removedNodes: [] });
     deliverMutations();

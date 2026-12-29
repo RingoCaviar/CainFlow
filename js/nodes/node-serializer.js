@@ -1,3 +1,4 @@
+import { savedNodeFailure } from './node-execution-failure.js';
 import { normalizeVisualStyleDetailLevel } from '../features/visual-style/visual-style.js';
 import { shareWorkflowJson } from '../features/workflow/workflow-json.js';
 import { isOriginalFileImport, stripOriginalFileCopies } from '../features/workflow/file-import.js';
@@ -65,6 +66,11 @@ export function createNodeSerializer({ state, documentRef }) {
                 enabled: getNodeExecutionMode(node) !== 'disabled',
                 lastDuration: node.lastDuration || null
             };
+            const failure = savedNodeFailure(node);
+            if (failure) {
+                serialized.isFailed = true;
+                serialized.executionFailure = failure;
+            }
             if (node.unavailableRecord) {
                 nodes.push({ ...structuredClone(node.unavailableRecord), ...serialized, customTitle: node.customTitle || undefined });
                 continue;

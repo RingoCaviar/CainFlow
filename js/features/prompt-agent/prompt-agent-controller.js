@@ -17,7 +17,6 @@ import { stampResultCompletion } from './prompt-agent-result-order.js';
 import { createPromptAgentResultPersistence } from './prompt-agent-result-persistence.js';
 import { createPromptAgentPanelWidth } from './prompt-agent-panel-width.js';
 import { createPromptAgentModelMenus, getAgentModelLabel } from './prompt-agent-model-menu.js';
-import { bindPromptAgentCanvasDismiss } from './prompt-agent-canvas-dismiss.js';
 import { getSurfaceCoordinator } from '../ui/surface-coordinator.js';
 import { createAgentSearchMenu, renderAgentSearch } from './prompt-agent-search-ui.js';
 import { AGENT_RESULT_DRAG_TYPE, beginAgentResultDrag, takeAgentResultDrag, endAgentResultDrag } from './prompt-agent-result-drag.js';
@@ -3371,7 +3370,6 @@ export function createPromptAgentController({
         modelMenus = createPromptAgentModelMenus({ documentRef, parent: 'prompt-agent-model-settings', selects: [{ select: modelSelect, route: providerRoute('chat', getChatModels), splitLabel: true, overviewTitle: '对话模型' },
             { select: getElements().imageModelSelect, route: providerRoute('image', getImageModels), splitLabel: true, overviewTitle: '生图模型' }
         ] });
-        bindPromptAgentCanvasDismiss({ documentRef, close });
         const { panel } = getElements();
         ensurePanelWidth();
         resizeObserver = resizeObserverFactory?.(() => {

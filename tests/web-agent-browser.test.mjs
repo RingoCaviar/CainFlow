@@ -1,4 +1,5 @@
 import { setupImageWorkflow, importCanvas, state } from './helpers/web-image-workflow.mjs';
+import { openNodeFailure } from './helpers/node-failure.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -58,6 +59,21 @@ async function switchToOther(app) {
     await waitFor('document.querySelector("#toolbar-workflow-name").textContent==="Other" && document.querySelector("#workflow-name-dialog").classList.contains("hidden")');
     await open(app);
 }
+
+test('Web Agent keeps its draft on blank canvas clicks until explicitly closed', async () => withSite('/preview/', async app => {
+    await open(app);
+    assert.equal(await app.evaluate(`(() => {
+        document.querySelector('#prompt-agent-input').value = '保留草稿';
+        const canvas = document.querySelector('#canvas-container');
+        for (const type of ['pointerdown', 'pointerup']) {
+            canvas.dispatchEvent(new PointerEvent(type, { button: 0, pointerId: 1, bubbles: true }));
+        }
+        canvas.click();
+        return document.querySelector('#prompt-agent-panel.active #prompt-agent-input')?.value;
+    })()`), '保留草稿');
+    await app.click('#btn-prompt-agent');
+    await app.waitFor('!document.querySelector("#prompt-agent-panel.active")');
+}));
 
 test('Web Agent previews and saves edits and new nodes despite a step ID collision', async t => withSite('/', async app => {
     const calls = await provider(t, app, () => ({ intent: 'generate', canvasPlan: { version: 1,
@@ -232,6 +248,7 @@ test('Agent and manual runs share scoped originals, history and delivery', async
     // finish before Agent captures the canvas revision for this run.
     await evaluate('new Promise(resolve => requestAnimationFrame(resolve))');
     await chat(app,'运行当前工作流');
+    await openNodeFailure(app, 'source');
     await waitFor('document.querySelector("#error-modal-msg").textContent.includes("重新定位")');
     await app.click('#modal-error .btn-primary');
     await waitFor('document.querySelector("#btn-stop").disabled');

@@ -1,6 +1,7 @@
 import { isWebPage } from '../features/workflow/web-original-files.js';
 import { imageVariantId } from '../features/execution/seedream.js';
 import { renderVisualStyleBody } from './visual-style-view.js';
+import { isImageFirstCardNode } from './image-first-presentation.js';
 /**
  * 根据节点类型与恢复数据生成节点的 HTML 结构。
  */
@@ -193,6 +194,14 @@ function renderPortSections(id, config) {
 
 function renderNodeHeader(id, config, options = {}) {
     const displayTitle = options.customTitle || config.title;
+    // Cards hide the header when deselected. Keep their error action on the card itself.
+    const floatingHeader = isImageFirstCardNode(options.type) || options.type === 'TextChat'
+        || config.cssClass?.split(/\s+/).includes('node-text');
+    const failure = `<button type="button" class="node-failure-indicator hidden" data-node-id="${id}"
+        data-node-read-action aria-haspopup="dialog" title="查看失败原因" aria-label="查看失败原因">
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <circle cx="8" cy="8" r="6.25"/><path d="M8 4.6v4M8 11.3v.1"/>
+        </svg>失败</button>`;
     const cloneBadge = options.isClone
         ? `
         <button type="button" class="node-clone-badge" data-node-id="${id}" title="跳转到源节点" aria-label="跳转到源节点">
@@ -208,19 +217,15 @@ function renderNodeHeader(id, config, options = {}) {
     return `
         <div class="node-glass-bg"></div>
         ${cloneBadge}
+        ${floatingHeader ? failure : ''}
         <div class="node-header" data-node-id="${id}">
             <div class="header-left">
                 ${config.icon}
                 <span class="node-title">${escapeHtml(displayTitle)}</span>
             </div>
             <div class="header-right">
-                <button type="button" class="node-failure-indicator hidden" data-node-id="${id}" title="查看执行错误" aria-label="查看执行错误">
-                    <span aria-hidden="true">! Err</span>
-                </button>
-                <span class="node-time-badge" id="${id}-time-container" style="display:none">
-                    <div class="heartbeat-dot" id="${id}-heartbeat" title="连接正常"></div>
-                    <span id="${id}-time"></span>
-                </span>
+                ${floatingHeader ? '' : failure}
+
                 <button type="button" class="node-mode-bypass-btn" data-node-id="${id}" data-execution-mode-action="bypass" title="跳过节点 (B)" aria-label="跳过节点">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17c3-7 13-7 16 0"></path><polyline points="17 13 20 17 16 18"></polyline></svg>
                 </button>
@@ -1422,7 +1427,7 @@ export function createNodeMarkup({ type, id, config, restoreData, state }) {
         ? restoreData.customTitle.trim()
         : '';
     return [
-        renderNodeHeader(id, effectiveConfig, { customTitle, isClone }),
+        renderNodeHeader(id, effectiveConfig, { type, customTitle, isClone }),
         renderPortSections(id, effectiveConfig),
         '<div class="node-body">',
         renderNodeBody(type, id, restoreData, state),
