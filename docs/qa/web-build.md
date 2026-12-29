@@ -1,5 +1,7 @@
 # Web 静态产物检查
 
+Windows 下打开 `scripts/script-menu.bat` 选择 `B`，或直接运行 `scripts\script-menu.bat B`。首次构建输出到 `dist/web`。如果路径已占用，菜单会依次尝试 `dist/web-2`、`dist/web-3` 等，保留已有文件并在成功后显示发布目录。
+
 在仓库根目录用 Node.js 24 执行下列命令。构建会启动带 `--experimental-vm-modules` 的 Node 子进程解析依赖，无需安装 Python。输出目录必须不存在，避免旧版本或其他文件混入。
 
 ```sh

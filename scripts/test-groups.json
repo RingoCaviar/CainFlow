@@ -331,7 +331,7 @@
     "tests/background-update-check-browser.test.mjs": {"tier": "browser", "groups": ["update"]},
     "tests/bug-board-browser.test.mjs": {"tier": "browser", "groups": ["ui"], "sources": [".agents/skills/bug-board/SKILL.md", ".agents/skills/bug-board/agents/openai.yaml", ".agents/skills/bug-board/assets/index.html", ".agents/skills/bug-board/assets/board.css", ".agents/skills/bug-board/assets/board.js", ".agents/skills/bug-board/scripts/board.py", ".agents/skills/bug-board/scripts/check_board.py"]},
     "tests/bootstrap-readiness.test.mjs": {"tier": "fast", "groups": ["ui"]},
-    "tests/web-build.test.mjs": {"tier":"fast","groups":["tooling"],"sources":["scripts/build-web.mjs"]},
+    "tests/web-build.test.mjs": {"tier":"fast","groups":["tooling"],"sources":["scripts/build-web.mjs","scripts/script-menu.bat"]},
     "tests/web-build-browser.test.mjs": {"tier":"browser","groups":["ui","update"],"sources":["scripts/build-web.mjs","js/services/web-documents.js","web.html","js/app/web-config.js","js/app/web-bootstrap.js"]},
     "tests/workflow-package.test.mjs": {"tier": "fast", "groups": ["workflow", "media"], "sources": ["js/features/workflow/workflow-package.js", "js/features/workflow/workflow-json.js", "js/features/media/workflow-media-ownership-commit.js"]},
     "tests/workflow-package-browser.test.mjs": {"tier": "browser", "groups": ["workflow", "media"], "sources": ["js/features/workflow/workflow-package.js", "js/features/workflow/workflow-package-actions.js", "js/features/workflow/workflow-manager.js", "js/app/bootstrap-impl.js", "js/services/web-media.js", "js/services/storage-disk.js", "tests/helpers/web-site.mjs"]},

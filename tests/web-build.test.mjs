@@ -5,8 +5,8 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { testWorkspace } from '../scripts/test-workspace.mjs';
 
-test('Web packaging rejects leaked secrets in lazy code and never mixes a previous site into a release', () => {
-    const cwd = mkdtempSync(join(testWorkspace(), 'web-bundle-'));
+function webFixture() {
+    const cwd = mkdtempSync(join(testWorkspace(), 'web bundle-'));
     function write(file, content) {
         mkdirSync(join(cwd, dirname(file)), { recursive: true });
         writeFileSync(join(cwd, file), content);
@@ -16,7 +16,7 @@ test('Web packaging rejects leaked secrets in lazy code and never mixes a previo
     write('index.html', '<script>fetch("/api/local")</script>');
     write('js/app/web-config.js', "export const shellPath = './index.html';");
     write('js/app/web-bootstrap.js', "export const lazy = () => import('./lazy.js');");
-    write('js/app/lazy.js', "export const key = 'sk-" + 'x'.repeat(36) + "';");
+    write('js/app/lazy.js', 'export const valid = true;');
     write('js/app/private.js', 'private');
     write('log/session.log', 'log');
     write('.scratch/issues/001.md', 'ticket');
@@ -25,6 +25,28 @@ test('Web packaging rejects leaked secrets in lazy code and never mixes a previo
     for (const path of ['js/services/json-body-worker.js', 'js/core/zip-archive-worker.js',
         'js/services/notification-sw.js', 'js/vendor/three.module.js', 'js/vendor/tokenizer.LICENSE',
         'sounds/Sweet_Resolution_notice.mp3', 'LICENSE', 'NOTICE']) write(path, '');
+    return { cwd, write };
+}
+
+test('Windows menu builds separate Web releases on repeated B selections', { skip: process.platform !== 'win32' }, () => {
+    const { cwd, write } = webFixture();
+    write('scripts/script-menu.bat', readFileSync('scripts/script-menu.bat'));
+    const menu = choice => spawnSync('cmd.exe', ['/d', '/c', 'scripts\\script-menu.bat', choice], {
+        cwd, encoding: 'utf8', env: { ...process.env, CAINFLOW_MENU_NO_PAUSE: '1' }, timeout: 15000
+    });
+    for (const [choice, folder] of [['B', 'web'], ['b', 'web-2'], ['B', 'web-3']]) {
+        const result = menu(choice);
+        assert.equal(result.status, 0, result.stderr || result.stdout);
+        assert.ok(existsSync(join(cwd, 'dist', folder, 'index.html')));
+        assert.ok(!existsSync(join(cwd, 'dist', folder, 'keep')));
+        write(`dist/${folder}/keep`, folder);
+    }
+    assert.equal(readFileSync(join(cwd, 'dist/web/keep'), 'utf8'), 'web');
+});
+
+test('Web packaging rejects leaked secrets in lazy code and never mixes a previous site into a release', () => {
+    const { cwd, write } = webFixture();
+    write('js/app/lazy.js', "export const key = 'sk-" + 'x'.repeat(36) + "';");
     const build = () => spawnSync(process.execPath, ['scripts/build-web.mjs', 'site'], { cwd, encoding: 'utf8' });
     const leaked = build();
     assert.notEqual(leaked.status, 0);

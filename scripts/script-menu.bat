@@ -44,6 +44,7 @@ echo 7. 删除虚拟环境
 echo 8. 日常检查（按改动选择，必要时升级全量）
 echo 9. 全量回归（全部测试）
 echo W. 启动静态 Web 预览
+echo B. 构建静态 Web 发布包
 echo 0. 退出
 echo.
 
@@ -65,6 +66,7 @@ if "!ACTION!"=="7" goto delete_venv
 if "!ACTION!"=="8" goto daily_checks
 if "!ACTION!"=="9" goto full_checks
 if /i "!ACTION!"=="W" goto web_preview
+if /i "!ACTION!"=="B" goto build_web
 if "!ACTION!"=="0" goto end
 
 echo.
@@ -72,6 +74,24 @@ echo 无效选项: !ACTION!
 if defined RUN_ONCE exit /b 1
 call :maybe_pause
 goto menu
+
+:build_web
+call :require_node
+set "LAST_CODE=%ERRORLEVEL%"
+if errorlevel 1 goto action_done
+set "WEB_OUTPUT=!REPO_ROOT!\dist\web"
+set "WEB_NUMBER=1"
+:next_web_output
+if exist "!WEB_OUTPUT!" (
+  set /a WEB_NUMBER+=1 >nul
+  set "WEB_OUTPUT=!REPO_ROOT!\dist\web-!WEB_NUMBER!"
+  goto next_web_output
+)
+"!NODE_CMD!" "!SCRIPT_DIR!build-web.mjs" "!WEB_OUTPUT!"
+set "LAST_CODE=%ERRORLEVEL%"
+if "!LAST_CODE!"=="0" echo 发布目录：!WEB_OUTPUT!
+call :finish_action "静态 Web 发布包构建" "!LAST_CODE!"
+goto action_done
 
 :web_preview
 call "%REPO_ROOT%\start_cainflow.bat" --web
