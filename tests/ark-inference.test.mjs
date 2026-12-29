@@ -1,10 +1,48 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createArkInferenceRequestPlan, executeArkInference } from '../js/features/execution/ark-inference.js';
+import { executeArkPlan } from '../js/features/model-api/core.js';
 
 const provider = { endpoint: 'https://ark.cn-beijing.volces.com/api/v3', apikey: 'test-key' };
 const modelId = 'ep-opaque-CustomAlias-123';
 const getModel = (protocol) => ({ modelId, protocol });
+
+test('Ark polling stays on the planned endpoint and refuses a conflicting task ID', async () => {
+    const current = { endpoint: provider.endpoint };
+    const plan = createArkInferenceRequestPlan({ model: getModel('ark-3d'), provider: current, input: '山' });
+    const calls = [];
+    const requestProvider = async ({ url, method }) => {
+        calls.push(url);
+        if (method === 'POST') {
+            current.endpoint = 'https://other.invalid';
+            return Response.json({ id: 'job/12' });
+        }
+        return Response.json({ id: 'other', status: 'succeeded', content: { file_url: 'https://media.test/other.glb' } });
+    };
+    await assert.rejects(executeArkPlan(plan, { provider: current, requestProvider }), /任务 ID/);
+    assert.deepEqual(calls, [plan.url, plan.url + '/job%2F12']);
+    await assert.rejects(executeArkPlan(plan, { provider: current, requestProvider }), { failureCategory: 'provider_model_mismatch' });
+    assert.equal(calls.length, 2, 'a mismatched binding must not submit another job');
+});
+
+test('Ark refusals and failed polls never display upstream tokens or signed links', async () => {
+    const plan = createArkInferenceRequestPlan({ model: getModel('ark-3d'), provider, input: '山' });
+    for (const [poll, message] of [
+        [false, 'invalid token=private'],
+        [false, 'invalid "api_key": "private value"'],
+        [true, 'failed https://media.test/file?sig=private']
+    ]) {
+        const requestProvider = async ({ method }) => {
+            if (poll && method === 'POST') return Response.json({ id: 'job' });
+            return Response.json({ status: 'failed', error: { message } }, { status: poll ? 200 : 400 });
+        };
+        await assert.rejects(executeArkPlan(plan, { provider, requestProvider }), error => {
+            assert.doesNotMatch(error.message, /private|value|media\.test/);
+            assert.equal(error.failureCategory, poll ? 'provider_request_failed' : 'input');
+            return true;
+        });
+    }
+});
 
 test('explicit Ark operations send the configured ID and use each API’s input schema', () => {
     const cases = [

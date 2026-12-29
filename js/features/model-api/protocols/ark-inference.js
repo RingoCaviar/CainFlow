@@ -1,4 +1,5 @@
 import { resolveArkProviderUrl } from './endpoints.js';
+import { publicRejection } from '../responses/public-rejection.js';
 
 export const ark3dOperation = {
     id: 'ark-3d',
@@ -137,7 +138,7 @@ async function requestJson(requestProvider, request) {
     signal?.throwIfAborted();
     if (!response?.ok) {
         const status = response?.status;
-        const message = payload?.error?.message || (status ? `方舟接口请求失败 (${status})` : '方舟接口请求失败');
+        const message = publicRejection(payload) || (status ? `方舟接口请求失败 (${status})` : '方舟接口请求失败');
         throw inferenceError(message, failureCategoryForStatus[status] || 'provider_request_failed', status);
     }
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
@@ -162,23 +163,31 @@ function waitForPoll(intervalMs, signal) {
 }
 
 export async function executeArkPlan(plan, { provider, requestProvider, signal, pollIntervalMs = 10_000, maxPollAttempts = 180 }) {
+    const { url: submitUrl, operation } = plan;
+    if (provider && resolveArkProviderUrl(provider, operation.path) !== submitUrl) {
+        throw inferenceError('方舟站点已变化，请重新确认模型。', 'provider_model_mismatch');
+    }
     const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
     const payload = await requestJson(requestProvider, {
-        url: plan.url, method: plan.method, headers, body: JSON.stringify(plan.requestBody), signal
+        url: submitUrl, method: plan.method, headers, body: JSON.stringify(plan.requestBody), signal
     });
-    if (!plan.operation.asyncTask) return payload;
+    if (!operation.asyncTask) return payload;
     if (typeof payload.id !== 'string' || !payload.id.trim()) throw inferenceError('方舟接口未返回任务 ID', 'provider_request_failed');
 
-    const url = resolveArkProviderUrl(provider, plan.operation.path, { taskId: payload.id });
+    // The submitted URL already contains the complete task path, including any custom gateway prefix.
+    const url = resolveArkProviderUrl({ endpoint: submitUrl, autoComplete: false }, operation.path, { taskId: payload.id });
     for (let attempt = 0; attempt < maxPollAttempts; attempt += 1) {
         if (attempt > 0) await waitForPoll(pollIntervalMs, signal);
         const task = await requestJson(requestProvider, { url, operation: 'poll', method: 'GET', headers, signal });
+        if (Object.hasOwn(task, 'id') && task.id !== payload.id) {
+            throw inferenceError('方舟查询返回的任务 ID 与原任务不匹配。', 'provider_request_failed');
+        }
         if (task.status === 'succeeded') {
-            plan.operation.validateResult?.(task);
+            operation.validateResult?.(task);
             return task;
         }
         if (['failed', 'cancelled', 'expired'].includes(task.status)) {
-            throw inferenceError(task.error?.message || `方舟推理任务已结束 (${task.status})`, 'provider_request_failed');
+            throw inferenceError(publicRejection(task) || `方舟推理任务已结束 (${task.status})`, 'provider_request_failed');
         }
     }
     throw inferenceError('等待方舟推理任务超时', 'timeout');
