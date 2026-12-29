@@ -27,6 +27,7 @@
   "rules": [
     {"pattern": "^backend/(routes/media_routes|services/download_service)\\.py$", "tests": ["tests/static-http-connections.test.mjs"]},
     {"pattern": "^js/services/web-workflow-access\\.js$", "tests": ["tests/web-workflows-browser.test.mjs", "tests/web-draft-browser.test.mjs"]},
+    {"pattern": "^js/nodes/node-media-aspect\\.js$", "tests": ["tests/web-image-browser.test.mjs"]},
     {"pattern": "^js/nodes/types/(text|text-split|text-merge|custom-params)\\.js$", "tests": ["tests/connection-create-app-browser.test.mjs"]},
     {"pattern": "^js/nodes/types/(text|text-merge)\\.js$", "tests": ["tests/text-node-ux-app-browser.test.mjs", "tests/web-draft-browser.test.mjs", "tests/web-reuse-browser.test.mjs"]},
     {"pattern": "^js/nodes/types/text-split\\.js$", "tests": ["tests/web-background-batch-browser.test.mjs"]},

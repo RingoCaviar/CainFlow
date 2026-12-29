@@ -109,6 +109,20 @@ export function createWebWorkflowAccess({ inspect, transact, read, readGraph, do
         store.transaction.addEventListener('complete', () => held.add(workflowId));
     }
 
+    // A legacy session may be the only copy of an edit. Give it a durable
+    // recovery record before replacing the tab with its published graph.
+    async function preserveDraft(store, tab, updatedAt, owner) {
+        if (tab.data?.workflowId !== tab.workflowId || typeof tab.name !== 'string') {
+            // Never persist an incompatible legacy tab as a broken recovery record.
+            recovery.push({ ...tab, updatedAt });
+            return;
+        }
+        const key = draftKey(tab.workflowId, owner);
+        if (!await read(store, key)) {
+            store.add({ ...tab, version: 1, owner, key, updatedAt }, key);
+        }
+    }
+
     async function restore(record) {
         // Session tabs hold the workspace layout, not the canonical documents.
         // Never queue a previous page's uncommitted edits for automatic saving.
@@ -123,13 +137,7 @@ export function createWebWorkflowAccess({ inspect, transact, read, readGraph, do
                 if (!entry && tab.workflowId && tab.data?.workflowId === tab.workflowId) {
                     entry = entries.find(item => item.name === tab.name);
                     if (!entry || tabs.some(other => other.workflowId === entry.workflowId)) continue;
-                    if (tab.dirty) {
-                        const owner = tab.recoveryOwner || 'session';
-                        const key = draftKey(tab.workflowId, owner);
-                        if (!await read(store, key)) {
-                            store.add({ ...tab, version: 1, owner, key, updatedAt: record.updatedAt }, key);
-                        }
-                    }
+                    if (tab.dirty) await preserveDraft(store, tab, record.updatedAt, tab.recoveryOwner || 'session');
                     if (session.activeWorkflowId === tab.workflowId) session.activeWorkflowId = entry.workflowId;
                     tab.workflowId = entry.workflowId;
                     tab.dirty = false;
@@ -137,7 +145,9 @@ export function createWebWorkflowAccess({ inspect, transact, read, readGraph, do
                 }
                 if (!entry) continue;
                 const saved = await readGraph(store, entry, storageEpoch);
-                if (tab.dirty && !tab.recoveryOwner) recovery.push({ ...tab, updatedAt: record.updatedAt });
+                if (tab.dirty && !tab.recoveryOwner) {
+                    await preserveDraft(store, tab, record.updatedAt, 'session-' + record.updatedAt);
+                }
                 if (session.activeWorkflowId === tab.workflowId) {
                     session.activeWorkflowName = entry.name;
                     for (const field of ['nodes', 'connections', 'groups', 'notes']) {
@@ -195,6 +205,14 @@ export function createWebWorkflowAccess({ inspect, transact, read, readGraph, do
         }
     };
 
+    function updateDraft(draft, action) {
+        return transact('readwrite', async (_, store) => {
+            if (draft.key !== draftKey(draft.workflowId, draft.owner)) return;
+            const current = await read(store, draft.key);
+            if (current?.version === 1 && current.updatedAt === draft.updatedAt) action(store, current);
+        });
+    }
+
     return {
         sessionDocuments, sync, guardWrite, guardRemoval, publish, observe,
         stop: () => release?.(),
@@ -214,10 +232,7 @@ export function createWebWorkflowAccess({ inspect, transact, read, readGraph, do
                 return available;
             });
         },
-        discard: draft => transact('readwrite', async (_, store) => {
-            if (!draft.key || draft.key !== draftKey(draft.workflowId, draft.owner)) return;
-            const current = await read(store, draft.key);
-            if (current?.version === 1 && current.updatedAt === draft.updatedAt) store.delete(draft.key);
-        })
+        defer: draft => updateDraft(draft, (store, current) => store.put({ ...current, deferred: true }, draft.key)),
+        discard: draft => updateDraft(draft, store => store.delete(draft.key))
     };
 }

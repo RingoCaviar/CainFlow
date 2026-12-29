@@ -104,6 +104,61 @@ test('a Web page guards dirty navigation and recovers an interrupted edit as a s
     });
 });
 
+test('deferring a Web draft survives reload and keeps it recoverable without muting new edits', async () => {
+    await withSite('/', async ({ evaluate, waitFor, click, send }) => {
+        const reload = async () => {
+            await evaluate('window.leaving = true');
+            await send('Page.reload');
+            await waitFor('!window.leaving && window.__cainflowAppReady');
+        };
+        const seed = text => evaluate(`(async () => {
+            const { openWebDocuments } = await import('./js/services/web-documents.js');
+            const db = await openWebDocuments(__cainflowRuntime.siteId);
+            const key = 'recovery:old:page';
+            const tx = db.openTransaction('readwrite');
+            const data = { workflowId: 'old', canvas: {}, connections: [],
+                nodes: [{ id: 'note', type: 'Text', text: ${JSON.stringify(text)} }] };
+            tx.objectStore('documents').put({ version: 1, owner: 'page', key, updatedAt: Date.now(),
+                workflowId: 'old', name: '未命名工作流', dirty: true, data }, key);
+            await new Promise(resolve => tx.oncomplete = resolve);
+            db.close();
+        })()`);
+        await seed('keep this');
+        await reload();
+        await waitFor(notice + '.open');
+        assert.match(await evaluate(notice + '.innerText'), /未命名工作流.*未提交的草稿/);
+        await click('#web-workflow-notice [data-action=later]');
+        await waitFor('!' + notice + '.open');
+        await reload();
+        await waitFor(notice + '.open || document.querySelector("#btn-recover-workflow-drafts")');
+        assert.equal(await evaluate(notice + '.open'), false, await evaluate(notice + '.innerText'));
+        await click('#btn-toggle-workflow');
+        await click('#workflow-header-more summary');
+        await waitFor('document.querySelector("#btn-recover-workflow-drafts").checkVisibility()');
+        await click('#btn-recover-workflow-drafts');
+        await waitFor(notice + '.open');
+        await click('#web-workflow-notice [data-action=copy]');
+        await waitFor('!' + notice + '.open');
+        assert.equal(await evaluate('!!document.querySelector("#btn-recover-workflow-drafts")'), false);
+        assert.equal(await evaluate(`(async () => {
+            const { createWebWorkflows } = await import('./js/services/web-workflows.js');
+            const { openWebDocuments } = await import('./js/services/web-documents.js');
+            const { workflowServices } = createWebWorkflows(await openWebDocuments(__cainflowRuntime.siteId));
+            return (await workflowServices.loadWorkflowFromFile('未命名工作流 副本')).nodes[0].text;
+        })()`), 'keep this');
+        await seed('new edit');
+        await reload();
+        await waitFor(notice + '.open');
+        // A newer write from the same owner must survive an outdated dialog.
+        await seed('newer edit');
+        await click('#web-workflow-notice [data-action=later]');
+        await waitFor('!' + notice + '.open');
+        await reload();
+        await waitFor(notice + '.open');
+        assert.match(await evaluate(notice + '.innerText'), /未命名工作流.*未提交的草稿/);
+    });
+});
+
 test('hiding a Web page commits changes before the usual three-second debounce', async () => {
     await withSite('/', async app => {
         const { evaluate, waitFor } = app;

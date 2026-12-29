@@ -1,4 +1,4 @@
-import { setupImageWorkflow, importCanvas, state } from './helpers/web-image-workflow.mjs';
+import { setupImageProvider, setupImageWorkflow, importCanvas, state } from './helpers/web-image-workflow.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -9,7 +9,7 @@ const key = 'image-example-test';
 const png = (await readFile(new URL('./fixtures/reference-red.png', import.meta.url))).toString('base64');
 const blue = await readFile(new URL('./fixtures/reference-blue.png', import.meta.url));
 
-async function run(t, mode, check) {
+async function startImageServer(t, mode) {
     const calls = [];
     const uploads = [];
     const server = createServer(async (request, response) => {
@@ -38,6 +38,11 @@ async function run(t, mode, check) {
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     t.after(() => { server.close(); server.closeAllConnections(); });
+    return { endpoint: 'http://127.0.0.1:' + server.address().port, calls, uploads };
+}
+
+async function run(t, mode, check) {
+    const { endpoint, calls, uploads } = await startImageServer(t, mode);
     await withSite('/preview/', async app => {
         const { evaluate, waitFor, send } = app;
         if (mode === 'unavailable') {
@@ -47,7 +52,7 @@ async function run(t, mode, check) {
             await send('Page.reload');
             await waitFor('!window.before && window.__cainflowAppReady');
         }
-        await setupImageWorkflow(app, 'http://127.0.0.1:' + server.address().port, key);
+        await setupImageWorkflow(app, endpoint, key);
         await importCanvas(app);
         await evaluate(`(() => {
             const transfer = new DataTransfer();
@@ -97,6 +102,55 @@ const complete = 'document.querySelector("#gen-run-status").textContent==="完�
 const failed = 'document.querySelector("#gen-run-status").textContent==="失败"';
 const saved = 'graph().then(g=>g.nodes?.find(n=>n.id==="gen")?.imageAssetKey)';
 const preview = '[...document.querySelectorAll("#sink img")].some(img=>img.naturalWidth>0)';
+
+test('first Web image run leaves no pending draft when leaving immediately after completion', async t => {
+    const { endpoint, calls } = await startImageServer(t, 'inline');
+    await withSite('/preview/', async app => {
+        const { click, evaluate, waitFor, send } = app;
+        await setupImageProvider(app, endpoint, key);
+        await click('#canvas-add-first-node');
+        await click('.node-picker-result[data-type=ImageGenerate]');
+        await waitFor('document.querySelector(".node-generate")');
+        const id = await evaluate('document.querySelector(".node-generate").id');
+        await evaluate(`(() => {
+            const prompt = document.getElementById('${id}-prompt');
+            prompt.value = 'blue';
+            for (const type of ['input', 'change']) prompt.dispatchEvent(new Event(type, { bubbles: true }));
+        })()`);
+        for (const selector of ['summary', '[data-site]', '[data-choice]']) {
+            await click('#' + id + '-model-picker ' + selector);
+        }
+        await evaluate(runWorkflowShortcut);
+        await waitFor(`document.getElementById('${id}-run-status')?.textContent === '完成'`);
+        // Wait for the final node state in either store, without waiting out the autosave delay.
+        await evaluate(`(async () => {
+            const { openWebDocuments } = await import('./js/services/web-documents.js');
+            const db = await openWebDocuments(__cainflowRuntime.siteId);
+            window.finalState = async () => {
+                const tx = db.openTransaction('readonly');
+                const store = tx.objectStore('documents');
+                const graphs = store.getAll(IDBKeyRange.bound('workflow:', 'workflow;'));
+                const drafts = store.getAll(IDBKeyRange.bound('recovery:', 'recovery;'));
+                await new Promise(resolve => tx.oncomplete = resolve);
+                return { saved: graphs.result[0]?.value.nodes[0]?.isSucceeded === true,
+                    pending: drafts.result.some(d => d.data.nodes[0]?.isSucceeded === true) };
+            };
+        })()`);
+        await waitFor('finalState().then(s => s.saved || s.pending)');
+        assert.deepEqual(await evaluate('finalState()'), { saved: true, pending: false });
+        await waitFor('[...document.querySelectorAll(".node-generate img")].some(img => img.naturalWidth > 1)');
+        // Let the decoded preview's automatic sizing run before checking the exit guard.
+        await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+        assert.equal(await evaluate('dispatchEvent(new Event("beforeunload", { cancelable:true }))'), true);
+        await send('Page.reload');
+        await waitFor('!window.finalState && window.__cainflowAppReady');
+        assert.equal(await evaluate('document.querySelector("#web-workflow-notice").open'), false);
+        await evaluate(state);
+        assert.deepEqual(await evaluate(`graph('未命名工作流').then(async g =>
+            Array.from(new Uint8Array(await (await media.getImageAssetBlob(g.nodes[0].imageAssetKey)).arrayBuffer())))`), [...blue]);
+        assert.deepEqual(calls, ['POST']);
+    });
+});
 
 test('Web edits a reference, saves its original and restores downstream pixels after reload', async t => {
     await run(t, 'inline', async ({ evaluate, waitFor, send }, calls) => {

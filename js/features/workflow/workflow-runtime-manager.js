@@ -2071,6 +2071,7 @@ export function createWorkflowRuntimeManager({
                     if (saved.results.some(item => item.status !== 'committed')) {
                         throw new Error('媒体任务未能写入工作流。请保留当前页面并重试保存，避免重复提交。');
                     }
+                    context.mediaCommitted = true;
                 });
             }
             if (downstreamImageResults) {
@@ -2616,6 +2617,11 @@ export function createWorkflowRuntimeManager({
                         }
                         if (isActiveWorkflow(workflowReference)) {
                             refreshVisibleWorkflowRunState(workflowReference);
+                        }
+                        // The Web media checkpoint precedes the final node status.
+                        // Commit that last snapshot now, while the page can still await it.
+                        if (context.mediaCommitted) {
+                            await getWorkflowManagerApi().flushAutosave([workflowId]);
                         }
                     }
                 } finally {

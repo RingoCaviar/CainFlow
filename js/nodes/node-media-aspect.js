@@ -70,7 +70,8 @@ export function bindNodeMediaAspect(node, { fitNode, windowRef }) {
         if (frame !== null) return;
         frame = windowRef.requestAnimationFrame(() => {
             frame = null;
-            if (node.el.isConnected) fitNode(node.id, { reason: 'element-resize', preserveCurrentWidth: true });
+            // Decoding a preview also happens on reopen. Its derived height is not a user edit.
+            if (node.el.isConnected) fitNode(node.id, { reason: 'element-resize', preserveCurrentWidth: true, save: false });
         });
     };
     for (const name of mediaEvents) node.el.addEventListener(name, schedule, true);

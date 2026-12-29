@@ -12,6 +12,7 @@ function createNotice() {
     document.body.append(dialog);
     const message = dialog.querySelector('p');
     const button = key => dialog.querySelector('[data-action="' + key + '"]');
+    const controls = dialog.querySelectorAll('button');
     let current;
     dialog.addEventListener('cancel', event => event.preventDefault());
     window.addEventListener('keydown', event => {
@@ -26,14 +27,14 @@ function createNotice() {
             const control = button(key);
             control.hidden = !actions[key];
             control.onclick = async () => {
-                control.disabled = true;
+                for (const other of controls) other.disabled = true;
                 try {
                     const status = await actions[key]();
                     if (item === current && status) message.textContent = status;
                 } catch (error) {
                     message.textContent = '操作未完成，修改仍保留。' + error.message;
                 } finally {
-                    control.disabled = false;
+                    for (const other of controls) other.disabled = false;
                 }
             };
         }
@@ -45,7 +46,23 @@ export function createWebOccupancy(access, files) {
     return (win, getTabs, verify, { active, copied, flush }) => {
         const notice = createNotice();
         const opening = new Set();
-        let drafts = [];
+        const drafts = [];
+        const deferred = [];
+        const recover = win.document.createElement('button');
+        recover.type = 'button';
+        recover.id = 'btn-recover-workflow-drafts';
+        recover.innerHTML = '<svg class="menu-action-icon" aria-hidden="true" focusable="false"><use href="#icon-history"/></svg>恢复草稿';
+        recover.onclick = () => {
+            drafts.push(...deferred.splice(0));
+            recover.remove();
+            showState();
+        };
+
+        function keepForLater(draft) {
+            deferred.push(draft);
+            if (!recover.isConnected) win.document.querySelector('.workflow-header-menu').append(recover);
+        }
+
         let pending = access.observe();
         let suspended = false;
         let signature;
@@ -71,8 +88,21 @@ export function createWebOccupancy(access, files) {
             const tab = active();
             const draft = drafts[0];
             if (draft) {
+                let skipWrite = draft.deferred;
                 notice(draft, {
-                    later() { drafts.shift(); showState(); },
+                    async later() {
+                        if (!skipWrite) {
+                            try {
+                                await access.defer(draft);
+                            } catch {
+                                // A full store must not trap the user in a modal.
+                                skipWrite = true;
+                                return '无法记住选择。再次点击「稍后恢复」可关闭本次提醒，下次打开时会再次提示。';
+                            }
+                        }
+                        keepForLater(drafts.shift());
+                        showState();
+                    },
                     async copy() {
                         const status = await copy(draft);
                         await access.discard(draft);
@@ -80,7 +110,7 @@ export function createWebOccupancy(access, files) {
                         showState();
                         return status;
                     }
-                }, '「' + draft.name + '」有未提交的草稿。当前打开的是已保存版本，草稿可恢复为独立副本。');
+                }, '「' + draft.name + '」有未提交的草稿。当前打开的是已保存版本。可另存副本，或稍后从「工作流 → ⋯ → 恢复草稿」找回。');
             } else if (tab?.workflowId && !access.canEdit(tab.workflowId)) {
                 notice(tab, {
                     async retry() {
@@ -147,8 +177,11 @@ export function createWebOccupancy(access, files) {
             if (await sync(false, true)) await verify(getTabs());
         });
         void access.availableDrafts().then(items => {
-            drafts = items;
-            if (items.length) showState();
+            for (const draft of items) {
+                if (draft.deferred) keepForLater(draft);
+                else drafts.push(draft);
+            }
+            if (drafts.length) showState();
         }).catch(error => console.warn('无法读取可恢复草稿', error));
         return { sync, duringOpen, beforeSave: () => !suspended };
     };

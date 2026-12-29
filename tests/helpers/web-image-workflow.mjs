@@ -1,4 +1,4 @@
-export async function setupImageWorkflow({ evaluate, waitFor, click }, endpoint, key, { chat = false } = {}) {
+export async function setupImageProvider({ evaluate, waitFor, click }, endpoint, key, { chat = false } = {}) {
     await click('#btn-settings');
     await click('#btn-add-provider');
     await evaluate(`(() => {
@@ -30,6 +30,11 @@ export async function setupImageWorkflow({ evaluate, waitFor, click }, endpoint,
         await waitFor(ready);
     }
     await click('#settings-close');
+}
+
+export async function setupImageWorkflow(app, endpoint, key, options) {
+    await setupImageProvider(app, endpoint, key, options);
+    const { evaluate, waitFor, click } = app;
     await click('#btn-new-workflow');
     await waitFor('document.activeElement?.id === "workflow-name-input"');
     await evaluate(`document.activeElement.value = 'Image';
@@ -65,7 +70,7 @@ export const state = `(async () => {
     const { siteId } = window.__cainflowRuntime;
     const db = await openWebDocuments(siteId);
     const { workflowServices, media } = createWebWorkflows(db);
-    window.graph = () => workflowServices.loadWorkflowFromFile('Image');
+    window.graph = (name = 'Image') => workflowServices.loadWorkflowFromFile(name);
     window.originals = createWebHistory(await openOriginalsDirectory(siteId), db);
     window.media = media;
 })()`;
