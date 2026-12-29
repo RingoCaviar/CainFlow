@@ -113,7 +113,7 @@ export function createWebWorkflowAccess({ inspect, transact, read, readGraph, do
         // Session tabs hold the workspace layout, not the canonical documents.
         // Never queue a previous page's uncommitted edits for automatic saving.
         const session = record.value;
-        const drafts = await inspect(async ({ entries, storageEpoch }, store) => {
+        const { drafts, entries, storageEpoch } = await inspect(async ({ entries, storageEpoch }, store) => {
             for (const tab of session?.workflowTabs || []) {
                 const entry = entries.find(item => item.workflowId === tab.workflowId);
                 if (!entry) continue;
@@ -133,7 +133,7 @@ export function createWebWorkflowAccess({ inspect, transact, read, readGraph, do
             return new Promise((resolve, reject) => {
                 const request = store.getAll(IDBKeyRange.bound('recovery:', 'recovery;', false, true));
                 request.onerror = () => reject(request.error);
-                request.onsuccess = () => resolve(request.result);
+                request.onsuccess = () => resolve({ drafts: request.result, entries, storageEpoch });
             });
         });
         for (const draft of drafts) {
@@ -141,6 +141,12 @@ export function createWebWorkflowAccess({ inspect, transact, read, readGraph, do
                 || draft.key !== draftKey(draft.workflowId, draft.owner)
                 || draft.workflowId !== draft.data?.workflowId || typeof draft.name !== 'string') {
                 throw new Error('草稿记录损坏或版本过新，未覆盖原始数据');
+            }
+            // An interrupted first run could leave an unpublished draft without
+            // an epoch. Bind only its in-memory copy to the site we just read.
+            if (!draft.data.mediaOwnershipRevision && !draft.data.mediaOwnershipStorageEpoch
+                && !entries.some(entry => entry.workflowId === draft.workflowId)) {
+                draft.data.mediaOwnershipStorageEpoch = storageEpoch;
             }
             recovery.push(draft);
         }

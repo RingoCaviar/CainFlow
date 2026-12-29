@@ -149,3 +149,34 @@ test('Web transactions reject a different owner, stale revisions and a replaced 
         assert.deepEqual(result, [true, 409, 409, 409, 409, true, 409, 2]);
     });
 });
+
+test('a never-published Web recovery draft can be copied without overwriting its namesake', async () => {
+    await withSite('/', async app => {
+        const { evaluate, waitFor, send, click } = app;
+        await create(app);
+        await evaluate(`(async () => {
+            const data = await files.loadWorkflowFromFile('Shared');
+            data.workflowId = crypto.randomUUID();
+            delete data.mediaOwnershipRevision;
+            delete data.mediaOwnershipStorageEpoch;
+            data.nodes[0].text = 'recovered';
+            const key = 'recovery:' + data.workflowId + ':old';
+            const tx = documents.openTransaction('readwrite');
+            tx.objectStore('documents').put({ version: 1, owner: 'old', key, updatedAt: Date.now(),
+                workflowId: data.workflowId, name: 'Shared', dirty: true, data }, key);
+            await new Promise(resolve => tx.oncomplete = resolve);
+        })()`);
+        await send('Page.reload');
+        await waitFor('!window.files && window.__cainflowAppReady && ' + notice + '?.open');
+        await click('#web-workflow-notice [data-action=copy]');
+        await waitFor('!' + notice + '.open || ' + notice + '.innerText.includes("操作未完成")');
+        assert.equal(await evaluate(notice + '.open'), false, await evaluate(notice + '.innerText'));
+        assert.deepEqual(await evaluate(`(async () => {
+            const { createWebWorkflows } = await import('./js/services/web-workflows.js');
+            const { openWebDocuments } = await import('./js/services/web-documents.js');
+            const { workflowServices } = createWebWorkflows(await openWebDocuments(__cainflowRuntime.siteId));
+            return Promise.all(['Shared', 'Shared 副本'].map(async name =>
+                (await workflowServices.loadWorkflowFromFile(name)).nodes[0].text));
+        })()`), ['committed', 'recovered']);
+    });
+});

@@ -2510,8 +2510,14 @@ export function createWorkflowManagerApi({
 
         const names = await fetchWorkflows();
         const name = findNextUntitledName(names);
-        const data = getNewWorkflowData({ inheritCurrentCanvas });
+        if (retainUnnamedDraft && inheritCurrentCanvas) {
+            // The first run promotes the draft itself. Opening through openWorkflow
+            // would also archive it under the same name with a different ID.
+            const saved = await persistUnnamedDraft(name);
+            return saved && workflowTargetActivator.activate(name, saved);
+        }
 
+        const data = getNewWorkflowData({ inheritCurrentCanvas });
         const tab = {
             name,
             data,
@@ -3346,6 +3352,15 @@ export function createWorkflowManagerApi({
         }
     }
 
+    async function persistUnnamedDraft(name, canSwitch = () => true) {
+        const draft = getWorkflowPayload();
+        const snapshot = JSON.stringify(draft);
+        const isCurrent = () => canSwitch() && !getActiveWorkflowTab() && JSON.stringify(getWorkflowPayload()) === snapshot;
+        ensureWorkflowDocumentIdentity({ data: draft }, createWorkflowId);
+        if (!await saveWorkflowToFile(name, draft, { createOnly: true, isCurrent })) return false;
+        return { isCurrent, expectedWorkflowId: draft.workflowId };
+    }
+
     async function openWorkflow(name, { reloadFromFile = false, isCurrent, expectedWorkflowId } = {}) {
         if (state.canvasPlanApplying || state.historyTransitionInProgress) return false;
         // A Web visitor can start editing before opening a named workflow.
@@ -3358,12 +3373,9 @@ export function createWorkflowManagerApi({
                 return false;
             }
             const label = findNextUntitledName(names);
-            const draft = getWorkflowPayload();
-            const snapshot = JSON.stringify(draft);
-            const canSwitch = isCurrent || (() => true);
-            isCurrent = () => canSwitch() && !getActiveWorkflowTab() && JSON.stringify(getWorkflowPayload()) === snapshot;
-            ensureWorkflowDocumentIdentity({ data: draft }, createWorkflowId);
-            if (!await saveWorkflowToFile(label, draft, { createOnly: true, isCurrent })) return false;
+            const saved = await persistUnnamedDraft(label, isCurrent);
+            if (!saved) return false;
+            isCurrent = saved.isCurrent;
             showToast(`此前的网页草稿已保留为「${label}」`, 'info');
         }
         return workflowTargetActivator.activate(name, { reloadFromFile, isCurrent, expectedWorkflowId });
@@ -3770,8 +3782,7 @@ export function createWorkflowManagerApi({
         if (fallbackName) {
             return openWorkflow(fallbackName);
         }
-        await ensureActiveWorkflowExists({ inheritCurrentCanvas: useCurrentCanvas });
-        return true;
+        return ensureActiveWorkflowExists({ inheritCurrentCanvas: useCurrentCanvas });
     }
 
     function initWorkflow() {

@@ -195,3 +195,29 @@ test('Web catalogue rejects a racing creation and moves a folder without changin
         assert.deepEqual(await evaluate("files.loadWorkflowFromFile('Seed')"), graph);
     });
 });
+
+test('running a Web draft keeps one editable workflow through autosave and reload', async () => {
+    await withSite('/', async app => {
+        const { evaluate, waitFor, send, click } = app;
+        await watchStorage(app);
+        await click('#canvas-add-first-node');
+        await click('.node-picker-result[data-type=Text]');
+        await waitFor(editor);
+        await edit(app, 'first');
+        await evaluate(`document.querySelector('.node-text').dispatchEvent(new MouseEvent('contextmenu',
+            { bubbles: true, cancelable: true, clientX: 200, clientY: 180 }));
+            document.getElementById('context-menu-run-to-here').click()`);
+        await waitFor("document.body.innerText.includes('工作流运行完成')");
+        assert.equal(await evaluate('document.querySelector("#web-workflow-notice").open'), false);
+        const read = "files.loadWorkflowFromFile('未命名工作流')";
+        const id = await evaluate(read + '.then(graph => graph.workflowId)');
+        assert.ok(id);
+        await edit(app, 'second');
+        await waitFor(read + ".then(graph => graph.nodes[0]?.text === 'second')");
+        assert.equal(await evaluate(read + '.then(graph => graph.workflowId)'), id);
+        assert.deepEqual(await evaluate('files.fetchWorkflows()'), ['未命名工作流']);
+        await send('Page.reload');
+        await waitFor('!window.files && window.__cainflowAppReady && ' + editor + '?.value === "second"');
+        assert.equal(await evaluate('document.querySelector("#web-workflow-notice").open'), false);
+    });
+});
