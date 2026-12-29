@@ -359,6 +359,24 @@
         ],
         "createdAt": "2026-12-27T06:43:20.064Z",
         "reason": "此 HTML 是鼠标交互测试夹具，文件本身没有任何阴影声明。"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "test-progress/index.html"
+        ],
+        "createdAt": "2026-12-29T03:54:20.857Z",
+        "reason": "The table uses full-width rows with 12px vertical and 20px horizontal text padding. The 60px tab bar centers its labels."
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "test-progress/style.css"
+        ],
+        "createdAt": "2026-12-29T03:54:20.937Z",
+        "reason": "The active text tab has a horizontal underline, zero corner radius and no surrounding box."
       }
     ]
   }
