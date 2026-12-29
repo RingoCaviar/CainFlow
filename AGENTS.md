@@ -4,6 +4,10 @@
 
 用户输入 `/bugs`、`$bug-board`、要求打开问题反馈板或粘贴该板导出的修复清单时，使用 [.agents/skills/bug-board/SKILL.md](.agents/skills/bug-board/SKILL.md)。`/bugs` 是本项目的对话口令。反馈板用于收集和复审，代码修复仍遵循本项目的票据、测试与提交规范。只提交能力框架，问题、导出清单和运行缓存保留在本地。
 
+### 模型接入
+
+用户说“帮我适配这个平台的新模型”、要求接入供应商或扩展模型协议，或点名 `$model-api-onboarding` 时，使用 [.agents/skills/model-api-onboarding/SKILL.md](.agents/skills/model-api-onboarding/SKILL.md)。先检查能否直接使用已有协议。只问“选哪个协议”或“能不能用”时，仅给出选择依据和缺口，不开始开发。
+
 ### Issue tracker
 
 Issues and specs use the local tracker under `.scratch/`. See `docs/agents/issue-tracker.md` before creating, reading, updating, or closing an issue.

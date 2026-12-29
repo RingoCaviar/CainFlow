@@ -90,16 +90,62 @@ export async function checkDurationRejection(app, fixture, request) {
     assert.doesNotMatch(copied + title, /private-frame|test-private|test-web-video-secret|data:image|处理原文件输入失败/);
 }
 
-export const videoCases = [
-    { protocolId: 'openlux-muse', modelId: 'muse-video-2.0', path: '/v1/videos',
-        params: { duration: '12s', size: '720x1280', referenceVideoUrls: 'https://media.invalid/boat.mp4' },
-        expected: prompt => ({ model: 'muse-video-2.0', prompt, seconds: '12', size: '720x1280',
-            reference_videos: ['https://media.invalid/boat.mp4'] }) },
-    { protocolId: 'openlux-seedance', modelId: 'doubao-seedance-2-6-261215', path: seedance,
-        params: { ratio: '9:16', resolution: '1080p', duration: '25', generate_audio: 'false', seed: '0' },
-        expected: text => ({ model: 'doubao-seedance-2-6-261215', ratio: '9:16', resolution: '1080p',
-            duration: 25, generate_audio: false, seed: 0, content: [{ type: 'text', text }] }) }
-];
+// Start from an empty provider list on both Local and Web. Fixture secrets stay on loopback.
+export async function addVideoModel({ evaluate, waitFor }, { endpoint, apikey, modelId, protocolId, remember = true }) {
+    assert.equal(new URL(endpoint).hostname, '127.0.0.1');
+    const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    await click('#btn-settings');
+    await click('#btn-add-provider');
+    if (!remember) await click('#remember-provider-key');
+    await evaluate(`(() => {
+        for (const [field, value] of Object.entries(${JSON.stringify({name: 'Test', endpoint, apikey})})) {
+            const input = document.querySelector('#provider-connection [data-field='+field+']');
+            input.value=value;
+            input.dispatchEvent(new Event('input', { bubbles:true }));
+            input.dispatchEvent(new Event('blur'));
+        }
+    })()`);
+    await waitFor('document.querySelector("[data-field=apikey]")?.readOnly');
+    await click('#btn-add-model');
+    await waitFor('!!document.querySelector("#manual-model-id")');
+    await evaluate(`(() => {
+        const input = document.querySelector('#manual-model-id');
+        input.value = ${JSON.stringify(modelId)};
+        input.dispatchEvent(new Event('blur'));
+    })()`);
+    const ready = 'document.querySelector("#models-list").getAttribute("aria-busy")==="false"';
+    await waitFor(ready);
+    if (!await evaluate("document.querySelector('input[data-task=video]').checked")) await click('input[data-task=video]');
+    await waitFor(ready);
+    await evaluate(`(() => {
+        const control = document.querySelector('select[data-task=video]');
+        control.value = ${JSON.stringify(protocolId)};
+        control.dispatchEvent(new Event('change'));
+    })()`);
+    await waitFor(ready);
+    assert.equal(await evaluate("document.querySelector('select[data-task=video]').value"), protocolId);
+    await click('#settings-close');
+}
+
+export async function chooseVideoModel({ evaluate }) {
+    const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    await evaluate("document.getElementById('movie').click()");
+    await click('#image-parameter-panel [data-parameter-group-toggle=model]');
+    await click('#movie-model-picker summary');
+    await click('#movie-model-picker [data-site]');
+    await click('#movie-model-picker [data-choice]');
+    await evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]').click()");
+}
+
+const museCase = { protocolId: 'openlux-muse', modelId: 'muse-video-2.0', path: '/v1/videos', photoPort: 'image_1',
+    params: { duration: '12s', size: '720x1280', referenceVideoUrls: 'https://media.invalid/boat.mp4' },
+    expected: prompt => ({ model: 'muse-video-2.0', prompt, seconds: '12', size: '720x1280',
+        reference_videos: ['https://media.invalid/boat.mp4'] }) };
+export const seedanceCase = { protocolId: 'openlux-seedance', modelId: 'doubao-seedance-2-6-261215', path: seedance, photoPort: 'referenceImages',
+    params: { ratio: '9:16', resolution: '1080p', duration: '25', generate_audio: 'false', seed: '0' },
+    expected: text => ({ model: 'doubao-seedance-2-6-261215', ratio: '9:16', resolution: '1080p',
+        duration: 25, generate_audio: false, seed: 0, content: [{ type: 'text', text }] }) };
+export const videoCases = [museCase, seedanceCase];
 
 // Use the live controls so the test catches coercion and stale draft problems.
 export async function setVideoParameters(app, params) {
@@ -127,7 +173,7 @@ export async function setVideoParameters(app, params) {
     })()`);
 }
 
-export function connectVideoFixtures(nodes, connections, protocolId, port = protocolId === 'openlux-muse' ? 'image_1' : 'referenceImages') {
+export function connectVideoFixtures(nodes, connections, port) {
     nodes.push({ id: 'photo', type: 'ImageImport', x: -280, y: 100 });
     connections.push({ id: 'reference', type: 'image', from: { nodeId: 'photo', port: 'image' },
         to: { nodeId: 'movie', port } });

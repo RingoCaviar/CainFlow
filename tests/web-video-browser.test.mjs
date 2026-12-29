@@ -1,5 +1,5 @@
 import { openNodeFailure } from './helpers/node-failure.mjs';
-import { videoCases, setVideoParameters, checkVideoPreview, expectedWithPhoto,
+import { addVideoModel, chooseVideoModel, seedanceCase, videoCases, setVideoParameters, checkVideoPreview, expectedWithPhoto,
     connectVideoFixtures, attachVideoReference, verifyPlayback, localReferences, exerciseReferences } from './fixtures/model-api/openlux-video.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,31 +12,9 @@ import { flashModel, checkDurationRejection, checkRestoredVideoFailure, checkVid
 
 const key = 'test-web-video-secret';
 
-async function setup({ evaluate, waitFor, click }, endpoint, { modelId = 'Model.Example', protocolId = 'veo-openai', localMedia = false } = {}) {
-    await click('#btn-settings');
-    await click('#btn-add-provider');
-    if (!localMedia) await click('#remember-provider-key');
-    await evaluate(`(() => {
-        for (const [field, value] of Object.entries({name: 'Test', endpoint: '${endpoint}', apikey: '${key}'})) {
-            const input = document.querySelector('#provider-connection [data-field='+field+']');
-            input.value=value;
-            input.dispatchEvent(new Event('input', { bubbles:true }));
-            input.dispatchEvent(new Event('blur'));
-        }
-    })()`);
-    await waitFor('document.querySelector("[data-field=apikey]")?.readOnly');
-    await click('#btn-add-model');
-    await waitFor('!!document.querySelector("#manual-model-id")');
-    await evaluate(`const input=document.querySelector('#manual-model-id');
-        input.value='${modelId}'; input.dispatchEvent(new Event('blur'))`);
-    const ready = 'document.querySelector("#models-list").getAttribute("aria-busy")==="false"';
-    await waitFor(ready);
-    if (!await evaluate("document.querySelector('input[data-task=video]').checked")) await click('input[data-task=video]');
-    await waitFor(ready);
-    await evaluate(`const control = document.querySelector('select[data-task=video]');
-        control.value='${protocolId}'; control.dispatchEvent(new Event('change'))`);
-    await waitFor(ready);
-    await click('#settings-close');
+async function setup(app, endpoint, { modelId = 'Model.Example', protocolId = 'veo-openai', photoPort, localMedia = false } = {}) {
+    const { evaluate, waitFor, click } = app;
+    await addVideoModel(app, { endpoint, apikey: key, modelId, protocolId, remember: localMedia });
     await click('#btn-new-workflow');
     await waitFor('document.activeElement?.id === "workflow-name-input"');
     await evaluate(`document.activeElement.value = 'Video';
@@ -45,7 +23,7 @@ async function setup({ evaluate, waitFor, click }, endpoint, { modelId = 'Model.
     const nodes = [{id:'movie',type:'VideoGenerate',prompt:'Example',x:200,y:100},{id:'save',type:'ImageSave',x:660,y:120}];
     const connections = [{id:'clip',type:'video',from:{nodeId:'movie',port:'video'},to:{nodeId:'save',port:'video'}}];
     if (localMedia) localReferences(nodes, connections);
-    else if (protocolId.startsWith('openlux-')) connectVideoFixtures(nodes, connections, protocolId, modelId === flashModel ? 'image_1' : undefined);
+    else if (photoPort) connectVideoFixtures(nodes, connections, photoPort);
     await evaluate(`(() => {
         const source = document.querySelector('#import-file');
         const files = new DataTransfer();
@@ -59,12 +37,7 @@ async function setup({ evaluate, waitFor, click }, endpoint, { modelId = 'Model.
     await waitFor('document.body.innerText.includes("保存节点已弃用")');
     await click('#app-action-dialog [data-dialog-style-1-action=cancel]');
     await waitFor('document.body.innerText.includes("导入成功")');
-    await evaluate("document.getElementById('movie').click()");
-    await click('#image-parameter-panel [data-parameter-group-toggle=model]');
-    await click('#movie-model-picker summary');
-    await click('#movie-model-picker [data-site]');
-    await click('#movie-model-picker [data-choice]');
-    await evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]').click()");
+    await chooseVideoModel(app);
 }
 
 async function startSite(t, app, template) {
@@ -125,7 +98,7 @@ async function startSite(t, app, template) {
 }
 
 test('Web reports rejected duration with an original image on the canvas', async t => withSite('/preview/', async app => {
-    const { mode, calls } = await startSite(t, app, { protocolId: 'openlux-seedance', modelId: flashModel });
+    const { mode, calls } = await startSite(t, app, { protocolId: 'openlux-seedance', modelId: flashModel, photoPort: 'image_1' });
     await checkDurationRejection(app, mode, () => mode.body);
     await app.waitFor('dispatchEvent(new Event("beforeunload", { cancelable: true }))');
     await reopen(app);
@@ -365,13 +338,14 @@ for (const template of videoCases) {
         assert.equal(stored.mediaTaskBinding.publication, 'completed');
         assert.doesNotMatch(JSON.stringify(stored), /token=private|test-web-video-secret/);
         assert.deepEqual(mode.body, expectedWithPhoto(template.expected('Example')));
+        assert.deepEqual(calls.map(c => c[0]), ['POST', 'GET', 'GET']);
         assert.deepEqual(calls.map(c => c[1]), [template.path, template.path + '/job-15',
             template.protocolId === 'openlux-muse' ? template.path + '/job-15/content' : '/temporary?token=private']);
     }));
 }
 
 test('Web imports audio and video, previews without upload, then runs and reloads', async t => withSite('/preview/', async app => {
-    const { mode, calls } = await startSite(t, app, { ...videoCases[1], localMedia: true });
+    const { mode, calls } = await startSite(t, app, { ...seedanceCase, localMedia: true });
     // Expose the interval between the detached run publishing a result and the
     // visible player obtaining its own copy from browser storage.
     await app.evaluate(`(() => {

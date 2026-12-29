@@ -1,5 +1,5 @@
 import { openNodeFailure } from './helpers/node-failure.mjs';
-import { videoCases, setVideoParameters, checkVideoPreview, expectedWithPhoto,
+import { addVideoModel, chooseVideoModel, seedanceCase, videoCases, setVideoParameters, checkVideoPreview, expectedWithPhoto,
     connectVideoFixtures, attachVideoReference, verifyPlayback, localReferences, exerciseReferences } from './fixtures/model-api/openlux-video.mjs';
 import { openParameters } from './helpers/image-first-integrated-fixture.mjs';
 import { flashModel, localOriginal, checkDurationRejection, checkRestoredVideoFailure, checkVideoHeartbeat } from './fixtures/model-api/openlux-video.mjs';
@@ -59,7 +59,7 @@ test('Local reports rejected duration with an original image on the canvas', { t
         taskType: 'video', providerModelId: 'local-a', protocolId: 'openlux-seedance', protocol: 'ark-video' }];
     const nodes = [{ type: 'VideoGenerate', id: 'movie', prompt, x: 150, y: 100, apiConfigId: 'avideo', providerId: 'a' }];
     const connections = [];
-    connectVideoFixtures(nodes, connections, 'openlux-seedance', 'image_1');
+    connectVideoFixtures(nodes, connections, 'image_1');
     await withAppBrowser({ nodes, models, providers, connections, autoCheckUpdatesOnLoad: false }, async app => {
         fixture.video = await makeVideo(app);
         await checkDurationRejection(app, fixture, () => calls.findLast(c => c.body)?.body);
@@ -321,17 +321,17 @@ test('both video models retain protocol options across floating and docked edito
     });
 });
 
-for (const { protocolId, modelId, path, expected, params } of videoCases) {
+for (const { protocolId, modelId, path, expected, params, photoPort } of videoCases) {
     test('Local preview and submitted video match ' + protocolId, { timeout: 55000 }, async t => {
         const calls = [], fixture = {};
-        const providers = [await site(t, 'a', calls, fixture)];
-        const models = [{ id: 'avideo', name: modelId, modelId, providerId: 'a', providerIds: ['a'],
-            taskType: 'video', providerModelId: 'local-a', protocolId, protocol: protocolCatalog.get(protocolId).adapter }];
-        const nodes = [{ type: 'VideoGenerate', id: 'movie', prompt, x: 150, y: 100, apiConfigId: 'avideo', providerId: 'a' }];
+        const { endpoint, apikey } = await site(t, 'a', calls, fixture);
+        const nodes = [{ type: 'VideoGenerate', id: 'movie', prompt, x: 150, y: 100 }];
         const connections = [{ id: 'clip', type: 'video', from: { nodeId: 'movie', port: 'video' }, to: { nodeId: 'save', port: 'video' } }];
         nodes.push({ id: 'save', type: 'ImageSave', x: 660, y: 100 });
-        connectVideoFixtures(nodes, connections, protocolId);
-        await withAppBrowser({ nodes, models, providers, connections, autoCheckUpdatesOnLoad: false }, async app => {
+        connectVideoFixtures(nodes, connections, photoPort);
+        await withAppBrowser({ nodes, models: [], providers: [], connections, autoCheckUpdatesOnLoad: false }, async app => {
+            await addVideoModel(app, { endpoint, apikey, modelId, protocolId });
+            await chooseVideoModel(app);
             fixture.video = await makeVideo(app);
             await attachVideoReference(app);
             await setVideoParameters(app, params);
@@ -343,6 +343,7 @@ for (const { protocolId, modelId, path, expected, params } of videoCases) {
             await restartMediaApp(app);
             await verifyPlayback(app);
             await verifyPlayback(app, '#save video');
+            assert.deepEqual(calls.map(c => c.method), ['POST', 'GET', 'GET']);
             assert.deepEqual(calls.map(c => c.path), [path, path + '/a-task',
                 protocolId === 'openlux-muse' ? path + '/a-task/content' : '/result.webm']);
             assert.deepEqual(calls[0].body, expectedWithPhoto(expected(prompt)));
@@ -353,7 +354,7 @@ for (const { protocolId, modelId, path, expected, params } of videoCases) {
 test('Local imports audio and video, previews without upload, then runs and restarts', { timeout: 45000 }, async t => {
     const calls = [], fixture = {};
     const providers = [await site(t, 'a', calls, fixture)];
-    const { modelId, protocolId } = videoCases[1];
+    const { modelId, protocolId } = seedanceCase;
     const models = [{ id: 'v', name: modelId, modelId, providerId: 'a', providerIds: ['a'], taskType: 'video',
         providerModelId: 'local-a', protocolId, protocol: 'ark-video' }];
     const nodes = [{ type: 'VideoGenerate', id: 'movie', prompt, x: 420, y: 100, apiConfigId: 'v', providerId: 'a' }];
