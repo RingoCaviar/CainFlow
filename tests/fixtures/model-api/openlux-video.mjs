@@ -145,7 +145,29 @@ export const seedanceCase = { protocolId: 'openlux-seedance', modelId: 'doubao-s
     params: { ratio: '9:16', resolution: '1080p', duration: '25', generate_audio: 'false', seed: '0' },
     expected: text => ({ model: 'doubao-seedance-2-6-261215', ratio: '9:16', resolution: '1080p',
         duration: 25, generate_audio: false, seed: 0, content: [{ type: 'text', text }] }) };
-export const videoCases = [museCase, seedanceCase];
+const kling = '/kling/v1/videos/';
+const clip = 'https://media.invalid/dance.mp4';
+export const videoCases = [museCase, seedanceCase,
+    { protocolId: 'openlux-kling-text', modelId: 'kling-video-v4.5-preview', path: kling + 'text2video',
+        params: { duration: '45', ratio: '4:3', resolution: '480p' },
+        expected: prompt => ({ model_name: 'kling-video-v4.5-preview', prompt, duration: 45, aspect_ratio: '4:3', resolution: '480p' }) },
+    { protocolId: 'openlux-kling-image', modelId: 'kling-v3', path: kling + 'image2video', photoPort: 'image_1',
+        params: { duration: '12', mode: 'pro', sound: 'on', negative_prompt: 'blur' },
+        expected: prompt => ({ model_name: 'kling-v3', prompt, duration: 12, mode: 'pro', sound: 'on', negative_prompt: 'blur' }) },
+    { protocolId: 'openlux-kling-omni', modelId: 'kling-video-v4-flash', path: kling + 'omni-video', photoPort: 'referenceImages',
+        params: { duration: '20', ratio: 'adaptive', referenceVideoUrls: clip },
+        expected: prompt => ({ model_name: 'kling-video-v4-flash', prompt, duration: 20, aspect_ratio: 'adaptive',
+            mode: 'std', video_list: [{ video_url: clip, refer_type: 'feature' }] }) },
+    { protocolId: 'openlux-kling-motion', modelId: 'kling-v2-6', path: kling + 'motion-control', photoPort: 'image_1',
+        params: { mode: 'pro', character_orientation: 'image', keep_original_sound: 'no', referenceVideoUrls: clip },
+        expected: prompt => ({ model_name: 'kling-v2-6', prompt, mode: 'pro', character_orientation: 'image',
+            keep_original_sound: 'no', video_url: clip }) }
+];
+
+export function klingReply(id, url) {
+    return { code: 0, message: 'SUCCEED', data: { task_id: id, task_status: url ? 'succeed' : 'submitted',
+        ...(url && { task_result: { videos: [{ id: 'asset', url }] } }) } };
+}
 
 // Use the live controls so the test catches coercion and stale draft problems.
 export async function setVideoParameters(app, params) {
@@ -155,6 +177,17 @@ export async function setVideoParameters(app, params) {
         for (const key of ['ratio', 'resolution']) {
             const selector = '#movie-param-' + key + ' + .node-select .image-size-choices [data-value="' + params[key] + '"]';
             const button = 'document.querySelector(' + JSON.stringify(selector) + ')';
+            if (!await app.evaluate(button)) {
+                const wrapper = '#movie-param-' + key + ' + .node-select ';
+                await app.evaluate("document.querySelector('" + wrapper + ".node-select-trigger').click()");
+                const option = wrapper + '.node-select-option[data-value="' + params[key] + '"]';
+                const item = 'document.querySelector(' + JSON.stringify(option) + ')';
+                await app.waitFor(item + '?.checkVisibility()');
+                await app.evaluate(item + '.click()');
+                assert.equal(await app.evaluate("document.getElementById('movie-param-" + key + "').value"), params[key]);
+                delete remaining[key];
+                continue;
+            }
             assert.ok(await app.evaluate(button + '?.checkVisibility()'), key);
             await app.evaluate(button + '.click()');
             assert.equal(await app.evaluate(button + '.getAttribute("aria-pressed")'), 'true');
@@ -196,6 +229,15 @@ export async function attachVideoReference(app) {
 
 export function expectedWithPhoto(expected, preview = false) {
     const url = preview ? '[已省略媒体数据]' : originals[0];
+    if (expected.model_name) {
+        const raw = preview ? url : url.split(',')[1];
+        if (expected.character_orientation) expected.image_url = url;
+        else if (expected.video_list) expected.image_list = [{ image_url: raw }];
+        else if (expected.model_name === 'kling-v3') expected.image = raw;
+        if (preview && expected.video_url) expected.video_url = '[已省略资源地址]';
+        if (preview && expected.video_list) expected.video_list[0].video_url = '[已省略资源地址]';
+        return expected;
+    }
     if (expected.content) expected.content.push({ type: 'image_url', role: 'reference_image', image_url: { url } });
     else expected.input_reference = url;
     if (preview && expected.reference_videos) expected.reference_videos = ['[已省略资源地址]'];

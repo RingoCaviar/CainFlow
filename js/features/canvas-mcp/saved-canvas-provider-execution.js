@@ -210,7 +210,7 @@ async function resolveVideoRequest(node, inputs, { state, model, provider, proto
     const [userPrompt, systemPrompt] = resolved.prompts;
     const prompt = [systemPrompt, userPrompt].filter(Boolean).join('\n');
     const videoInputs = resolved.inputs;
-    if (!prompt.trim()) throw savedExecutionError('input');
+    if (!prompt.trim() && !record.projection.promptOptional) throw savedExecutionError('input');
     const body = buildVideoSubmission({ model, provider, prompt, inputs: videoInputs, settings: node.data });
     return { prompt, request: { url: resolveProviderUrl(provider, model, 'video', { action: 'create' }), method: 'POST',
         headers: headersFor(), body: JSON.stringify(body) } };

@@ -4,10 +4,12 @@ import { prepareModelFileAttachments, googleFileAttachmentParts } from '../js/fe
 import { createVideoReferences } from '../js/features/execution/video-references.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createMediaPlan, createMediaPreparation, resolveSizeIntent, mediaRejection, videoParameterHint } from '../js/features/model-api/index.js';
+import { createMediaPlan, createMediaPreparation, resolveSizeIntent, mediaRejection, videoParameterHint,
+    protocolCatalog, videoRejection } from '../js/features/model-api/index.js';
 import { buildVideoSubmission, planGenerationInputs, videoParameters } from '../js/features/execution/media-input-plan.js';
 import { resolveProviderUrl, buildOpenAiVideoRequest } from '../js/features/execution/provider-request-utils.js';
 import { createImageRequestPlan } from '../js/features/execution/image-request-plan.js';
+import { sanitizeLogText } from '../js/services/api-client.js';
 
 const url = 'https://relay.invalid/upload';
 const grant = { providerId: 'p', deploymentId: 'd', endpointId: 'upload', version: 1, operation: 'upload', url };
@@ -126,6 +128,70 @@ function submitVideo(modelId, protocolParams, inputs = {}) {
     return buildVideoSubmission({ model, provider: { id: 'p' }, inputs, prompt: '湖面',
         settings: { protocolParams } });
 }
+
+function klingModel(kind, modelId) {
+    const protocolId = 'openlux-kling-' + kind;
+    return { id: 'v', providerModelId: 'row', providerId: 'p', taskType: 'video', modelId,
+        protocolId, protocol: protocolCatalog.get(protocolId).adapter };
+}
+
+function kling(kind, modelId, protocolParams = {}, inputs = {}, prompt = '湖面') {
+    return buildVideoSubmission({ model: klingModel(kind, modelId), provider: { id: 'p' },
+        settings: { protocolParams }, inputs, prompt });
+}
+
+test('Kling standard validates model-specific controls and frame roles before any submission', () => {
+    const frames = { image_1: 'data:image/jpeg;base64,AA==', image_2: 'data:image/png;base64,AQ==' };
+    assert.deepEqual(kling('image', 'kling-v2-5-turbo', {}, frames),
+        { model_name: 'kling-v2-5-turbo', prompt: '湖面', duration: 5, mode: 'std', image: 'AA==', image_tail: 'AQ==' });
+    assert.deepEqual(kling('text', 'kling-v3', { duration: '15', mode: '4k', shot_type: 'intelligence' }),
+        { model_name: 'kling-v3', prompt: '湖面', duration: 15, mode: '4k', multi_shot: true, shot_type: 'intelligence' });
+    assert.throws(() => kling('text', 'kling-video'), /模型 ID/);
+    assert.throws(() => kling('text', 'kling-v3', {}, frames), /图片/);
+    assert.throws(() => kling('image', 'kling-v3', {}, { image_2: frames.image_2 }), /首帧/);
+    assert.throws(() => kling('image', 'kling-v3', {}, { image_1: 'data:image/webp;base64,AA==' }), /JPEG/);
+    assert.throws(() => kling('text', 'kling-v2-6', { duration: '6' }), /时长/);
+    assert.throws(() => kling('text', 'kling-v2-6', { sound: 'on' }), /高品质/);
+    assert.throws(() => kling('text', 'kling-video-v4', { resolution: '720p', dynamic_range: 'hdr' }), /HDR/);
+    assert.throws(() => kling('text', 'kling-video-v4-flash', { duration: 21 }), /时长/);
+    assert.throws(() => kling('text', 'kling-video-v4.5-preview', { mode: 'pro' }), /mode/);
+    assert.throws(() => kling('text', 'kling-v3', {}, { params: { model_name: 'override' } }), /自定义/);
+    assert.throws(() => kling('text', 'kling-v3', { mode: 'pro' }, { params: { mode: 'std' } }), /冲突/);
+    const logged = sanitizeLogText(kling('image', 'kling-v3', { negative_prompt: 'private' }, frames));
+    assert.doesNotMatch(logged, /private|AA==|AQ==/);
+});
+
+test('Kling Omni and motion distinguish media encodings, audio constraints and video editing', () => {
+    const image_1 = 'data:image/png;base64,AA==', image_2 = 'https://example.invalid/end.jpg';
+    const video = { referenceVideoUrls: 'https://example.invalid/clip.mp4?sig=x' };
+    assert.deepEqual(kling('omni', 'kling-video-o1', {}, { image_1, image_2 }).image_list, [
+        { type: 'first_frame', image_url: 'AA==' }, { type: 'end_frame', image_url: image_2 }]);
+    assert.deepEqual(kling('omni', 'kling-v3-omni', { ...video, refer_type: 'base', sound: 'on' }), {
+        model_name: 'kling-v3-omni', prompt: '湖面', sound: 'on', mode: 'pro',
+        video_list: [{ video_url: video.referenceVideoUrls, refer_type: 'base' }] });
+    assert.throws(() => kling('omni', 'kling-v3-omni', { ...video, sound: 'on' }), /声音/);
+    assert.throws(() => kling('omni', 'kling-video-v4-flash', { ...video, refer_type: 'base' }), /refer_type/);
+    assert.throws(() => kling('omni', 'kling-video-v4-flash', {}, { referenceImages: Array(11).fill(image_1) }), /数量/);
+    assert.deepEqual(kling('motion', 'kling-v3', video, { image_1 }, ''), { model_name: 'kling-v3', image_url: image_1,
+        video_url: video.referenceVideoUrls, mode: 'std', character_orientation: 'video' });
+    assert.throws(() => kling('motion', 'kling-v3', {}, { image_1 }), /参考视频/);
+    assert.throws(() => kling('motion', 'kling-v3', { referenceVideoUrls: 'https://example.invalid/x.webm' }, { image_1 }), /MP4/);
+});
+
+test('Kling normalizes both failure shapes, never accepting a stale success link', () => {
+    const decode = result => protocolCatalog.decodeMedia(klingModel('image', 'kling-v3'), result);
+    const data = { task_id: 'task', task_status: 'succeed', task_result: { videos: [{ url: 'https://example.invalid/out' }] } };
+    assert.equal(decode({ data: { task_id: 'task', task_status: 'processing' } }).status, 'processing');
+    for (const failure of [{ id: 'task', status: 'failed', error: 'bad clip token=private', data },
+        { data: { ...data, task_status: 'failed', task_status_msg: 'bad clip token=private' } }]) {
+        const result = decode(failure);
+        assert.equal(result.status, 'failed');
+        assert.equal(result.video_url, undefined);
+        const error = videoRejection(result);
+        assert.match(error.message, /bad clip/);
+        assert.doesNotMatch(error.message, /private/);
+    }
+});
 
 test('video rejections preserve the server reason and never expose the request or credentials', () => {
     const message = 'Duration must be between 4 and 15 seconds for this model.';

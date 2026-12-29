@@ -4,13 +4,14 @@ import { mapRequest, mapOutput } from '../contracts/field-mapping.js';
 import { createModelRegistry } from '../profiles/registry.js';
 import { published } from './published.js';
 import { encodeUrlImage } from './url-image.js';
+import { klingAdapters, decodeKling } from './kling-video.js';
 import recommendations from './recommendations.json' with { type: 'json' };
 
 const identifier = value => typeof value === 'string' && /^[a-zA-Z][\w-]*$/.test(value) &&
     !Object.hasOwn(Object.prototype, value);
 const relative = path => typeof path === 'string' && /^\/[a-zA-Z0-9_:-]+(?:\/[a-zA-Z0-9_:-]+)*$/.test(
     path.replace('{model}', 'model').replace('{taskId}', 'task'));
-const media = { image: ['openai', 'google'], video: ['veo-openai', 'muse-video', 'ark-video'] };
+const media = { image: ['openai', 'google'], video: ['veo-openai', 'muse-video', 'ark-video', ...klingAdapters] };
 
 function validate(def) {
     fields(def, 'protocol', ['id', 'name', 'version', 'task', 'adapter', 'auth', 'method', 'path', 'request',
@@ -53,7 +54,7 @@ function validate(def) {
             def.completion === (def.task === 'video' ? 'poll' : 'asset'), 'adapter');
         if (def.task === 'video') {
             check(relative(def.poll) && def.poll.includes('{taskId}'), 'poll');
-            if (def.adapter === 'ark-video') check(!def.download, 'download');
+            if (def.adapter === 'ark-video' || klingAdapters.includes(def.adapter)) check(!def.download, 'download');
             else check(relative(def.download) && def.download.includes('{taskId}'), 'download');
             if (def.adapter === 'veo-openai') {
                 fields(def.parameters, 'parameters', ['seconds']);
@@ -102,7 +103,8 @@ export function createProtocolCatalog(definitions) {
         decodeMedia(model, result) {
             const def = entries.get(model.protocolId);
             check(def?.task === model.taskType && def.adapter === model.protocol, 'protocol');
-            return mapOutput(result, def.output);
+            const decoded = mapOutput(result, def.output);
+            return klingAdapters.includes(def.adapter) ? decodeKling(decoded) : decoded;
         },
         media(model, provider, task) {
             const def = entries.get(model.protocolId);

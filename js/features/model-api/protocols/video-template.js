@@ -1,3 +1,5 @@
+import { klingAdapters, klingTemplate, encodeKling } from './kling-video.js';
+
 // The editor and the encoder use the same published capability limits.
 const seedance = {
     '2-0-260128': { family: 20, resolutions: ['480p', '720p', '1080p', '4k'] },
@@ -13,6 +15,7 @@ const sizes = ['1280x720', '720x1280'];
 const range = max => Array.from({ length: max - 3 }, (_, i) => i + 4);
 
 export function videoTemplate(adapter, modelId) {
+    if (klingAdapters.includes(adapter)) return klingTemplate(adapter, modelId);
     if (adapter === 'muse-video') {
         return { sizes, seconds: range(30), video: modelId === 'muse-video-2.0',
             matched: ['muse-video', 'muse-video-2.0'].includes(modelId) };
@@ -174,13 +177,13 @@ function ark(spec, model, prompt, inputs, p) {
 export function encodeVideoTemplate(model, plan, params, custom = {}) {
     const spec = videoTemplate(model.protocol, model.modelId);
     if (!spec) return null;
-    ensure(spec.matched, '请检查模型 ID 与视频协议是否匹配，Seedance 需要完整日期后缀。');
+    ensure(spec.matched, spec.error || '请检查模型 ID 与视频协议是否匹配，Seedance 需要完整日期后缀。');
     const { prompt, inputs } = plan.request;
-    ensure(prompt?.trim(), '请输入视频提示词。');
-    const supported = spec.family
+    ensure(spec.promptOptional || prompt?.trim(), '请输入视频提示词。');
+    const supported = spec.fields || (spec.family
         ? ['ratio', 'duration', 'resolution', 'seed', 'generate_audio', 'watermark', 'draft', 'output_format',
             'return_last_frame', 'web_search', 'omni_reference_task_type', 'execution_expires_after']
-        : ['size', 'duration', 'resolution'];
+        : ['size', 'duration', 'resolution']);
     for (const key of Object.keys(custom || {})) {
         ensure(supported.includes(key), '该视频模板不支持此自定义参数，请检查参数节点。');
         ensure(!present(params[key]) || String(params[key]) === String(custom[key]), '自定义参数与节点设置冲突：' + key);
@@ -192,5 +195,7 @@ export function encodeVideoTemplate(model, plan, params, custom = {}) {
         }
     }
     const values = { ...params, ...custom };
+    if (spec.kling) return encodeKling(spec, model.modelId, prompt?.trim(), inputs, values,
+        { ensure, integer, referenceValue, present });
     return (spec.family ? ark : muse)(spec, model.modelId, prompt.trim(), inputs, values);
 }

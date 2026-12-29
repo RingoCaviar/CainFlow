@@ -18,6 +18,22 @@ import { Api6789SeedanceProtocol } from '../js/features/execution/protocols/api6
 import { getGenerationInputProtocolId } from '../js/features/execution/provider-request-utils.js';
 import { createConnectionsApi } from '../js/canvas/connections.js';
 import { resolveVideoExecutionInputRecord } from '../js/nodes/video-execution-input-record.js';
+import { getProtocolSnapshot } from '../js/features/execution/protocols/index.js';
+import '../js/features/execution/protocols/kling-video.js';
+
+test('Kling input cards and execution share the selected operation and model limits', () => {
+    const record = (kind, modelId) => resolveVideoExecutionInputRecord({
+        protocol: getProtocolSnapshot('kling-' + kind), modelId });
+    const ports = (kind, modelId) => record(kind, modelId).projection.ports.map(port => port.id);
+    assert.deepEqual(ports('text', 'kling-v3'), ['prompt']);
+    assert.deepEqual(ports('image', 'kling-video-v4'), ['prompt', 'image_1', 'image_2', 'video']);
+    assert.deepEqual(ports('motion', 'kling-v3'), ['prompt', 'image_1', 'video']);
+    assert.equal(record('motion', 'kling-v3').valid, true);
+    assert.equal(record('text', 'kling-v3').valid, false);
+    const omni = record('omni', 'kling-video-v4-flash').projection;
+    assert.equal(getProjectedInputConnectionPolicy(omni, 'referenceImages').maxCount, 10);
+    assert.match(record('omni', 'kling-v3').projection.blockedReason, /模型 ID/);
+});
 
 test('generation input projection exposes the built-in VEO input contract', () => {
     const projection = resolveGenerationInputProjection({

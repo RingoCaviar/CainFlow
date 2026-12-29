@@ -45,7 +45,7 @@ export function resolveVideoExecutionInputRecord({ protocol, modelId, taskType =
     const connectedPromptValue = [...promptPortIds].map((portId) => inputs[portId]).find(hasValue);
     const connectedPrompt = hasValue(connectedPromptValue);
     const normalizedPrompt = String(prompt || '').trim();
-    if (!connectedPrompt && !normalizedPrompt && protocol?.id !== ARK_VIDEO_PROTOCOL_ID) {
+    if (!connectedPrompt && !normalizedPrompt && !currentProjection.promptOptional && protocol?.id !== ARK_VIDEO_PROTOCOL_ID) {
         diagnostics.push(diagnostic('missing-prompt'));
     }
     const imagePorts = new Set((currentProjection?.ports || []).filter((port) => port.type === 'image').map((port) => port.id));

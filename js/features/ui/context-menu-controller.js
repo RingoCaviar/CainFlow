@@ -458,7 +458,7 @@ export function createContextMenuControllerApi({
 
     function redactRequestValue(value, path = '') {
         if (typeof value === 'string') {
-            if (/^data:[^,]+,/i.test(value) || /(?:^|\.)(?:b64_json|base64|inline_?data\.data|image_bytes|(?:reference_images|images?)(?:\.\d+)?)$/i.test(path)) return '[已省略媒体数据]';
+            if (/^data:[^,]+,/i.test(value) || /(?:^|\.)(?:b64_json|base64|inline_?data\.data|image_bytes|image_tail|image_list\.\d+\.image_url|(?:reference_images|images?)(?:\.\d+)?)$/i.test(path)) return '[已省略媒体数据]';
             if (/^(?:https?:|blob:|\/api\/storage)/i.test(value) && path !== 'url') return '[已省略资源地址]';
             return value.replace(/https?:\/\/[^\s<>"']+\?[^\s<>"']*/gi, '[已省略带参数的地址]')
                 .replace(/(?:file:\/{2,}|\b[A-Za-z]:[\\/]|\\\\|\/(?:Users|home|private|mnt|Volumes)\/)[^\r\n"<>]+/gi, '[已省略本地路径]');

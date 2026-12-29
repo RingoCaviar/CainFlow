@@ -8,7 +8,7 @@ import { findNearbyNodePosition, nodeBounds } from '../execution/node-placement.
 import { expandSubflowBlueprintGraph, extractSubflowBlueprintGraph } from '../subflow-blueprints/subflow-blueprint-model.js';
 import { applyNodeExecutionModeToObject, NODE_EXECUTION_MODES, normalizeNodeExecutionMode } from '../../nodes/execution-mode.js';
 import { activateImageGenerationDraft, readImageGenerationSettings } from '../../nodes/image-generation-settings.js';
-import { createCanvasContext, projectArkVideoCanvasParameters } from '../prompt-agent/prompt-agent-canvas-context.js';
+import { createCanvasContext, videoCanvasFields } from '../prompt-agent/prompt-agent-canvas-context.js';
 import { createPrepareApplyPrompt, isPromptLibraryWrite, validatePromptLibraryWrite } from '../prompt-agent/prompt-agent-apply-library-prompt.js';
 import { getAvailablePromptAgentImageModels } from '../prompt-agent/prompt-agent-node-adapter.js';
 import { imageParameterCapabilities } from '../prompt-agent/prompt-agent-model.js';
@@ -18,8 +18,6 @@ import { validateCanvasPlanGraph } from '../prompt-agent/prompt-agent-canvas-pla
 import { applyOrgOperationsToLists } from '../prompt-agent/prompt-agent-canvas-org-plan.js';
 import { getImageAspectOptionsForProtocol, getImageResolutionOptionsForProtocol } from '../execution/image-generation-size.js';
 import { getEffectiveProtocol, getModelProviders, getResolvedProviderForModel } from '../execution/provider-request-utils.js';
-import { getProtocol } from '../execution/protocols/index.js';
-import { ARK_VIDEO_PROTOCOL_ID } from '../execution/protocols/video-protocol-compiler.js';
 import { normalizeVisualStyle } from '../visual-style/visual-style.js';
 import { normalizeCommerceImageSetState, updateCommerceImageSetCopyLanguage, updateCommerceProductInfoField } from '../ecommerce-image-set/commerce-image-set-plan.js';
 import { createCanvasMcpActions } from './canvas-mcp-actions.js';
@@ -102,29 +100,23 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
     runningIds = [], rpc }) {
     let updatedDocument = null;
     const selectedNode = node => restoreProviderSelection({ ...node.data, ...node }, models);
-    function arkVideo(node) {
+    function videoFields(node) {
         if (node?.type !== 'VideoGenerate') return false;
         const { apiConfigId, providerId } = selectedNode(node);
         const model = models.find(item => item.id === apiConfigId);
         // The read/edit projection also serves pre-migration drafts with an explicit saved provider.
         const provider = model?.providerModelId ? getResolvedProviderForModel(model, providers, providerId)
             : model && providerId && model.providerIds?.includes(providerId) && providers.find(item => item.id === providerId);
-        return Boolean(model && getEffectiveProtocol(model, provider) === ARK_VIDEO_PROTOCOL_ID);
+        return model && videoCanvasFields(getEffectiveProtocol(model, provider), model.modelId);
     }
     const context = () => createCanvasContext({
         workflowId: document.workflowId,
-        nodes: document.nodes.map(node => {
-            const snapshot = selectedNode(node);
-            return arkVideo(node) ? projectArkVideoCanvasParameters(snapshot) : snapshot;
-        }),
+        nodes: document.nodes.map(selectedNode),
         connections: document.connections,
         groups: document.groups || [],
         notes: document.notes || [],
         runningIds,
-        getVideoAspects(id) {
-            if (!arkVideo(document.nodes.find(item => item.id === id))) return null;
-            return getProtocol(ARK_VIDEO_PROTOCOL_ID)?.parameters?.ratio?.options?.filter(option => !option.disabled).map(option => option.value);
-        },
+        getVideoFields: videoFields,
         getGenerationContext(id) {
             const node = document.nodes.find(item => item.id === id);
             const { apiConfigId, providerId } = selectedNode(node);
@@ -190,7 +182,7 @@ export function createSavedCanvasDocument({ document = { nodes: [], connections:
                     }
                 } else {
                     Object.assign(node, parameters);
-                    if (arkVideo(node) && (parameters.prompt !== undefined || parameters.aspect !== undefined)) {
+                    if (videoFields(node) && (parameters.prompt !== undefined || parameters.aspect !== undefined)) {
                         node.protocolParams = { ...(node.protocolParams ?? node.data?.protocolParams),
                             ...(parameters.prompt === undefined ? {} : { prompt: parameters.prompt }),
                             ...(parameters.aspect === undefined ? {} : { ratio: parameters.aspect }) };

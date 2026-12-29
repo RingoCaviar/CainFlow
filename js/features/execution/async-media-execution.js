@@ -1287,7 +1287,7 @@ export function createAsyncMediaExecutionApi({
         const protocol = getEffectiveProtocol(modelCfg, apiCfg);
 
         if (!apiCfg.modelAccess) throw new Error('请在设置中检查供应商连接和密钥。');
-        if (!prompt.trim()) throw new Error('请输入提示词');
+        if (!prompt.trim() && !executionInput.projection?.promptOptional) throw new Error('请输入提示词');
         const requestBody = await references.prepare(options, signal, buildVideoSubmission);
         const diagnosticBody = executionInputs.video || executionInputs.audio
             ? buildVideoSubmission({ ...options, preview: true }) : requestBody;

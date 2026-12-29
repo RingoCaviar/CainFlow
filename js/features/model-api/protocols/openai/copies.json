@@ -49,5 +49,77 @@
     "completion": "poll",
     "poll": "/api/v3/contents/generations/tasks/{taskId}",
     "parameters": {}
+  },
+  {
+    "id": "openlux-kling-text",
+    "name": "OpenLux · 可灵 Kling 文生视频",
+    "version": 1,
+    "task": "video",
+    "adapter": "kling-text",
+    "path": "/kling/v1/videos/text2video",
+    "method": "POST",
+    "auth": "bearer",
+    "request": {
+      "model": "model_name"
+    },
+    "output": {},
+    "encodes": [],
+    "completion": "poll",
+    "poll": "/kling/v1/videos/text2video/{taskId}",
+    "parameters": {}
+  },
+  {
+    "id": "openlux-kling-image",
+    "name": "OpenLux · 可灵 Kling 图生视频",
+    "version": 1,
+    "task": "video",
+    "adapter": "kling-image",
+    "path": "/kling/v1/videos/image2video",
+    "method": "POST",
+    "auth": "bearer",
+    "request": {
+      "model": "model_name"
+    },
+    "output": {},
+    "encodes": [],
+    "completion": "poll",
+    "poll": "/kling/v1/videos/image2video/{taskId}",
+    "parameters": {}
+  },
+  {
+    "id": "openlux-kling-omni",
+    "name": "OpenLux · 可灵 Kling Omni 全能参考",
+    "version": 1,
+    "task": "video",
+    "adapter": "kling-omni",
+    "path": "/kling/v1/videos/omni-video",
+    "method": "POST",
+    "auth": "bearer",
+    "request": {
+      "model": "model_name"
+    },
+    "output": {},
+    "encodes": [],
+    "completion": "poll",
+    "poll": "/kling/v1/videos/omni-video/{taskId}",
+    "parameters": {}
+  },
+  {
+    "id": "openlux-kling-motion",
+    "name": "OpenLux · 可灵 Kling 动作控制",
+    "version": 1,
+    "task": "video",
+    "adapter": "kling-motion",
+    "path": "/kling/v1/videos/motion-control",
+    "method": "POST",
+    "auth": "bearer",
+    "request": {
+      "model": "model_name"
+    },
+    "output": {},
+    "encodes": [],
+    "completion": "poll",
+    "poll": "/kling/v1/videos/motion-control/{taskId}",
+    "parameters": {}
   }
 ]

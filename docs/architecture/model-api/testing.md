@@ -15,6 +15,14 @@
 | B 入口与诊断 | [双站对照](../../../tests/model-provider-onboarding.test.mjs)从每个入口分别执行预设请求，核对桌面、Agent 和 Worker 的编码、用量和权限。[请求诊断](../../../tests/provider-request-diagnostics.test.mjs)用 5 次调用覆盖成功、限流、流中断、敏感回显和重定向，读取报告不增加请求 |
 | C 中断与回退 | [读取失败](../../../tests/storage-documents.test.mjs)阻止把无效会话当成新安装。[混合旧库](../../../tests/provider-import-recovery.test.mjs)核对中断重入、局部损坏、工作流和后台标签的在途任务。[批量删除](../../../tests/model-provider-onboarding-app-browser.test.mjs)在真实删除后模拟协议升级，阻断首次写入后用启动恢复入口重载，核对删除记录与剩余站点，整个过程零上游请求 |
 
+## OpenLux 可灵视频
+
+按[入口和型号](openlux-video.md#可灵-kling)选择四个独立协议。普通图生与动作控制的内联图片前缀不同，Omni 需按角色编码数组。顶层字段映射无法直接处理数组中的结果地址，适配器统一解析原生状态、视频链接和顶层失败。
+
+- [请求与错误](../../../tests/model-media-plan.test.mjs)覆盖型号、时长、声音、HDR、首尾帧、视频用途、动作素材、字段冲突和敏感内容。[任务恢复](../../../tests/model-media-tasks.test.mjs)检查同一型号切换协议后不会串到另一路径。
+- [端口](../../../tests/generation-input-projection.test.mjs)和[画布操作](../../../tests/canvas-mcp-actions.test.mjs)核对可用输入、提示词、比例及不可编辑项。[已保存画布](../../../tests/model-media-bridges.test.mjs)核对同源结果和下载权限。
+- [共享样本](../../../tests/fixtures/model-api/openlux-video.mjs)分别使用 4.5 Preview 文生、3.0 图生、4.0 Flash Omni 和 2.6 动作控制。Local 与 Web 从空配置手动选择协议，比较脱敏预览与本机模拟站点收到的 JSON，检查匿名下载、节点和下游播放以及重启或刷新后不重复创建。模拟结果不证明账号权限或真实线路可用。
+
 ## OpenLux Seedream 5.0 Pro 协议核对
 
 2026-12-28 核对 [OpenLux 中文契约](https://doc.openlux.ai/reference/volc/api/v3/images/generations)和[英文契约](https://doc.openlux.ai/en/reference/volc/api/v3/images/generations)，仅适用于 `doubao-seedream-5-0-pro-260628` 的指定接口。下表对照[人工样本](../../../tests/fixtures/model-api/openlux-seedream.mjs)和选择 [OpenAI Images v1](../../../js/features/model-api/protocols/openai/images.json) 时的实际出站请求。不能据此断言用户原请求遭拒的具体原因。

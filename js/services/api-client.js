@@ -607,7 +607,7 @@ const SENSITIVE_DETAIL_KEYS = new Set([
 ]);
 
 // Keep request parameters useful in the log panel without retaining private content.
-const PRIVATE_LOG_FIELDS = /^(?:prompt|enhanced[_-]?prompt|messages|contents|attachments|body|responseBody|b64_json|base64|inline_?data|(?:reference[_-]?)?(?:image|video|audio|file)s?(?:[_-]?(?:urls?|data))?)$/i;
+const PRIVATE_LOG_FIELDS = /^(?:prompt|(?:enhanced|negative)[_-]?prompt|messages|contents|attachments|body|responseBody|b64_json|base64|inline_?data|image_tail|(?:reference[_-]?)?(?:image|video|audio|file)s?(?:[_-]?(?:urls?|data))?)$/i;
 
 function formatApproxBytes(bytes) {
     const value = Number(bytes || 0);

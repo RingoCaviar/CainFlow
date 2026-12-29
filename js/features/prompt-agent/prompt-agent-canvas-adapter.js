@@ -9,9 +9,9 @@ import { replaceAgentSizeFields, resolveDraftImageSize, sizeFields } from './pro
 import { imageParameterCapabilities } from './prompt-agent-model.js';
 import { getPromptAgentControl, resolveAgentParameterPatch } from './prompt-agent-parameters.js';
 import { getEffectiveProtocol } from '../execution/provider-request-utils.js';
-import { ARK_VIDEO_PROTOCOL_ID } from '../execution/protocols/video-protocol-compiler.js';
 import { resolveThinking } from '../execution/thinking-config.js';
-import { createCanvasContext, canvasBaseline, cloneCanvasValue, canvasPlanExecutionNodeIds, projectArkVideoCanvasParameters } from './prompt-agent-canvas-context.js';
+import { createCanvasContext, canvasBaseline, cloneCanvasValue, canvasPlanExecutionNodeIds,
+    videoCanvasFields } from './prompt-agent-canvas-context.js';
 import { assertCanvasPlanCurrent, assertCanvasPlanPromptInputs, canvasPlanDynamicPorts, canvasPlanPatchPositions,
     describeCanvasPlan, isCanvasGraphOnlyStep, validateCanvasPlanGraph } from './prompt-agent-canvas-plan.js';
 import { getAvailablePromptAgentImageModels } from './prompt-agent-node-adapter.js';
@@ -49,9 +49,10 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
     renameNode, setNodesEnabled, setNodesExecutionMode, getCanvasOrgApi = null }) {
     const activePlans = new Map();
     const executionConfigs = new Map();
-    const arkVideo = node => node?.type === 'VideoGenerate' && node.generationInputProjection?.protocolId === ARK_VIDEO_PROTOCOL_ID;
+    const videoFields = node => node?.type === 'VideoGenerate' &&
+        videoCanvasFields(node.generationInputProjection?.protocolId, node.generationInputProjection?.modelId);
     function parameterControl(node, field) {
-        const nativeVideoField = arkVideo(node) && ({ prompt: 'param-prompt', aspect: 'param-ratio' })[field];
+        const nativeVideoField = videoFields(node) && ({ prompt: 'param-prompt', aspect: 'param-ratio' })[field];
         const controlId = nativeVideoField || controlFields[field];
         return documentRef && getPromptAgentControl(documentRef, node, `${node?.id}-${controlId}`);
     }
@@ -60,7 +61,6 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
         ...createCanvasContext({ workflowId: getWorkflowId(),
             nodes: serializeNodes().map(node => {
                 const live = state.nodes?.get(node.id);
-                if (arkVideo(live)) return projectArkVideoCanvasParameters(node);
                 return node.fileImport ? { ...node, fileImportStatus: live?.fileImportStatus } : node;
             }),
             connections: state.connections,
@@ -68,6 +68,7 @@ export function createPromptAgentCanvasAdapter({ state, documentRef, serializeNo
             notes: Array.from(state.notes?.values?.() || []).map(serializeNoteRecord),
             selectedIds: selectedIds ?? (includeSelection ? [...state.selectedNodes] : []), mentionedIds, runningIds: [...(state.runningNodeIds || [])],
             getGenerationContext: id => nodeAdapter?.getContext(id),
+            getVideoFields: node => videoFields(state.nodes?.get(node.id)),
             getVideoAspects: id => Array.from(parameterControl(state.nodes?.get(id), 'aspect')?.options || [])
                 .filter(option => !option.disabled && !option.hidden).map(option => option.value) })
     });

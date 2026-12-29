@@ -1807,7 +1807,8 @@ ${escapeHtml(part)}</pre>
         if (!protocol) return null;
         if (model?.providerModelId) {
             const spec = videoTemplate(model.protocol, model.modelId);
-            if (spec && !spec.matched) return { ...protocol, templateError: '模型 ID 与协议不匹配，请检查完整型号和日期后缀。' };
+            if (spec && !spec.matched) return { ...protocol, templateError: spec.error || '模型 ID 与协议不匹配，请检查完整型号和日期后缀。' };
+            if (spec?.parameters) return { ...protocol, parameters: spec.parameters };
             if (spec?.family) {
                 const parameters = { ...protocol.parameters };
                 const choice = (id, label, options = [['true', '开启'], ['false', '关闭']]) => ({

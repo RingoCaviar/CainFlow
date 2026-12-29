@@ -1,5 +1,5 @@
 import { openNodeFailure } from './helpers/node-failure.mjs';
-import { addVideoModel, chooseVideoModel, seedanceCase, videoCases, setVideoParameters, checkVideoPreview, expectedWithPhoto,
+import { klingReply, addVideoModel, chooseVideoModel, seedanceCase, videoCases, setVideoParameters, checkVideoPreview, expectedWithPhoto,
     connectVideoFixtures, attachVideoReference, verifyPlayback, localReferences, exerciseReferences } from './fixtures/model-api/openlux-video.mjs';
 import { openParameters } from './helpers/image-first-integrated-fixture.mjs';
 import { flashModel, localOriginal, checkDurationRejection, checkRestoredVideoFailure, checkVideoHeartbeat } from './fixtures/model-api/openlux-video.mjs';
@@ -33,6 +33,10 @@ async function site(t, id, calls, fixture) {
             }));
         }
         if (!authorized) return res.writeHead(401).end();
+        if (req.url.startsWith('/kling/')) {
+            const url = 'http://127.0.0.1:' + server.address().port + '/result.webm';
+            return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(klingReply(id + '-task', body ? null : url)));
+        }
         if (body && fixture.rejection) return res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify(fixture.rejection));
         if (body && fixture.disconnect) return req.socket.destroy();
         if (body && fixture.missingId) return res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
@@ -328,12 +332,12 @@ for (const { protocolId, modelId, path, expected, params, photoPort } of videoCa
         const nodes = [{ type: 'VideoGenerate', id: 'movie', prompt, x: 150, y: 100 }];
         const connections = [{ id: 'clip', type: 'video', from: { nodeId: 'movie', port: 'video' }, to: { nodeId: 'save', port: 'video' } }];
         nodes.push({ id: 'save', type: 'ImageSave', x: 660, y: 100 });
-        connectVideoFixtures(nodes, connections, photoPort);
+        if (photoPort) connectVideoFixtures(nodes, connections, photoPort);
         await withAppBrowser({ nodes, models: [], providers: [], connections, autoCheckUpdatesOnLoad: false }, async app => {
             await addVideoModel(app, { endpoint, apikey, modelId, protocolId });
             await chooseVideoModel(app);
             fixture.video = await makeVideo(app);
-            await attachVideoReference(app);
+            if (photoPort) await attachVideoReference(app);
             await setVideoParameters(app, params);
             await checkVideoPreview(app, expected(prompt));
             assert.equal(calls.length, 0);

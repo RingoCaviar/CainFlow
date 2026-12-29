@@ -1,5 +1,5 @@
 import { openNodeFailure } from './helpers/node-failure.mjs';
-import { addVideoModel, chooseVideoModel, seedanceCase, videoCases, setVideoParameters, checkVideoPreview, expectedWithPhoto,
+import { klingReply, addVideoModel, chooseVideoModel, seedanceCase, videoCases, setVideoParameters, checkVideoPreview, expectedWithPhoto,
     connectVideoFixtures, attachVideoReference, verifyPlayback, localReferences, exerciseReferences } from './fixtures/model-api/openlux-video.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -72,6 +72,11 @@ async function startSite(t, app, template) {
                 return res.writeHead(400, { 'content-type': 'application/json' })
                     .end(JSON.stringify({ error: { ...error, message: error.message + ' echoed ' + key } }));
             }
+        }
+        if (req.url.startsWith('/kling/')) {
+            const url = 'http://127.0.0.1:' + server.address().port + '/temporary?token=private';
+            return res.writeHead(200, { 'Content-Type': 'application/json' })
+                .end(JSON.stringify(klingReply('job-15', req.method === 'POST' ? null : url)));
         }
         if (template?.protocolId === 'openlux-seedance' && req.method === 'GET') {
             return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
@@ -321,7 +326,7 @@ test('Web retries video persistence without creating a new task', async t => wit
 for (const template of videoCases) {
     test('Web submits and plays ' + template.protocolId, async t => withSite('/preview/', async app => {
         const { mode, calls } = await startSite(t, app, template);
-        await attachVideoReference(app);
+        if (template.photoPort) await attachVideoReference(app);
         await setVideoParameters(app, template.params);
         await checkVideoPreview(app, template.expected('Example'));
         assert.equal(calls.length, 0);

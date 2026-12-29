@@ -18,6 +18,10 @@ import { fileImportOutput, isOriginalFileImport, normalizeFileImport, normalizeI
 import { getDynamicNodePorts } from '../../nodes/node-view-factory.js';
 import { getImageEditGuideLabel } from '../../nodes/universal-input-policy.js';
 import { DOUBAO_VIDEO_RATIO_OPTIONS } from '../execution/provider-request-utils.js';
+import { videoTemplate } from '../model-api/index.js';
+import { getProtocol } from '../execution/protocols/index.js';
+import { ARK_VIDEO_PROTOCOL_ID } from '../execution/protocols/video-protocol-compiler.js';
+import { resolveGenerationInputProjection } from '../../nodes/generation-input-projection.js';
 import { commerceOutputStatus, projectCommerceReferences } from '../ecommerce-image-set/commerce-reference-revision.js';
 import { getCommerceOutputAssetKey } from '../ecommerce-image-set/commerce-detail-page.js';
 import {
@@ -120,9 +124,17 @@ function projectCanvasNote(note, groupId = null, { redactUnshared = false } = {}
 const isParameterValue = value => ['string', 'number', 'boolean'].includes(typeof value);
 const generationAliases = { aspect: 'aspectRatio', generationCount: 'count' };
 
-export function projectArkVideoCanvasParameters(node) {
+export function videoCanvasFields(protocolId, modelId) {
+    if (protocolId === ARK_VIDEO_PROTOCOL_ID) return { parameters: getProtocol(protocolId)?.parameters };
+    const template = videoTemplate(protocolId, modelId);
+    if (!template?.parameters || !template.matched) return null;
+    const { ports } = resolveGenerationInputProjection({ protocol: getProtocol(protocolId), modelId, taskType: 'video' });
+    return { parameters: template.parameters, ports };
+}
+
+function projectVideoCanvasParameters(node, fields) {
     const { prompt, ratio } = node.protocolParams ?? node.data?.protocolParams ?? {};
-    return { ...node, prompt: prompt ?? node.prompt, aspect: ratio ?? node.aspect };
+    return { ...node, prompt: prompt ?? node.prompt, aspect: fields.ports ? ratio : ratio ?? node.aspect };
 }
 
 // Explicit field projection: never serialize providers, arbitrary node data or URLs.
@@ -198,7 +210,7 @@ export function projectCanvasNode(node, running = false, { groupId = null } = {}
 }
 
 export function createCanvasContext({ workflowId, nodes, connections, groups = [], notes = [], selectedIds = [], mentionedIds = [], runningIds = [], getGenerationContext = null,
-    getVideoAspects = null }) {
+    getVideoAspects = null, getVideoFields = null }) {
     const runningNodeIds = new Set(runningIds);
     const validNodeIds = new Set(nodes.map(node => node.id));
     const normalizedOrg = normalizeGroupsAndNotes(groups, notes, { validNodeIds });
@@ -229,7 +241,13 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
             }
         }
     }
+    const videoFields = new Map();
     const projected = nodes.map(node => {
+        const fields = node.type === 'VideoGenerate' && getVideoFields?.(node);
+        if (fields) {
+            videoFields.set(node.id, fields);
+            node = projectVideoCanvasParameters(node, fields);
+        }
         const output = projectCanvasNode(node, runningNodeIds.has(node.id), {
             groupId: findGroupIdForNode(projectedGroups, node.id)
         });
@@ -258,8 +276,17 @@ export function createCanvasContext({ workflowId, nodes, connections, groups = [
         const options = Object.fromEntries(Object.entries(fields || {}).filter(([, rule]) => rule.enum)
             .map(([field, rule]) => [field, rule.enum]));
         if (node.type === 'VideoGenerate') {
-            const aspects = getVideoAspects?.(node.id);
-            if (aspects?.length) options.aspect = aspects;
+            const video = videoFields.get(node.id);
+            if (video?.ports) {
+                node.inputs = [...video.ports.map(({ id, type, label }) => ({ name: id, type, label })),
+                    ...node.inputs.filter(port => port.name === 'params')];
+                options.aspect = video.parameters.ratio?.options.map(option => option.value) || [];
+                if (!options.aspect.length) delete node.parameters.aspect;
+            } else {
+                const aspects = getVideoAspects?.(node.id) ?? video?.parameters?.ratio?.options
+                    ?.filter(option => !option.disabled).map(option => option.value);
+                if (aspects?.length) options.aspect = aspects;
+            }
         }
         if (Object.keys(options).length) node.parameterOptions = options;
     }

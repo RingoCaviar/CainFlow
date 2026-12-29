@@ -62,7 +62,8 @@ export function resolveGenerationInputProjection({ protocol, modelId, taskType }
         };
     }
 
-    const parameters = getParameters(protocol, variant, configuration);
+    const template = taskType === 'video' && videoTemplate(protocol.id, modelId);
+    const parameters = template?.parameters || getParameters(protocol, variant, configuration);
     const ports = [];
     const unsupported = [];
     Object.entries(parameters).forEach(([key, definition]) => {
@@ -86,7 +87,6 @@ export function resolveGenerationInputProjection({ protocol, modelId, taskType }
         });
     });
 
-    const template = taskType === 'video' && videoTemplate(protocol.id, modelId);
     if (template?.matched) {
         for (const type of template.family ? ['video', 'audio'] : template.video ? ['video'] : []) {
             ports.push({ id: type, type, label: type === 'video' ? '参考视频' : '参考音频',
@@ -97,12 +97,13 @@ export function resolveGenerationInputProjection({ protocol, modelId, taskType }
         .filter((port) => port.type === 'text' && port.required)
         .map((port) => port.id);
     if (!promptPortIds.includes('prompt')) promptPortIds.unshift('prompt');
-    const blockedReason = unsupported.length > 0
+    const blockedReason = template?.error || (unsupported.length > 0
         ? `当前协议包含不支持的输入类型：${unsupported.join('、')}。`
-        : (Object.keys(parameters).length === 0 ? '当前协议未声明可编辑视频参数；请在供应商与模型设置中检查视频协议。' : '');
+        : (Object.keys(parameters).length === 0 ? '当前协议未声明可编辑视频参数；请在供应商与模型设置中检查视频协议。' : ''));
     const isIncomplete = Object.keys(parameters).length === 0;
     return {
         protocolId: protocol.id || '', modelId: modelId || '', ports, promptPortIds,
+        ...(template?.promptOptional && { promptOptional: true }),
         isDeclared: !isIncomplete,
         isIncomplete,
         isUnmatched: false,

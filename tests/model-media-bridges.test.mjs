@@ -7,7 +7,8 @@ import { executeSavedWorkflow } from '../js/features/canvas-mcp/saved-canvas-exe
 import '../js/features/execution/protocols/veo-openai.js';
 import '../js/features/execution/protocols/ark-video.js';
 import '../js/features/execution/protocols/muse-video.js';
-import { videoCases } from './fixtures/model-api/openlux-video.mjs';
+import '../js/features/execution/protocols/kling-video.js';
+import { klingReply, videoCases } from './fixtures/model-api/openlux-video.mjs';
 
 test('saved video keeps uncertain submissions and refuses results returned for a different task', async () => {
     const model = { id: 'v', providerModelId: 'local', providerId: 'p', providerIds: ['p'], taskType: 'video',
@@ -184,13 +185,14 @@ test('synchronous generation and edits use the same first byte timeout across pu
     }
 });
 
-for (const { protocolId, modelId, path, params } of videoCases) {
+for (const { protocolId, modelId, path, params, photoPort } of videoCases) {
     test('saved video follows the declared result route for ' + protocolId, async () => {
         const model = { id: 'v', providerModelId: 'local', providerId: 'p', providerIds: ['p'], taskType: 'video',
             protocolId, modelId, protocol: protocolCatalog.get(protocolId).adapter };
         const endpoint = 'https://relay.invalid';
         const targets = [['create', ''], ['poll', '/{taskId}']];
-        const link = protocolId === 'openlux-seedance';
+        const kling = protocolId.startsWith('openlux-kling-');
+        const link = protocolId !== 'openlux-muse';
         if (!link) targets.push(['download', '/{taskId}/content']);
         const provider = { id: 'p', endpoint, connectionVersion: 1, modelAccess: { targets: targets.map(
             ([operation, suffix]) => ({ operation, deploymentId: 'd', endpointId: operation, protocolId,
@@ -204,14 +206,15 @@ for (const { protocolId, modelId, path, params } of videoCases) {
                 const op = data.body.operation;
                 calls.push(op);
                 const poll = link ? { id: 't', status: 'succeeded', content: { video_url: url } } : { id: 't', status: 'completed' };
-                chunk = btoa(op === 'download' ? 'clip' : JSON.stringify(op === 'create' ? { id: 't' } : poll));
+                const reply = kling ? klingReply('t', op === 'create' ? null : url) : op === 'create' ? { id: 't' } : poll;
+                chunk = btoa(op === 'download' ? 'clip' : JSON.stringify(reply));
                 return { result: { status: 200, headers: { 'content-type': op === 'download' ? 'video/webm' : 'application/json' } } };
             }
             const result = chunk ? { chunk } : { done: true };
             chunk = null;
             return { result };
         });
-        const runVideo = () => generateSavedVideos(node, {}, {
+        const runVideo = () => generateSavedVideos(node, photoPort ? { [photoPort]: 'https://relay.invalid/image.png' } : {}, {
             state: { models: [model], providers: [provider], connections: [], nodes: new Map([['n', node]]) }, transport,
             resolveMentions: async (_, inputs, prompts) => ({ inputs, prompts }),
             requestProvider: async req => {

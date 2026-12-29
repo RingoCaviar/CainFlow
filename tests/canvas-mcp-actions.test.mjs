@@ -12,6 +12,7 @@ import { projectPlanConnections } from '../js/features/prompt-agent/prompt-agent
 import { normalizeCanvasPlan, describeCanvasPlan } from '../js/features/prompt-agent/prompt-agent-canvas-plan.js';
 import '../js/features/execution/protocols/openai.js';
 import '../js/features/execution/protocols/ark-video.js';
+import '../js/features/execution/protocols/kling-video.js';
 
 test('Agent and MCP describe registered types and default ports even on an empty canvas', () => {
     const inventory = describeCanvasNodes();
@@ -96,6 +97,37 @@ test('Agent and saved Canvas MCP use the Ark video prompt and ratio instead of s
     const result = await saved.dispatch('edit_canvas', { ...scope, plan });
     assert.deepEqual(result.document.nodes[0].protocolParams,
         { prompt: '更新后', ratio: 'adaptive', referenceVideoUrls: 'https://private.test/video' });
+});
+
+test('Agent and saved Canvas MCP expose only the selected Kling ports, prompt and editable ratios', async () => {
+    const workflowId = 'kling-workflow';
+    const models = ['text', 'motion'].map(kind => ({ id: kind, taskType: 'video', providerId: 'p', providerIds: ['p'],
+        providerModelId: kind, protocolId: 'openlux-kling-' + kind, protocol: 'kling-' + kind,
+        modelId: kind === 'text' ? 'kling-video-v4.5-preview' : 'kling-v3' }));
+    const providers = [{ id: 'p', endpoint: 'https://relay.invalid' }];
+    const nodes = models.map(model => ({ id: model.id, type: 'VideoGenerate', apiConfigId: model.id, providerId: 'p',
+        prompt: '旧提示词', aspect: '16:9', protocolParams: { prompt: '湖面', ratio: '4:3', referenceVideoUrls: 'https://private.test/clip.mp4' } }));
+    const live = new Map(nodes.map((node, i) => [node.id, { ...node, generationInputProjection: {
+        protocolId: models[i].protocol, modelId: models[i].modelId } }]));
+    const agent = createPromptAgentCanvasAdapter({ state: { nodes: live, connections: [], selectedNodes: new Set(), models, providers },
+        serializeNodes: () => nodes, getWorkflowId: () => workflowId });
+    const saved = createSavedCanvasDocument({ document: { workflowId, nodes, connections: [] }, revision: 'r1', models, providers });
+    const scope = { workflowId, revision: 'r1' };
+    const context = agent.context(['text', 'motion']);
+    const initial = (await saved.dispatch('read_canvas', scope)).result;
+    for (const { nodes: [text, motion] } of [initial, context]) {
+        assert.deepEqual(text.parameters, { prompt: '湖面', aspect: '4:3' });
+        assert.deepEqual(motion.parameters, { prompt: '湖面' });
+        assert.deepEqual(text.inputs.map(port => port.name), ['prompt', 'params']);
+        assert.deepEqual(motion.inputs.map(port => port.name), ['prompt', 'image_1', 'video', 'params']);
+        assert.doesNotMatch(JSON.stringify([text, motion]), /private\.test/);
+    }
+    const plan = nodeId => ({ version: 1, steps: [{ id: 'edit', nodeId, type: 'VideoGenerate', execute: false,
+        parameters: { prompt: '船', aspect: 'adaptive' } }] });
+    assert.throws(() => normalizeCanvasPlan(plan('motion'), context, { mentionedIds: ['motion'] }), /aspect/);
+    const result = await saved.dispatch('edit_canvas', { ...scope, plan: plan('text') });
+    assert.equal(result.document.nodes[0].protocolParams.ratio, 'adaptive');
+    assert.equal(result.document.nodes[0].protocolParams.prompt, '船');
 });
 
 test('Agent and saved Canvas MCP expose file metadata but can only bind files through the desktop', async () => {

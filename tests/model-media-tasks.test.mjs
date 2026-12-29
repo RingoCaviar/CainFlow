@@ -87,6 +87,22 @@ test('reopening a video task locks the original alias, protocol, deployment and 
     }
 });
 
+test('Kling recovery keeps the original operation when two routes support the same model ID', () => {
+    const { node, model, state, a } = setup('kling-image');
+    Object.assign(node, { type: 'VideoGenerate', data: {} });
+    Object.assign(model, { protocolId: 'openlux-kling-image', modelId: 'kling-v3' });
+    a.modelAccess = { targets: ['text', 'image'].map(kind => ({ endpointId: kind, deploymentId: 'original',
+        operation: 'poll', version: 1, protocolId: 'openlux-kling-' + kind,
+        url: 'https://a.invalid/kling/v1/videos/' + kind + '2video/{taskId}' })) };
+    rememberMediaTask(node, 'job', model, a);
+    const reopened = JSON.parse(JSON.stringify(node));
+    const resume = () => resolveMediaTask(reopened, state, 'job', 'another', 'b');
+    assert.equal(resume().apiCfg, a);
+    assert.equal(reopened.data.mediaTaskBinding.endpointId, 'image');
+    Object.assign(model, { protocol: 'kling-text', protocolId: 'openlux-kling-text' });
+    assert.throws(resume, /原任务/);
+});
+
 test('provider video recovery binds only the selected protocol on a shared polling URL', () => {
     const { node, model, state, a } = setup('veo-openai');
     Object.assign(model, { providerModelId: 'video', protocolId: model.protocol, providerId: a.id, providerIds: [a.id] });
