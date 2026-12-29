@@ -7,6 +7,7 @@ import { TransportError } from './transport/frames.js';
 import { builtinAdapters, mappedAdapter } from './adapters/catalog.js';
 import { protocolCatalog } from './protocols/catalog.js';
 import { summarizeSearch } from './responses/search.js';
+import { videoParameterFailure } from './protocols/video-template.js';
 
 export function publicRejection(body) {
     const message = body?.error?.message ?? body?.message;
@@ -16,10 +17,11 @@ export function publicRejection(body) {
         .replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
 }
 
-export function mediaRejection(text, status) {
-    let reason;
-    try { reason = publicRejection(JSON.parse(text)); } catch { /* Never display unstructured upstream payloads. */ }
-    return Object.assign(new Error(reason || '媒体请求失败，HTTP ' + status), { modelApiFailure: true });
+export function mediaRejection(text, status, task) {
+    let body;
+    try { body = JSON.parse(text); } catch { /* Never display unstructured upstream payloads. */ }
+    const failure = task === 'video' && [400, 422].includes(status) && videoParameterFailure(body, '供应商拒绝了视频参数。');
+    return Object.assign(failure || new Error(publicRejection(body) || '媒体请求失败，HTTP ' + status), { modelApiFailure: true });
 }
 
 async function refusalReason(response) {

@@ -5,7 +5,7 @@ import {
     imageRecoveryMessage, imageTarget, imageTargetLabel, isImageReasonCode, needsNewGeneration
 } from './image-recovery.js';
 import { confirmAction } from '../ui/app-dialogs.js';
-import { aggregateMediaResult, protocolCatalog } from '../model-api/index.js';
+import { aggregateMediaResult, protocolCatalog, videoParameterHint } from '../model-api/index.js';
 import { recordModelDelivery } from './model-runtime.js';
 import { resetImageDeliveries, retainImageSave, resumeImageDelivery } from './image-delivery.js';
 import { setNodeRunningLock } from '../../nodes/node-controls.js';
@@ -85,12 +85,28 @@ export function clearNodeExecutionFailure(node) {
     renderImageNodeRunState(node);
 }
 
-export function showNodeExecutionFailure(node, error) {
+function originalVideoFailure(error, status) {
+    if (error?.deliveryStage === 'acquire') return '视频已生成，下载失败。请恢复原任务重试下载。';
+    if (error?.deliveryStage === 'save') return '视频已生成，保存失败。请检查存储空间后恢复原任务。';
+    if (error?.failureCategory === 'timeout') return '视频进度查询超时，请恢复原任务。';
+    if (error?.videoPollFailed) return '视频进度查询失败，请检查供应商连接和权限后恢复原任务。';
+    if (isUncertainDelivery(error)) return '任务提交结果未知，远程可能已开始计费。请先在原供应商处核实，避免重复提交。';
+    if (error?.delivery === 'not_sent') return '视频请求未发出，请检查网络和供应商连接。';
+    if (status === 401 || status === 403) return '供应商拒绝访问，请检查密钥和模型权限。';
+    if (status === 429) return '供应商限制了请求，请检查额度和请求频率。';
+    const hint = videoParameterHint(error);
+    if (hint) return hint;
+    if (error?.videoTaskFailed) return '供应商未能完成视频生成，请查看原任务的失败原因。';
+    if (status === 400 || status === 422) return '供应商拒绝了视频请求，请核对模型支持的时长、比例、分辨率和参考素材。';
+    if (status) return `视频请求失败（HTTP ${status}），请检查供应商连接和任务状态。`;
+    return '视频生成失败，未收到具体原因。请检查模型参数和供应商连接。';
+}
+
+export function showNodeExecutionFailure(node, error, message = error?.message || '未知错误') {
     if (!node) return;
-    const message = error?.message || '未知错误';
     const inputPort = typeof error?.inputPort === 'string' ? error.inputPort : '';
     node.isFailed = true;
-        const category = inputPort ? 'input' : error?.failureCategory || error?.userFacing?.category;
+    const category = inputPort ? 'input' : error?.failureCategory || error?.userFacing?.category;
     node.executionFailure = { message, inputPort, ...(typeof category === 'string' && { category }) };
     node.el?.classList.add('error');
     const indicator = node.el?.querySelector?.('.node-failure-indicator');
@@ -322,9 +338,11 @@ export function createWorkflowRunnerApi({
 
     function getNodeFailureLog(node, error) {
         if (!error?.fileImportFailure && hasOriginalFileInput(node, state)) {
+            const code = error?.serverResponse?.status ?? error?.status ?? error?.cause?.status;
+            const status = Number.isInteger(code) && code >= 400 && code <= 599 ? code : undefined;
             return {
-                message: '处理原文件输入失败，请检查下游节点配置。',
-                details: { nodeId: node.id, inputSource: '文件导入', status: error?.serverResponse?.status },
+                message: node.type === 'VideoGenerate' ? originalVideoFailure(error, status) : '处理原文件输入失败，请检查下游节点配置。',
+                details: { nodeId: node.id, inputSource: '文件导入', status },
                 userFacing: null
             };
         }
@@ -2761,9 +2779,9 @@ export function createWorkflowRunnerApi({
                 }
                 currentNode.runStartedAt = null;
                 currentNode.isSucceeded = false;
-                showNodeExecutionFailure(currentNode, err);
-                clearNodeRunning(nid, currentNode, { status: 'error' });
                 const { message: errorMsg, details: errorDetails, userFacing } = getNodeFailureLog(currentNode, err);
+                showNodeExecutionFailure(currentNode, err, currentNode.type === 'VideoGenerate' ? errorMsg : undefined);
+                clearNodeRunning(nid, currentNode, { status: 'error' });
                 if (timeBadge) timeBadge.textContent = 'Err';
                 const suppressErrorModal = isCommerceImageGeneration(currentNode, plan);
                 addLog('error', `节点失败: ${nodeTitle}`, errorMsg, errorDetails, {
@@ -3376,9 +3394,9 @@ export function createWorkflowRunnerApi({
                             }
                             node.runStartedAt = null;
                             node.isSucceeded = false;
-                            showNodeExecutionFailure(node, err);
-                            clearNodeRunning(nid, node, { status: 'error' });
                             const { message: errorMsg, details: errorDetails, userFacing } = getNodeFailureLog(node, err);
+                            showNodeExecutionFailure(node, err, node.type === 'VideoGenerate' ? errorMsg : undefined);
+                            clearNodeRunning(nid, node, { status: 'error' });
                             if (timeBadge) timeBadge.textContent = 'Err';
                             addLog('error', `节点失败: ${nodeTitle}`, errorMsg, errorDetails, {
                                 userFacing,

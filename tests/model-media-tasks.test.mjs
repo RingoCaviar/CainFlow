@@ -3,6 +3,56 @@ import assert from 'node:assert/strict';
 import { createMediaPoller, cancelMediaTask, getTask, stopMediaTask } from '../js/features/model-api/index.js';
 import { rememberMediaTask, resolveMediaTask, createAsyncMediaExecutionApi } from '../js/features/execution/async-media-execution.js';
 import { onModelDelivery } from '../js/features/execution/model-runtime.js';
+import { createExecutionCoreApi } from '../js/features/execution/execution-core.js';
+import { saveTaskMedia } from '../js/features/execution/media-task-runtime.js';
+
+test('Local recovers a completed video when the file host disallows browser reads', async () => {
+    const node = { id: 'movie', data: { mediaTaskBinding: { localTaskId: 'task', remoteTaskId: 'existing' } } };
+    const url = 'https://cdn.invalid/result?signature=fixture';
+    const options = { temporaryResult: true, resultLink: true, provider: { modelAccess: {} } };
+    const calls = [];
+    const { downloadGeneratedVideo } = createExecutionCoreApi({
+        state: {}, nodeConfigs: {}, windowRef: {}, documentRef: {},
+        fetchRef: async (target, init) => {
+            if (target === url) throw TypeError('Failed to fetch');
+            calls.push({ target, ...init });
+            return new Response(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, ...new Array(1024).fill(0)]),
+                { headers: { 'Content-Type': 'application/octet-stream' } });
+        }
+    });
+    let saved;
+    await saveTaskMedia(node, () => downloadGeneratedVideo(url, options), blob => { saved = blob; });
+    assert.equal(saved.type, 'video/webm');
+    assert.equal(saved.size, 1028);
+    assert.deepEqual(calls.map(c => [c.method, c.target, JSON.parse(c.body).url]),
+        [['POST', '/api/media/video-result', url]]);
+    assert.equal(new Headers(calls[0].headers).has('Authorization'), false);
+    assert.doesNotMatch(JSON.stringify(node.data), /signature/);
+});
+
+test('temporary videos distinguish bad links, non-video bytes and cancelled reads', async () => {
+    const options = { temporaryResult: true, resultLink: true };
+    for (const direct of [true, false]) {
+        let response;
+        const { downloadGeneratedVideo } = createExecutionCoreApi({
+            state: {}, nodeConfigs: {}, windowRef: {}, documentRef: {}, mediaTransport: { direct },
+            fetchRef: async () => response
+        });
+        const read = () => downloadGeneratedVideo('https://cdn.invalid/video?signature=fixture', options);
+        response = new Response('', { status: 410 });
+        await assert.rejects(read, /410.*原任务/);
+        response = Response.json({ code: 'address_blocked', detail: 'private-link' }, { status: 422 });
+        await assert.rejects(read, error => !error.message.includes('private-link') &&
+            (direct ? !error.message.includes('DNS') : /DNS.*代理/.test(error.message)));
+        response = Response.json({ code: 'dns_failed' }, { status: 502 });
+        await assert.rejects(read, direct ? /502/ : /域名解析失败/);
+        response = new Response('<html>', { headers: { 'Content-Type': 'video/mp4' } });
+        await assert.rejects(read, /有效视频/);
+        options.signal = AbortSignal.abort();
+        await assert.rejects(read, { name: 'AbortError' });
+        delete options.signal;
+    }
+});
 
 function setup(protocol = 'veo-openai') {
     const model = { id: 'model', name: 'Model', modelId: 'alias', providerId: 'a', providerIds: ['a'],

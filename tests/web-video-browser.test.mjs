@@ -7,6 +7,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { withSite } from './helpers/web-site.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 import { makeVideo } from './helpers/web-test-video.mjs';
+import { flashModel, checkDurationRejection } from './fixtures/model-api/openlux-video.mjs';
 
 const key = 'test-web-video-secret';
 
@@ -43,7 +44,7 @@ async function setup({ evaluate, waitFor, click }, endpoint, { modelId = 'Model.
     const nodes = [{id:'movie',type:'VideoGenerate',prompt:'Example',x:200,y:100},{id:'save',type:'ImageSave',x:660,y:120}];
     const connections = [{id:'clip',type:'video',from:{nodeId:'movie',port:'video'},to:{nodeId:'save',port:'video'}}];
     if (localMedia) localReferences(nodes, connections);
-    else if (protocolId.startsWith('openlux-')) connectVideoFixtures(nodes, connections, protocolId);
+    else if (protocolId.startsWith('openlux-')) connectVideoFixtures(nodes, connections, protocolId, modelId === flashModel ? 'image_1' : undefined);
     await evaluate(`(() => {
         const source = document.querySelector('#import-file');
         const files = new DataTransfer();
@@ -79,7 +80,7 @@ async function startSite(t, app, template) {
             assert.equal(req.headers.authorization, undefined);
             assert.equal(req.headers.cookie, undefined);
             assert.equal(req.headers.referer, undefined);
-            return res.writeHead(200, {'Content-Type':'video/webm'}).end(video);
+            return res.writeHead(200, {'Content-Type':'application/octet-stream'}).end(video);
         }
         if (req.url === '/temporary?token=expired') {
             assert.equal(req.headers.authorization, undefined);
@@ -92,6 +93,7 @@ async function startSite(t, app, template) {
             const chunks = [];
             for await (const chunk of req) chunks.push(chunk);
             mode.body = JSON.parse(Buffer.concat(chunks));
+            if (mode.rejection) return res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify(mode.rejection));
         }
         if (template?.protocolId === 'openlux-seedance' && req.method === 'GET') {
             return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
@@ -116,6 +118,12 @@ async function startSite(t, app, template) {
     await setup(app, 'http://127.0.0.1:' + server.address().port, template);
     return { calls, mode, video };
 }
+
+test('Web reports rejected duration with an original image on the canvas', async t => withSite('/preview/', async app => {
+    const { mode, calls } = await startSite(t, app, { protocolId: 'openlux-seedance', modelId: flashModel });
+    await checkDurationRejection(app, mode, () => mode.body);
+    assert.equal(calls.filter(([method]) => method === 'POST').length, 2);
+}));
 
 async function readState(app) {
     await app.evaluate(`(async () => {
@@ -216,6 +224,7 @@ test('Web resumes the same video only after a fresh grant', async t => withSite(
 
     await waitFor('movie().then(n=>n.mediaTaskBinding?.acquisition==="failed")');
     assert.deepEqual(calls.at(-1), ['GET', '/temporary?token=expired']);
+    await waitFor('document.querySelector("#movie-video-recovery")?.open && document.querySelector("#movie-video-status").textContent.includes("恢复原任务")');
     assert.doesNotMatch(JSON.stringify(await evaluate('movie()')), /token=expired/);
     mode.expired = false;
     await click('#movie-resume-video');

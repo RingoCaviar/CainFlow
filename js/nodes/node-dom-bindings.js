@@ -917,8 +917,9 @@ export function createNodeDomBindingsApi({
         const triggerLabel = trigger.querySelector('.node-select-trigger-label');
         const options = Array.from(selectEl.options);
         const simple = options.length <= 5;
+        const video = selectEl.closest('.node-video-output');
         const preferred = selectEl.dataset.imageSizeChoices === 'aspect'
-            ? ['', '1:1', '16:9', '9:16'] : ['', '1K', '2K', '4K'];
+            ? ['', '1:1', '16:9', '9:16'] : video ? ['', '720P', '1080P', '4K'] : ['', '1K', '2K', '4K'];
         const quick = selectEl.disabled ? (selectedOption ? [selectedOption] : [])
             : simple ? options : options.filter(option => preferred.includes(option.value.toUpperCase()));
         const previousFocus = choices.contains(documentRef.activeElement) ? documentRef.activeElement.dataset.value : undefined;
@@ -928,6 +929,10 @@ export function createNodeDomBindingsApi({
             const button = documentRef.createElement('button');
             button.type = 'button';
             button.textContent = option.textContent;
+            if (video && !option.value && option.textContent === '随模型默认') {
+                button.textContent = '默认';
+                button.title = option.textContent;
+            }
             button.dataset.value = option.value;
             button.disabled = selectEl.disabled || option.disabled;
             button.setAttribute('aria-pressed', String(option.selected));
@@ -1947,6 +1952,14 @@ ${escapeHtml(part)}</pre>
         for (const group of fields) {
             const parameters = parametersBySection[group.dataset.videoProtocolFields];
             group.innerHTML = renderProtocolParameters(id, { parameters }, 'video', node.data);
+            if (group.dataset.videoProtocolFields === 'output') {
+                for (const select of group.querySelectorAll('select[data-param-id]')) {
+                    const key = select.dataset.paramId;
+                    if (['ratio', 'aspect_ratio', 'resolution'].includes(key)) {
+                        select.dataset.imageSizeChoices = key === 'resolution' ? 'resolution' : 'aspect';
+                    }
+                }
+            }
             if (group.dataset.videoProtocolFields === 'content') {
                 group.querySelector('[data-protocol-prompt]')?.closest('.node-field')?.classList.add('image-node-prompt-field', 'node-video-prompt-field');
             }

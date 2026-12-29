@@ -3,6 +3,7 @@ import { getNodeExecutionMode } from '../../nodes/execution-mode.js';
 import { normalizeVisualStyle, normalizeVisualStyleDetailLevel } from '../visual-style/visual-style.js';
 import { hasOriginalFileInput, isOriginalFileImport, isOriginalFileUrl, stripOriginalFileCopies } from './file-import.js';
 import { refreshVideoResult } from '../media/video/web-video.js';
+import { videoTaskPresentation } from '../../nodes/video-protocol-card.js';
 import { cleanupElementResources } from '../../core/common-utils.js';
 import { renderWorkflowRunControls } from '../ui/workflow-toolbar-status.js';
 import { createInitialState } from '../../core/state.js';
@@ -974,14 +975,9 @@ export function createWorkflowRuntimeManager({
                 if (video?.assetKey === node.data.videoAssetKey) video.url = '';
             }
         }
-        const statusText = node.data.videoStatusText || '运行后显示视频结果';
+        const { text: statusText, state: stateClass } = videoTaskPresentation(node.data);
         const statusEl = documentRef.getElementById(`${node.id}-video-status`);
         if (statusEl) {
-            const stateClass = node.data.videoUrl
-                ? 'success'
-                : ((node.data.videoStatus === 'processing' || node.data.videoStatus === 'queued' || node.data.videoStatus === 'submitted')
-                    ? 'progress'
-                    : 'idle');
             statusEl.textContent = statusText;
             statusEl.className = `video-generation-status video-generation-status-${stateClass}`;
         }
@@ -1006,7 +1002,7 @@ export function createWorkflowRuntimeManager({
         if (resumeInput) resumeInput.value = node.data.videoId || '';
         const resumeBtn = documentRef.getElementById(`${node.id}-resume-video`);
         if (resumeBtn) resumeBtn.disabled = !(node.data.videoId || '').trim();
-        if (node.data.videoId && !node.data.videoUrl && node.data.videoId !== previousRecoverableTask) {
+        if (stateClass === 'interrupted' || (node.data.videoId && !node.data.videoUrl && node.data.videoId !== previousRecoverableTask)) {
             const recovery = documentRef.getElementById(`${node.id}-video-recovery`);
             if (recovery) recovery.open = true;
         }

@@ -4,6 +4,47 @@ import assert from 'node:assert/strict';
 import { openParameters, originals } from '../../helpers/image-first-integrated-fixture.mjs';
 
 const seedance = '/api/v3/contents/generations/tasks';
+export const flashModel = 'doubao-seedance-2-6-flash-261215';
+const durationRejection = { error: { param: 'duration', message: 'Invalid duration for private-frame.png' } };
+export const localOriginal = `(() => {
+    const info = { id: 'a'.repeat(32), name: 'private-frame.png', kind: 'image', mime: 'image/png', version: 'v1' };
+    window.__cainflowDesktop = { chooseFileImport: async () => info, setTaskbarStatus() {}, clearTaskbarStatus() {} };
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = (url, ...options) => {
+        if (String(url).startsWith('/api/storage/file-imports/info?')) return Promise.resolve(Response.json(info));
+        if (String(url).startsWith('/api/storage/file-imports/content?')) return originalFetch('${originals[0]}');
+        return originalFetch(url, ...options);
+    };
+})()`;
+
+export async function checkDurationRejection(app, fixture, request) {
+    await app.evaluate(`(async () => {
+        const blob = await (await fetch('${originals[0]}')).blob();
+        const file = new File([blob], 'private-frame.png', { type: 'image/png' });
+        window.showOpenFilePicker = async () => [{ kind: 'file', getFile: async () => file }];
+        document.querySelector('#photo .image-first-empty-action').click();
+    })()`);
+    await app.waitFor("document.querySelector('#photo [data-file-import-name]')?.textContent === 'private-frame.png'");
+    await setVideoParameters(app, { duration: '5', resolution: '720p', ratio: '9:16' });
+    await app.evaluate(runWorkflowShortcut);
+    await verifyPlayback(app);
+    await app.waitFor('document.querySelector("#btn-stop").disabled');
+    assert.equal(request().duration, 5);
+    fixture.rejection = durationRejection;
+    await setVideoParameters(app, { duration: '30' });
+    await app.evaluate(runWorkflowShortcut);
+    await app.waitFor("document.querySelector('#movie.error .node-failure-indicator:not(.hidden)')");
+    await app.evaluate("document.querySelector('#movie .node-failure-indicator').click()");
+    const [msg, detail, title] = await app.evaluate(`['#error-modal-msg', '#error-modal-detail', '#movie .node-failure-indicator']
+        .map((sel,i) => i === 2 ? document.querySelector(sel).title : document.querySelector(sel).textContent)`);
+    assert.equal(request()?.duration, 30, msg + ' ' + title);
+    assert.ok(request().content.some(item => item.image_url?.url === originals[0]));
+    assert.match(msg, /时长/);
+    assert.ok(title.includes(msg));
+    assert.match(detail, /400/);
+    assert.doesNotMatch(msg + detail + title, /private-frame|data:image|处理原文件输入失败/);
+}
+
 export const videoCases = [
     { protocolId: 'openlux-muse', modelId: 'muse-video-2.0', path: '/v1/videos',
         params: { duration: '12s', size: '720x1280', referenceVideoUrls: 'https://media.invalid/boat.mp4' },
@@ -17,8 +58,22 @@ export const videoCases = [
 
 // Use the live controls so the test catches coercion and stale draft problems.
 export async function setVideoParameters(app, params) {
+    const remaining = { ...params };
+    if (params.ratio && params.resolution) {
+        await openParameters(app, 'movie', 'size');
+        for (const key of ['ratio', 'resolution']) {
+            const selector = '#movie-param-' + key + ' + .node-select .image-size-choices [data-value="' + params[key] + '"]';
+            const button = 'document.querySelector(' + JSON.stringify(selector) + ')';
+            assert.ok(await app.evaluate(button + '?.checkVisibility()'), key);
+            await app.evaluate(button + '.click()');
+            assert.equal(await app.evaluate(button + '.getAttribute("aria-pressed")'), 'true');
+            delete remaining[key];
+        }
+        assert.ok(await app.evaluate("document.querySelector('#movie-param-ratio + .node-select .node-select-trigger').checkVisibility()"));
+        await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]').click()");
+    }
     await app.evaluate(`(() => {
-        for (const [id, value] of Object.entries(${JSON.stringify(params)})) {
+        for (const [id, value] of Object.entries(${JSON.stringify(remaining)})) {
             const control = document.getElementById('movie-param-' + id);
             control.value = value;
             if (control.value !== value) throw Error('Missing option ' + id);
@@ -27,10 +82,10 @@ export async function setVideoParameters(app, params) {
     })()`);
 }
 
-export function connectVideoFixtures(nodes, connections, protocolId) {
+export function connectVideoFixtures(nodes, connections, protocolId, port = protocolId === 'openlux-muse' ? 'image_1' : 'referenceImages') {
     nodes.push({ id: 'photo', type: 'ImageImport', x: -280, y: 100 });
     connections.push({ id: 'reference', type: 'image', from: { nodeId: 'photo', port: 'image' },
-        to: { nodeId: 'movie', port: protocolId === 'openlux-muse' ? 'image_1' : 'referenceImages' } });
+        to: { nodeId: 'movie', port } });
 }
 
 export async function attachVideoReference(app) {

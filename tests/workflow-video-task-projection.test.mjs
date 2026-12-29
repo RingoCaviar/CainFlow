@@ -78,6 +78,15 @@ test('runWorkflowInContext projects the latest running video task over stale vis
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(visibleNode.data.videoStatus, 'processing');
     assert.equal(recovery.open, false);
+    runtimeNode.data.mediaTaskBinding = {
+        remoteTaskId: 'new-task', generation: 'completed', localStatus: 'interrupted',
+        acquisition: 'failed', publication: 'pending'
+    };
+    runtimeManager.applyVisibleNodeRunState({ workflowId: 'workflow-video', workflowName: 'Video' }, { nodeId: runtimeNode.id, status: 'result-updated', running: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(recovery.open, true);
+    assert.equal(elements.get('video-resume-video-id').value, 'new-task');
+    assert.match(elements.get('video-video-status').textContent, /视频已生成.*恢复原任务.*无需再次生成/);
     finishRun();
 });
 

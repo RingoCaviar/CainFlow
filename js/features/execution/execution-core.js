@@ -65,6 +65,7 @@ import { buildCommerceShotReferenceInstructions, commerceConnectedStyleRevision,
     projectCommerceStyleReferences, readCommerceShotReferences } from '../ecommerce-image-set/commerce-shot-references.js';
 import { projectMissingMediaAssets } from '../media/missing-media-integrity.js';
 import { persistVideoResultForNode } from '../media/video/video-result-persistence.js';
+import { detectVideoMime } from '../media/video/video-download.js';
 import { readColorResetConfig } from '../media/color-reset-config.js';
 import { getNodeImageResultPersistence, IMAGE_RESULT_PERSISTENCE } from '../../nodes/registry.js';
 import { resolveWorkflowExecutionPlan } from './workflow-execution-plan.js';
@@ -152,14 +153,58 @@ function syncReplannedCommerceOutput(node, settings) {
 }
 
 // Temporary media links carry their own capability and never receive a provider grant.
-function fetchWebResult(fetchRef, url, signal) {
-    const parsed = new URL(url);
-    if (parsed.username || parsed.password || (parsed.protocol !== 'https:' &&
+function temporaryMediaUrl(url) {
+    const parsed = URL.canParse(url) && new URL(url);
+    if (!parsed || parsed.username || parsed.password || (parsed.protocol !== 'https:' &&
         !(parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)))) {
         throw new Error('无效的下载地址');
     }
-    return fetchRef(parsed.href, { signal, mode: 'cors', credentials: 'omit',
+    return parsed;
+}
+
+function fetchWebResult(fetchRef, url, signal) {
+    return fetchRef(temporaryMediaUrl(url).href, { signal, mode: 'cors', credentials: 'omit',
         referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error' });
+}
+
+async function fetchTemporaryVideo(fetchRef, url, signal, direct) {
+    signal?.throwIfAborted();
+    const parsed = temporaryMediaUrl(url);
+    const browserRead = direct || ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname);
+    let response, blob, localCode;
+    try {
+        response = await (browserRead ? fetchWebResult(fetchRef, url, signal)
+            : fetchRef('/api/media/video-result', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url: parsed.href }), signal, redirect: 'error', cache: 'no-store'
+            }));
+        if (response.ok) blob = await response.blob();
+        else if (!browserRead && response.headers.get('content-type')?.includes('application/json')) {
+            localCode = (await response.json().catch(() => null))?.code;
+        } else await response.body?.cancel();
+    } catch {
+        signal?.throwIfAborted();
+        throw new Error(browserRead
+            ? '视频已生成，浏览器无法取回。请检查网络和文件站的跨域权限后恢复原任务。'
+            : '视频已生成，下载中断。请检查本机网络和代理设置后恢复原任务。');
+    }
+    if (!response.ok) {
+        const localReasons = {
+            address_blocked: '文件地址解析到了受限网络。请检查 DNS 或代理设置',
+            dns_failed: '文件站域名解析失败。请检查 DNS 或代理设置',
+            certificate_failed: '文件站证书校验失败。请检查系统时间和代理设置',
+            timeout: '连接文件站超时。请检查网络',
+            read_failed: '本机无法读取文件。请检查网络和代理设置'
+        };
+        if (Object.hasOwn(localReasons, localCode)) {
+            throw new Error(`视频已生成，${localReasons[localCode]}后恢复原任务（HTTP ${response.status}）。`);
+        }
+        const reason = [401, 403, 404, 410].includes(response.status) ? '下载地址可能已失效' : '下载失败';
+        throw new Error(`视频已生成，${reason}（HTTP ${response.status}）。请恢复原任务刷新下载地址。`);
+    }
+    const mime = await detectVideoMime(blob);
+    if (!mime) throw new Error('视频已生成，但下载内容不是有效视频。请恢复原任务或向供应商核对文件。');
+    return blob.type === mime ? blob : blob.slice(0, blob.size, mime);
 }
 
 export function createExecutionCoreApi({
@@ -1072,19 +1117,7 @@ export function createExecutionCoreApi({
             ? options
             : options?.signal || null;
         if (options.temporaryResult && (mediaTransport?.direct || options.resultLink)) {
-            try {
-                const response = await fetchWebResult(fetchRef, videoUrl, signal);
-                if (!response.ok) {
-                    await response.body?.cancel();
-                    throw new Error('视频下载失败');
-                }
-                const blob = await response.blob();
-                if (!blob.size || !/^video\//i.test(blob.type)) throw new Error('没有可播放的视频');
-                return blob;
-            } catch {
-                signal?.throwIfAborted();
-                throw new Error('视频已生成，浏览器无法取回。请核对跨域权限并用原任务刷新下载地址。');
-            }
+            return fetchTemporaryVideo(fetchRef, videoUrl, signal, mediaTransport?.direct);
         }
         const localAsset = (() => {
             try {

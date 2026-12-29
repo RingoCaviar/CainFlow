@@ -1,5 +1,5 @@
 import { createVideoReferences } from './video-references.js';
-import { protocolCatalog } from '../model-api/index.js';
+import { protocolCatalog, videoParameterFailure } from '../model-api/index.js';
 import { recordModelDelivery } from './model-runtime.js';
 import { buildVideoSubmission } from './media-input-plan.js';
 import { parseMediaResponse, requestMedia, checkMediaRejection, isUncertainDelivery } from './provider-access.js';
@@ -188,7 +188,7 @@ export function createAsyncMediaExecutionApi({
             recordOutcome(true);
             return result;
         } catch (error) {
-            const status = Number(error?.serverResponse?.status);
+            const status = Number(error?.serverResponse?.status ?? error?.status);
             recordOutcome(false, {
                 status: Number.isFinite(status) ? status : undefined
             });
@@ -484,6 +484,7 @@ export function createAsyncMediaExecutionApi({
                 if (protocol === 'veo-unified' && Number(error?.serverResponse?.status) === 404 && attempt < Math.min(maxAttempts, max404Retries)) {
                     return null;
                 }
+                if (error instanceof Error) error.videoPollFailed = true;
                 throw error;
             });
             if (!pollResult) continue;
@@ -512,7 +513,8 @@ export function createAsyncMediaExecutionApi({
             const completedStatuses = ['completed', 'succeeded', 'success'];
             const failedStatuses = ['failed', 'error', 'cancelled', 'canceled', 'expired'];
             if (failedStatuses.includes(status)) {
-                throw new Error(`视频生成失败，当前状态为 ${status}`);
+                throw videoParameterFailure(result, '视频生成失败。')
+                    ?? Object.assign(new Error(`视频生成失败，当前状态为 ${status}`), { videoTaskFailed: true });
             }
             if (completedStatuses.includes(status)) {
                 let finalUrl = extracted.url;

@@ -24,8 +24,31 @@ export function videoTemplate(adapter, modelId) {
     return { ...spec, matched: true, ratios, seconds: spec.family === 20 ? range(15) : [-1, ...range(30)] };
 }
 
+// Only local validation messages and fixed hints may cross the original-file privacy boundary.
+class VideoInputError extends Error {}
+
 function ensure(ok, message) {
-    if (!ok) throw Error(message);
+    if (!ok) throw new VideoInputError(message);
+}
+
+export function videoParameterHint(error) {
+    if (error instanceof VideoInputError) return error.message;
+    const field = error?.param ?? error?.parameter ?? error?.field;
+    const message = typeof error?.message === 'string' ? error.message.slice(0, 512) : '';
+    if (!field && !/invalid|not valid|unsupported|not support|out of range|must be|exceed|不支持|无效|超出|超过|必须|范围/i.test(message)) return '';
+    const parameter = field || message;
+    if (typeof parameter !== 'string') return '';
+    if (/\bduration\b|时长/i.test(parameter) || /^seconds$/i.test(field) || /\bseconds (?:must be|is invalid)\b/i.test(message)) {
+        return '请检查视频时长，尝试缩短时长或使用模型默认值。';
+    }
+    if (/\bresolution\b|分辨率/i.test(parameter)) return '请检查视频分辨率，选择当前模型支持的分辨率。';
+    if (/\b(aspect[ _])?ratio\b|宽高比|画面比例/i.test(parameter)) return '请检查视频比例，使用首尾帧时可尝试自适应比例。';
+    return '';
+}
+
+export function videoParameterFailure(result, context) {
+    const hint = videoParameterHint(result?.error ?? result);
+    if (hint) return new VideoInputError(context + hint);
 }
 
 const present = value => value !== '' && value !== undefined && value !== null;

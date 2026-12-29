@@ -1,12 +1,13 @@
 import io
 import json
 import socket
+import ssl
 import struct
 import unittest
 import zlib
 from unittest.mock import patch, MagicMock
 
-from backend.services import search_image_service as service
+from backend.services import public_media, search_image_service as service
 from backend.routes import media_routes
 
 
@@ -24,25 +25,118 @@ def upstream(data, status=200, **headers):
     return connection, response
 
 
+class VideoResultTests(unittest.TestCase):
+    def test_local_video_errors_are_distinguishable_without_exposing_the_signed_url(self):
+        url = 'https://video.example.com/movie?signature=fixture'
+        for failure, status, code in [
+            (public_media.MediaAddressBlocked, 422, 'address_blocked'),
+            (public_media.MediaDnsError, 502, 'dns_failed'),
+            (ssl.SSLCertVerificationError, 502, 'certificate_failed'),
+            (TimeoutError, 504, 'timeout'),
+            (OSError, 502, 'read_failed'),
+        ]:
+            with self.subTest(code=code), patch.object(media_routes, 'write_json') as write:
+                handler, _, _ = self.request(url, failure(url))
+                write.assert_called_once_with(handler, {'success': False, 'code': code}, status=status)
+
+    def test_synthetic_dns_requires_independent_confirmation_and_https_video_domain(self):
+        def addresses(*ips):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (ip, 443)) for ip in ips]
+        fake = addresses('198.18.0.13')
+        other = addresses('198.18.0.14')
+        for url, video, first, probe in [
+            ('https://cdn.example.com/v', True, fake, socket.gaierror()),
+            ('https://cdn.example.com/v', True, fake, fake),
+            ('https://cdn.example.com/v', True, fake, addresses('93.184.216.34')),
+            ('https://cdn.example.com/v', True, fake + addresses('10.1.1.1'), other),
+            ('https://cdn.example.com/v', True, addresses('127.0.0.1'), other),
+            ('https://198.18.0.13/v', True, fake, other),
+            ('https://printer.local/v', True, fake, other),
+            ('https://cdn.example.com:8443/v', True, fake, other),
+            ('http://cdn.example.com/v', True, fake, other),
+            ('https://cdn.example.com/v', False, fake, other),
+        ]:
+            with self.subTest(url=url, video=video), \
+                 patch.object(public_media.socket, 'getaddrinfo', side_effect=[first, probe]), \
+                 self.assertRaises(public_media.MediaAddressBlocked):
+                public_media.resolve_public_url(url, video_result=video)
+
+    def test_https_video_through_fake_ip_dns_keeps_host_and_pins_tls_connection(self):
+        url = 'https://video.example.com/file?signature=fixture'
+        payload = json.dumps({'url': url}).encode()
+        handler = MagicMock(path='/api/media/video-result', rfile=io.BytesIO(payload), wfile=io.BytesIO(),
+                            headers={'content-type': 'application/json', 'content-length': str(len(payload))})
+        def dns(host, *args):
+            ip = '198.18.1.10' if host == 'video.example.com' else '198.18.1.11'
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (ip, 443))]
+        _, response = upstream(b'video')
+        with patch.dict(public_media.state.ACTIVE_PROXY, {'enabled': False}), \
+             patch.object(public_media.socket, 'getaddrinfo', side_effect=dns), \
+             patch.object(public_media.socket, 'create_connection') as connect, \
+             patch.object(public_media.ssl, 'create_default_context') as context, \
+             patch.object(public_media._TlsConnection, 'getresponse', return_value=response), \
+             patch.object(media_routes, 'set_response_data'), patch.object(media_routes, 'finalize_request_log'):
+            self.assertTrue(media_routes.handle_post(handler))
+        handler.send_response.assert_called_once_with(200)
+        self.assertEqual(connect.call_args.args[0], ('198.18.1.10', 443))
+        self.assertEqual(context.return_value.wrap_socket.call_args.kwargs['server_hostname'], 'video.example.com')
+        self.assertEqual(handler.wfile.getvalue(), b'5\r\nvideo\r\n0\r\n\r\n')
+
+    def request(self, url, *replies):
+        payload = json.dumps({'url': url}).encode()
+        handler = MagicMock(path='/api/media/video-result', rfile=io.BytesIO(payload), wfile=io.BytesIO(),
+                            headers={'content-type': 'application/json', 'content-length': str(len(payload))})
+        with patch.object(media_routes, 'open_public_media', side_effect=replies) as opened, \
+             patch.object(media_routes, 'read_json_body', side_effect=AssertionError('logs signed URLs')), \
+             patch.object(media_routes, 'set_response_data'), patch.object(media_routes, 'finalize_request_log'), \
+             patch.object(media_routes, 'write_error') as error:
+            self.assertTrue(media_routes.handle_post(handler))
+            return handler, opened, error
+
+    def test_public_video_without_cors_preserves_bytes_and_checks_each_hop(self):
+        video = b'\x1a\x45\xdf\xa3' + b'v' * 100
+        first = upstream(b'', status=302, Location='https://files.test/movie')
+        second = upstream(video, **{'Content-Length': str(len(video))})
+        handler, opened, error = self.request('https://cdn.test/video', first, second)
+        error.assert_not_called()
+        self.assertEqual([c.args[0] for c in opened.call_args_list], ['https://cdn.test/video', 'https://files.test/movie'])
+        handler.send_response.assert_called_once_with(200)
+        self.assertEqual(handler.wfile.getvalue(), b'68\r\n' + video + b'\r\n0\r\n\r\n')
+        for connection, response in [first, second]:
+            connection.close.assert_called_once()
+            response.close.assert_called_once()
+
+    def test_expired_truncated_and_insecure_video_results(self):
+        url = 'https://cdn.test/file?signature=fixture'
+        _, _, error = self.request(url, upstream(b'', status=410))
+        self.assertEqual(error.call_args.args[1], 410)
+        self.assertNotIn('signature', str(error.call_args))
+        handler, _, _ = self.request(url, upstream(b'cut', **{'Content-Length': '99'}))
+        self.assertFalse(handler.wfile.getvalue().endswith(b'0\r\n\r\n'))
+        _, opened, error = self.request(url, upstream(b'', status=302, Location='http://cdn.test/file'))
+        self.assertEqual(opened.call_count, 1)
+        self.assertEqual(error.call_args.args[1], 400)
+
+
 class SearchImageTests(unittest.TestCase):
     def test_public_address_validation_and_credentials(self):
         for url in ('file:///x', 'http://u:p@example.com/x', 'http://@example.com/x', 'http://example.com/\nheader', 'https://'):
             with self.assertRaises(ValueError):
-                service.resolve_public_url(url)
+                public_media.resolve_public_url(url)
         for ips in [('127.0.0.1',), ('10.0.0.1',), ('169.254.169.254',), ('::1',), ('fc00::1',), ('ff02::1',), ('224.0.0.1',), ('::ffff:127.0.0.1',), ('93.184.216.34', '192.168.0.1')]:
             addresses = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (ip, 443)) for ip in ips]
-            with patch.object(service.socket, 'getaddrinfo', return_value=addresses), self.assertRaisesRegex(ValueError, '不允许'):
-                service.resolve_public_url('https://image.test/a.png')
-        with patch.object(service.socket, 'getaddrinfo', return_value=[(2, 1, 6, '', ('93.184.216.34', 443))]):
-            parsed, port, ip = service.resolve_public_url('https://image.test/a.png')
+            with patch.object(public_media.socket, 'getaddrinfo', return_value=addresses), self.assertRaisesRegex(ValueError, '不允许'):
+                public_media.resolve_public_url('https://image.test/a.png')
+        with patch.object(public_media.socket, 'getaddrinfo', return_value=[(2, 1, 6, '', ('93.184.216.34', 443))]):
+            parsed, port, ip = public_media.resolve_public_url('https://image.test/a.png')
             self.assertEqual((parsed.hostname, port, ip), ('image.test', 443, '93.184.216.34'))
 
     def test_validated_ip_is_pinned_to_connection_without_ambient_credentials(self):
-        with patch.object(service, 'resolve_public_url', return_value=(service.urlsplit('https://image.test/a.png'), 443, '93.184.216.34')), \
-             patch.dict(service.state.ACTIVE_PROXY, {'enabled': False}), \
-             patch.object(service._TlsConnection, 'request') as request, \
-             patch.object(service._TlsConnection, 'getresponse', return_value='response'), \
-             patch.object(service.socket, 'create_connection') as connect:
+        with patch.object(public_media, 'resolve_public_url', return_value=(public_media.urlsplit('https://image.test/a.png'), 443, '93.184.216.34')), \
+             patch.dict(public_media.state.ACTIVE_PROXY, {'enabled': False}), \
+             patch.object(public_media._TlsConnection, 'request') as request, \
+             patch.object(public_media._TlsConnection, 'getresponse', return_value='response'), \
+             patch.object(public_media.socket, 'create_connection') as connect:
             connection, _ = service.open_public_image('https://image.test/a.png', 10)
             connection._create_connection(('image.test', 443), 10)
             self.assertEqual(connect.call_args.args[0], ('93.184.216.34', 443))
@@ -59,7 +153,7 @@ class SearchImageTests(unittest.TestCase):
             calls.append(url)
             if len(calls) == 1:
                 return first
-            service.resolve_public_url(url)
+            public_media.resolve_public_url(url)
         with self.assertRaises(ValueError):
             service.read_search_image('https://public.test/image', open_image=open_image)
         self.assertEqual(calls, ['https://public.test/image', 'http://127.0.0.1/private'])
@@ -74,10 +168,10 @@ class SearchImageTests(unittest.TestCase):
         self.assertEqual(count, 4)
 
     def test_proxy_tunnels_only_to_validated_ip_and_never_adds_credentials(self):
-        with patch.object(service, 'resolve_public_url', return_value=(service.urlsplit('http://image.test/p.png'), 80, '93.184.216.34')), \
-             patch.dict(service.state.ACTIVE_PROXY, {'enabled': True, 'ip': '127.0.0.1', 'port': 7890, 'apikey': 'must-not-forward'}), \
-             patch.object(service.http.client.HTTPConnection, 'request') as request, \
-             patch.object(service.http.client.HTTPConnection, 'getresponse', return_value='response'):
+        with patch.object(public_media, 'resolve_public_url', return_value=(public_media.urlsplit('http://image.test/p.png'), 80, '93.184.216.34')), \
+             patch.dict(public_media.state.ACTIVE_PROXY, {'enabled': True, 'ip': '127.0.0.1', 'port': 7890, 'apikey': 'must-not-forward'}), \
+             patch.object(public_media.http.client.HTTPConnection, 'request') as request, \
+             patch.object(public_media.http.client.HTTPConnection, 'getresponse', return_value='response'):
             connection, _ = service.open_public_image('http://image.test/p.png', 10)
             self.assertEqual((connection.host, connection.port), ('127.0.0.1', 7890))
             self.assertEqual((connection._tunnel_host, connection._tunnel_port), ('93.184.216.34', 80))

@@ -4,7 +4,7 @@ import { prepareModelFileAttachments, googleFileAttachmentParts } from '../js/fe
 import { createVideoReferences } from '../js/features/execution/video-references.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createMediaPlan, createMediaPreparation, resolveSizeIntent } from '../js/features/model-api/index.js';
+import { createMediaPlan, createMediaPreparation, resolveSizeIntent, mediaRejection, videoParameterHint } from '../js/features/model-api/index.js';
 import { buildVideoSubmission, planGenerationInputs, videoParameters } from '../js/features/execution/media-input-plan.js';
 import { resolveProviderUrl, buildOpenAiVideoRequest } from '../js/features/execution/provider-request-utils.js';
 import { createImageRequestPlan } from '../js/features/execution/image-request-plan.js';
@@ -126,6 +126,26 @@ function submitVideo(modelId, protocolParams, inputs = {}) {
     return buildVideoSubmission({ model, provider: { id: 'p' }, inputs, prompt: '湖面',
         settings: { protocolParams } });
 }
+
+test('video errors identify only supported parameter names without echoing original input', () => {
+    const model = 'doubao-seedance-2-6-flash-261215';
+    assert.equal(submitVideo(model, { duration: '30' }).duration, 30);
+    assert.throws(() => submitVideo(model, { duration: '31' }), error => /时长/.test(videoParameterHint(error)));
+    for (const [error, expected] of [
+        [{ param: 'duration', message: 'private-frame.png data:image/png;base64,AA==' }, /时长/],
+        [{ message: 'The parameter `duration` specified in the request is not valid' }, /时长/],
+        [{ message: '视频时长超出范围' }, /时长/],
+        [{ param: 'ratio', message: 'Invalid ratio' }, /比例/],
+        [{ message: 'Invalid resolution' }, /分辨率/],
+        [{ message: 'Rate limit exceeded, try again in 30 seconds' }, /^$/],
+        [{ message: 'rate limit' }, /^$/]
+    ]) {
+        const failure = mediaRejection(JSON.stringify({ error }), 400, 'video');
+        assert.match(videoParameterHint(failure), expected);
+        assert.doesNotMatch(videoParameterHint(failure), /private-frame|data:image/);
+    }
+    assert.equal(videoParameterHint(new Error('private-frame.png')), '');
+});
 
 test('Muse JSON uses seconds, one image and only v2 video references', () => {
     const image = 'data:image/png;base64,AA==', video = 'https://media.invalid/a.mp4';

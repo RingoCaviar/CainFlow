@@ -27,7 +27,7 @@ import { renderProductRetouchBody } from './product-retouch-view.js';
 import { getCustomParamsInputPorts } from './types/custom-params.js';
 import { formatSystemPromptPreview } from './types/text-chat.js';
 import { getProtocol } from '../features/execution/protocols/index.js';
-import { describeVideoProtocolCard } from './video-protocol-card.js';
+import { describeVideoProtocolCard, videoTaskPresentation } from './video-protocol-card.js';
 
 function escapeHtml(value) {
     return String(value ?? '')
@@ -684,9 +684,7 @@ function renderVideoGenerateBody(id, restoreData, models, providers) {
     const doubaoWatermark = rd.doubaoWatermark === true;
     const doubaoSeed = rd.doubaoSeed === '' || rd.doubaoSeed === undefined || rd.doubaoSeed === null ? '' : String(rd.doubaoSeed);
     const isDoubaoProtocol = protocol === 'doubao-video';
-    const statusText = typeof rd.videoStatusText === 'string' && rd.videoStatusText.trim()
-        ? rd.videoStatusText.trim()
-        : '运行后显示视频结果';
+    const { text: statusText, state: statusState } = videoTaskPresentation(rd);
     const videoUrl = typeof rd.videoUrl === 'string' ? rd.videoUrl.trim() : '';
     const createHttpStatus = rd.videoCreateHttpStatus !== undefined && rd.videoCreateHttpStatus !== null
         ? String(rd.videoCreateHttpStatus).trim()
@@ -701,11 +699,6 @@ function renderVideoGenerateBody(id, restoreData, models, providers) {
         statusUpdateTime ? `<div><strong>状态更新时间：</strong>${escapeHtml(statusUpdateTime)}</div>` : '',
         enhancedPromptText ? `<div><strong>增强提示词：</strong>${escapeHtml(enhancedPromptText)}</div>` : ''
     ].filter(Boolean).join('');
-    const statusState = videoUrl
-        ? 'success'
-        : ((rd.videoStatus === 'processing' || rd.videoStatus === 'queued' || rd.videoStatus === 'submitted')
-            ? 'progress'
-            : 'idle');
     const doubaoDurationHint = escapeHtml(protocol === 'doubao-video'
         ? (String(selectedModel?.modelId || '').toLowerCase().includes('seedance-1-5-pro')
             ? '当前模型时长限制：4-12 秒'
@@ -841,7 +834,7 @@ function renderVideoGenerateBody(id, restoreData, models, providers) {
             <div class="node-video-section-actions">
                 <button type="button" class="save-btn-secondary" data-video-run-scope aria-controls="canvas-run-scope" aria-expanded="false" aria-haspopup="dialog">运行视频…</button>
                 <div role="group" aria-label="视频参数位置">
-                    <button type="button" class="save-btn-secondary" data-video-editor="normal" aria-controls="image-parameter-panel" aria-pressed="false">浮层编辑</button>
+                    <button type="button" class="save-btn-secondary" data-video-editor="normal" aria-controls="image-parameter-panel" aria-pressed="true">浮层编辑</button>
                     <button type="button" class="save-btn-secondary" data-video-editor="docked" aria-controls="image-parameter-panel" aria-pressed="false">停靠编辑</button>
                 </div>
             </div>
@@ -861,16 +854,18 @@ function renderVideoGenerateBody(id, restoreData, models, providers) {
                     下载视频
                 </button>
             </div>
-            <details class="node-video-recovery node-parameter-disclosure" id="${id}-video-recovery"${rd.videoId && !videoUrl ? ' open' : ''}>
+            <details class="node-video-recovery node-parameter-disclosure" id="${id}-video-recovery"${rd.videoId && (!videoUrl || statusState === 'interrupted') ? ' open' : ''}>
                 <summary>恢复任务</summary>
-                <div class="node-field">
-                    <label for="${id}-resume-video-id">任务 ID</label>
-                    <input type="text" id="${id}-resume-video-id" value="${escapeHtml(rd.videoId || '')}" placeholder="输入或粘贴任务 ID" />
+                <div class="node-video-recovery-controls">
+                    <div class="node-field">
+                        <label for="${id}-resume-video-id">任务 ID</label>
+                        <input type="text" id="${id}-resume-video-id" value="${escapeHtml(rd.videoId || '')}" placeholder="输入或粘贴任务 ID" />
+                    </div>
+                    <button type="button" class="save-btn-secondary video-node-action-btn" id="${id}-resume-video" ${rd.videoId ? '' : 'disabled'}>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3.16-6.84"/><polyline points="21 3 21 9 15 9"/></svg>
+                        恢复原任务
+                    </button>
                 </div>
-                <button type="button" class="save-btn-secondary video-node-action-btn" id="${id}-resume-video" ${rd.videoId ? '' : 'disabled'} style="width:100%;">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3.16-6.84"/><polyline points="21 3 21 9 15 9"/></svg>
-                    恢复进度
-                </button>
             </details>
             <div class="node-error-msg hidden" id="${id}-error"></div>
         </section>

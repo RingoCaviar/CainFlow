@@ -12,7 +12,11 @@ import { isOriginalFileUrl } from '../../workflow/file-import.js';
  * @returns {Promise<boolean>} 是否是视频文件
  */
 export async function blobLooksLikeVideo(blob) {
-    if (!blob || typeof blob.slice !== 'function') return false;
+    return Boolean(await detectVideoMime(blob));
+}
+
+export async function detectVideoMime(blob) {
+    if (!blob || typeof blob.slice !== 'function') return '';
     const headerBlob = blob.slice(0, 64);
     const buffer = await headerBlob.arrayBuffer();
     const bytes = new Uint8Array(buffer);
@@ -23,7 +27,7 @@ export async function blobLooksLikeVideo(blob) {
         bytes[5] === 0x74 &&
         bytes[6] === 0x79 &&
         bytes[7] === 0x70) {
-        return true;
+        return bytes[8] === 0x71 && bytes[9] === 0x74 ? 'video/quicktime' : 'video/mp4';
     }
 
     // WebM/MKV（EBML header）
@@ -32,7 +36,7 @@ export async function blobLooksLikeVideo(blob) {
         bytes[1] === 0x45 &&
         bytes[2] === 0xdf &&
         bytes[3] === 0xa3) {
-        return true;
+        return new TextDecoder().decode(bytes).includes('matroska') ? 'video/x-matroska' : 'video/webm';
     }
 
     // AVI（RIFF header with AVI ）
@@ -45,10 +49,10 @@ export async function blobLooksLikeVideo(blob) {
         bytes[9] === 0x56 &&
         bytes[10] === 0x49 &&
         bytes[11] === 0x20) {
-        return true;
+        return 'video/x-msvideo';
     }
 
-    return false;
+    return '';
 }
 
 /**

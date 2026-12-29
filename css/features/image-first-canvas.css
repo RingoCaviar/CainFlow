@@ -2373,7 +2373,7 @@ html:root #canvas-container .node.node-text .text-node-editor:not(:focus) { scro
     padding: 0 var(--parameter-inset) var(--parameter-inset); border-top: 0; gap: var(--parameter-spacing); background: transparent; flex-wrap: nowrap;
 }
 .image-parameter-panel.generation-parameters .image-parameter-footer-tools {
-    display: grid; grid-template-columns: fit-content(124px) minmax(0, 1fr) auto; gap: var(--parameter-spacing);
+    display: grid; grid-template-columns: fit-content(var(--output-summary-width, 124px)) minmax(0, 1fr) auto; gap: var(--parameter-spacing);
     flex: 1 1 0; container: parameter-entries / inline-size;
 }
 .image-parameter-panel.generation-parameters :is(.image-parameter-settings-entry, .image-parameter-model-entry) {
@@ -2809,13 +2809,116 @@ body .image-parameter-panel.has-image-peers .image-parameter-context {
 .image-parameter-panel .node-video-parameters .video-ratio-param-row:has(.video-size-param-toggle.hidden) {
     grid-template-columns: 1fr;
 }
-.image-parameter-panel .node-video-parameters .node-video-section-actions { flex-wrap: wrap; gap: 8px; }
-.image-parameter-panel .node-video-parameters .node-video-section-actions [aria-pressed=true] { color: var(--accent-primary); }
-.image-parameter-panel .node-video-section-actions [role="group"] {
+/* The same protocol fields move between the node, popover and dock. */
+.image-parameter-panel[data-node-type="VideoGenerate"] .image-parameter-footer-tools {
+    --output-summary-width: 154px;
+}
+.node-video-parameters :is(.node-video-output, .node-video-advanced) {
+    container-type: inline-size;
+    min-width: 0;
+}
+.node-video-output > .node-parameter-grid:not(:has(> .node-field:not(.hidden, [hidden]))) { display: none; }
+.node-video-output > .node-parameter-heading {
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--node-control-border);
+}
+.node-video-parameters :is(.node-video-output, .node-video-advanced) :is(.node-parameter-grid, .node-protocol-params) {
+    gap: 10px 12px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@container (width < 308px) {
+    .node-video-parameters :is(.node-video-output, .node-video-advanced) :is(.node-parameter-grid, .node-protocol-params) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+.node-video-parameters :is(.node-video-output, .node-video-advanced) .node-field { min-width: 0; }
+.node-video-parameters .node-video-output .node-field:has([data-image-size-choices]),
+.node-video-advanced .node-field-row:last-child:nth-child(odd),
+.node-video-advanced .node-field-row:only-of-type { grid-column: 1 / -1; }
+:is(#image-parameter-panel, #nodes-layer) .node-video-output .node-field .node-select {
     display: flex;
+    align-items: center;
     flex-wrap: wrap;
     gap: 6px;
+    width: 100%;
+    min-width: 0;
 }
-
-/* Keep video switches as legible as their inline counterparts on the softer panel. */
-.image-parameter-panel .node-video-parameters .toggle-switch { --node-control-border: var(--border-input); }
+:is(#image-parameter-panel, #nodes-layer) .node-video-output .node-field .node-select-trigger {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+}
+.node-video-output .node-select-trigger[hidden] { display: none; }
+.node-video-output .image-size-choices { flex: 1 1 auto; min-width: 0; }
+.node-video-output .image-size-choices button { flex: 1 0 auto; font-variant-numeric: tabular-nums; }
+:is(#image-parameter-panel, #nodes-layer) .node-video-output .node-field .image-size-choices:not(:empty) + .node-select-trigger {
+    flex: 0 1 auto;
+    max-width: 100%;
+}
+.node-video-output .image-size-choices button:is([data-value="16:9"], [data-value="9:16"], [data-value="1:1"])::before {
+    content: '';
+    display: inline-block;
+    vertical-align: middle;
+    width: 12px;
+    height: 12px;
+    margin: -2px 6px 0 0;
+    border: 1.5px solid currentColor;
+    border-radius: 2px;
+}
+.node-video-output .image-size-choices button[data-value="16:9"]::before { width: 16px; height: 9px; }
+.node-video-output .image-size-choices button[data-value="9:16"]::before { width: 9px; height: 16px; }
+@container (width < 308px) {
+    .node-video-output .image-size-choices button[data-value]::before { display: none; }
+    .node-video-output .image-size-choices button { padding-inline: 5px; }
+}
+.node-video-parameters .node-field-row:has(.toggle-switch) {
+    justify-content: space-between;
+    align-items: center;
+    min-height: var(--parameter-field-height, 32px);
+}
+.node-video-parameters .toggle-switch { --node-control-border: var(--border-input); }
+.node-video-parameters .node-video-task-section {
+    border-top: 1px solid var(--node-control-border);
+    padding-top: 10px;
+}
+.node-video-section-actions { flex-wrap: wrap; gap: 8px; }
+.node-video-section-actions [role="group"] {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 6px;
+    background: var(--parameter-control-fill);
+}
+:is(#image-parameter-panel, #nodes-layer) .node-video-section-actions [data-video-editor] {
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-secondary);
+}
+:is(#image-parameter-panel, #nodes-layer) .node-video-section-actions [aria-pressed="true"] {
+    color: var(--text-primary);
+    background: var(--parameter-surface);
+    box-shadow: 0 1px 3px var(--node-control-border);
+    font-weight: 600;
+}
+.node-video-recovery > summary { cursor: pointer; line-height: 28px; font-weight: 500; }
+.node-video-recovery-controls {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 6px;
+}
+.node-video-recovery-controls > .node-field { flex: 1 1 180px; min-width: 0; }
+.node-video-recovery-controls > button { flex: 0 0 116px; }
+:is(#image-parameter-panel, #nodes-layer) .node-video-recovery-controls .node-field input {
+    box-sizing: border-box;
+    height: var(--parameter-field-height, 32px);
+}
+.node-video-parameters .video-generation-status {
+    margin: 0;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    border: 0;
+    background: var(--parameter-control-fill);
+    border-radius: var(--parameter-field-radius);
+}

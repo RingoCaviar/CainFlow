@@ -1,6 +1,7 @@
 import { videoCases, setVideoParameters, checkVideoPreview, expectedWithPhoto,
     connectVideoFixtures, attachVideoReference, verifyPlayback, localReferences, exerciseReferences } from './fixtures/model-api/openlux-video.mjs';
 import { openParameters } from './helpers/image-first-integrated-fixture.mjs';
+import { flashModel, localOriginal, checkDurationRejection } from './fixtures/model-api/openlux-video.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
@@ -23,7 +24,7 @@ async function site(t, id, calls, fixture) {
         if (req.url === '/result.webm') {
             res.setHeader('Access-Control-Allow-Origin', '*');
             assert.equal(req.headers.authorization, undefined);
-            return res.writeHead(200, { 'content-type': 'video/webm' }).end(fixture.video);
+            return res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(fixture.video);
         }
         if (req.method === 'GET' && req.url.startsWith('/api/v3/')) {
             return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
@@ -31,6 +32,7 @@ async function site(t, id, calls, fixture) {
             }));
         }
         if (!authorized) return res.writeHead(401).end();
+        if (body && fixture.rejection) return res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify(fixture.rejection));
         if (body && fixture.disconnect) return req.socket.destroy();
         if (body && fixture.missingId) return res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
         if (req.url === '/v1/videos/' + id + '-task/content') {
@@ -47,6 +49,22 @@ async function site(t, id, calls, fixture) {
     return { id, name: 'Site ' + id, type: 'openai', endpoint: 'http://127.0.0.1:' + server.address().port,
         apikey: 'fixture-' + id };
 }
+
+test('Local reports rejected duration with an original image on the canvas', { timeout: 45000 }, async t => {
+    const calls = [];
+    const fixture = {};
+    const providers = [await site(t, 'a', calls, fixture)];
+    const models = [{ id: 'avideo', name: flashModel, modelId: flashModel, providerId: 'a', providerIds: ['a'],
+        taskType: 'video', providerModelId: 'local-a', protocolId: 'openlux-seedance', protocol: 'ark-video' }];
+    const nodes = [{ type: 'VideoGenerate', id: 'movie', prompt, x: 150, y: 100, apiConfigId: 'avideo', providerId: 'a' }];
+    const connections = [];
+    connectVideoFixtures(nodes, connections, 'openlux-seedance', 'image_1');
+    await withAppBrowser({ nodes, models, providers, connections, autoCheckUpdatesOnLoad: false }, async app => {
+        fixture.video = await makeVideo(app);
+        await checkDurationRejection(app, fixture, () => calls.findLast(c => c.body)?.body);
+    }, { initScript: localOriginal });
+    assert.equal(calls.filter(c => c.method === 'POST').length, 2);
+});
 
 async function makeVideo(app) {
     return Buffer.from(await app.evaluate(`(async () => {
@@ -119,6 +137,7 @@ test('queued video survives a local stop and restart, refreshes a failed downloa
     assert.ok(!(await app.evaluate(saved)).models.some(m => m.lastSuccess));
     fixture.expired = false;
     await reloadAppBrowser(app);
+    await app.waitFor('document.querySelector("#movie-video-recovery")?.open && document.querySelector("#movie-video-status").textContent.includes("恢复原任务")');
     await click('movie-resume-video');
     await app.waitFor(task + '.then(t => t?.publication === "completed")', 15000);
     const restored = await read();

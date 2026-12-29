@@ -418,11 +418,13 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             const aspectLabel = automaticLabel(settings.aspect);
             const durationLabel = String(settings.duration) === '-1' ? '自动时长'
                 : /^\d+$/.test(settings.duration) ? settings.duration + 's' : settings.duration;
-            const sizeSummary = view.player ? [aspectLabel === 'adaptive' ? '自适应' : aspectLabel, settings.resolution, durationLabel].filter(Boolean).join(' · ')
+            const sizeSummary = view.player ? [aspectLabel === 'adaptive' ? '自适应' : settings.aspect && aspectLabel, settings.resolution, durationLabel].filter(Boolean).join(' · ') || '输出设置'
                 : aspectLabel === '自动' && resolutionLabel === '自动' ? '尺寸 · 自动' : `${aspectLabel} · ${resolutionLabel}`;
             if (view.settingsEntry) {
                 setText(view.settingsEntry.querySelector('.image-parameter-entry-label'), sizeSummary);
-                view.settingsEntry.title = view.player ? `视频输出设置：${sizeSummary}` : `比例与分辨率：${sizeSummary}`;
+                view.settingsEntry.title = view.player
+                    ? (sizeSummary === '输出设置' ? '视频输出设置' : `视频输出设置：${sizeSummary}`)
+                    : `比例与分辨率：${sizeSummary}`;
                 view.settingsEntry.setAttribute('aria-label', view.settingsEntry.title);
             }
             for (const [group, button] of view.groupButtons || []) {
@@ -1337,7 +1339,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         modelEntry.replaceChildren(modelLabel);
         const settingsEntry = groupButtons.get('size');
         settingsEntry.className = 'image-parameter-settings-entry';
-        settingsEntry.dataset.compactLabel = '尺寸';
+        settingsEntry.dataset.compactLabel = video ? '输出' : '尺寸';
         const settingsLabel = documentRef.createElement('span');
         settingsLabel.className = 'image-parameter-entry-label';
         settingsLabel.textContent = '尺寸';
@@ -1364,11 +1366,12 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             form.append(status, task.querySelector('.node-video-download-field'), task.querySelector('.node-error-msg'));
             const recovery = task.querySelector('.node-video-recovery');
             const syncRecovery = () => {
-                if (recovery.open && !settingsPopup.matches(':popover-open')) form.append(recovery);
-                else if (!recovery.open) task.append(recovery);
+                if (recovery.open && !settingsPopup.matches(':popover-open') && recovery.parentElement !== form) form.append(recovery);
+                else if (!recovery.open && recovery.parentElement !== task) task.append(recovery);
             };
             syncRecovery();
             recovery.addEventListener('toggle', syncRecovery);
+            settingsPopup.addEventListener('toggle', syncRecovery);
             const view = { form, fragment: documentRef.createDocumentFragment(), sections, placeholder, result, countField,
                 groupButtons, settingsPopup, settingsEntry, footerTools, player, videoEditor: 'normal', group: null };
             const modes = task.querySelectorAll('[data-video-editor]');
