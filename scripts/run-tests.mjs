@@ -129,8 +129,8 @@ async function main() {
         const { runChooser } = await import('./test-console/chooser.mjs');
         return runChooser({ root, options, checksFor, commandsFor, prepare });
     }
-    const manifest = loadManifest(root);
     const changed = options.changed.length ? options.changed : changedFiles(root, options.base);
+    const manifest = loadManifest(root, options.mode === 'daily' && !options.changed.length ? { changed, base: options.base } : {});
     const plan = selectTests(manifest, { ...options, changed });
     const commands = commandsFor(plan, options);
     if (options.dryRun) { console.log(JSON.stringify({ ...plan, scope: options.changed.length ? 'explicit task paths' : 'Git working tree plus optional branch base', commands }, null, 2)); return; }

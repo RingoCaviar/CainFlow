@@ -91,6 +91,10 @@ node scripts/run-tests.mjs --mode full --report .scratch/full-regression/results
 
 `helperReferences` 只限定某个助手内部的可选源码引用。日常检查会在测试及其引用的其他助手中查找 `when`，并用 `entry` 核对测试文件名及正文。例如自动保存等待和重载使用的存储模块会选中调用这些操作的测试。直接引用、清单中的 `sources`、影响规则和助手文件本身的改动仍独立生效。新增间接调用时同步验证选测结果。全量收录不受这些条件影响。
 
+日常检查会比对 `js/services/api-client.js` 的 Git 版本、暂存区和工作区。只有确认改动仅给 `PRIVATE_LOG_FIELDS` 增加可识别的脱敏字段时，才会减少由 `tests/helpers/app-browser.mjs` 记录失败详情带出的浏览器测试。启动恢复、日志面板、失败诊断、请求预览和敏感内容遮盖始终保留。其他改动选中的用例照常合并。
+
+改了请求逻辑、删除字段、修改公共助手、指定 `--base` 或无法确认差异时，仍使用原来的关联范围。要手动恢复宽范围，可用 `--changed js/services/api-client.js`，并为本轮其他改动逐个追加 `--changed`。自选和全量不受影响。
+
 | 层级 | 执行内容 | 日常选择 |
 | --- | --- | --- |
 | 基础检查 | Git 差异空白检查、改动文件的语法检查 | 按当前改动执行 |

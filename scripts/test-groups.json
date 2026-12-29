@@ -19,6 +19,13 @@
   "helperReferences": [
     {
       "helper": "tests/helpers/app-browser.mjs",
+      "sources": ["js/services/api-client.js"],
+      "logFieldAdditionsOnly": true,
+      "entry": "\\blog\\b|authorization|getDiagnostics|error[-_.]?message|失败|重试",
+      "when": "\\bstep\\b|failOnRequests|\\bdiagnostics\\b|sanitiz|redact|log[-_.]?(panel|entry|detail|drawer)|request[-_.]?preview|preview[-_.]?request|error[-_.]?(modal|detail)|failure[-_.]?(indicator|message|text)|请求参数|脱敏|日志|密钥|授权|\\b(?:logs|sensitive)\\b|请求预览|错误详情|node-execution-failure|context-menu-controller|import\\s*\\*"
+    },
+    {
+      "helper": "tests/helpers/app-browser.mjs",
       "sources": ["js/app/bootstrap.js", "js/services/storage-documents.js"],
       "when": "waitForAutosave|reloadAppBrowser|workflowWrites|beforeunload|import\\s*\\*",
       "entry": "autosave|storage|reload|Page[.]navigate|startup|migration|recovery|persistence|saveWorkflow"
@@ -62,6 +69,10 @@
     {"pattern": "^css/themes(?:/[^/]+)?\\.css$", "tests": ["tests/theme-color-audit-browser.test.mjs", "tests/theme-live-color-audit-browser.test.mjs", "tests/menu-dialog-theme-visual.test.mjs", "tests/settings-theme-visual.test.mjs", "tests/prompt-agent-result-preview-theme-browser.test.mjs", "tests/prompt-agent-compact-controls-app-browser.test.mjs", "tests/node-parameter-style-matrix-browser.test.mjs", "tests/image-prompt-source-layout-theme-browser.test.mjs"]},
     {"pattern": "^tests/visual-baselines/menu-dialog-theme-surface/", "tests": ["tests/menu-dialog-theme-visual.test.mjs"]},
     {"pattern": "^tests/visual-baselines/settings-theme-surface/", "tests": ["tests/settings-theme-visual.test.mjs"]},
+    {
+      "pattern": "^js/services/api-client\\.js$",
+      "tests": ["tests/api-client-detail-sanitization.test.mjs", "tests/startup-reload-app-browser.test.mjs", "tests/log-panel-policy.test.mjs", "tests/log-panel-app-browser.test.mjs", "tests/browser-operation-diagnostics.test.mjs", "tests/video-request-preview.test.mjs", "tests/execution-visuals-app-browser.test.mjs", "tests/provider-video-app-browser.test.mjs", "tests/web-video-browser.test.mjs", "tests/web-chat-browser.test.mjs", "tests/web-image-browser.test.mjs"]
+    },
     {
       "pattern": "^scripts/(full-timing\\.(mjs|html)|timing-reporter\\.mjs|timing_unittest\\.py|test-(plan\\.mjs|groups\\.json)|run-(tests|browser-tests)\\.mjs|check-(daily|full)\\.ps1)$|^tests/(.*\\.test\\.mjs|.*test_[^/]+\\.py)$",
       "tests": ["tests/test-plan.test.mjs"]

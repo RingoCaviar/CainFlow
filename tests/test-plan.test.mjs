@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, utimesSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { testWorkspace as tmpdir } from '../scripts/test-workspace.mjs';
 import { join, resolve, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -251,6 +251,95 @@ test('theme and winter matrices follow their source changes and explicit full gr
         assert.ok(selectTests(manifest, { mode: 'full', groups: [group] }).phases.browser.includes(file), file);
         assert.ok(selectTests(manifest, { changed: [path] }).phases.browser.includes(file), path);
     }
+});
+
+test('only verified additions to private log fields may defer the browser diagnostics import', t => {
+    const dir = mkdtempSync(join(tmpdir(), 'log-selection-'));
+    t.after(() => removeTestDirectory(dir));
+    const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' });
+    for (const path of ['scripts', 'tests/helpers', 'js/services']) mkdirSync(join(dir, path), { recursive: true });
+    const write = (file, text) => writeFileSync(join(dir, file), text);
+    const api = 'js/services/api-client.js';
+    const helper = 'tests/helpers/app-browser.mjs';
+    const before = 'const PRIVATE_LOG_FIELDS = /^(?:prompt|enhanced[_-]?prompt|inline_?data|(?:image|video)s?)$/i;\n';
+    const after = before.replace('enhanced', '(?:enhanced|negative)').replace('(?:image', 'image_tail|(?:image');
+    write(api, before);
+    for (const path of [helper, 'tests/helpers/browser-theme-fixture.mjs', 'tests/helpers/test-process.mjs']) {
+        write(path, readFileSync(join(root, path)));
+    }
+    write('tests/helpers/other.mjs', "import './app-browser.mjs'; import '../../js/services/api-client.js';");
+    const registration = JSON.parse(readFileSync(join(root, 'scripts/test-groups.json'), 'utf8'));
+    const testPath = name => 'tests/' + name + '.test.mjs';
+    const tests = {};
+    const add = (name, extra = '', sources = []) => {
+        write(testPath(name), "import './helpers/app-browser.mjs';\n" + extra);
+        tests[testPath(name)] = { tier: 'browser', groups: ['ui'], sources };
+    };
+    add('layout');
+    add('direct', "import '../js/services/api-client.js';");
+    add('nested', "import './helpers/other.mjs';");
+    add('registered', '', [api]);
+    add('explicit');
+    add('step-user', "await app.step('submit', run);");
+    add('mixed', '', ['js/media.js']);
+    add('not-browser');
+    tests[testPath('not-browser')].tier = 'integration';
+    const rules = registration.rules.filter(rule => new RegExp(rule.pattern).test(api) && rule.tests);
+    for (const rule of rules) for (const path of rule.tests) {
+        tests[path] = { tier: 'browser', groups: ['ui'] };
+        write(path, "import './helpers/app-browser.mjs';");
+    }
+    rules.push({ pattern: '^js/services/api-client\\.js$', tests: [testPath('explicit')] });
+    write('scripts/test-groups.json', JSON.stringify({ tests, groups: ['ui'], rules,
+        helperReferences: registration.helperReferences }));
+    git('init');
+    git('add', '.');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'base');
+
+    const plan = (changed = [api], base) => selectTests(loadManifest(dir, { changed, base }), { changed });
+    const broad = selectTests(loadManifest(dir), { changed: [api] });
+    const layout = testPath('layout');
+    assert.deepEqual(broad.phases.integration, [testPath('not-browser')]);
+    assert.ok(broad.phases.browser.includes(layout));
+    write(api, after);
+    const narrow = plan();
+    assert.deepEqual(narrow.phases.integration, broad.phases.integration);
+    assert.deepEqual(narrow.phases.browser, broad.phases.browser.filter(file => ![layout, testPath('mixed')].includes(file)));
+    for (const name of ['direct', 'nested', 'registered', 'explicit', 'step-user', 'api-client-detail-sanitization',
+        'startup-reload-app-browser', 'log-panel-app-browser', 'browser-operation-diagnostics', 'video-request-preview',
+        'provider-video-app-browser', 'web-video-browser']) {
+        assert.ok(narrow.phases.browser.includes(testPath(name)), 'missing ' + name);
+    }
+    assert.ok(plan([api, layout]).phases.browser.includes(layout));
+    assert.ok(plan([api, 'js/media.js']).phases.browser.includes(testPath('mixed')));
+    assert.deepEqual(plan([api, 'js/unknown.js']).uncovered, ['js/unknown.js']);
+    for (const changed of [[helper], [api, helper]]) assert.ok(plan(changed).phases.browser.includes(layout));
+    assert.deepEqual(plan([api], 'HEAD'), broad);
+    const original = readFileSync(join(dir, helper), 'utf8');
+    write(helper, original.replace('{ sanitizeDetails }', '{ sanitizeDetails, request }'));
+    assert.deepEqual(plan(), broad);
+    write(helper, original);
+    assert.deepEqual(selectTests(loadManifest(dir, { changed: [api] }), { mode: 'full' }).phases,
+        selectTests(loadManifest(dir), { mode: 'full' }).phases);
+    assert.deepEqual(selectTests(loadManifest(dir, { changed: [api] }), { mode: 'custom', changed: [layout] }).phases.browser, [layout]);
+
+    for (const source of [before, after.replace('prompt|', ''), after.replace('image_tail', 'image.*'),
+        after.replace('image|video', 'audio|video'), before + 'fetch(url);', after + 'retry(request);']) {
+        write(api, source);
+        assert.deepEqual(plan(), broad);
+    }
+    write(api, after + 'authorize(request);');
+    git('add', api);
+    write(api, after);
+    assert.deepEqual(plan(), broad, 'do not hide staged behavior changes');
+    git('add', api);
+    assert.deepEqual(plan(), narrow);
+    git('mv', api, 'js/services/renamed.js');
+    const renamed = plan(changedFiles(dir));
+    assert.deepEqual(renamed.phases, broad.phases);
+    assert.deepEqual(renamed.uncovered, ['js/services/renamed.js']);
+    rmSync(join(dir, 'js/services/renamed.js'));
+    assert.deepEqual(plan(), broad);
 });
 
 test('optional autosave references retain reload callers and shared storage coverage on both runtimes', () => {

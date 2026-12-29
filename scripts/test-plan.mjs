@@ -30,6 +30,10 @@ export function validateManifest(manifest, discovered) {
     for (const rule of manifest.helperReferences || []) {
         if (!rule.helper?.startsWith('tests/helpers/') || !Array.isArray(rule.sources) || !rule.sources.length
             || rule.sources.some(source => !source.startsWith('js/')) || !rule.when) throw new Error('Invalid helper reference');
+        if (rule.sources.includes(apiClient) || rule.logFieldAdditionsOnly !== undefined) {
+            if (rule.logFieldAdditionsOnly !== true || rule.helper !== appBrowser || rule.sources.length !== 1
+                || rule.sources[0] !== apiClient) throw new Error('Invalid log field helper reference');
+        }
         new RegExp(rule.when, 'i');
         if (rule.entry) new RegExp(rule.entry, 'i');
     }
@@ -99,27 +103,75 @@ export function selectTests(manifest, { mode = 'daily', changed = [], groups = [
 
 const normalizePath = path => path.replaceAll('\\', '/').replace(/^\.\//, '');
 
-export function loadManifest(root) {
+const apiClient = 'js/services/api-client.js';
+const appBrowser = 'tests/helpers/app-browser.mjs';
+
+// Accept only extra literal field names or extra prompt prefixes. Preserve every
+// other alternative (including the nested media pattern) and the whole module.
+function logFields(source) {
+    const declaration = /^const PRIVATE_LOG_FIELDS = \/\^\(\?:(.+)\)\$\/i;$/gm;
+    const matches = [...source.matchAll(declaration)];
+    if (matches.length !== 1) return null;
+    const [line, body] = matches[0];
+    const fields = body.replace(/\(\?:([a-z]+(?:\|[a-z]+)+)\)\[_-\]\?prompt/g,
+        (_, prefixes) => prefixes.split('|').map(prefix => prefix + '[_-]?prompt').join('|'));
+    // Never split nested alternatives. Only the flat list before them may grow.
+    const flat = (fields + '|').match(/^(?:(?:inline_\?data|[a-zA-Z][\w-]*(?:\[_-\]\?prompt)?)\|)+/);
+    if (!flat) return null;
+    return { rest: source.replace(line, () => fields.slice(flat[0].length)), fields: flat[0].slice(0, -1).split('|') };
+}
+
+function onlyAddedLogFields(root) {
+    try {
+        const git = ref => execFileSync('git', ['show', ref + ':' + apiClient], {
+            cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']
+        }).replaceAll('\r\n', '\n');
+        const head = git('HEAD');
+        const staged = git('');
+        const current = readFileSync(join(root, apiClient), 'utf8').replaceAll('\r\n', '\n');
+        if (staged !== head && staged !== current) return false;
+        // A future helper that also invokes the client needs a fresh review.
+        const imports = readFileSync(join(root, appBrowser), 'utf8').split(/\r?\n/).filter(line => line.includes('api-client'));
+        if (imports.length !== 1 || imports[0] !== "import { sanitizeDetails } from '../../js/services/api-client.js';") return false;
+        const before = logFields(head);
+        const after = logFields(current);
+        if (!before || !after || before.rest !== after.rest || before.fields.length >= after.fields.length) return false;
+        let i = 0;
+        for (const field of after.fields) {
+            if (field === before.fields[i]) i++;
+            else if (!/^[a-zA-Z][\w-]*(?:\[_-\]\?prompt)?$/.test(field)) return false;
+        }
+        return i === before.fields.length;
+    } catch {
+        return false; // Missing history, unresolved index, deletion or rename.
+    }
+}
+
+export function loadManifest(root, { changed = [], base } = {}) {
     const manifest = JSON.parse(readFileSync(join(root, 'scripts/test-groups.json'), 'utf8'));
     validateManifest(manifest, discoverTests(root));
     const contents = new Map();
+    const narrow = !base && changed.includes(apiClient) && !changed.includes(appBrowser) && onlyAddedLogFields(root);
     const references = (manifest.helperReferences || []).map(rule => ({
         ...rule, pattern: new RegExp(rule.when, 'i'), entryPattern: rule.entry && new RegExp(rule.entry, 'i')
     }));
+    const regular = references.filter(rule => !rule.logFieldAdditionsOnly);
     for (const [path, entry] of Object.entries(manifest.tests)) {
         if (entry.inferSources === false) {
             entry.sources = (entry.sources || []).map(normalizePath);
             continue;
         }
         const seen = new Set();
-        const inferred = collectTestSources(root, path, contents, seen, references);
+        const active = narrow && entry.tier === 'browser' ? references : regular;
+        const inferred = collectTestSources(root, path, contents, seen, active);
         // Only defer the edge inside the named helper. A direct import anywhere
         // else, explicit source or impact rule always wins, regardless of order.
-        for (const { helper, pattern, entryPattern, sources } of references) {
-            if (seen.has(helper) && (entryPattern?.test(path) || entryPattern?.test(contents.get(path))
-                || [...seen].some(file => file !== helper && pattern.test(contents.get(file))))) {
-                inferred.push(...sources);
-            }
+        for (const { helper, pattern, entryPattern, sources, logFieldAdditionsOnly } of active) {
+            if (!seen.has(helper)) continue;
+            const matchEntry = entryPattern?.test(contents.get(path)) || (!logFieldAdditionsOnly && entryPattern?.test(path));
+            const used = [...seen].some(file => file !== helper && (pattern.test(contents.get(file))
+                || (logFieldAdditionsOnly && !contents.get(file))));
+            if (matchEntry || used) inferred.push(...sources);
         }
         entry.sources = [...new Set([...(entry.sources || []).map(normalizePath), ...inferred])];
     }

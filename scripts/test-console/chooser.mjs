@@ -8,8 +8,8 @@ import { serveDashboard } from './server.mjs';
 import { buildSummary, redact } from './summary.mjs';
 
 function readCatalog({ root, options, checksFor }) {
-    const manifest = loadManifest(root);
     const changed = changedFiles(root);
+    const manifest = loadManifest(root, { changed });
     const plans = {};
     for (const mode of ['daily', 'full', 'custom']) {
         const plan = mode === 'custom'
