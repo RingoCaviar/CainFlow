@@ -256,8 +256,11 @@ test('theme and winter matrices follow their source changes and explicit full gr
 test('optional autosave references retain reload callers and shared storage coverage on both runtimes', () => {
     const manifest = loadManifest(root);
     const browser = path => selectTests(manifest, { changed: [path] }).phases.browser;
-    const unrelated = 'tests/text-node-ux-app-browser.test.mjs';
+    const unrelated = 'tests/camera-slider-endpoints-app-browser.test.mjs';
     assert.ok(browser('tests/helpers/app-browser.mjs').includes(unrelated));
+    const direct = 'tests/text-node-ux-app-browser.test.mjs';
+    assert.ok(browser('js/app/bootstrap.js').includes(direct));
+    assert.ok(!browser('js/services/storage-documents.js').includes(direct));
     for (const source of ['js/services/storage-documents.js', 'js/app/bootstrap.js']) {
         const selected = browser(source);
         assert.ok(!selected.includes(unrelated));
