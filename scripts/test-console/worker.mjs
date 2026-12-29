@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { redact } from './summary.mjs';
+import { diagnostic, redact } from './summary.mjs';
 
 function argumentsFor(command, item) {
     if (!command.files) return command.args;
@@ -57,7 +57,7 @@ export function runFile(root, command, item, signal, notify, output = process) {
                 if (typeof record?.name === 'string' && typeof record.ms === 'number') {
                     const { name, kind, status, ms, location, error } = record;
                     item.cases.push({ name: redact(name), kind, status, ms, location: redact(location),
-                        error: redact(error).slice(0, 1400) });
+                        error: item.tier === 'python' ? diagnostic(error) : redact(error) });
                     if (item.current === redact(name)) item.current = '';
                     return notify();
                 }
@@ -70,7 +70,7 @@ export function runFile(root, command, item, signal, notify, output = process) {
             item.signal = exitSignal;
             item.status = interrupted ? 'interrupted' : !spawnError && exitCode === 0 ? 'passed' : 'failed';
             if (item.status === 'failed' && !item.cases.some(record => record.error)) {
-                item.error = redact(spawnError || tail.trim() || exitSignal || '没有错误输出').slice(-1600);
+                item.error = diagnostic(spawnError || tail.trim() || exitSignal || '没有错误输出');
             }
             item.ms = Date.now() - item.start;
             resolve();

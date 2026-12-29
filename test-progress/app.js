@@ -29,7 +29,7 @@ function choose(item) {
     selected = item.name;
     renderList();
     renderDetail();
-    if (matchMedia('(max-width:880px)').matches) document.querySelector('aside').scrollIntoView({ block: 'nearest' });
+    if (matchMedia('(max-width:880px)').matches) document.querySelector('#monitor aside').scrollIntoView({ block: 'nearest' });
 }
 
 function timeline() {
@@ -156,6 +156,14 @@ function updateTime() {
 }
 
 function controls() {
+    const planning = Boolean(state?.catalog);
+    for (const button of document.querySelectorAll('.exit')) {
+        button.hidden = !state?.round || !(planning || done());
+        button.disabled = !connected || busy;
+    }
+    $('another').hidden = !state?.round || !done();
+    $('another').disabled = $('refreshPlan').disabled = !connected || busy;
+    if (planning) picker.update();
     const resume = ['paused', 'pausing'].includes(state?.status);
     const canControl = connected && !busy && !done() && state?.status !== 'stopping';
     $('pause').disabled = $('stop').disabled = !canControl;
@@ -171,7 +179,7 @@ function render() {
     const counts = Object.fromEntries(Object.keys(states).map(key => [key, byStatus(key).length]));
     const total = state.items.length, completed = counts.passed + counts.failed;
     const percent = total ? (100 * completed / total).toFixed(1) : 0;
-    $('title').textContent = state.mode === 'full' ? '全量回归' : '日常检查';
+    $('title').textContent = { full: '全量回归', daily: '日常测试', custom: '自选测试' }[state.mode];
     $('revision').textContent = state.revision;
     const current = byStatus('running');
     const error = counts.failed || state.problem || state.uncovered.length;
@@ -238,21 +246,30 @@ for (const key of ['all', 'running', 'failed', 'pending', 'interrupted', 'passed
 $('follow').onclick = () => { selected = null; lastDetail = ''; renderDetail(); };
 $('search').oninput = $('tier').onchange = () => { if (state) { $('rows').scrollTop = 0; renderList(); } };
 $('range').onchange = updateTime;
-async function send(action) {
+async function send(action, data = {}) {
+    if (busy || !connected) return;
     busy = true;
     controls();
     try {
-        const result = await fetch(action, { method: 'POST', headers: { 'X-CainFlow': 'test' } });
-        if (!result.ok) throw Error('状态已变化，请核对最新进度');
+        const result = await fetch(action, { method: 'POST', headers: { 'X-CainFlow': 'test' },
+            body: JSON.stringify({ ...data, round: state.round }) });
+        if (!result.ok) throw Error((await result.text()) || '状态已变化，请核对最新进度');
+        if (action === 'exit') shutdown();
     } catch (error) {
+        if (state.catalog) {
+            $('coverage').hidden = false;
+            $('coverage').textContent = error.message;
+            return;
+        }
         $('notice').hidden = false;
         $('notice').textContent = '操作未确认，请检查本机服务。';
-    } finally { busy = false; controls(); }
+    } finally { busy = false; if (connected) controls(); }
 }
 $('pause').onclick = () => send(state.status === 'running' ? 'pause' : 'resume');
 $('stop').onclick = () => { $('confirm').returnValue = ''; $('confirm').showModal(); };
 $('confirm').onclose = () => { if ($('confirm').returnValue === 'stop') send('stop'); };
 function preview() {
+    $('summaryTitle').textContent = '测试摘要';
     $('text').value = state.summary;
     if (!$('summary').open) $('summary').showModal();
 }
@@ -269,18 +286,56 @@ async function copy() {
 }
 $('copy').onclick = $('copyAgain').onclick = copy;
 $('preview').onclick = preview;
+const picker = createPicker();
+for (const button of document.querySelectorAll('.exit')) button.onclick = () => send('exit');
+$('another').onclick = $('refreshPlan').onclick = () => send('choose');
 const events = new EventSource('events');
+function shutdown() {
+    events.close();
+    connected = false;
+    controls();
+    $('another').hidden = true;
+    for (const button of document.querySelectorAll('.exit')) button.hidden = true;
+    $('connection').textContent = done() ? '结果已保留' : '服务已退出';
+    $('connection').className = '';
+    $('planner').hidden = true;
+    $('disconnected').hidden = done();
+    $('monitor').hidden = !done();
+    if (!done()) document.title = '测试服务已退出';
+}
+events.addEventListener('shutdown', shutdown);
 events.onmessage = event => {
     const { updates, ...next } = JSON.parse(event.data);
     if (updates) {
         next.items = state.items;
         for (const [index, row] of updates) Object.assign(next.items[index], row);
     }
+    const changed = state?.round !== next.round;
     state = next;
-    if (done()) $('range').value = '0';
     connected = true;
+    $('planner').hidden = !state.catalog;
+    $('monitor').hidden = !!state.catalog;
+    if (changed) {
+        selected = null;
+        filter = 'all';
+        lastDetail = '';
+        rows.clear();
+        $('tracks').dataset.key = '';
+        $('search').value = $('tier').value = $('feedback').textContent = '';
+        $('range').value = '180';
+        $('rows').scrollTop = 0;
+        $('summary').close();
+        $('confirm').close();
+        window.scrollTo(0, 0);
+    }
+    if (state.catalog) {
+        if (changed) picker.load(state.catalog);
+        controls();
+        return;
+    }
+    if (done()) $('range').value = '0';
     render();
-    if (done()) events.close();
+    if (done() && !state.round) events.close();
 };
 events.onerror = () => { connected = false; controls(); };
-setInterval(() => { if (connected && !done()) updateTime(); }, 500);
+setInterval(() => { if (connected && !state.catalog && !done()) updateTime(); }, 500);

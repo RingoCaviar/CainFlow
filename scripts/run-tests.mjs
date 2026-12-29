@@ -14,6 +14,7 @@ export function parseOptions(args) {
     for (let i = 0; i < args.length; i++) {
         const option = args[i];
         if (option === '--dry-run') { options.dryRun = true; continue; }
+        if (option === '--choose') { options.choose = true; continue; }
         if (option === '--no-dashboard') { options.dashboard = false; continue; }
         if (option === '--no-open') { options.dashboard = true; options.noOpen = true; continue; }
         if (option === '--help') { options.help = true; continue; }
@@ -29,10 +30,15 @@ export function parseOptions(args) {
         if (!/^[1-9]\d*$/.test(String(options[key]))) throw new Error(`${key} must be a positive integer`);
     }
     if (options.base && options.changed.length) throw new Error('Use --base or explicit --changed paths, not both');
+    if (options.choose && (options.dryRun || options.dashboard === false || options.releaseTag || options.base
+        || options.changed.length || options.groups.length || options.reportPath || args.includes('--mode'))) {
+        throw new Error('--choose only accepts --no-open, --python and concurrency options');
+    }
+    if (options.mode === 'custom' && (!options.changed.length || options.releaseTag)) throw new Error('Use --mode custom with --changed TEST_FILE');
     return options;
 }
 
-export function commandsFor(plan, options, repoRoot = root) {
+function checksFor(plan, options, repoRoot = root) {
     const commands = [{ label: 'Working tree whitespace', command: 'git', args: ['diff', '--check'] },
         { label: 'Staged whitespace', command: 'git', args: ['diff', '--cached', '--check'] }];
     if (options.base) commands.push({ label: 'Branch whitespace', command: 'git', args: ['diff', '--check', `${options.base}...HEAD`] });
@@ -45,6 +51,11 @@ export function commandsFor(plan, options, repoRoot = root) {
     } else if (pythonFiles.length) {
         commands.push({ label: 'Python compile', command: options.python, args: ['-m', 'py_compile', ...pythonFiles] });
     }
+    return commands;
+}
+
+export function commandsFor(plan, options, repoRoot = root) {
+    const commands = checksFor(plan, options, repoRoot);
     for (const tier of ['fast', 'integration', 'browser']) {
         const files = plan.phases[tier];
         if (tier === 'browser') {
@@ -110,8 +121,13 @@ async function main() {
     const options = parseOptions(process.argv.slice(2));
     if (options.help) {
         console.log('--no-dashboard: terminal only. --no-open: serve the dashboard without opening the browser.');
+        console.log('--choose: choose tests in the browser. --mode custom --changed TEST_FILE: repeat for exact files.');
         console.log('Usage: node scripts/run-tests.mjs --mode daily|full [--base REF] [--group NAME] [--changed PATH] [--report PATH] [--dry-run]\nDaily selects related tests. Full runs the default regression suite. Repeat --group to add coverage.\n--changed explicitly replaces Git detection; list every task change.\nDefaults: --fast-concurrency 4 --browser-concurrency 2. --python selects the backend interpreter.\nSee docs/testing.md and scripts/test-groups.json.');
         return;
+    }
+    if (options.choose) {
+        const { runChooser } = await import('./test-console/chooser.mjs');
+        return runChooser({ root, options, checksFor, commandsFor, prepare });
     }
     const manifest = loadManifest(root);
     const changed = options.changed.length ? options.changed : changedFiles(root, options.base);
@@ -124,8 +140,16 @@ async function main() {
         console.error(`Missing test coverage for:\n${plan.uncovered.join('\n')}\nAdd or update a related test and register its source or impact rule in scripts/test-groups.json.`);
         if (plan.suggestedGroups.length) console.error(`Groups to inspect for related tests: ${plan.suggestedGroups.join(', ')}`);
     }
-    const workspace = testWorkspace();
     const live = !options.releaseTag && (options.dashboard ?? !(process.env.CI || process.env.NODE_TEST_CONTEXT || process.env.CAINFLOW_TEST_CHILD));
+    const config = prepare(plan, commands, options, live);
+    const exitCode = live
+        ? await (await import('./test-console/runner.mjs')).runDashboard(config)
+        : executeCommands(commands, spawnSync, console, config);
+    process.exitCode = exitCode || (config.incomplete || plan.uncovered.length ? 1 : 0);
+}
+
+export function prepare(plan, commands, options, live) {
+    const workspace = testWorkspace();
     const finishTiming = plan.effectiveMode === 'full'
         ? startTiming(commands, workspace, resolve(root, '.scratch'), options.releaseTag, tag => {
             if (existsSync(resolve(root, '.scratch/release-reports', tag, 'events.json'))) updateReport([tag, 'render']);
@@ -143,10 +167,7 @@ async function main() {
         }
         saveReport(summary);
     } };
-    const exitCode = live
-        ? await (await import('./test-console/runner.mjs')).runDashboard({ root, commands, plan, options, ...callbacks })
-        : executeCommands(commands, spawnSync, console, callbacks);
-    process.exitCode = exitCode || (incomplete || plan.uncovered.length ? 1 : 0);
+    return { root, commands, plan, options, ...callbacks, get incomplete() { return incomplete; } };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {

@@ -8,7 +8,7 @@ import { buildSummary, redact } from './summary.mjs';
 import { serveDashboard } from './server.mjs';
 import { runFile } from './worker.mjs';
 
-function revision(root, plan) {
+export function revision(root, plan) {
     try {
         return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
             + (plan.changed.length ? ' · 含指定或变更范围' : '');
@@ -130,6 +130,16 @@ export function createQueue({ root, commands, plan, options, onProgress, onCompl
     return { state, control, run };
 }
 
+export function saveResult(root, state) {
+    const dir = join(root, '.scratch/test-console');
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, 'latest.txt');
+    writeFileSync(path, state.summary);
+    const failed = state.items.filter(item => item.status === 'failed' && item.tier !== 'checks').map(item => item.name);
+    writeFileSync(join(dir, 'latest.json'), JSON.stringify({ failed, end: state.end, mode: state.mode }));
+    console.log(state.summary.split('\n').slice(0, 2).join('\n') + '\nAI 摘要 ' + path);
+}
+
 export async function runDashboard(config) {
     const queue = createQueue(config, () => server.notify());
     const server = await serveDashboard(() => ({ ...queue.state, summary: queue.state.summary ?? buildSummary(queue.state) }), queue.control);
@@ -140,11 +150,7 @@ export async function runDashboard(config) {
     process.on('SIGTERM', stop);
     try {
         const code = await queue.run();
-        const dir = join(config.root, '.scratch/test-console');
-        mkdirSync(dir, { recursive: true });
-        const path = join(dir, 'latest.txt');
-        writeFileSync(path, queue.state.summary);
-        console.log(queue.state.summary.split('\n').slice(0, 2).join('\n') + '\nAI 摘要 ' + path);
+        saveResult(config.root, queue.state);
         // Very short runs can finish while the default browser is still opening.
         if (!config.options.noOpen) await Promise.race([
             server.ready, delay(Math.max(0, 6000 - (Date.now() - queue.state.start)), undefined, { ref: false })

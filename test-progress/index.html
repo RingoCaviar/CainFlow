@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>测试控制台 · CainFlow</title>
 <link rel="stylesheet" href="style.css">
+<script defer src="chooser.js"></script>
 <script defer src="app.js"></script>
 </head>
 <body>
@@ -13,10 +14,57 @@
   <b>CainFlow</b><span class="divider">/</span>测试控制台
   <small id="revision"></small><span id="connection" role="status">正在连接本机服务</span>
 </header>
-<main>
+<main id="disconnected" hidden>
+  <div class="controls"><h1>测试服务已退出</h1></div>
+  <p>可以关闭此页。再次测试时，请从脚本菜单选择「8. 测试」。</p>
+</main>
+<main id="planner" hidden>
+  <div class="controls">
+    <h1>选择测试</h1>
+    <button class="link" id="refreshPlan"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M17 9a7 7 0 1 0-1 5M17 3v6h-6"/></svg>刷新清单</button>
+    <button class="link exit">退出服务</button>
+  </div>
+  <div class="modeLine">
+    <div id="modes" role="group" aria-label="测试范围">
+      <button data-mode="daily">日常测试</button><button data-mode="full">全量测试</button><button data-mode="custom">自选测试</button>
+    </div>
+    <span id="modeHint"></span>
+    <button class="link" id="lastFailed" hidden></button>
+  </div>
+  <div class="split">
+    <section id="inventory" aria-label="可选测试文件">
+      <div class="lookup">
+        <label class="search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/></svg>
+          <input id="query" type="search" placeholder="搜索测试文件或分组" aria-label="搜索测试文件或分组">
+        </label>
+        <select id="stage" aria-label="按阶段筛选"><option value="">全部阶段</option></select>
+        <select id="group" aria-label="按分组筛选"><option value="">全部分组</option></select>
+      </div>
+      <div class="bulk">
+        <label><input type="checkbox" id="allVisible">全选筛选结果 <span id="matches"></span></label>
+        <label><input type="checkbox" id="onlyPicked">只看已选</label>
+        <button class="link" id="clearChoice">清空</button>
+      </div>
+      <div id="files"></div>
+    </section>
+    <aside id="plan">
+      <div class="line"><h2>本次计划</h2><strong id="planTotal" aria-live="polite"></strong></div>
+      <div id="breakdown"></div>
+      <details><summary id="checksTitle"></summary><div id="checksList"></div></details>
+      <p class="failed" id="coverage" hidden></p>
+      <div class="launch">
+        <p id="planHint"></p>
+        <button class="primary" id="start" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3v14l11-7z" fill="currentColor"/></svg><span>开始测试</span></button>
+      </div>
+    </aside>
+  </div>
+</main>
+<main id="monitor" hidden>
   <div class="controls">
     <h1 id="title">测试进度</h1><span id="status" class="running" aria-live="polite">正在加载</span>
     <div class="clock"><small>已用时</small><time id="elapsed">00:00:00</time></div>
+    <button id="another" class="primary" hidden>选择下一轮</button>
+    <button class="link exit" hidden>退出服务</button>
     <button id="pause" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4v12m6-12v12" stroke-width="3"/></svg><span>安全暂停</span></button>
     <button id="stop" class="danger" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="5" width="10" height="10" rx="1" fill="currentColor"/></svg>立即停止</button>
   </div>

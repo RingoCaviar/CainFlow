@@ -294,7 +294,7 @@ test('real impact rules focus update safety, settings CSS and shared changes', (
     assert.deepEqual(preview.phases.python, []);
     const tooling = selectTests(manifest, { changed: ['AGENTS.md', 'docs/testing.md', 'scripts/test-groups.json', 'scripts/test-plan.mjs', 'scripts/run-tests.mjs', 'tests/test-plan.test.mjs'] });
     assert.deepEqual(Object.values(tooling.phases).flat().sort(), [
-        'tests/release-readiness-script.test.mjs', 'tests/test-console.test.mjs', 'tests/test-plan.test.mjs'
+        'tests/release-readiness-script.test.mjs', 'tests/test-console-browser.test.mjs', 'tests/test-console.test.mjs', 'tests/test-plan.test.mjs'
     ]);
     const camera = selectTests(manifest, { changed: ['js/features/camera/camera-control-node.js'] });
     assert.ok(camera.phases.browser.includes('tests/camera-image-first-app-browser.test.mjs'));

@@ -43,6 +43,8 @@ This repository uses the single-context domain documentation layout. See `docs/a
 
 测试按 [docs/testing.md](docs/testing.md) 选范围。小改动只跑相关测试，缺覆盖就补用例并登记。全量回归显式运行，聚焦发布和主要工作流。此规则优先于技能的默认测试范围。
 
+新增、移动、删除测试或修改执行器时遵守[测试控制台接入规范](docs/testing.md#测试控制台接入规范)。统一使用 `scripts/test-groups.json` 登记和 `scripts/run-tests.mjs` 选测，核对日常、全量、自选三种范围。保留暂停、停止、计时、可定位且脱敏的失败摘要以及无界面运行能力。
+
 每次实际全量回归都通过统一入口采集各阶段、文件和用例耗时，成功和失败均交付本地 HTML 链接。独立测试与所有发布版本合计只保留最近一次全量耗时明细。发布时从复盘页核对对应轮次的耗时入口。遵循 [全量计时与回收](docs/testing.md#全量计时与回收)，不另外累积逐项日志，不提交或上传明细。
 
 ### Release notes

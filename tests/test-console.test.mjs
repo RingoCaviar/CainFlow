@@ -9,7 +9,8 @@ import { testWorkspace } from '../scripts/test-workspace.mjs';
 import { createQueue } from '../scripts/test-console/runner.mjs';
 import { runFile } from '../scripts/test-console/worker.mjs';
 import { startTiming } from '../scripts/full-timing.mjs';
-import { buildSummary, redact } from '../scripts/test-console/summary.mjs';
+import { buildSummary, diagnostic, redact } from '../scripts/test-console/summary.mjs';
+import { selectTests } from '../scripts/test-plan.mjs';
 import { commandsFor, parseOptions } from '../scripts/run-tests.mjs';
 
 const plan = { effectiveMode: 'daily', changed: [], uncovered: [], phases: {
@@ -19,6 +20,46 @@ const options = parseOptions(['--fast-concurrency', '2']);
 const config = { root: process.cwd(), options, plan, commands: commandsFor(plan, options).slice(2),
     onProgress() {}, onComplete() {}, log() {} };
 const noop = () => {};
+
+test('custom selection only accepts registered files, even when a file is excluded from full runs', () => {
+    const manifest = { groups: ['media'], rules: [], tests: {
+        'tests/a.test.mjs': { tier: 'browser', groups: ['media'], full: false },
+        'tests/b.test.mjs': { tier: 'browser', groups: ['media'] },
+        'tests/test_c.py': { tier: 'python', groups: ['media'] }
+    } };
+    const pick = changed => selectTests(manifest, { mode: 'custom', changed });
+    for (const files of [[], ['../bad'], ['constructor'], [null], ['--help']]) assert.throws(() => pick(files));
+    const plan = pick(['tests/a.test.mjs', 'tests/test_c.py', 'tests/a.test.mjs']);
+    assert.deepEqual(plan.phases.browser, ['tests/a.test.mjs']);
+    assert.deepEqual(plan.phases.python, ['tests/test_c.py']);
+    assert.deepEqual(selectTests(manifest, { mode: 'full' }).phases.browser, ['tests/b.test.mjs']);
+    assert.throws(() => parseOptions(['--choose', '--release-tag', 'v4.4.6']));
+    assert.throws(() => parseOptions(['--mode', 'custom']));
+});
+
+test('AI handoff preserves local module and stack locations after huge page dumps without credentials', () => {
+    const trace = diagnostic('Expected /跨域/\n' + '页面正文\n'.repeat(2000) +
+        '任务提交结果未知\nFailed to fetch dynamically imported module: http://127.0.0.1:5099/preview/js/app/web-bootstrap.js?access_token=private_example\n' +
+        '其他页面内容\n'.repeat(2000) +
+        '    at reload (file:///C:/Users/example/CainFlow/tests/helpers/web-site.mjs:50:20)\n' +
+        '    at async file:///D:/mygithub/CainFlow/tests/web-video-browser.test.mjs:230:14');
+    assert.match(trace, /跨域/);
+    assert.match(trace, /任务提交结果未知/);
+    assert.ok(trace.includes('js/app/web-bootstrap.js'));
+    assert.ok(trace.includes('tests/helpers/web-site.mjs:50:20'));
+    assert.ok(trace.includes('tests/web-video-browser.test.mjs:230:14'));
+    assert.doesNotMatch(trace, /Users|127\.0|5099|private_example|mygithub/);
+    assert.ok(trace.length < 1200);
+    const page = diagnostic('AssertionError: The input did not match the regular expression /跨域/. Input:\n' +
+        '运行中\n' + '工作流\n'.repeat(1500) + '任务提交结果未知\n    at tests/video.test.mjs:230:14');
+    assert.match(page, /跨域.*运行中.*任务提交结果未知.*video.test.mjs:230:14/s);
+    assert.doesNotMatch(page, /工作流/);
+    const items = ['a', 'b'].map(name => ({ name: 'tests/' + name + '.test.mjs', status: 'failed', tier: 'fast',
+        cases: [{ kind: '用例', status: '失败', name: 'check', error: trace }] }));
+    const handoff = buildSummary({ items, status: 'finished', mode: 'custom', uncovered: [], start: Date.now() });
+    assert.ok(handoff.includes('--mode custom --no-dashboard --changed tests/a.test.mjs --changed tests/b.test.mjs'));
+    assert.equal(handoff.split('node scripts/run-tests.mjs').length, 2);
+});
 
 test('pause drains active workers, resume only dequeues pending files and keeps failures', async () => {
     const started = [], resolve = [];

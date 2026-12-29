@@ -55,7 +55,11 @@ export function changedFiles(root, base) {
 }
 
 export function selectTests(manifest, { mode = 'daily', changed = [], groups = [] } = {}) {
-    if (!['daily', 'full'].includes(mode)) throw new Error(`Unknown mode: ${mode}`);
+    if (!['daily', 'full', 'custom'].includes(mode)) throw new Error(`Unknown mode: ${mode}`);
+    if (mode === 'custom' && (groups.length || !Array.isArray(changed) || !changed.length
+        || changed.some(path => typeof path !== 'string' || !Object.hasOwn(manifest.tests, path)))) {
+        throw new Error('自选测试只接受非空的已登记文件列表，请刷新清单。');
+    }
     for (const group of groups) if (!manifest.groups.includes(group)) throw new Error(`Unknown group: ${group}`);
     const changedPaths = [...new Set(changed.map(normalizePath))].sort();
     const tests = Object.entries(manifest.tests);
@@ -64,7 +68,9 @@ export function selectTests(manifest, { mode = 'daily', changed = [], groups = [
     const suggestedGroups = new Set();
     const rules = manifest.rules.map(rule => ({ ...rule, pattern: new RegExp(rule.pattern) }));
 
-    if (mode === 'daily') {
+    if (mode === 'custom') {
+        changedPaths.forEach(path => selected.add(path));
+    } else if (mode === 'daily') {
         for (const path of changedPaths) {
             if (Object.hasOwn(manifest.tests, path)) {
                 selected.add(path);
