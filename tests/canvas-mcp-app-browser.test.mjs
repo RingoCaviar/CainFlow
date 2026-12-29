@@ -211,6 +211,72 @@ test('a clean editor restores newer MCP changes and cannot overwrite the next sa
         await app.waitFor(`fetch('/api/storage/documents/session').then(r => r.json()).then(({ value }) =>
             value?.workflowTabs?.some(tab => tab.workflowId === 'headless-shared'
                 && tab.dirty && tab.data.nodes.some(node => node.id === 'note' && node.text === 'Local draft after MCP saved B')))`);
+        const recover = '.toast button[aria-label*="重新打开"]';
+        const dialog = '#workflow-delete-dialog:not(.hidden)';
+        assert.equal(await app.evaluate(`!!document.querySelector('${recover}')`), true, 'offer reload instead of retry');
+        const click = selector => app.evaluate(`document.querySelector('${selector}').click()`);
+        await click(recover);
+        await app.waitFor(`document.querySelector('${dialog}')`);
+        await click(dialog + ' [data-dialog-style-1-action=decline]');
+        assert.equal(await visibleText(), 'Local draft after MCP saved B');
+        // Simulate a restart with the dirty session. The normal reload helper waits for a successful save.
+        const origin = await app.evaluate('performance.timeOrigin');
+        await app.evaluate("window.addEventListener('beforeunload', e => e.stopImmediatePropagation(), true)");
+        await app.send('Page.reload', { ignoreCache: true });
+        await app.waitFor(`performance.timeOrigin !== ${origin} && window.__cainflowAppReady === true`);
+        assert.equal(await visibleText(), 'Local draft after MCP saved B');
+        await app.evaluate(`(async () => {
+            window.manager = (await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp()).workflowManagerApi;
+            window.handle = manager.workflowDesk.workflow('headless-shared');
+            window.reopening = handle.reload();
+        })()`);
+        await app.waitFor(`document.querySelector('${dialog}')`);
+        await app.evaluate(`(() => {
+            const original = window.fetch;
+            window.fetch = (path, options) => {
+                if (String(path).startsWith('/api/workflows/') && (options?.method || 'GET') === 'GET') {
+                    return Promise.resolve(Response.json({ error: 'Read failed' }, { status: 503 }));
+                }
+                return original(path, options);
+            };
+            window.restoreFetch = () => { window.fetch = original; };
+        })()`);
+        await click(dialog + ' [data-dialog-style-1-action=confirm]');
+        assert.equal(await app.evaluate('window.reopening.then(r => !!r)'), false);
+        await app.evaluate('window.restoreFetch()');
+        assert.equal(await visibleText(), 'Local draft after MCP saved B');
+        assert.equal(await app.evaluate('manager.hasPendingAutosave()'), true);
+        assert.equal(await app.evaluate(`(async () => {
+            let exported;
+            await handle.saveAs('Draft', { registerOpen: false, persist: async ({ data }) => {
+                exported = data.nodes[0].text;
+                return true;
+            } });
+            return exported;
+        })()`), 'Local draft after MCP saved B');
+        await app.evaluate('window.reopening = handle.reload(); true');
+        await app.waitFor(`document.querySelector('${dialog}')`);
+        await click(dialog + ' [data-dialog-style-1-action=confirm]');
+        assert.equal(await app.evaluate('window.reopening.then(r => r.status)'), 'committed');
+        assert.equal(await visibleText(), 'MCP saved B');
+        assert.equal(await app.evaluate('manager.hasPendingAutosave()'), false);
+        await app.waitFor(`!document.querySelector('${recover}')`);
+        assert.equal(await app.evaluate('handle.reload().then(r => r.status)'), 'committed');
+        await reloadAppBrowser(app);
+        assert.equal(await visibleText(), 'MCP saved B');
+        await app.evaluate(`(() => {
+            const input = document.getElementById('note-text');
+            input.value = 'Saved after recovery';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await reloadAppBrowser(app);
+        assert.equal((await read()).nodes[0].parameters.text, 'Saved after recovery');
+        assert.equal(await app.evaluate(`(async () => {
+            const { workflowManagerApi: manager } = await (await import('/js/app/bootstrap.js')).bootstrapCainFlowApp();
+            await manager.createEmptyWorkflow({ name: 'After conflict' });
+            return document.querySelector('#toolbar-workflow-name').textContent;
+        })()`), 'After conflict');
     });
 });
 
