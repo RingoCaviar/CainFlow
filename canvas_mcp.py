@@ -84,7 +84,7 @@ class CanvasNodePatch(BaseModel):
 class CanvasPlanStep(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
-    id: str = Field(description='Unique reference for this step within the plan.')
+    id: str = Field(description='Unique reference within the plan. Step references take precedence over matching canvas node IDs.')
     type: CanvasNodeType = Field(description='Registered node type from read_canvas.')
     nodeId: str | None = Field(default=None, description='Existing node ID to edit in place. Omit to create a node.')
     title: str | None = None

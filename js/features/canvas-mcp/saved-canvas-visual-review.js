@@ -76,9 +76,9 @@ export async function dispatchSavedVisualReview(method, { context, revision, arg
         });
         const referenceCount = plan.connections.filter(edge => edge.type === 'image').length;
         if (referenceCount && provider.maxReferences != null && referenceCount > provider.maxReferences) throw targetError('模型不支持所选参考图数量。');
-        plan.modelOverrides = { generate: model.id };
-        plan.providerOverrides = { generate: { [model.id]: provider.id } };
-        const generation = plan.steps.find(step => step.id === 'generate');
+        const generation = plan.steps.find(step => step.type === 'ImageGenerate');
+        plan.modelOverrides = { [generation.id]: model.id };
+        plan.providerOverrides = { [generation.id]: { [model.id]: provider.id } };
         const fieldNames = { aspectRatio: 'aspect', count: 'generationCount', width: 'customWidth', height: 'customHeight' };
         for (const [key, value] of Object.entries(generation.generationPatch || {})) {
             const field = fieldNames[key] || key;

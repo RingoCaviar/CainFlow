@@ -60,6 +60,17 @@ test('refinement previews independent regeneration and explicit edit without cha
     await assert.rejects(buildVisualRefinementPlan(changed, review, { strategy: 'in-place' }), /重新审图/);
 });
 
+test('visual refinement retains model and image references after a step ID collision', async () => {
+    const review = { snapshot: buildVisualReviewSnapshot(context, [target]), diagnosis: { refinement: '调整亮度' } };
+    const occupied = { ...context, nodes: [...context.nodes, { id: 'generate', type: 'Text' }, { id: 'reference_1', type: 'Text' }] };
+    const plan = await buildVisualRefinementPlan(occupied, review, { strategy: 'edit' });
+    const [reference, generation] = plan.steps;
+    assert.equal(plan.modelOverrides[generation.id], 'image');
+    assert.equal(plan.providerOverrides[generation.id].image, 'p');
+    assert.equal(plan.connections[0].from.ref, reference.id);
+    assert.equal(plan.connections[0].to.ref, generation.id);
+});
+
 test('ordered comparison retains the captured original when a result changes and aborted request sends nothing', async () => {
     const first = { ...target, sourceImageIndex: 0, assetKey: 'media:a' };
     const historical = { historyId: 'old', historyVersion: '1', historyPrompt: '旧海报', historyModel: 'old-model', assetKey: 'media:h', dataUrl: image, visualReviewTarget: true };

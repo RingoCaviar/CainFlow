@@ -188,6 +188,32 @@ const draft = () => ({ version: 1, steps: [
     { from: { ref: 'resize', port: 'image' }, to: { ref: 'save', port: 'image' } }
 ] });
 
+test('canvas step ID collisions preserve node targets, references and authorization', () => {
+    const context = graph({ selectedIds: ['target'] });
+    const raw = { version: 1, steps: [
+        { id: 'target', nodeId: 'target', type: 'ImageGenerate', parameters: { prompt: 'new' } },
+        { id: 'source', type: 'ImagePreview' },
+        { id: 'plan-step-1', type: 'Text' }
+    ], connections: [{ from: { ref: 'target', port: 'image' }, to: { ref: 'source', port: 'image' } }],
+    disconnects: [{ ref: 'target', port: 'referenceImages' }],
+    groupOperations: [{ action: 'create', id: 'album', title: '海报', nodeIds: ['target', ' source '] }] };
+    const before = structuredClone(raw);
+    const plan = normalizeCanvasPlan(raw, context, { explicitInputChanges: true });
+    const [edit, preview, text] = plan.steps;
+    assert.deepEqual(raw, before);
+    assert.equal(edit.nodeId, 'target');
+    assert.equal(preview.nodeId, undefined);
+    assert.equal(text.id, 'plan-step-1');
+    assert.equal(new Set([...context.nodes, ...plan.steps].map(item => item.id)).size, 5);
+    assert.deepEqual(plan.connections.map(link => [link.from.ref, link.to.ref]), [[edit.id, preview.id]]);
+    assert.equal(plan.disconnects[0].ref, edit.id);
+    assert.deepEqual(plan.groupOperations[0].nodeIds, [edit.id, preview.id]);
+    assert.throws(() => normalizeCanvasPlan(raw, graph()), /请选中/);
+    assert.throws(() => normalizeCanvasPlan({ version: 1, steps: [raw.steps[1], raw.steps[1]] }, context), /重复/);
+    assert.throws(() => normalizeCanvasPlan({ ...raw, disconnects: [{ ref: edit.id, port: 'referenceImages' }] }, context),
+        /只能断开方案内节点/, 'an unknown ref must not become valid because of a generated ID');
+});
+
 test('the current selection can be revised or deleted while new work remains independent of it', () => {
     const context = graph({ selectedIds: ['target'] });
     const update = normalizeCanvasPlan({ version: 1, steps: [{ id: 'revise', type: 'ImageGenerate', nodeId: 'target', parameters: { prompt: 'new' } }] }, context, { message: '优化选中的节点' });
@@ -652,6 +678,24 @@ test('canvas plans survive archive, compact and restart without automatically re
     assert.equal(saved.runs[0].status, 'interrupted'); assert.equal(saved.historyId, undefined);
     const input = createPromptAgentInput({ conversation: snapshot });
     assert.equal(JSON.parse(input.messages.at(-1).content).previousCanvasPlan.id, plan.id);
+});
+
+test('Agent resolves a canvas step ID collision without a retry or losing per-step settings', async () => {
+    const model = { id: 'chat', modelId: 'test', protocol: 'openai', providerIds: ['provider'] };
+    const payload = { intent: 'generate', canvasPlan: { version: 1, steps: [
+        { id: 'target', nodeId: 'target', type: 'ImageGenerate', parameters: { prompt: 'new' } },
+        { id: 'second', type: 'ImageGenerate', parameters: { prompt: 'other' } }
+    ] }, sizeIntent: { steps: { target: { aspectRatio: '3:2', evidence: '3:2' } } } };
+    let calls = 0;
+    const reply = await createPromptAgentModelReply({ message: '选中节点改成 3:2，另建一个生图节点', model, models: [model],
+        canvasContext: graph({ selectedIds: ['target'] }), providerId: 'provider',
+        providers: [{ id: 'provider', endpoint: 'https://example.test/v1', apikey: 'test' }],
+        fetchRef: async () => { calls++; return Response.json({ choices: [{ message: { content: JSON.stringify(payload) } }] }); } });
+    assert.equal(calls, 1);
+    const [edit] = reply.canvasPlan.steps;
+    assert.equal(edit.nodeId, 'target');
+    assert.equal(reply.sizeIntent.steps[edit.id].aspectRatio, '3:2');
+    assert.equal(reply.sizeIntent.steps.second, undefined);
 });
 
 test('controlled model can read canvas details then return a validated plan without executing it', async () => {

@@ -59,6 +59,32 @@ async function switchToOther(app) {
     await open(app);
 }
 
+test('Web Agent previews and saves edits and new nodes despite a step ID collision', async t => withSite('/', async app => {
+    const calls = await provider(t, app, () => ({ intent: 'generate', canvasPlan: { version: 1,
+        steps: [{ id: 'gen', type: 'Text', parameters: { text: 'independent' }, execute: false },
+            { id: 'sink', nodeId: 'sink', type: 'ImagePreview', patch: { title: '成品预览' } }] } }));
+    await importCanvas(app);
+    await open(app);
+    await app.click('#prompt-agent-model + button');
+    await app.click('#prompt-agent-model-menu [data-provider-id]');
+    await app.evaluate(`(() => {
+        const node = document.getElementById('sink'), rect = node.getBoundingClientRect();
+        node.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: rect.left + 15, clientY: rect.top + 15 }));
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    })()`);
+    await chat(app, '将选中节点改名为成品预览，另外新建一个文本节点');
+    const card = 'document.querySelector(".prompt-agent-canvas-plan")';
+    await app.waitFor(card + ' !== null');
+    assert.equal(calls.length, 1);
+    assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer>.node').length"), 3);
+    await app.evaluate(`[...${card}.querySelectorAll('button')].find(button => button.textContent === '仅应用').click()`);
+    await app.waitFor('graph().then(data => data.nodes.length === 4)');
+    const nodes = await app.evaluate('graph().then(data => data.nodes.map(({ id, type, text, customTitle }) => ({ id, type, text, customTitle })))');
+    assert.equal(nodes.find(node => node.id === 'gen').type, 'ImageGenerate');
+    assert.equal(nodes.find(node => node.id === 'sink').customTitle, '成品预览');
+    assert.ok(nodes.some(node => node.type === 'Text' && node.text === 'independent' && node.id !== 'gen'));
+}));
+
 test('Web Agent restores the active conversation and imports only user-confirmed originals without a desktop bridge', async t => withSite('/preview/', async app => {
     const { evaluate, click, waitFor, send } = app;
     const calls = await provider(t, app);

@@ -101,7 +101,7 @@ test('Agent uses send-time selection to revise, create or delete through reversi
         await prepareAgent(app);
         assert.equal(await app.evaluate("document.getElementById('prompt-agent-insert-node-context')"), null);
         await select(app, 'target');
-        const first = await request(app, '优化选中画面的提示词', { version: 1, steps: [{ id: 'revise', nodeId: 'source', type: 'Text', parameters: { text: 'optimized' } }], connections: [] });
+        const first = await request(app, '优化选中画面的提示词', { version: 1, steps: [{ id: 'source', nodeId: 'source', type: 'Text', parameters: { text: 'optimized' } }], connections: [] });
         assert.deepEqual(first.canvas.selectedIds, ['target']);
         assert.deepEqual(first.canvas.mentionedIds, []);
         assert.equal((await graph(app)).nodes.find(node => node.id === 'source').text, 'before', 'a model reply only previews');
@@ -117,7 +117,7 @@ test('Agent uses send-time selection to revise, create or delete through reversi
         assert.deepEqual((await graph(app)).connections, session.connections);
 
         await select(app, 'target');
-        const second = await request(app, '另外新建一个文本节点', { version: 1, steps: [{ id: 'new_note', type: 'Text', title: '新建记录', parameters: { text: 'independent' }, execute: false }], connections: [] });
+        const second = await request(app, '另外新建一个文本节点', { version: 1, steps: [{ id: 'target', type: 'Text', title: '新建记录', parameters: { text: 'independent' }, execute: false }], connections: [] });
         assert.deepEqual(second.canvas.selectedIds, ['target']);
         await action(app, '仅应用');
         await app.waitFor(`(${lastCard}).querySelector('[role=status]').textContent.includes('已应用并保存')`);

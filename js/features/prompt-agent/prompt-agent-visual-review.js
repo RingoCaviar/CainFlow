@@ -81,7 +81,9 @@ export async function buildVisualRefinementPlan(context, review, { targetIndex =
     const plan = normalizeCanvasPlan({ version: 1, steps, connections }, context, { images, explicitInputChanges: true, mentionedIds: source ? [source.id] : [] });
     // A refinement owns one branch after explicit application; subsequent runs use that branch.
     plan.applyInPlace = true;
-    if (Object.keys(snapshots).length) plan.referenceSnapshots = snapshots;
+    if (Object.keys(snapshots).length) plan.referenceSnapshots = Object.fromEntries(plan.steps
+        .filter(step => Object.hasOwn(snapshots, step.originalId ?? step.id))
+        .map(step => [step.id, snapshots[step.originalId ?? step.id]]));
     const { aspect, generationCount, ...parameters } = target.parameters || {};
     const generationPatch = Object.fromEntries(Object.entries(parameters).filter(([key]) => ['resolution', 'customWidth', 'customHeight', 'width', 'height', 'size', 'aspectRatio', 'quality', 'moderation', 'background', 'search', 'protocolParams', 'seed', 'negativePrompt', 'steps', 'guidanceScale'].includes(key)));
     if (generationPatch.resolution !== 'custom') {
@@ -90,9 +92,10 @@ export async function buildVisualRefinementPlan(context, review, { targetIndex =
     }
     if (aspect) generationPatch.aspectRatio = aspect;
     if (generationCount) generationPatch.count = generationCount;
-    plan.steps.find(step => step.id === 'generate').generationPatch = generationPatch;
-    if (target.modelId) plan.modelOverrides.generate = target.modelId;
-    if (target.modelId && target.providerId) (plan.providerOverrides ||= {}).generate = { [target.modelId]: target.providerId };
+    const generation = plan.steps.find(step => step.type === 'ImageGenerate');
+    generation.generationPatch = generationPatch;
+    if (target.modelId) plan.modelOverrides[generation.id] = target.modelId;
+    if (target.modelId && target.providerId) (plan.providerOverrides ||= {})[generation.id] = { [target.modelId]: target.providerId };
     plan.visualReviewSource = { strategy, target: structuredClone(target), diagnosis: structuredClone(review.diagnosis) };
     return plan;
 }

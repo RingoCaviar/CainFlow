@@ -25,7 +25,7 @@ export function createHistoryCanvasImporter({
                 throw new Error('操作范围已变化，请重新选择要导入的历史图片。');
             }
         };
-        const stagedImports = new Map();
+        const originals = new Map();
         const attemptedOwners = [];
         let workflowCommitted = false;
         let publicationUnknown = false;
@@ -56,17 +56,18 @@ export function createHistoryCanvasImporter({
                 }
                 const stepId = 'history_' + operationId;
                 const title = image.note || image.filename || '历史图片 ' + image.id;
-                stagedImports.set(stepId, { nodeId, asset, title, id: image.id, fileVersion: image.fileVersion });
+                originals.set(stepId, { nodeId, asset, title, id: image.id, fileVersion: image.fileVersion });
             }
             ensureCurrent();
             const plan = normalizeCanvasPlan({
                 version: 1,
-                steps: [...stagedImports].map(([id, item]) => ({
+                steps: [...originals].map(([id, item]) => ({
                     id, type: 'ImageImport', title: item.title, assetKey: item.asset.asset_key, parameters: {}, execute: false
                 }))
             }, context, {
-                images: [...stagedImports.values()].map(item => ({ reference: { assetKey: item.asset.asset_key } }))
+                images: [...originals.values()].map(item => ({ reference: { assetKey: item.asset.asset_key } }))
             });
+            const stagedImports = new Map(plan.steps.map(step => [step.id, originals.get(step.originalId ?? step.id)]));
             try {
                 const result = await canvasAdapter.apply(plan, '', undefined, isCurrent, {
                     stagedImports,

@@ -269,9 +269,10 @@ function ordinalValue(text) {
 
 function scopeImageIntent(reply, raw, normalize) {
     const steps = reply.canvasPlan?.steps.filter(step => step.type === 'ImageGenerate');
-    if (!steps || steps.length === 1) return normalize(raw, true) ?? (steps ? normalize(raw?.steps?.[steps[0].id]) : undefined);
+    const forStep = step => normalize(raw?.steps?.[step.originalId ?? step.id]);
+    if (!steps || steps.length === 1) return normalize(raw, true) ?? (steps ? forStep(steps[0]) : undefined);
     const scoped = Object.fromEntries(steps.flatMap(step => {
-        const intent = normalize(raw?.steps?.[step.id]);
+        const intent = forStep(step);
         return intent ? [[step.id, intent]] : [];
     }));
     const shared = typeof raw?.evidence === 'string' && taskWideEvidence.test(raw.evidence) ? normalize(raw) : undefined;

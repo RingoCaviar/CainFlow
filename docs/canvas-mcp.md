@@ -124,6 +124,7 @@ Start-Process -FilePath python -ArgumentList 'server.py','--headless','--port','
 
 `read_canvas` 的 `creatableTypes` 是可创建的节点类型，`editableFields` 是可写参数，`nodePatchFields` 是通用节点属性。没有可写参数清单的类型可按默认设置创建，步骤需填 `execute: false`。新建空节点时也使用 `execute: false`。
 
+- 步骤 `id` 在方案内必须唯一。与已有节点同名时，连线、断线和分组中的节点引用优先指向步骤，返回的 `bindings` 仍使用提交的步骤 ID。要分别引用两者，请给步骤另取一个 ID。
 - 传 `nodeId` 编辑现有节点。使用 `patch` 的 `title`、`x`、`y` 改名、移动，使用 `executionMode` 设置启用、停用、跳过或锁定。各类型的可选值见 `get_canvas_capabilities`，锁定还要求该节点已有可复用的结果。`enabled` 继续支持启用与停用。其余受支持设置通过 `parameters` 修改。
 - 连线目标用方案内的步骤 ID，来源可用步骤 ID 或现有节点 ID。断开某条线时，在 `disconnects` 项填写 `ref`、`port` 和读取到的 `connectionId`。省略 `connectionId` 表示清空这个输入。文本合并、文本拆分和图片合并按节点当前配置返回端口。缩减图片合并输入前，需明确断开会受影响的现有连线。
 - 对话节点可编辑普通提示词、系统提示词及固定设置。视频生成可编辑提示词、比例和生成次数。调色节点可编辑白平衡、色温、色调、自然饱和度和饱和度。使用 `parameterOptions` 核对当前节点的枚举值或取值范围。

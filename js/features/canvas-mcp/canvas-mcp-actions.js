@@ -159,7 +159,7 @@ export function createCanvasMcpActions({ canvasAdapter, getImageDefaults = () =>
 
     function resolveImageChoices(plan, context, choices) {
         const generators = plan.steps.filter(step => step.type === 'ImageGenerate'
-            && (choices.has(step.id) || !isCanvasGraphOnlyStep(plan, step)));
+            && (choices.has(step.originalId ?? step.id) || !isCanvasGraphOnlyStep(plan, step)));
         const { modelId: defaultModelId = '', providerIds = {} } = generators.some(step => !step.nodeId) ? getImageDefaults() : {};
         const models = choices.size ? listModels() : [];
         plan.agentProviders = providerIds;
@@ -167,7 +167,7 @@ export function createCanvasMcpActions({ canvasAdapter, getImageDefaults = () =>
         plan.thinkingOverrides = {};
         for (const step of generators) {
             const node = context.nodes.find(node => node.id === step.nodeId);
-            const choice = choices.get(step.id);
+            const choice = choices.get(step.originalId ?? step.id);
             const modelId = choice?.modelId ?? (node ? node.modelId : defaultModelId);
             let providerId = node ? node.providerId : providerIds[modelId];
             if (choice) {
@@ -239,7 +239,13 @@ export function createCanvasMcpActions({ canvasAdapter, getImageDefaults = () =>
     }
 
     function editResult(workflowId, applied) {
-        return { workflowId, revision: snapshot(workflowId).revision, bindings: applied.bindings };
+        const bindings = { ...applied.bindings };
+        for (const step of applied.steps || []) {
+            if (!step.originalId) continue;
+            bindings[step.originalId] = bindings[step.id];
+            delete bindings[step.id];
+        }
+        return { workflowId, revision: snapshot(workflowId).revision, bindings };
     }
 
     async function generateImageBatch(args, { isCurrent } = {}) {

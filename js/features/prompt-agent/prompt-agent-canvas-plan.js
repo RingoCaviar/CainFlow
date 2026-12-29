@@ -384,6 +384,57 @@ function generatedSnapshot(reference, source) {
     return Boolean(reference.dataUrl && (source?.type === 'ImageGenerate' || reference.runId || !source && hasKeyedCanvasSnapshot(reference)));
 }
 
+// Plan refs resolve to steps first. Keep real nodeId fields untouched, and reserve
+// even unresolved refs so a generated ID cannot accidentally validate a broken link.
+function separateCanvasStepIds(raw, context) {
+    const nodeIds = new Set(context.nodes.map(node => node.id));
+    const ids = new Set();
+    const aliases = new Map();
+    for (const step of raw.steps) {
+        if (!object(step) || typeof step.id !== 'string' || !/^[a-zA-Z][\w-]{0,63}$/.test(step.id)
+            || ['constructor', 'prototype'].includes(step.id) || ids.has(step.id)) fail('步骤身份无效或重复');
+        ids.add(step.id);
+        if (nodeIds.has(step.id)) aliases.set(step.id, null);
+    }
+    if (!aliases.size) return raw;
+
+    const used = new Set([...nodeIds, ...ids]);
+    for (const group of context.groups || []) used.add(group.id);
+    for (const note of context.notes || []) used.add(note.id);
+    for (const link of raw.connections || []) {
+        used.add(link?.from?.ref);
+        used.add(link?.to?.ref);
+    }
+    for (const item of raw.disconnects || []) used.add(item?.ref);
+    const members = ['nodeIds', 'addNodeIds', 'removeNodeIds'];
+    const memberId = id => typeof id === 'string' ? id.trim() : id;
+    for (const op of [...(raw.groupOperations || []), ...(raw.noteOperations || [])]) {
+        used.add(op?.id);
+        for (const key of members) if (Array.isArray(op?.[key])) op[key].forEach(id => used.add(memberId(id)));
+    }
+    let next = 1;
+    for (const id of aliases.keys()) {
+        let alias;
+        do { alias = `plan-step-${next++}`; } while (used.has(alias));
+        aliases.set(id, alias);
+    }
+    const resolve = ref => aliases.get(ref) ?? ref;
+    const endpoint = item => aliases.has(item?.ref) ? { ...item, ref: resolve(item.ref) } : item;
+    return {
+        ...raw,
+        steps: raw.steps.map(step => ({ ...step, id: resolve(step.id) })),
+        connections: (raw.connections || []).map(link => object(link)
+            ? { ...link, from: endpoint(link.from), to: endpoint(link.to) } : link),
+        disconnects: (raw.disconnects || []).map(endpoint),
+        groupOperations: (raw.groupOperations || []).map(op => {
+            if (!object(op)) return op;
+            const copy = { ...op };
+            for (const key of members) if (Array.isArray(op[key])) copy[key] = op[key].map(id => resolve(memberId(id)));
+            return copy;
+        })
+    };
+}
+
 export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds = [], images = [], referencePolicy, explicitInputChanges = false, batchSourceNodeIds = [] } = {}) {
     const sceneReferences = [];
     const referenceSnapshots = {};
@@ -397,6 +448,9 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
         || (raw.groupOperations !== undefined && !Array.isArray(raw.groupOperations))
         || (raw.noteOperations !== undefined && !Array.isArray(raw.noteOperations))
         || totalOps < 1 || totalOps > 100) fail('画布方案必须为 v1，包含 1 至 100 个操作');
+    if (!Array.isArray(raw.connections || []) || !Array.isArray(raw.disconnects || [])) fail('画布连线和断开操作必须为数组');
+    const originalSteps = raw.steps;
+    raw = separateCanvasStepIds(raw, context);
     const deletedIds = new Set();
     const deletes = (raw.deletes || []).map(item => {
         const node = context.nodes.find(node => node.id === item?.nodeId);
@@ -446,16 +500,13 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
             }
         }
     }
-    if (!Array.isArray(raw.connections || []) || !Array.isArray(raw.disconnects || [])) fail('画布连线和断开操作必须为数组');
     const ids = new Set(), existingIds = new Set();
-    const steps = raw.steps.map(step => {
-        if (!object(step) || !/^[a-zA-Z][\w-]{0,63}$/.test(step.id) || ['constructor', 'prototype'].includes(step.id) || ids.has(step.id)) fail('步骤身份无效或重复');
+    const steps = raw.steps.map((step, index) => {
         if (step.type === 'FileImport') {
             if (!step.nodeId) fail('请在桌面画布上选择或拖入原文件。');
             step = { ...step, type: normalizeImportNodeType(step.type) };
         }
         ids.add(step.id);
-        if (context.nodes.some(node => node.id === step.id)) fail('步骤 ID 不能与画布节点 ID 相同');
         if (step.modelId || step.providerId || step.modelOverrides) fail('模型必须由用户手动选择');
         if (step.imageId) {
             const image = images.find(item => item.imageId === step.imageId);
@@ -545,6 +596,7 @@ export function normalizeCanvasPlan(raw, context, { message = '', mentionedIds =
             && node.enabled && !node.running && !node.missing && node.assets.includes(step.assetKey));
         if (step.assetSourceNodeId && !assetSource) fail('图片资产不属于指定的可用画布来源');
         return { id: step.id, type: step.type, title: String(existing?.name || step.title || getNodeDefinition(step.type).title).slice(0, 100),
+            ...(step.id !== originalSteps[index].id ? { originalId: originalSteps[index].id } : {}),
             ...(existing ? { nodeId: existing.id } : {}), ...(patch ? { patch } : {}), parameters: { ...parameters },
             ...(step.assetKey ? { assetKey: step.assetKey,
                 ...(images.find(image => image.imageId === step.imageId)?.reference.runId ? {} : {

@@ -342,7 +342,7 @@
     "tests/agent-image-first-workflow-app-browser.test.mjs": {"tier": "browser", "groups": ["agent", "workflow", "media", "nodes"]},
     "tests/agent-mentioned-image-thumbnails-app-browser.test.mjs": {"tier": "browser", "groups": ["agent", "media", "nodes"]},
     "tests/agent-search-settings.test.mjs": {"tier": "fast", "groups": ["agent", "settings"]},
-    "tests/agent-selection-actions-app-browser.test.mjs": {"tier": "browser", "groups": ["agent", "canvas"]},
+    "tests/agent-selection-actions-app-browser.test.mjs": {"tier": "browser", "groups": ["agent", "canvas"], "sources": ["js/features/prompt-agent/prompt-agent-canvas-plan.js"]},
     "tests/agent-typed-media-plans-app-browser.test.mjs": {"tier": "browser", "groups": ["agent", "media"]},
     "tests/api-client-detail-sanitization.test.mjs": {"tier": "fast", "groups": ["protocol"]},
     "tests/app-dialogs-browser.test.mjs": {"tier": "browser", "groups": ["ui"], "sources": ["css/components/dialog-style-1.css"]},
@@ -363,7 +363,7 @@
     "tests/web-runtime-browser.test.mjs": {"tier": "browser", "groups": ["ui"], "sources": ["web.html", "js/app/web-config.js", "tests/fixtures/web-runtime.html"]},
     "tests/web-agent-browser.test.mjs": {
       "tier": "browser", "groups": ["agent", "canvas", "workflow"],
-      "sources": ["tests/helpers/web-image-workflow.mjs", "js/app/web-bootstrap.js", "js/app/bootstrap-impl.js", "js/features/prompt-agent/prompt-agent-reference-source.js", "js/features/prompt-agent/prompt-agent-controller.js", "js/features/prompt-agent/prompt-agent-model.js", "js/features/prompt-agent/prompt-agent-compaction.js", "js/features/prompt-agent/prompt-agent-app-actions.js", "js/features/prompt-agent/prompt-agent-instructions.js", "js/features/canvas-mcp/canvas-local-image-import.js", "js/features/workflow/web-original-files.js", "js/features/prompt-agent/prompt-agent-web-image.js", "js/features/prompt-agent/prompt-agent-search-ui.js", "js/services/web-history.js", "js/services/storage-disk.js", "tests/helpers/web-site.mjs"]
+      "sources": ["js/features/prompt-agent/prompt-agent-canvas-plan.js", "tests/helpers/web-image-workflow.mjs", "js/app/web-bootstrap.js", "js/app/bootstrap-impl.js", "js/features/prompt-agent/prompt-agent-reference-source.js", "js/features/prompt-agent/prompt-agent-controller.js", "js/features/prompt-agent/prompt-agent-model.js", "js/features/prompt-agent/prompt-agent-compaction.js", "js/features/prompt-agent/prompt-agent-app-actions.js", "js/features/prompt-agent/prompt-agent-instructions.js", "js/features/canvas-mcp/canvas-local-image-import.js", "js/features/workflow/web-original-files.js", "js/features/prompt-agent/prompt-agent-web-image.js", "js/features/prompt-agent/prompt-agent-search-ui.js", "js/services/web-history.js", "js/services/storage-disk.js", "tests/helpers/web-site.mjs"]
     },
     "tests/web-node-parity-browser.test.mjs": {
       "tier": "browser", "groups": ["workflow", "media"],
@@ -414,7 +414,7 @@
     "tests/canvas-geometry-settled-defer.test.mjs": {"tier": "fast", "groups": ["canvas", "nodes"], "sources": ["js/canvas/canvas-geometry-settled.js", "js/nodes/node-lifecycle.js"]},
     "tests/canvas-history-import.test.mjs": {"tier": "fast", "groups": ["canvas", "workflow", "history"]},
     "tests/canvas-image-batch.test.mjs": {"tier": "fast", "groups": ["agent", "canvas", "workflow"]},
-    "tests/canvas-mcp-actions.test.mjs": {"tier": "fast", "groups": ["canvas", "workflow"], "sources": ["js/features/prompt-agent/prompt-agent-canvas-context.js", "js/features/canvas-mcp/canvas-mcp-actions.js", "js/features/canvas-mcp/saved-canvas-document.js"]},
+    "tests/canvas-mcp-actions.test.mjs": {"tier": "fast", "groups": ["canvas", "workflow"], "sources": ["js/features/prompt-agent/prompt-agent-canvas-plan.js", "js/features/prompt-agent/prompt-agent-canvas-context.js", "js/features/canvas-mcp/canvas-mcp-actions.js", "js/features/canvas-mcp/saved-canvas-document.js"]},
     "tests/app-browser-cleanup.test.mjs": {"tier": "browser", "groups": ["tooling"], "sources": ["tests/helpers/app-browser.mjs"]},
     "tests/web-media-browser.test.mjs": {"tier": "browser", "groups": ["workflow", "media"], "sources": ["js/services/web-file-write.js", "js/app/web-bootstrap.js", "js/services/web-workflows.js", "js/services/web-documents.js", "js/services/web-media.js", "js/features/media/media-controller.js", "js/features/workflow/file-import.js", "js/features/workflow/workflow-runtime-manager.js", "js/nodes/node-serializer.js", "js/nodes/node-lifecycle.js", "js/nodes/node-view-factory.js", "tests/helpers/web-site.mjs"]},
     "tests/web-originals-browser.test.mjs": {"tier": "browser", "groups": ["canvas", "workflow"], "sources": ["js/services/web-file-handles.js", "js/features/workflow/web-original-files.js", "js/features/workflow/file-import.js", "tests/helpers/web-site.mjs", "js/features/ui/global-interactions.js", "js/features/ui/image-first-canvas.js", "js/features/media/media-controller.js", "js/features/media/reference-image-catalog.js", "js/nodes/node-view-factory.js", "js/nodes/node-lifecycle.js"]},
@@ -778,7 +778,7 @@
     "tests/prompt-agent-compaction.test.mjs": {"tier": "fast", "groups": ["agent"]},
     "tests/prompt-agent-conversation-design-browser.test.mjs": {"tier": "browser", "groups": ["agent", "conversation"], "sources": ["js/features/prompt-agent/prompt-agent-request.js", "js/features/prompt-agent/prompt-agent-message-actions.js"]},
     "tests/prompt-agent-conversation-store.test.mjs": {"tier": "fast", "groups": ["agent", "conversation"]},
-    "tests/agent-visual-review.test.mjs": {"tier": "fast", "groups": ["agent", "canvas", "media", "conversation"], "sources": ["js/features/prompt-agent/prompt-agent-visual-review.js"]},
+    "tests/agent-visual-review.test.mjs": {"tier": "fast", "groups": ["agent", "canvas", "media", "conversation"], "sources": ["js/features/prompt-agent/prompt-agent-canvas-plan.js", "js/features/prompt-agent/prompt-agent-visual-review.js"]},
     "tests/prompt-agent-effective-inputs.test.mjs": {"tier": "browser", "groups": ["agent"]},
     "tests/prompt-agent-execution-adapter.test.mjs": {"tier": "fast", "groups": ["agent"]},
     "tests/prompt-agent-interactions-browser.test.mjs": {"tier": "browser", "groups": ["agent"]},

@@ -555,6 +555,51 @@ test('uses only listed model and provider identities for typed generation edits'
     assert.deepEqual(applied.providerOverrides, { generate: { 'other-model': 'other-provider' } });
 });
 
+test('local original import stages the chosen file under the resolved step ID', async () => {
+    const { createLocalImageImporter } = await import('../js/features/canvas-mcp/canvas-local-image-import.js');
+    const context = createCanvasContext({ workflowId: 'wf-a', nodes: [{ id: 'local_0', type: 'Text' }], connections: [] });
+    const nodeId = 'node_' + crypto.randomUUID();
+    const fileImport = { id: 'a'.repeat(32), name: 'image.png', kind: 'image' };
+    const importImages = createLocalImageImporter({
+        pickWebImages: async () => ({ items: [{ nodeId, fileImport }], finish() {} }),
+        canvasAdapter: {
+            context: () => context,
+            async apply(plan, _model, _change, _current, { stagedImports }) {
+                const { id } = plan.steps[0];
+                assert.notEqual(id, 'local_0');
+                assert.deepEqual(stagedImports.get(id), { nodeId, fileImport });
+                return { bindings: { [id]: nodeId } };
+            }
+        }
+    });
+    const result = await importImages({}, { context, isCurrent: () => true });
+    assert.deepEqual(result.imported, [{ nodeId, referenceId: fileImport.id }]);
+});
+
+test('edit_canvas preserves client bindings and model choices across a step ID collision', async () => {
+    const workflowId = 'wf-a';
+    const { dispatch } = createCanvasMcpActions({
+        getImageModels: () => [{ id: 'image', providers: [{ id: 'p' }] }],
+        canvasAdapter: {
+            context: () => createCanvasContext({ workflowId, nodes: [{ id: 'hero', type: 'Text' }], connections: [] }),
+            async apply(plan) {
+                const [step] = plan.steps;
+                assert.notEqual(step.id, 'hero');
+                assert.equal(step.nodeId, undefined);
+                assert.equal(plan.modelOverrides[step.id], 'image');
+                assert.equal(plan.providerOverrides[step.id].image, 'p');
+                plan.bindings[step.id] = 'new-node';
+                return plan;
+            }
+        }
+    });
+    const { revision } = await dispatch('read_canvas');
+    const result = await dispatch('edit_canvas', { workflowId, revision, plan: { version: 1, steps: [
+        { id: 'hero', type: 'ImageGenerate', parameters: { prompt: 'Retouch' }, modelId: 'image', providerId: 'p' }
+    ] } });
+    assert.deepEqual(result.bindings, { hero: 'new-node' });
+});
+
 test('applies a selected image batch once and starts only its newly bound generation and preview nodes', async () => {
     const workflowId = 'wf-a';
     const nodes = Array.from({ length: 12 }, (_, index) => ({

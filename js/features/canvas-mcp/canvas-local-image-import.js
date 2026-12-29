@@ -22,14 +22,15 @@ export function createLocalImageImporter({ canvasAdapter, selectedImages, pickWe
         try {
             check();
             if (!Array.isArray(items) || items.length < 1 || items.length > 20) throw new Error('请选择 1 至 20 张本机原图。');
-            const stagedImports = new Map(items.map(({ nodeId, fileImport }, index) => {
+            const originals = items.map(({ nodeId, fileImport }, index) => {
                 const file = normalizeFileImport(fileImport);
                 if (!file?.id || file.kind !== 'image' || !/^node_[a-f0-9-]{36}$/.test(nodeId)) throw new Error(`第 ${index + 1} 张原图登记无效。`);
-                return ['local_' + index, { nodeId, fileImport: file }];
-            }));
-            const plan = normalizeCanvasPlan({ version: 1, steps: [...stagedImports].map(([id]) => ({
-                id, type: 'ImageImport', title: '本机原图', parameters: {}, execute: false
+                return { nodeId, fileImport: file };
+            });
+            const plan = normalizeCanvasPlan({ version: 1, steps: originals.map((_, index) => ({
+                id: 'local_' + index, type: 'ImageImport', title: '本机原图', parameters: {}, execute: false
             })) }, context);
+            const stagedImports = new Map(plan.steps.map((step, index) => [step.id, originals[index]]));
             const result = await canvasAdapter.apply(plan, '', undefined, isCurrent, {
                 stagedImports,
                 persist: async () => {
