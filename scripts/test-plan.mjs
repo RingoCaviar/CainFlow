@@ -27,6 +27,12 @@ export function validateManifest(manifest, discovered) {
             throw new Error(`Invalid test registration: ${path}`);
         }
     }
+    for (const rule of manifest.helperReferences || []) {
+        if (!rule.helper?.startsWith('tests/helpers/') || !Array.isArray(rule.sources) || !rule.sources.length
+            || rule.sources.some(source => !source.startsWith('js/')) || !rule.when) throw new Error('Invalid helper reference');
+        new RegExp(rule.when, 'i');
+        if (rule.entry) new RegExp(rule.entry, 'i');
+    }
     for (const rule of manifest.rules) {
         new RegExp(rule.pattern);
         if (rule.full !== undefined) throw new Error(`Impact rules cannot trigger full regression: ${rule.pattern}`);
@@ -91,8 +97,24 @@ export function loadManifest(root) {
     const manifest = JSON.parse(readFileSync(join(root, 'scripts/test-groups.json'), 'utf8'));
     validateManifest(manifest, discoverTests(root));
     const contents = new Map();
+    const references = (manifest.helperReferences || []).map(rule => ({
+        ...rule, pattern: new RegExp(rule.when, 'i'), entryPattern: rule.entry && new RegExp(rule.entry, 'i')
+    }));
     for (const [path, entry] of Object.entries(manifest.tests)) {
-        const inferred = entry.inferSources === false ? [] : collectTestSources(root, path, contents);
+        if (entry.inferSources === false) {
+            entry.sources = (entry.sources || []).map(normalizePath);
+            continue;
+        }
+        const seen = new Set();
+        const inferred = collectTestSources(root, path, contents, seen, references);
+        // Only defer the edge inside the named helper. A direct import anywhere
+        // else, explicit source or impact rule always wins, regardless of order.
+        for (const { helper, pattern, entryPattern, sources } of references) {
+            if (seen.has(helper) && (entryPattern?.test(path) || entryPattern?.test(contents.get(path))
+                || [...seen].some(file => file !== helper && pattern.test(contents.get(file))))) {
+                inferred.push(...sources);
+            }
+        }
         entry.sources = [...new Set([...(entry.sources || []).map(normalizePath), ...inferred])];
     }
     return manifest;
@@ -100,7 +122,7 @@ export function loadManifest(root) {
 
 // Follow literal source references in tests, helpers and fixtures. Dynamic
 // dependencies can be registered without expanding bootstrap into the entire app.
-function collectTestSources(root, path, contents, seen = new Set()) {
+function collectTestSources(root, path, contents, seen, references) {
     if (seen.has(path)) return [];
     seen.add(path);
     if (!contents.has(path)) {
@@ -114,8 +136,9 @@ function collectTestSources(root, path, contents, seen = new Set()) {
         const absolute = reference.startsWith('.') ? resolve(root, dirname(path), reference) : resolve(root, reference.replace(/^\//, ''));
         const source = relative(root, absolute).replaceAll('\\', '/');
         if (source.startsWith('../')) continue;
+        if (references.some(rule => rule.helper === path && rule.sources.includes(source))) continue;
         sources.add(source);
-        if (source.startsWith('tests/')) collectTestSources(root, source, contents, seen).forEach(item => sources.add(item));
+        if (source.startsWith('tests/')) collectTestSources(root, source, contents, seen, references).forEach(item => sources.add(item));
     }
     if (path.endsWith('.py')) {
         const imports = /^\s*(?:from\s+(backend(?:\.\w+)*|server|canvas_mcp)\s+import\s*(\([^)]*\)|[^\r\n]+)|import\s+(backend(?:\.\w+)*|server|canvas_mcp)\b)/gm;

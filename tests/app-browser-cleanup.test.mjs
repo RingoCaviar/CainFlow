@@ -22,6 +22,21 @@ function profileOf(browser) {
     return browser.spawnargs.find(arg => arg.startsWith('--user-data-dir=')).slice('--user-data-dir='.length);
 }
 
+test('a stalled animation cannot block an otherwise interactive app', { timeout: 30000 }, async () => {
+    await withAppBrowser({}, async ({ evaluate }) => {
+        assert.equal(await evaluate('window.__cainflowAppReady'), true);
+        assert.ok(await evaluate('window.paintChecks > 0'));
+    }, { initScript: `
+        window.paintChecks = 0;
+        const animations = document.getAnimations.bind(document);
+        document.getAnimations = () => {
+            window.paintChecks++;
+            return [...animations(), { playState: 'running', finished: new Promise(() => {}),
+                effect: { getComputedTiming: () => ({ endTime: 100 }) } }];
+        };
+    ` });
+});
+
 test('parallel browsers isolate data under the same profile name and exit normally', { timeout: 30000 }, async t => {
     const children = observeChildren(t);
     let browsers;
@@ -89,6 +104,14 @@ test('unresponsive Chrome is killed and its close event precedes socket disposal
         close() { events.push('disposed'); },
     }, 10);
     assert.deepEqual(events, ['Browser.close', 'SIGKILL', 'closed', 'disposed']);
+});
+
+test('failed session setup also closes the concurrently launched browser and removes its profile', async t => {
+    const children = observeChildren(t);
+    await assert.rejects(withAppBrowser(() => { throw new Error('seed failed'); }, () => assert.fail()), /seed failed/);
+    const browser = children.find(child => child.spawnargs?.includes('--headless=new'));
+    assert.ok(browser && (browser.exitCode !== null || browser.signalCode !== null));
+    await assert.rejects(access(dirname(profileOf(browser))), { code: 'ENOENT' });
 });
 
 test('failed session setup stops the backend and removes both temporary directories', async t => {

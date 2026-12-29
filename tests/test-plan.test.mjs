@@ -253,6 +253,23 @@ test('theme and winter matrices follow their source changes and explicit full gr
     }
 });
 
+test('optional autosave references retain reload callers and shared storage coverage on both runtimes', () => {
+    const manifest = loadManifest(root);
+    const browser = path => selectTests(manifest, { changed: [path] }).phases.browser;
+    const unrelated = 'tests/text-node-ux-app-browser.test.mjs';
+    assert.ok(browser('tests/helpers/app-browser.mjs').includes(unrelated));
+    for (const source of ['js/services/storage-documents.js', 'js/app/bootstrap.js']) {
+        const selected = browser(source);
+        assert.ok(!selected.includes(unrelated));
+        for (const file of ['agent-image-first-workflow-app-browser', 'workflow-autosave-app-browser',
+            'local-runtime-baseline-app-browser', 'web-workflows-browser', 'web-occupancy-browser']) {
+            assert.ok(selected.includes(`tests/${file}.test.mjs`), file);
+        }
+    }
+    assert.ok(browser('backend/services/download_service.py').includes('tests/static-http-connections.test.mjs'));
+    assert.ok(browser('js/services/web-workflow-access.js').includes('tests/web-workflows-browser.test.mjs'));
+});
+
 test('real impact rules focus update safety, settings CSS and shared changes', () => {
     const manifest = loadManifest(root);
     const update = selectTests(manifest, { changed: ['js/features/update/update-manager.js'] });

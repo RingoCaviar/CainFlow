@@ -16,7 +16,26 @@
     "backend",
     "tooling"
   ],
+  "helperReferences": [
+    {
+      "helper": "tests/helpers/app-browser.mjs",
+      "sources": ["js/app/bootstrap.js", "js/services/storage-documents.js"],
+      "when": "waitForAutosave|reloadAppBrowser|workflowWrites|beforeunload|import\\s*\\*",
+      "entry": "autosave|storage|reload|Page[.]navigate|startup|migration|recovery|persistence|saveWorkflow"
+    }
+  ],
   "rules": [
+    {"pattern": "^backend/(routes/media_routes|services/download_service)\\.py$", "tests": ["tests/static-http-connections.test.mjs"]},
+    {"pattern": "^js/services/web-workflow-access\\.js$", "tests": ["tests/web-workflows-browser.test.mjs", "tests/web-draft-browser.test.mjs"]},
+    {"pattern": "^js/nodes/types/(text|text-split|text-merge|custom-params)\\.js$", "tests": ["tests/connection-create-app-browser.test.mjs"]},
+    {"pattern": "^js/nodes/types/(text|text-merge)\\.js$", "tests": ["tests/text-node-ux-app-browser.test.mjs", "tests/web-draft-browser.test.mjs", "tests/web-reuse-browser.test.mjs"]},
+    {"pattern": "^js/nodes/types/text-split\\.js$", "tests": ["tests/web-background-batch-browser.test.mjs"]},
+    {"pattern": "^js/nodes/types/custom-params\\.js$", "tests": ["tests/web-node-parity-browser.test.mjs"]},
+    {"pattern": "^js/nodes/(node-capabilities|types/image-preview)\\.js$", "tests": ["tests/image-preview-batch-app-browser.test.mjs", "tests/web-asset-kit-browser.test.mjs", "tests/web-originals-browser.test.mjs"]},
+    {"pattern": "^js/canvas/canvas-interaction-kinds\\.js$", "tests": ["tests/canvas-performance-harness.test.mjs", "tests/canvas-space-pan.test.mjs"]},
+    {"pattern": "^js/features/canvas-mcp/public-canvas-label\\.js$", "tests": ["tests/canvas-mcp-actions.test.mjs", "tests/prompt-agent-canvas-app-browser.test.mjs"]},
+    {"pattern": "^js/features/prompt-agent/prompt-agent-canvas-dismiss\\.js$", "tests": ["tests/prompt-agent-interactions-browser.test.mjs"]},
+    {"pattern": "^js/(app/bootstrap|services/storage-documents)\\.js$", "tests": ["tests/local-runtime-baseline-app-browser.test.mjs", "tests/startup-reload-app-browser.test.mjs", "tests/workflow-autosave-app-browser.test.mjs", "tests/web-workflows-browser.test.mjs", "tests/web-draft-browser.test.mjs", "tests/web-occupancy-browser.test.mjs", "tests/canvas-mcp-app-browser.test.mjs"]},
     {
       "pattern": "^(?:css/protocol-developer-panel[.]css|js/features/settings/(?:card-toggle-gesture|protocol-developer-panel|provider-setup)[.]js)$",
       "tests": ["tests/model-library-app-browser.test.mjs", "tests/model-provider-onboarding-app-browser.test.mjs", "tests/protocol-overrides.test.mjs"]
@@ -306,6 +325,9 @@
     }
   ],
   "tests": {
+    "tests/canvas-safety.test.mjs": {"tier": "fast", "groups": ["canvas", "agent", "ui"]},
+    "tests/media-preview-controls.test.mjs": {"tier": "fast", "groups": ["media", "ui"]},
+    "tests/test_recovery_and_routes.py": {"tier": "python", "groups": ["backend", "media", "update"]},
     "tests/ordinary-panel-placement.test.mjs": {"tier": "fast", "groups": ["nodes", "canvas"], "sources": ["js/features/ui/ordinary-panel-placement.js"]},
     "tests/visual-style.test.mjs": {"tier": "fast", "groups": ["nodes", "agent", "canvas"]},
     "tests/visual-style-app-browser.test.mjs": {"tier": "browser", "groups": ["nodes", "canvas", "workflow"], "sources": ["css/components/node-parameter-controls.css", "css/features/visual-style.css", "js/nodes/visual-style-view.js", "js/nodes/types/visual-style.js", "js/features/visual-style/visual-style-analysis.js", "js/features/ui/image-first-canvas.js", "js/nodes/image-first-presentation.js", "js/nodes/node-lifecycle.js"]},

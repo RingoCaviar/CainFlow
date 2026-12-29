@@ -56,6 +56,25 @@ export async function waitForAutosave({ waitFor }) {
         await waitFor("fetch('/api/storage/documents/session').then(response=>response.json()).then(document=>!document.value?.workflowTabs?.some(tab=>tab.dirty || tab.identityPendingSave))");
     } finally { testMetrics.autosaveWaitMs += performance.now() - started; }
 }
+// Keep the original 500 ms settling budget for pages with ongoing motion.
+// A running animation can pause or restart, so its finished promise is unbounded.
+async function waitForPaint(evaluate) {
+    await evaluate(`new Promise(resolve => {
+        let frame, quietFrames = 0;
+        const timer = setTimeout(() => { cancelAnimationFrame(frame); resolve(); }, 500);
+        function check() {
+            const moving = document.getAnimations().some(animation =>
+                animation.playState === 'running' && Number.isFinite(animation.effect?.getComputedTiming().endTime));
+            quietFrames = moving || document.fonts.status === 'loading' ? 0 : quietFrames + 1;
+            if (quietFrames >= 3) {
+                clearTimeout(timer);
+                resolve();
+            } else frame = requestAnimationFrame(check);
+        }
+        frame = requestAnimationFrame(check);
+    })`);
+}
+
 export async function reloadAppBrowser({ evaluate, send, waitFor }) {
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
     // Let the product finish autosaving before navigating; otherwise Chromium
@@ -77,20 +96,29 @@ export async function reloadAppBrowser({ evaluate, send, waitFor }) {
         await send('Page.reload', { ignoreCache: true });
         await waitUntilReady();
     }
-    await delay(500);
+    await waitForPaint(evaluate);
 }
 
 // Legacy graph fixtures intentionally retain their Save nodes. Cancel only the
 // retirement prompt; migration tests can opt out and exercise either response.
 export async function withAppBrowser(session, task, { repoDirectory, initScript, mediaFeatures, preserveRetiredSaveNodes = true, commandTimeoutMs = 15000 } = {}) {
     const serverStart = performance.now();
-    const server = await startCainflowServer({ session, repoDirectory });
-    testMetrics.serverStartMs += performance.now() - serverStart;
-    testMetrics.browserStarts++;
-    const browserStart = performance.now();
-    let client, getDiagnostics = () => ({ backend: server.getDiagnostics() });
+    // Start a blank, isolated browser while Python prepares its data. Wait for
+    // both launches even on failure so the successful sibling is always closed.
+    let server, client, serverReady, getDiagnostics = () => ({ backend: server?.getDiagnostics() });
     try {
-        client = await startChromium('cainflow-canvas-browser-', 'about:blank', { args: ['--no-proxy-server'], commandTimeoutMs });
+        const launches = await Promise.allSettled([
+            startCainflowServer({ session, repoDirectory }).then(value => {
+                server = value;
+                serverReady = performance.now();
+                testMetrics.serverStartMs += serverReady - serverStart;
+            }),
+            startChromium('cainflow-canvas-browser-', 'about:blank', { args: ['--no-proxy-server'], commandTimeoutMs }).then(value => {
+                client = value;
+                testMetrics.browserStarts++;
+            })
+        ]);
+        for (const launch of launches) if (launch.status === 'rejected') throw launch.reason;
         const { socket, send } = client;
         let requestSequence = 0, currentStep = null;
         const protocolListeners = new Set();
@@ -228,8 +256,8 @@ export async function withAppBrowser(session, task, { repoDirectory, initScript,
             await send('Page.reload', { ignoreCache: true });
             await waitFor(appInteractive);
         }
-        await delay(500);
-        testMetrics.browserBootMs += performance.now() - browserStart;
+        await waitForPaint(evaluate);
+        testMetrics.browserBootMs += performance.now() - serverReady;
         return await task({ evaluate, send, waitFor, step, server, downloadDirectory, onProtocolEvent: listener => { protocolListeners.add(listener); return () => protocolListeners.delete(listener); } });
     } catch (error) {
         const failure = error instanceof Error ? error : new Error(String(error));
@@ -240,7 +268,7 @@ export async function withAppBrowser(session, task, { repoDirectory, initScript,
         try {
             await client?.stop();
         } finally {
-            await server.stop();
+            await server?.stop();
             testMetrics.cleanupMs += performance.now() - cleanupStart;
             await saveTestMetrics();
         }

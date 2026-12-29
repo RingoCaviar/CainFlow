@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { resolveProtocolVariant } from '../js/features/execution/protocols/protocol-variant-resolver.js';
+import { getReferenceImages } from '../js/features/execution/protocols/base-protocol.js';
+import { TtapiProtocol } from '../js/features/execution/protocols/ttapi.js';
 
 import {
     DECLARATIVE_PROTOCOL_SCHEMA,
@@ -9,6 +12,19 @@ import {
     resolveDeclarativeProtocolVariant
 } from '../js/features/execution/protocols/declarative-protocol-schema.js';
 import { buildRequestFromConfig } from '../js/features/execution/protocols/request-builder.js';
+
+test('reference images follow numeric input order across batched ports', () => {
+    assert.deepEqual(getReferenceImages({ image_10: 'last', image_2: ['second', '', 'third'], image: 'first' }),
+        ['first', 'second', 'third', 'last']);
+});
+
+test('TTAPI Gemini declares its reference array as a port-only wire field', () => {
+    const references = TtapiProtocol.parameters.referenceImages;
+    assert.equal(references.requestField, 'refer_images');
+    assert.equal(references.dataType, 'array');
+    assert.equal(references.portOnly, true);
+    assert.equal(references.omitIfEmpty, true);
+});
 
 test('declarative protocol overlays merge objects recursively, replace arrays, and let null clear fields', () => {
     const base = {
@@ -55,6 +71,7 @@ test('variant resolution exposes a recursively inherited editing/execution contr
         }
     };
     const resolved = resolveDeclarativeProtocolVariant(protocol, 'MODEL-A');
+    assert.deepEqual(resolveProtocolVariant(protocol, 'MODEL-A'), { variantId: 'model-a', variant: protocol.variants['model-a'] });
     assert.equal(resolved.matched, true);
     assert.equal(resolved.variantId, 'model-a');
     assert.deepEqual(resolved.configuration.parameters.prompt, {
