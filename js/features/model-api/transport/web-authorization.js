@@ -1,8 +1,5 @@
 import { readGrant, rememberGrant, forgetGrant } from './web-credentials.js';
 import { TransportError } from './frames.js';
-import { protocolCatalog } from '../protocols/catalog.js';
-import { videoRejection, videoRejectionDetails } from '../responses/video-rejection.js';
-
 // A page owns its grants. Only the transport keeps the credential, never a
 // provider row, migration snapshot, preview, or diagnostics record.
 const grants = new Map();
@@ -133,8 +130,10 @@ function send(grant, target, url, method, body, contentType, signal) {
     });
 }
 
-export async function readVideoRejection(plan, reader) {
-    if (!reader || !['create', 'poll'].includes(plan.body.operation) || protocolCatalog.get(plan.protocolId)?.task !== 'video') return;
+// Only the transport can strip an echoed credential. Filter to public fields
+// first so this also catches secrets escaped in the original JSON.
+export async function readAuthorizedRejection(plan, reader, filter) {
+    if (!reader || !filter) return;
     const grant = grants.get(plan.providerId);
     if (!grant || grant.version !== plan.authorizationVersion) return;
     const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -148,13 +147,10 @@ export async function readVideoRejection(plan, reader) {
     }
     text += decoder.decode();
     if (grants.get(plan.providerId) !== grant) return;
-    const failure = videoRejection(text);
-    const report = videoRejectionDetails(failure);
-    if (!report) return;
-    const { providerCode, parameter, requestId } = report;
-    const clean = value => value?.replaceAll(grant.secret, '[已隐藏]');
-    return new TextEncoder().encode(JSON.stringify({ error: { message: clean(failure.message),
-        code: clean(providerCode), param: clean(parameter), request_id: clean(requestId) } }));
+    const filtered = filter(text);
+    if (!filtered) return;
+    const redact = (_, value) => typeof value === 'string' ? value.replaceAll(grant.secret, '[已隐藏]') : value;
+    return new TextEncoder().encode(JSON.stringify(filtered, redact));
 }
 
 export function sendAuthorizedMedia(plan, signal) {

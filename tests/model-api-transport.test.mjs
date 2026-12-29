@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { linkModelDiagnostics, measureModelStage, readModelJson } from '../js/features/model-api/index.js';
+import { webMediaTransport, webProviderSession, linkModelDiagnostics, measureModelStage, readModelJson } from '../js/features/model-api/index.js';
 import { createModelTransport, createMockTransport, createHttpBridge, createRpcBridge } from '../js/features/model-api/index.js';
 
 const plan = { generation: 1, authorizationVersion: 2, deploymentId: 'd', providerId: 'p', endpointId: 'e',
@@ -9,6 +9,47 @@ const plan = { generation: 1, authorizationVersion: 2, deploymentId: 'd', provid
 const ids = { executionId: 'x', requestId: 'r', attemptId: 'a', remainingMs: 3000 };
 const sse = { 'content-type': 'text/event-stream; charset=utf-8' };
 const encode = text => new TextEncoder().encode(text);
+
+test('Web exposes only bounded, authorized video rejections and removes echoed credentials', async t => {
+    const provider = { id: 'media-test', endpoint: 'https://fixture.invalid' };
+    const secret = 'example-key';
+    const targets = [['openlux-seedance', 'create'], ['openlux-seedance', 'poll'], ['openai', 'create']]
+        .map(([protocolId, operation]) => ({ deploymentId: 'd', endpointId: 'e', protocolId, operation,
+            url: provider.endpoint + '/' + operation, authMethod: 'bearer' }));
+    const grant = webProviderSession.prepare(provider, secret);
+    const staged = grant.bridge({ action: 'stageMigration', data: { providerId: provider.id,
+        strict: true, sessionId: 'revision', targets } });
+    grant.commit();
+    t.after(() => webProviderSession.revoke(provider.id));
+    let payload;
+    t.mock.method(globalThis, 'fetch', async () => new Response(payload, { status: 400 }));
+    async function rejection(target, body) {
+        payload = body;
+        const receipt = await webMediaTransport.open({ ...plan, ...target, providerId: provider.id,
+            authorizationVersion: staged.result[0].version, responseMode: 'bytes',
+            method: target.operation === 'poll' ? 'GET' : 'POST', body: { operation: target.operation } }, ids);
+        assert.equal(receipt.status, 400);
+        let text = '';
+        for await (const block of receipt.bytes()) text += new TextDecoder().decode(block);
+        return text;
+    }
+
+    const message = JSON.stringify({ error: { message: 'Invalid duration ' + secret, param: 'duration',
+        request_id: 'id-' + secret, code: 'Rejected', extra: 'private' } });
+    for (const target of targets.slice(0, 2)) {
+        assert.deepEqual(JSON.parse(await rejection(target, message)), { error: {
+            message: 'Invalid duration [已隐藏]', param: 'duration', request_id: 'id-[已隐藏]', code: 'Rejected' } });
+    }
+    assert.equal(await rejection(targets[2], message), '');
+    assert.equal(await rejection(targets[0], ' '.repeat(32768) + message), '');
+    assert.equal(await rejection(targets[0], new ReadableStream({
+        pull(controller) {
+            webProviderSession.revoke(provider.id);
+            controller.enqueue(encode(message));
+            controller.close();
+        }
+    }, { highWaterMark: 0 })), '');
+});
 
 function pair(channel) {
     return [

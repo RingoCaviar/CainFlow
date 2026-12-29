@@ -1,4 +1,8 @@
 import { webStream } from './web-stream.js';
-import { readVideoRejection, sendAuthorizedMedia } from './web-authorization.js';
+import { readAuthorizedRejection, sendAuthorizedMedia } from './web-authorization.js';
 
-export const webMediaTransport = Object.freeze({ direct: true, open: webStream(sendAuthorizedMedia, false, readVideoRejection) });
+export function createWebMediaTransport(rejectionFilterFor) {
+    const readRejection = (plan, reader) =>
+        readAuthorizedRejection(plan, reader, rejectionFilterFor(plan));
+    return Object.freeze({ direct: true, open: webStream(sendAuthorizedMedia, false, readRejection) });
+}

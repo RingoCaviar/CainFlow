@@ -4,7 +4,6 @@ export { createModelTransport, createMockTransport, createHttpBridge, createRpcB
 export { transferStorageObject, playableReference } from './transport/object-storage.js';
 export { webObjectStorage } from './transport/web-object-storage.js';
 export { webProviderSession } from './transport/web-authorization.js';
-export { webMediaTransport } from './transport/web-media.js';
 export { webChatTransport } from './transport/web-chat.js';
 export { TransportError } from './transport/frames.js';
 export { linkModelDiagnostics, measureModelStage, readModelJson, recordStage as recordModelStage } from './transport/diagnostics.js';
@@ -18,7 +17,7 @@ export { preflightModelMigration } from './migration/preflight.js';
 export { restoreTextDraft, restoreProviderSelection } from './migration/bindings.js';
 export { createModelResolver } from './resolution/resolver.js';
 export { grantVersion } from './resolution/plan.js';
-export { createModelClient, publicRejection, mediaRejection } from './client.js';
+export { createModelClient, publicRejection, mediaRejection, webMediaTransport } from './client.js';
 export { createModelRegistry } from './profiles/registry.js';
 export { emptyLibrary, flattenProfile, libraryPackage, previewLibrary, repairLibrarySubset, templateCatalog } from './profiles/library.js';
 export { createMediaPlan, createMediaPreparation, mediaProfile, resolveSizeIntent } from './media/plan.js';
