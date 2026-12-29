@@ -200,6 +200,8 @@ for (const { protocolId, modelId, path, params, photoPort } of videoCases) {
         const node = { id: 'n', type: 'VideoGenerate', data: { prompt: 'boat', protocolParams: params, apiConfigId: 'v', providerId: 'p' } };
         const calls = [], published = [];
         let url = endpoint + '/clip.webm';
+        const webm = Buffer.from('1a45dfa39f4286810142f7810142f2810442f381084282847765626d4287810242858102', 'hex');
+        let resultResponse = () => new Response(webm, { headers: { 'content-type': 'application/octet-stream' } });
         let chunk;
         const transport = createModelTransport(({ action, data }) => {
             if (action === 'open') {
@@ -221,19 +223,32 @@ for (const { protocolId, modelId, path, params, photoPort } of videoCases) {
                 assert.equal(req.url, url);
                 assert.deepEqual(req.headers, {});
                 calls.push('result');
-                return new Response('clip', { headers: { 'content-type': 'video/webm' } });
+                return resultResponse();
             },
             publishVideo: result => published.push(result.dataUrl)
         });
         await runVideo();
         assert.deepEqual(calls, ['create', 'poll', link ? 'result' : 'download']);
+        assert.equal(node.data.mediaTaskBinding.acquisition, 'completed');
+        const expected = ['data:video/webm;base64,' + (link ? webm.toString('base64') : btoa('clip'))];
         if (link) {
+            calls.length = 0;
+            resultResponse = () => new Response(webm, { headers: { 'content-type': 'video/webm' } });
+            await runVideo();
+            assert.deepEqual(calls, ['create', 'poll', 'result']);
+            expected.push(expected[0]);
+
+            calls.length = 0;
+            resultResponse = () => new Response('upstream error', { headers: { 'content-type': 'video/webm' } });
+            await assert.rejects(runVideo, { failureCategory: 'no_video_in_response' });
+            assert.deepEqual(calls, ['create', 'poll', 'result']);
+            assert.equal(node.data.mediaTaskBinding.acquisition, 'failed');
             for (url of ['https://other.invalid/clip.webm', 'https://user@relay.invalid/clip.webm']) {
                 calls.length = 0;
                 await assert.rejects(runVideo, { failureCategory: 'provider_target_rejected' });
                 assert.deepEqual(calls, ['create', 'poll']);
             }
         }
-        assert.deepEqual(published, ['data:video/webm;base64,' + btoa('clip')]);
+        assert.deepEqual(published, expected);
     });
 }

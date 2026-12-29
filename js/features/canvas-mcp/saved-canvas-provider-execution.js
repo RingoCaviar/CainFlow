@@ -1,4 +1,5 @@
 import { protocolCatalog, videoTaskProgress } from '../model-api/index.js';
+import { detectVideoMime } from '../media/video/video-download.js';
 import { isUncertainDelivery, mediaResponseFailure, parseMediaResponse, savedMediaRequester } from '../execution/provider-access.js';
 import { canUseProviderModel, modelDelivery, resolveProviderSelection } from '../execution/model-runtime.js';
 import { isSeedreamLayerMode } from '../execution/seedream-layers.js';
@@ -274,11 +275,15 @@ export async function generateSavedVideos(node, inputs, { state, signal, transpo
                 throw savedExecutionError('provider_target_rejected');
             }
         }
-        const download = await taskDownload(node, () => providerResponse(temporary ? requestResult : requestProvider,
-            { ...result, method: 'GET', signal }));
-        const video = await download.blob();
-        if (!video.size || !/^video\/[\w.+-]+$/i.test(video.type)) throw savedExecutionError('no_video_in_response');
-        const dataUrl = `data:${video.type};base64,${Buffer.from(await video.arrayBuffer()).toString('base64')}`;
+        const dataUrl = await taskDownload(node, async (downloadSignal = signal) => {
+            const download = await providerResponse(temporary ? requestResult : requestProvider,
+                { ...result, method: 'GET', signal: downloadSignal });
+            const video = await download.blob();
+            // Validate before the task records a successful download. Temporary links can return generic binary data.
+            const mime = temporary ? await detectVideoMime(video) : video.type;
+            if (!video.size || !/^video\/[\w.+-]+$/i.test(mime)) throw savedExecutionError('no_video_in_response');
+            return `data:${mime};base64,${Buffer.from(await video.arrayBuffer()).toString('base64')}`;
+        });
         await publishVideo({ dataUrl, id, status: 'completed', prompt });
     }
 }
