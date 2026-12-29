@@ -103,6 +103,32 @@ test('offline release history keeps failed checks, fixes and all Actions attempt
     assert.throws(() => updateReport(['../bad', 'render'], dir));
 });
 
+test('syncing retried Actions attempts records each reused successful job once', async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'release-attempts-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const tag = 'v1.2.3';
+    const gh = (group, verb, id, flag, attempt) => {
+        if (group === 'release') return { publishedAt: '2026-01-03', assets: [] };
+        if (verb === 'list') return [{ databaseId: 7, attempt: 2, headBranch: tag, headSha: 'abc' }];
+        return { startedAt: '2026-01-02T00:00:00Z', updatedAt: '2026-01-02T00:10:00Z',
+            status: 'completed', conclusion: attempt === '1' ? 'failure' : 'success', url: 'https://example.test/run',
+            jobs: [
+                { name: 'prepare', conclusion: 'success', completedAt: '2026-01-02T00:00:10Z' },
+                { name: 'build_macos', conclusion: attempt === '1' ? 'cancelled' : 'success',
+                    completedAt: attempt === '1' ? '2026-01-02T00:10:00Z' : '2026-01-02T00:09:00Z' }
+            ] };
+    };
+    const jobEvents = async name => JSON.parse(await readFile(join(dir, tag, 'events.json'), 'utf8'))
+        .filter(event => event.title === name && event.status === 'passed' &&
+            typeof event.detail === 'string' && event.detail.startsWith('GitHub Actions #'));
+    updateReport([tag, 'sync'], dir, gh);
+    assert.equal((await jobEvents('prepare')).length, 1);
+    assert.equal((await jobEvents('build_macos')).length, 1);
+    updateReport([tag, 'sync'], dir, gh);
+    assert.equal((await jobEvents('prepare')).length, 1);
+    assert.equal((await jobEvents('build_macos')).length, 1);
+});
+
 const reportFor = (active, overrides = {}) => ({
     phases: { fast: Array.from({ length: 40 }, (_, index) => `fast-${index}`),
         integration: ['integration-1'],

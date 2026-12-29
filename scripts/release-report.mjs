@@ -88,7 +88,10 @@ function syncRuns(tag, events, gh) {
             }
             events.push({ run: key, title, status: 'running', at: data.startedAt, detail: run.headSha });
             for (const job of data.jobs) {
-                if (job.conclusion === 'success') events.push({ run: key, title: job.name,
+                if (job.conclusion !== 'success') continue;
+                const recorded = events.some(e => e.title === job.name && e.status === 'passed' &&
+                    e.at === job.completedAt && typeof e.detail === 'string' && e.detail.startsWith('GitHub Actions #'));
+                if (!recorded) events.push({ run: key, title: job.name,
                     status: 'passed', at: job.completedAt, detail: title });
             }
             if (status !== 'running') events.push({ key, title, status, at: data.updatedAt,
