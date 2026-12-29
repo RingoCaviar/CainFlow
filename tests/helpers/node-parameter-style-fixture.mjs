@@ -20,15 +20,15 @@ export async function checkSelectorStyles(allThemes) {
             const e = document.querySelector(${JSON.stringify(selector)}), s = getComputedStyle(e);
             return [s.backgroundColor, s.color, s.borderRadius, s.height, s.fontSize, s.fontWeight];
         })()`);
-        // Model fields use the shared provider picker; inline duration is still a real custom selector.
-        const inline = '#sample-VideoGenerate-param-duration + .node-select .node-select-trigger';
+        const duration = '#sample-VideoGenerate-param-duration + .node-select .node-select-trigger';
         const retouch = '#image-parameter-panel select[data-retouch-field=lighting]';
         const colors = new Set();
         const themes = await app.evaluate("Array.from(document.querySelectorAll('.theme-menu-item[data-theme-id]'), item => item.dataset.themeId)");
         assert.ok(themes.length >= 7);
         for (const theme of (allThemes ? themes : themes.slice(0, 1))) {
             await app.evaluate(`document.querySelector('.theme-menu-item[data-theme-id="${theme}"]').click()`);
-            const expected = await look(inline);
+            await openParameters(app, id('VideoGenerate'), 'size');
+            const expected = await look(duration);
             colors.add(expected[0]);
             assert.equal(expected[2], '6px', theme);
             assert.equal(expected[3], '32px', theme);
@@ -37,10 +37,11 @@ export async function checkSelectorStyles(allThemes) {
         }
         if (allThemes) assert.ok(colors.size >= 5);
         await app.evaluate("document.querySelector('#image-parameter-panel:not([hidden]) [data-parameter-action=close]')?.click()");
-        await app.evaluate(`document.querySelector('${inline}').focus()`);
+        await openParameters(app, id('VideoGenerate'), 'size');
+        await app.evaluate(`document.querySelector('${duration}').focus()`);
         await key(app, 'ArrowDown');
         assert.ok(await app.evaluate("document.activeElement.matches('.node-select-panel:popover-open [role=menuitemradio]')"));
         await key(app, 'Escape');
-        assert.ok(await app.evaluate(`document.activeElement === document.querySelector('${inline}')`));
+        assert.ok(await app.evaluate(`document.activeElement === document.querySelector('${duration}')`));
     });
 }

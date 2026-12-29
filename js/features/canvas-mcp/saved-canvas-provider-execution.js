@@ -1,3 +1,4 @@
+import { protocolCatalog } from '../model-api/index.js';
 import { isUncertainDelivery, mediaResponseFailure, parseMediaResponse, savedMediaRequester } from '../execution/provider-access.js';
 import { canUseProviderModel, modelDelivery, resolveProviderSelection } from '../execution/model-runtime.js';
 import { isSeedreamLayerMode } from '../execution/seedream-layers.js';
@@ -7,10 +8,9 @@ import { imageVariantId, seedreamResultMetadata } from '../execution/seedream.js
 import { rememberMediaTask, submittedTasks, taskSession, taskDownload, taskStatus } from '../execution/media-task-runtime.js';
 import { getPrimaryTextInput } from '../execution/execution-data-utils.js';
 import { buildImageRequestPrompt, createImageRequestPlan } from '../execution/image-request-plan.js';
-import { videoParameters } from '../execution/media-input-plan.js';
+import { buildVideoSubmission } from '../execution/media-input-plan.js';
 import { buildOpenAiImageEditFormData } from '../execution/openai-image-edit-form.js';
 import {
-    buildOpenAiVideoRequest,
     extractAsyncImageResult, extractAsyncImageStatus, extractAsyncImageTaskId, extractImageResult, getEffectiveProtocol,
     extractVideoResult, extractVideoStatus, extractVideoTaskId, getImageMedia, getResolvedProviderForModel, normalizeModelTaskType, resolveProviderUrl
 } from '../execution/provider-request-utils.js';
@@ -117,7 +117,7 @@ async function waitForAsyncImage(createResult, { node, index, executionId, check
         const result = extractAsyncImageResult(payload);
         const status = extractAsyncImageStatus(payload);
         taskStatus(node, status);
-        if (['failed', 'error', 'cancelled', 'canceled'].includes(status)) throw savedExecutionError('provider_request_failed');
+        if (['failed', 'error', 'cancelled', 'canceled', 'expired'].includes(status)) throw savedExecutionError('provider_request_failed');
         if (result.url || ['completed', 'succeeded', 'success'].includes(status)) return result;
     }
     throw savedExecutionError('timeout');
@@ -210,11 +210,8 @@ async function resolveVideoRequest(node, inputs, { state, model, provider, proto
     const [userPrompt, systemPrompt] = resolved.prompts;
     const prompt = [systemPrompt, userPrompt].filter(Boolean).join('\n');
     const videoInputs = resolved.inputs;
-    const protocolParams = videoParameters({ model, provider, prompt, inputs: videoInputs, settings: node.data });
     if (!prompt.trim()) throw savedExecutionError('input');
-    const body = buildOpenAiVideoRequest({ modelCfg: model, prompt, inputs: videoInputs,
-        aspectRatio: protocolParams.size || protocolParams.aspect_ratio || protocolParams.aspect || '16:9',
-        useSizeParam: protocolParams.size !== undefined, duration: protocolParams.duration || '', loop: protocolParams.loop === true });
+    const body = buildVideoSubmission({ model, provider, prompt, inputs: videoInputs, settings: node.data });
     return { prompt, request: { url: resolveProviderUrl(provider, model, 'video', { action: 'create' }), method: 'POST',
         headers: headersFor(), body: JSON.stringify(body) } };
 }
@@ -223,7 +220,7 @@ async function waitForVideoResult(id, { node, model, provider, protocol, request
     const url = resolveProviderUrl(provider, model, 'video', { action: 'query', videoId: id });
     const headers = { ...(headersFor()), Accept: 'application/json' };
     const completed = ['completed', 'succeeded', 'success'];
-    const failed = ['failed', 'error', 'cancelled', 'canceled'];
+    const failed = ['failed', 'error', 'cancelled', 'canceled', 'expired'];
     const polling = taskSession(node, model, provider, signal, 10000, 180);
     for (let attempt = 0; attempt < 180; attempt++) {
         signal?.throwIfAborted();
@@ -242,7 +239,7 @@ async function waitForVideoResult(id, { node, model, provider, protocol, request
         if (failed.includes(status)) throw savedExecutionError('provider_request_failed');
         if (resultUrl && completed.includes(status)) return { url: resultUrl, headers: {} };
         if (completed.includes(status)) {
-            if (protocol !== 'veo-openai') throw savedExecutionError('no_video_in_response');
+            if (!protocolCatalog.get(model.protocolId)?.download) throw savedExecutionError('no_video_in_response');
             return { url: resolveProviderUrl(provider, model, 'video', { action: 'download', videoId: id }), headers: headersFor(false) };
         }
     }
@@ -251,6 +248,7 @@ async function waitForVideoResult(id, { node, model, provider, protocol, request
 
 export async function generateSavedVideos(node, inputs, { state, signal, transport, requestProvider, resolveMentions, checkpointTask, publishVideo, executionId = crypto.randomUUID() }) {
     const { model, provider, protocol } = modelConfiguration(state, node, 'video');
+    const requestResult = requestProvider;
     requestProvider = savedMediaRequester(provider, requestProvider, transport, model, executionId);
     const { prompt, request } = await resolveVideoRequest(node, inputs, { state, model, provider, protocol, signal, resolveMentions });
     const count = Math.max(1, parseInt(node.data.generationCount, 10) || 1);
@@ -271,7 +269,17 @@ export async function generateSavedVideos(node, inputs, { state, signal, transpo
         rememberMediaTask(node, id, model, provider, offset + index, executionId);
         await checkpointTask?.(node, 'videoId', id);
         const result = await waitForVideoResult(id, { node, model, provider, protocol, requestProvider, signal });
-        const download = await taskDownload(node, () => providerResponse(requestProvider, { ...result, method: 'GET', signal }));
+        // The worker bridge also checks configured origins. Never forward a grant to a task URL.
+        const temporary = !protocolCatalog.get(model.protocolId)?.download;
+        if (temporary) {
+            const target = new URL(result.url);
+            if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password ||
+                target.origin !== new URL(provider.endpoint).origin) {
+                throw savedExecutionError('provider_target_rejected');
+            }
+        }
+        const download = await taskDownload(node, () => providerResponse(temporary ? requestResult : requestProvider,
+            { ...result, method: 'GET', signal }));
         const video = await download.blob();
         if (!video.size || !/^video\/[\w.+-]+$/i.test(video.type)) throw savedExecutionError('no_video_in_response');
         const dataUrl = `data:${video.type};base64,${Buffer.from(await video.arrayBuffer()).toString('base64')}`;

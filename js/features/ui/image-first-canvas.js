@@ -1,3 +1,4 @@
+import { getVideoResultSource } from '../media/video/video-result-persistence.js';
 import { originalPicker } from '../workflow/web-original-files.js';
 import { focusImagePromptSource, readImagePromptSource } from '../../nodes/image-prompt-source.js';
 import { setNodeMovableControlRoots } from '../../nodes/node-controls.js';
@@ -131,11 +132,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             const countField = currentView?.countField;
             if (countField) { current.parameterRoot.append(countField); countField.hidden = true; }
             panel.append(footer);
-            if (currentView?.videoEditor) {
-                currentView.restoreInline();
-                views.delete(current);
-                delete current.parameterRoot;
-            } else store.append(current.parameterRoot);
+            store.append(current.parameterRoot);
         }
         current?.el?.classList.remove('is-editing-image');
         current = null;
@@ -169,7 +166,6 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             const active = state.nodes.get(node.id) === node;
             if (!active) {
                 if (current === node) close({ remember: false });
-                if (view.videoEditor) continue;
                 view.fragment.append(view.form);
             } else if (view.form.parentNode === view.fragment) store.append(view.form);
         }
@@ -386,14 +382,32 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const name = node.el.dataset.nodeTitle || node.customTitle || nodeLabels[node.type];
         if (view.chatEmptyTitle) setText(view.chatEmptyTitle, name);
         if (view.cardName) {
-            const kind = node.type === 'ImageGenerate' ? '生图' : '预览';
+            const kind = node.type === 'ImageGenerate' ? '生图' : node.type === 'VideoGenerate' ? '视频' : '预览';
             const hasDistinctName = name !== nodeLabels[node.type] && name !== kind && !name.startsWith(kind + ' · ');
             setText(view.cardName, hasDistinctName ? `${kind} · ${name}` : name);
         }
         if (node.type !== 'ImagePreview' && node.type !== 'ImageResize') refreshMediaEmptyContent(node, view, name);
-        if (node.type === 'ImageGenerate') {
-            const settings = readImageGenerationSettings(node, documentRef);
-            refreshGenerationEmptyContent(node, view, name, settings);
+        if (node.type === 'ImageGenerate' || view.player) {
+            const field = suffix => documentRef.getElementById(`${node.id}-${suffix}`)?.value;
+            const settings = view.player ? {
+                apiConfigId: field('apiconfig'), providerId: field('provider'),
+                aspect: field('param-size')?.replace('x', '×') || field('param-aspect_ratio') || (field('param-ratio') ?? field('aspect')),
+                resolution: field('param-resolution'),
+                duration: field('param-duration') || field('param-seconds')
+            } : readImageGenerationSettings(node, documentRef);
+            if (view.player) {
+                // Never preload provider links from restored workflows.
+                const clip = node.data?.video;
+                const url = clip?.url?.startsWith('blob:') ? clip.url
+                    : clip?.assetKey && windowRef.__cainflowRuntime?.target !== 'web' ? getVideoResultSource(clip) : '';
+                if (url !== (view.player.getAttribute('src') || '')) {
+                    if (url) view.player.src = url;
+                    else { view.player.removeAttribute('src'); view.player.load(); }
+                }
+                view.result.hidden = !url;
+                view.placeholder.hidden = !!url;
+                if (!url) updateEmptyContent(view.placeholder, node, view, name, '');
+            } else refreshGenerationEmptyContent(node, view, name, settings);
             const model = state.models.find(item => item.id === settings.apiConfigId);
             const provider = model ? getResolvedProviderForModel(model, state.providers, settings.providerId)
                 : state.providers.find(site => site.id === settings.providerId);
@@ -402,16 +416,19 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                 ? `${settings.customWidth || '自动'} × ${settings.customHeight || '自动'}`
                 : automaticLabel(settings.resolution);
             const aspectLabel = automaticLabel(settings.aspect);
-            const sizeSummary = aspectLabel === '自动' && resolutionLabel === '自动' ? '尺寸 · 自动' : `${aspectLabel} · ${resolutionLabel}`;
+            const durationLabel = String(settings.duration) === '-1' ? '自动时长'
+                : /^\d+$/.test(settings.duration) ? settings.duration + 's' : settings.duration;
+            const sizeSummary = view.player ? [aspectLabel === 'adaptive' ? '自适应' : aspectLabel, settings.resolution, durationLabel].filter(Boolean).join(' · ')
+                : aspectLabel === '自动' && resolutionLabel === '自动' ? '尺寸 · 自动' : `${aspectLabel} · ${resolutionLabel}`;
             if (view.settingsEntry) {
                 setText(view.settingsEntry.querySelector('.image-parameter-entry-label'), sizeSummary);
-                view.settingsEntry.title = `比例与分辨率：${sizeSummary}`;
+                view.settingsEntry.title = view.player ? `视频输出设置：${sizeSummary}` : `比例与分辨率：${sizeSummary}`;
                 view.settingsEntry.setAttribute('aria-label', view.settingsEntry.title);
             }
             for (const [group, button] of view.groupButtons || []) {
                 if (group === 'size') continue;
                 if (group === 'more') {
-                    button.title = '更多设置：质量、背景、内容审核与高级参数';
+                    button.title = view.player ? '更多设置与任务详情' : '更多设置：质量、背景、内容审核与高级参数';
                     continue;
                 }
                 const text = group === 'model' ? [model?.name || model?.modelId || '选择模型', provider?.name].filter(Boolean).join(' · ')
@@ -421,7 +438,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                 button.setAttribute('aria-label', group === 'model' ? `模型与供应商：${text}` : text);
                 if (button.title !== text) button.title = text;
             }
-            renderImageNodeRunState(node);
+            if (!view.player) renderImageNodeRunState(node);
         } else if (node.type === 'ImageImport') {
             const label = `${node.el.dataset.nodeTitle || node.customTitle || nodeLabels[node.type]} · 节点参数`;
             if (node.el.getAttribute('aria-label') !== label) node.el.setAttribute('aria-label', label);
@@ -521,8 +538,8 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                 connectInput.disabled = running || node.enabled === false || node.isClone || state.historyTransitionInProgress || state.canvasPlanApplying;
                 setText(connectInput, node.type === 'ImageCompare' ? '连接 B 图' : '连接图片');
             }
-            const generationCount = node.type === 'ImageGenerate' ? readImageGenerationSettings(node, documentRef).generationCount : 1;
-            generate.hidden = missingInput || ['ImageImport', 'ImageSave'].includes(node.type) || isDocked()
+            const generationCount = node.type === 'ImageGenerate' ? readImageGenerationSettings(node, documentRef).generationCount : Number(view.countField?.querySelector('input')?.value) || 1;
+            generate.hidden = missingInput || ['ImageImport', 'ImageSave'].includes(node.type) || (isDocked() && !view.player)
                 || (node.type === 'ImageMerge' && !mergeSourceCount)
                 || (node.type === 'VisualStyle' && !hasVisualStyleReference(state, node.id));
             setText(generate, node.type === 'ImagePreview' ? (running ? '更新中' : '更新预览')
@@ -534,7 +551,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                 : isChat ? (running ? '生成回复中…' : '生成回复')
                 : node.type === 'ImageResize' ? (running ? '处理中' : '处理图片')
                     : node.type === 'ColorReset' ? (running ? '调色中' : '应用调色') : (generationCount > 1 ? `生成 ×${generationCount}` : '生成'));
-            const issue = node.type === 'ImageGenerate' || (isChat && !node.isClone)
+            const issue = node.type === 'ImageGenerate' || view.player || (isChat && !node.isClone)
                 ? getNodeModelConfigurationIssue({ state, node, documentRef }) : null;
             let needsQuestion = false;
             let chatHint = '';
@@ -581,7 +598,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             }
             configuration.hidden = !issue;
             setText(configurationMessage, issue?.message || '');
-            setText(configureModel, issue?.selectModel ? '选择模型' : isChat ? '配置对话模型' : '配置生图模型');
+            setText(configureModel, issue?.selectModel ? '选择模型' : isChat ? '配置对话模型' : view.player ? '配置视频模型' : '配置生图模型');
             generate.disabled = missingInput || disabledSource || !!issue || running || node.enabled === false
                 || (isChat && (node.isClone === true || needsQuestion))
                 || (node.type === 'VisualStyle' && (state.isRunning || state.runningNodeIds?.size > 0 || node.isClone))
@@ -603,11 +620,11 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                 'B 为必需输入；A 可选，移动指针调整分界。',
                 '修改文件名后，使用卡片上的保存按钮保存媒体。', '在独立编辑器调整相机；参数即时保存，输出为相机提示词。',
                 '修改即时预览；点击按钮执行当前节点。'];
-            const hasFeedback = node.type !== 'VisualStyle' && node.type !== 'ImageGenerate' && node.type !== 'ProductRetouch'
+            const hasFeedback = !view.player && node.type !== 'VisualStyle' && node.type !== 'ImageGenerate' && node.type !== 'ProductRetouch'
                 && !!feedback.textContent && !passiveFeedback.includes(feedback.textContent);
             feedback.hidden = !hasFeedback;
             panel.dataset.hasFeedback = String(hasFeedback);
-            footer.hidden = node.type === 'ImageImport' || node.type === 'VideoGenerate' || (generate.hidden && !hasFeedback && ['ImageSave', 'ImageMerge', 'VisualStyle'].includes(node.type));
+            footer.hidden = node.type === 'ImageImport' || (generate.hidden && !hasFeedback && ['ImageSave', 'ImageMerge', 'VisualStyle'].includes(node.type));
             schedulePosition();
         }
     }
@@ -643,6 +660,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         }
         footer.insertBefore(countSlot, generate);
         panel.dataset.nodeType = node.type;
+        panel.classList.toggle('generation-parameters', !!view.countField);
         const hasImagePeers = node.type === 'ImageGenerate' && [...state.nodes.values()]
             .some(other => other !== node && other.type === node.type);
         node.el.classList.toggle('is-editing-image', hasImagePeers);
@@ -845,7 +863,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         setNodeMovableControlRoots(node, view.countField, view.footerTools, view.batch?.element);
         node.el.classList.add('image-first-card');
         node.el.dataset.imageFirst = 'true';
-        if (node.type === 'ImageGenerate' || node.type === 'ImagePreview') {
+        if (node.type === 'ImageGenerate' || node.type === 'VideoGenerate' || node.type === 'ImagePreview') {
             const cardName = documentRef.createElement('span');
             cardName.className = 'image-first-card-name';
             cardName.id = `${node.id}-card-name`;
@@ -1251,44 +1269,9 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const nodeId = event.detail?.nodeId || event.target?.id;
         if (nodeId) refreshNode(nodeId);
     });
-    // Video starts inline. Move the live fields only for the duration of an explicit edit.
-    function installVideoEditor(node) {
-        const buttons = node.el.querySelectorAll('[data-video-editor]');
-        const form = documentRef.createElement('div');
-        form.className = 'node-body image-first-parameter-content';
-        form.dataset.nodeId = node.id;
-        form.dataset.nodeType = node.type;
-        form.addEventListener('change', () => onSettingsChanged(node.id));
-        form.addEventListener('input', () => onSettingsChanged(node.id));
-        form.addEventListener('toggle', event => layout.formToggled(event.target), true);
-        const anchor = node.el.querySelector('.node-video-task-section');
-        function restoreInline() {
-            anchor.before(...form.children);
-            form.remove();
-            for (const button of buttons) button.setAttribute('aria-pressed', 'false');
-        }
-        for (const button of buttons) button.addEventListener('click', () => {
-            const mode = button.dataset.videoEditor;
-            if (current === node && views.get(node)?.videoEditor === mode) {
-                close();
-                return;
-            }
-            if (current !== node) {
-                form.append(node.el.querySelector('.node-model-settings'), node.el.querySelector('.node-video-parameters'));
-                node.parameterRoot = form;
-            }
-            views.set(node, { form, videoEditor: mode, restoreInline });
-            for (const option of buttons) option.setAttribute('aria-pressed', String(option === button));
-            select(node);
-            returnFocusElement = button;
-            panel.focus({ preventScroll: true });
-        });
-        (node.el._cleanupFns ||= []).push(() => { if (current === node) close({ remember: false }); });
-    }
     function install(nodeId) {
         sweep();
         const node = state.nodes.get(nodeId);
-        if (node?.type === 'VideoGenerate') { installVideoEditor(node); return; }
         if (node?.type === 'TextChat' && !views.has(node)) { installTextChat(node); return; }
         if (!isImageFirstCardNode(node) || views.has(node)) return;
         if (node.type === 'ECommerceImageSet') { installCommerce(node); return; }
@@ -1296,18 +1279,20 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         if (node.type === 'VisualStyle') { installVisualStyle(node); return; }
         if (node.type === 'ImageImport' || node.type === 'ImagePreview' || node.type === 'ImageCompare' || node.type === 'ImageMerge' || node.type === 'ImageSave' || node.type === 'CameraControl') { installMedia(node); return; }
         if (node.type === 'ImageResize' || node.type === 'ColorReset') { installProcessing(node); return; }
-        if (node.type !== 'ImageGenerate') return;
+        const video = node.type === 'VideoGenerate';
+        if (!video && node.type !== 'ImageGenerate') return;
         const body = node.el.querySelector('.node-body');
-        const result = body?.querySelector(`#${nodeId}-image-results`);
-        if (!body || !result) return;
-        const form = documentRef.createElement('div');
-        form.className = 'node-body image-first-parameter-content';
+        const result = video ? documentRef.createElement('div') : body?.querySelector(`#${nodeId}-image-results`);
+        // Keep the protocol root and its live prompt bindings intact when moving controls.
+        const form = video ? body?.querySelector('.node-video-parameters') : documentRef.createElement('div');
+        if (!body || !result || !form) return;
+        form.classList.add('node-body', 'image-first-parameter-content');
         form.dataset.nodeId = node.id;
         for (const element of Array.from(body.children)) {
-            if (element === result || element.id === `${nodeId}-error` || element.classList.contains('image-node-run-actions')) continue;
+            if (element === form || element === result || element.id === `${nodeId}-error` || element.classList.contains('image-node-run-actions')) continue;
             form.append(element);
         }
-        installUniversalInput(node);
+        if (!video) installUniversalInput(node);
         const sections = [];
         function group(element, name) {
             if (!element) return;
@@ -1316,7 +1301,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const referenceOverview = form.querySelector('.image-reference-overview');
         if (referenceOverview) {
             referenceOverview.querySelector('.node-section-label')?.remove();
-            form.querySelector('.image-node-prompt-field')?.after(referenceOverview);
+            if (!video) form.querySelector('.image-node-prompt-field')?.after(referenceOverview);
         }
         group(form.querySelector(':scope > .node-model-settings'), 'model');
         const countField = form.querySelector(`[id="${nodeId}-generation-count"]`)?.closest('.node-field');
@@ -1328,13 +1313,13 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             const label = countField.querySelector('label');
             if (label) label.textContent = '次数';
         }
-        group(form.querySelector(':scope > .node-parameter-grid'), 'size');
-        const advanced = form.querySelector('.node-advanced-parameters');
+        group(form.querySelector(video ? '.node-video-output' : ':scope > .node-parameter-grid'), 'size');
+        const advanced = form.querySelector(video ? '.node-video-advanced' : '.node-advanced-parameters');
         const quality = form.querySelector(`[id="${nodeId}-quality-field"]`);
         if (quality) advanced.querySelector('.image-parameter-output-options').prepend(quality);
         group(advanced, 'advanced');
         const { settingsPopup, groupButtons } = createSettingsPopup(node, form, sections, [
-            ['model', '模型与供应商'], ['size', '宽高比与分辨率'], ['more', '更多设置']
+            ['model', '模型与供应商'], ['size', video ? '视频输出设置' : '宽高比与分辨率'], ['more', '更多设置']
         ]);
         const promptField = form.querySelector('.image-node-prompt-field');
         const promptActions = promptField?.querySelector('.image-prompt-actions');
@@ -1362,6 +1347,44 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         footerTools.append(settingsEntry, modelEntry, moreEntry);
         form.append(footerTools);
         const placeholder = documentRef.createElement('div'); placeholder.className = 'image-first-placeholder';
+        if (video) {
+            result.className = 'node-video-result-field';
+            const player = documentRef.createElement('video');
+            player.controls = true;
+            player.playsInline = true;
+            player.preload = 'metadata';
+            player.setAttribute('aria-label', '生成的视频');
+            result.append(player);
+            body.append(placeholder, result);
+            const task = form.querySelector('.node-video-task-section');
+            settingsPopup.append(task);
+            group(task, 'more');
+            const status = task.querySelector('.video-generation-status');
+            const response = task.querySelector('.chat-response-area');
+            form.append(status, task.querySelector('.node-video-download-field'), task.querySelector('.node-error-msg'));
+            const recovery = task.querySelector('.node-video-recovery');
+            const syncRecovery = () => {
+                if (recovery.open && !settingsPopup.matches(':popover-open')) form.append(recovery);
+                else if (!recovery.open) task.append(recovery);
+            };
+            syncRecovery();
+            recovery.addEventListener('toggle', syncRecovery);
+            const view = { form, fragment: documentRef.createDocumentFragment(), sections, placeholder, result, countField,
+                groupButtons, settingsPopup, settingsEntry, footerTools, player, videoEditor: 'normal', group: null };
+            const modes = task.querySelectorAll('[data-video-editor]');
+            for (const button of modes) {
+                button.setAttribute('aria-pressed', String(button.dataset.videoEditor === view.videoEditor));
+                button.addEventListener('click', () => {
+                    settingsPopup.hidePopover();
+                    view.videoEditor = button.dataset.videoEditor;
+                    for (const option of modes) option.setAttribute('aria-pressed', String(option === button));
+                    select(node);
+                    moreEntry.focus();
+                });
+            }
+            registerView(node, view, [response, status]);
+            return;
+        }
         const runState = body.querySelector('.image-node-run-actions');
         const runFeedback = documentRef.createElement('div'); runFeedback.className = 'image-parameter-run-feedback';
         runFeedback.setAttribute('aria-label', '本轮生成状态');

@@ -81,6 +81,7 @@ function targetsFor(provider, models, listUrl, repairs) {
             if (model.taskType === 'image') media('create', resolve({ action: 'create', inputs: { image: 'data:image/png;base64,AA==' } }));
             if (model.taskType === 'video' || protocol === 'newapi-image-async' || protocol === 'ark-3d') {
                 for (const action of ['query', 'download']) {
+                    if (action === 'download' && definition && !definition.download) continue;
                     const taskId = 'CAINFLOW_TASK_ID';
                     const target = resolve({ action, taskId, imageTaskId: taskId, videoId: taskId });
                     if (target?.includes(taskId)) media(action === 'query' ? 'poll' : 'download', target.replace(taskId, '{taskId}'));

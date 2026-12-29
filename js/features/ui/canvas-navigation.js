@@ -6,7 +6,6 @@ const SEPARATE_RUN_SCOPE_MIN_CANVAS_WIDTH = 384;
 export function createInlineNodeViewport({ state, documentRef, canvasContainer, viewportApi, saveViewport }) {
     const root = documentRef.getElementById('canvas-navigation');
     const fields = {
-        VideoGenerate: '.node-video-content-section textarea, .node-video-content-section input',
         TextSplit: '.text-split-delimiter, :scope:has(.text-split-delimiter-field[hidden]) [id$="-delimiter-preset"] + .node-select .node-select-trigger',
         CustomParams: '.custom-param-key, .custom-param-add'
     };

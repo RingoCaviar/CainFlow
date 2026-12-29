@@ -590,12 +590,10 @@ test('inline node parameters group declared controls, preserve drafts and keep l
     await withAppBrowser(session, async app => {
         const sectionHeadings = id => app.evaluate(`Array.from(document.querySelectorAll('#${id} .node-parameter-heading'), heading => heading.textContent)`);
         await app.waitFor("document.getElementById('inline-video-param-duration')?.id");
-        const videoModel = "document.querySelector('#inline-video .node-model-settings')";
-        assert.equal(await app.evaluate(`${videoModel}.open`), false);
-        await app.evaluate(`${videoModel}.querySelector('summary').click()`);
-        assert.ok(await app.evaluate(`${videoModel}.open`));
-        await app.evaluate(`${videoModel}.querySelector('summary').click()`);
-        assert.deepEqual(await sectionHeadings('inline-video'), ['创作内容', '输出设置', '任务与结果']);
+        await openParameters(app, 'inline-video', 'model');
+        assert.ok(await app.evaluate("document.getElementById('inline-video-model-picker').checkVisibility()"));
+        await openParameters(app, 'inline-video', 'size');
+        assert.match(await app.evaluate("document.querySelector('#image-parameter-panel .image-parameter-settings-entry').textContent"), /720×1280/);
         assert.deepEqual(await app.evaluate(`(() => {
             const field = suffix => document.getElementById('inline-video-param-' + suffix);
             return ['prompt', 'duration', 'size', 'systemPrompt', 'loop'].map(suffix => {
@@ -616,23 +614,25 @@ test('inline node parameters group declared controls, preserve drafts and keep l
         assert.equal(await app.evaluate(`${advancedPrompt}.checkVisibility()`), false);
         assert.ok(await app.evaluate(`${video('resume-video-id')}.closest('details').open && ${video('resume-video-id')}.value === 'saved-video-job'`));
         assert.match(await app.evaluate(`${video('video-status')}.textContent`), /正在处理已提交任务/);
-        assert.ok(await app.evaluate("document.getElementById('idle-video-video-status').checkVisibility()"));
+        assert.ok(await app.evaluate(`${video('resume-video-id')}.checkVisibility()`));
+        await openParameters(app, 'idle-video');
+        assert.equal(await app.evaluate("document.getElementById('idle-video-video-status').checkVisibility()"), false);
         assert.equal(await app.evaluate("document.getElementById('idle-video-response').checkVisibility()"), false);
         assert.equal(await app.evaluate("document.getElementById('idle-video-download-video').checkVisibility()"), false);
-        assert.equal(await app.evaluate("document.querySelector('#idle-video .node-video-recovery').open"), false);
+        assert.equal(await app.evaluate("document.querySelector('#image-parameter-panel .node-video-recovery').open"), false);
 
+        await openParameters(app, 'inline-video', 'more');
         await app.evaluate(`(() => {
             const prompt = ${advancedPrompt};
-            const more = prompt.closest('details').querySelector('summary');
-            more.click();
             prompt.value = '缓慢摇镜';
             prompt.dispatchEvent(new Event('change', { bubbles: true }));
-            more.click();
         })()`);
-        assert.equal(await app.evaluate(`${advancedPrompt}.checkVisibility()`), false);
-        await app.evaluate(`${advancedPrompt}.closest('details').querySelector('summary').click()`);
+        await key(app, 'Escape');
+        await app.waitFor(`!${advancedPrompt}.checkVisibility()`);
+        await openParameters(app, 'inline-video', 'more');
         assert.equal(await app.evaluate(`${advancedPrompt}.value`), '缓慢摇镜');
 
+        await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]').click()");
         assert.deepEqual(await sectionHeadings('inline-split'), ['拆分规则', '输出方式', '片段预览']);
         assert.equal(await app.evaluate("document.querySelectorAll('#inline-split-split-preview .text-split-preview-item').length"), 3);
         assert.ok(await app.evaluate(`(() => {
@@ -679,7 +679,7 @@ test('inline node parameters group declared controls, preserve drafts and keep l
 
         await reloadAppBrowser(app);
         assert.equal(await app.evaluate(`${advancedPrompt}.checkVisibility()`), false);
-        await app.evaluate(`${advancedPrompt}.closest('details').querySelector('summary').click()`);
+        await openParameters(app, 'inline-video', 'more');
         assert.equal(await app.evaluate(`${advancedPrompt}.value`), '缓慢摇镜');
     });
 });

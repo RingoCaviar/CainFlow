@@ -280,11 +280,11 @@ test('the shared picker keeps its target in expanded, docked and inline layouts 
             assert.match(await app.evaluate(button(section + ' .picker-status') + '.textContent'), /添加.*模型/);
         }
         await closePanel();
-        for (const [mode, selector] of [['inline', '#movie #movie-model-picker'],
-            ['docked', '#image-parameter-panel[data-mode=docked] #movie-model-picker'],
-            ['normal', '#image-parameter-panel[data-mode=normal] #movie-model-picker']]) {
-            await app.evaluate(button('#movie') + '.click()');
-            if (mode !== 'inline') await app.evaluate(button('[data-video-editor=' + mode + ']') + '.click()');
+        for (const mode of ['docked', 'normal']) {
+            const selector = '#image-parameter-panel[data-mode=' + mode + '] #movie-model-picker';
+            await openParameters(app, 'movie', 'more');
+            await app.evaluate(button('[data-video-editor=' + mode + ']') + '.click()');
+            await openParameters(app, 'movie', 'model');
             await app.waitFor(button(selector) + '?.isConnected');
             await app.evaluate(`(() => {
                 for (let el = ${button(selector)}; el; el = el.parentElement) if (el.tagName === 'DETAILS') el.open = true;
@@ -294,7 +294,7 @@ test('the shared picker keeps its target in expanded, docked and inline layouts 
             await nativeClick(app, selector + ' [data-site=b]');
             assert.equal(await app.evaluate('document.activeElement.dataset.site'), 'b');
             assert.match(await app.evaluate(button(selector + ' .picker-status') + '.textContent'), /视频.*协议/);
-            if (mode !== 'inline') await closePanel();
+            await closePanel();
         }
         assert.deepEqual(calls, []);
     });

@@ -10,7 +10,7 @@ const identifier = value => typeof value === 'string' && /^[a-zA-Z][\w-]*$/.test
     !Object.hasOwn(Object.prototype, value);
 const relative = path => typeof path === 'string' && /^\/[a-zA-Z0-9_:-]+(?:\/[a-zA-Z0-9_:-]+)*$/.test(
     path.replace('{model}', 'model').replace('{taskId}', 'task'));
-const media = { image: ['openai', 'google'], video: ['veo-openai'] };
+const media = { image: ['openai', 'google'], video: ['veo-openai', 'muse-video', 'ark-video'] };
 
 function validate(def) {
     fields(def, 'protocol', ['id', 'name', 'version', 'task', 'adapter', 'auth', 'method', 'path', 'request',
@@ -52,10 +52,15 @@ function validate(def) {
         check(Object.hasOwn(media, def.task) && media[def.task].includes(def.adapter) &&
             def.completion === (def.task === 'video' ? 'poll' : 'asset'), 'adapter');
         if (def.task === 'video') {
-            fields(def.parameters, 'parameters', ['seconds']);
-            check(relative(def.poll) && def.poll.includes('{taskId}') && relative(def.download) &&
-                def.download.includes('{taskId}') && Array.isArray(def.parameters?.seconds) &&
-                def.parameters.seconds.length && def.parameters.seconds.every(n => Number.isSafeInteger(n) && n > 0), 'poll');
+            check(relative(def.poll) && def.poll.includes('{taskId}'), 'poll');
+            if (def.adapter === 'ark-video') check(!def.download, 'download');
+            else check(relative(def.download) && def.download.includes('{taskId}'), 'download');
+            if (def.adapter === 'veo-openai') {
+                fields(def.parameters, 'parameters', ['seconds']);
+                const seconds = def.parameters.seconds;
+                check(Array.isArray(seconds) && seconds.length && seconds.every(n => Number.isSafeInteger(n) && n > 0)
+                    && new Set(seconds).size === seconds.length, 'poll');
+            } else fields(def.parameters, 'parameters', []);
         }
     }
 }

@@ -1,3 +1,5 @@
+import { videoCases, setVideoParameters, checkVideoPreview, expectedWithPhoto,
+    connectVideoFixtures, attachVideoReference, verifyPlayback } from './fixtures/model-api/openlux-video.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -7,7 +9,7 @@ import { makeVideo } from './helpers/web-test-video.mjs';
 
 const key = 'test-web-video-secret';
 
-async function setup({ evaluate, waitFor, click }, endpoint) {
+async function setup({ evaluate, waitFor, click }, endpoint, { modelId = 'Model.Example', protocolId = 'veo-openai' } = {}) {
     await click('#btn-settings');
     await click('#btn-add-provider');
     await click('#remember-provider-key');
@@ -23,13 +25,13 @@ async function setup({ evaluate, waitFor, click }, endpoint) {
     await click('#btn-add-model');
     await waitFor('!!document.querySelector("#manual-model-id")');
     await evaluate(`const input=document.querySelector('#manual-model-id');
-        input.value='Model.Example'; input.dispatchEvent(new Event('blur'))`);
+        input.value='${modelId}'; input.dispatchEvent(new Event('blur'))`);
     const ready = 'document.querySelector("#models-list").getAttribute("aria-busy")==="false"';
     await waitFor(ready);
-    await click('input[data-task=video]');
+    if (!await evaluate("document.querySelector('input[data-task=video]').checked")) await click('input[data-task=video]');
     await waitFor(ready);
     await evaluate(`const control = document.querySelector('select[data-task=video]');
-        control.value='veo-openai'; control.dispatchEvent(new Event('change'))`);
+        control.value='${protocolId}'; control.dispatchEvent(new Event('change'))`);
     await waitFor(ready);
     await click('#settings-close');
     await click('#btn-new-workflow');
@@ -37,11 +39,13 @@ async function setup({ evaluate, waitFor, click }, endpoint) {
     await evaluate(`document.activeElement.value = 'Video';
         document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
     await waitFor('document.querySelector("#toolbar-workflow-name").textContent === "Video" && document.querySelector("#workflow-name-dialog").classList.contains("hidden")');
+    const nodes = [{id:'movie',type:'VideoGenerate',prompt:'Example',x:200,y:100},{id:'save',type:'ImageSave',x:660,y:120}];
+    const connections = [{id:'clip',type:'video',from:{nodeId:'movie',port:'video'},to:{nodeId:'save',port:'video'}}];
+    if (protocolId.startsWith('openlux-')) connectVideoFixtures(nodes, connections, protocolId);
     await evaluate(`(() => {
         const source = document.querySelector('#import-file');
         const files = new DataTransfer();
-        const nodes = [{id:'movie',type:'VideoGenerate',prompt:'Example',x:200,y:100},{id:'save',type:'ImageSave',x:660,y:120}];
-        files.items.add(new File([JSON.stringify({nodes,connections:[{id:'clip',type:'video',from:{nodeId:'movie',port:'video'},to:{nodeId:'save',port:'video'}}]})], 'video.json', { type: 'application/json' }));
+        files.items.add(new File([${JSON.stringify(JSON.stringify({nodes, connections}))}], 'video.json', { type: 'application/json' }));
         source.files = files.files;
         source.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
@@ -51,16 +55,18 @@ async function setup({ evaluate, waitFor, click }, endpoint) {
     await waitFor('document.body.innerText.includes("保存节点已弃用")');
     await click('#app-action-dialog [data-dialog-style-1-action=cancel]');
     await waitFor('document.body.innerText.includes("导入成功")');
-    await evaluate(`document.getElementById('movie-model-picker').closest('.node-model-settings').open=true`);
+    await evaluate("document.getElementById('movie').click()");
+    await click('#image-parameter-panel [data-parameter-group-toggle=model]');
     await click('#movie-model-picker summary');
     await click('#movie-model-picker [data-site]');
     await click('#movie-model-picker [data-choice]');
+    await evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]').click()");
 }
 
-async function startSite(t, app) {
+async function startSite(t, app, template) {
     const calls = [], mode = { queued: true };
     const video = await makeVideo(app);
-    const server = createServer((req, res) => {
+    const server = createServer(async (req, res) => {
         res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
         res.setHeader('Access-Control-Allow-Methods','POST, GET');
         res.setHeader('Access-Control-Allow-Headers','authorization, content-type');
@@ -80,6 +86,16 @@ async function startSite(t, app) {
         }
         assert.equal(req.headers.authorization, 'Bearer ' + key);
         if (mode.disconnect) return req.socket.destroy();
+        if (template && req.method === 'POST') {
+            const chunks = [];
+            for await (const chunk of req) chunks.push(chunk);
+            mode.body = JSON.parse(Buffer.concat(chunks));
+        }
+        if (template?.protocolId === 'openlux-seedance' && req.method === 'GET') {
+            return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+                id: 'job-15', status: 'succeeded', content: { video_url: 'http://127.0.0.1:' + server.address().port + '/temporary?token=private' }
+            }));
+        }
         if (req.url.endsWith('/content')) {
             if (mode.denyDownload) res.removeHeader('Access-Control-Allow-Origin');
             return res.writeHead(200, {'Content-Type':'video/webm'}).end(video);
@@ -95,7 +111,7 @@ async function startSite(t, app) {
     });
     await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
     t.after(() => { server.closeAllConnections(); server.close(); });
-    await setup(app, 'http://127.0.0.1:' + server.address().port);
+    await setup(app, 'http://127.0.0.1:' + server.address().port, template);
     return { calls, mode, video };
 }
 
@@ -111,8 +127,9 @@ async function readState(app) {
 }
 
 async function reopen({ send, waitFor, evaluate, click }) {
+    const before = await evaluate('performance.timeOrigin');
     await send('Page.reload');
-    await waitFor('typeof window.movie!=="function" && (window.__cainflowAppReady || document.body.innerText.includes("保存节点已弃用"))');
+    await waitFor(`performance.timeOrigin !== ${before} && (window.__cainflowAppReady || document.body.innerText.includes("保存节点已弃用"))`);
     if (await evaluate('document.body.innerText.includes("保存节点已弃用")')) await click('#app-action-dialog [data-dialog-style-1-action=cancel]');
     await waitFor('window.__cainflowAppReady && !!document.querySelector("#movie-resume-video")');
 }
@@ -136,6 +153,7 @@ test('Web retains the original and its task when reloading immediately on downst
     await readState(app);
     await app.evaluate(runWorkflowShortcut);
     await app.waitFor('document.querySelector("#save video")?.readyState>=1');
+    await app.waitFor('document.querySelector("#movie video")?.readyState>=1');
     await reopen(app);
     await readState(app);
     const saved = await app.evaluate('movie()');
@@ -144,6 +162,7 @@ test('Web retains the original and its task when reloading immediately on downst
     assert.equal(saved.mediaTaskBinding.assetId, saved.videoAssetKey);
     assert.deepEqual(await originalVideos(app), [Array.from(video)]);
     await app.waitFor('document.querySelector("#movie-response a")?.href.startsWith("blob:")');
+    await app.waitFor('document.querySelector("#movie video")?.readyState>=1');
     assert.deepEqual(calls.filter(([method]) => method === 'POST'), [['POST', '/v1/videos']]);
 }));
 
@@ -151,7 +170,8 @@ test('Web resumes the same video only after a fresh grant', async t => withSite(
     const { evaluate, waitFor, click } = app;
     const { calls, mode, video } = await startSite(t, app);
     await readState(app);
-    await evaluate(runWorkflowShortcut);
+    await evaluate("document.getElementById('movie').click()");
+    await click('#image-parameter-panel [data-parameter-action=generate]');
 
     await waitFor('movie().then(n => n?.mediaTaskBinding?.counts?.poll > 0)');
     assert.equal(await mode.firstPoll, 'job-15');
@@ -282,3 +302,27 @@ test('Web retries video persistence without creating a new task', async t => wit
     assert.equal(calls.filter(([method])=>method==='POST').length,1);
     assert.equal(calls.filter(([,url])=>url.endsWith('/content')).length,1);
 }));
+
+for (const template of videoCases) {
+    test('Web submits and plays ' + template.protocolId, async t => withSite('/preview/', async app => {
+        const { mode, calls } = await startSite(t, app, template);
+        await attachVideoReference(app);
+        await setVideoParameters(app, template.params);
+        await checkVideoPreview(app, template.expected('Example'));
+        assert.equal(calls.length, 0);
+        mode.queued = false;
+        await app.evaluate(runWorkflowShortcut);
+        await verifyPlayback(app, '#save video');
+        await verifyPlayback(app);
+        await reopen(app);
+        await verifyPlayback(app);
+        await verifyPlayback(app, '#save video');
+        await readState(app);
+        const stored = await app.evaluate('movie()');
+        assert.equal(stored.mediaTaskBinding.publication, 'completed');
+        assert.doesNotMatch(JSON.stringify(stored), /token=private|test-web-video-secret/);
+        assert.deepEqual(mode.body, expectedWithPhoto(template.expected('Example')));
+        assert.deepEqual(calls.map(c => c[1]), [template.path, template.path + '/job-15',
+            template.protocolId === 'openlux-muse' ? template.path + '/job-15/content' : '/temporary?token=private']);
+    }));
+}

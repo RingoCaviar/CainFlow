@@ -55,8 +55,7 @@ test('floating, docked and inline editors restore the original disabled state of
             ['ProductRetouch', '#image-parameter-panel select[data-retouch-field=lighting]'],
             ['VideoGenerate', '#sample-VideoGenerate-generation-count']
         ]) {
-            if (type === 'VideoGenerate') await app.evaluate("document.getElementById('sample-VideoGenerate').click()");
-            else await openParameters(app, id(type));
+            await openParameters(app, id(type));
             const states = await app.evaluate(`(async () => {
                 const { state } = await import('/js/app/bootstrap.js').then(module => module.bootstrapCainFlowApp());
                 const { setNodeRunningLock } = await import('/js/nodes/node-controls.js');

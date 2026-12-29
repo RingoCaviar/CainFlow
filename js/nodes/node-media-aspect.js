@@ -13,7 +13,7 @@ export function isPendingImagePreview(media) {
 
 /** Only decoded primary previews determine geometry; reference thumbnails never do. */
 export function syncNodeMediaAspect(node) {
-    if (!node?.el?.querySelectorAll || !isImageFirstCardNode(node) && node.type !== 'VideoGenerate') return null;
+    if (!node?.el?.querySelectorAll || !isImageFirstCardNode(node)) return null;
     const candidates = node.type === 'VideoGenerate'
         ? node.el.querySelectorAll('.node-video-result-field video')
         : node.el.querySelectorAll(mediaSelector);
@@ -62,7 +62,7 @@ export function syncNodeMediaAspect(node) {
 }
 
 export function bindNodeMediaAspect(node, { fitNode, windowRef }) {
-    if (!node?.el || !windowRef?.requestAnimationFrame || !isImageFirstCardNode(node) && node.type !== 'VideoGenerate') return;
+    if (!node?.el || !windowRef?.requestAnimationFrame || !isImageFirstCardNode(node)) return;
     let frame = null;
     const schedule = event => {
         if (event && (!['IMG', 'VIDEO'].includes(event.target?.tagName) || isPendingImagePreview(event.target))) return;

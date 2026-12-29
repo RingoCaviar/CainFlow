@@ -35,7 +35,7 @@ import { isSeedreamMultiResult } from './seedream-groups.js';
 import { imageVariantId, seedreamResultMetadata } from './seedream.js';
 import { buildImageRequestPrompt, createImageRequestPlan } from './image-request-plan.js';
 import { capturePreviewVersion, readImagePreviewReferences } from './image-preview-references.js';
-import { videoParameters } from './media-input-plan.js';
+import { buildVideoSubmission, videoParameters } from './media-input-plan.js';
 import { resolveCommerceImageGenerationSettings } from './commerce-run-preflight.js';
 import { getOpenAiImageCapabilities } from './openai-image-capabilities.js';
 import { createChatRequestPlan, requestChatCompletion } from './chat-request-plan.js';
@@ -1069,14 +1069,16 @@ export function createExecutionCoreApi({
         const signal = typeof AbortSignal !== 'undefined' && options instanceof AbortSignal
             ? options
             : options?.signal || null;
-        if (mediaTransport?.direct && options.temporaryResult) {
+        if (options.temporaryResult && (mediaTransport?.direct || options.resultLink)) {
             try {
                 const response = await fetchWebResult(fetchRef, videoUrl, signal);
                 if (!response.ok) {
                     await response.body?.cancel();
                     throw new Error('视频下载失败');
                 }
-                return await response.blob();
+                const blob = await response.blob();
+                if (!blob.size || !/^video\//i.test(blob.type)) throw new Error('没有可播放的视频');
+                return blob;
             } catch {
                 signal?.throwIfAborted();
                 throw new Error('视频已生成，浏览器无法取回。请核对跨域权限并用原任务刷新下载地址。');
@@ -1681,6 +1683,12 @@ export function createExecutionCoreApi({
 
     function renderVideoGenerateRequestPreview(node, inputs, prompt, { modelCfg, apiCfg, protocol, declaredProtocol }) {
         const { id } = node;
+        if (modelCfg.providerModelId) {
+            return { nodeId: id, nodeType: node.type, model: modelCfg.name || modelCfg.modelId,
+                provider: apiCfg.name || apiCfg.id || '', method: 'POST', contentType: 'application/json',
+                url: resolveProviderUrl(apiCfg, modelCfg, 'video', { action: 'create' }),
+                requestBody: buildVideoSubmission({ model: modelCfg, provider: apiCfg, prompt, inputs, settings: node.data || {} }) };
+        }
         const protocolParams = videoParameters({ model: modelCfg, provider: apiCfg, prompt, inputs, settings: node.data || {} });
         const aspect = protocolParams.size || protocolParams.aspect_ratio || protocolParams.aspect
             || documentRef.getElementById(`${id}-aspect`)?.value || '16:9';
@@ -1764,13 +1772,25 @@ export function createExecutionCoreApi({
     function buildNodeRequestPreview(nodeId) {
         const node = state.nodes.get(nodeId);
         if (!node) throw new Error('节点不存在');
-        const deferredOriginalPorts = node.type === 'ImageGenerate' ? new Set() : undefined;
+        const video = node.type === 'VideoGenerate';
+        const deferredOriginalPorts = node.type === 'ImageGenerate' || video ? new Set() : undefined;
         const inputs = collectCachedInputsForNode(nodeId, { deferredOriginalPorts });
-        if (node.type === 'ImageGenerate') {
+        if (deferredOriginalPorts) {
             const current = capturePreviewVersion(state, node, getActiveWorkflowId);
             const references = readImagePreviewReferences({ state, targetId: nodeId, workflowId: getActiveWorkflowId(),
                 getCachedOutputValue, getImageAsset, getImageAssetList });
-            const build = values => buildImageGenerateRequestPreview(node, inputs, deferredOriginalPorts, values);
+            const build = values => {
+                if (!video) return buildImageGenerateRequestPreview(node, inputs, deferredOriginalPorts, values);
+                // Preserve frame roles and connection order when resolving disk-backed originals.
+                let offset = 0;
+                for (const { port, count } of values.sources) {
+                    const batch = values.images.slice(offset, offset + count);
+                    offset += count;
+                    if (isMultiConnectionInput(node.type, port)) inputs[port] = appendReferenceImages(inputs[port], batch, MAX_REFERENCE_IMAGE_COUNT);
+                    else inputs[port] = batch[0];
+                }
+                return buildVideoGenerateRequestPreview(node, inputs);
+            };
             const result = references instanceof Promise ? references.then(build) : build(references);
             const verify = preview => {
                 if (!current()) throw new Error('参考来源或工作流已变化，请重新读取。');
@@ -1778,7 +1798,6 @@ export function createExecutionCoreApi({
             };
             return result instanceof Promise ? result.then(verify) : verify(result);
         }
-        if (node.type === 'VideoGenerate') return buildVideoGenerateRequestPreview(node, inputs);
         if (node.type === 'TextChat') return buildTextChatRequestPreview(node, inputs);
         if (node.type === 'ArkInference') {
             const options = getArkInferenceOptions(node, inputs);

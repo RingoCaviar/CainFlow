@@ -14,5 +14,40 @@
     "output": {},
     "encodes": [],
     "completion": "asset"
+  },
+  {
+    "id": "openlux-muse",
+    "name": "OpenLux · Muse Video / 2.0",
+    "version": 1,
+    "task": "video",
+    "adapter": "muse-video",
+    "path": "/v1/videos",
+    "method": "POST",
+    "auth": "bearer",
+    "request": {},
+    "output": {},
+    "encodes": [],
+    "completion": "poll",
+    "poll": "/v1/videos/{taskId}",
+    "parameters": {},
+    "download": "/v1/videos/{taskId}/content"
+  },
+  {
+    "id": "openlux-seedance",
+    "name": "OpenLux · Seedance 2.0 / 2.5 / 2.6",
+    "version": 1,
+    "task": "video",
+    "adapter": "ark-video",
+    "path": "/api/v3/contents/generations/tasks",
+    "method": "POST",
+    "auth": "bearer",
+    "request": {},
+    "output": {
+      "video_url": "content.video_url"
+    },
+    "encodes": [],
+    "completion": "poll",
+    "poll": "/api/v3/contents/generations/tasks/{taskId}",
+    "parameters": {}
   }
 ]

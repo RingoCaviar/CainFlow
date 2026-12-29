@@ -16,10 +16,10 @@ test('all grouped menus enter in both panel sizes and both kinds of field picker
             return [p.dataset.nodeType, p.getAnimations().map(a => a.id), p.querySelector('[data-parameter-group=input]').hidden];
         })()`);
         assert.deepEqual(shortcut, ['ColorReset', ['node-parameter-entrance'], false], 'direct group shortcut');
-        for (const type of ['ImageGenerate', 'TextChat']) {
+        for (const type of ['ImageGenerate', 'VideoGenerate', 'TextChat']) {
             await openParameters(app, id(type));
             const groups = await app.evaluate("[...document.querySelectorAll('#image-parameter-panel [data-parameter-group-toggle]')].map(b => b.dataset.parameterGroupToggle)");
-            assert.deepEqual([...groups].sort(), type === 'ImageGenerate' ? ['model', 'more', 'size'] : ['answer', 'model']);
+            assert.deepEqual([...groups].sort(), type !== 'TextChat' ? ['model', 'more', 'size'] : ['answer', 'model']);
             for (const size of ['normal', 'expanded']) {
                 await app.evaluate(`(() => { const p = document.querySelector('#image-parameter-panel'); if (p.dataset.mode !== '${size}') p.querySelector('[data-parameter-action=expand]').click(); })()`);
                 for (const group of groups) {
@@ -39,16 +39,17 @@ test('all grouped menus enter in both panel sizes and both kinds of field picker
         const escape = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 };
         for (const [preference, duration] of [['no-preference', '0.14s'], ['reduce', '0s']]) {
             await emulate(preference);
+            await openParameters(app, id('VideoGenerate'), 'more');
             const disclosure = await app.evaluate(`(() => {
-                const d = document.querySelector('#sample-VideoGenerate .node-video-advanced');
-                document.querySelector('#sample-VideoGenerate').click();
+                const d = document.querySelector('#image-parameter-panel .node-video-recovery');
                 d.open = false;
                 getComputedStyle(d, '::details-content').opacity;
                 d.querySelector('summary').click();
                 const s = getComputedStyle(d, '::details-content');
                 return [d.open, s.transitionProperty, s.transitionDuration];
             })()`);
-            assert.deepEqual(disclosure, [true, 'opacity', duration], 'inline advanced settings');
+            assert.deepEqual(disclosure, [true, 'opacity', duration], 'video recovery');
+            await openParameters(app, id('VideoGenerate'), 'size');
             const custom = await app.evaluate(`(() => {
                 document.querySelector('#sample-VideoGenerate-param-duration + .node-select .node-select-trigger').click();
                 const list = document.querySelector('.node-select-panel:popover-open');

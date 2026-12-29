@@ -1,3 +1,6 @@
+import { videoCases, setVideoParameters, checkVideoPreview, expectedWithPhoto,
+    connectVideoFixtures, attachVideoReference, verifyPlayback } from './fixtures/model-api/openlux-video.mjs';
+import { openParameters } from './helpers/image-first-integrated-fixture.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
@@ -17,6 +20,16 @@ async function site(t, id, calls, fixture) {
         const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : null;
         const authorized = req.headers.authorization === 'Bearer fixture-' + id;
         calls.push({ id, path: req.url, method: req.method, authorized, body });
+        if (req.url === '/result.webm') {
+            res.setHeader('Access-Control-Allow-Origin', '*');
+            assert.equal(req.headers.authorization, undefined);
+            return res.writeHead(200, { 'content-type': 'video/webm' }).end(fixture.video);
+        }
+        if (req.method === 'GET' && req.url.startsWith('/api/v3/')) {
+            return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+                id: id + '-task', status: 'succeeded', content: { video_url: 'http://127.0.0.1:' + server.address().port + '/result.webm' }
+            }));
+        }
         if (!authorized) return res.writeHead(401).end();
         if (body && fixture.disconnect) return req.socket.destroy();
         if (body && fixture.missingId) return res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
@@ -69,11 +82,10 @@ async function withVideoSites(t, run) {
 }
 
 async function openVideoPicker(app) {
+    await openParameters(app, 'movie', 'model');
     await app.evaluate(`(() => {
         const picker = document.getElementById('movie-model-picker');
-        for (const item of [picker.closest('.node-model-settings'), picker]) {
-            if (!item.open) item.querySelector('summary').click();
-        }
+        if (!picker.open) picker.querySelector('summary').click();
     })()`);
 }
 
@@ -85,7 +97,8 @@ test('queued video survives a local stop and restart, refreshes a failed downloa
     const click = id => app.evaluate(`document.getElementById('${id}').click()`);
     const read = () => app.evaluate(saved + '.then(s => s.nodes[0])');
     const task = saved + '.then(s => s.nodes[0].mediaTaskBinding)';
-    await app.evaluate(runWorkflowShortcut);
+    await openParameters(app, 'movie');
+    await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=generate]').click()");
     await app.waitFor(task + '.then(t => t?.generation === "queued" && t.counts.poll === 1)');
     await click('btn-stop');
     await app.waitFor(task + '.then(t => t?.localStatus === "interrupted")');
@@ -165,7 +178,7 @@ test('lost and incomplete video acknowledgements remain unpollable through resta
     assert.deepEqual(calls.map(c => [c.id, c.method, c.authorized]), [['a','POST',true], ['a','POST',true]]);
 }));
 
-test('both video models retain protocol options across inline, floating and docked editors and deliver only on the selected site', {
+test('both video models retain protocol options across floating and docked editors and deliver only on the selected site', {
     skip: process.platform !== 'win32', timeout: 90000
 }, async t => {
     await withVideoSites(t, async ({ app, fixture, calls, providers }) => {
@@ -174,10 +187,12 @@ test('both video models retain protocol options across inline, floating and dock
         const duration = "document.getElementById('movie-param-duration')";
         const menu = '#movie-param-duration + .node-select';
         const selectDuration = async value => {
+            await openParameters(app, 'movie', 'size');
             await click(menu + ' .node-select-trigger');
             await click(menu + ' [data-value="' + value + '"]');
         };
         const choices = async () => {
+            await openParameters(app, 'movie', 'size');
             await click(menu + ' .node-select-trigger');
             const result = await app.evaluate(`[...document.querySelectorAll('${menu} [data-value]')].filter(o=>o.checkVisibility()).map(o=>o.dataset.value)`);
             await click(menu + ' .node-select-trigger');
@@ -210,20 +225,21 @@ test('both video models retain protocol options across inline, floating and dock
             await click('.theme-menu-item[data-theme-id="' + theme + '"]');
             for (const mode of ['normal','docked']) {
                 const button = '[data-video-editor=' + mode + ']';
+                await openParameters(app, 'movie', 'more');
                 await click(button);
+                await openParameters(app, 'movie', 'size');
                 assert.deepEqual(await app.evaluate(`(() => {
                     const field = document.querySelector('${menu} .node-select-trigger');
                     return [field.closest('#image-parameter-panel')?.dataset.mode, field.checkVisibility(), getComputedStyle(field).height];
                 })()`), [mode, true, '32px'], theme);
                 await click('#image-parameter-panel [data-parameter-action=close]');
-                assert.ok(await app.evaluate(`${duration}.closest('#movie') && document.activeElement.matches('${button}')`), theme);
+                assert.ok(await app.evaluate(`!${duration}.checkVisibility()`), theme);
             }
         }
         await app.send('Emulation.setDeviceMetricsOverride', { width: 640, height: 760, deviceScaleFactor: 1, mobile: false });
-        for (const mode of ['inline','normal','docked']) {
-            const root = mode === 'inline' ? '#movie' : '#image-parameter-panel[data-mode=' + mode + '][data-node-id=movie]';
-            if (mode !== 'inline') await click('[data-video-editor=' + mode + ']');
-            await app.waitFor(`document.querySelector('${root} #movie-param-duration')?.checkVisibility()`);
+        for (const mode of ['normal','docked']) {
+            await openParameters(app, 'movie', 'more');
+            await click('[data-video-editor=' + mode + ']');
             await choose('b');
             await choose('a');
         }
@@ -261,6 +277,7 @@ test('both video models retain protocol options across inline, floating and dock
             assert.ok(task.localTaskId && task.executionId);
             assert.equal(task.protocol, protocol);
             assert.equal(task.assetId, session.nodes[0].videoAssetKey);
+            await app.waitFor("document.querySelector('#movie video')?.readyState >= 1");
             assert.deepEqual([task.generation, task.acquisition, task.persistence, task.publication], Array(4).fill('completed'));
             assert.deepEqual(task.counts, { generation: 1, poll: 1, download: 1 });
             assert.ok(session.models.filter(m => m.lastSuccess).every(m => m.taskType === 'video'));
@@ -277,3 +294,32 @@ test('both video models retain protocol options across inline, floating and dock
         assert.equal(calls.length, 7);
     });
 });
+
+for (const { protocolId, modelId, path, expected, params } of videoCases) {
+    test('Local preview and submitted video match ' + protocolId, { timeout: 55000 }, async t => {
+        const calls = [], fixture = {};
+        const providers = [await site(t, 'a', calls, fixture)];
+        const models = [{ id: 'avideo', name: modelId, modelId, providerId: 'a', providerIds: ['a'],
+            taskType: 'video', providerModelId: 'local-a', protocolId, protocol: protocolCatalog.get(protocolId).adapter }];
+        const nodes = [{ type: 'VideoGenerate', id: 'movie', prompt, x: 150, y: 100, apiConfigId: 'avideo', providerId: 'a' }];
+        const connections = [{ id: 'clip', type: 'video', from: { nodeId: 'movie', port: 'video' }, to: { nodeId: 'save', port: 'video' } }];
+        nodes.push({ id: 'save', type: 'ImageSave', x: 660, y: 100 });
+        connectVideoFixtures(nodes, connections, protocolId);
+        await withAppBrowser({ nodes, models, providers, connections, autoCheckUpdatesOnLoad: false }, async app => {
+            fixture.video = await makeVideo(app);
+            await attachVideoReference(app);
+            await setVideoParameters(app, params);
+            await checkVideoPreview(app, expected(prompt));
+            assert.equal(calls.length, 0);
+            await app.evaluate(runWorkflowShortcut);
+            await verifyPlayback(app, '#save video');
+            await verifyPlayback(app);
+            await restartMediaApp(app);
+            await verifyPlayback(app);
+            await verifyPlayback(app, '#save video');
+            assert.deepEqual(calls.map(c => c.path), [path, path + '/a-task',
+                protocolId === 'openlux-muse' ? path + '/a-task/content' : '/result.webm']);
+            assert.deepEqual(calls[0].body, expectedWithPhoto(expected(prompt)));
+        });
+    });
+}

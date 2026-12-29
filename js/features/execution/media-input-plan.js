@@ -1,6 +1,6 @@
-import { createMediaPlan, createMediaPreparation, mediaProfile, protocolCatalog, resolveSizeIntent } from '../model-api/index.js';
+import { encodeVideoTemplate, createMediaPlan, createMediaPreparation, mediaProfile, protocolCatalog, resolveSizeIntent } from '../model-api/index.js';
 import { imageSizeConflicts } from './image-generation-size.js';
-import { getImageInputKeys } from './provider-request-utils.js';
+import { buildOpenAiVideoRequest, getImageInputKeys } from './provider-request-utils.js';
 import { normalizeImageList } from './execution-data-utils.js';
 import { requestAccess } from './provider-access.js';
 import { prepareModelFileAttachments } from './model-file-attachments.js';
@@ -32,7 +32,7 @@ export function planGenerationInputs({ kind, model, provider, prompt, inputs = {
                 throw Error(`${provider.name || provider.id} · ${model.name || model.modelId} 的${conflicts.join('、')} 已不可用，请取消或重选。`);
             }
         }
-        if (kind === 'video' && parameters.duration != null && parameters.duration !== '' &&
+        if (kind === 'video' && definition.parameters.seconds && parameters.duration != null && parameters.duration !== '' &&
             !definition.parameters.seconds.some(value => parameters.duration === value + 's')) {
             throw Error('原时长已不可用，请重新选择视频时长。');
         }
@@ -79,11 +79,24 @@ export function planGenerationInputs({ kind, model, provider, prompt, inputs = {
     return plan;
 }
 
-export function videoParameters(options) {
-    const plan = planGenerationInputs({ ...options, kind: 'video' });
+export function videoParameters(options, plan = planGenerationInputs({ ...options, kind: 'video' })) {
     const params = options.settings.protocolParams || {};
     const size = plan.request.output.size;
     return size.mode === 'preset' && size.value !== size.preset ? { ...params, resolution: size.value } : params;
+}
+
+// Shared by request preview, foreground/background execution and saved-canvas workers.
+export function buildVideoSubmission(options) {
+    const { model, prompt, inputs = {} } = options;
+    const plan = planGenerationInputs({ ...options, kind: 'video' });
+    const params = videoParameters(options, plan);
+    if (model.providerModelId) {
+        const body = encodeVideoTemplate(model, plan, params, inputs.params);
+        if (body) return protocolCatalog.encodeMedia(model, body);
+    }
+    return buildOpenAiVideoRequest({ modelCfg: model, prompt, inputs,
+        aspectRatio: params.size || params.aspect_ratio || params.aspect || '16:9',
+        useSizeParam: params.size !== undefined, duration: params.duration ?? '', loop: params.loop === true });
 }
 
 export async function prepareImageFiles(plan, files, provider, protocol, options) {

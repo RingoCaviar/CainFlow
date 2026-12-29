@@ -1,7 +1,7 @@
 import { mountProviderPicker } from './provider-picker.js';
 import { readImageGenerationSettings, switchImageGenerationDraft } from './image-generation-settings.js';
 import { imageParameterConflicts } from '../features/execution/media-input-plan.js';
-import { protocolCatalog } from '../features/model-api/index.js';
+import { protocolCatalog, videoTemplate } from '../features/model-api/index.js';
 import { imageVariantId } from '../features/execution/seedream.js';
 import { bindVisualStyleNode } from './visual-style-view.js';
 import { formatSystemPromptPreview } from './types/text-chat.js';
@@ -68,7 +68,7 @@ import {
 
 const builtInImageProtocols = new Map([[TtapiProtocol.id, TtapiProtocol], [TtapiOpenaiProtocol.id, TtapiOpenaiProtocol]]);
 const imageProtocolOutputFields = new Set(['background', 'output_format', 'output_compression', 'response_format', ...OPENAI_GIF_FRAME_FIELDS]);
-const videoProtocolOutputFields = new Set(['duration', 'ratio', 'aspect_ratio', 'resolution', 'size', 'generate_audio', 'watermark', 'response_format']);
+const videoProtocolOutputFields = new Set(['duration', 'ratio', 'aspect_ratio', 'resolution', 'size', 'generate_audio', 'watermark', 'response_format', 'output_format', 'omni_reference_task_type']);
 
 export function createNodeDomBindingsApi({
     state,
@@ -763,8 +763,6 @@ export function createNodeDomBindingsApi({
         const doubaoSeedInput = documentRef.getElementById(`${id}-doubao-seed`);
         if (!modelSelect) return;
         const model = state.models.find((item) => item.id === modelSelect.value);
-        const modelSummary = documentRef.getElementById(`${id}-model-settings-current`);
-        if (modelSummary) modelSummary.textContent = model?.name || model?.modelId || '请选择模型';
         const provider = model ? getResolvedProviderForModel(model, state.providers, providerSelect?.value || '') : null;
         const protocol = getEffectiveProtocol(model, provider);
         const declaredProtocol = getVideoGenerateSelectedProtocol(id);
@@ -1803,15 +1801,44 @@ ${escapeHtml(part)}</pre>
         const protocol = getProtocol(protocolId) || null;
         if (!protocol) return null;
         if (model?.providerModelId) {
-            const seconds = protocolCatalog.get(model.protocolId)?.parameters?.seconds;
+            const spec = videoTemplate(model.protocol, model.modelId);
+            if (spec && !spec.matched) return { ...protocol, templateError: '模型 ID 与协议不匹配，请检查完整型号和日期后缀。' };
+            if (spec?.family) {
+                const parameters = { ...protocol.parameters };
+                const choice = (id, label, options = [['true', '开启'], ['false', '关闭']]) => ({
+                    id, label, exposed: true, uiControl: 'select', dataType: 'string',
+                    options: [{ value: '', label: '随模型默认' }, ...options.map(([value, label]) => ({ value, label }))]
+                });
+                parameters.duration = choice('duration', '时长', spec.seconds.map(n =>
+                    [String(n), n === -1 ? '模型决定' : n + ' 秒']));
+                parameters.resolution = choice('resolution', '分辨率', spec.resolutions.map(v => [v, v]));
+                parameters.execution_expires_after = { id: 'execution_expires_after', label: '远程任务过期时间（秒）',
+                    exposed: true, uiControl: 'number', dataType: 'number', min: 3600, max: 259200, step: 1,
+                    placeholder: '留空随服务端默认' };
+                parameters.return_last_frame = choice('return_last_frame', '返回尾帧');
+                if (spec.draft) parameters.draft = choice('draft', '样片');
+                if (spec.family !== 26) parameters.web_search = choice('web_search', '联网搜索');
+                if (spec.family !== 25) delete parameters.output_format;
+                if (spec.family !== 20) parameters.omni_reference_task_type = choice('omni_reference_task_type', '参考任务',
+                    [['auto', '自动'], ['reference', '参考生成'], ['edit', '视频编辑'], ['extend', '视频延长']]);
+                delete parameters.camera_fixed;
+                for (const id of ['referenceVideoUrls', 'referenceAudioUrls']) {
+                    parameters[id] = { ...parameters[id], placeholder: '每行一个媒体 URL' };
+                }
+                parameters.referenceImages = { ...parameters.referenceImages, portCount: spec.limits?.[0] ?? 9 };
+                return { ...protocol, parameters };
+            }
+            const seconds = spec?.seconds || protocolCatalog.get(model.protocolId)?.parameters?.seconds;
             if (!seconds?.length) return null;
             const options = seconds.map(n => ({ value: n + 's', label: n + '秒' }));
             const previous = state.nodes.get(id)?.data?.protocolParams?.duration;
             if (previous && !options.some(item => item.value === previous)) {
                 options.push({ value: previous, label: previous + '（已不可用，请重选）' });
             }
-            return { ...protocol, variants: {}, parameters: { ...protocol.parameters,
-                duration: { ...protocol.parameters.duration, options, defaultValue: options[0].value } } };
+            const parameters = { ...protocol.parameters,
+                duration: { ...protocol.parameters.duration, options, defaultValue: options[0].value } };
+            if (spec && !spec.video) delete parameters.referenceVideoUrls;
+            return { ...protocol, variants: {}, parameters };
         }
         const resolved = resolveDeclarativeProtocolVariant(protocol, model?.modelId);
         if (Object.keys(protocol?.variants || {}).length > 0 && !resolved.matched) return protocol;
@@ -1872,11 +1899,11 @@ ${escapeHtml(part)}</pre>
         const hasVariants = Object.keys(selectedProtocol?.variants || {}).length > 0;
         const resolvedVariant = resolveProtocolVariant(selectedProtocol, model?.modelId);
         const hasVariant = Boolean(resolvedVariant.variant);
-        const protocolError = hasVariants && !hasVariant && selectedProtocol.id !== ARK_VIDEO_PROTOCOL_ID
+        const protocolError = selectedProtocol?.templateError || (hasVariants && !hasVariant && selectedProtocol.id !== ARK_VIDEO_PROTOCOL_ID
             ? '当前协议未配置此模型变体；请在供应商与模型设置中检查视频协议。'
             : selectedProtocol && Object.keys(selectedProtocol.parameters || {}).length === 0
                 ? '当前协议未声明可编辑视频参数；请在供应商与模型设置中检查视频协议。'
-                : '';
+                : '');
         if (error) {
             error.textContent = protocolError;
             error.classList.toggle('hidden', !protocolError);
@@ -1889,11 +1916,12 @@ ${escapeHtml(part)}</pre>
         const draftKey = getProtocolVariantDraftKey(selectedProtocol?.id, activeVariantId);
         if (draftKey && node.data.protocolVariantKey !== draftKey) {
             const legacyKey = getProtocolVariantDraftKey('doubao-video', activeVariantId);
-            if (selectedProtocol.id === ARK_VIDEO_PROTOCOL_ID && !node.data.protocolVariantDrafts?.[draftKey]
-                && (!node.data.protocolVariantKey || node.data.protocolVariantKey === legacyKey)) {
+            const fromLegacy = selectedProtocol.id === ARK_VIDEO_PROTOCOL_ID && node.data.protocolVariantKey === legacyKey;
+            if (!node.data.protocolVariantDrafts?.[draftKey] && (fromLegacy || !node.data.protocolVariantKey)) {
                 const prior = node.data.protocolParams || {};
                 node.data.protocolVariantDrafts = { ...node.data.protocolVariantDrafts,
-                    [draftKey]: { ...prior, ratio: prior.ratio ?? prior.aspect_ratio } };
+                    [draftKey]: { ...prior, prompt: prior.prompt ?? documentRef.getElementById(`${id}-prompt`)?.value ?? node.data.prompt,
+                        ratio: prior.ratio ?? prior.aspect_ratio } };
             }
             node.data = activateProtocolVariantDraft(node.data, {
                 protocolId: selectedProtocol.id,
@@ -1919,6 +1947,9 @@ ${escapeHtml(part)}</pre>
         for (const group of fields) {
             const parameters = parametersBySection[group.dataset.videoProtocolFields];
             group.innerHTML = renderProtocolParameters(id, { parameters }, 'video', node.data);
+            if (group.dataset.videoProtocolFields === 'content') {
+                group.querySelector('[data-protocol-prompt]')?.closest('.node-field')?.classList.add('image-node-prompt-field', 'node-video-prompt-field');
+            }
         }
         bindZoomSettleGuard(container);
         bindCustomNodeSelects(container);
@@ -3297,7 +3328,7 @@ ${escapeHtml(part)}</pre>
             const downloadBtn = queryNodeControl(el, `#${id}-download-video`);
             const resumeIdInput = queryNodeControl(el, `#${id}-resume-video-id`);
             const resumeBtn = queryNodeControl(el, `#${id}-resume-video`);
-            for (const details of queryNodeControls(el, '.node-model-settings--disclosure, .node-video-advanced, .node-video-recovery')) {
+            for (const details of queryNodeControls(el, '.node-video-advanced, .node-video-recovery')) {
                 details.addEventListener('toggle', () => fitNodeToContent(id, { reason: 'element-resize' }));
                 details.addEventListener('mousedown', event => event.stopPropagation());
             }

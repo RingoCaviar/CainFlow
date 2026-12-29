@@ -9,7 +9,7 @@
 | 场景 | 样本及判据 |
 |---|---|
 | A 从空配置到交付 | [设置与节点](../../../tests/model-provider-onboarding-app-browser.test.mjs)手填模型，配置对话、保留待补充的生图，搜索、重载，节点与助手各交付一次。换站后未填新密钥时零请求，补填后仅新站收到一次目录请求。[目录时序](../../../tests/provider-model-list-url.test.mjs)验证旧站迟到的响应不能覆盖当前列表 |
-| A 三种布局和帮助 | [视频参数](../../../tests/provider-video-app-browser.test.mjs)核对内嵌、浮层、停靠的模型、时长和焦点。[设置帮助](../../../tests/ux-ui-improvements-app-browser.test.mjs)在 320 像素宽检查无横向溢出 |
+| A 三种布局和帮助 | [视频参数](../../../tests/provider-video-app-browser.test.mjs)核对节点摘要、浮层、停靠的模型、时长和焦点。OpenLux 用同一组[样本](../../../tests/fixtures/model-api/openlux-video.mjs)检查 Local 请求预览和提交、[Web 提交和播放](../../../tests/web-video-browser.test.mjs)及[已保存画布](../../../tests/model-media-bridges.test.mjs)的结果下载。[设置帮助](../../../tests/ux-ui-improvements-app-browser.test.mjs)在 320 像素宽检查无横向溢出 |
 | B 两站协议差异 | [独立副本](../../../tests/provider-protocol-cutover.test.mjs)在测试进程用[完整 JSON](../../../tests/fixtures/model-api/relay-copies.json)替换副本清单。重启后两站各一次，同名模型分别发送 model 和 engine，读取 choices 和 result.answers。缺失协议时零新增请求 |
 | B 单次执行和任务恢复 | [专项工具](../../../tests/provider-creative-tools-app-browser.test.mjs)对照各阶段的预览、真实请求和保留成果。[精修故障](../../../tests/product-retouch-execution.test.mjs)开启自动重试，本地保存失败时分析、编辑和保存各一次。[组图](../../../tests/provider-image-groups-app-browser.test.mjs)和[视频](../../../tests/provider-video-app-browser.test.mjs)同时重启页面与服务，保留原索引、任务和资产 |
 | B 入口与诊断 | [双站对照](../../../tests/model-provider-onboarding.test.mjs)从每个入口分别执行预设请求，核对桌面、Agent 和 Worker 的编码、用量和权限。[请求诊断](../../../tests/provider-request-diagnostics.test.mjs)用 5 次调用覆盖成功、限流、流中断、敏感回显和重定向，读取报告不增加请求 |

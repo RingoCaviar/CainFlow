@@ -88,6 +88,10 @@ const MODEL_PROTOCOLS = Object.freeze({
             note: '统一格式会走 /v1/video/create 与 /v1/video/query，支持 enhance_prompt、enable_upsample 等参数。'
         })
     }),
+    'muse-video': Object.freeze({
+        id: 'muse-video', label: 'Muse Video', defaultTaskTypes: ['video'],
+        helpText: '提交至 /v1/videos，按任务 ID 查询和下载。'
+    }),
     'veo-openai': Object.freeze({
         id: 'veo-openai',
         label: 'VEO 视频 · OpenAI 格式',

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMediaPlan, createMediaPreparation, resolveSizeIntent } from '../js/features/model-api/index.js';
-import { planGenerationInputs, videoParameters } from '../js/features/execution/media-input-plan.js';
+import { buildVideoSubmission, planGenerationInputs, videoParameters } from '../js/features/execution/media-input-plan.js';
 import { resolveProviderUrl, buildOpenAiVideoRequest } from '../js/features/execution/provider-request-utils.js';
 import { createImageRequestPlan } from '../js/features/execution/image-request-plan.js';
 
@@ -113,4 +113,65 @@ test('the effective image protocol rejects retired dimensions before planning an
     args.settings = { resolution: '2K', aspect: '16:9' };
     const body = createImageRequestPlan(args).buildBody();
     assert.deepEqual(body.generationConfig.imageConfig, { imageSize: '2K', aspectRatio: '16:9' });
+});
+
+function submitVideo(modelId, protocolParams, inputs = {}) {
+    const muse = modelId.startsWith('muse');
+    const model = { id: 'v', providerModelId: 'row', providerId: 'p', taskType: 'video', modelId,
+        protocolId: muse ? 'openlux-muse' : 'openlux-seedance', protocol: muse ? 'muse-video' : 'ark-video' };
+    return buildVideoSubmission({ model, provider: { id: 'p' }, inputs, prompt: '湖面',
+        settings: { protocolParams } });
+}
+
+test('Muse JSON uses seconds, one image and only v2 video references', () => {
+    const image = 'data:image/png;base64,AA==', video = 'https://media.invalid/a.mp4';
+    const model = 'muse-video-2.0';
+    assert.deepEqual(submitVideo(model, { duration: '30s', size: '720x1280', referenceVideoUrls: video }, { image_1: image }),
+        { model, prompt: '湖面', seconds: '30', size: '720x1280', input_reference: image, reference_videos: [video] });
+    for (const duration of ['3s', '31s', '1.5s', 0]) assert.throws(() => submitVideo(model, { duration }), /时长/);
+    assert.throws(() => submitVideo('muse-video', { referenceVideoUrls: video }), /素材/);
+    assert.throws(() => submitVideo(model, {}, { image_2: image }), /尾帧/);
+    assert.throws(() => submitVideo(model, {}, { image_1: [image, image] }), /一张/);
+    assert.throws(() => submitVideo(model, {}, { params: { model: 'other' } }), /自定义/);
+    assert.throws(() => submitVideo(model, { loop: true }), /loop/);
+    assert.throws(() => submitVideo(model, { size: '16:9' }), /尺寸|1280/);
+});
+
+test('Seedance variants validate roles, explicit false and zero, limits, format and edit rules', () => {
+    const model = 'doubao-seedance-2-5-260628', fast = 'doubao-seedance-2-0-fast-260128';
+    const image = 'https://media.invalid/i.png', video = 'https://media.invalid/v.mp4', audio = 'https://media.invalid/a.mp3';
+    const frames = { image_1: image, image_2: image };
+    const request = submitVideo(model, { duration: '30', seed: 0, generate_audio: 'false', watermark: false,
+        output_format: 'mov', draft: true, web_search: 'true', return_last_frame: true }, frames);
+    assert.deepEqual(request, { model, content: [{ type: 'text', text: '湖面' },
+        ...['first_frame', 'last_frame'].map(role => ({ type: 'image_url', role, image_url: { url: image } }))],
+        duration: 30, ratio: 'adaptive', seed: 0, generate_audio: false, watermark: false, output_format: 'mov',
+        draft: true, resolution: '480p', tools: [{ type: 'web_search' }], return_last_frame: true });
+    const edit = submitVideo(model, { referenceVideoUrls: video, omni_reference_task_type: 'edit' });
+    assert.equal(edit.duration, -1);
+    assert.equal(edit.ratio, 'adaptive');
+    assert.equal(edit.content[1].video_url.url, video);
+    assert.equal(submitVideo(model, { referenceAudioUrls: audio }).generate_audio, true);
+    assert.throws(() => submitVideo(model, { referenceAudioUrls: audio, generate_audio: false }), /音频/);
+    assert.throws(() => submitVideo(model, { referenceVideoUrls: video }, frames), /混用/);
+    assert.throws(() => submitVideo(model, { duration: '8', referenceVideoUrls: video, omni_reference_task_type: 'edit' }), /时长/);
+    assert.throws(() => submitVideo(fast, { duration: '16' }), /时长/);
+    assert.throws(() => submitVideo(fast, { resolution: '1080p' }), /分辨率/);
+    assert.throws(() => submitVideo(fast, { output_format: 'mov' }), /格式/);
+    assert.throws(() => submitVideo('doubao-seedance-2-6-261215', { resolution: '480p' }), /分辨率/);
+    assert.throws(() => submitVideo('doubao-seedance-2-6-flash-261215', { web_search: true }), /搜索/);
+    assert.throws(() => submitVideo('doubao-seedance-2-5-flash-261115', {}, { referenceImages: Array(11).fill(image) }), /数量/);
+    assert.throws(() => submitVideo(model, { execution_expires_after: 300 }), /过期/);
+    assert.throws(() => submitVideo('doubao-seedance-2-5', {}), /日期/);
+});
+
+test('Seedance accepts all listed IDs and the full unsigned seed range', () => {
+    for (const suffix of ['2-0-260128', '2-0-fast-260128', '2-0-mini-260615', '2-5-260628',
+        '2-5-flash-261115', '2-6-261215', '2-6-flash-261215']) {
+        const model = 'doubao-seedance-' + suffix;
+        const body = submitVideo(model, { resolution: '720p', duration: '15', seed: '4294967295' });
+        assert.equal(body.model, model);
+        assert.equal(body.seed, 4294967295);
+        assert.throws(() => submitVideo(model, { seed: 4294967296 }), /种子/);
+    }
 });

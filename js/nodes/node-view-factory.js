@@ -355,13 +355,10 @@ function renderNodeFormToggleField({
     });
 }
 
-function renderNodeModelSettings(id, modelOptions, providerOptions, { placement = 'leading', extra = '', summary = '' } = {}) {
-    const disclosure = placement === 'disclosure';
-    const container = disclosure ? 'details' : 'section';
-    const heading = disclosure ? 'summary' : 'h3';
+function renderNodeModelSettings(id, modelOptions, providerOptions, { placement = 'leading', extra = '' } = {}) {
     return `
-        <${container} class="node-model-settings node-model-settings--${placement}" aria-labelledby="${id}-model-settings-heading">
-            <${heading} id="${id}-model-settings-heading" class="node-model-settings-heading">模型与供应商${disclosure ? `<span class="node-model-settings-current" id="${id}-model-settings-current">${escapeHtml(summary)}</span>` : ''}</${heading}>
+        <section class="node-model-settings node-model-settings--${placement}" aria-labelledby="${id}-model-settings-heading">
+            <h3 id="${id}-model-settings-heading" class="node-model-settings-heading">模型与供应商</h3>
             <div class="node-model-settings-fields">
                 <div class="node-field node-form-field">
                     <label for="${id}-apiconfig">模型</label>
@@ -373,7 +370,7 @@ function renderNodeModelSettings(id, modelOptions, providerOptions, { placement 
                 </div>
             </div>
             ${extra}
-        </${container}>`;
+        </section>`;
 }
 
 function renderNodeFormNote(note, options = {}) {
@@ -714,28 +711,23 @@ function renderVideoGenerateBody(id, restoreData, models, providers) {
 
     return `
         ${renderNodeModelSettings(id, opts, providerOptions, {
-            placement: 'disclosure',
-            summary: selectedModel?.name || selectedModel?.modelId || '请选择模型',
+            placement: 'popover',
             extra: `<div class="node-protocol-summary${protocolCard.summary ? '' : ' hidden'}" id="${id}-protocol-summary">${escapeHtml(protocolCard.summary)}</div>`
         })}
         <div class="node-video-parameters" id="${id}-protocol-params">
             <div class="node-error-msg hidden" id="${id}-video-protocol-error" role="status"></div>
-            <section class="node-parameter-section node-video-content-section" aria-labelledby="${id}-video-content-heading">
-                <div class="node-video-section-actions">
-                    <h3 class="node-parameter-heading" id="${id}-video-content-heading">创作内容</h3>
-                    <button type="button" class="save-btn-secondary" data-video-run-scope aria-controls="canvas-run-scope" aria-expanded="false" aria-haspopup="dialog">运行视频…</button>
-                </div>
-                ${renderImageReferenceOverview(id)}
+            <section class="node-parameter-section node-video-content-section" aria-label="创作内容">
                 ${renderNodeFormField({
                     label: '提示词',
                     inputId: `${id}-prompt`,
-                    fieldClass: 'node-video-prompt-field',
+                    fieldClass: 'node-video-prompt-field image-node-prompt-field',
                     fieldId: `${id}-prompt-field`,
-                    content: `<textarea class="video-generate-prompt" id="${id}-prompt" placeholder="描述你想生成的视频..." rows="3"${getTextareaHeightStyle(rd, 'prompt')}>${rd.prompt || ''}</textarea>`
+                    content: `<textarea class="video-generate-prompt" id="${id}-prompt" placeholder="描述你想生成的视频..." rows="3"${getTextareaHeightStyle(rd, 'prompt')}>${escapeHtml(rd.prompt || '')}</textarea>`
                 })}
                 <div class="node-protocol-params" data-video-protocol-fields="content"></div>
+                ${renderImageReferenceOverview(id)}
             </section>
-            <section class="node-parameter-section" aria-labelledby="${id}-video-output-heading">
+            <section class="node-parameter-section node-video-output" aria-labelledby="${id}-video-output-heading">
                 <h3 class="node-parameter-heading" id="${id}-video-output-heading">输出设置</h3>
                 <div class="node-parameter-grid">
                     ${renderNodeFormField({
@@ -842,15 +834,15 @@ function renderVideoGenerateBody(id, restoreData, models, providers) {
                 <div class="node-protocol-params" data-video-protocol-fields="advanced"></div>
             </details>
         </div>
-        <section class="node-parameter-section node-video-task-section" aria-labelledby="${id}-video-task-heading">
+        <section class="node-parameter-section node-video-task-section" aria-label="任务与结果">
             <div class="node-video-section-actions">
-                <h3 class="node-parameter-heading" id="${id}-video-task-heading">任务与结果</h3>
+                <button type="button" class="save-btn-secondary" data-video-run-scope aria-controls="canvas-run-scope" aria-expanded="false" aria-haspopup="dialog">运行视频…</button>
                 <div role="group" aria-label="视频参数位置">
                     <button type="button" class="save-btn-secondary" data-video-editor="normal" aria-controls="image-parameter-panel" aria-pressed="false">浮层编辑</button>
                     <button type="button" class="save-btn-secondary" data-video-editor="docked" aria-controls="image-parameter-panel" aria-pressed="false">停靠编辑</button>
                 </div>
             </div>
-            <div class="node-field node-video-result-field">
+            <div class="node-video-task-details">
                 <div class="chat-response-wrapper" id="${id}-wrapper">
                     <div class="video-generation-status video-generation-status-${statusState}" id="${id}-video-status" aria-live="polite">${escapeHtml(statusText)}</div>
                     <div class="chat-response-area" id="${id}-response">${videoUrl

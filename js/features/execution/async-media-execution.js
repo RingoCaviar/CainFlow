@@ -1,5 +1,6 @@
+import { protocolCatalog } from '../model-api/index.js';
 import { recordModelDelivery } from './model-runtime.js';
-import { videoParameters } from './media-input-plan.js';
+import { buildVideoSubmission } from './media-input-plan.js';
 import { requestMedia, checkMediaRejection, isUncertainDelivery } from './provider-access.js';
 /**
  * 图片/视频异步任务执行模块。
@@ -9,7 +10,6 @@ import { requestMedia, checkMediaRejection, isUncertainDelivery } from './provid
  */
 import { hasOriginalFileInput } from '../workflow/file-import.js';
 import {
-    buildOpenAiVideoRequest,
     extractAsyncImageResult,
     extractAsyncImageStatus,
     extractAsyncImageTaskId,
@@ -250,9 +250,14 @@ export function createAsyncMediaExecutionApi({
         return safeResult;
     }
 
+    function usesResultLink(model) {
+        const def = protocolCatalog.get(model?.protocolId);
+        return def?.task === 'video' && !def.download;
+    }
+
     function downloadTaskVideo(node, url, apiCfg, modelCfg, signal, temporaryResult = false) {
         return downloadGeneratedVideo(url, {
-            signal, temporaryResult, provider: apiCfg, executionId: node.data?.mediaTaskBinding?.executionId,
+            signal, temporaryResult, resultLink: usesResultLink(modelCfg), provider: apiCfg, executionId: node.data?.mediaTaskBinding?.executionId,
             selectedProtocol: modelCfg.protocolId
         });
     }
@@ -268,7 +273,7 @@ export function createAsyncMediaExecutionApi({
                 nodeId: node.id,
                 video: videoBlob,
                 videoBlob,
-                videoUrl: mediaTransport?.direct ? '' : result.videoUrl,
+                videoUrl: mediaTransport?.direct || usesResultLink(modelCfg) ? '' : result.videoUrl,
                 videoId: result.videoId || '',
                 videoMimeType: videoBlob?.type || 'video/mp4',
                 videoSizeBytes: videoBlob?.size || 0,
@@ -280,7 +285,7 @@ export function createAsyncMediaExecutionApi({
                 nodeId: node.id,
                 model: modelCfg?.name || '',
                 videoId: result.videoId || '',
-                videoUrl: mediaTransport?.direct ? '' : result.videoUrl,
+                videoUrl: mediaTransport?.direct || usesResultLink(modelCfg) ? '' : result.videoUrl,
                 videoSizeBytes: videoBlob?.size || 0
             });
             if (getImageHistorySidebarActive()) renderHistoryList();
@@ -290,7 +295,7 @@ export function createAsyncMediaExecutionApi({
                 nodeId: node.id,
                 model: modelCfg?.name || '',
                 videoId: result?.videoId || '',
-                videoUrl: mediaTransport?.direct ? '' : result?.videoUrl || '',
+                videoUrl: mediaTransport?.direct || usesResultLink(modelCfg) ? '' : result?.videoUrl || '',
                 error: error?.message || String(error)
             });
             throw error;
@@ -442,7 +447,7 @@ export function createAsyncMediaExecutionApi({
                     status: response.status,
                     videoId,
                     pollAttempt: attempt,
-                    responseBody: mediaTransport?.direct ? undefined : result
+                    responseBody: mediaTransport?.direct || usesResultLink(modelCfg) ? undefined : result
                 });
                 return { result, statusCode: response.status };
             }, { nodeType: 'VideoGenerate' }).catch(async (error) => {
@@ -478,7 +483,7 @@ export function createAsyncMediaExecutionApi({
             }
 
             const completedStatuses = ['completed', 'succeeded', 'success'];
-            const failedStatuses = ['failed', 'error', 'cancelled', 'canceled'];
+            const failedStatuses = ['failed', 'error', 'cancelled', 'canceled', 'expired'];
             if (failedStatuses.includes(status)) {
                 throw new Error(`视频生成失败，当前状态为 ${status}`);
             }
@@ -487,12 +492,12 @@ export function createAsyncMediaExecutionApi({
                 if (finalUrl) {
                     addLog('info', `视频结果链接: ${modelCfg.name} (${attempt}/${maxAttempts})`, `已识别为${videoUrlMeta.label}`, {
                         videoId,
-                        videoUrl: mediaTransport?.direct ? '' : finalUrl,
+                        videoUrl: mediaTransport?.direct || usesResultLink(modelCfg) ? '' : finalUrl,
                         videoUrlType: videoUrlMeta.kind,
                         videoUrlLabel: videoUrlMeta.label
                     });
                 }
-                if (protocol === 'veo-openai' && !finalUrl) {
+                if (!finalUrl && (protocolCatalog.get(modelCfg.protocolId)?.download || protocol === 'veo-openai')) {
                     const downloadUrl = resolveProviderUrl(apiCfg, modelCfg, 'video', {
                         action: 'download',
                         videoId
@@ -1082,7 +1087,7 @@ export function createAsyncMediaExecutionApi({
                 signal,
                 prompt,
             });
-            if (finalResult.videoUrl && !mediaTransport?.direct) {
+            if (finalResult.videoUrl && !mediaTransport?.direct && !usesResultLink(modelCfg)) {
                 updateVideoGenerationStatus(nodeId, `下载中：任务 ${videoId} 已完成，正在缓存视频...`, 'progress');
                 if (responseArea) {
                     responseArea.innerHTML = `${buildVideoCreateResponseHtml({
@@ -1098,6 +1103,7 @@ export function createAsyncMediaExecutionApi({
             const persistentKeys = await persistVideoOutputs(node, [cachedVideoBlob], modelCfg, signal);
             if (persistentKeys.length === 1) finalResult.videoAssetKey = persistentKeys[0];
             if (mediaTransport?.direct) finalResult.videoUrl = showVideoBlob(node, persistentKeys[0], cachedVideoBlob);
+            else if (usesResultLink(modelCfg) && finalResult.videoAssetKey) finalResult.videoUrl = getVideoResultSource(finalResult);
             if (cachedVideoBlob instanceof Blob && !(finalResult.videoBlob instanceof Blob)) {
                 finalResult.videoBlob = cachedVideoBlob;
             }
@@ -1214,11 +1220,7 @@ export function createAsyncMediaExecutionApi({
         const userPrompt = executionInput.prompt;
         const systemPrompt = String(controls.protocolParams?.systemPrompt || '').trim();
         const prompt = systemPrompt ? systemPrompt + '\n' + userPrompt : userPrompt;
-        const protocolParams = videoParameters({ model: modelCfg, provider: apiCfg, prompt, inputs: executionInputs, settings: controls });
-        const aspect = protocolParams.size || protocolParams.aspect_ratio || protocolParams.aspect || '16:9';
-        const useVideoSizeParam = protocolParams.size !== undefined;
-        const videoDuration = protocolParams.duration ?? '';
-        const videoLoop = protocolParams.loop === true;
+        const requestBody = buildVideoSubmission({ model: modelCfg, provider: apiCfg, prompt, inputs: executionInputs, settings: controls });
         const generationCountValue = controls.generationCount ?? 1;
         const generationCount = Math.max(1, parseInt(generationCountValue, 10) || 1);
         const offset = batchIndex == null
@@ -1239,9 +1241,6 @@ export function createAsyncMediaExecutionApi({
 
         for (let index = 0; index < generationCount; index += 1) {
             const url = resolveProviderUrl(apiCfg, modelCfg, 'video', { action: 'create' });
-            const requestBody = buildOpenAiVideoRequest({ modelCfg, prompt, aspectRatio: aspect,
-                useSizeParam: useVideoSizeParam, duration: videoDuration, loop: videoLoop, inputs: executionInputs });
-
             logRequestToPanel(
                 generationCount > 1 ? `视频请求发送: ${modelCfg.name} (${index + 1}/${generationCount})` : `视频请求发送: ${modelCfg.name}`,
                 url,
@@ -1377,7 +1376,10 @@ export function createAsyncMediaExecutionApi({
         if (!mediaTransport?.direct) {
             const persistentKeys = await persistVideoOutputs(node, cachedVideoBlobs, modelCfg, signal);
             if (persistentKeys.length === results.length) {
-                results.forEach((result, index) => { result.videoAssetKey = persistentKeys[index]; });
+                results.forEach((result, index) => {
+                    result.videoAssetKey = persistentKeys[index];
+                    if (usesResultLink(modelCfg)) result.videoUrl = getVideoResultSource(result);
+                });
             }
             commitVideoGenerateOutputs(node, lastResult);
             node.data.videos = results.map((result) => ({

@@ -142,7 +142,8 @@ test('video opens its run preview and compact inline forms can edit at 100% and 
         node('split','TextSplit'), node('split-custom','TextSplit', { delimiter: '|' }), node('params','CustomParams')];
     await withAppBrowser({ ...configuration, nodes, connections: [] }, async app => {
         await app.send('Emulation.setDeviceMetricsOverride', { width:740, height:520, deviceScaleFactor:1, mobile:false });
-        await app.evaluate("document.querySelector('#video [data-video-run-scope]').click()");
+        await openParameters(app, 'video', 'more');
+        await app.evaluate("document.querySelector('#image-parameter-panel [data-video-run-scope]').click()");
         await app.waitFor("document.querySelector('#canvas-run-scope').matches(':popover-open')");
         assert.deepEqual(await app.evaluate(graph + ".then(({state})=>[[...state.selectedNodes],state.runningNodeIds.size])"), [['video'],0]);
         assert.match(await app.evaluate("document.querySelector('.canvas-run-scope-summary').textContent"), /视频生成/);
@@ -151,7 +152,7 @@ test('video opens its run preview and compact inline forms can edit at 100% and 
         await app.waitFor("!document.querySelector('#canvas-run-scope').matches(':popover-open')");
         await app.evaluate("document.querySelector('[data-zoom=\"0.5\"]').click()");
         const edit = "document.querySelector('.canvas-inline-edit-size')";
-        for(const id of ['video','split','split-custom','params']){
+        for(const id of ['split','split-custom','params']){
             await app.evaluate("(()=>{const h=document.querySelector('#"+id+" .node-header');h.dispatchEvent(new MouseEvent('mousedown',{button:0,bubbles:true}));document.dispatchEvent(new MouseEvent('mouseup',{button:0,bubbles:true}))})()");
             await app.waitFor(edit + ".checkVisibility()");
             const initial = await readViewport(app);
@@ -172,10 +173,12 @@ test('model summaries, accessible video controls and dock recovery name their ac
     const nodes = [node('video','VideoGenerate',{apiConfigId:'video',providerId:'p'}),node('image','ImageGenerate',{apiConfigId:'image',providerId:'p'}),
         node('chat','TextChat',{apiConfigId:'chat',providerId:'p'}),node('commerce','ECommerceImageSet'),node('retouch','ProductRetouch'),node('merge','TextMerge')];
     await withAppBrowser({...configuration,nodes,connections:[]}, async app => {
-        assert.equal(await app.evaluate("document.querySelector('#video-generation-count').labels[0].textContent"),'生成次数');
+        await openParameters(app, 'video');
+        assert.equal(await app.evaluate("document.querySelector('#video-generation-count').labels[0].textContent"),'次数');
+        assert.ok(await app.evaluate("document.querySelector('#video.image-first-card .image-first-placeholder').checkVisibility()"));
         await app.evaluate(graph + ".then(({registry}) => registry.themeControllerApi.applyTheme('light'))");
         const colors = await app.evaluate(`(() => {
-            const field = [...document.querySelectorAll('#video .node-video-content-section textarea')].find(el => el.checkVisibility());
+            const field = [...document.querySelectorAll('#image-parameter-panel .node-video-content-section textarea')].find(el => el.checkVisibility());
             const backgrounds = [];
             for (let el = field; el; el = el.parentElement) backgrounds.push(getComputedStyle(el).backgroundColor);
             return { placeholder: getComputedStyle(field, '::placeholder').color, backgrounds };

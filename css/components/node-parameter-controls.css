@@ -136,11 +136,11 @@
 :is(#image-parameter-panel, #nodes-layer .node-body) :is(.node-parameter-grid,.node-model-settings-fields) {
     gap: var(--parameter-row-gap) var(--parameter-column-gap);
 }
-:is(#image-parameter-panel, #nodes-layer .node-body) :is(.product-retouch-disclosure,.product-retouch-connections,.visual-style-model-settings,.node-parameter-disclosure,.node-model-settings--disclosure) > summary {
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.product-retouch-disclosure,.product-retouch-connections,.visual-style-model-settings,.node-parameter-disclosure) > summary {
     list-style: none;
     cursor: pointer;
 }
-:is(#image-parameter-panel, #nodes-layer .node-body) :is(.product-retouch-disclosure,.product-retouch-connections,.visual-style-model-settings,.node-parameter-disclosure,.node-model-settings--disclosure) > summary::before {
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.product-retouch-disclosure,.product-retouch-connections,.visual-style-model-settings,.node-parameter-disclosure) > summary::before {
     content: '';
     display: inline-block;
     width: 6px;
@@ -151,7 +151,7 @@
     transform: rotate(-45deg);
     vertical-align: .16em;
 }
-:is(#image-parameter-panel, #nodes-layer .node-body) :is(.product-retouch-disclosure,.product-retouch-connections,.visual-style-model-settings,.node-parameter-disclosure,.node-model-settings--disclosure)[open] > summary::before {
+:is(#image-parameter-panel, #nodes-layer .node-body) :is(.product-retouch-disclosure,.product-retouch-connections,.visual-style-model-settings,.node-parameter-disclosure)[open] > summary::before {
     transform: rotate(45deg);
 }
 :is(#image-parameter-panel, #nodes-layer .node-body) :is(.node-field, .custom-param-row, .commerce-image-set-settings, .product-retouch-settings, .visual-style-settings)

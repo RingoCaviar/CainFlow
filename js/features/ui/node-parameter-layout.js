@@ -48,6 +48,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
     const legacyWidth = readWidth('cainflow_node_parameter_width');
     const widthKeys = {
         TextChat: 'cainflow_chat_parameter_width',
+        VideoGenerate: 'cainflow_video_generate_parameter_width',
         ImageGenerate: 'cainflow_image_generate_parameter_width',
         ImageImport: 'cainflow_image_import_parameter_width',
         compactInput: 'cainflow_compact_input_parameter_width',
@@ -55,6 +56,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
     };
     const widths = {
         TextChat: readWidth(widthKeys.TextChat) ?? legacyWidth ?? 560,
+        VideoGenerate: readWidth(widthKeys.VideoGenerate) ?? legacyWidth ?? 512,
         ImageGenerate: readWidth(widthKeys.ImageGenerate) ?? legacyWidth ?? 512,
         ImageImport: readWidth(widthKeys.ImageImport) ?? 280,
         compactInput: readWidth(widthKeys.compactInput) ?? 320,
@@ -296,11 +298,11 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         const view = views.get(editor.current);
         const popup = view?.settingsPopup;
         if (!popup?.matches(':popover-open')) return;
-        if (['TextChat', 'ImageGenerate'].includes(editor.current.type)) {
+        if (['TextChat', 'ImageGenerate', 'VideoGenerate'].includes(editor.current.type)) {
             const bounds = available();
             const trigger = view.groupButtons.get(view.group).getBoundingClientRect();
             const panelRect = panel.getBoundingClientRect();
-            const image = editor.current.type === 'ImageGenerate';
+            const image = editor.current.type !== 'TextChat';
             const width = Math.min(image ? panel.offsetWidth : 336, bounds.width);
             popup.style.width = `${width}px`;
             let aboveEdge = panelRect.top - 6;

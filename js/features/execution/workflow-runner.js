@@ -1462,9 +1462,17 @@ export function createWorkflowRunnerApi({
         const id = node.id;
         const value = (suffix, fallback = '') => documentRef.getElementById(`${id}-${suffix}`)?.value ?? fallback;
         const protocolParams = { ...(node.data?.protocolParams || {}) };
-        documentRef.querySelectorAll?.(`#${id} [data-param-id]`).forEach((element) => {
-            const paramId = element.dataset.paramId;
-            if (paramId && !paramId.endsWith('-custom')) protocolParams[paramId] = element.type === 'checkbox' ? element.checked : element.value;
+        // The run snapshot may predate the latest edit. Include text and numeric controls
+        // as well as selects, even when the editor is mounted outside the node.
+        const prefix = id + '-param-';
+        const editor = documentRef.getElementById(id + '-protocol-params');
+        editor?.querySelectorAll?.(`:is(input, select, textarea)[id^="${prefix}"]`).forEach(element => {
+            const key = element.id.slice(prefix.length);
+            if (!key || key.endsWith('-custom')) return;
+            if (element.type === 'checkbox') protocolParams[key] = element.checked;
+            else if (element.type === 'number') protocolParams[key] = element.value === '' ? undefined : element.valueAsNumber;
+            else if (element.tagName === 'SELECT' && element.value === 'custom') protocolParams[key] = value('param-' + key + '-custom');
+            else protocolParams[key] = element.value;
         });
         return {
             protocolParams,

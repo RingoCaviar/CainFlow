@@ -22,3 +22,4 @@ export { emptyLibrary, flattenProfile, libraryPackage, previewLibrary, repairLib
 export { createMediaPlan, createMediaPreparation, mediaProfile, resolveSizeIntent } from './media/plan.js';
 export { aggregateMediaResult, createMediaDelivery } from './media/results.js';
 export { submitTask, getTask, stopMediaTask, cancelMediaTask, createMediaPoller } from './media/tasks.js';
+export { videoTemplate, encodeVideoTemplate } from './protocols/video-template.js';

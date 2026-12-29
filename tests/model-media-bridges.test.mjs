@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createModelTransport } from '../js/features/model-api/index.js';
+import { protocolCatalog, createModelTransport } from '../js/features/model-api/index.js';
 import { createImageRequestPlan } from '../js/features/execution/image-request-plan.js';
-import { generateSavedImages } from '../js/features/canvas-mcp/saved-canvas-provider-execution.js';
+import { generateSavedImages, generateSavedVideos } from '../js/features/canvas-mcp/saved-canvas-provider-execution.js';
 import { executeSavedWorkflow } from '../js/features/canvas-mcp/saved-canvas-execution.js';
 import '../js/features/execution/protocols/veo-openai.js';
+import '../js/features/execution/protocols/ark-video.js';
+import '../js/features/execution/protocols/muse-video.js';
+import { videoCases } from './fixtures/model-api/openlux-video.mjs';
 
 test('saved video keeps uncertain submissions and refuses results returned for a different task', async () => {
     const model = { id: 'v', providerModelId: 'local', providerId: 'p', providerIds: ['p'], taskType: 'video',
@@ -180,3 +183,54 @@ test('synchronous generation and edits use the same first byte timeout across pu
         if (inputs.referenceImages) assert.equal(plan.edit, true);
     }
 });
+
+for (const { protocolId, modelId, path, params } of videoCases) {
+    test('saved video follows the declared result route for ' + protocolId, async () => {
+        const model = { id: 'v', providerModelId: 'local', providerId: 'p', providerIds: ['p'], taskType: 'video',
+            protocolId, modelId, protocol: protocolCatalog.get(protocolId).adapter };
+        const endpoint = 'https://relay.invalid';
+        const targets = [['create', ''], ['poll', '/{taskId}']];
+        const link = protocolId === 'openlux-seedance';
+        if (!link) targets.push(['download', '/{taskId}/content']);
+        const provider = { id: 'p', endpoint, connectionVersion: 1, modelAccess: { targets: targets.map(
+            ([operation, suffix]) => ({ operation, deploymentId: 'd', endpointId: operation, protocolId,
+                version: 1, url: endpoint + path + suffix, authMethod: 'bearer' })) } };
+        const node = { id: 'n', type: 'VideoGenerate', data: { prompt: 'boat', protocolParams: params, apiConfigId: 'v', providerId: 'p' } };
+        const calls = [], published = [];
+        let url = endpoint + '/clip.webm';
+        let chunk;
+        const transport = createModelTransport(({ action, data }) => {
+            if (action === 'open') {
+                const op = data.body.operation;
+                calls.push(op);
+                const poll = link ? { id: 't', status: 'succeeded', content: { video_url: url } } : { id: 't', status: 'completed' };
+                chunk = btoa(op === 'download' ? 'clip' : JSON.stringify(op === 'create' ? { id: 't' } : poll));
+                return { result: { status: 200, headers: { 'content-type': op === 'download' ? 'video/webm' : 'application/json' } } };
+            }
+            const result = chunk ? { chunk } : { done: true };
+            chunk = null;
+            return { result };
+        });
+        const runVideo = () => generateSavedVideos(node, {}, {
+            state: { models: [model], providers: [provider], connections: [], nodes: new Map([['n', node]]) }, transport,
+            resolveMentions: async (_, inputs, prompts) => ({ inputs, prompts }),
+            requestProvider: async req => {
+                assert.equal(req.url, url);
+                assert.deepEqual(req.headers, {});
+                calls.push('result');
+                return new Response('clip', { headers: { 'content-type': 'video/webm' } });
+            },
+            publishVideo: result => published.push(result.dataUrl)
+        });
+        await runVideo();
+        assert.deepEqual(calls, ['create', 'poll', link ? 'result' : 'download']);
+        if (link) {
+            for (url of ['https://other.invalid/clip.webm', 'https://user@relay.invalid/clip.webm']) {
+                calls.length = 0;
+                await assert.rejects(runVideo, { failureCategory: 'provider_target_rejected' });
+                assert.deepEqual(calls, ['create', 'poll']);
+            }
+        }
+        assert.deepEqual(published, ['data:video/webm;base64,' + btoa('clip')]);
+    });
+}
