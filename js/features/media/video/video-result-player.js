@@ -94,8 +94,9 @@ export function createVideoResultPlayer(root, surfaces) {
         speed.textContent = video.playbackRate + '×';
         label(speed, '切换倍速，当前 ' + video.playbackRate + ' 倍');
     }
+    const isExpanded = () => doc.fullscreenElement === root || root.hasAttribute('popover');
     function syncFullscreen() {
-        const expanded = doc.fullscreenElement === root || root.hasAttribute('popover');
+        const expanded = isExpanded();
         label(full, expanded ? '退出全屏' : '全屏', expanded ? 'shrink' : 'expand');
         reveal();
     }
@@ -144,9 +145,11 @@ export function createVideoResultPlayer(root, surfaces) {
         syncTime();
     }
 
-    // Slider and transport gestures must not start a drag, zoom or run a canvas shortcut.
+    // The inline picture is a canvas drag surface. Keep controls and fullscreen local.
     for (const type of ['mousedown', 'pointerdown', 'dblclick', 'click', 'input', 'change']) {
-        root.addEventListener(type, event => event.stopPropagation());
+        root.addEventListener(type, event => {
+            if (event.target !== video || isExpanded()) event.stopPropagation();
+        });
     }
     root.addEventListener('keydown', event => {
         if (event.altKey || event.metaKey || event.ctrlKey) return;
@@ -173,7 +176,7 @@ export function createVideoResultPlayer(root, surfaces) {
     });
     for (const type of ['pointermove', 'pointerleave', 'focusin', 'focusout']) root.addEventListener(type, reveal);
     root.addEventListener('fullscreenchange', syncFullscreen);
-    video.addEventListener('click', togglePlay);
+    video.addEventListener('click', () => { if (isExpanded()) togglePlay(); });
     play.addEventListener('click', togglePlay);
     mute.addEventListener('click', () => {
         if (!video.volume) { video.volume = 0.7; video.muted = false; }
@@ -215,5 +218,5 @@ export function createVideoResultPlayer(root, surfaces) {
     syncVolume();
     syncRate();
     syncFullscreen();
-    return video;
+    return { player: video, togglePlay };
 }

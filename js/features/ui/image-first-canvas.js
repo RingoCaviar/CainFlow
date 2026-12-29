@@ -959,9 +959,14 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         node.el.addEventListener('mousedown', event => {
             // Node bindings start a gesture only for draggable card surfaces, not controls.
             const dragging = state.dragging;
-            if (current === node || event.button !== 0 || event.detail !== 1 || event.shiftKey || event.altKey
+            if (event.button !== 0 || event.detail !== 1 || event.shiftKey || event.altKey
                 || event.ctrlKey || event.metaKey || dragging?.nodes.length !== 1 || dragging.nodes[0] !== node.id
                 || event.target.closest('.color-reset-preview.is-picking,.image-compare-divider')) return;
+            if (current === node && !panel.hidden) {
+                // Only a tap on an already open video toggles playback. A drag never does.
+                if (event.target === view.player) dragging.onTap = view.togglePlay;
+                return;
+            }
             if (isRetouchPreviewPointer(event) && event.clientX >= layout.dockLeft(node.type)) return;
             openOnPress(node, dragging);
         });
@@ -992,7 +997,8 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                     if (event.clientX >= boundary) { deferRetouchDock(node); return; }
                 }
             }
-            if (!event.target.closest('button,input,textarea,select,video,.node-port,.node-select')) {
+            if (event.target === view.player && event.detail === 0) select(node);
+            else if (!event.target.closest('button,input,textarea,select,video,.node-port,.node-select')) {
                 if (event.detail === 0) select(node);
                 else node.onImageFirstSelect();
             }
@@ -1353,7 +1359,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
         const placeholder = documentRef.createElement('div'); placeholder.className = 'image-first-placeholder';
         if (video) {
             result.className = 'node-video-result-field';
-            const player = createVideoResultPlayer(result, surfaces);
+            const { player, togglePlay } = createVideoResultPlayer(result, surfaces);
             body.append(placeholder, result);
             const task = form.querySelector('.node-video-task-section');
             settingsPopup.append(task);
@@ -1370,7 +1376,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             recovery.addEventListener('toggle', syncRecovery);
             settingsPopup.addEventListener('toggle', syncRecovery);
             const view = { form, fragment: documentRef.createDocumentFragment(), sections, placeholder, result, countField,
-                groupButtons, settingsPopup, settingsEntry, footerTools, player, videoEditor: 'normal', group: null };
+                groupButtons, settingsPopup, settingsEntry, footerTools, player, togglePlay, videoEditor: 'normal', group: null };
             const modes = task.querySelectorAll('[data-video-editor]');
             for (const button of modes) {
                 button.setAttribute('aria-pressed', String(button.dataset.videoEditor === view.videoEditor));

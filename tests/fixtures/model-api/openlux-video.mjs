@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { runWorkflowShortcut } from '../../helpers/workflow-run-shortcut.mjs';
 import assert from 'node:assert/strict';
-import { key, openParameters, originals } from '../../helpers/image-first-integrated-fixture.mjs';
+import { key, nativeClick, openParameters, originals } from '../../helpers/image-first-integrated-fixture.mjs';
 import { openNodeFailure } from '../../helpers/node-failure.mjs';
 
 export async function checkRestoredVideoFailure(app) {
@@ -248,6 +248,17 @@ async function checkPlaybackControls(app) {
         await app.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     }
     await app.waitFor('!' + player + ".matches(':popover-open')");
+
+    // Click the rendered picture after selecting another node, not the card wrapper.
+    await openParameters(app, 'photo');
+    await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=close]').click()");
+    await app.waitFor("!document.querySelector('#movie.selected') && document.querySelector('#image-parameter-panel').hidden");
+    await nativeClick(app, '#movie video');
+    await app.waitFor("document.querySelector('#movie.selected') && document.querySelector('#image-parameter-panel:not([hidden])[data-node-id=movie]')");
+    assert.equal(await app.evaluate("document.querySelector('#movie video').paused"), true, 'selection does not start playback');
+    await nativeClick(app, '#movie video');
+    await app.waitFor("!document.querySelector('#movie video').paused");
+    await app.evaluate("document.querySelector('#movie video').pause()");
 }
 
 export async function verifyPlayback(app, selector = '#movie video') {
