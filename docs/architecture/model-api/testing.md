@@ -2,6 +2,13 @@
 
 [实施计划](implementation.md) · [项目测试规则](../../testing.md)
 
+## 修改请求库时如何验证
+
+1. 按 [测试选择规则](../../testing.md) 预览本次修改会触发哪些用例。新增协议要给出独立样本，不能直接用生产编码器生成期望值。修复问题时先用原输入复现，保留回归用例。
+2. [画布收发](../../../tests/canvas-api-wire-browser.test.mjs)在 Local 和静态 Web 各走 12 个场景。先比预览并确认未提交，再核对接收端的地址、鉴权、字段类型和原图字节，最后检查对话文字、下游图片像素或视频播放。另用下表中的视频样本核对各站点参数。模拟站点通过不代表账号权限、线上跨域或计费已验证。
+3. [依赖检查](../../../tests/fixtures/model-api/check-boundaries.mjs)约束请求库和主要业务入口。命中旧平台调用时先核对用途，新增模型请求应走公共接口。不要为了让测试通过而扩大例外范围。
+4. 接入同协议的新站点时先尝试现有配置。只有站点路径或字段名变化时，用下表的独立副本演练。保留原协议，验证新旧站点不会串用，撤销授权后不能发出请求。记录实际改动的配置数和业务文件数。
+
 ## 供应商切换集成验收
 
 按[默认入口与停止条件](migration.md#默认入口与停止条件)核对每个入口。以下均使用隔离数据与虚构凭据，站点请求数不含本机配置、工作流保存和桥接通信。各样本独立统计。
@@ -10,7 +17,7 @@
 |---|---|
 | A 从空配置到交付 | [设置与节点](../../../tests/model-provider-onboarding-app-browser.test.mjs)手填模型，配置对话、保留待补充的生图，搜索、重载，节点与助手各交付一次。换站后未填新密钥时零请求，补填后仅新站收到一次目录请求。[目录时序](../../../tests/provider-model-list-url.test.mjs)验证旧站迟到的响应不能覆盖当前列表 |
 | A 三种布局和帮助 | [视频参数](../../../tests/provider-video-app-browser.test.mjs)核对节点摘要、浮层、停靠的模型、时长和焦点。OpenLux 用同一组[样本](../../../tests/fixtures/model-api/openlux-video.mjs)检查 Local 请求预览和提交、[Web 提交和播放](../../../tests/web-video-browser.test.mjs)及[已保存画布](../../../tests/model-media-bridges.test.mjs)的结果下载。[设置帮助](../../../tests/ux-ui-improvements-app-browser.test.mjs)在 320 像素宽检查无横向溢出 |
-| B 两站协议差异 | [独立副本](../../../tests/provider-protocol-cutover.test.mjs)在测试进程用[完整 JSON](../../../tests/fixtures/model-api/relay-copies.json)替换副本清单。重启后两站各一次，同名模型分别发送 model 和 engine，读取 choices 和 result.answers。缺失协议时零新增请求 |
+| B 两站协议差异 | [独立副本](../../../tests/provider-protocol-cutover.test.mjs)在测试进程将[虚构站点配置](../../../tests/fixtures/model-api/relay-copies.json)追加到已发布清单。重启后两站各一次，同名模型分别发送 model 和 engine，读取 choices 和 result.answers。缺失协议时零新增请求 |
 | B 单次执行和任务恢复 | [专项工具](../../../tests/provider-creative-tools-app-browser.test.mjs)对照各阶段的预览、真实请求和保留成果。[精修故障](../../../tests/product-retouch-execution.test.mjs)开启自动重试，本地保存失败时分析、编辑和保存各一次。[组图](../../../tests/provider-image-groups-app-browser.test.mjs)和[视频](../../../tests/provider-video-app-browser.test.mjs)同时重启页面与服务，保留原索引、任务和资产 |
 | B 入口与诊断 | [双站对照](../../../tests/model-provider-onboarding.test.mjs)从每个入口分别执行预设请求，核对桌面、Agent 和 Worker 的编码、用量和权限。[请求诊断](../../../tests/provider-request-diagnostics.test.mjs)用 5 次调用覆盖成功、限流、流中断、敏感回显和重定向，读取报告不增加请求 |
 | C 中断与回退 | [读取失败](../../../tests/storage-documents.test.mjs)阻止把无效会话当成新安装。[混合旧库](../../../tests/provider-import-recovery.test.mjs)核对中断重入、局部损坏、工作流和后台标签的在途任务。[批量删除](../../../tests/model-provider-onboarding-app-browser.test.mjs)在真实删除后模拟协议升级，阻断首次写入后用启动恢复入口重载，核对删除记录与剩余站点，整个过程零上游请求 |

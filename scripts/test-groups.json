@@ -66,6 +66,10 @@
       ]
     },
     {
+      "pattern": "^js/features/model-api/(?:protocols/(?:(?:[^/]+/)+[^/]+[.]json|(?:catalog|endpoints|published|url-image|video-template)[.]js)|adapters/(?:catalog|chat|google|responses|shared)[.]js|media/(?:client|generation|google-image|image-edit|image-plan|inputs|openai-image|video-encoding)[.]js|responses/(?:image|video)[.]js|transport/(?:client|frames|web-authorization|web-chat|web-media|web-stream)[.]js|execution/access[.]js)$",
+      "tests": ["tests/canvas-api-wire-browser.test.mjs", "tests/provider-protocol-cutover.test.mjs"]
+    },
+    {
       "pattern": "^(js/features/model-api/|tests/fixtures/model-api/.*\\.mjs$)",
       "tests": [
         "tests/model-api-chat.test.mjs",
@@ -704,7 +708,20 @@
     "tests/model-media-app-browser.test.mjs": {"tier": "browser", "groups": ["media", "nodes"], "sources": ["js/features/execution/media-input-plan.js", "js/nodes/universal-input-policy.js"]},
     "tests/model-media-results.test.mjs": {"tier": "integration", "groups": ["media", "workflow"], "sources": ["js/features/model-api/media/results.js", "js/features/execution/image-delivery.js", "js/features/execution/seedream-group-response.js", "js/features/execution/workflow-runner.js", "js/features/execution/concurrent-request-status-ui.js"]},
     "tests/model-media-tasks.test.mjs": {"tier": "integration", "groups": ["media", "workflow"], "sources": ["js/features/model-api/responses/video-rejection.js", "js/features/execution/execution-core.js", "js/features/media/video/video-download.js", "js/features/model-api/media/tasks.js", "js/features/execution/media-task-runtime.js", "js/features/execution/async-media-execution.js", "js/features/canvas-mcp/saved-canvas-provider-execution.js", "js/features/canvas-mcp/saved-canvas-worker.mjs", "js/features/workflow/workflow-runtime-manager.js"]},
-    "tests/model-api-boundaries.test.mjs": {"tier": "fast", "groups": ["protocol"]},
+    "tests/model-api-boundaries.test.mjs": {
+      "tier": "fast", "groups": ["protocol"],
+      "sources": [
+        "js/features/execution/chat-request-plan.js", "js/features/execution/model-runtime.js",
+        "js/features/execution/provider-access.js", "js/features/execution/image-request-plan.js",
+        "js/features/execution/async-media-execution.js", "js/features/execution/execution-core.js",
+        "js/features/conversation/conversation-execution-service.js", "js/features/visual-style/visual-style-analysis.js",
+        "js/features/ecommerce-image-set/commerce-image-set-plan.js", "js/features/canvas-mcp/saved-canvas-provider-execution.js",
+        "js/features/canvas-mcp/saved-canvas-execution.js", "js/features/canvas-mcp/saved-canvas-worker.mjs",
+        "js/features/prompt-agent/prompt-agent-model.js", "js/features/prompt-agent/prompt-agent-search.js",
+        "js/features/prompt-agent/prompt-agent-compaction.js", "js/features/prompt-agent/prompt-agent-request.js",
+        "js/features/prompt-agent/prompt-agent-visual-review.js"
+      ]
+    },
     "tests/model-library-standalone.test.mjs": {"tier": "fast", "groups": ["protocol", "media"], "sources": ["scripts/export-model-api.mjs", "docs/architecture/model-api/standalone.md", "tests/fixtures/model-api/relay-copies.json"]},
     "tests/model-runtime-canvas.test.mjs": {"tier":"integration","groups":["canvas","agent","protocol"],"sources":["js/features/canvas-mcp/saved-canvas-worker.mjs","js/features/canvas-mcp/saved-canvas-provider-execution.js"]},
     "tests/provider-protocol-cutover.test.mjs": {

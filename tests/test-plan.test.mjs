@@ -362,6 +362,26 @@ test('optional autosave references retain reload callers and shared storage cove
     assert.ok(browser('js/services/web-workflow-access.js').includes('tests/web-workflows-browser.test.mjs'));
 });
 
+test('model request changes exercise the wire, supplier cutover and caller boundaries without widening unrelated changes', () => {
+    const manifest = loadManifest(root);
+    const daily = path => selectTests(manifest, { changed: ['js/features/' + path] });
+    const wire = 'tests/canvas-api-wire-browser.test.mjs';
+    const cutover = 'tests/provider-protocol-cutover.test.mjs';
+    for (const path of ['model-api/protocols/openai/images.json', 'model-api/protocols/google/copies.json',
+        'model-api/protocols/new-supplier/chat.json', 'model-api/adapters/chat.js',
+        'model-api/media/google-image.js', 'model-api/transport/web-media.js']) {
+        const { phases } = daily(path);
+        assert.ok(phases.browser.includes(wire), path);
+        assert.ok(phases.integration.includes(cutover), path);
+    }
+    for (const path of ['execution/model-runtime.js', 'canvas-mcp/saved-canvas-provider-execution.js',
+        'prompt-agent/prompt-agent-model.js']) {
+        assert.ok(daily(path).phases.fast.includes('tests/model-api-boundaries.test.mjs'), path);
+    }
+    assert.equal(daily('execution/new-operation.js').uncovered.length, 1);
+    assert.ok(!daily('prompt-agent/prompt-agent-layout.js').phases.browser.includes(wire));
+});
+
 test('real impact rules focus update safety, settings CSS and shared changes', () => {
     const manifest = loadManifest(root);
     const update = selectTests(manifest, { changed: ['js/features/update/update-manager.js'] });

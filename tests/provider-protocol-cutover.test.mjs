@@ -7,10 +7,12 @@ import { startRelay, alias, answer, prompt, route } from './fixtures/model-api/r
 
 function useFixtureCatalog(t) {
     // Load the published catalog in this test process with only its copies file changed.
-    const copies = readFileSync(new URL('./fixtures/model-api/relay-copies.json', import.meta.url));
+    const copies = JSON.parse(readFileSync(new URL('./fixtures/model-api/relay-copies.json', import.meta.url), 'utf8'));
     const hook = registerHooks({ load(url, context, next) {
-        return url.endsWith('/openai/copies.json')
-            ? { shortCircuit: true, format: 'json', source: copies } : next(url, context);
+        const original = next(url, context);
+        if (!url.endsWith('/openai/copies.json')) return original;
+        const published = JSON.parse(Buffer.from(original.source).toString('utf8'));
+        return { ...original, source: JSON.stringify([...published, ...copies]) };
     } });
     t.after(() => hook.deregister());
 }
@@ -70,6 +72,8 @@ for (const platform of ['Local', 'Web']) {
     }, async t => {
         useFixtureCatalog(t);
         const api = await import('../js/features/model-api/index.js');
+        assert.equal(api.protocolCatalog.get('openlux-seedream-pro')?.path, '/api/v3/images/generations');
+        assert.equal(api.protocolCatalog.get('veo-openai').path, '/v1/videos');
         const { previewCutover, commitCutover } = await import('../js/features/settings/model-cutover.js');
         const { createImageRequestPlan } = await import('../js/features/execution/image-request-plan.js');
         const { origin, calls } = await startRelay(t);
@@ -82,7 +86,7 @@ for (const platform of ['Local', 'Web']) {
         const preview = previewCutover(state, p => p.endpoint + '/v1/models', provider.id);
         const key = 'fixture-relay';
         const flags = { guided: true, atomic: true };
-        let transport;
+        let transport, revoke;
         if (platform === 'Local') {
             const app = await startCainflowServer();
             t.after(() => app.stop());
@@ -93,12 +97,18 @@ for (const platform of ['Local', 'Web']) {
                 body: JSON.stringify({ value: state }) })).ok;
             await commitCutover(state, preview, bridge, save, key, flags);
             transport = api.createModelTransport(bridge);
+            revoke = async target => {
+                const { deploymentId, endpointId, version } = target;
+                const revoked = await bridge({ action: 'revoke', data: { deploymentId, endpointId, expected: version } });
+                assert.equal(revoked.result.authorized, false);
+            };
         } else {
             const authorization = api.webProviderSession.prepare(provider, key);
             t.after(() => api.webProviderSession.revoke(provider.id));
             await commitCutover(state, preview, authorization.bridge, async () => true, '', flags);
             await authorization.commit();
             transport = api.webMediaTransport;
+            revoke = () => api.webProviderSession.revoke(provider.id);
         }
         assert.equal(JSON.stringify(state).includes(key), false);
         const site = state.providers[0];
@@ -124,5 +134,15 @@ for (const platform of ['Local', 'Web']) {
         assert.deepEqual(calls[0].body.image, [{ type: 'image/png', bytes: 'cmVm' }]);
         assert.equal(calls[1].body.engine, alias);
         assert.equal(calls[1].body.description, prompt);
+
+        // Keep the already prepared plan intact. Only the transport's actual grant is revoked.
+        const pending = engine.planVideo({ ...video, prompt });
+        const target = site.modelAccess.targets.find(t => t.operation === 'create' && t.protocolId === 'aurora-film');
+        assert.ok(target);
+        await revoke(target);
+        await assert.rejects(engine.submit(pending), {
+            code: platform === 'Local' ? 'revoked' : 'web_authorization', delivery: 'not_sent'
+        });
+        assert.equal(calls.length, 4);
     });
 }
